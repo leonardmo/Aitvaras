@@ -174,6 +174,7 @@ private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInpu
         return
     }
     val request = RequestContent.of(item.tool, item.summary, item.detail, item.warnings, item.blocked).copy(unreviewed = item.unreviewed)
+        .allowing(item.alwaysCommand)
     RequestCard(request, null, item.canAllowForProject, inputs(item.request), deny = { actions.deny(card) }, approve = { actions.approve(card, it) })
 }
 

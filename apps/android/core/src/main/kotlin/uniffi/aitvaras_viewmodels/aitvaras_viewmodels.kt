@@ -8728,6 +8728,12 @@ data class ApprovalCardView (
      */
     var `canAllowForProject`: kotlin.Boolean
     , 
+    /**
+     * The one command "Always allow" would store, exactly as it is stored
+     * (#543); `None` where it would allow the whole tool.
+     */
+    var `alwaysCommand`: kotlin.String? = null 
+    , 
     var `conversation`: kotlin.Boolean = false 
     , 
     /**
@@ -8780,6 +8786,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterSequenceString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -8797,6 +8804,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterSequenceString.allocationSize(value.`warnings`) +
             FfiConverterOptionalString.allocationSize(value.`projectName`) +
             FfiConverterBoolean.allocationSize(value.`canAllowForProject`) +
+            FfiConverterOptionalString.allocationSize(value.`alwaysCommand`) +
             FfiConverterBoolean.allocationSize(value.`conversation`) +
             FfiConverterOptionalString.allocationSize(value.`blocked`) +
             FfiConverterOptionalString.allocationSize(value.`unreviewed`) +
@@ -8813,6 +8821,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterSequenceString.write(value.`warnings`, buf)
             FfiConverterOptionalString.write(value.`projectName`, buf)
             FfiConverterBoolean.write(value.`canAllowForProject`, buf)
+            FfiConverterOptionalString.write(value.`alwaysCommand`, buf)
             FfiConverterBoolean.write(value.`conversation`, buf)
             FfiConverterOptionalString.write(value.`blocked`, buf)
             FfiConverterOptionalString.write(value.`unreviewed`, buf)
@@ -10353,9 +10362,16 @@ data class GrantRow (
     var `projectName`: kotlin.String
     , 
     /**
-     * The tool as agents call it (`claude.Bash`, `notes.create`).
+     * The tool as agents call it (`claude.Bash`, `notes.create`), or the
+     * one command allowed, exactly as it is stored.
      */
     var `tool`: kotlin.String
+    , 
+    /**
+     * For one command (#543): the project folder it is allowed in, for
+     * chats on Pi.
+     */
+    var `folder`: kotlin.String? = null 
     
 ){
     
@@ -10376,6 +10392,7 @@ public object FfiConverterTypeGrantRow: FfiConverterRustBuffer<GrantRow> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -10383,7 +10400,8 @@ public object FfiConverterTypeGrantRow: FfiConverterRustBuffer<GrantRow> {
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterString.allocationSize(value.`projectId`) +
             FfiConverterString.allocationSize(value.`projectName`) +
-            FfiConverterString.allocationSize(value.`tool`)
+            FfiConverterString.allocationSize(value.`tool`) +
+            FfiConverterOptionalString.allocationSize(value.`folder`)
     )
 
     override fun write(value: GrantRow, buf: ByteBuffer) {
@@ -10391,6 +10409,7 @@ public object FfiConverterTypeGrantRow: FfiConverterRustBuffer<GrantRow> {
             FfiConverterString.write(value.`projectId`, buf)
             FfiConverterString.write(value.`projectName`, buf)
             FfiConverterString.write(value.`tool`, buf)
+            FfiConverterOptionalString.write(value.`folder`, buf)
     }
 }
 
@@ -20554,6 +20573,10 @@ sealed class TranscriptItem {
          * Whether "Always allow in this project" can be offered.
          */
         val `canAllowForProject`: kotlin.Boolean, 
+        /**
+         * The one command it would store instead, exactly as it is stored.
+         */
+        val `alwaysCommand`: kotlin.String? = null , 
         val `answered`: kotlin.Boolean, 
         /**
          * Whether its buttons work now.
@@ -20696,6 +20719,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterString.read(buf),
                 FfiConverterSequenceString.read(buf),
                 FfiConverterBoolean.read(buf),
+                FfiConverterOptionalString.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterOptionalTypeReviewingView.read(buf),
@@ -20793,6 +20817,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterString.allocationSize(value.`detail`)
                 + FfiConverterSequenceString.allocationSize(value.`warnings`)
                 + FfiConverterBoolean.allocationSize(value.`canAllowForProject`)
+                + FfiConverterOptionalString.allocationSize(value.`alwaysCommand`)
                 + FfiConverterBoolean.allocationSize(value.`answered`)
                 + FfiConverterBoolean.allocationSize(value.`actionable`)
                 + FfiConverterOptionalTypeReviewingView.allocationSize(value.`reviewing`)
@@ -20894,6 +20919,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterString.write(value.`detail`, buf)
                 FfiConverterSequenceString.write(value.`warnings`, buf)
                 FfiConverterBoolean.write(value.`canAllowForProject`, buf)
+                FfiConverterOptionalString.write(value.`alwaysCommand`, buf)
                 FfiConverterBoolean.write(value.`answered`, buf)
                 FfiConverterBoolean.write(value.`actionable`, buf)
                 FfiConverterOptionalTypeReviewingView.write(value.`reviewing`, buf)

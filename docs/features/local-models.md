@@ -127,20 +127,28 @@ harnesses the user adds. Claude Code and Codex stay as they are.
 **The list of allowed commands**
 - The card offers "Always allow `npm test`" in place of "Always allow in this
   project", with the command exactly as it is stored. Settings → Permissions
-  shows and removes entries. Like other grants it belongs to the project.
+  shows and removes entries, and adds one on the Mac. Like other grants it
+  belongs to the project and syncs; removed on one device, it is gone on all.
 - **A command with a D30 warning** can only be allowed once.
 - **What the list isn't:** `npm test` runs project files, and the agent can
   change those. So a listed command can still run anything that is possible
   inside the sandbox. The sandbox is the boundary; Settings and the card say so.
 
-**Proposal** for how the list matches:
+How the list matches (`needs_allowed` in `aitvaras-commands`; #543):
 
 - **An entry is one exact command:** the same program and arguments in the same
   order, compared as the shell reads them. `npm test -- --watch` is another
   command. It holds for the project folder it was allowed in, its worktrees
-  included, and `cd other && npm test` asks.
+  included, and `cd other && npm test` asks. The folder is part of the entry, so
+  a chat in another folder of the project asks.
+- **Plain text only:** an entry is printable ASCII, stored in one spelling
+  (`npm "test"` is stored as `npm test`). A command with any other character can
+  only be allowed once, so nothing on the card can look like something else.
 - **Each part of a compound command** (`&&`, `||`, `;`, `|`, a new line) must be
   a known read or on the list by itself. The card offers no entry for the whole.
+  When exactly one part is missing from the list, it offers that part:
+  `npm test 2>&1 | tail -5` offers `npm test`. When several are, it can only be
+  allowed once.
 - **Nothing before it may change the shell or feed it.** In the same call a
   listed command asks after a `cd` or anything that sets a variable, and when a
   pipe or `<` gives it input: `sqlite3 app.db` does whatever the input says.

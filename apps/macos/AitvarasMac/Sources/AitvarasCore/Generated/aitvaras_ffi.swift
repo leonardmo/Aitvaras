@@ -878,6 +878,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func agentModels(agent: ChatAgent) async throws  -> [ChatModel]
     
+    /**
+     * Lets chats on Pi run one exact command in the project's folder on this
+     * device. The error says why a command can't be on the list.
+     */
+    func allowCommand(projectId: String, command: String) async throws 
+    
     func allowProposalAgain(id: String, revision: UInt32) async throws 
     
     /**
@@ -1689,6 +1695,26 @@ open func agentModels(agent: ChatAgent)async throws  -> [ChatModel]  {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterSequenceTypeChatModel.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Lets chats on Pi run one exact command in the project's folder on this
+     * device. The error says why a command can't be on the list.
+     */
+open func allowCommand(projectId: String, command: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_allow_command(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterString.lower(command)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -7538,6 +7564,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_models() != 9462) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_command() != 12230) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_proposal_again() != 62215) {

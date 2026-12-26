@@ -319,6 +319,27 @@ struct RequestBody: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Careful: \(content.warnings.joined(separator: ", "))")
             }
+            if let entry = content.alwaysCommand {
+                HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
+                    Image(systemName: "checklist").accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
+                        Text("Always allow stores exactly this, for this project's folder:")
+                        Text(verbatim: entry)
+                            .font(.system(size: AitvarasTokens.Text.footnote, design: .monospaced))
+                            .foregroundStyle(AitvarasTokens.Color.Text.primary)
+                            .textSelection(.enabled)
+                        Text(RequestContent.listNote)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .padding(.horizontal, AitvarasTokens.Space.md)
+                .padding(.vertical, AitvarasTokens.Space.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AitvarasTokens.Color.Surface.cardWell)
+                .accessibilityElement(children: .combine)
+            }
         }
         .clipShape(.rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
     }

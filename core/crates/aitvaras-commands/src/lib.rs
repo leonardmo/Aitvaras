@@ -71,6 +71,28 @@ pub fn certainly_in_project(command: &str, place: &Place) -> bool {
     reads::certainly_in_project(command, place)
 }
 
+/// The exact commands that have to be on a project's list for `command` to
+/// run without a card, run from the project's folder. `None` where the list
+/// can't cover it: always with a warning (D30), and for anything that isn't
+/// read with certainty. One entry is one program with its arguments, written
+/// in one way however it was quoted.
+pub fn needs_allowed(command: &str, place: &Place) -> Option<Vec<String>> {
+    let needed = reads::needs(command, place)?;
+    let found = run(command, place);
+    (found.warnings.is_empty() && !found.always_asks).then_some(needed)
+}
+
+/// `command` as an entry of the list, for one the user types or an agent
+/// proposes: a single command that isn't a read, with nothing around it.
+pub fn list_entry(command: &str, folder: &std::path::Path) -> Option<String> {
+    let command = command.trim();
+    let [entry] = needs_allowed(command, &Place::new(folder))?
+        .try_into()
+        .ok()?;
+    // No reads, redirects or comments besides it.
+    reads::is_only(command, &entry).then_some(entry)
+}
+
 fn run(command: &str, place: &Place) -> scan::Found {
     let mut end = command.len().min(MAX_COMMAND);
     while !command.is_char_boundary(end) {

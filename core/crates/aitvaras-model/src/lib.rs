@@ -17,6 +17,7 @@
 //! - [`model_server`]: addresses of the model servers the user runs.
 //! - [`settings`]: the settings registry, one list of every setting (D16).
 
+pub mod allowed;
 pub mod attachment;
 pub mod capability;
 pub mod conversation;
@@ -32,6 +33,7 @@ pub mod tool;
 pub mod usage;
 pub mod warning;
 
+pub use allowed::AllowedCommand;
 pub use capability::{NoNotifier, Notification, NotificationKind, Notifier};
 pub use id::{ActivityId, CardId, ChatId, IdSource, InvocationId, ProjectId, RandomIds};
 pub use mcp::{McpServerDefinition, McpTransport, Setting, SettingValue, StoredMark};

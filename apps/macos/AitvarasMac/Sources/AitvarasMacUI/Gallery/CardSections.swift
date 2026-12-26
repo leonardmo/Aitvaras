@@ -79,6 +79,12 @@ extension GallerySample {
                 "Bash", #"{"command":"rm -rf target && git push --force","description":"Clean up and publish the branch"}"#,
                 ["Deletes files", "Rewrites git history"]),
             request("run_outside_sandbox", #"{"command":"npm install","reason":"The tests need the network"}"#, always: false),
+            // One command on Pi (#543): the button and the note name what is stored.
+            (CardContent(
+                request: RequestContent(
+                    tool: "bash", summary: "", detail: #"{"command":"npm test 2>&1 | tail -5"}"#, warnings: [])
+                    .allowing("npm test"),
+                buttons: [RowButton(title: "Always allow npm test", kind: .plain) {}] + allow(always: false)), CardInputs()),
             // Stopped by the Auto reviewer (D33): its reason, no Always allow.
             (CardContent(
                 request: RequestContent(
