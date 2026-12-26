@@ -287,7 +287,7 @@ pub(crate) async fn entry(
         })
     })
     .await
-    .map_err(|e| ToolError::Failed(e.to_string()))?
+    .map_err(|e| ToolError::Failed(Caught::from(e).to_string()))?
 }
 
 /// `permissions.allow_command`: puts one command on a project's list, as
