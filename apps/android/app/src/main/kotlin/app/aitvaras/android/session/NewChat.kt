@@ -22,8 +22,10 @@ class NewChat(private val session: Session, project: ProjectRow) {
     var device
         get() = chosenDevice
         set(to) {
+            val same = to?.id == chosenDevice?.id
             chosenDevice = to
-            own = own.on(agent)
+            // A mode is chosen for one device.
+            own = if (same) own.on(agent) else OwnMode()
         }
 
     /** The session keeps it, also when the user looks at something else first. */

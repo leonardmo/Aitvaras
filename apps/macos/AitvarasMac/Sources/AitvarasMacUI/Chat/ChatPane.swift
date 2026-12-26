@@ -566,7 +566,7 @@ struct Composer: View {
     private var draft: Draft { session.draft }
 
     /// The mode the user chose for the new chat.
-    private var draftMode: ModeChoice? { draft.mode?.choice }
+    private var draftMode: ModeChoice? { draft.mode(on: runOn, onPi: newChoice.agent == .pi) }
 
     private var openSummary: ChatSummary? {
         guard let chat = session.openChat else { return nil }
@@ -627,11 +627,11 @@ struct Composer: View {
     }
 
     private func chooseMode(_ choice: ModeChoice) {
-        draft.mode = NewChatMode(choice: choice, place: runOn, onPi: newChoice.agent == .pi)
+        draft.choose(choice, on: runOn, onPi: newChoice.agent == .pi)
     }
 
     private func settleMode() {
-        draft.mode = draft.mode?.kept(on: runOn, onPi: newChoice.agent == .pi)
+        draft.settleMode(on: runOn, onPi: newChoice.agent == .pi)
     }
 
     private func changeMode(_ choice: ModeChoice) {
@@ -1312,7 +1312,10 @@ struct Composer: View {
                 openFullAccess: openFullAccess, worktree: inWorktree, attachments: attachments,
                 model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
             // The project remembers the choice now.
-            if started { (draft.pick, draft.mode) = (NewChatPick(), nil) }
+            if started {
+                draft.pick = NewChatPick()
+                draft.choose(nil, on: place, onPi: false)
+            }
             return started
         }
     }

@@ -35,24 +35,29 @@ final class DraftsTests: XCTestCase {
     /// Ask chosen for a new chat isn't Auto again because the user looked at
     /// something else; nobody leaves the sandbox by changing the agent.
     func testANewChatsModeStaysWithItsTextAndDevice() async throws {
-        let ask = NewChatMode(choice: .mode(.ask), place: .mac, onPi: true)
-        XCTAssertEqual(ask.kept(on: .mac, onPi: false), ask)
-        XCTAssertNil(ask.kept(on: .device("d"), onPi: true))
-        let full = NewChatMode(choice: .fullAccess(open: false), place: .mac, onPi: true)
-        XCTAssertEqual(full.kept(on: .mac, onPi: true), full)
-        XCTAssertNil(full.kept(on: .mac, onPi: false))
-
         let session = try await open()
         session.select(.newChat(project: nil))
-        session.draft.text = "Plan the garden"
-        session.draft.mode = ask
+        let draft = session.draft
+        draft.text = "Plan the garden"
+        draft.choose(.mode(.ask), on: .mac, onPi: true)
         session.select(.activity)
         session.select(.newChat(project: nil))
         session.draft.forgetUnusedMode()
-        XCTAssertEqual(session.draft.mode, ask)
-        session.draft.text = " "
-        session.draft.forgetUnusedMode()
-        XCTAssertNil(session.draft.mode)
+        XCTAssertEqual(session.draft.mode(on: .mac, onPi: false), .mode(.ask))
+        XCTAssertNil(draft.mode(on: .device("d"), onPi: true))
+        draft.text = " "
+        draft.forgetUnusedMode()
+        XCTAssertNil(draft.mode(on: .mac, onPi: true))
+
+        // Never on another device or outside Pi's sandbox, also where nothing
+        // told the draft that they changed while another chat was open.
+        draft.choose(.fullAccess(open: false), on: .device("d"), onPi: true)
+        XCTAssertNotNil(draft.mode(on: .device("d"), onPi: true))
+        XCTAssertNil(draft.mode(on: .device("d"), onPi: false))
+        XCTAssertNil(draft.mode(on: .mac, onPi: true))
+        // Changing back doesn't bring it back.
+        draft.settleMode(on: .device("d"), onPi: false)
+        XCTAssertNil(draft.mode(on: .device("d"), onPi: true))
         await session.close()
     }
 

@@ -13,8 +13,10 @@ final class Draft {
     var staged: [StagedAttachment] = [] { didSet { if staged != oldValue { changed(self) } } }
     /// Where and on what a new chat's first message goes.
     var pick = NewChatPick() { didSet { if pick != oldValue { changed(self) } } }
-    /// The mode chosen for a new chat. It goes when the app closes.
-    var mode: NewChatMode?
+    /// The mode chosen for a new chat. It goes when the app closes. Read only
+    /// through `mode(on:onPi:)`: what it was chosen for may have changed while
+    /// the user looked at something else.
+    private var chosenMode: NewChatMode?
     /// Send is on its way.
     var sending = false
     /// The chat's draft this one went into when its chat started.
@@ -38,10 +40,25 @@ final class Draft {
         self.text = self.text.isEmpty ? text : text + "\n" + self.text
     }
 
+    /// The mode chosen for a new chat, if it holds for one that starts there.
+    func mode(on place: Place, onPi: Bool) -> ModeChoice? {
+        chosenMode?.kept(on: place, onPi: onPi)?.choice
+    }
+
+    func choose(_ mode: ModeChoice?, on place: Place, onPi: Bool) {
+        chosenMode = mode.map { NewChatMode(choice: $0, place: place, onPi: onPi) }
+    }
+
+    /// The new chat goes there now: a mode that doesn't hold for it is gone for
+    /// good, also when the user changes back.
+    func settleMode(on place: Place, onPi: Bool) {
+        chosenMode = chosenMode?.kept(on: place, onPi: onPi)
+    }
+
     /// A mode chosen for a new chat stays with what is written. Without that,
     /// the next one starts in the usual mode.
     func forgetUnusedMode() {
-        if !hasText, staged.isEmpty { mode = nil }
+        if !hasText, staged.isEmpty { chosenMode = nil }
     }
 
     /// Sends what is written now. Only when `work` got it through does it

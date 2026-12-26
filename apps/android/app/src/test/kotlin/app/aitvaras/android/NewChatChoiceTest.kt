@@ -186,6 +186,17 @@ class NewChatChoiceTest {
         }
     }
 
+    /** Full access for one device isn't Full access for another. */
+    @Test
+    fun theChosenModeIsForOneDevice() {
+        val session = session(listOf(account("claude")), listOf(account("claude")))
+        session.startNewChat("general")
+        val usual = session.on("b").mode
+        session.on("a").choose(ChatMode.FULL_ACCESS)
+        assertEquals(ChatMode.FULL_ACCESS, session.on("a").mode)
+        assertEquals(usual, session.on("b").mode)
+    }
+
     /** The defaults of the next project can't be read: it doesn't get the mode of the one before. */
     @Test
     fun anUnreadProjectStartsInAsk() {
