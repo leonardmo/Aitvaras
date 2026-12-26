@@ -180,7 +180,7 @@ How the list matches (`needs_allowed` in `aitvaras-commands`; #543):
   until they turn it off, as with every agent (`chat.md`, "Modes").
 - **Leaving the sandbox is a separate choice** in the same menu, with a warning
   that says what the agent can then reach. Only the user can make it, in a chat
-  they started, and the chat header says so. It is offered only
+  they started that isn't a subchat, and the chat header says so. It is offered only
   together with Full access and ends with it. When a chat in Full access changes
   between Pi and another agent, it goes back to its previous mode, so that
   nobody leaves the sandbox by picking a model.

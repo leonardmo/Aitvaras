@@ -951,7 +951,8 @@ command comes with something they can judge.
   the sandbox (`run_outside_sandbox`): that always shows a card with its
   warnings (D30), in every mode, Full access included, can't be granted
   for later, and is logged. Full access turns the sandbox off for a whole
-  chat, only in chats the user started, and the chat header says so. With Pi
+  chat, only in chats the user started that aren't subchats (D34), and the chat
+  header says so. With Pi
   Full access stays inside, whatever its model counts as; leaving is a
   separate choice of the user's with a warning, because weaker models make
   more mistakes. It

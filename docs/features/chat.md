@@ -413,7 +413,7 @@ issues from that app that are still wanted.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
     In chats Aitvaras started and in subchats it stays inside, and with Pi too, unless
-    the user makes that separate choice
+    the user makes that separate choice (never in a subchat)
     ([local-models.md](local-models.md), "Full access").
 - **A message into the running turn.** While a turn runs, Send (Return)
   gives the message to the agent without stopping it. The agent reads it at
@@ -998,15 +998,16 @@ entry to start another.
 - **Never more than the parent, at any time.** A subchat's mode counts only up
   to its parent's: when the parent goes back to Ask, its subchats ask too, from
   the next call on. The mode picker greys what is above and says why. The
-  parent's Plan toggle (#133) holds for them as well.
+  parent's Plan toggle (#133) holds for them as well: while the parent plans, a
+  subchat's plan can't be approved, and its card says why.
 - **A new subchat starts in Ask or Auto.** The user can pick Full access in it
   while the parent has it, and it ends with the parent's at the latest.
 - **Always in the sandbox** (D31), also in Full access, with Pi, and when the user
   started it with "New subchat". Leaving it isn't offered.
-- **On another device** the parent's last known mode counts. When its Full access
-  ends travels with it, and the subchat's device applies that itself, so it also
-  ends while the parent's device sleeps. If that device has never learned the
-  parent's mode, the subchat is in Ask.
+- **On another device** the parent's last known mode counts. With Full access
+  travel its end and the mode that comes after it, and the subchat's device
+  applies both itself, also while the parent's device sleeps. A mode that isn't
+  known, the parent's or the one after Full access, counts as Ask.
 - Grants for a project apply as in every chat of it. Neither chat gets the
   other's title grant, open cards or allowed hosts. Picking Full access in the
   parent answers none of a subchat's cards.
@@ -1021,6 +1022,7 @@ entry to start another.
 **Talking to each other.** The start connects the two in both directions
 ("Conversations", "Wake-ups"), so neither asks before a message. The connection
 lasts as long as the subchat has its parent, also while one of them is archived.
+It isn't in Settings → Permissions, because it ends only with one of the two.
 
 **Reports.** The app itself tells the parent what became of a subchat, whatever
 its agent did. No model writes them.
@@ -1031,7 +1033,7 @@ its agent did. No model writes them.
 | It failed, or the agent process ended | the reason | yes |
 | Nothing for 2 minutes ("Is it really working?") | that it isn't responding, once | yes |
 | Usage limit | the limit, and when it goes on by itself | no |
-| Stopped or deleted by the user | that | no |
+| Stopped, archived or deleted by the user | that, and which of the parent's messages it didn't read | no, unless the parent waits for an answer |
 
 - Each turn has one report, also after a restart or while the other device was
   away: it is stored with the end of the turn and delivered like a message.
@@ -1056,7 +1058,8 @@ its agent did. No model writes them.
   allows nothing.
 
 **Configuration proposals** (D16) of a subchat go the same way: the parent can
-turn one down with a reason or pass it on. Only the user approves. Today a chat
+turn one down with a reason or pass it on, with the same two tools. Only the user
+approves. Today a chat
 the user didn't start can't propose at all; a subchat can, because its proposals
 reach the user only this way.
 
@@ -1080,10 +1083,11 @@ tokens, and the agent doesn't see them.
   also cancels approved starts that still wait for their device; open start cards
   stay open.
 - **Archiving** the parent doesn't archive its subchats. They stand in the list
-  like normal chats until the parent is back.
+  like normal chats until the parent is back. A subchat that is archived is never
+  woken: a message to it fails at once and says so.
 - **Deleting** the parent keeps them as normal chats that report to nobody. The
-  deletion gives them no new rights: each keeps the mode that counted at that
-  moment, and Full access ends. From then on they follow the rules of any chat,
+  deletion gives them no new rights: each keeps the mode and the Plan toggle that
+  counted at that moment, and Full access ends. From then on they follow the rules of any chat,
   so a later Full access is the user's own pick. The delete card says that the
   subchats stay. Deleting a subchat leaves the parent.
 - **Move.** The parent can move between turns once no start is waiting. Its
