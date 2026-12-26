@@ -298,7 +298,7 @@ private fun TranscriptList(
                 horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Symbol(R.drawable.sym_arrow_downward, size = 18.dp)
-                Text("Jump to latest", color = T.Color.Text.primary(), style = TypeRole.Footnote.style(T.FontWeight.semibold))
+                Text(if (transcript.newer > 0) "Jump to latest (${transcript.newer} new)" else "Jump to latest", color = T.Color.Text.primary(), style = TypeRole.Footnote.style(T.FontWeight.semibold))
             }
         }
     }

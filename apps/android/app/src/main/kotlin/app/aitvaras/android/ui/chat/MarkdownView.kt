@@ -1,7 +1,7 @@
 package app.aitvaras.android.ui.chat
 
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.geometry.Size
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,14 +22,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -41,6 +47,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
@@ -48,7 +55,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import app.aitvaras.android.ui.LineButton
+import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.io.File
@@ -127,7 +137,7 @@ private fun Kind(kind: MdBlockKind, color: Color) {
                 }.value,
             ).copy(fontWeight = T.FontWeight.semibold),
         )
-        is MdBlockKind.Code -> CodeBlock(if (kind.cut) kind.code + "\n…" else kind.code)
+        is MdBlockKind.Code -> CodeCard(kind)
         is MdBlockKind.Math -> CodeBlock(kind.tex)
         is MdBlockKind.Table -> Table(kind)
         is MdBlockKind.Image -> ImageLine(kind)
@@ -148,13 +158,36 @@ internal fun shortened(code: String): String {
     return code.take(end) + "\n…"
 }
 
+/** Code of an answer: its language and Copy above it, which copies what the block has in full. */
+@Composable
+private fun CodeCard(block: MdBlockKind.Code) {
+    val context = LocalContext.current
+    var copied by remember(block.code) { mutableStateOf(false) }
+    val shape = RoundedCornerShape(T.Radius.lg)
+    Column(Modifier.fillMaxWidth().clip(shape).background(T.Color.Surface.code()).border(1.dp, T.Color.Line.separator(), shape)) {
+        Row(Modifier.padding(start = T.Space.md, end = T.Space.xs), verticalAlignment = Alignment.CenterVertically) {
+            Text(block.language.orEmpty(), Modifier.weight(1f), color = T.Color.Text.secondary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
+            LineButton(if (copied) "Copied" else "Copy") {
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Code", block.code))
+                copied = true
+            }
+        }
+        CodeText(if (block.cut) block.code + "\n…" else block.code, T.Color.Text.primary(), Modifier.padding(bottom = T.Space.md))
+    }
+}
+
 /** Code never wraps: it scrolls sideways in its own block. */
 @Composable
 fun CodeBlock(code: String, modifier: Modifier = Modifier, color: Color = T.Color.Text.primary()) {
     val shape = RoundedCornerShape(T.Radius.lg)
-    Box(modifier.fillMaxWidth().clip(shape).background(T.Color.Surface.code()).border(1.dp, T.Color.Line.separator(), shape).horizontalScroll(rememberScrollState())) {
-        Text(shortened(code.removeSuffix("\n")), Modifier.padding(horizontal = 14.dp, vertical = T.Space.md), color = color, style = monoText(CODE), softWrap = false)
+    Box(modifier.fillMaxWidth().clip(shape).background(T.Color.Surface.code()).border(1.dp, T.Color.Line.separator(), shape)) {
+        CodeText(code, color, Modifier.padding(vertical = T.Space.md))
     }
+}
+
+@Composable
+private fun CodeText(code: String, color: Color, modifier: Modifier) = Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+    Text(shortened(code.removeSuffix("\n")), modifier.padding(horizontal = T.Space.md), color = color, style = monoText(CODE), softWrap = false)
 }
 
 /** Columns share the width by what is in them; when that isn't enough, the table scrolls sideways. */

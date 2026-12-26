@@ -1,5 +1,6 @@
 package app.aitvaras.android
 
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -21,18 +22,24 @@ import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.chat.RowActions
 import app.aitvaras.android.ui.chat.Rows
+import app.aitvaras.android.ui.chat.TranscriptRowView
 import app.aitvaras.android.ui.chat.TurnPanel
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.aitvaras_viewmodels.ActivityEntry
 import uniffi.aitvaras_viewmodels.ActivityKind
 import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.Markdown
 import uniffi.aitvaras_viewmodels.MarkerTone
+import uniffi.aitvaras_viewmodels.MdBlock
+import uniffi.aitvaras_viewmodels.MdBlockKind
 import uniffi.aitvaras_viewmodels.StuckKind
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TranscriptItem
@@ -85,6 +92,19 @@ class TurnPanelTest {
         assertTrue("above the summary", top("Go") < top("the call") && top("the call") < top("Watered.") && top("Watered.") < top("the answer"))
         compose.onNodeWithText("Details").performClick()
         compose.onAllNodesWithText("the call").assertCountEquals(0)
+    }
+
+    /** transcript-and-cards.md, "Code and pictures". */
+    @Test
+    fun codeOfAnAnswerCanBeCopied() {
+        val code = "let a = 1\nlet b = 2"
+        val answer = Markdown("", listOf(MdBlock(0u, 0u, null, MdBlockKind.Code("rust", code, false))))
+        compose.setContent { AitvarasTheme(dark = false) { TranscriptRowView(TranscriptRow(1uL, TranscriptItem.Assistant(answer, false)), { CardInputs() }, FollowTest.None) } }
+        compose.onNodeWithText("rust").assertExists()
+        compose.onNodeWithText("Copy").performClick()
+        val clipboard = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+        assertEquals(code, clipboard.primaryClip!!.getItemAt(0).text.toString())
+        compose.onNodeWithText("Copied").assertExists()
     }
 
     /** Only silence can be ended here, and only where the chat runs. */
