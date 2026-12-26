@@ -366,13 +366,20 @@ async fn a_shell_grant_never_covers_the_fixed_list() {
         let card = s.pending_card().await;
         assert_eq!(card.blocked, None, "{id}");
         assert_eq!(agent.answers().len(), before, "{id} ran by the grant");
+        // Such a card can't store another one either.
+        assert!(matches!(
+            s.engine
+                .approve(card.id, aitvaras_model::ApprovalScope::Project)
+                .await,
+            Err(aitvaras_policy::DecisionError::OnceOnly)
+        ));
         s.engine
-            .approve(card.id, aitvaras_model::ApprovalScope::Project)
+            .approve(card.id, aitvaras_model::ApprovalScope::Once)
             .await
             .unwrap();
         answered(&agent, before + 1).await;
     }
-    // A grant given on such a card covers nothing either.
+    // Allowed once, the same command asks again.
     request(
         &agent,
         "r6",

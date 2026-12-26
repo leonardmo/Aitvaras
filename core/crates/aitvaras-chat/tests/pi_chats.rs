@@ -286,8 +286,13 @@ async fn a_compound_command_needs_every_part_on_the_list() {
     ask(&pi, "one", "bash", json!({ "command": both }));
     let card = s.pending_card().await;
     assert_eq!(AllowedCommand::from_tool(&card.tool), None);
+    // No entry would let both run, so there is nothing to allow for good.
+    assert!(matches!(
+        s.engine.approve(card.id, ApprovalScope::Project).await,
+        Err(aitvaras_policy::DecisionError::OnceOnly)
+    ));
     s.engine
-        .approve(card.id, ApprovalScope::Project)
+        .approve(card.id, ApprovalScope::Once)
         .await
         .unwrap();
     answered(&pi, 0).await;
@@ -302,7 +307,7 @@ async fn a_compound_command_needs_every_part_on_the_list() {
         .approve(card.id, ApprovalScope::Project)
         .await
         .unwrap();
-    s.wait_until("both entries", |s| (grants(s).len() == 3).then_some(()))
+    s.wait_until("both entries", |s| (grants(s).len() == 2).then_some(()))
         .await;
     answered(&pi, 3).await;
     assert!(runs(&s, &pi, both).await);

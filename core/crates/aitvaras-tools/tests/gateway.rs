@@ -1967,7 +1967,14 @@ async fn running_outside_the_sandbox_cant_be_granted() {
     let command = json!({ "command": "true", "reason": "r" });
     let first = spawn_call(&agent.client, "run_outside_sandbox", command.clone());
     let card = s.pending_card().await;
-    let _ = s.engine.approve(card.id, ApprovalScope::Project).await;
+    assert!(matches!(
+        s.engine.approve(card.id, ApprovalScope::Project).await,
+        Err(DecisionError::OnceOnly)
+    ));
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
     let _ = first.await.unwrap();
     let second = spawn_call(&agent.client, "run_outside_sandbox", command);
     let card = s.pending_card().await;
