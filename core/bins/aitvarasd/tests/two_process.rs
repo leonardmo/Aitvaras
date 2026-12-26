@@ -118,7 +118,7 @@ impl Env {
         cmd
     }
 
-    fn start(&self) -> Server {
+    fn spawn(&self) -> Server {
         let mut child = self
             .command()
             .arg("run")
@@ -135,7 +135,11 @@ impl Env {
                 }
             }
         });
-        let server = Server { child, lines: rx };
+        Server { child, lines: rx }
+    }
+
+    fn start(&self) -> Server {
+        let server = self.spawn();
         server.wait_for_line("aitvarasd started");
         let socket = self.state.join("control.sock");
         let deadline = Instant::now() + WAIT;
@@ -499,6 +503,28 @@ fn the_service_starts_again_after_a_failed_start_and_after_a_kill() {
     // The killed one's socket is still there until this one replaces it.
     wait_until(|| env.cli(&["status"]).0);
     assert_eq!(again.terminate(), 0);
+}
+
+/// Each try copies the whole database, so it doesn't end for systemd to
+/// start it again at once. Stopping it still works.
+#[test]
+fn a_failed_update_of_the_database_waits_before_the_next_try() {
+    let env = Env::new();
+    std::fs::create_dir_all(&env.state).expect("dir");
+    let db = env.state.join("aitvaras.db");
+    let mut conn = rusqlite::Connection::open(&db).expect("open");
+    aitvaras_store::migrate_to(&mut conn, 1).expect("migrate");
+    // The next migration creates this table.
+    conn.execute_batch("CREATE TABLE chats (mine TEXT)")
+        .expect("table");
+    drop(conn);
+    let mut server = env.spawn();
+    server.wait_for_line("restored from its backup");
+    server.wait_for_line("ending in an hour");
+    assert_eq!(server.terminate(), 0);
+    let backups = std::fs::read_dir(env.state.join("backups")).expect("backups");
+    assert_eq!(backups.count(), 1);
+    assert_eq!(user_version(&db), 1);
 }
 
 #[test]

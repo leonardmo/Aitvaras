@@ -33,6 +33,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const IDLE_EVERY: Duration = Duration::from_secs(15);
 /// How often pins are compared with the saved file.
 const SAVE_PEERS_EVERY: Duration = Duration::from_secs(1);
+/// After a migration that failed.
+const MIGRATE_AGAIN: Duration = Duration::from_secs(60 * 60);
 /// After the control socket couldn't take a connection.
 const ACCEPT_AGAIN: Duration = Duration::from_secs(1);
 
@@ -76,7 +78,7 @@ impl DaemonError {
     /// full disk, or a newer version may fix it.
     pub fn code(&self) -> u8 {
         match self {
-            // Each try would copy the half-updated database once more.
+            // Another try would start from a half-updated database.
             DaemonError::Migrate(MigrateError::NotRestored { .. }) => NEEDS_A_PERSON_EXIT_CODE,
             _ => 1,
         }
@@ -152,6 +154,23 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
                 }
                 MigrateError::NotRestored { backup, .. } => {
                     tracing::error!(error = %e, backup = %backup.display(), "migration failed and the database could not be restored");
+                }
+            }
+            // Each try copies the whole database, and the same version hardly
+            // ever gets further.
+            if matches!(
+                e,
+                MigrateError::Restored { .. } | MigrateError::NotRestored { .. }
+            ) {
+                let wait = async {
+                    tracing::error!("ending in an hour; restart aitvarasd to try again now");
+                    tokio::time::sleep(MIGRATE_AGAIN).await;
+                };
+                tokio::select! {
+                    // First, so that it listens before the log says so.
+                    biased;
+                    () = shutdown_signal() => return Ok(Exit::Stopped),
+                    () = wait => {}
                 }
             }
             return Err(e.into());
