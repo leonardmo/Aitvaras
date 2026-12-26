@@ -243,6 +243,37 @@ class NewChatChoiceTest {
         assertEquals(ChatAgent.CLAUDE_CODE, chat.agent)
     }
 
+    /** An effort alone is a choice, too; it isn't one for the agent a device has instead. */
+    @Test
+    fun theEffortStaysWithWhatItWasChosenFor() {
+        phone.defaults = NewChatDefaultsView("claude", null, "opus", "high", ChatMode.AUTO)
+        val session = session(listOf(account("claude")), listOf(account("codex", ChatAgent.CODEX)))
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.draft = "Plan the garden"
+        assertEquals("high", chat.effort)
+        assertEquals("", session.on("b").effort)
+        session.on("a").effort = "low"
+        session.leaveNewChat()
+        session.startNewChat()
+        assertEquals("opus" to "low", chat.model to chat.effort)
+    }
+
+    /** Written while a local model was the default: a cloud agent as the new one doesn't get it. */
+    @Test
+    fun textForALocalDefaultStaysLocal() {
+        phone.defaults = NewChatDefaultsView("pi", null, "server/a", "", ChatMode.ASK)
+        val session = session(listOf(account("claude")), emptyList(), listOf(modelServer(serverModel("a"))))
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.draft = "Plan the garden"
+        session.leaveNewChat()
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.FULL_ACCESS)
+        session.startNewChat()
+        assertEquals(ChatAgent.PI to "server/a", chat.agent to chat.model)
+        assertEquals(ChatMode.ASK, chat.mode)
+    }
+
     /** Full access for one device isn't Full access for another. */
     @Test
     fun chosenFullAccessIsForOneDevice() {

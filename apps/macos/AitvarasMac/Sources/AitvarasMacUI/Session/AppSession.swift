@@ -25,7 +25,7 @@ public final class AppSession {
     public let updates: UpdatesModel
     /// This Mac's agents, their accounts and sign-ins (#344); `nil` until
     /// the core sent them.
-    private(set) var agents: AgentsView?
+    var agents: AgentsView?
     /// This Mac's agents' usage limits.
     private var usage: [AgentUsage] = []
     public private(set) var activityRetentionRevision: UInt64 = 0
@@ -714,7 +714,19 @@ public final class AppSession {
             }
             return
         }
-        if newChatDefaults[id] != choice { newChatDefaults[id] = choice }
+        guard newChatDefaults[id] != choice else { return }
+        if let before = newChatDefaults[id], before.agent == .pi, choice.agent != .pi { keepLocal(before, in: id) }
+        newChatDefaults[id] = choice
+    }
+
+    /// What was written while the default was a local model stays with it: it
+    /// must not reach a cloud agent because the default changed.
+    private func keepLocal(_ standard: ModelChoice, in project: String) {
+        let draft = drafts[.newChat(project: project == generalProjectId ? nil : project)]
+        guard draft.pick.choice == nil, draft.hasText || !draft.staged.isEmpty else { return }
+        let place = newChatPlace(draft.pick, in: project)
+        let shown = newChoice(draft.pick, standard: standard, on: place)
+        if shown.agent == .pi { draft.pick.pick(shown, on: place) }
     }
 
     /// `nil` while it isn't known.

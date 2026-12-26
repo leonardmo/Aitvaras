@@ -293,6 +293,14 @@ extension AppSession {
         return "\(name) has no folder for this project."
     }
 
+    /// That, and what the user can do about it.
+    func newChatNotice(_ pick: NewChatPick, in project: String?) -> String? {
+        guard let problem = newChatProblem(pick, in: project) else { return nil }
+        let place = newChatPlace(pick, in: project)
+        let others = places(for: project).contains { $0 != place }
+        return problem + (others ? " The message waits; you can also choose another device." : " The message waits.")
+    }
+
     /// Whether it's certain where and on what the new chat runs. A default
     /// that isn't read yet may be a local model.
     func canStartNewChat(_ pick: NewChatPick, in project: String?) -> Bool {
