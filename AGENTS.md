@@ -139,6 +139,11 @@ reaches every app:
    place in the spec that says so and why; if the spec doesn't, add it there
    first.
 
+The transcript is the strictest case: the same chat shows the same rows, panels
+and words on every device. Its cases are in `design/turns.json`, which every
+app's tests run. A change to what a turn, a card or a summary shows starts with
+a case there.
+
 `make design` finds what the compiler can't: new hard-coded values, and state
 of the core that one app shows and another never reads
 (`docs/features/design-system.md`, "Checks"). An entry in

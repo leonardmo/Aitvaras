@@ -31,6 +31,7 @@ import org.robolectric.annotation.GraphicsMode
 import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.MarkerTone
+import uniffi.aitvaras_viewmodels.MemoryRow
 import uniffi.aitvaras_viewmodels.MemoryUndoView
 import uniffi.aitvaras_viewmodels.QuestionAnswer
 import uniffi.aitvaras_viewmodels.TranscriptItem
@@ -55,6 +56,10 @@ class FollowTest {
         override fun cancelMessage(id: String) {}
         override fun undoMemory(change: MemoryUndoView) {}
         override fun openMemory() {}
+        override fun forgetMemory(memory: MemoryRow) {}
+        override fun editMemory(memory: MemoryRow) {}
+        override val allowProposalAgain: ((String, UInt) -> Unit)? = null
+        override val stopAndContinue: (() -> Unit)? = null
         override fun openFile(seq: ULong, file: AttachmentView) {}
         override val filesStayOn: String? = null
     }

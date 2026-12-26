@@ -264,7 +264,7 @@ private fun Files(session: Session, project: ProjectRow) {
         }
         "runs" -> Sheet("New chats run on", { choosing = null }) {
             OptionList(
-                listOf<Option<NewChatsRunOn>>(Option(NewChatsRunOn.ThisDevice, "The device you start them on", "From this phone: the first one that can be reached.")) +
+                listOf<Option<NewChatsRunOn>>(Option(NewChatsRunOn.ThisDevice, "The device you start them on", "From this phone: the device the project was created on.")) +
                     session.devices.map { Option(NewChatsRunOn.Device(it.id), it.row.name) },
                 runsOn,
             ) {

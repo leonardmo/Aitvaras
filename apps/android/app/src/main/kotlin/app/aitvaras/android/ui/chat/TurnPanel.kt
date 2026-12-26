@@ -1,20 +1,15 @@
 package app.aitvaras.android.ui.chat
 
-import androidx.compose.animation.togetherWith
-import androidx.compose.ui.util.lerp
-import androidx.compose.ui.geometry.Size
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.text.TextStyle
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -55,10 +51,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -68,19 +66,23 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.session.TurnStage
 import app.aitvaras.android.session.TurnWords
+import app.aitvaras.android.session.clock
+import app.aitvaras.android.session.hasDetails
 import app.aitvaras.android.session.isActive
+import app.aitvaras.android.session.isBad
+import app.aitvaras.android.session.stopsBy
 import app.aitvaras.android.ui.AitvarasButton
-import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.DotState
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Surfaces
@@ -96,7 +98,6 @@ import app.aitvaras.android.ui.surface
 import app.aitvaras.tokens.AitvarasMotion
 import app.aitvaras.tokens.AitvarasMotion.Activity as Moves
 import app.aitvaras.tokens.AitvarasTokens as T
-import java.time.Duration
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -105,16 +106,10 @@ import uniffi.aitvaras_viewmodels.ActivityEntry
 import uniffi.aitvaras_viewmodels.ActivityKind
 import uniffi.aitvaras_viewmodels.ActivityStep
 import uniffi.aitvaras_viewmodels.ActivityStepState
+import uniffi.aitvaras_viewmodels.StuckKind
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
-
-/** "0:07", "12:30", "1:02:05". */
-fun clock(ms: Long): String {
-    val seconds = (ms / 1000).coerceAtLeast(0)
-    val hours = seconds / 3600
-    return if (hours > 0) "%d:%02d:%02d".format(hours, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)
-}
 
 /** The time now, renewed each second while something counts. */
 @Composable
@@ -129,12 +124,8 @@ fun secondsNow(counts: Boolean): Long {
     return now
 }
 
-/** How long a turn worked, without the time it waited for the user. */
-fun TurnActivity.workedMs(now: Long): Long? =
-    startedMs?.let { started -> ((stoppedMs?.toLong() ?: now) - started.toLong() - waitedMs.toLong()).coerceAtLeast(0) }
-
 /** Numbers that count without making the line jump. */
-private fun TextStyle.steady() = copy(fontFeatureSettings = "tnum")
+internal fun TextStyle.steady() = copy(fontFeatureSettings = "tnum")
 
 /** How the pill, the panel's surface and its content fade while one becomes the other. */
 internal class PanelMoves private constructor(val pill: AitvarasMotion.Track, val surface: AitvarasMotion.Track, val content: AitvarasMotion.Track) {
@@ -153,11 +144,24 @@ private class Shape {
 
 /**
  * What the agent does in one turn (activity-panel.md): the working pill, which
- * opens in place. One shape changes between them. [grew] hears by how many
- * pixels it got higher, so the list can keep its top where it is.
+ * opens in place, and after the turn its summary. One shape changes between
+ * pill and panel. [grew] hears by how many pixels it got higher, so the list
+ * can keep its top where it is. [stop] ends a silent turn and goes on; a copy
+ * has none.
  */
 @Composable
-fun TurnPanel(activity: TurnActivity, modifier: Modifier = Modifier, starts: Boolean = false, memory: PanelMemory? = null, grew: (Float) -> Unit = {}) {
+fun TurnPanel(
+    activity: TurnActivity, modifier: Modifier = Modifier, starts: Boolean = false, memory: PanelMemory? = null, detailsOpen: Boolean = false,
+    toggleDetails: () -> Unit = {}, stop: (() -> Unit)? = null, grew: (Float) -> Unit = {},
+) {
+    if (!activity.phase.isActive) TurnSummary(activity, detailsOpen, toggleDetails, modifier)
+    else RunningTurn(activity, modifier, starts, memory, detailsOpen, toggleDetails, stop, grew)
+}
+
+@Composable
+private fun RunningTurn(
+    activity: TurnActivity, modifier: Modifier, starts: Boolean, memory: PanelMemory?, detailsOpen: Boolean, toggleDetails: () -> Unit, stop: (() -> Unit)?, grew: (Float) -> Unit,
+) {
     val kept = remember { memory ?: PanelMemory() }
     var wanted by rememberSaveable { mutableStateOf(kept.isOpen(activity) ?: starts) }
     fun want(open: Boolean) {
@@ -190,57 +194,94 @@ fun TurnPanel(activity: TurnActivity, modifier: Modifier = Modifier, starts: Boo
     Layout(
         {
             Box(Modifier.graphicsLayer { alpha = pillSeen }.then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) {
-                WorkingPill(activity, if (activity.panel) ({ want(true) }) else null)
+                WorkingPill(activity, if (activity.panel) ({ want(true) }) else null, if (activity.hasDetails) toggleDetails else null, detailsOpen, stop)
             }
-            Box { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = contentSeen }) { PanelBody(stage) { want(false) } } }
+            // Takes every touch while it is open: the pill still lies behind it.
+            Box(Modifier.pointerInput(Unit) {}) { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = contentSeen }) { PanelBody(stage, detailsOpen, toggleDetails, stop) { want(false) } } }
         },
         modifier.then(if (panelSeen > 0f) Modifier.softShadow(T.Shadow.floating, radius) { panelSeen } else Modifier).clip(RoundedCornerShape(radius))
             .then(if (panelSeen > 0f) Modifier.background(T.Color.Surface.card().copy(alpha = panelSeen)) else Modifier),
     ) { (pill, panel), constraints ->
-        val small = pill.measure(Constraints(maxWidth = constraints.maxWidth))
+        val small = pill.measure(Constraints(minWidth = constraints.maxWidth, maxWidth = constraints.maxWidth))
         val large = panel.measure(Constraints(minWidth = constraints.maxWidth, maxWidth = constraints.maxWidth))
         shape.pill = small.height
         if (large.height > 0) shape.panel = large.height
-        layout(lerp(small.width.toFloat(), constraints.maxWidth.toFloat(), part.value).roundToInt(), shape.at(part.value).roundToInt()) {
-            large.place(0, 0)
+        layout(constraints.maxWidth, shape.at(part.value).roundToInt()) {
+            large.place(0, 0, if (open) 1f else 0f)
             small.place(0, 0)
         }
     }
 }
 
-/** The compact form: what it does now, and for how long. */
+/**
+ * The compact form, as wide as the panel: "Working", what it does now, and for
+ * how long. [open] is missing for a task too small for a panel, whose pill
+ * shows the [details].
+ */
 @Composable
-private fun WorkingPill(activity: TurnActivity, open: (() -> Unit)?) {
-    val over = !activity.phase.isActive
-    val now = secondsNow(activity.phase == TurnPhase.WORKING && activity.stoppedMs == null)
+private fun WorkingPill(activity: TurnActivity, open: (() -> Unit)?, details: (() -> Unit)?, detailsOpen: Boolean, stop: (() -> Unit)?) {
+    val now = secondsNow(activity.phase == TurnPhase.WORKING)
+    val stuck = activity.stopsBy
     val wash = T.Color.workingWash()
-    // Its last sentence may take several lines.
     val shape = RoundedCornerShape(T.Radius.lgTouch)
-    val ground = when (activity.phase) {
-        TurnPhase.WORKING -> Modifier.runningFlow(T.Duration.runningCycle * 2, wash).border(0.5.dp, T.Color.Line.border(), shape)
-        TurnPhase.WAITING -> Modifier.background(T.Gradient.needsYou().horizontal(), alpha = wash).border(0.5.dp, T.Color.Line.border(), shape)
-        else -> Modifier.background(T.Color.Fill.secondary())
+    val ground = when {
+        stuck != null -> Modifier.background(T.Gradient.stuck().horizontal(), alpha = wash)
+        activity.phase == TurnPhase.WAITING -> Modifier.background(T.Gradient.needsYou().horizontal(), alpha = wash)
+        else -> Modifier.runningFlow(T.Duration.runningCycle * 2, wash)
     }
-    val ink = if (over) T.Color.Text.secondary() else T.Color.Text.primary()
-    Row(
-        Modifier.clip(shape).then(ground).then(if (open == null) Modifier else Modifier.clickable(onClickLabel = "Show the activity", role = Role.Button, onClick = open))
-            .heightIn(min = 40.dp).padding(start = 14.dp, end = if (open == null) T.Space.lg else 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
+    val press = open ?: details
+    val what = if (open != null) "Show the activity" else if (detailsOpen) "Hide the details" else "Show the details"
+    Column(
+        Modifier.fillMaxWidth().clip(shape).then(ground).border(HAIRLINE, T.Color.Line.border(), shape)
+            .then(if (press == null) Modifier else Modifier.clickable(onClickLabel = what, role = Role.Button, onClick = press)),
     ) {
-        StateDot(activity.phase.dot)
-        Text(
-            TurnWords.doing(activity), Modifier.weight(1f, fill = false).then(if (over) Modifier.padding(vertical = T.Space.s) else Modifier), color = ink,
-            maxLines = if (over) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
-            style = TypeRole.Body.style(if (over) T.FontWeight.regular else T.FontWeight.medium),
-        )
-        activity.workedMs(now)?.let { Text(clock(it), color = T.Color.Text.secondary(), maxLines = 1, style = TypeRole.Body.style().steady()) }
-        if (open != null) Box(Modifier.size(20.dp).background(T.Color.Fill.secondary(), CircleShape), contentAlignment = Alignment.Center) {
-            Symbol(R.drawable.sym_open_in_full, tint = T.Color.Text.secondary(), size = 12.dp)
+        Row(
+            Modifier.heightIn(min = 40.dp).padding(start = 14.dp, end = if (open == null) 14.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StateDot(activity.dot)
+            val call = if (stuck == null) TurnWords.runningCall(activity, now) else null
+            val doing = call?.let { RequestContent.visible(it.first) } ?: TurnWords.doing(activity)
+            // Alone it may take all lines it needs.
+            Text(
+                TurnWords.title(activity, now), if (doing == null) Modifier.weight(1f).padding(vertical = T.Space.xs) else Modifier, color = T.Color.Text.primary(),
+                style = TypeRole.Footnote.style(T.FontWeight.semibold).steady(),
+            )
+            if (doing != null) Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+                Text(doing, Modifier.weight(1f, fill = false), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
+                if (call != null) Text(
+                    call.second, Modifier.semantics { contentDescription = "running for ${call.second}" }, color = T.Color.Text.secondary(), maxLines = 1,
+                    style = TypeRole.Footnote.style().steady(),
+                )
+            }
+            if (stuck == null) TurnWords.elapsed(activity, now)?.let { Text(it, color = T.Color.Text.secondary(), maxLines = 1, style = TypeRole.Footnote.style().steady()) }
+            if (open != null) Box(Modifier.size(20.dp).background(T.Color.Fill.secondary(), CircleShape), contentAlignment = Alignment.Center) {
+                Symbol(R.drawable.sym_open_in_full, tint = T.Color.Text.secondary(), size = 12.dp)
+            }
         }
+        StopAndContinue(activity, stop, Modifier.padding(start = T.Space.s, bottom = T.Space.xs))
     }
 }
 
-private val TurnPhase.dot
+/** The one thing to do about a silent agent, on a line of its own: beside the title there is no room. Nothing stops it by itself. */
+@Composable
+private fun StopAndContinue(activity: TurnActivity, stop: (() -> Unit)?, modifier: Modifier) {
+    if (stop == null || activity.stopsBy?.kind != StuckKind.SILENT) return
+    var asked by remember { mutableStateOf(false) }
+    LaunchedEffect(asked) {
+        // It comes back when nothing came of it.
+        if (asked) delay(8_000)
+        asked = false
+    }
+    AitvarasButton("Stop and continue", modifier, enabled = !asked, small = true) {
+        asked = true
+        stop()
+    }
+}
+
+private val TurnActivity.dot get() = if (stopsBy != null) DotState.Stuck else phase.dot
+
+internal val TurnPhase.dot
     get() = when (this) {
         TurnPhase.WORKING -> DotState.Running
         TurnPhase.WAITING -> DotState.NeedsYou
@@ -249,84 +290,71 @@ private val TurnPhase.dot
         TurnPhase.FAILED -> DotState.Failed
     }
 
+/** The edge of the pill, the panel and the summary. */
+internal val HAIRLINE = 0.5.dp
 private val STAGE = 146.dp
 
 @Composable
-private fun PanelBody(stage: TurnStage, close: () -> Unit) {
+private fun PanelBody(stage: TurnStage, detailsOpen: Boolean, toggleDetails: () -> Unit, stop: (() -> Unit)?, close: () -> Unit) {
     val activity = stage.activity
-    val done by animateFloatAsState(if (activity.phase == TurnPhase.FINISHED) 1f else 0f, Moves.Finish.progressDoneOpacity.spec(), label = "done")
-    var history by rememberSaveable { mutableStateOf(false) }
+    val stuck = activity.stopsBy != null
     val gloss = T.Color.Surface.gloss()
-    val tint = T.Color.State.finishedTint()
     val large = LocalDensity.current.fontScale.coerceAtLeast(1f)
     Column(
-        Modifier.fillMaxWidth().drawBehind {
+        Modifier.fillMaxWidth().then(if (stuck) Modifier.background(T.Gradient.stuck().horizontal(), alpha = T.Color.workingWash() * 0.55f) else Modifier).drawBehind {
             drawRect(Brush.verticalGradient(0f to gloss, 0.55f to gloss.copy(alpha = 0f)))
-            drawRect(tint, alpha = done)
-        }.border(0.5.dp, T.Color.Line.separator(), RoundedCornerShape(T.Radius.lg)),
+        }.border(HAIRLINE, T.Color.Line.separator(), RoundedCornerShape(T.Radius.lg)),
     ) {
-        Head(activity, done, close)
+        Head(activity, close)
+        StopAndContinue(activity, stop, Modifier.padding(start = T.Space.s, bottom = T.Space.s))
         if (activity.steps.isNotEmpty()) {
-            Progress(activity, done)
-            Steps(activity.steps)
+            Progress(activity)
+            Steps(activity.steps, stuck)
         }
         Box {
             Column {
                 ToolBar(stage)
-                Box(Modifier.padding(horizontal = T.Space.md).fillMaxWidth().height(STAGE * large).clip(RoundedCornerShape(T.Radius.sm))) { StageBox(stage, history) }
+                Box(Modifier.padding(horizontal = T.Space.md).fillMaxWidth().height(STAGE * large).clip(RoundedCornerShape(T.Radius.sm))) { StageBox(stage) }
             }
             stage.landing?.let { shown ->
                 val lands = remember(shown.id) { stage.lands }
-                if (history || !lands) SideEffect { stage.landing = null } else key(shown.id) { Landing(shown.dark, stage.bubbles.lastOrNull()?.dark ?: shown.dark, stage.bubbles.size) { stage.landing = null } }
+                if (!lands) SideEffect { stage.landing = null } else key(shown.id) { Landing(shown.dark, stage.bubbles.lastOrNull()?.dark ?: shown.dark, stage.bubbles.size) { stage.landing = null } }
             }
         }
         Row(Modifier.padding(start = T.Space.md, end = T.Space.s, top = T.Space.sm, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
             val said = TurnWords.narration(activity).orEmpty()
-            // What came of it is never cut.
-            if (activity.phase.isActive) Narration(said, Modifier.weight(1f).height(42.dp * large))
-            else Text(said, Modifier.weight(1f).heightIn(min = 42.dp * large), color = T.Color.Text.primary(), style = TypeRole.Row.style())
-            AitvarasButton("History", kind = if (history) ButtonKind.Secondary else ButtonKind.Plain, small = true) { history = !history }
+            Narration(said, Modifier.weight(1f).height(42.dp * large))
+            if (activity.hasDetails) DetailsButton(detailsOpen, toggleDetails)
         }
     }
 }
 
 @Composable
-private fun Head(activity: TurnActivity, done: Float, close: () -> Unit) {
-    val now = secondsNow(activity.phase == TurnPhase.WORKING && activity.stoppedMs == null)
+private fun Head(activity: TurnActivity, close: () -> Unit) {
+    val now = secondsNow(activity.phase == TurnPhase.WORKING)
     Row(
         Modifier.fillMaxWidth().clickable(onClickLabel = "Show less", role = Role.Button, onClick = close).heightIn(min = 40.dp).padding(horizontal = T.Space.md),
         horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
     ) {
-        val (dusk, green) = T.Gradient.dusk().diagonal() to T.Gradient.finished().diagonal()
         Box(
-            Modifier.size(20.dp).clip(RoundedCornerShape(T.Radius.sm * 0.75f)).drawBehind {
-                drawRect(dusk)
-                drawRect(green, alpha = done)
-            },
+            Modifier.size(20.dp).clip(RoundedCornerShape(T.Radius.sm * 0.75f)).background((if (activity.stopsBy == null) T.Gradient.dusk() else T.Gradient.stuck()).diagonal()),
             contentAlignment = Alignment.Center,
         ) { Symbol(R.drawable.sym_vital_signs, tint = Color.White, size = 13.dp) }
-        Text(TurnWords.title(activity.phase), Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Row.style(T.FontWeight.semibold))
-        val steps = activity.steps
-        Text(
-            listOfNotNull(if (steps.isEmpty()) null else "${steps.count { it.state == ActivityStepState.DONE }} of ${steps.size}", activity.workedMs(now)?.let(::clock)).joinToString(", "),
-            color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().steady(),
-        )
+        Text(TurnWords.title(activity, now), Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Row.style(T.FontWeight.semibold).steady())
+        Text(TurnWords.meta(activity, now), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().steady())
         Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) { Symbol(R.drawable.sym_close_fullscreen, tint = T.Color.Text.secondary(), size = 13.dp) }
     }
 }
 
 @Composable
-private fun Progress(activity: TurnActivity, done: Float) {
+private fun Progress(activity: TurnActivity) {
     val part by animateFloatAsState(
         activity.steps.count { it.state == ActivityStepState.DONE } / activity.steps.size.toFloat(), Moves.StepAdvance.progressFillScaleX.spec(), label = "progress",
     )
-    val (dusk, green) = T.Gradient.dusk().horizontal() to T.Gradient.finished().horizontal()
+    val dusk = T.Gradient.dusk().horizontal()
     Box(
         Modifier.padding(horizontal = T.Space.md).padding(bottom = 6.dp).fillMaxWidth().height(3.dp).clip(CircleShape).background(T.Color.Fill.secondary()).drawBehind {
-            clipRect(right = size.width * part) {
-                drawRect(dusk)
-                drawRect(green, alpha = done)
-            }
+            clipRect(right = size.width * part) { drawRect(dusk) }
         },
     )
 }
@@ -334,7 +362,7 @@ private fun Progress(activity: TurnActivity, done: Float) {
 private const val MOST_STEPS = 6
 
 @Composable
-private fun Steps(steps: List<ActivityStep>) {
+private fun Steps(steps: List<ActivityStep>, stuck: Boolean) {
     val large = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val scroll = rememberScrollState()
     val active = steps.indexOfFirst { it.state != ActivityStepState.DONE }.let { if (it < 0) steps.size - 1 else it }
@@ -366,7 +394,7 @@ private fun Steps(steps: List<ActivityStep>) {
                     },
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                StepMark(step.state)
+                StepMark(step.state, stuck)
                 Text(
                     step.text, color = if (step.state == ActivityStepState.PENDING) T.Color.Text.secondary() else T.Color.Text.primary(), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = TypeRole.Row.style(if (on) T.FontWeight.medium else T.FontWeight.regular),
@@ -378,11 +406,11 @@ private fun Steps(steps: List<ActivityStep>) {
 
 /** A check, the running dot, or a ring. */
 @Composable
-internal fun StepMark(state: ActivityStepState) {
+internal fun StepMark(state: ActivityStepState, stuck: Boolean = false) {
     val size = Modifier.size(T.Icon.stepMarkTouch)
     when (state) {
         ActivityStepState.DONE -> Box(size.background(T.Gradient.finished().diagonal(), CircleShape), contentAlignment = Alignment.Center) { Symbol(R.drawable.sym_check, tint = Color.White, size = 12.dp) }
-        ActivityStepState.ACTIVE -> StateDot(DotState.Running, size = T.Icon.stepMarkTouch)
+        ActivityStepState.ACTIVE -> StateDot(if (stuck) DotState.Stuck else DotState.Running, size = T.Icon.stepMarkTouch)
         ActivityStepState.PENDING -> Box(size.border(1.5.dp, T.Color.Line.border(), CircleShape))
     }
 }
@@ -397,7 +425,6 @@ private fun symbolOf(kind: ActivityKind, name: String) = when (kind) {
     ActivityKind.OTHER, ActivityKind.NARRATION -> toolSymbol(name)
 }
 
-private val HAIRLINE = 0.5.dp
 private val BUBBLE = 28.dp
 private val BAR = 48.dp
 
@@ -484,60 +511,65 @@ private fun Landing(dark: Boolean, ontoDark: Boolean, bubbles: Int, landed: () -
     }
 }
 
-/** The live view of the current call; between calls the model's thinking; the history while that is open. */
+/** The live view of the current call; between calls the model's thinking. */
 @Composable
-private fun StageBox(stage: TurnStage, history: Boolean) {
-    val activity = stage.activity
+private fun StageBox(stage: TurnStage) {
     val rise = with(LocalDensity.current) { Moves.LiveOpen.liveOffsetY.start.dp.roundToPx() }
-    Crossfade(if (history) 2 else if (activity.phase.isActive) 0 else 1, animationSpec = Moves.HistoryToggle.stageIncomingOpacity.spec(), label = "stage") { shown ->
-        when (shown) {
-            0 -> Box(Modifier.fillMaxSize()) {
-                Idle(stage)
-                AnimatedContent(
-                    stage.live, contentKey = { it?.id }, label = "live",
-                    transitionSpec = {
-                        fadeIn(Moves.LiveOpen.liveOpacity.spec()) + slideInVertically(Moves.LiveOpen.liveOffsetY.spec()) { rise } togetherWith
-                            fadeOut(Moves.LiveToToolbar.liveContentOpacity.spec())
-                    },
-                ) { live -> if (live != null) LiveView(live.calls, live.dark) else Spacer(Modifier.fillMaxSize()) }
-            }
-            1 -> Summary(activity)
-            else -> History(activity.entries, TurnWords.earlier(activity))
-        }
+    Box(Modifier.fillMaxSize()) {
+        Idle(stage)
+        AnimatedContent(
+            stage.live, contentKey = { it?.id }, label = "live",
+            transitionSpec = {
+                fadeIn(Moves.LiveOpen.liveOpacity.spec()) + slideInVertically(Moves.LiveOpen.liveOffsetY.spec()) { rise } togetherWith
+                    fadeOut(Moves.LiveToToolbar.liveContentOpacity.spec())
+            },
+        ) { live -> if (live != null) LiveView(live.calls, live.dark, stage.activity) else Spacer(Modifier.fillMaxSize()) }
     }
 }
 
+/** Between calls: the model's thinking, else the last calls and what came of them, else what is next. */
 @Composable
 private fun Idle(stage: TurnStage) {
-    val waits = stage.activity.phase == TurnPhase.WAITING
+    val activity = stage.activity
+    val waits = activity.phase == TurnPhase.WAITING
+    val stuck = activity.stopsBy != null
     val wash = T.Color.workingWash() * 0.55f
-    val ground = if (waits) Modifier.background(T.Gradient.needsYou().horizontal(), alpha = wash) else Modifier.runningFlow(T.Duration.runningCycle * 3, wash)
+    val ground = when {
+        waits -> Modifier.background(T.Gradient.needsYou().horizontal(), alpha = wash)
+        stuck -> Modifier.background(T.Gradient.stuck().horizontal(), alpha = wash)
+        else -> Modifier.runningFlow(T.Duration.runningCycle * 3, wash)
+    }
     Column(Modifier.fillMaxSize().then(ground).padding(horizontal = T.Space.md, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(T.Space.s)) {
         Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
-            StateDot(if (waits) DotState.NeedsYou else DotState.Running)
-            Text(if (waits) "Waiting for you" else "Thinking", color = T.Color.Text.primary(), style = TypeRole.Footnote.style(T.FontWeight.semibold))
-            if (!waits) {
+            StateDot(activity.dot)
+            // The head has the reason.
+            Text(if (waits) "Waiting for you" else if (stuck) "Not responding" else "Thinking", color = T.Color.Text.primary(), style = TypeRole.Footnote.style(T.FontWeight.semibold))
+            if (!waits && !stuck) {
                 secondsNow(true)
                 Text(clock(SystemClock.uptimeMillis() - stage.idleSince), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().steady())
             }
         }
-        stage.activity.thinking?.let {
-            Text(it.trim(), color = T.Color.Text.primary(), maxLines = 5, overflow = TextOverflow.StartEllipsis, style = TypeRole.Footnote.style())
-        }
+        val thinking = activity.thinking
+        val recent = TurnWords.recentCalls(activity)
+        val next = activity.steps.firstOrNull { it.state != ActivityStepState.DONE }
+        if (thinking != null) Text(thinking.trim(), color = T.Color.Text.primary(), maxLines = 5, overflow = TextOverflow.StartEllipsis, style = TypeRole.Footnote.style())
+        else if (recent.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) { for (call in recent) RecentCall(call) }
+        else if (next != null) Text("Next: ${next.text}", color = T.Color.Text.secondary(), maxLines = 2, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
     }
 }
 
+/** "Searched the web: tomatoes   8 results" */
 @Composable
-private fun Summary(activity: TurnActivity) = Column(
-    Modifier.fillMaxSize().background(T.Color.Fill.secondary()).padding(horizontal = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs, Alignment.CenterVertically),
+private fun RecentCall(call: ActivityEntry) = Row(
+    Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(T.Space.s), verticalAlignment = Alignment.CenterVertically,
 ) {
-    val rows = listOfNotNull(
-        activity.workedMs(System.currentTimeMillis())?.let { "Time" to clock(it) }, "Tool calls" to "${activity.calls}",
-        if (activity.files > 0u) "Files changed" to "${activity.files}" else null,
-    )
-    for ((name, value) in rows) Row {
-        Text(name, Modifier.fillMaxWidth(0.42f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-        Text(value, color = T.Color.Text.primary(), style = TypeRole.Footnote.style().steady())
+    Symbol(symbolOf(call.kind, call.name), tint = T.Color.Text.secondary(), size = T.Icon.frameSm)
+    Text(RequestContent.visible(TurnWords.label(call)), Modifier.weight(1f), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = TypeRole.Footnote.style())
+    TurnWords.outcome(call)?.let {
+        Text(
+            RequestContent.visible(it), Modifier.widthIn(max = 120.dp), color = if (call.state.isBad) T.Color.State.failed() else T.Color.Text.secondary(), maxLines = 1,
+            overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(),
+        )
     }
 }
 
@@ -550,7 +582,7 @@ private fun Modifier.actionGround(dark: Boolean) =
 private fun actionInk(dark: Boolean) = if (dark) T.Color.Text.terminal() else T.Color.Text.primary()
 
 @Composable
-private fun LiveView(calls: List<ActivityEntry>, dark: Boolean) {
+private fun LiveView(calls: List<ActivityEntry>, dark: Boolean, activity: TurnActivity) {
     val one = calls.singleOrNull()
     val ink = actionInk(dark)
     val shape = RoundedCornerShape(T.Radius.sm)
@@ -562,16 +594,17 @@ private fun LiveView(calls: List<ActivityEntry>, dark: Boolean) {
                 if (one == null) TurnWords.batch(calls) else if (dark) "Terminal" else RequestContent.visible(TurnWords.label(one)), Modifier.weight(1f), color = ink, maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis, style = TypeRole.Footnote.style(T.FontWeight.semibold),
             )
-            val state = one?.state?.word
+            val now = secondsNow(one?.state == ToolRowState.RUNNING)
+            val state = one?.let { call -> TurnWords.runningTime(call, activity, now)?.let { "running for $it" } ?: call.state?.word }
             if (state != null) Text(
-                state, color = if (one.state == ToolRowState.FAILED) (if (dark) T.Color.Text.terminalFailed() else T.Color.Accent.destructive()) else ink.copy(alpha = 0.7f),
-                style = TypeRole.Footnote.style(),
+                state, maxLines = 1, color = if (one.state == ToolRowState.FAILED) (if (dark) T.Color.Text.terminalFailed() else T.Color.Accent.destructive()) else ink.copy(alpha = 0.7f),
+                style = TypeRole.Footnote.style().steady(),
             )
         }
         if (one == null) {
             val names = calls.map { it.text.ifEmpty { TurnWords.name(it) } }
             Text(
-                RequestContent.visible((names.take(4) + if (names.size > 4) listOf("and ${names.size - 4} more") else emptyList()).joinToString("\n")), color = ink, style = monoText(),
+                RequestContent.visible((names.take(5) + if (names.size > 5) listOf("and ${names.size - 5} more") else emptyList()).joinToString("\n")), color = ink, style = monoText(),
                 overflow = TextOverflow.Ellipsis,
             )
             return@Column
@@ -593,31 +626,6 @@ private val ToolRowState.word
         ToolRowState.NOT_RUN -> "not run"
         ToolRowState.SUCCEEDED -> null
     }
-
-/** One line per entry: when, what it was, its text. The newest is in view. */
-@Composable
-private fun History(entries: List<ActivityEntry>, earlier: String?) {
-    val scroll = rememberScrollState()
-    LaunchedEffect(entries.size, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 2.dp, vertical = T.Space.xs), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (earlier != null) Text(earlier, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-        for (entry in entries) Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-            val says = entry.kind == ActivityKind.NARRATION
-            Text(
-                entry.at?.let { clock(it.toLong() * 1000) }.orEmpty(), Modifier.widthIn(min = 34.dp), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().steady(),
-            )
-            Box(Modifier.size(16.dp, 18.dp), contentAlignment = Alignment.Center) {
-                if (says) Box(Modifier.size(6.dp).background(T.Gradient.dusk().diagonal(), CircleShape))
-                else Box(Modifier.size(16.dp).background(T.Color.Fill.pressed(), CircleShape), contentAlignment = Alignment.Center) { Symbol(symbolOf(entry.kind, entry.name), size = 11.dp) }
-            }
-            val state = entry.state?.takeIf { it != ToolRowState.SUCCEEDED && it != ToolRowState.RUNNING }?.word
-            Text(
-                RequestContent.visible(if (says) entry.text else TurnWords.label(entry)) + (state?.let { ", $it" } ?: ""), Modifier.weight(1f),
-                color = if (says) T.Color.Text.primary() else T.Color.Text.secondary(), style = if (says) TypeRole.Footnote.style() else monoText(T.TextTouch.caption.value).copy(lineHeight = 18.sp),
-            )
-        }
-    }
-}
 
 /** One sentence in a slot of two lines; the next one takes its place. */
 @Composable

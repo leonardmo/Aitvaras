@@ -15,7 +15,14 @@ Decisions: D2, D11, D22.
     ([devices-and-sync.md](devices-and-sync.md))
   - a device selector: where chats may run and whose capabilities they may
     use
-  - "New chats run on": this device, the server, or ask
+  - "New chats run on": this device, the server, or ask. A named device comes
+    first. Otherwise a chat starts on the device in the user's hand if that has
+    agents and the project's folder, else on the device the project was created
+    on (the one that got its first folder), else on one with its folder that can
+    be reached. The phone runs no agents, so there a project starts on the
+    device it was created on, never just on the first in the list. That stays
+    so while the device is away or doesn't let the phone run chats: the page
+    says so, with **Allow…**, instead of quietly starting somewhere else.
   - scopes: which Aitvaras data its agents may read through the gateway
   - MCP servers: global ones switched on or off, plus project-only ones
   - budget caps, optional

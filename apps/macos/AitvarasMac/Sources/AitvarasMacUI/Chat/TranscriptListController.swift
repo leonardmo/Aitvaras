@@ -390,6 +390,15 @@ public final class TranscriptListController: NSObject {
         return (redraw, resize)
     }
 
+    /// What shows, top to bottom: a row's number, or "turn" and its first
+    /// row for a panel. For tests (design/turns.json).
+    var shown: [String] {
+        window.rows.flatMap { row in
+            let placement = placements[row.seq]
+            return [placement?.hidden == true ? nil : "\(row.seq)", placement?.panel.map { "turn \($0)" }].compactMap { $0 }
+        }
+    }
+
     private func updatePanel(_ key: UInt64, _ activity: TurnActivity) {
         if let panel = panels[key] {
             if panel.activity != activity { panel.update(activity) }
