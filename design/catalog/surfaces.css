@@ -161,6 +161,13 @@
 
 /* ---------- composer states, attachments ---------- */
 .s-strip { flex: none; border-radius: var(--radius-lg); border: 1px solid var(--color-line-separator); }
+.chat-row.is-sub { padding-left: 57px; }
+.sub-fold { display: flex; align-items: center; gap: 3px; font-size: var(--text-caption); color: var(--color-text-secondary); position: relative; }
+.needs-row .sub-fold { color: var(--color-text-on-needs-you); }
+.s-subs { margin: -2px 0 8px; padding: 0 0 6px; border-bottom: 1px solid var(--color-line-separator); font-size: var(--text-footnote); }
+.s-subs .q { display: flex; align-items: center; gap: 8px; min-height: var(--layout-row-height); padding-right: 4px; }
+.s-subs .q .step { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-secondary); }
+.s-subs .q .time { color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
 .s-queue { margin: -2px 0 8px; padding: 0 0 6px; border-bottom: 1px solid var(--color-line-separator); font-size: var(--text-footnote); }
 .s-queue .q { display: flex; align-items: center; gap: 4px; min-height: 28px; padding-right: 4px; }
 .s-queue .q .text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

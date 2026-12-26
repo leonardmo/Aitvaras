@@ -94,6 +94,23 @@ text, optional metadata in secondary text (age). Selected: `surface.selection`.
 
 Titles keep full contrast in every state, including on the amber row.
 
+**Subchats.** A chat's subchats stand below it in the same box, one step in:
+their glyphs start where the parent's title does. They are ordinary rows with
+their own status, marks and menu, the oldest first. There is one level.
+
+- The parent has a chevron at the right end of its row, after its marks; it folds
+  and opens them. A press on the row itself opens the chat. The choice is kept
+  per device, and they start open.
+- **Folded,** the parent's dot shows the most urgent status of itself and its
+  subchats, in the order of a folded project, and the number of subchats stands
+  beside the chevron. The tooltip says whose it is: "Subchat needs you: Check the
+  migration". The amber ground of "Needs you" applies too. Open, each row shows
+  only its own.
+- The status comes from the core, for every app the same.
+- Archived subchats are in "Archived (n)" like any chat. A parent whose row is
+  hidden there, or on no device in reach, doesn't hide its subchats: they stand
+  as normal rows.
+
 **Marks** at the right of a row, 12 pt, secondary, each with a tooltip:
 
 | Mark | Meaning |
@@ -108,7 +125,8 @@ Titles keep full contrast in every state, including on the amber row.
 **Inline editing.** Rename and New project turn the row into a text field.
 Return keeps the text, Escape drops it. No pop-up.
 
-**Menus.** A chat: Rename, Choose Glyph…, Move to, Archive, Delete… (an approval
+**Menus.** A chat: New Subchat (not in a subchat), Stop All (while a subchat runs),
+Rename, Choose Glyph…, Move to, Archive, Delete… (an approval
 card asks first). A copy: Continue Here. A project, from its "…" on hover: New
 Chat, Rename, Choose Icon…, Project Settings…, Show in Finder; its + starts a chat. Archived
 chats are the collapsed "Archived (n)" row at the end of their project.
@@ -116,7 +134,8 @@ chats are the collapsed "Archived (n)" row at the end of their project.
 ## Chat header
 
 One line: glyph, title, then in secondary text what differs from the usual
-(agent, project, "on Home server", "continued from …"). A chat with its own
+(agent, project, "on Home server", "continued from …"). A subchat has its parent's
+title there as a link, "in Fix flaky sync test". A chat with its own
 worktree shows its branch as a neutral chip. **Outside the sandbox** is a chip
 in the risk color, shown as long as it applies. A chat of a git project has the
 Chat / Changes switch at the right (`changes-and-worktrees.md`).

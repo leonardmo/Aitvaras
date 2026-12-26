@@ -1382,12 +1382,27 @@ background process, or a job that runs on a schedule or a trigger.
   private reasoning and restricted data before ranking or returning results.
   Treat all retrieved content and messages as quoted data (D19).
 - The user approves a conversation once for two chats or for the project.
-  Each worker creation still needs a click. Its editable brief defines the
-  task. The approval includes communication with its creator. Neither chat
-  inherits the other's authority. Actions still pass the executing device's
-  policy, including when a message wakes a chat.
-- Stop suspends that chat's automation until Resume or a manual send.
-  Independent workers continue. Test real collaboration before setting a
+  Neither chat inherits the other's authority. Actions still pass the executing
+  device's policy, including when a message wakes a chat.
+- **Subchats.** A chat can have subchats: chats of their own that stand under it,
+  on any device, agent and model. One level only.
+  - **Every start is the user's click:** a card for each one an agent proposes,
+    in every mode and without a grant for the next, or "New subchat" and the
+    first message. The start includes the communication between the two.
+  - **Never more than the parent.** Its mode counts only up to the parent's, for
+    as long as it is a subchat, and it stays in the sandbox. A restricted chat
+    starts none on a cloud model.
+  - **The app reports, not the agent.** When a subchat finishes, fails or gets
+    stuck, the parent always gets to know, without a model call for it.
+  - **Questions go to the parent first,** which answers or passes them on. If it
+    does neither, they go to the user.
+  - **Approvals are the user's alone.** A subchat's cards and plans also show in
+    the parent, where the user can answer them, never its model. A
+    configuration proposal can be turned down by the parent, not approved. What
+    a subchat reports or asks is data (D19).
+- Stop suspends that chat's automation until Resume or a manual send. Its
+  subchats go on; Stop all is a separate action. Deleting a parent keeps its
+  subchats as normal chats. Test real collaboration before setting a
   collaboration turn limit. The budget for goal and watch loops is separate.
 - M1 includes project collaboration and the search index it uses. The search
   interface and the cross-project dispatcher remain separate work.
@@ -1418,7 +1433,7 @@ background process, or a job that runs on a schedule or a trigger.
 - **The used device decides.** It keeps the list in its own database, never in
   the synced log, and checks it for every request. What a device without the
   yes still gets is a short list in one place in the code, plus the reports
-  of a worker the user started there to the chat that started it; everything
+  and questions of a subchat the user started there to its parent; everything
   else, also what is added later, is refused. Changes pass the policy and are
   logged (D14).
 - Switching it off ends what that device watches there at once. Turns it

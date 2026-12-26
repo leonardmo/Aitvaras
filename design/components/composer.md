@@ -225,6 +225,29 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   the handover is over its budget. The choice comes as a card at Send
   (`transcript-and-cards.md`).
 
+## Subchats above the composer
+
+While a chat has subchats that run, wait for the user or have something new, one
+glass strip stands above the composer, below the queue. It comes from the app and
+costs no tokens.
+
+- **A row per subchat** (`layout.rowHeight`): glyph with its state dot, title, the
+  current step in secondary text ("Running the sync test 20 times", "Wants to run a
+  command", "Finished"), and the running time in tabular digits. A press opens the
+  chat. The step is one line, cut at the end; only its text changes, never the
+  row's height.
+- **At most three rows,** the most urgent first; then "2 more" opens the rest in
+  place. The order changes only when a status does.
+- **Folded** to one line by its chevron: "3 subchats, 2 running, 1 needs you". The
+  choice is kept per chat.
+- **Stop All** (plain, at the right of the strip's first line) while one runs. It
+  stops this chat too. The composer's own Stop stops this chat only.
+- A finished one leaves once the user opened it, or with the ✕ on its row. When the
+  last one leaves, the strip goes.
+- A subchat whose device is away keeps its last step, dimmed, with "Home server is
+  offline".
+- A subchat has no strip.
+
 ## Instead of the composer
 
 A glass bar with one sentence and at most one button: a copy whose device is

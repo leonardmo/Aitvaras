@@ -9,7 +9,7 @@ import { allow, card, cardsView } from './cards.js';
 export const navGroups = [
   ['Start here', ['inventory']],
   ['Starting up', ['launch', 'empty']],
-  ['Window', ['shell', 'rows', 'header', 'notices']],
+  ['Window', ['shell', 'rows', 'subchats', 'header', 'notices']],
   ['Chat', ['transcript', 'messages', 'composer', 'composer-states', 'attachments', 'cards', 'activity']],
   ['Work', ['changes', 'moving', 'folders']],
   ['Pages', ['activity-page', 'memory', 'project']],
@@ -218,6 +218,7 @@ const inventory = [
     ['Sidebar with projects and chats', C, 'shell', 'in the app'],
     ['Row marks: copy, other device, offline, moving, kept awake', N, 'rows', 'in the app'],
     ['Archived chats, project menu, chat menu, rename, new project', N, 'rows', 'in the app'],
+    ['Subchats: sidebar, strip above the composer, cards in the parent', N, 'subchats', 'planned'],
     ['Chat header: agent, device, branch, “Outside the sandbox”', N, 'header', 'in the app'],
     ['Error bar, notifications, “needs an update”, sign-in finished page', N, 'notices', 'in the app'],
   ]],
@@ -287,9 +288,21 @@ export function addSurfaces(helpers) {
       <div class="show-more">Show more (4)</div><div class="show-more">${icon('chevronRight', { size: 11 })}Archived (12)</div></div>
       <div class="folder-head">${icon('folderPlus', { size: 15 })}${field('', 'Project name', 'grow focus')}</div>`)}
       ${lbl('From the top: hover on a project; a chat on another device; a copy whose device is offline; moving; keeping the Mac awake; renaming; a new project.')}</div>
-    <div class="s-menus">${lbl('A chat')}${menu([{ label: 'Rename', icon: 'pencil' }, { label: 'Choose Glyph…', icon: 'sparkle' }, { label: 'Move to', icon: 'moveTo', end: '›' }, { label: 'Archive', icon: 'archive' }, '-', { label: 'Delete…', icon: 'trash', danger: true }], { width: 190 })}
+    <div class="s-menus">${lbl('A chat')}${menu([{ label: 'New Subchat', icon: 'compose' }, { label: 'Rename', icon: 'pencil' }, { label: 'Choose Glyph…', icon: 'sparkle' }, { label: 'Move to', icon: 'moveTo', end: '›' }, { label: 'Archive', icon: 'archive' }, '-', { label: 'Delete…', icon: 'trash', danger: true }], { width: 190 })}
       ${lbl('A project')}${menu([{ label: 'New Chat', icon: 'compose' }, { label: 'Rename', icon: 'pencil' }, { label: 'Choose Icon…', icon: 'sparkle' }, { label: 'Project Settings…', icon: 'settings' }, { label: 'Show in Finder', icon: 'folder' }], { width: 190 })}
       ${lbl('A copy of a chat')}${menu([{ label: 'Continue Here', icon: 'arrowRight' }], { width: 190 })}</div>
+  </div>`));
+
+  const subFold = (open, n) => `<span class="sub-fold">${open ? '' : n}${icon(open ? 'chevronDown' : 'chevronRight', { size: 12 })}</span>`;
+  const subRow = (title, glyphName, state) => `<div class="chat-row is-sub ${state === 'needs' ? 'needs-row' : ''}" title="${title}">${d.glyph(glyphName, state)}<span class="title">${title}</span></div>`;
+  section('subchats', 'Subchats', 'Chats that work for another one stand below it, one step in. Folded, the parent shows the most urgent status and how many there are. In the parent, a strip above the composer follows them, and their approvals show there with their name.', () => two(() => h`<div class="stack">
+    ${lbl('In the sidebar: open, then folded')}${sideBox(h`<div class="project-box">${folderRow('Website')}
+      ${plainRow('Fix flaky sync test', 'bug', { state: 'running', selected: true, marks: subFold(true, 2) })}
+      ${subRow('Check the migration', 'list', 'needs')}${subRow('Run the sync test 20 times', 'terminal', 'running')}
+      ${plainRow('Draft release notes', 'doc')}</div>
+      <div class="project-box">${folderRow('Garden planner')}
+      <div class="chat-row needs-row" title="Subchat needs you: Compare seed prices">${d.glyph('calendar', 'needs')}<span class="title">Plan the week</span>${subFold(false, 2)}</div></div>`)}
+    ${lbl('Above the composer of the parent')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 260, strip: `<div class="s-subs"><div class="q"><b class="step">2 subchats, 1 needs you, 1 running</b>${btn('Stop All', 'plain')}<button class="btn plain icon-only sm" title="Fold">${ic('chevronDown', 13)}</button></div>${[['list', 'needs', 'Check the migration', 'Wants to run a command', '2:14'], ['terminal', 'running', 'Run the sync test 20 times', 'Run 12 of 20', '0:38']].map(([g, s, t, step, time]) => `<div class="q">${d.glyph(g, s)}<span>${t}</span><span class="step">${step}</span><span class="time">${time}</span></div>`).join('')}</div>` })}
   </div>`));
 
   section('header', 'Chat header', 'One line: glyph, title, then what the chat runs on in quiet text. A chat with its own worktree shows its branch. “Outside the sandbox” is in the risk color as long as it applies. In a git project, Chat and Changes switch on the right.', () => two(() => h`<div class="stack">

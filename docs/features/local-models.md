@@ -597,7 +597,9 @@ every way out goes through it:
   existed isn't restricted.
   Devices get restricted chats, their messages and Moves only in requests that an
   older version doesn't know.
-- Restricted chats start no workers, because those run only on cloud agents.
+- A restricted chat can start a subchat only on a model that counts as local
+  ([chat.md](chat.md), "Subchats"). Until #595 is built it starts none, because
+  subchats run only on cloud agents so far.
 
 Not covered: what the agent writes into the project's files and commits, and
 what it sends out where the user let it: outside the sandbox, or through an MCP
