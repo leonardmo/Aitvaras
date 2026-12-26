@@ -72,6 +72,9 @@ public final class AppSession {
     /// This Mac's model servers as last seen; they are asked only while
     /// something shows them.
     var macModelServers: [ModelServerRow]?
+    /// This Mac's search service, from when its page is first shown.
+    var macWebSearch: WebSearchView?
+    @ObservationIgnored var webSearchSubscription: ScreenSubscription?
     /// Read once per run; the core reads a CLI's list again at its start
     /// when the CLI changed.
     @ObservationIgnored private var modelsLoaded = false

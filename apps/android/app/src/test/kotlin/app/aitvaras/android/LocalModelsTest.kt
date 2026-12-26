@@ -16,6 +16,11 @@ import uniffi.aitvaras_viewmodels.LocalModelState
 import uniffi.aitvaras_viewmodels.ModelFit
 import uniffi.aitvaras_viewmodels.ModelServerKind
 import uniffi.aitvaras_viewmodels.ModelServerRow
+import uniffi.aitvaras_viewmodels.SearchServiceKind
+import uniffi.aitvaras_viewmodels.WebSearchService
+import uniffi.aitvaras_viewmodels.WebSearchView
+import app.aitvaras.android.ui.chat.toolSymbol
+import app.aitvaras.android.ui.settings.searchHint
 import uniffi.aitvaras_viewmodels.ModelServerTrust
 import uniffi.aitvaras_viewmodels.ServerModel
 import uniffi.aitvaras_viewmodels.SignInState
@@ -53,6 +58,18 @@ class LocalModelsTest {
             "Ollama, 0 models, http://127.0.0.1:11434. Counts as cloud in this network.", LocalModels.hint(modelServer(trust = ModelServerTrust.CONFIRMED_ELSEWHERE)),
         )
         assertEquals("Nothing answers, http://127.0.0.1:11434", LocalModels.hint(modelServer(problem = "Nothing answers.", trust = null)))
+    }
+
+    /** The Web search row says what is missing before how it is set up. */
+    @Test
+    fun theWebSearchRowSaysWhyNothingIsSearched() {
+        fun hint(problem: String? = null, address: String? = null, webAccess: Boolean = true) =
+            searchHint(WebSearchView(WebSearchService(SearchServiceKind.BRAVE, "Brave Search", address, problem), webAccess))
+        assertEquals("With your key", hint())
+        assertEquals("http://127.0.0.1:8888", hint(address = "http://127.0.0.1:8888"))
+        assertEquals("Web access is off, so nothing is searched.", hint(webAccess = false))
+        assertEquals("The key is missing.", hint("The key is missing.", webAccess = false))
+        assertEquals(R.drawable.sym_language, toolSymbol("mcp__aitvaras__aitvaras_web_search"))
     }
 
     @Test

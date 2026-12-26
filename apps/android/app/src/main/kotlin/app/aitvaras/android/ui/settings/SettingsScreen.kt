@@ -296,6 +296,7 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
         item(key = "state") { DeviceState(device) }
         if (device.takesChats) item(key = "agents") { AgentRows(session, device) }
         if (device.takesChats) item(key = "model servers") { ModelServers(session, device) }
+        if (device.takesChats) item(key = "web search") { WebSearch(session, device) }
         val access = device.details?.access.orEmpty()
         if (online && access.isNotEmpty()) item(key = "access") {
             Group(title = "May use ${device.row.name}") { for (row in access) key(row.device) { AccessSwitch(session, device, row) } }

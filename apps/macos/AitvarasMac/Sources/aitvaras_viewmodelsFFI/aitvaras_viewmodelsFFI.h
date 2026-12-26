@@ -383,6 +383,13 @@ typedef void (*UniffiCallbackInterfaceUsageListenerMethod0)(uint64_t, RustBuffer
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_WEB_SEARCH_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_WEB_SEARCH_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceWebSearchListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_AGENTS_LISTENER
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_AGENTS_LISTENER
 typedef struct UniffiVTableCallbackInterfaceAgentsListener {
@@ -553,6 +560,15 @@ typedef struct UniffiVTableCallbackInterfaceUsageListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceUsageListenerMethod0 _Nonnull onPatches;
 } UniffiVTableCallbackInterfaceUsageListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_WEB_SEARCH_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_WEB_SEARCH_LISTENER
+typedef struct UniffiVTableCallbackInterfaceWebSearchListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceWebSearchListenerMethod0 _Nonnull onWebSearch;
+} UniffiVTableCallbackInterfaceWebSearchListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_AGENTSLISTENER
@@ -940,6 +956,26 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_usagelistener(const Unif
 void uniffi_aitvaras_viewmodels_fn_method_usagelistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_WEBSEARCHLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_WEBSEARCHLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_websearchlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_WEBSEARCHLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_WEBSEARCHLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_websearchlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_WEBSEARCHLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_WEBSEARCHLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_websearchlistener(const UniffiVTableCallbackInterfaceWebSearchListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_WEBSEARCHLISTENER_ON_WEB_SEARCH
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_WEBSEARCHLISTENER_ON_WEB_SEARCH
+void uniffi_aitvaras_viewmodels_fn_method_websearchlistener_on_web_search(uint64_t ptr, RustBuffer view, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_PI_NOTICES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_PI_NOTICES
 RustBuffer uniffi_aitvaras_viewmodels_fn_func_pi_notices(RustCallStatus *_Nonnull out_status
@@ -949,6 +985,12 @@ RustBuffer uniffi_aitvaras_viewmodels_fn_func_pi_notices(RustCallStatus *_Nonnul
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_LOCAL_MODEL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_LOCAL_MODEL
 RustBuffer uniffi_aitvaras_viewmodels_fn_func_local_model(RustBuffer choice, RustBuffer servers, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_SEARCH_SERVICE_CHOICES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_SEARCH_SERVICE_CHOICES
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_search_service_choices(RustCallStatus *_Nonnull out_status
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUSTBUFFER_ALLOC
@@ -1223,6 +1265,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_func_local_model(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_SEARCH_SERVICE_CHOICES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_SEARCH_SERVICE_CHOICES
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_search_service_choices(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_AGENTSLISTENER_ON_AGENTS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_AGENTSLISTENER_ON_AGENTS
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_agentslistener_on_agents(void
@@ -1340,6 +1388,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_transcriptlistener_on_patche
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_USAGELISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_USAGELISTENER_ON_PATCHES
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_usagelistener_on_patches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_WEBSEARCHLISTENER_ON_WEB_SEARCH
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_WEBSEARCHLISTENER_ON_WEB_SEARCH
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_websearchlistener_on_web_search(void
     
 );
 #endif
