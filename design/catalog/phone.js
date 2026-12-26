@@ -84,9 +84,9 @@ const samples = {
   chart: { title: 'Usage chart for the dashboard', glyph: 'chart', project: 'Garden planner', device: 'Home server', state: 'failed', doing: 'Failed: the data file is empty', time: '1 h' },
   script: { title: 'Migrate build script', glyph: 'terminal', project: 'Garden planner', device: 'Mac', state: 'stopped', doing: 'Stopped by you', time: '3 h' },
 };
-const chatRow = (id, { dim = false, sub = false, parent = false, doing, time } = {}) => {
+const chatRow = (id, { dim = false, sub = false, parent = false, draft = false, doing, time } = {}) => {
   const c = samples[id];
-  return `<button class="ph-row ${c.state === 'needs' && !dim ? 'needs-row' : ''} ${dim ? 'is-away' : ''} ${sub ? 'is-sub' : ''}" data-ph="open:${id}" data-menu="${id}">${glyph(c.glyph, dim ? null : c.state)}<span class="ph-text"><b>${c.title}</b><span>${doing ?? c.doing}</span></span>${dim ? ic('copy', 14, 'dim') : ''}<span class="ph-time num">${time ?? c.time}</span>${parent ? ic('chevronDown', 18, 'dim') : ''}</button>`;
+  return `<button class="ph-row ${c.state === 'needs' && !dim ? 'needs-row' : ''} ${dim ? 'is-away' : ''} ${sub ? 'is-sub' : ''}" data-ph="open:${id}" data-menu="${id}">${glyph(c.glyph, dim ? null : c.state)}<span class="ph-text"><b>${c.title}</b><span>${doing ?? c.doing}</span></span>${draft ? ic('pencil', 14, 'dim') : ''}${dim ? ic('copy', 14, 'dim') : ''}<span class="ph-time num">${time ?? c.time}</span>${parent ? ic('chevronDown', 18, 'dim') : ''}</button>`;
 };
 const count = (running, waiting) => running + waiting ? `<span class="active-count num ${waiting ? 'waits' : ''}" title="${[waiting && `${waiting} waiting`, running && `${running} running`].filter(Boolean).join(', ')}">${running + waiting}</span>` : '';
 // A project's box, as in the Mac's sidebar.
@@ -96,7 +96,7 @@ const folder = (name, symbol, rows, { open = true, running = 0, waiting = 0, end
 const aiRow = (waiting = 2) => `<button class="ph-row ph-ai" data-ph="aitvaras">${ember(28)}<span class="ph-text"><b>Aitvaras</b><span>${waiting ? 'What’s left on the garden plan?' : 'One chat for everything'}</span></span>${waiting ? `<span class="wait-count num" title="${waiting} waiting for you">${waiting}</span>` : ''}</button>`;
 const homeActions = () => round('search', 'Search', 'search');
 const chatsPlace = (body, waiting) => place('chats', 'Chats', `${aiRow(waiting)}${body ?? `
-    ${folder('Website', 'globe', [chatRow('sync', { parent: true }), chatRow('migration', { sub: true }), chatRow('notes'), chatRow('branch')], { more: true, running: 2, waiting: 1 })}
+    ${folder('Website', 'globe', [chatRow('sync', { parent: true }), chatRow('migration', { sub: true }), chatRow('notes', { draft: true }), chatRow('branch')], { more: true, running: 2, waiting: 1 })}
     ${folder('Garden planner', 'home', [chatRow('week'), chatRow('chart'), chatRow('script')])}
     ${folder('Recipes app', 'food', [chatRow('branch', { doing: 'Home server', time: '5 d' })], { open: false, waiting: 1 })}
     ${folder('Travel 2027', 'trip', [], { open: false })}
@@ -324,7 +324,7 @@ export function addPhone(helpers) {
   section('phone-problems', 'When something goes wrong', 'A failed start never closes the app: the page says what is wrong and tries again. After a crash the app opens again and says so.', () => set(
     () => welcome(`<div class="ph-hero">${mark(96, true)}<h2>Aitvaras couldn’t start</h2><p>Aitvaras can’t read its data. Nothing was changed.</p><div class="s-code">file is not a database</div></div><div class="ph-foot">${btn('Try Again', 'primary')}</div>`, { caption: 'A failed start' }),
     () => welcome(`<div class="ph-hero">${mark(96)}<h2>Opening Aitvaras…</h2><div class="s-progress" role="progressbar" aria-label="Opening Aitvaras"><i></i></div></div>`, { caption: 'Trying again' }),
-    () => home({ caption: 'After a crash', note: 'A place next to OK stays free for sending a report', sheet: `<div class="ph-scrim"></div><div class="ph-dialog" role="alertdialog" aria-label="Aitvaras closed unexpectedly"><h3>Aitvaras closed unexpectedly</h3><p>Your chats are still here.</p><div class="ph-dialog-foot">${btn('OK', 'plain')}</div></div>` })));
+    () => home({ caption: 'After a crash', note: 'A place next to OK stays free for sending a report', sheet: `<div class="ph-scrim"></div><div class="ph-dialog" role="alertdialog" aria-label="Aitvaras closed unexpectedly"><h3>Aitvaras closed unexpectedly</h3><p>Your chats and drafts are still here.</p><div class="ph-dialog-foot">${btn('OK', 'plain')}</div></div>` })));
 
   const note = (title, text, when, cls = '') => `<div class="ph-note glass ${cls}"><span class="s-app"><span class="dragon-mark" style="width:20px;height:20px"></span></span><span class="ph-text"><b>${title}</b><span>${text}</span></span><span class="ph-time num">${when}</span></div>`;
   section('phone-system', 'Notifications', 'They say which chat and what it wants, and open the card. There is no Allow button: you decide where you can see everything it covers.', () => set(

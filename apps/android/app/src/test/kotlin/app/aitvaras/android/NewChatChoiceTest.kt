@@ -22,6 +22,7 @@ import uniffi.aitvaras_viewmodels.BundledPi
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
+import uniffi.aitvaras_viewmodels.CoreException
 import uniffi.aitvaras_viewmodels.DeviceDetails
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DevicePatch
@@ -54,7 +55,9 @@ class NewChatChoiceTest {
         for ((id, accounts) in listOf("a" to first, "b" to second)) phone.remotes[id]!!.details!!.onPatches(listOf(DevicePatch.Reset(DeviceDetails(
             id, "1", DeviceUpdate.UpToDate, emptyList(), emptyList(), emptyList(), accounts = accounts, mayUse = true, pi = BundledPi("1", true), modelServers = servers,
         ))))
-        phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf("general", "other").map { ProjectRow(it, it, true, null, null, null, null, null) })))
+        phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf("general", "other").map { ProjectRow(it, it, it == "general", null, null, null, null, null) })))
+        for (remote in phone.remotes.values) remote.projects!!.onPatches(listOf(ProjectsPatch.Reset(listOf(ProjectRow("other", "other", false, null, null, null, null, null).copy(folder = "/home/user/other")))))
+        runBlocking { session.drafts.load() }
         return session
     }
 
@@ -130,23 +133,26 @@ class NewChatChoiceTest {
     fun aPickedLocalModelSurvivesTheEndOfTheApp() {
         val servers = listOf(modelServer(serverModel("a")))
         fun session() = session(listOf(account("claude")), listOf(account("claude")), servers)
-        fun Session.ended() = SavedPlace(null, null, "", newDraft, SavedPick.of(newPick?.values()))
+        fun Session.ended() = SavedPlace(null, null, SavedPick.of(newPick?.values())).also { drafts.flush() }
         val before = session()
         before.startNewChat("other")
         before.on("b").chooseLocal("server/a")
         before.newChat!!.draft = "Plan the garden"
 
         // Ended again before the user went back to it.
-        val between = session().also { it.restore(before.ended()) }
+        val between = before.ended().let { ended -> session().also { it.restore(ended) } }
         assertEquals(before.newPick, between.newPick)
-        val after = session().also { it.restore(between.ended()) }
+        val after = between.ended().let { ended -> session().also { it.restore(ended) } }
         after.startNewChat()
         assertEquals("other", after.newChat!!.project.id)
         assertEquals("b", after.newChat!!.device!!.id)
         assertEquals(SilentRemote.Started(ChatAgent.PI, "server/a", null, ChatMode.ASK), after.starts("b"))
 
         // Its device is gone: no other one, with another agent, in its place.
-        val without = session().also { it.restore(SavedPlace(null, null, "", "Plan", before.newPick!!.copy(device = "c"))) }
+        val without = run {
+            before.drafts.flush()
+            session().also { it.restore(SavedPlace(null, null, before.newPick!!.copy(device = "c"))) }
+        }
         without.startNewChat()
         assertNull(without.newChat!!.device)
         assertEquals(false, without.newChat!!.canStart)
@@ -165,8 +171,8 @@ class NewChatChoiceTest {
         before.startNewChat("general")
         before.on("b").draft = "Plan the garden"
         assertEquals(ChatAgent.PI, before.newChat!!.agent)
+        before.leaveNewChat()
         val after = session(listOf(account("claude")), emptyList())
-        after.restore(SavedPlace(null, null, "", before.newDraft, before.newPick))
         after.startNewChat("general")
         assertEquals(ChatAgent.PI, after.starts("b").agent)
     }
@@ -180,8 +186,9 @@ class NewChatChoiceTest {
             before.startNewChat("general")
             before.on("a").choose(chosen)
             before.newChat!!.draft = "Plan the garden"
+            before.leaveNewChat()
             val after = session(listOf(account("claude")), emptyList())
-            after.restore(SavedPlace(null, null, "", before.newDraft, SavedPick.of(before.newPick?.values())))
+            after.restore(SavedPlace(null, null, SavedPick.of(before.newPick?.values())))
             after.startNewChat()
             assertEquals(back, after.newChat!!.mode)
         }
@@ -269,5 +276,56 @@ class NewChatChoiceTest {
         assertEquals("a mode names no agent", false, chat.canStart)
         phone.defaultsWait!!.complete(Unit)
         assertEquals(SilentRemote.Started(ChatAgent.PI, null, null, ChatMode.AUTO), session.starts("a"))
+    }
+
+    /** Each project has its own text, with what was picked for it; what is written goes along to another project. */
+    @Test
+    fun aProjectsTextAndPickStayWithItAndComeBackAfterACrash() {
+        val servers = listOf(modelServer(serverModel("a")))
+        fun session() = session(listOf(account("claude")), listOf(account("claude")), servers)
+        val before = session()
+        before.startNewChat("other")
+        before.on("b").chooseLocal("server/a")
+        before.newChat!!.draft = "Plan the garden"
+        before.leaveNewChat()
+        before.startNewChat("general")
+        assertEquals("", before.newChat!!.draft)
+        before.newChat!!.draft = "Something else"
+        before.leaveNewChat()
+
+        // A crash leaves only what the core has.
+        val after = session()
+        after.startNewChat("other")
+        val chat = after.newChat!!
+        assertEquals(listOf("Plan the garden", "b", "server/a"), listOf(chat.draft, chat.device!!.id, chat.shownModel))
+        after.startNewChat("general")
+        after.newChat!!.draft = ""
+        // Nothing is written here, so the other project's own shows.
+        after.newChat!!.choose(after.projects.rows.first { it.id == "other" })
+        assertEquals(listOf("Plan the garden", "b", ChatAgent.PI), after.newChat!!.run { listOf(draft, device!!.id, agent) })
+        after.newChat!!.choose(after.projects.rows.first { it.id == "general" })
+        assertEquals("Plan the garden", after.newChat!!.draft)
+        after.leaveNewChat()
+        after.startNewChat("other")
+        assertEquals("", after.newChat!!.draft)
+    }
+
+    /** What is typed while it starts goes along into the chat; a failed start keeps it all. */
+    @Test
+    fun whatIsTypedWhileItStartsGoesIntoTheChat() {
+        val session = session(listOf(account("claude")), emptyList())
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.draft = "Plan the garden"
+        chat.start()
+        chat.draft = "And the balcony"
+        phone.remotes["a"]!!.starts.complete("chat")
+        assertEquals(setOf("chat"), session.drafts.chats)
+        session.startNewChat("general")
+        assertEquals("", session.newChat!!.draft)
+        session.on("a").draft = "Again"
+        phone.remotes["a"]!!.starts = CompletableDeferred<String>().also { it.completeExceptionally(CoreException.Unreachable("Gone")) }
+        session.newChat!!.start()
+        assertEquals("Again", session.newChat!!.draft)
     }
 }

@@ -102,6 +102,7 @@ fun ChatsScreen(session: Session) {
             itemsIndexed(rows, key = { _, it -> "chat ${it.device} ${it.chat.id}" }) { index, row ->
                 ChatRow(
                     row, Modifier.animateItem().boxSlice(last = index == rows.lastIndex && !more), start = CHAT_INDENT, menu = if (row.copy) null else ({ menu = row }),
+                    draft = row.chat.id in session.drafts.chats,
                 ) { session.open(row) }
             }
             if (more) item(key = "more ${folder.id}") {
@@ -191,7 +192,7 @@ val ChatOnDevice.line: String
 @Composable
 fun ChatRow(
     row: ChatOnDevice, modifier: Modifier = Modifier, line: AnnotatedString = AnnotatedString(row.line), plain: Boolean = false, start: Dp = T.Space.md,
-    menu: (() -> Unit)? = null, onClick: () -> Unit,
+    menu: (() -> Unit)? = null, draft: Boolean = false, onClick: () -> Unit,
 ) {
     // Large text needs the room; nothing is cut then.
     val lines = if (LocalDensity.current.fontScale > 1.3f) 3 else 1
@@ -213,6 +214,7 @@ fun ChatRow(
             )
             Text(line, color = quiet, maxLines = lines, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
         }
+        if (draft) Symbol(R.drawable.sym_edit, label = "Unsent draft", tint = quiet, size = 14.dp)
         if (row.copy) Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 14.dp)
         Text(shortAge(row.chat.updatedMs), color = quiet, style = TypeRole.Footnote.style())
     }

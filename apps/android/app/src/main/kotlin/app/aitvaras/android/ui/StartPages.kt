@@ -44,5 +44,5 @@ fun OpeningPage() = HeroPage({
 /** After a crash. Next to OK is a place for sending a report. */
 @Composable
 fun CrashNote(read: () -> Unit) = Ask("Aitvaras closed unexpectedly", read, null, { AitvarasButton("OK", kind = ButtonKind.Plain, onClick = read) }) {
-    AskText("Your chats are still here.")
+    AskText("Your chats and drafts are still here.")
 }

@@ -47,14 +47,11 @@ class MainActivity : FragmentActivity() {
         val chat = session.chat
         outState.putString(PhoneNotifier.DEVICE, chat?.device?.id)
         outState.putString(PhoneNotifier.CHAT, chat?.id)
-        // Android refuses a saved state of about 1 MB, for the whole app.
-        outState.putString(DRAFT, chat?.draft?.take(MAX_SAVED))
-        outState.putString(NEW_DRAFT, session.newDraft.take(MAX_SAVED))
         outState.putStringArray(NEW_PICK, session.newPick?.values())
     }
 
     private fun Bundle.place() =
-        SavedPlace(getString(PhoneNotifier.DEVICE), getString(PhoneNotifier.CHAT), getString(DRAFT).orEmpty(), getString(NEW_DRAFT).orEmpty(), SavedPick.of(getStringArray(NEW_PICK)))
+        SavedPlace(getString(PhoneNotifier.DEVICE), getString(PhoneNotifier.CHAT), SavedPick.of(getStringArray(NEW_PICK)))
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -68,9 +65,6 @@ class MainActivity : FragmentActivity() {
     }
 
     private companion object {
-        const val DRAFT = "draft"
-        const val NEW_DRAFT = "newDraft"
         const val NEW_PICK = "newPick"
-        const val MAX_SAVED = 100_000
     }
 }

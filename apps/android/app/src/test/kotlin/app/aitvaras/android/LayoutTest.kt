@@ -14,6 +14,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -57,6 +60,8 @@ import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.RunSettings
 import app.aitvaras.android.ui.chat.SettingsBody
 import app.aitvaras.android.ui.chat.ToolRow
+import app.aitvaras.android.ui.chats.ChatOnDevice
+import app.aitvaras.android.ui.chats.ChatRow
 import app.aitvaras.android.ui.chat.UnsandboxedChip
 import app.aitvaras.android.ui.chat.UsagePill
 import app.aitvaras.android.ui.rememberField
@@ -199,6 +204,22 @@ class LayoutTest {
         compose.onNode(hasSetTextAction()).performTextInput(" plans and more")
         compose.onNodeWithText("Save").performClick()
         assertEquals("cut at the limit", "Garden pla", saved)
+    }
+
+    @Test
+    fun onlyAChatWithADraftSaysSo() {
+        fun row(id: String) = ChatOnDevice("mac", "Mac", ChatSummary(
+            id = id, projectId = "p", title = "Chat $id", glyph = "chat", archived = false, agentTitle = "", state = ChatState.SEEN, unseen = false, updatedMs = 0uL,
+            mode = ChatMode.ASK, sandboxed = true, continuedFrom = null, continuedAs = emptyList(), worktree = null,
+        ))
+        show(2f) {
+            Column {
+                ChatRow(row("a"), draft = true) {}
+                ChatRow(row("b")) {}
+            }
+        }
+        compose.onNodeWithText("Chat a", substring = true).assertContentDescriptionContains("Unsent draft")
+        compose.onAllNodesWithContentDescription("Unsent draft").assertCountEquals(1)
     }
 
     @Test

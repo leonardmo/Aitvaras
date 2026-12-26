@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import uniffi.aitvaras_ffi.WindowScreenSubscription
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.SendTiming
 import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.TranscriptPatch
@@ -50,13 +51,9 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
     }
 
     /** What isn't sent yet. The session keeps it, also while the chat is closed. */
-    var draft: String
-        get() = session.drafts[id].orEmpty()
-        set(text) {
-            if (text.isEmpty()) session.drafts.remove(id) else session.drafts[id] = text
-        }
-
-    val attachments = session.attachments(id)
+    private val written = session.drafts[DraftPlace.Chat(id)]
+    var draft by written::text
+    val attachments get() = written.attachments
 
     /** A message is on its way; the field keeps its text until it arrived. */
     val sending get() = id in session.sending
