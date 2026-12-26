@@ -252,6 +252,7 @@ fn user(text: &str) -> String {
         text: text.into(),
         accepted: true,
         attachments: Vec::new(),
+        into_turn: false,
     })
     .unwrap()
 }

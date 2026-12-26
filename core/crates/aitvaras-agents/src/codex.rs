@@ -460,6 +460,117 @@ fn rpc_error(error: &Value) -> AgentError {
     }
 }
 
+impl CodexAdapter {
+    /// Sends an input: into the running turn only (`steer`), or as a turn.
+    async fn deliver(&self, input: TurnInput, steer: bool) -> Result<CatchUp, AgentError> {
+        let (thread, commands, running, first_turn_context_pending) = self.link.with(|p| {
+            (
+                p.thread.clone(),
+                p.commands.clone(),
+                p.turn.as_ref().and_then(|t| t.id.clone()),
+                p.first_turn_context_pending,
+            )
+        });
+        let thread = thread.ok_or(AgentError::InvalidState("the session hasn't started"))?;
+        if steer && running.is_none() {
+            return Err(AgentError::InvalidState("no turn is running"));
+        }
+        let context = MentionContext {
+            commands: &commands,
+            project: &self.spec.cwd,
+        };
+        let segments = input.segments(&context, &|path| path.is_file());
+        if let Some(Segment::Command { name, .. }) = input::leading_command(&segments)
+            && name == "compact"
+        {
+            if running.is_some() {
+                return Err(AgentError::InvalidState("a turn is running"));
+            }
+            let started = self.link.with(|p| p.queue_compaction(input.id));
+            if started {
+                self.link.emit([AgentEvent::TurnStarted {
+                    origin: TurnOrigin::User,
+                }]);
+            }
+            if let Err(error) = self
+                .rpc("thread/compact/start", json!({ "threadId": thread }))
+                .await
+            {
+                self.link.with(|p| p.discard_input(input.id));
+                return Err(error);
+            }
+            return Ok(if input.catch_up.is_some() {
+                CatchUp::Deferred
+            } else {
+                CatchUp::None
+            });
+        }
+        // Codex reads skills and mentions from their own input items; the
+        // text keeps what the user typed, with mentions as full paths.
+        let mut text = input::resolve_paths(&segments);
+        let plan = self.link.with(|p| p.policy == PermissionPolicy::Plan);
+        let mut added = input
+            .facts
+            .iter()
+            .chain(&input.catch_up)
+            .map(|s| s.len() + 2)
+            .sum::<usize>();
+        if plan && running.is_none() {
+            text = format!("{PLAN_INSTRUCTION}\n\n{text}");
+            added += PLAN_INSTRUCTION.len() + 2;
+        }
+        let first_turn_context = self
+            .spec
+            .first_turn_context
+            .as_deref()
+            .filter(|_| running.is_none() && first_turn_context_pending);
+        if let Some(context) = first_turn_context {
+            // Assemble this after resolving the user's input so saved text
+            // cannot add mentions, skills or commands to the turn.
+            text = format!("{context}\n\n{text}");
+            added += context.len() + 2;
+        }
+        let items = self.content(&input, &text, &segments).await?;
+        let catch_up = if input.catch_up.is_some() {
+            CatchUp::Sent
+        } else {
+            CatchUp::None
+        };
+        let started = self.link.with(|p| {
+            if running.is_some() {
+                p.pending.push((input.id, added as u64));
+                false
+            } else {
+                p.queue_input(input.id, added as u64)
+            }
+        });
+        if started {
+            self.link.emit([AgentEvent::TurnStarted {
+                origin: TurnOrigin::User,
+            }]);
+        }
+        let result = if let Some(turn) = running {
+            self.rpc(
+                "turn/steer",
+                json!({ "threadId": thread, "expectedTurnId": turn, "input": items, "clientUserMessageId": input.id.0.to_string() }),
+            )
+            .await
+            .map(|_| ())
+        } else {
+            self.start_turn(&thread, Some(input.id), items).await
+        };
+        self.link.with(|p| {
+            if result.is_err() {
+                p.discard_input(input.id);
+            } else if first_turn_context.is_some() {
+                p.first_turn_context_pending = false;
+            }
+        });
+        result?;
+        Ok(catch_up)
+    }
+}
+
 #[async_trait]
 impl Agent for CodexAdapter {
     fn kind(&self) -> AgentKind {
@@ -602,108 +713,13 @@ impl Agent for CodexAdapter {
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
-        let (thread, commands, running, first_turn_context_pending) = self.link.with(|p| {
-            (
-                p.thread.clone(),
-                p.commands.clone(),
-                p.turn.as_ref().and_then(|t| t.id.clone()),
-                p.first_turn_context_pending,
-            )
-        });
-        let thread = thread.ok_or(AgentError::InvalidState("the session hasn't started"))?;
-        let context = MentionContext {
-            commands: &commands,
-            project: &self.spec.cwd,
-        };
-        let segments = input.segments(&context, &|path| path.is_file());
-        if let Some(Segment::Command { name, .. }) = input::leading_command(&segments)
-            && name == "compact"
-        {
-            if running.is_some() {
-                return Err(AgentError::InvalidState("a turn is running"));
-            }
-            let started = self.link.with(|p| p.queue_compaction(input.id));
-            if started {
-                self.link.emit([AgentEvent::TurnStarted {
-                    origin: TurnOrigin::User,
-                }]);
-            }
-            if let Err(error) = self
-                .rpc("thread/compact/start", json!({ "threadId": thread }))
-                .await
-            {
-                self.link.with(|p| p.discard_input(input.id));
-                return Err(error);
-            }
-            return Ok(if input.catch_up.is_some() {
-                CatchUp::Deferred
-            } else {
-                CatchUp::None
-            });
-        }
-        // Codex reads skills and mentions from their own input items; the
-        // text keeps what the user typed, with mentions as full paths.
-        let mut text = input::resolve_paths(&segments);
-        let plan = self.link.with(|p| p.policy == PermissionPolicy::Plan);
-        let mut added = input
-            .facts
-            .iter()
-            .chain(&input.catch_up)
-            .map(|s| s.len() + 2)
-            .sum::<usize>();
-        if plan && running.is_none() {
-            text = format!("{PLAN_INSTRUCTION}\n\n{text}");
-            added += PLAN_INSTRUCTION.len() + 2;
-        }
-        let first_turn_context = self
-            .spec
-            .first_turn_context
-            .as_deref()
-            .filter(|_| running.is_none() && first_turn_context_pending);
-        if let Some(context) = first_turn_context {
-            // Assemble this after resolving the user's input so saved text
-            // cannot add mentions, skills or commands to the turn.
-            text = format!("{context}\n\n{text}");
-            added += context.len() + 2;
-        }
-        let items = self.content(&input, &text, &segments).await?;
-        let catch_up = if input.catch_up.is_some() {
-            CatchUp::Sent
-        } else {
-            CatchUp::None
-        };
-        let started = self.link.with(|p| {
-            if running.is_some() {
-                p.pending.push((input.id, added as u64));
-                false
-            } else {
-                p.queue_input(input.id, added as u64)
-            }
-        });
-        if started {
-            self.link.emit([AgentEvent::TurnStarted {
-                origin: TurnOrigin::User,
-            }]);
-        }
-        let result = if let Some(turn) = running {
-            self.rpc(
-                "turn/steer",
-                json!({ "threadId": thread, "expectedTurnId": turn, "input": items, "clientUserMessageId": input.id.0.to_string() }),
-            )
-            .await
-            .map(|_| ())
-        } else {
-            self.start_turn(&thread, Some(input.id), items).await
-        };
-        self.link.with(|p| {
-            if result.is_err() {
-                p.discard_input(input.id);
-            } else if first_turn_context.is_some() {
-                p.first_turn_context_pending = false;
-            }
-        });
-        result?;
-        Ok(catch_up)
+        self.deliver(input, false).await
+    }
+
+    /// Codex has no way to take one back: it reads it at once, or right
+    /// after the answer to an open card.
+    async fn steer(&self, input: TurnInput) -> Result<(), AgentError> {
+        self.deliver(input, true).await.map(|_| ())
     }
 
     async fn next_event(&self) -> Option<AgentEvent> {

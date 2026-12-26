@@ -328,7 +328,7 @@ enum TranscriptLayouts {
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
         switch item {
-        case .user(let message, let accepted, let attachments):
+        case .user(let message, let accepted, let attachments, let intoTurn):
             var parts: [RowLayout.Part] = []
             if !attachments.isEmpty {
                 let tiles = attachments.map { AttachmentTileModel($0, owner: actions.attachmentsOwner) }
@@ -336,6 +336,12 @@ enum TranscriptLayouts {
             }
             if !message.isEmpty || attachments.isEmpty {
                 parts.append(.text(RowStyle.body(message, color: accepted ? text.primary : text.secondary)))
+            }
+            if intoTurn {
+                // The app's word, not the user's: a copied message is without it.
+                let note = NSMutableAttributedString(attributedString: RowStyle.caption("Delivered", color: text.tertiary))
+                note.addAttribute(.copiesAs, value: "", range: NSRange(location: 0, length: note.length))
+                parts.append(.text(note))
             }
             return RowLayout(
                 style: .bubble,

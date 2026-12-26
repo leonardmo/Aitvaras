@@ -241,6 +241,12 @@ pub enum AgentEvent {
     InputAccepted {
         input: InputId,
     },
+    /// The turn that ends with the next event didn't get to these inputs
+    /// ([`crate::Agent::steer`]): the CLI goes on with them by itself, in a
+    /// turn of its own. Inputs that aren't named here are gone with the turn.
+    InputsCarried {
+        inputs: Vec<InputId>,
+    },
     TextDelta {
         item: Option<String>,
         text: String,
