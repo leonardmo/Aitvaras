@@ -290,7 +290,7 @@ fn a_mirror_takes_the_mark_no_later_than_the_text() {
 fn copies_from_before_the_mark_are_noted_as_such() {
     let at = aitvaras_store::MIGRATIONS
         .iter()
-        .position(|(name, _)| *name == "0039_restricted_chats")
+        .position(|(name, _)| *name == "0040_restricted_chats")
         .unwrap() as u32;
     let mut conn = rusqlite::Connection::open_in_memory().unwrap();
     aitvaras_store::migrate_to(&mut conn, at).unwrap();

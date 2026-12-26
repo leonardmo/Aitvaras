@@ -396,6 +396,7 @@ fn main() -> ExitCode {
         },
         Command::Run => {
             init_logging(&cli.log_level);
+            aitvaras_contain::install(|line| tracing::error!("{line}"));
             let exe = match std::env::current_exe().and_then(|p| p.canonicalize()) {
                 Ok(p) => p,
                 Err(e) => {

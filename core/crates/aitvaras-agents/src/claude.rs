@@ -1360,6 +1360,7 @@ impl ClaudeProtocol {
                     .and(turn.context.as_ref().map(|(_, tokens)| *tokens)),
                 context_window,
                 cost_usd: frame["total_cost_usd"].as_f64(),
+                tokens_per_second: None,
             }));
         }
         let aborted = frame["terminal_reason"] == "aborted_streaming";

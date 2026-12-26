@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.LocalModels
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SignIns
@@ -100,7 +101,7 @@ fun AgentRows(session: Session, device: PairedDevice) {
         details.pi?.let { pi ->
             ListRow("Pi", if (pi.found) "Version ${pi.version}. Comes with Aitvaras, for local models." else "Missing from Aitvaras on ${device.row.name}, so local models can't run there.", symbol = R.drawable.sym_extension)
         }
-        ListRow("Add agent", if (details.accounts.isEmpty()) "Chats on ${device.row.name} need one." else "", symbol = R.drawable.sym_add, onClick = { adding = true }) { Next() }
+        ListRow("Add agent", if (details.accounts.isEmpty() && !(LocalModels.only(details) && LocalModels.mayRun(details.modelServers))) "Chats on ${device.row.name} need one." else "", symbol = R.drawable.sym_add, onClick = { adding = true }) { Next() }
     }
     for (login in details.logins) Box(Modifier.padding(bottom = T.Space.xl)) { SignInCard(session, device, signIns, login) }
     options?.let { account ->
@@ -151,7 +152,7 @@ private fun AddAgent(session: Session, device: PairedDevice, close: () -> Unit) 
     val cli = details.clis.firstOrNull { it.cli == agent.cli }
     val needsName = details.accounts.any { it.agent == agent }
     Sheet("Add an agent on ${device.row.name}", close) {
-        Segments(ChatAgent.entries.map { Option(it, it.title) }, agent) { agent = it }
+        Segments(listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX).map { Option(it, it.title) }, agent) { agent = it }
         Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
             if (cli?.state == SignInState.MISSING) {
                 Text("${agent.title} isn't installed on ${device.row.name}. Install it there, then come back.", color = T.Color.Text.secondary(), style = TypeRole.Body.style())

@@ -104,6 +104,68 @@ final class DraftsTests: XCTestCase {
         await session.close()
     }
 
+    /// What was written for a local model doesn't go to a cloud agent
+    /// because the app was closed in between.
+    func testANewChatsPickSurvivesARestart() async throws {
+        var session = try await open()
+        let local = ModelChoice(agent: .pi, model: "server/a", effort: "", account: nil)
+        let cloud = ModelChoice(agent: .claudeCode, model: "opus", effort: "high", account: "claude:work")
+        session.draft.text = "Plan the garden"
+        await session.drafts.close()
+        // Picked after the text was saved.
+        session.draft.pick.pick(local, on: .mac)
+        await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.draft.text, "Plan the garden")
+        XCTAssertEqual(session.newChoice(session.draft.pick, standard: cloud, on: .mac), local)
+        // Also with a device of its own, and an account.
+        session.draft.pick.pick(cloud, on: .device("a"))
+        session.draft.pick.choose(.mac)
+        let pick = session.draft.pick
+        await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.draft.pick, pick)
+        // Only a device was picked, and it isn't there: the message waits for
+        // it instead of going to this Mac's agent. Once it's there, the chat
+        // starts on what this Mac's default says, a local model here.
+        let general = try XCTUnwrap(session.generalProjectId)
+        try await session.core.rememberChatChoice(projectId: general, settingId: "chats.agent", value: "pi")
+        session.draft.pick = NewChatPick()
+        session.draft.pick.choose(.device("a"))
+        await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.newChatPlace(session.draft.pick, in: nil), .device("a"))
+        XCTAssertEqual(session.newChatProblem(session.draft.pick, in: nil), "Another device can't be reached now.")
+        XCTAssertFalse(session.canStartNewChat(session.draft.pick, in: nil))
+        await session.loadNewChatDefault(for: nil)
+        XCTAssertFalse(session.canStartNewChat(session.draft.pick, in: nil))
+        XCTAssertEqual(session.newChoice(session.draft.pick, in: nil, on: .device("a")).agent, .pi)
+        session.draft.pick.choose(.mac)
+        XCTAssertNil(session.newChatProblem(session.draft.pick, in: nil))
+        XCTAssertTrue(session.canStartNewChat(session.draft.pick, in: nil))
+        XCTAssertNil(session.newChatProblem(NewChatPick(), in: nil))
+
+        await session.close()
+
+        // Nothing is sent before the default is known: it may be local.
+        session = try await open()
+        XCTAssertFalse(session.canStartNewChat(session.draft.pick, in: nil))
+        XCTAssertTrue(session.canStartNewChat({ var pick = NewChatPick(); pick.pick(cloud, on: .mac); return pick }(), in: nil))
+        await session.loadNewChatDefault(for: nil)
+        XCTAssertTrue(session.canStartNewChat(session.draft.pick, in: nil))
+
+        // Started or given up: the next one follows the defaults.
+        session.draft.text = ""
+        session.draft.pick = NewChatPick()
+        await session.close()
+        session = try await open()
+        XCTAssertEqual(session.draft.pick, NewChatPick())
+        await session.close()
+    }
+
     func testOnlyASentMessageLeavesItsOwnDraftWhateverChatIsOpen() async throws {
         let session = try await open()
         let first = try await startChat(session, "One")
@@ -240,11 +302,11 @@ final class DraftsTests: XCTestCase {
 
     func testAFailedSaveIsTriedAgainAndSavesNeverOvertake() async throws {
         let saves = Saves()
-        let drafts = Drafts { place, text, _ in try await saves.save(text) }
+        let drafts = Drafts { place, text, _, _ in try await saves.save(text) }
         var reported = 0
         drafts.report = { _ in reported += 1 }
         drafts.load({ try await Task.sleep(for: .milliseconds(20))
-            return [ChatDraft(place: .chat(id: "a"), text: "Stored", attachments: [])]
+            return [ChatDraft(place: .chat(id: "a"), text: "Stored", attachments: [], pick: nil)]
         }, then: {})
         // Typed before the stored draft arrived: neither is lost.
         let draft = drafts[.chat(id: "a")]

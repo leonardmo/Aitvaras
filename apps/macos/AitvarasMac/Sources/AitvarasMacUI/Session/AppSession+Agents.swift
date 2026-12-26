@@ -29,8 +29,10 @@ extension AppSession {
         }
     }
 
-    /// The agents a chat on `place` can use: all of them until it's known.
+    /// The agents a chat on `place` can use, next to local models: all of
+    /// them until it's known.
     func agents(on place: Place) -> [ChatAgent] {
+        if onlyLocalModels(on: place) { return [] }
         guard let accounts = accounts(on: place), !accounts.isEmpty else { return ChatAgent.all }
         return ChatAgent.all.filter { agent in accounts.contains { $0.agent == agent } }
     }
@@ -41,9 +43,20 @@ extension AppSession {
     }
 
     /// Nothing can run where new chats in `project` could: no agent is set
-    /// up there. Unknown counts as set up.
+    /// up there, and no local model. Unknown counts as set up.
     func needsAgent(for project: String?) -> Bool {
-        places(for: project).allSatisfy { accounts(on: $0)?.isEmpty == true }
+        places(for: project).allSatisfy(needsAgent(on:))
+    }
+
+    /// Only local models can run a chat on `place`: Pi is there, but no agent
+    /// is set up. Never an agent nobody set up, also while no server answers.
+    func onlyLocalModels(on place: Place) -> Bool {
+        LocalModels.only(accounts: accounts(on: place), pi: pi(on: place))
+    }
+
+    func needsAgent(on place: Place) -> Bool {
+        guard accounts(on: place)?.isEmpty == true else { return false }
+        return !(runsLocalModels(on: place) && LocalModels.mayRun(on: modelServers(on: place)))
     }
 
     /// Adds an account of `agent` on `place` and starts its sign-in.

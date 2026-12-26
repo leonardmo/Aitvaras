@@ -1,5 +1,6 @@
 //! Calls another peer (the client side of [`crate::protocol`]).
 
+use aitvaras_contain::Caught;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -209,6 +210,6 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<T, ProtocolError> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|e| ProtocolError::Remote(e.to_string()))?
+        .map_err(|e| ProtocolError::Remote(Caught::from(e).to_string()))?
         .map_err(ProtocolError::from)
 }

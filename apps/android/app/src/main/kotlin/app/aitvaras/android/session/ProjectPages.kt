@@ -33,7 +33,7 @@ object ProjectStart {
     const val MODE = "project.chats.mode"
 
     fun agent(choice: AgentChoice?): List<Pair<String, String?>> = listOf(
-        AGENT to choice?.let { SettingValues.quoted(if (it.agent == ChatAgent.CODEX) "codex" else "claude") },
+        AGENT to choice?.let { SettingValues.quoted(it.agent.id) },
         MODEL to choice?.let { SettingValues.quoted(it.model) },
         EFFORT to choice?.let { SettingValues.quoted(it.effort) },
     )
@@ -47,7 +47,7 @@ object ProjectStart {
 
     fun agent(rows: List<SettingRow>): AgentChoice? {
         val agent = own(rows, AGENT) ?: return null
-        return AgentChoice(if (agent == "codex") ChatAgent.CODEX else ChatAgent.CLAUDE_CODE, own(rows, MODEL).orEmpty(), own(rows, EFFORT).orEmpty())
+        return AgentChoice(chatAgent(agent), own(rows, MODEL).orEmpty(), own(rows, EFFORT).orEmpty())
     }
 
     fun mode(rows: List<SettingRow>): ChatMode? = own(rows, MODE)?.let { if (it == "ask") ChatMode.ASK else ChatMode.AUTO }

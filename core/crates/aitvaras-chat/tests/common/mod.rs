@@ -404,11 +404,13 @@ pub struct FakeLauncher {
     /// Agents launched from now on never acknowledge a message.
     pub no_ack: std::sync::atomic::AtomicBool,
     /// Pi's models count as local.
-    pub local: std::sync::atomic::AtomicBool,
+    pub counts_local: std::sync::atomic::AtomicBool,
     /// An agent starts before its model counts as local.
     pub early: std::sync::atomic::AtomicBool,
     /// The local model's server doesn't answer.
     pub silent: std::sync::atomic::AtomicBool,
+    /// Where chats on Pi get their models; `None`: from `models`.
+    pub local: Mutex<Option<Arc<dyn aitvaras_chat::LocalModels>>>,
 }
 
 impl FakeLauncher {
@@ -443,15 +445,16 @@ impl FakeLauncher {
 
 #[async_trait]
 impl Launcher for FakeLauncher {
-    async fn counts_as_local(
-        &self,
-        backend: &aitvaras_chat::Backend,
-        _model: &str,
-    ) -> Option<bool> {
+    async fn counts_as_local(&self, backend: &aitvaras_chat::Backend, model: &str) -> Option<bool> {
         if self.silent.load(Ordering::SeqCst) {
             return None;
         }
-        Some(backend.kind == AgentKind::Pi && self.local.load(Ordering::SeqCst))
+        if backend.kind == AgentKind::Pi
+            && let Some(models) = self.local_models()
+        {
+            return models.counts_as_local(model).await;
+        }
+        Some(backend.kind == AgentKind::Pi && self.counts_local.load(Ordering::SeqCst))
     }
 
     async fn launch_chat(
@@ -519,6 +522,10 @@ impl Launcher for FakeLauncher {
 
     async fn forget_chat(&self, chat: ChatId) {
         self.forgotten.lock().unwrap().push(chat);
+    }
+
+    fn local_models(&self) -> Option<Arc<dyn aitvaras_chat::LocalModels>> {
+        self.local.lock().unwrap().clone()
     }
 
     async fn cli_version(&self, _kind: AgentKind) -> Option<String> {

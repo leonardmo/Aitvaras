@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+aitvaras-contain.workspace = true
 aitvaras-model.workspace = true
 aitvaras-sync.workspace = true
 rusqlite.workspace = true

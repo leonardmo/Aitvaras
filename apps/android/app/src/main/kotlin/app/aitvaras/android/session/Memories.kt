@@ -113,6 +113,7 @@ object MemoryWords {
     private fun agent(id: String) = when (id) {
         "claude" -> "Claude"
         "codex" -> "Codex"
+        "pi" -> "Local model"
         else -> id
     }
 

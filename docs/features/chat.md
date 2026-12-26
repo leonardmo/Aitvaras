@@ -252,7 +252,10 @@ issues from that app that are still wanted.
     starts the other agent on its own model. The Model setting also takes
     the CLI's aliases (`opus`), pinned when a chat starts. Switching the agent
     in a running chat carries a catch-up handover (Transcript, above).
-    Not built yet: accounts and local models.
+    Accounts have a row each (#344). Local models are one entry, by model
+    server ([local-models.md](local-models.md), "Model servers", #511);
+    the local-only switch, which hides what counts as cloud, is #516, and
+    models of a paired device in a chat that runs here are #519.
   - For a chat on another device, the chip offers that device's lists:
     the status report of a device that runs chats for others (a server, or
     a Mac that others may use) carries the models of the CLIs it found, and
@@ -523,7 +526,8 @@ What is written and not sent yet belongs to its chat, with its attached files.
   that chat's field. Emptying the field removes the draft.
 - **Kept across closing and updating the app.** The core stores drafts within
   a second of a change, on leaving the chat and on quitting. A file that was
-  refused isn't kept.
+  refused isn't kept. A new chat's draft includes what the user picked for it
+  (device, agent, model).
 - **Only on the device they are typed on**: in its database, never synced,
   in a copy, moved along with a chat or logged. (Syncing them is a later
   idea.)
@@ -533,7 +537,8 @@ What is written and not sent yet belongs to its chat, with its attached files.
 - The sidebar shows a pencil on a chat with a draft.
 
 The Mac app does all of this. The Android app keeps one text per chat only
-while it runs.
+while it runs. When Android ends it in the background, the open chat's text
+and the new chat's come back, the latter with what was picked for it.
 
 ## Turns, activity and cards
 
@@ -926,7 +931,7 @@ concrete models and efforts. Five-hour and weekly observations include
 resets when known. Passed resets and offline observations are stale.
 The CLIs expose no reliable shared account identifier here, so group
 observations by provider and never add capacity across devices.
-The local model list stays empty until a local agent can accept a chat.
+Workers don't run on local models yet, so none is listed.
 An offline device can be selected from its last response in this session.
 
 An approved start waits on the creator's device and can be cancelled

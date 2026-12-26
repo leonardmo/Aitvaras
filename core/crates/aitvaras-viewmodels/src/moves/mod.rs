@@ -24,6 +24,7 @@ pub(crate) mod git;
 
 mod attachments;
 
+use aitvaras_contain::{Caught, supervised};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -367,9 +368,7 @@ impl Mover {
         let store = self.store.clone();
         Ok(tokio::task::spawn_blocking(move || store.read(f))
             .await
-            .map_err(|_| CoreError::Storage {
-                message: "cancelled".into(),
-            })??)
+            .map_err(|error| CoreError::from(Caught::from(error)))??)
     }
 
     async fn call(&self, to: DeviceId, message: &AppMessage) -> Result<Reply, CoreError> {
@@ -394,28 +393,31 @@ impl Mover {
     pub(crate) fn start_background(self: &Arc<Self>, every: Duration) {
         *lock(&self.retry) = every;
         let mover = Arc::downgrade(self);
-        let task = tokio::spawn(async move {
-            // Arrivals that never told their source they were ready can't
-            // be committed: drop them.
-            if let Some(mover) = mover.upgrade() {
-                let staged = mover
-                    .read(|conn| stored::in_states(conn, Role::Target, &[MoveState::Staged]))
-                    .await
-                    .unwrap_or_default();
-                for record in staged {
-                    if !lock(&mover.incoming).contains_key(&record.id) {
-                        mover.drop_arrival(record.id, None).await;
+        let task = tokio::spawn(supervised(move || {
+            let mover = mover.clone();
+            async move {
+                // Arrivals that never told their source they were ready can't
+                // be committed: drop them.
+                if let Some(mover) = mover.upgrade() {
+                    let staged = mover
+                        .read(|conn| stored::in_states(conn, Role::Target, &[MoveState::Staged]))
+                        .await
+                        .unwrap_or_default();
+                    for record in staged {
+                        if !lock(&mover.incoming).contains_key(&record.id) {
+                            mover.drop_arrival(record.id, None).await;
+                        }
                     }
                 }
+                loop {
+                    let Some(mover) = mover.upgrade() else { return };
+                    mover.resolve_ready().await;
+                    mover.expire();
+                    drop(mover);
+                    tokio::time::sleep(every).await;
+                }
             }
-            loop {
-                let Some(mover) = mover.upgrade() else { return };
-                mover.resolve_ready().await;
-                mover.expire();
-                drop(mover);
-                tokio::time::sleep(every).await;
-            }
-        });
+        }));
         lock(&self.tasks).push(task);
     }
 
@@ -607,7 +609,7 @@ impl Mover {
             let entries =
                 tokio::task::spawn_blocking(move || fingerprint::fingerprint(Path::new(&here)))
                     .await
-                    .map_err(|_| invalid("cancelled"))?
+                    .map_err(|error| CoreError::from(Caught::from(error)))?
                     .map_err(|e| invalid(e.to_string()))?;
             let bytes = serde_json::to_vec(&entries).map_err(|e| invalid(e.to_string()))?;
             fingerprint = Some(PartInfo {
@@ -1442,7 +1444,7 @@ impl Mover {
                 let here = folder.clone();
                 let ours = tokio::task::spawn_blocking(move || fingerprint::fingerprint(&here))
                     .await
-                    .map_err(|_| invalid("cancelled"))?
+                    .map_err(|error| CoreError::from(Caught::from(error)))?
                     .map_err(|e| invalid(e.to_string()))?;
                 Ok(MoveChecked {
                     folder: shown,
@@ -1678,7 +1680,7 @@ impl Mover {
             aitvaras_peer::write_atomic(&path, &bytes)
         })
         .await
-        .map_err(|_| invalid("cancelled"))?
+        .map_err(|error| CoreError::from(Caught::from(error)))?
         .map_err(|e| invalid(format!("Can't keep the arriving chat: {e}")))
     }
 

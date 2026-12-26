@@ -1,3 +1,4 @@
+use aitvaras_contain::{caught, lock};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
@@ -325,9 +326,10 @@ impl Engine {
 
     /// Adds or replaces a tool at runtime.
     pub fn register_tool(&self, tool: Arc<dyn Tool>) {
-        if let Ok(mut tools) = self.tools.write() {
-            tools.register(tool);
-        }
+        self.tools
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .register(tool);
     }
 
     /// Call once at startup, before anything else: cards left pending by the
@@ -357,8 +359,9 @@ impl Engine {
         let tool = self
             .tools
             .read()
-            .ok()
-            .and_then(|tools| tools.get(&call.tool).cloned())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&call.tool)
+            .cloned()
             .ok_or_else(|| PolicyError::UnknownTool(call.tool.clone()))?;
         self.invoke_tool(id, tool, call).await
     }
@@ -454,7 +457,24 @@ impl Engine {
             .await
     }
 
+    /// A panic on the way, in the tool or here, ends this call like one that
+    /// was dropped: its card is cancelled, never approved, and its entry
+    /// written ([`EntryGuard`]).
     async fn invoke_with_grant(
+        &self,
+        id: InvocationId,
+        tool: Arc<dyn Tool>,
+        call: ToolCall,
+        scoped_grant: bool,
+        on_approval: Option<Box<dyn FnOnce(CardId, String) + Send>>,
+        reviewer: Option<Arc<dyn CallReview>>,
+    ) -> Result<CallResult, PolicyError> {
+        caught(self.decide_and_run(id, tool, call, scoped_grant, on_approval, reviewer))
+            .await
+            .unwrap_or_else(|caught| Err(PolicyError::ToolFailed(caught.to_string())))
+    }
+
+    async fn decide_and_run(
         &self,
         id: InvocationId,
         tool: Arc<dyn Tool>,
@@ -759,7 +779,10 @@ impl Engine {
             },
             None,
         );
-        let result = tool.run(call.input).await;
+        // A mistake in the tool ends the call, not whoever waits for it.
+        let result = caught(tool.run(call.input))
+            .await
+            .unwrap_or_else(|caught| Err(aitvaras_model::ToolError::Failed(caught.to_string())));
         let (outcome, detail, call_result) = match result {
             Ok(output) => (
                 Outcome::Succeeded { decided_by },
@@ -1036,9 +1059,7 @@ impl Drop for EntryGuard {
         }
         let entry = self.entry.clone();
         let invocation = entry.invocation;
-        if let Ok(mut waiters) = self.waiters.lock() {
-            waiters.remove(&invocation);
-        }
+        lock(&self.waiters).remove(&invocation);
         // An approval whose write is queued already runs before the write
         // below: it must find the call gone.
         lock_stops(&self.stops).dropped.insert(invocation);

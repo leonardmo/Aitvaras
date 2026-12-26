@@ -372,14 +372,13 @@ impl ChatService {
             return self.set_model(chat, model, effort).await;
         }
         self.check_account(&backend).await?;
-        let models = self.agent_models(backend.clone()).await?;
-        let (model, effort) = super::pin_choice(backend.kind, &models, model, effort)?;
+        let (model, effort) = self.pin(&backend, model, effort).await?;
         self.check_restricted(chat, &backend, &model).await?;
         let name = backend.name();
         // Serialized with the card's answers and with turn starts: an
         // answer stored after the release would leave a card with no
         // switch pending (#441).
-        let (session, sending) = self.card_lock(chat).await?;
+        let (session, sending) = self.locked_session(chat).await?;
         let turn_open = session.state.lock().await.edit_turn.is_some();
         // Picking between Pi and another agent ends Full access
         // (`backends::pick`): an idle agent outside the sandbox ends first.
@@ -430,10 +429,11 @@ impl ChatService {
     }
 
     /// The chat's session with its `sending` lock held: what changes the
-    /// handover card runs under it, one at a time and never beside a turn
-    /// start. A switch can replace the session while this waits (an
-    /// earlier answer's): then again, on the one that replaced it.
-    async fn card_lock(
+    /// chat between its turns runs under it, one at a time and never beside
+    /// a turn start. A switch or the cleanup of a broken turn can replace
+    /// the session while this waits: then again, on the one that replaced
+    /// it. On the old one, nothing would reach the agent that runs now.
+    pub(super) async fn locked_session(
         &self,
         chat: ChatId,
     ) -> Result<(Arc<Session>, tokio::sync::OwnedMutexGuard<()>), ChatError> {
@@ -847,7 +847,7 @@ impl ChatService {
         answer: HandoverAnswer,
     ) -> Result<Option<Returned>, ChatError> {
         // Serialized with turn starts and with other answers.
-        let (session, sending) = self.card_lock(chat).await?;
+        let (session, sending) = self.locked_session(chat).await?;
         // Read under the lock: what an earlier answer did is seen, so a
         // second one (a double click, another device) never works from
         // the card as it was.
@@ -1077,7 +1077,7 @@ impl ChatService {
             .await?;
         self.check_restricted(chat, &backend, &model).await?;
         let name = backend.name();
-        let (_session, sending) = self.card_lock(chat).await?;
+        let (_session, sending) = self.locked_session(chat).await?;
         self.store
             .write(move |ctx| {
                 backends::pick(ctx, chat, &name, &model, &effort)?;

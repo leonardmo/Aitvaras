@@ -472,11 +472,17 @@ impl ChatService {
     /// worktree recreated, removed or on another branch now): it stops, and
     /// the next turn launches it where the chat works now.
     async fn relaunch_in_place(&self, chat: ChatId) {
-        let session = super::lock(&self.sessions).get(&chat).cloned();
-        if let Some(session) = session {
+        loop {
+            let Some(session) = super::lock(&self.sessions).get(&chat).cloned() else {
+                return;
+            };
             let _sending = session.sending.lock().await;
-            let _launching = session.launching.lock().await;
-            self.detach(&session).await;
+            // Replaced while this waited: then the one that replaced it.
+            if self.is_current(&session) {
+                let _launching = session.launching.lock().await;
+                self.detach(&session).await;
+                return;
+            }
         }
     }
 

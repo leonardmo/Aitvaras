@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
-use aitvaras_agents::LaunchModel;
 use aitvaras_agents::launch::{LaunchToken, ModelAccess};
-use aitvaras_models::{MIN_CODING_TOKENS, ModelServers, Priority, Wanted};
+use aitvaras_agents::models::safe_value;
+use aitvaras_agents::{LaunchModel, ModelInfo};
+use aitvaras_models::{Coding, MIN_CODING_TOKENS, Model, ModelServers, Priority, Wanted};
 use async_trait::async_trait;
 use uuid::Uuid;
 
-use crate::launcher::LocalModels;
+use crate::launcher::{LocalModels, Offer};
 
 /// The models of this device's list of servers.
 #[derive(Clone, Debug)]
@@ -20,9 +21,48 @@ pub fn model_choice(server: Uuid, model: &str) -> String {
     format!("{server}/{model}")
 }
 
-fn chosen(choice: &str) -> Option<(Uuid, &str)> {
+/// Whether a chat can be on this model of this server, and why not, in a few
+/// words for its row.
+pub fn unusable(server: Uuid, model: &Model) -> Option<&'static str> {
+    match model.coding() {
+        Coding::NoTools => Some("No tools"),
+        Coding::TooSmall => Some("Context too small"),
+        Coding::Unknown => Some("Context unknown"),
+        Coding::Yes | Coding::WhenRunning => {
+            // A chat's launch passes it on as an argument.
+            (!safe_value(&model_choice(server, &model.id))).then_some("Name not supported")
+        }
+    }
+}
+
+pub fn chosen(choice: &str) -> Option<(Uuid, &str)> {
     let (server, model) = choice.split_once('/')?;
     Some((Uuid::parse_str(server).ok()?, model))
+}
+
+impl ServerModels {
+    async fn known_offer(&self, choice: &str) -> Offer {
+        let Some((id, name)) = chosen(choice) else {
+            return Offer::Gone(format!("{choice} isn't a model of a server here."));
+        };
+        let Ok(servers) = self.0.list().await else {
+            return Offer::Unknown;
+        };
+        let Some(listed) = servers.into_iter().find(|listed| listed.server.id == id) else {
+            return Offer::Gone(format!("The server of {name} was removed."));
+        };
+        let server = &listed.server.name;
+        let Some(Ok(found)) = listed.state.as_ref().map(|state| &state.found) else {
+            return Offer::Unknown;
+        };
+        let Some(model) = found.models.iter().find(|model| model.id == name) else {
+            return Offer::Gone(format!("{server} doesn't have {name} any more."));
+        };
+        match unusable(id, model) {
+            Some(why) => Offer::Gone(format!("{name} can't run a chat: {}.", why.to_lowercase())),
+            None => Offer::Here,
+        }
+    }
 }
 
 #[async_trait]
@@ -32,6 +72,75 @@ impl LocalModels for ServerModels {
             Some((server, model)) => self.0.counts_as_local(server, model).await,
             None => Some(false),
         }
+    }
+
+    async fn list(&self) -> Vec<ModelInfo> {
+        let mut models = Vec::new();
+        // The default is one that already runs here, else the first here.
+        let mut default: Option<(bool, usize)> = None;
+        for listed in self.0.list().await.unwrap_or_default() {
+            let trust = listed.trust();
+            let Some(Ok(found)) = listed.state.as_ref().map(|state| &state.found) else {
+                continue;
+            };
+            for model in &found.models {
+                if unusable(listed.server.id, model).is_some() {
+                    continue;
+                }
+                let runs = model.running == Some(true);
+                if trust.is_some_and(|trust| trust.is_local(found.kind, model))
+                    && default.is_none_or(|(running, _)| runs && !running)
+                {
+                    default = Some((runs, models.len()));
+                }
+                models.push(ModelInfo {
+                    id: model_choice(listed.server.id, &model.id),
+                    aliases: Vec::new(),
+                    name: model.id.clone(),
+                    description: listed.server.name.clone(),
+                    efforts: Vec::new(),
+                    default_effort: None,
+                    default: false,
+                    more: false,
+                });
+            }
+        }
+        if let Some((_, index)) = default {
+            models[index].default = true;
+        }
+        models
+    }
+
+    async fn refresh(&self) {
+        let _ = self.0.refresh(false).await;
+    }
+
+    async fn offer(&self, model: &str) -> Offer {
+        let offer = self.known_offer(model).await;
+        if !matches!(offer, Offer::Gone(_)) {
+            return offer;
+        }
+        // Nobody may have looked for a while: a model can be back since.
+        self.refresh().await;
+        self.known_offer(model).await
+    }
+
+    async fn is_cloud(&self, model: &str) -> bool {
+        let Some((id, name)) = chosen(model) else {
+            return false;
+        };
+        let servers = self.0.list().await.unwrap_or_default();
+        let Some(listed) = servers.into_iter().find(|listed| listed.server.id == id) else {
+            return false;
+        };
+        let (Some(trust), Some(Ok(found))) = (
+            listed.trust(),
+            listed.state.as_ref().map(|state| &state.found),
+        ) else {
+            return false;
+        };
+        let mut models = found.models.iter();
+        models.any(|model| model.id == name && !trust.is_local(found.kind, model))
     }
 
     async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String> {
@@ -137,5 +246,54 @@ mod tests {
         let (access, _) = models.access(&choice).await.unwrap();
         assert!(!access.local);
         assert_eq!(models.counts_as_local(&choice).await, Some(false));
+    }
+
+    /// Nobody's prompt goes to the cloud because a list happened to begin
+    /// with such a model, and what can't run a chat isn't offered.
+    #[tokio::test]
+    async fn only_a_model_that_counts_as_local_is_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(StoreConfig {
+            path: dir.path().join("core.sqlite"),
+            clock: ManualClock::new(),
+            ids: Arc::new(RandomIds),
+            readers: 1,
+        })
+        .unwrap();
+        let server = FakeModelServer::start().await;
+        let cloud = ollama_model("big:cloud", 262_144);
+        server.ollama(&json!([cloud]), &json!([]));
+        let address = ServerAddress::parse(&server.address()).unwrap();
+        let added = store.write(move |ctx| model_servers::add(ctx, "", &address));
+        let id = added.await.unwrap().id;
+        let models = ServerModels(ModelServers::new(store, Arc::new(SystemNetwork)));
+        assert!(models.list().await.is_empty(), "not asked yet");
+        assert_eq!(models.offer(&model_choice(id, "x")).await, Offer::Unknown);
+        let listed = async || {
+            models.0.refresh(true).await.unwrap();
+            let list = models.list().await;
+            let names: Vec<String> = list.iter().map(|m| m.name.clone()).collect();
+            let default = list.into_iter().find(|m| m.default).map(|m| m.name);
+            (names, default)
+        };
+        assert_eq!(listed().await, (vec!["big:cloud".to_owned()], None));
+        server.ollama(
+            &json!([
+                cloud,
+                ollama_model("tiny:1b", 2_048),
+                ollama_model("odd name", 262_144),
+                ollama_model("cold:4b", 262_144),
+                ollama_model("warm:4b", 262_144),
+            ]),
+            &json!([{"name": "warm:4b", "context_length": 32_768}]),
+        );
+        let (names, default) = listed().await;
+        assert_eq!(names, ["big:cloud", "cold:4b", "warm:4b"]);
+        assert_eq!(default.as_deref(), Some("warm:4b"));
+        let offers = [("warm:4b", true), ("tiny:1b", false), ("odd name", false)];
+        for (name, here) in offers {
+            let offer = models.offer(&model_choice(id, name)).await;
+            assert_eq!(offer == Offer::Here, here, "{name}: {offer:?}");
+        }
     }
 }

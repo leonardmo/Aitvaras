@@ -1,3 +1,4 @@
+use aitvaras_contain::{caught, supervised};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -149,8 +150,12 @@ impl Gateway {
             own: Mutex::new(Vec::new()),
         });
         tokio::spawn(watch_upstreams(Arc::downgrade(&inner), upstream_changes));
-        tokio::spawn(watch_sign_ins(Arc::downgrade(&inner)));
-        tokio::spawn(watch_settings(Arc::downgrade(&inner), store.subscribe()));
+        let weak = Arc::downgrade(&inner);
+        tokio::spawn(supervised(move || watch_sign_ins(weak.clone())));
+        let weak = Arc::downgrade(&inner);
+        tokio::spawn(supervised(move || {
+            watch_settings(weak.clone(), store.subscribe())
+        }));
         Self { inner }
     }
 
@@ -957,10 +962,14 @@ async fn watch_upstreams(inner: Weak<Inner>, mut changes: mpsc::UnboundedReceive
         let Some(inner) = inner.upgrade() else {
             return;
         };
-        if let Some(upstream) = inner.upstreams.find(&key).await {
-            let _ = upstream.refetch().await;
-        }
-        inner.notify_all().await;
+        // One server's trouble must not end this for the others.
+        let _ = caught(async {
+            if let Some(upstream) = inner.upstreams.find(&key).await {
+                let _ = upstream.refetch().await;
+            }
+            inner.notify_all().await;
+        })
+        .await;
     }
 }
 

@@ -11,14 +11,14 @@ use std::time::Duration;
 
 use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_agents::{
-    AgentEvent, AgentKind, FailureKind, Role, SessionStart, ToolStatus, TurnOrigin, TurnOutcome,
-    WakeReason,
+    AgentEvent, AgentKind, Answer, FailureKind, Role, SessionStart, ToolStatus, TurnOrigin,
+    TurnOutcome, WakeReason,
 };
 use aitvaras_chat::{CONTINUE_TEXT, ChatError, Sent};
 use aitvaras_model::{ChatId, ProjectId};
 use aitvaras_store::chats::ChatStatus;
 use aitvaras_store::turns::{self, TriggerKind};
-use aitvaras_testkit::agent::turn_ended;
+use aitvaras_testkit::agent::{PANIC_TEXT, turn_ended};
 use common::{FakeAgent, FakeLauncher, GatedLauncher, Setup, setup, wait_sent};
 
 const CLAUDE: AgentKind = AgentKind::Claude;
@@ -1570,4 +1570,184 @@ async fn stop_ends_the_turn_when_the_pause_cant_be_stored() {
         (s.chat(chat).status == ChatStatus::Stopped).then_some(())
     })
     .await;
+}
+
+// MARK: Mistakes in Aitvaras itself (#576)
+
+/// Nothing of what a panic said is stored in the chat.
+fn nothing_quoted(s: &Setup, chat: ChatId) {
+    let rows = format!("{:?}", s.rows(chat));
+    assert!(!rows.contains(PANIC_TEXT), "{rows}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_while_sending_ends_the_turn_and_the_next_message_works() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "First").await;
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+
+    *agent.panics_in.lock().unwrap() = Some("send");
+    s.service.send(chat, "Second").await.unwrap();
+    idle(&s, chat, ChatStatus::Failed).await;
+    assert!(agent.shut_down.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(user_texts(&s, chat), ["First", "Second"]);
+    assert!(matches!(
+        s.rows(chat).last(),
+        Some(Row::Marker(Marker::Stopped(TurnOutcome::Failed(
+            FailureKind::Crashed
+        ))))
+    ));
+    nothing_quoted(&s, chat);
+
+    s.service.send(chat, "Third").await.unwrap();
+    s.wait_until("a new agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let agent = fake.latest();
+    wait_sent(&agent, 1).await;
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    assert_eq!(user_texts(&s, chat), ["First", "Second", "Third"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_while_reading_events_ends_the_turn_and_cancels_its_card() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "First").await;
+    let (other, other_agent) = running(&s, &fake, "Another chat").await;
+    fake.says(common::Says::Block);
+    agent.request("1", "Bash");
+    let card = s.pending_card().await;
+
+    *agent.panics_in.lock().unwrap() = Some("next_event");
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Failed).await;
+    assert!(agent.shut_down.load(std::sync::atomic::Ordering::SeqCst));
+    let state = s
+        .store
+        .read(|c| aitvaras_store::approvals::get(c, card.id))
+        .unwrap()
+        .unwrap()
+        .state;
+    assert_eq!(state, aitvaras_model::CardState::Cancelled);
+    assert!(
+        !agent
+            .answers()
+            .iter()
+            .any(|(_, answer)| matches!(answer, Answer::Allow { .. })),
+        "a panic never says yes"
+    );
+    nothing_quoted(&s, chat);
+
+    // The other chat never noticed.
+    other_agent.end_turn();
+    idle(&s, other, ChatStatus::Idle).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_while_answering_a_request_denies_it() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (_, agent) = running(&s, &fake, "First").await;
+    agent.request("1", "Bash");
+    let card = s.pending_card().await;
+    *agent.panics_in.lock().unwrap() = Some("answer");
+    s.engine.deny(card.id, None).await.unwrap();
+    common::poll("the answer", || !agent.answers().is_empty()).await;
+    let answers = agent.answers();
+    assert!(
+        matches!(&answers[..], [(id, Answer::Deny { reason })] if id == "1" && !reason.contains(PANIC_TEXT)),
+        "{answers:?}"
+    );
+}
+
+/// A message sent while the broken turn's agent still shuts down must not
+/// start one that nothing can stop, nor lose what comes after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_during_the_cleanup_after_a_panic_gets_its_own_agent() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, first) = running(&s, &fake, "First").await;
+    first.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    first
+        .shutdown_ms
+        .store(300, std::sync::atomic::Ordering::SeqCst);
+    *first.panics_in.lock().unwrap() = Some("next_event");
+    first.emit(AgentEvent::ContextAdded { bytes: 1 });
+    common::poll("the cleanup", || {
+        first.shut_down.load(std::sync::atomic::Ordering::SeqCst)
+    })
+    .await;
+
+    s.service.send(chat, "Second").await.unwrap();
+    common::poll("the next agent", || fake.launched() == 2).await;
+    let second = fake.latest();
+    wait_sent(&second, 1).await;
+    // Past the first agent's end: the new turn still runs.
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let status = s.chat(chat).status;
+    assert_eq!(status, ChatStatus::Running);
+    second.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    s.service.send(chat, "Third").await.unwrap();
+    wait_sent(&second, 2).await;
+    second.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    assert_eq!(user_texts(&s, chat), ["First", "Second", "Third"]);
+    s.service.shutdown().await;
+    assert!(second.shut_down.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+/// A panic or an error of a turn that is long over leaves the agent that
+/// replaced its own alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_panic_of_a_replaced_agent_leaves_the_new_turn_alone() {
+    late_end_of_a_replaced_agent(Some("send")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_error_of_a_replaced_agent_leaves_the_new_turn_alone() {
+    late_end_of_a_replaced_agent(None).await;
+}
+
+async fn late_end_of_a_replaced_agent(panics_in: Option<&'static str>) {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, first) = running(&s, &fake, "First").await;
+    first.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    first
+        .hangs_send
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    *first.panics_in.lock().unwrap() = panics_in;
+    s.service.send(chat, "Never answered").await.unwrap();
+    idle(&s, chat, ChatStatus::Running).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    first.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+
+    s.service
+        .set_agent(chat, AgentKind::Codex, "", "")
+        .await
+        .unwrap();
+    s.service.send(chat, "Second").await.unwrap();
+    common::poll("the new agent", || fake.launched() == 2).await;
+    let second = fake.latest();
+    wait_sent(&second, 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(first.panics_in.lock().unwrap().is_none(), "it panicked");
+    assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    assert_eq!(user_texts(&s, chat), ["First", "Never answered", "Second"]);
+    let rows = s.rows(chat);
+    assert!(
+        !rows
+            .iter()
+            .any(|row| matches!(row, Row::Marker(Marker::Stopped(_) | Marker::Notice(_)))),
+        "{rows:?}"
+    );
+    second.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
 }

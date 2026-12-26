@@ -21,6 +21,7 @@ use std::sync::Arc;
 use aitvaras_agents::transcript::{Marker, Row, ToolState};
 use aitvaras_agents::{FailureKind, Question, RequestKind, TurnOutcome, WakeReason};
 use aitvaras_chat::{ChatService, Live, parse_agent, plain};
+use aitvaras_contain::caught_now;
 use aitvaras_model::ChatId;
 use aitvaras_store::chats::{self, ChatStatus, StoredRow};
 use aitvaras_store::mirrors;
@@ -402,6 +403,11 @@ pub struct ContextGauge {
     pub added_bytes: u64,
     pub can_compact: bool,
     pub compact_queued: bool,
+    /// How fast a local model answered last; `None` on the other agents,
+    /// which have limits instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub tokens_per_second: Option<u32>,
 }
 
 impl ContextGauge {
@@ -415,6 +421,7 @@ impl ContextGauge {
                     .context
                     .is_some_and(|(used, window)| u128::from(used) * 10 >= u128::from(window) * 7),
                 compact_queued: live.compact_queued,
+                tokens_per_second: live.speed,
             }
         })
     }
@@ -1132,6 +1139,7 @@ pub(crate) fn describe(marker: &Marker) -> (String, MarkerTone) {
                     FailureKind::SignedOut => "Signed out of the agent",
                     FailureKind::Offline => "Connection lost",
                     FailureKind::Provider => "The provider reported an error",
+                    FailureKind::ModelServer => "The model server can't be used right now",
                     FailureKind::Crashed => "Stopped unexpectedly",
                     FailureKind::Protocol => "The agent sent something unexpected",
                     FailureKind::ApiKey => "Signed in with an API key, not a subscription",
@@ -1222,7 +1230,7 @@ impl TranscriptScreen {
         for stored in stored {
             let item = match serde_json::from_str::<Row>(&stored.json) {
                 Ok(row) => {
-                    let item = context.item(stored.seq, &row)?;
+                    let item = drawn(|| context.item(stored.seq, &row))?;
                     if may_change(&row, &item, context.folder.as_deref()) {
                         cards.insert(stored.seq, (row, item.clone()));
                     } else {
@@ -1234,10 +1242,7 @@ impl TranscriptScreen {
                 // there instead of failing the whole chat.
                 Err(_) => {
                     cards.remove(&stored.seq);
-                    TranscriptItem::Marker {
-                        text: "This message can't be shown.".into(),
-                        tone: MarkerTone::Error,
-                    }
+                    not_shown()
                 }
             };
             let mut row = TranscriptRow {
@@ -1254,6 +1259,20 @@ impl TranscriptScreen {
     }
 }
 
+/// One message that can't be drawn doesn't take the chat with it (#576).
+fn drawn(
+    draw: impl FnOnce() -> Result<TranscriptItem, StoreError>,
+) -> Result<TranscriptItem, StoreError> {
+    caught_now(draw).unwrap_or_else(|_| Ok(not_shown()))
+}
+
+fn not_shown() -> TranscriptItem {
+    TranscriptItem::Marker {
+        text: "This message can't be shown.".into(),
+        tone: MarkerTone::Error,
+    }
+}
+
 impl Screen for TranscriptScreen {
     type Request = WindowRequest;
     type State = TranscriptState;
@@ -1265,6 +1284,12 @@ impl Screen for TranscriptScreen {
             || change == Change::Memories
             // An approved proposal waits until its server is set up or deleted.
             || change == Change::McpServers
+    }
+
+    fn start_over(&mut self) {
+        self.turns = Default::default();
+        self.stream.restart();
+        self.switch = None;
     }
 
     fn update(
@@ -1618,6 +1643,12 @@ impl Screen for TranscriptScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_that_panics_while_drawn_is_said_to_be_there() {
+        assert_eq!(drawn(|| panic!("quoted chat text")).unwrap(), not_shown());
+        assert!(drawn(|| Err(StoreError::Closed)).is_err());
+    }
 
     #[test]
     fn the_live_state_shows_each_gateway_call_under_review() {

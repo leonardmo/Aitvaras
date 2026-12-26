@@ -195,6 +195,29 @@ struct MiniUsageCapsule: View {
     }
 }
 
+/// How fast a local model answered last, where the others have limits.
+struct SpeedPill: View {
+    let tokensPerSecond: UInt32
+
+    var body: some View {
+        Text("\(tokensPerSecond) tok/s")
+            .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
+            .monospacedDigit()
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            .padding(.horizontal, AitvarasTokens.Space.sm)
+            .frame(height: AitvarasTokens.Control.heightMd)
+            .background(AitvarasTokens.Color.Fill.secondary, in: .capsule)
+            .fixedSize()
+            .help(Self.spoken(tokensPerSecond))
+            .accessibilityElement()
+            .accessibilityLabel(Self.spoken(tokensPerSecond))
+    }
+
+    static func spoken(_ speed: UInt32) -> String {
+        speed == 1 ? "1 token per second" : "\(speed) tokens per second"
+    }
+}
+
 /// What the capsules open.
 struct UsageDetails: View {
     let agent: String

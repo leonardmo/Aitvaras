@@ -2,6 +2,7 @@
 //! environment; the helper presents it, and the gateway serves that launch
 //! only while its [`LaunchRegistration`] lives.
 
+use aitvaras_contain::lock;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
@@ -284,7 +285,7 @@ impl LaunchRegistration {
         &self,
         id: aitvaras_model::InvocationId,
     ) -> Option<aitvaras_model::MemoryReceipt> {
-        let mut receipts = self.launch.memory_receipts.lock().ok()?;
+        let mut receipts = lock(&self.launch.memory_receipts);
         let index = receipts.iter().position(|(key, _)| *key == id)?;
         receipts.remove(index).map(|(_, receipt)| receipt)
     }

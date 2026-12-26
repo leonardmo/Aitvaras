@@ -24,7 +24,7 @@ const WEB_SETTING: &str = aitvaras_model::settings::id::WEB_ACCESS;
 /// An idle chat on a local model with one answered turn.
 async fn local_chat() -> (Setup, Arc<FakeLauncher>, ChatId, Arc<FakeAgent>) {
     let fake = Arc::new(FakeLauncher::default());
-    fake.local.store(true, Ordering::SeqCst);
+    fake.counts_local.store(true, Ordering::SeqCst);
     *fake.models.lock().unwrap() = vec![ModelInfo {
         id: "m-1".into(),
         aliases: Vec::new(),
@@ -160,11 +160,11 @@ async fn a_waiting_switch_to_a_cloud_model_gets_nothing() {
 async fn a_server_that_no_longer_counts_as_local_gets_nothing() {
     let (s, fake, chat, agent) = local_chat().await;
     restrict(&s, chat).await;
-    fake.local.store(false, Ordering::SeqCst);
+    fake.counts_local.store(false, Ordering::SeqCst);
     refused(s.service.send(chat, "and the second page?").await);
     refused(s.service.send_note(chat, "prepare the Move").await);
     assert_eq!(agent.sent().len(), 1);
-    fake.local.store(true, Ordering::SeqCst);
+    fake.counts_local.store(true, Ordering::SeqCst);
     s.service.send(chat, "and the second page?").await.unwrap();
     common::poll("the next launch", || fake.launched() == 2).await;
     wait_sent(&fake.latest(), 1).await;
@@ -198,7 +198,7 @@ async fn a_mark_set_while_the_agent_starts_still_stops_the_turn() {
 async fn an_agent_from_before_the_mark_gets_no_restricted_turn() {
     for (web, early) in [(true, false), (false, true), (false, false)] {
         let gated = common::GatedLauncher::new();
-        gated.inner.local.store(true, Ordering::SeqCst);
+        gated.inner.counts_local.store(true, Ordering::SeqCst);
         gated.inner.early.store(early, Ordering::SeqCst);
         let s = setup(gated.clone()).await;
         s.store
@@ -258,7 +258,7 @@ async fn a_queued_message_of_a_restricted_chat_waits_says_why_and_goes_on() {
     s.service.send(chat, "and the second page?").await.unwrap();
     assert_eq!(s.queue(chat).len(), 1);
     restrict(&s, chat).await;
-    fake.local.store(false, Ordering::SeqCst);
+    fake.counts_local.store(false, Ordering::SeqCst);
     agent.end_turn();
     let why = || {
         s.rows(chat)
@@ -274,7 +274,7 @@ async fn a_queued_message_of_a_restricted_chat_waits_says_why_and_goes_on() {
     assert_eq!((agent.sent().len(), why()), (2, 1));
 
     // The server is back.
-    fake.local.store(true, Ordering::SeqCst);
+    fake.counts_local.store(true, Ordering::SeqCst);
     s.clock.advance_ms(61_000);
     s.service.fire_due_triggers().await;
     common::poll("the next launch", || fake.launched() == 2).await;
@@ -344,13 +344,13 @@ async fn a_message_from_a_restricted_chat_marks_the_chat_or_stays_out() {
             .is_some()
     };
 
-    fake.local.store(false, Ordering::SeqCst);
+    fake.counts_local.store(false, Ordering::SeqCst);
     let sent = s.service.store_message(chat, message.clone(), true).await;
     assert!(sent.is_err() && !stored());
     assert!(!s.chat(chat).mark.restricted);
 
     // It has web access, and the user wasn't asked.
-    fake.local.store(true, Ordering::SeqCst);
+    fake.counts_local.store(true, Ordering::SeqCst);
     let sent = s.service.store_message(chat, message.clone(), true).await;
     assert!(sent.is_err() && !stored());
     assert!(!s.chat(chat).mark.restricted);
@@ -395,7 +395,7 @@ async fn a_restricted_chat_is_named_without_a_cloud_model() {
 async fn a_restricted_chat_cant_change_to_a_model_that_isnt_local() {
     let (s, fake, chat, _agent) = local_chat().await;
     restrict(&s, chat).await;
-    fake.local.store(false, Ordering::SeqCst);
+    fake.counts_local.store(false, Ordering::SeqCst);
     refused(s.service.set_model(chat, "m-1", "").await);
 }
 
@@ -432,7 +432,7 @@ async fn a_chat_started_with_restricted_text_has_the_mark_or_doesnt_start() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_from_before_its_model_counted_takes_nothing_in() {
     let fake = Arc::new(FakeLauncher::default());
-    fake.local.store(true, Ordering::SeqCst);
+    fake.counts_local.store(true, Ordering::SeqCst);
     fake.early.store(true, Ordering::SeqCst);
     let s = setup(fake.clone()).await;
     s.store
@@ -500,4 +500,113 @@ async fn a_restricted_chat_isnt_woken_over_and_over() {
     common::poll("the next launch", || fake.launched() == 2).await;
     wait_sent(&fake.latest(), 1).await;
     assert_eq!((told(), tried()), (1, 1));
+}
+
+/// Every way to pick a model for a restricted chat, against a real list of
+/// servers: one that only looks local is refused like Claude, and so is an
+/// empty choice while nothing local is there to be the default.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_way_to_pick_a_model_takes_a_restricted_chat_to_the_cloud() {
+    use aitvaras_chat::{ServerModels, StartOptions, model_choice};
+    use aitvaras_testkit::model_server::{FakeModelServer, ollama_model};
+    use serde_json::json;
+
+    let (s, fake, chat, _agent) = local_chat().await;
+    let server = FakeModelServer::start().await;
+    let cloud = ollama_model("big:cloud", 262_144);
+    let small = ollama_model("small:4b", 262_144);
+    server.ollama(&json!([cloud, small]), &json!([]));
+    let address = aitvaras_model::model_server::ServerAddress::parse(&server.address()).unwrap();
+    let added = s
+        .store
+        .write(move |ctx| aitvaras_store::model_servers::add(ctx, "Mine", &address))
+        .await
+        .unwrap();
+    let network = Arc::new(aitvaras_models::SystemNetwork);
+    let servers = aitvaras_models::ModelServers::new(s.store.clone(), network);
+    *fake.local.lock().unwrap() = Some(Arc::new(ServerModels(servers.clone())));
+    servers.refresh(true).await.unwrap();
+    let pick = |name| model_choice(added.id, name);
+
+    s.service.set_model(chat, "", "").await.unwrap();
+    assert_eq!(s.chat(chat).model, pick("small:4b"));
+    let mark = s
+        .store
+        .write(move |ctx| {
+            restricted::restrict(ctx, chat)?;
+            restricted::mark(ctx.conn(), chat)
+        })
+        .await
+        .unwrap();
+    let start = |model: Option<String>| {
+        let options = StartOptions {
+            model,
+            mark,
+            ..StartOptions::default()
+        };
+        s.service
+            .start_chat_with(ProjectId::GENERAL, PI, "about the results", options)
+    };
+    let refused = |result: Result<(), aitvaras_chat::ChatError>| {
+        let why = result.unwrap_err();
+        assert!(
+            matches!(
+                &why,
+                aitvaras_chat::ChatError::Store(StoreError::Refused(_))
+            ),
+            "{why:?}"
+        );
+        assert_eq!(s.chat(chat).model, pick("small:4b"));
+        assert_eq!(s.chat(chat).agent, "pi");
+    };
+    refused(s.service.set_model(chat, &pick("big:cloud"), "").await);
+    refused(s.service.set_agent(chat, PI, &pick("big:cloud"), "").await);
+    refused(s.service.set_agent(chat, CLAUDE, "", "").await);
+    refused(start(Some(pick("big:cloud"))).await.map(drop));
+    // What a new chat's draft kept, or the project's last choice.
+    let kept = start(Some(pick("small:4b"))).await.unwrap();
+    assert!(s.chat(kept).mark.restricted);
+    assert_eq!(s.chat(kept).model, pick("small:4b"));
+
+    // Only the cloud model is left.
+    server.ollama(&json!([cloud]), &json!([]));
+    servers.refresh(true).await.unwrap();
+    refused(s.service.set_model(chat, "", "").await);
+    refused(start(None).await.map(drop));
+    assert!(s.service.replace_retired_model(chat).await.is_err());
+    assert!(s.service.send(chat, "go on").await.is_err());
+    assert_eq!(s.chat(chat).model, pick("small:4b"));
+}
+
+/// The session that replaces a broken one (#576) starts its agent through the
+/// same checks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restricted_chat_stays_local_after_its_session_broke() {
+    let (s, fake, chat, agent) = local_chat().await;
+    s.store
+        .write(move |ctx| restricted::restrict(ctx, chat))
+        .await
+        .unwrap();
+    s.service.send(chat, "what do they mean?").await.unwrap();
+    common::poll("the relaunch", || fake.launched() == 2).await;
+    let second = fake.latest();
+    wait_sent(&second, 1).await;
+    assert!(agent.shut_down.load(Ordering::SeqCst));
+    *second.panics_in.lock().unwrap() = Some("next_event");
+    second.end_turn();
+    s.wait_until("the failed turn", |s| {
+        (s.chat(chat).status == ChatStatus::Failed).then_some(())
+    })
+    .await;
+    assert!(s.chat(chat).mark.restricted);
+
+    fake.counts_local.store(false, Ordering::SeqCst);
+    assert!(s.service.send(chat, "and now?").await.is_err());
+    assert_eq!(fake.launched(), 2);
+    fake.counts_local.store(true, Ordering::SeqCst);
+    s.service.send(chat, "and now?").await.unwrap();
+    common::poll("the next agent", || fake.launched() == 3).await;
+    wait_sent(&fake.latest(), 1).await;
+    let modes = fake.modes.lock().unwrap();
+    assert!(!modes.last().unwrap().web);
 }

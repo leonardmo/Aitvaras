@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use aitvaras_contain::caught_now;
 use aitvaras_store::{Change, Store, StoreError};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
@@ -32,6 +33,10 @@ pub(crate) trait Screen: Send + 'static {
         previous: Option<&Self::State>,
         changes: &[Change],
     ) -> Result<(Self::State, Vec<Self::Patch>), StoreError>;
+
+    /// Forgets what it kept between updates: one of them panicked, so it
+    /// may be half changed. The next update gets no `previous`.
+    fn start_over(&mut self) {}
 
     /// Hands a batch to the app's listener.
     fn deliver(&self, patches: Vec<Self::Patch>);
@@ -101,6 +106,10 @@ impl WindowSubscription {
 
 const RETRY_FIRST: Duration = Duration::from_millis(50);
 const RETRY_MAX: Duration = Duration::from_secs(2);
+
+fn longer(retry: Option<Duration>) -> Duration {
+    retry.map_or(RETRY_FIRST, |d| (d * 2).min(RETRY_MAX))
+}
 
 pub(crate) fn spawn<S: Screen>(
     runtime: &Handle,
@@ -183,8 +192,16 @@ async fn run<S: Screen>(
         let blocking_store = store.clone();
         let previous = state.take();
         let result = tokio::task::spawn_blocking(move || {
-            let outcome = screen.update(&blocking_store, &current, previous.as_ref(), &seen);
-            (screen, previous, seen, outcome)
+            let outcome =
+                caught_now(|| screen.update(&blocking_store, &current, previous.as_ref(), &seen));
+            match outcome {
+                Ok(outcome) => (screen, previous, seen, outcome.map_err(drop)),
+                // Everything again, from the start (#576).
+                Err(_) => {
+                    screen.start_over();
+                    (screen, None, seen, Err(()))
+                }
+            }
         })
         .await;
         let Ok((returned, previous, seen, outcome)) = result else {
@@ -196,7 +213,12 @@ async fn run<S: Screen>(
             Ok((next, patches)) => {
                 if !patches.is_empty() {
                     metrics.batch_sent(patches.len());
-                    screen.deliver(patches);
+                    if caught_now(|| screen.deliver(patches)).is_err() {
+                        // The app may miss that batch: it gets a `Reset`.
+                        screen.start_over();
+                        retry = Some(longer(retry));
+                        continue;
+                    }
                 }
                 state = Some(next);
                 dirty = false;
@@ -204,10 +226,10 @@ async fn run<S: Screen>(
             }
             // Keep the old state and the changes it hasn't seen, and try
             // again: soon, then less often while the store keeps failing.
-            Err(_) => {
+            Err(()) => {
                 state = previous;
                 pending.splice(0..0, seen);
-                retry = Some(retry.map_or(RETRY_FIRST, |d| (d * 2).min(RETRY_MAX)));
+                retry = Some(longer(retry));
             }
         }
     }
@@ -308,5 +330,100 @@ mod tests {
             .unwrap();
         assert!(changes.contains(&Change::Projects), "{changes:?}");
         subscription.close().await;
+    }
+
+    /// Panics in the update or the delivery it is told to; otherwise it
+    /// says whether it got a previous state, and whether it started over.
+    struct Breaks {
+        update: u32,
+        delivery: u32,
+        updates: u32,
+        deliveries: Arc<Mutex<u32>>,
+        started_over: u32,
+        delivered: mpsc::UnboundedSender<(bool, u32)>,
+    }
+
+    impl Screen for Breaks {
+        type Request = ();
+        type State = ();
+        type Patch = (bool, u32);
+
+        fn cares(&self, _change: Change) -> bool {
+            true
+        }
+
+        fn start_over(&mut self) {
+            self.started_over += 1;
+        }
+
+        fn update(
+            &mut self,
+            _store: &Store,
+            _request: &(),
+            previous: Option<&()>,
+            _changes: &[Change],
+        ) -> Result<((), Vec<(bool, u32)>), StoreError> {
+            self.updates += 1;
+            assert_ne!(self.updates, self.update, "in the update");
+            Ok(((), vec![(previous.is_some(), self.started_over)]))
+        }
+
+        fn deliver(&self, patches: Vec<(bool, u32)>) {
+            let mut deliveries = self.deliveries.lock().unwrap();
+            *deliveries += 1;
+            let now = *deliveries;
+            drop(deliveries);
+            assert_ne!(now, self.delivery, "in the delivery");
+            for patch in patches {
+                self.delivered.send(patch).unwrap();
+            }
+        }
+    }
+
+    /// A screen whose code or listener panics starts over, with a `Reset`
+    /// for the app, and goes on (#576).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_screen_that_panics_starts_over_and_goes_on() {
+        for (update, delivery) in [(1, 0), (2, 0), (0, 1), (0, 2)] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(StoreConfig {
+                path: dir.path().join("core.sqlite"),
+                clock: ManualClock::new(),
+                ids: SequentialIds::new(),
+                readers: 1,
+            })
+            .unwrap();
+            let (sender, mut delivered) = mpsc::unbounded_channel();
+            let (_keep, request) = watch::channel(());
+            let subscription = spawn(
+                &Handle::current(),
+                Breaks {
+                    update,
+                    delivery,
+                    updates: 0,
+                    deliveries: Arc::default(),
+                    started_over: 0,
+                    delivered: sender,
+                },
+                store.clone(),
+                request,
+                Duration::from_millis(1),
+                Arc::new(Metrics::default()),
+            );
+            let mut next = async || {
+                tokio::time::timeout(Duration::from_secs(10), delivered.recv())
+                    .await
+                    .expect("the screen stopped")
+                    .unwrap()
+            };
+            let first_breaks = update.max(delivery) == 1;
+            assert_eq!(next().await, (false, u32::from(first_breaks)));
+            store
+                .write(|ctx| ctx.create_project("P").map(drop))
+                .await
+                .unwrap();
+            assert_eq!(next().await, (first_breaks, 1), "{update} {delivery}");
+            subscription.close().await;
+        }
     }
 }

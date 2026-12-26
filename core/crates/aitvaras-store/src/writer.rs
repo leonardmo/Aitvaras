@@ -6,7 +6,6 @@
 //! back alone and reports its error; the others still commit.
 
 use std::any::Any;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -198,11 +197,11 @@ impl Writer {
             physical: &state.physical,
             changes: Vec::new(),
         };
-        let result = catch_unwind(AssertUnwindSafe(|| run(&mut ctx)));
+        let result = aitvaras_contain::caught_now(|| run(&mut ctx));
         let changes = std::mem::take(&mut ctx.changes);
         let result = match result {
             Ok(result) => result,
-            Err(panic) => Err(StoreError::WritePanicked(panic_message(&panic))),
+            Err(caught) => Err(StoreError::WritePanicked(caught)),
         };
         match result {
             Ok(value) => {
@@ -228,15 +227,5 @@ impl Writer {
             [encode_timestamp(last)],
         )?;
         Ok(())
-    }
-}
-
-fn panic_message(panic: &Box<dyn Any + Send>) -> String {
-    if let Some(text) = panic.downcast_ref::<&str>() {
-        (*text).to_owned()
-    } else if let Some(text) = panic.downcast_ref::<String>() {
-        text.clone()
-    } else {
-        "unknown panic".to_owned()
     }
 }

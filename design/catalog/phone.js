@@ -211,7 +211,7 @@ const modeTile = (id, on) => `<button class="ask-option ${on ? 'on' : ''} ${id =
 const sheets = {
   settings: (mode = 'auto') => sheet(`
     <div class="group-title">Device</div>${pick([`${ic('server', 16)}Home server`, `${ic('laptop', 16)}Mac`], 0, 'seg')}
-    <div class="group-title">Model</div>${pick(['Claude Code', 'Codex'], 0, 'seg')}
+    <div class="group-title">Model</div>${pick(['Claude Code', 'Codex', 'Local'], 0, 'seg')}
     <div class="ph-models">${[['Opus', 'Strongest'], ['Sonnet', 'Faster'], ['Haiku', 'Quick tasks']].map(([m, hint], i) => `<button class="ask-option ${i === 0 ? 'on' : ''}" data-ph="model:${m}"><span><b>${m}</b><span>${hint}</span></span></button>`).join('')}</div>
     <div class="ph-effort"><span>Effort</span>${pick(['Low', 'Medium', 'High', 'Max'], 1, 'effort')}</div>
     <div class="group-title">Permissions</div><div class="ask-options" role="radiogroup">${Object.keys(modes).map((m) => modeTile(m, m === mode)).join('')}</div>
@@ -308,6 +308,7 @@ export function addPhone(helpers) {
     () => welcome(`<div class="ph-hero"><span class="ph-ring still"><span class="svc-icon">${ic('fingerprint', 38)}</span></span><h2>Pair with Home server?</h2><p>Android asks for your fingerprint, face or PIN, so only you can pair this phone.</p></div><div class="ph-foot">${btn('Continue', 'primary')}${btn('Cancel', 'plain')}</div>`, { caption: 'Your check, each time' }),
     () => welcome(`<div class="ph-hero"><span class="ph-ring"><span class="svc-icon">${ic('server', 34)}</span></span><h2>Say yes on Home server</h2><p>Check that it shows the same code.</p><div class="ph-pin num">${[...'4719'].map((n) => `<b>${n}</b>`).join('')}</div></div><div class="ph-foot">${btn('Stop Waiting', 'secondary')}</div>`, { caption: 'Waiting for the OK' }),
     () => page('Home server', `<div class="ph-device">${tile('server', 'finished')}<b>Online</b><span>2 chats running, version 0.1.0</span></div>`, `${group('Agents', setting('Claude Code', 'Signed in', '', { lead: tile('cloud') }), setting('Codex', 'Not signed in', btn('Sign In…'), { lead: tile('cloud') }), setting('Pi', 'Version 1.11.0. Comes with Aitvaras, for local models.', '', { lead: tile('sparkle') }))}
+      ${group('Model servers', setting('Ollama', 'Ollama, 4 models', ic('chevronRight', 14, 'dim'), { lead: tile('chip') }), setting('Workshop', 'LM Studio, 2 models. Counts as cloud.', ic('chevronRight', 14, 'dim'), { lead: tile('server') }), setting('Add server', '', ic('chevronRight', 14, 'dim'), { lead: tile('plus') }))}
       ${group('May use Home server', setting('This phone', 'Run chats, change settings, answer', sw(true)), setting('Mac', 'Sync and copies only', sw(false)))}
       ${group('Updates', setting('Update on its own', 'When no chat is running', sw(true)))}
       <button class="btn destructive ph-unpair">Unpair…</button>`, { caption: 'A device' })));
