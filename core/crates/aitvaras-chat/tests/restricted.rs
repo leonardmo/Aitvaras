@@ -196,9 +196,10 @@ async fn a_mark_set_while_the_agent_starts_still_stops_the_turn() {
 /// answering if that changed. The next message starts it anew.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_from_before_the_mark_gets_no_restricted_turn() {
-    for (web, was_local) in [(true, true), (false, false), (false, true)] {
+    for (web, early) in [(true, false), (false, true), (false, false)] {
         let gated = common::GatedLauncher::new();
-        gated.inner.local.store(was_local, Ordering::SeqCst);
+        gated.inner.local.store(true, Ordering::SeqCst);
+        gated.inner.early.store(early, Ordering::SeqCst);
         let s = setup(gated.clone()).await;
         s.store
             .write(move |ctx| ctx.set_setting(WEB_SETTING, None, web.into()))
@@ -213,9 +214,8 @@ async fn an_agent_from_before_the_mark_gets_no_restricted_turn() {
         restrict(&s, chat).await;
         gated.open();
         common::poll("the agent", || gated.inner.launched() == 1).await;
-        gated.inner.local.store(true, Ordering::SeqCst);
         let first = gated.inner.latest();
-        if !web && was_local {
+        if !web && !early {
             wait_sent(&first, 1).await;
             continue;
         }
@@ -223,7 +223,8 @@ async fn an_agent_from_before_the_mark_gets_no_restricted_turn() {
             (s.chat(chat).status == ChatStatus::Failed).then_some(())
         })
         .await;
-        assert!(first.sent().is_empty(), "web {web}, local {was_local}");
+        assert!(first.sent().is_empty(), "web {web}, early {early}");
+        gated.inner.early.store(false, Ordering::SeqCst);
         s.service.send(chat, "the blood results").await.unwrap();
         common::poll("the next agent", || gated.inner.launched() == 2).await;
         wait_sent(&gated.inner.latest(), 1).await;
@@ -414,4 +415,30 @@ async fn a_chat_started_with_restricted_text_has_the_mark_or_doesnt_start() {
     assert_eq!(s.chat(new).mark, options().mark);
     common::poll("the launch", || fake.launched() == 2).await;
     wait_sent(&fake.latest(), 1).await;
+}
+
+/// Nor does an agent that runs since then get another chat's text in its
+/// turn: it waits for the next agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_from_before_its_model_counted_takes_nothing_in() {
+    let fake = Arc::new(FakeLauncher::default());
+    fake.local.store(true, Ordering::SeqCst);
+    fake.early.store(true, Ordering::SeqCst);
+    let s = setup(fake.clone()).await;
+    s.store
+        .write(|ctx| ctx.set_setting(WEB_SETTING, None, false.into()))
+        .await
+        .unwrap();
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, PI, "the garden")
+        .await
+        .unwrap();
+    common::poll("the launch", || fake.launched() == 1).await;
+    let agent = fake.latest();
+    wait_sent(&agent, 1).await;
+    let takes = async || s.service.takes_restricted(chat).await.unwrap();
+    assert_eq!(takes().await, Access::NotAllowed);
+    end(&s, chat, &agent).await;
+    assert_eq!(takes().await, Access::Open);
 }

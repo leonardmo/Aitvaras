@@ -405,6 +405,8 @@ pub struct FakeLauncher {
     pub no_ack: std::sync::atomic::AtomicBool,
     /// Pi's models count as local.
     pub local: std::sync::atomic::AtomicBool,
+    /// An agent starts before its model counts as local.
+    pub early: std::sync::atomic::AtomicBool,
     /// The local model's server doesn't answer.
     pub silent: std::sync::atomic::AtomicBool,
 }
@@ -473,7 +475,7 @@ impl Launcher for FakeLauncher {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
-            local: kind == AgentKind::Pi && self.local.load(Ordering::SeqCst),
+            local: kind == AgentKind::Pi && !self.early.load(Ordering::SeqCst),
         })
     }
 
@@ -651,7 +653,7 @@ impl Launcher for GatedLauncher {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
-            local: kind == AgentKind::Pi && self.inner.local.load(Ordering::SeqCst),
+            local: kind == AgentKind::Pi && !self.inner.early.load(Ordering::SeqCst),
         })
     }
 
