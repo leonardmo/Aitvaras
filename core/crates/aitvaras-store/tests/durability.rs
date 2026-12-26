@@ -117,20 +117,35 @@ const CHILD_ENV: &str = "AITVARAS_STORE_CRASH_CHILD";
 const BATCH: u64 = 100;
 const CRASH_CHAT: ChatId = ChatId(uuid::Uuid::from_u128(1 << 100));
 
-/// What a turn and the message field write: rows, one of them growing, and
-/// the draft, all of the same round.
+/// What a turn and the message fields write: rows, one of them growing, the
+/// chat's draft, and a new chat's draft with what was picked for it, all of
+/// the same round.
 fn write_chat(ctx: &mut WriteCtx<'_>, chat: ChatId, round: u64) -> Result<(), StoreError> {
     let rows = [
         (2 * round - 1, format!("\"question {round}\"")),
         (2 * round, format!("\"answer {round}\"")),
     ];
     chats::write_rows(ctx, chat, &rows)?;
-    let draft = Draft {
-        place: Place::Chat(chat),
+    for draft in crash_drafts(round) {
+        drafts::save(ctx, &draft)?;
+    }
+    Ok(())
+}
+
+fn crash_drafts(round: u64) -> [Draft; 2] {
+    let draft = |place, pick| Draft {
+        place,
         text: format!("draft {round}"),
         attachments: Vec::new(),
+        pick,
     };
-    drafts::save(ctx, &draft).map(drop)
+    [
+        draft(Place::Chat(CRASH_CHAT), None),
+        draft(
+            Place::NewChat(ProjectId::GENERAL),
+            Some(format!("{{\"model\":\"m{round}\"}}")),
+        ),
+    ]
 }
 
 /// Runs as the child process of `a_crash_mid_write_loses_only_whole_writes`:
@@ -211,7 +226,7 @@ fn a_crash_mid_write_loses_only_whole_writes() {
     assert_eq!(count % BATCH, 0, "a write was half committed: {count}");
     assert_eq!(fts as u64, count, "search index out of step");
 
-    // The chat and its draft are whole, and of the same moment.
+    // The chat and both drafts are whole, and of the same moment.
     let rounds = count / BATCH;
     let (record, rows, drafts) = peer
         .store
@@ -226,8 +241,10 @@ fn a_crash_mid_write_loses_only_whole_writes() {
     assert_eq!(record.rows, 2 * rounds);
     assert_eq!(rows.len() as u64, 2 * rounds);
     assert_eq!(rows.last().unwrap().json, format!("\"answer {rounds}\""));
-    assert_eq!(drafts.len(), 1);
-    assert_eq!(drafts[0].text, format!("draft {rounds}"));
+    assert_eq!(drafts.len(), 2);
+    for draft in crash_drafts(rounds) {
+        assert!(drafts.contains(&draft), "{draft:?} is not in {drafts:?}");
+    }
 
     // The store keeps working, and numbering continues without a gap.
     let invocation = InvocationId::new(peer.ids.as_ref() as &dyn IdSource);
