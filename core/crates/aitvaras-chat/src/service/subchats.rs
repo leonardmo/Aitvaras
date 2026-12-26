@@ -290,6 +290,7 @@ impl ChatService {
         chat: ChatId,
         ask: Uuid,
         answers: &[String],
+        restricted: bool,
     ) -> Result<bool, ChatError> {
         let session = lock(&self.sessions).get(&chat).cloned();
         let open = session.as_ref().and_then(|session| {
@@ -342,7 +343,17 @@ impl ChatService {
                 (question.id.clone(), vec![text])
             })
             .collect();
-        if let Err(error) = self.answer(chat, &open.id, Answer::Answers(map)).await {
+        let given = async {
+            if restricted {
+                // Into a running turn, so with what counts before one.
+                let record = self.record(chat).await?;
+                let admits = self.admits(&record).await;
+                self.store.write(admits).await?;
+                self.check_turn(&session).await?;
+            }
+            self.answer(chat, &open.id, Answer::Answers(map)).await
+        };
+        if let Err(error) = given.await {
             // It couldn't be given: then it is the user's.
             self.question_waits(chat, ask).await;
             return Err(error);

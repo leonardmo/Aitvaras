@@ -710,7 +710,9 @@ impl Core {
                     // The user was first.
                     None => {}
                     Some(AskKind::Question) => {
-                        self.chats.parent_answers(target, ask, &[text]).await?;
+                        self.chats
+                            .parent_answers(target, ask, &[text], restricted)
+                            .await?;
                     }
                     Some(AskKind::Proposal) => {
                         self.turned_down(id, source, target, project, restricted, ask, &text)

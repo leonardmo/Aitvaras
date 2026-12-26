@@ -1001,27 +1001,29 @@ entry to start another.
   to its parent's: when the parent goes back to Ask, its subchats ask too, from
   the next call on. The mode picker greys what is above and says why. The
   parent's Plan toggle (#133) holds for them as well: while the parent plans, a
-  subchat's plan can't be approved, and its card says why. The parent then gets the
-  plan's text as a report, so its own plan can take it in.
+  subchat's plan can't be approved, and its card says why. The parent then gets
+  the plan's text as a report, so its own plan can take it in.
 - **A new subchat starts in Ask or Auto.** The user can pick Full access in it
   while the parent has it, and it ends with the parent's at the latest.
 - **Always in the sandbox** (D31), also in Full access, with Pi, and when the user
   started it with "New subchat". Leaving it isn't offered.
-- **On another device** the parent's last known mode and Plan toggle count. With Full access
-  travel its end and the mode that comes after it, and the subchat's device
-  applies both itself, also while the parent's device sleeps. A mode that isn't
-  known, the parent's or the one after Full access, counts as Ask.
+- **On another device** the parent's last known mode and Plan toggle count. With
+  Full access travel its end and the mode that comes after it, and the subchat's
+  device applies both itself, also while the parent's device sleeps. A mode that
+  isn't known, the parent's or the one after Full access, counts as Ask.
 - Grants for a project apply as in every chat of it. Neither chat gets the
   other's title grant, open cards or allowed hosts. Picking Full access in the
   parent answers none of a subchat's cards.
 - **Restricted chats** ([local-models.md](local-models.md)): a subchat gets its
   parent's mark with the brief, so a restricted parent can only start one on a
   model that counts as local. The user's yes to sensitive text beside web access
-  holds for the parent alone; their no holds in the subchat too. A subchat that becomes restricted later reports
-  only its state to a parent on a cloud model, never its text. If the parent
-  becomes restricted later, its subchats on cloud models go on, but get nothing
-  from it any more: no message, no answer and no reason. Their questions and
-  proposals go straight to the user.
+  holds for the parent alone; their no holds in the subchat too. A subchat that
+  becomes restricted later reports only its state to a parent on a cloud model,
+  never its text. If the parent becomes restricted later, its subchats on cloud
+  models go on, but get nothing from it any more: no message, no answer and no
+  reason. Their questions and proposals go straight to the user.
+  Lifting a chat's restriction is for that chat alone: a subchat keeps its own
+  mark. A subchat on a cloud model then hears from its parent again.
 
 **Talking to each other.** The start connects the two in both directions
 ("Conversations", "Wake-ups"), so neither asks before a message. The connection
@@ -1039,8 +1041,8 @@ its agent did. No model writes them.
 | Usage limit | the limit, and when it goes on by itself | no |
 | Stopped, archived or deleted by the user | that, and which of the parent's messages it didn't read | no, unless the parent waits for an answer |
 
-- Deleting a subchat takes none of its reports away: those that still wait, and the
-  one about the deletion, reach the parent.
+- Deleting a subchat takes none of its reports away: those that still wait, and
+  the one about the deletion, reach the parent.
 - Each turn has one report, also after a restart or while the other device was
   away: it is stored with the end of the turn and delivered like a message.
 - Several that wait are read in one turn. A paused or archived parent isn't woken;
@@ -1092,12 +1094,13 @@ tokens, and the agent doesn't see them.
   woken: messages that wait for it fail, new ones fail at once, and the parent is
   told. What waits for an archived parent stays until it is back.
 - **Deleting** the parent keeps them as normal chats that report to nobody. The
-  deletion gives them no new rights: each keeps the mode and the Plan toggle that
-  counted at that moment. Full access ends, and the subchat gets the lower of two
-  modes: its own before Full access, and the one its parent would have had next. From then on they follow the rules
-  of any chat. One an agent proposed still counts as started by Aitvaras, so it
-  stays in the sandbox in a later Full access too (D31). The delete card says that the
-  subchats stay. Deleting a subchat leaves the parent.
+  deletion gives them no new rights: each keeps the mode and the Plan toggle
+  that counted at that moment. Full access ends, and the subchat gets the lower
+  of two modes: its own before Full access, and the one its parent would have
+  had next. From then on they follow the rules of any chat. One an agent
+  proposed still counts as started by Aitvaras, so it stays in the sandbox in a
+  later Full access too (D31). The delete card says that the subchats stay.
+  Deleting a subchat leaves the parent.
 - **Move.** The parent can move between turns once no start is waiting. Its
   subchats stay under it. A subchat stays on the device it was started on until
   Move can carry its pinned model.
