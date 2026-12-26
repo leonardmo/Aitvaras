@@ -68,10 +68,18 @@ fn set_mode(world: &World, chat: ChatId, mode: Mode) {
 }
 
 fn leave(world: &World, chat: ChatId, leaves: bool) -> Result<(), StoreError> {
-    world
+    let record = get(world, chat);
+    // Between the end of its time and the sweep the core refuses.
+    let ended = record.full_access_ended(world.0.store.now_ms());
+    let done = world
         .0
         .store
-        .write_blocking(move |ctx| chats::set_leaves_sandbox(ctx, chat, leaves))
+        .write_blocking(move |ctx| chats::set_leaves_sandbox(ctx, chat, leaves));
+    if leaves {
+        let offered = record.may_leave_sandbox() && !ended;
+        assert_eq!(offered, done.is_ok(), "the apps offer what is possible");
+    }
+    done
 }
 
 fn pick(world: &World, chat: ChatId, agent: &'static str) {

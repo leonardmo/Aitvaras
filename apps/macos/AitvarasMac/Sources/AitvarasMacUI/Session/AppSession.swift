@@ -66,6 +66,9 @@ public final class AppSession {
     /// The models each agent's CLI offers on this Mac, for the Model chip
     /// (#282). Empty until read, or when a CLI lists none.
     public private(set) var agentModels: [ChatAgent: [ChatModel]] = [:]
+    /// The first warning on local models, until the user has read it on this
+    /// Mac. The core remembers that.
+    private(set) var showsLocalModelWarning = false
     /// This Mac's model servers as last seen; they are asked only while
     /// something shows them.
     var macModelServers: [ModelServerRow]?
@@ -451,6 +454,9 @@ public final class AppSession {
         }
     }
 
+    /// "this Mac" in the middle of a sentence.
+    func nameInSentence(of place: Place) -> String { place == .mac ? "this Mac" : name(of: place) }
+
     /// The General project's ID, once the projects have loaded.
     public var generalProjectId: String? {
         projects.rows.first(where: \.isGeneral)?.id
@@ -659,6 +665,18 @@ public final class AppSession {
 
     /// Shows the lists the core has, then asks it to read them again where
     /// a CLI changed since.
+    func loadLocalModelWarning() async {
+        showsLocalModelWarning = (try? await core.localModelWarningUnread()) ?? false
+    }
+
+    func readLocalModelWarning() {
+        showsLocalModelWarning = false
+        run(.mac(core)) { target in
+            guard case .mac(let core) = target else { return }
+            try await core.localModelWarningRead()
+        }
+    }
+
     func loadAgentModels() async {
         guard !modelsLoaded else { return }
         modelsLoaded = true
@@ -736,6 +754,15 @@ public final class AppSession {
             case .mode(let mode): try await chat.target.setMode(chat: chat.id, mode: mode)
             case .fullAccess(let open): try await chat.target.setFullAccess(chat: chat.id, open: open)
             }
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
+    /// A local model's agent leaves the sandbox, or comes back into it.
+    func setLeavesSandbox(_ leaves: Bool, for chat: OpenChat) async {
+        do {
+            try await chat.target.setLeavesSandbox(chat: chat.id, leaves: leaves)
         } catch {
             lastError = Self.describe(error)
         }

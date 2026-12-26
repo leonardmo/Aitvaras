@@ -18,6 +18,30 @@ enum ModeChoice: Equatable {
     var isOpen: Bool { self == .fullAccess(open: true) }
 }
 
+/// Whether a local model's agent runs outside the sandbox, which only the
+/// user chooses and only in Full access.
+struct SandboxChoice: Equatable {
+    var outside: Bool
+    /// It changes only between turns.
+    var turnRuns: Bool
+
+    init(outside: Bool, turnRuns: Bool = false) { (self.outside, self.turnRuns) = (outside, turnRuns) }
+
+    /// `nil` where the chat has no such choice.
+    init?(chat: ChatSummary) {
+        guard chat.mayLeaveSandbox else { return nil }
+        self.init(
+            outside: chat.runsOutside,
+            turnRuns: chat.state == .running || chat.state == .needsYou)
+    }
+}
+
+private extension ChatSummary {
+    /// Outside the sandbox now, or from the next turn if that differs. While
+    /// a switch of agents waits, `sandboxNext` is still about the old one.
+    var runsOutside: Bool { !(mayLeaveSandbox ? sandboxNext ?? sandboxed : sandboxed) }
+}
+
 /// The mode a chat is in, as the Mode chip and its picker show it.
 struct ModeState: Equatable {
     var mode: ChatMode = .auto
@@ -29,15 +53,34 @@ struct ModeState: Equatable {
     var turnStays: Bool?
     /// How long Full access lasts, by the setting on the chat's device.
     var minutes = 60
+    /// A chat on a local model: the picker says what can go wrong, and Full
+    /// access keeps the sandbox (local-models.md).
+    var local = false
+    /// The choice to leave the sandbox, where the chat has it.
+    var sandbox: SandboxChoice?
+    /// In Full access outside the sandbox, also where the chat has no such
+    /// choice: a turn another agent began there while a switch waits.
+    var outside = false
 
-    init(mode: ChatMode, open: Bool = false, endsMs: UInt64? = nil, turnStays: Bool? = nil, minutes: Int = 60) {
+    init(
+        mode: ChatMode, open: Bool = false, endsMs: UInt64? = nil, turnStays: Bool? = nil, minutes: Int = 60,
+        local: Bool = false, sandbox: SandboxChoice? = nil
+    ) {
         (self.mode, self.open, self.endsMs, self.turnStays, self.minutes) = (mode, open, endsMs, turnStays, minutes)
+        (self.local, self.sandbox, self.outside) = (local, sandbox, sandbox?.outside == true)
     }
 
     init(chat: ChatSummary, minutes: Int) {
         self.init(
             mode: chat.mode, open: chat.fullAccessOpen, endsMs: chat.fullAccessEndsMs,
-            turnStays: chat.sandboxNext == nil ? nil : chat.sandboxed, minutes: minutes)
+            turnStays: chat.sandboxNext == nil ? nil : chat.sandboxed, minutes: minutes, local: chat.agent == .pi,
+            sandbox: SandboxChoice(chat: chat))
+        outside = chat.mode == .fullAccess && chat.runsOutside
+    }
+
+    /// What the dialog's button says: "For an Hour", "For 15 Minutes".
+    var lengthTitle: String {
+        length.replacingOccurrences(of: " hour", with: " Hour").replacingOccurrences(of: " minutes", with: " Minutes")
     }
 
     func minutesLeft(at date: Date) -> Int? {
@@ -72,6 +115,11 @@ struct ModeChip: View {
     /// Only in a chat that exists: a new one has no clock yet.
     var addHour: (() -> Void)?
     let end: () -> Void
+    /// Out of the sandbox, or back into it.
+    var leaveSandbox: (Bool) -> Void = { _ in }
+    /// The device that runs the chat, as in the middle of a sentence.
+    var device = "this Mac"
+    @State private var asking: LocalModelWarnings.Question?
     @Environment(\.chipInPill) private var inPill
 
     var body: some View {
@@ -86,12 +134,32 @@ struct ModeChip: View {
                         $0 <= 5 ? AitvarasTokens.Color.State.needsYou : AitvarasTokens.Color.Risk.text
                     })
                 ) { close in
-                    ModePanel(state: state, minutes: minutes, pick: pick, addHour: addHour, end: end, close: close)
+                    ModePanel(
+                        state: state, minutes: minutes, pick: pick, addHour: addHour, end: end,
+                        ask: { asking = $0 }, enterSandbox: { leaveSandbox(false) }, close: close)
                 }
                 .help(help(minutes: minutes))
                 if isOpen { endButton }
             }
         }
+        .confirmationDialog(
+            asking?.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+            presenting: asking
+        ) { question in
+            switch question {
+            case .fullAccess:
+                Button(state.lengthTitle) { pick(.fullAccess(open: false)) }
+                Button("Until I Turn It Off") { pick(.fullAccess(open: true)) }
+            case .leaveSandbox:
+                Button("Leave the Sandbox", role: .destructive) { leaveSandbox(true) }
+            }
+        } message: { question in
+            Text(question.message(device: device))
+        }
+        // Another device can change the chat meanwhile: the question no
+        // longer says what its buttons do then.
+        .onChange(of: state.local) { asking = nil }
+        .onChange(of: state.mode) { asking = nil }
     }
 
     private var isOpen: Bool { state.mode == .fullAccess && state.open }
@@ -125,6 +193,9 @@ struct ModePanel: View {
     let pick: (ModeChoice) -> Void
     var addHour: (() -> Void)?
     let end: () -> Void
+    /// Opens a question instead of changing anything.
+    var ask: (LocalModelWarnings.Question) -> Void = { _ in }
+    var enterSandbox: () -> Void = {}
     let close: () -> Void
     @State var choosesLength = false
 
@@ -147,14 +218,18 @@ struct ModePanel: View {
 
     private var showsLengths: Bool { choosesLength && state.mode != .fullAccess }
 
-    private var options: [PickerOption] {
+    var options: [PickerOption] {
         let modes = [ChatMode.ask, .auto, .fullAccess].map { choice in
             PickerOption(
                 id: choice.title, symbol: choice.symbol, title: choice.title, detail: choice.explanation,
+                note: state.local ? LocalModelWarnings.line(choice, outside: state.outside) : nil,
                 selected: choice == state.mode, risk: choice == .fullAccess
             ) {
                 if choice == state.mode {
                     close()
+                } else if choice == .fullAccess, state.local {
+                    close()
+                    ask(.fullAccess)
                 } else if choice == .fullAccess {
                     choosesLength = true
                 } else {
@@ -163,11 +238,26 @@ struct ModePanel: View {
                 }
             }
         }
+        if let sandbox = state.sandbox { return modes + [leaving(sandbox)] }
         guard showsLengths else { return modes }
         return modes + [
             length(state.length, symbol: "timer", open: false),
             length("Until I turn it off", symbol: "infinity", open: true),
         ]
+    }
+
+    /// Its own choice, with the stronger question; coming back has none.
+    private func leaving(_ sandbox: SandboxChoice) -> PickerOption {
+        let title = sandbox.outside ? "Back into the sandbox" : "Leave the sandbox…"
+        let detail = sandbox.turnRuns ? "Once this turn has ended"
+            : sandbox.outside ? "Runs in the sandbox again" : "Runs with your access to files and network"
+        return PickerOption(
+            id: title, symbol: sandbox.outside ? "shield" : "exclamationmark.shield", title: title, detail: detail,
+            risk: !sandbox.outside, enabled: !sandbox.turnRuns
+        ) {
+            close()
+            if sandbox.outside { enterSandbox() } else { ask(.leaveSandbox) }
+        }
     }
 
     private func length(_ title: String, symbol: String, open: Bool) -> PickerOption {

@@ -228,6 +228,16 @@ impl ChatRecord {
         chosen.sandboxed()
     }
 
+    /// Whether the user may choose where Pi runs: only in Full access chosen
+    /// for it, and in a chat they started (D31).
+    pub fn may_leave_sandbox(&self) -> bool {
+        self.mode == Mode::FullAccess
+            && self.user_started
+            && is_pi(&self.agent)
+            && !self.switch_pending()
+            && FullAccessFor::fits(self.full_access_for, &self.agent)
+    }
+
     /// The user let Pi leave the sandbox in this Full access.
     pub fn leaves_sandbox(&self) -> bool {
         self.mode == Mode::FullAccess && self.full_access_for == Some(FullAccessFor::PiOutside)

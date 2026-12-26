@@ -641,6 +641,82 @@ async fn full_access_is_chosen_and_ended_from_another_device_with_access() {
     assert_eq!(mode, aitvaras_model::Mode::Ask);
 }
 
+/// Leaving the sandbox on a local model from another device: offered only in
+/// Full access, never during a turn, and only for a device with access.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_local_chat_leaves_the_sandbox_from_another_device_with_access() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = remote
+        .start_chat_in_mode(&general(), ChatAgent::Pi, "Hello", ChatMode::Ask)
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    let row = async |what: &str, fits: &(dyn Fn(&ChatSummary) -> bool + Sync)| {
+        chats
+            .deliveries
+            .until(|| chats.get(&chat).is_some_and(|row| fits(&row)))
+            .await;
+        assert!(chats.get(&chat).is_some_and(|row| fits(&row)), "{what}");
+    };
+    row("Ask offers nothing", &|row| {
+        row.mode == ChatMode::Ask && !row.may_leave_sandbox
+    })
+    .await;
+    assert!(remote.set_leaves_sandbox(&chat, true).await.is_err());
+
+    // Full access keeps the sandbox, and the running turn goes on.
+    remote.set_full_access(&chat, false).await.unwrap();
+    row("Full access keeps the sandbox", &|row| {
+        row.may_leave_sandbox && row.sandboxed && row.sandbox_next.is_none()
+    })
+    .await;
+    assert!(
+        remote.set_leaves_sandbox(&chat, true).await.is_err(),
+        "not during a turn"
+    );
+    assert!(!agent.shut_down.load(std::sync::atomic::Ordering::SeqCst));
+    agent.end_turn();
+    row("the turn ends", &|row| {
+        row.state != aitvaras_viewmodels::ChatState::Running
+    })
+    .await;
+
+    remote.set_leaves_sandbox(&chat, true).await.unwrap();
+    row("outside", &|row| !row.sandboxed && row.may_leave_sandbox).await;
+    remote.set_leaves_sandbox(&chat, false).await.unwrap();
+    row("back inside", &|row| row.sandboxed && row.may_leave_sandbox).await;
+    // It ends with Full access.
+    remote.set_leaves_sandbox(&chat, true).await.unwrap();
+    remote.end_full_access(&chat).await.unwrap();
+    row("over", &|row| {
+        row.mode == ChatMode::Ask && row.sandboxed && !row.may_leave_sandbox
+    })
+    .await;
+
+    // Attack: a device whose access was switched off, where it would work.
+    remote.set_full_access(&chat, false).await.unwrap();
+    row("Full access again", &|row| {
+        row.sandboxed && row.may_leave_sandbox
+    })
+    .await;
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    assert!(remote.set_leaves_sandbox(&chat, true).await.is_err());
+    let id = chat.parse::<aitvaras_model::ChatId>().unwrap();
+    let store = server.core.store();
+    let stored = store
+        .read(move |conn| aitvaras_store::chats::get(conn, id))
+        .unwrap()
+        .unwrap();
+    assert!(stored.sandboxed() && stored.may_leave_sandbox());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn projects_sync_both_ways_and_folders_are_per_device() {
     let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;

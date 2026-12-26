@@ -6741,6 +6741,12 @@ public struct ChatSummary: Equatable, Hashable {
      */
     public var fullAccessOpen: Bool
     /**
+     * On a local model in Full access: the user may let the agent leave the
+     * sandbox, or bring it back, between two turns (D31). Never in a chat
+     * they didn't start. An older peer sends none and offers neither.
+     */
+    public var mayLeaveSandbox: Bool
+    /**
      * A configuration proposal waits for the user, whatever the chat's
      * turn does. An older peer sends none.
      */
@@ -6804,6 +6810,11 @@ public struct ChatSummary: Equatable, Hashable {
          * The chat is in Full access until the user turns it off.
          */fullAccessOpen: Bool = false, 
         /**
+         * On a local model in Full access: the user may let the agent leave the
+         * sandbox, or bring it back, between two turns (D31). Never in a chat
+         * they didn't start. An older peer sends none and offers neither.
+         */mayLeaveSandbox: Bool = false, 
+        /**
          * A configuration proposal waits for the user, whatever the chat's
          * turn does. An older peer sends none.
          */proposalWaits: Bool = false, 
@@ -6833,6 +6844,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.effort = effort
         self.fullAccessEndsMs = fullAccessEndsMs
         self.fullAccessOpen = fullAccessOpen
+        self.mayLeaveSandbox = mayLeaveSandbox
         self.proposalWaits = proposalWaits
         self.stuck = stuck
     }
@@ -6875,6 +6887,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 effort: FfiConverterString.read(from: &buf), 
                 fullAccessEndsMs: FfiConverterOptionUInt64.read(from: &buf), 
                 fullAccessOpen: FfiConverterBool.read(from: &buf), 
+                mayLeaveSandbox: FfiConverterBool.read(from: &buf), 
                 proposalWaits: FfiConverterBool.read(from: &buf), 
                 stuck: FfiConverterOptionTypeStuckKind.read(from: &buf)
         )
@@ -6903,6 +6916,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterString.write(value.effort, into: &buf)
         FfiConverterOptionUInt64.write(value.fullAccessEndsMs, into: &buf)
         FfiConverterBool.write(value.fullAccessOpen, into: &buf)
+        FfiConverterBool.write(value.mayLeaveSandbox, into: &buf)
         FfiConverterBool.write(value.proposalWaits, into: &buf)
         FfiConverterOptionTypeStuckKind.write(value.stuck, into: &buf)
     }

@@ -50,6 +50,111 @@ final class ModelChoiceTests: XCTestCase {
         XCTAssertTrue(ModeState(mode: .ask, turnStays: false).turnNote!.contains("asks about everything"))
     }
 
+    /// The warnings of a chat on a local model (local-models.md): a line at
+    /// Auto and Full access, none at Ask and none with another agent.
+    @MainActor func testTheModePanelWarnsOnALocalModel() {
+        func notes(_ state: ModeState) -> [String?] { panel(state).options.map(\.note) }
+        XCTAssertEqual(notes(ModeState(mode: .fullAccess)), [nil, nil, nil])
+        let inside = notes(ModeState(mode: .auto, local: true))
+        XCTAssertNil(inside[0])
+        XCTAssertTrue(inside[1]!.hasPrefix("Asks more here"))
+        XCTAssertTrue(inside[2]!.hasPrefix("Only the sandbox limits it."))
+        let outside = notes(ModeState(mode: .fullAccess, local: true, sandbox: SandboxChoice(outside: true)))
+        XCTAssertTrue(outside[2]!.hasPrefix("No sandbox limits it."))
+    }
+
+    /// Full access on a local model asks first and changes nothing itself;
+    /// with another agent the lengths are in the panel.
+    @MainActor func testFullAccessOnALocalModelAsksFirst() {
+        var asked: [LocalModelWarnings.Question] = []
+        var picked = 0
+        func choose(_ state: ModeState, _ title: String) {
+            panel(state, pick: { _ in picked += 1 }, ask: { asked.append($0) })
+                .options.first { $0.title == title }!.action()
+        }
+        choose(ModeState(mode: .ask, local: true), "Full access")
+        XCTAssertEqual(asked, [.fullAccess])
+        choose(ModeState(mode: .ask), "Full access")
+        XCTAssertEqual(asked, [.fullAccess])
+        XCTAssertEqual(picked, 0)
+        choose(ModeState(mode: .ask, local: true), "Auto")
+        XCTAssertEqual(picked, 1)
+    }
+
+    /// What the menu says comes from the chat's row, also where it offers no
+    /// choice: another agent's turn while a switch waits.
+    func testTheRowSaysWhereFullAccessRuns() {
+        func state(
+            _ sandboxed: Bool, next: Bool? = nil, mayLeave: Bool = true, mode: ChatMode = .fullAccess,
+            _ state: ChatState = .seen, agent: ChatAgent = .pi
+        ) -> ModeState {
+            var row = ChatSummary(
+                id: "c", projectId: "p", title: "Chat", glyph: "chat", archived: false, agentTitle: "", state: state,
+                unseen: false, updatedMs: 1, mode: mode, sandboxed: sandboxed, continuedFrom: nil, continuedAs: [],
+                worktree: nil)
+            (row.agent, row.sandboxNext, row.mayLeaveSandbox) = (agent, next, mayLeave)
+            return ModeState(chat: row, minutes: 60)
+        }
+        XCTAssertEqual(state(true).sandbox, SandboxChoice(outside: false))
+        XCTAssertFalse(state(true).outside)
+        XCTAssertEqual(state(false).sandbox, SandboxChoice(outside: true))
+        XCTAssertTrue(state(false).outside)
+        XCTAssertEqual(state(false, .running).sandbox, SandboxChoice(outside: true, turnRuns: true))
+        XCTAssertEqual(state(true, .needsYou).sandbox, SandboxChoice(outside: false, turnRuns: true))
+        let switching = state(false, mayLeave: false, .running)
+        XCTAssertNil(switching.sandbox)
+        XCTAssertTrue(switching.outside)
+        XCTAssertFalse(state(true, next: false, mayLeave: false, .running).outside)
+        XCTAssertFalse(state(false, next: true, .running).outside)
+        XCTAssertTrue(state(true, next: false, .running).outside)
+        XCTAssertFalse(state(false, next: true, mayLeave: false, mode: .ask, .running).outside)
+        XCTAssertTrue(state(true).local)
+        XCTAssertFalse(state(true, agent: .claudeCode).local)
+    }
+
+    /// Leaving asks, coming back doesn't, and during a turn neither goes.
+    @MainActor func testTheSandboxIsAChoiceOfItsOwn() {
+        var asked: [LocalModelWarnings.Question] = []
+        var entered = 0
+        func last(_ choice: SandboxChoice?) -> PickerOption {
+            panel(
+                ModeState(mode: .fullAccess, local: true, sandbox: choice), ask: { asked.append($0) },
+                enter: { entered += 1 }).options.last!
+        }
+        XCTAssertEqual(last(nil).title, "Full access")
+        let leave = last(SandboxChoice(outside: false))
+        XCTAssertTrue(leave.enabled && leave.risk)
+        leave.action()
+        XCTAssertEqual(asked, [.leaveSandbox])
+        let back = last(SandboxChoice(outside: true))
+        XCTAssertEqual(back.title, "Back into the sandbox")
+        back.action()
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertEqual(entered, 1)
+        for outside in [true, false] {
+            let waits = last(SandboxChoice(outside: outside, turnRuns: true))
+            XCTAssertFalse(waits.enabled)
+            XCTAssertEqual(waits.detail, "Once this turn has ended")
+        }
+    }
+
+    func testTheQuestionsSayWhatCanHappen() {
+        let full = LocalModelWarnings.Question.fullAccess.message(device: "this Mac")
+        XCTAssertTrue(full.contains(LocalModelWarnings.first) && full.hasSuffix("The sandbox stays on."))
+        let leave = LocalModelWarnings.Question.leaveSandbox.message(device: "Home server")
+        XCTAssertTrue(leave.contains("on Home server") && leave.contains("send it anywhere, without asking"))
+        XCTAssertEqual(ModeState(mode: .ask).lengthTitle, "For an Hour")
+        XCTAssertEqual(ModeState(mode: .ask, minutes: 240).lengthTitle, "For 4 Hours")
+        XCTAssertEqual(ModeState(mode: .ask, minutes: 15).lengthTitle, "For 15 Minutes")
+    }
+
+    @MainActor private func panel(
+        _ state: ModeState, pick: @escaping (ModeChoice) -> Void = { _ in },
+        ask: @escaping (LocalModelWarnings.Question) -> Void = { _ in }, enter: @escaping () -> Void = {}
+    ) -> ModePanel {
+        ModePanel(state: state, minutes: nil, pick: pick, end: {}, ask: ask, enterSandbox: enter, close: {})
+    }
+
     func testFullAccessMinutesLeft() {
         let now = Date(timeIntervalSince1970: 1_000)
         XCTAssertEqual(FullAccessClock(endsMs: 1_000_000 + 60 * 60_000).minutes(at: now), 60)
