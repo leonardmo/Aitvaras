@@ -190,6 +190,33 @@ chip says what they are); arrow keys and Return work in them.
     the sandbox. The next one runs outside it." after choosing Full access,
     and "This turn still runs outside the sandbox, so it asks about
     everything." after ending it.
+  - **On a local model** (`local-models.md`, "Warnings") the panel says what can
+    go wrong, and Full access is two choices:
+    - Auto and Full access have a permanent line under their name, in secondary
+      text. Auto: "Asks more here, such as before commands you haven't allowed.
+      Text it reads can mislead it." Full access: "Only the sandbox limits it.
+      Text it reads can mislead it.", and once outside "No sandbox limits it.
+      Text it reads can mislead it." Ask has none, and nothing calls it safe.
+    - Choosing Full access closes the panel and asks in a dialog, which has the
+      two lengths as its buttons, so it takes no more clicks than elsewhere:
+      "Use Full access?", "The chat stops asking before it runs commands, edits
+      files or uses tools. Models can follow instructions hidden in web pages,
+      mails and files, and weaker ones do it more often. The sandbox stays on.",
+      For an Hour, Until I Turn It Off, Cancel. Changing the length later
+      doesn't ask again.
+    - While Full access is on, the last row of the list is **Leave the
+      sandbox…** in the risk color, only in a chat the user started. Its dialog
+      is the stronger one, with a destructive button and Cancel: "Let this chat
+      leave the sandbox?", "It can then read, change and delete everything your
+      account can on this Mac, other projects and saved logins included, and
+      send it anywhere, without asking. This ends with Full access.", Leave the
+      Sandbox. It names the device that runs the chat.
+    - Outside, the row is **Back into the sandbox**, without a question. The
+      header says "Outside the sandbox" meanwhile.
+    - The sandbox changes only between turns, so during one the row is greyed
+      and its tooltip says "Once this turn has ended". A new chat has no such
+      row: it starts inside.
+    - No warning holds a turn or a message back.
 
 The **context pill** and the **usage capsule** open upward on the same surface.
 Context: the share used, what Aitvaras added, and Compact Now.
@@ -202,6 +229,11 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   a stopped turn it says it is paused.
 - **Usage limit:** when it resets, Move to another device, Continue with another
   agent, a switch to continue then, a switch to keep this Mac awake.
+- **First local model:** one quiet line with **Got It**, from the first time the
+  composer stands on a local model until the user clicks it: "Models can follow
+  instructions hidden in web pages, mails and files, and weaker ones do it more
+  often." It never comes back on that device, and Send doesn't wait for it. Each
+  device the user looks from says it once, the phone too.
 - **Catch-up:** while a switch to another agent is pending, one quiet line
   (secondary text, no buttons): "Codex catches up on 212 messages (about 80k
   tokens) with your next message", and ", more than it takes at once" when

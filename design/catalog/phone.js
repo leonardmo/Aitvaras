@@ -45,6 +45,12 @@ const modes = {
   auto: ['sparkle', 'Auto', 'Works alone, asks when it’s risky'],
   full: ['shieldAlert', 'Full access', 'Skips routine approvals'],
 };
+// On a local model (composer.md, "Pickers"): the permanent lines.
+const localModes = {
+  ...modes,
+  auto: ['sparkle', 'Auto', 'Asks more here, such as before commands you haven’t allowed. Text it reads can mislead it.'],
+  full: ['shieldAlert', 'Full access', 'Only the sandbox limits it. Text it reads can mislead it.'],
+};
 const gauges = (five = 64, week = 13, ctx = 35) => `<button class="usage-mini" data-ph="sheet:usage" title="Usage" aria-label="Usage: 5 hours ${five}%, week ${week}%, context ${ctx}%"><span class="${five >= 85 ? 'g-high' : five >= 50 ? 'g-elevated' : 'g-low'}"></span><span class="g-low"></span><span class="ctx" style="--fill:${ctx}%"></span></button>`;
 const modeChip = (mode) => `<button class="chip ph-mode ${mode === 'full' ? 'risk' : ''}" data-ph="sheet:settings" title="${modes[mode][1]}" aria-label="${modes[mode][1]}">${ic(modes[mode][0], 17, mode === 'full' ? '' : 'dim')}${mode === 'full' ? '<span class="num">42m</span>' : ''}</button>`;
 const tabs = [['chats', 'chat', 'Chats'], ['memory', 'memory', 'Memory'], ['activity', 'activity', 'Activity'], ['settings', 'settings', 'Settings']];
@@ -207,14 +213,14 @@ const qrSample = () => {
 
 const sheet = (inner, title = '') => `<div class="ph-scrim" data-ph="close"></div><div class="ph-sheet" role="dialog" aria-label="${title}"><i class="ph-grip"></i>${inner}</div>`;
 const pick = (options, on, act) => `<div class="ph-seg" style="--n:${options.length};--at:${on}"><i></i>${options.map((o, i) => `<button aria-pressed="${i === on}" data-ph="${act}:${i}">${o}</button>`).join('')}</div>`;
-const modeTile = (id, on) => `<button class="ask-option ${on ? 'on' : ''} ${id === 'full' ? 'is-risk' : ''}" data-ph="mode:${id}" role="radio" aria-checked="${on}"><span class="ph-mode-icon">${ic(modes[id][0], 19)}</span><span class="grow"><b>${modes[id][1]}</b><span>${modes[id][2]}</span></span>${on ? ic('check', 18) : ''}</button>`;
+const modeTile = (id, on, names = modes) => `<button class="ask-option ${on ? 'on' : ''} ${id === 'full' ? 'is-risk' : ''}" data-ph="mode:${id}" role="radio" aria-checked="${on}"><span class="ph-mode-icon">${ic(names[id][0], 19)}</span><span class="grow"><b>${names[id][1]}</b><span>${names[id][2]}</span></span>${on ? ic('check', 18) : ''}</button>`;
 const sheets = {
-  settings: (mode = 'auto') => sheet(`
+  settings: (mode = 'auto', local = false) => sheet(`
     <div class="group-title">Device</div>${pick([`${ic('server', 16)}Home server`, `${ic('laptop', 16)}Mac`], 0, 'seg')}
-    <div class="group-title">Model</div>${pick(['Claude Code', 'Codex', 'Local'], 0, 'seg')}
-    <div class="ph-models">${[['Opus', 'Strongest'], ['Sonnet', 'Faster'], ['Haiku', 'Quick tasks']].map(([m, hint], i) => `<button class="ask-option ${i === 0 ? 'on' : ''}" data-ph="model:${m}"><span><b>${m}</b><span>${hint}</span></span></button>`).join('')}</div>
-    <div class="ph-effort"><span>Effort</span>${pick(['Low', 'Medium', 'High', 'Max'], 1, 'effort')}</div>
-    <div class="group-title">Permissions</div><div class="ask-options" role="radiogroup">${Object.keys(modes).map((m) => modeTile(m, m === mode)).join('')}</div>
+    <div class="group-title">Model</div>${pick(['Claude Code', 'Codex', 'Local'], local ? 2 : 0, 'seg')}
+    <div class="ph-models">${(local ? [['Qwen 3 4B', '32k'], ['Gemma 3 12B', 'Not running']] : [['Opus', 'Strongest'], ['Sonnet', 'Faster'], ['Haiku', 'Quick tasks']]).map(([m, hint], i) => `<button class="ask-option ${i === 0 ? 'on' : ''}" data-ph="model:${m}"><span><b>${m}</b><span>${hint}</span></span></button>`).join('')}</div>
+    ${local ? '' : `<div class="ph-effort"><span>Effort</span>${pick(['Low', 'Medium', 'High', 'Max'], 1, 'effort')}</div>`}
+    <div class="group-title">Permissions</div><div class="ask-options" role="radiogroup">${Object.keys(modes).map((m) => modeTile(m, m === mode, local ? localModes : modes)).join('')}${local && mode === 'full' ? `<button class="ask-option is-risk" data-ph="close"><span class="ph-mode-icon">${ic('shieldAlert', 19)}</span><span class="grow"><b>Leave the sandbox…</b></span></button>` : ''}</div>
     ${mode === 'full' ? `<div class="ph-ends"><span>Ends in <b class="num">42 min</b></span>${btn('Add an Hour')}${btn('No Time Limit')}</div>` : ''}`, 'Chat settings'),
   usage: () => sheet(`<h2>Claude usage</h2>${[['5 hours', 64, 'g-elevated', 'Resets at 16:00', 40, 'At this pace the limit is reached at about 14:05'], ['Week', 13, 'g-low', 'Resets on Monday at 9:00', 43, '']].map(([what, pct, g, when, passed, pace]) => `<div class="ph-limit"><div><b>${what}</b><b class="num">${pct}%</b></div><div class="ph-meter"><i class="${g}" style="width:${pct}%"></i><i class="tick" style="left:${passed}%"></i></div><span>${pace ? `<em>${pace}.</em> ` : ''}${when}</span></div>`).join('')}
     <div class="ph-limit"><div><b>Context</b><b class="num">35%</b></div><div class="ph-meter"><i class="ph-ctx" style="width:35%"></i></div><span>How full this chat is</span></div>${btn('Compact Now')}`, 'Usage'),
@@ -289,6 +295,7 @@ export function addPhone(helpers) {
   section('phone-sheets', 'Sheets', 'One level: everything about a chat’s settings is on one sheet, nothing opens another. A swipe down or a tap outside closes it.', () => set(
     () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'Chat settings', note: 'Device, model, effort and permissions at once', sheetHtml: sheets.settings() }),
     () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'In Full access', risk: true, dockOpts: { mode: 'full' }, sheetHtml: sheets.settings('full') }),
+    () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'In Full access on a local model', risk: true, dockOpts: { mode: 'full', model: 'Qwen 3 4B' }, sheetHtml: sheets.settings('full', true) }),
     () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'Usage', note: 'The tick is how much of the time has passed', sheetHtml: sheets.usage() }),
     () => home({ caption: 'Hold a chat', sheet: sheets.menu('notes') }),
     () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'Attach', sheetHtml: sheets.attach() })));
