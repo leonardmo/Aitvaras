@@ -24,8 +24,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
         set(to) {
             val same = to?.id == chosenDevice?.id
             chosenDevice = to
-            // A mode is chosen for one device.
-            own = if (same) own.on(agent) else OwnMode()
+            own = (if (same) own else own.elsewhere(agent)).on(agent)
         }
 
     /** The session keeps it, also when the user looks at something else first. */
@@ -261,6 +260,9 @@ class NewChat(private val session: Session, project: ProjectRow) {
 
         /** For good: going back to the first agent doesn't bring Full access back. */
         fun on(agent: ChatAgent) = if (stays(agent)) this else OwnMode(before)
+
+        /** On another device: Full access was for the first one, a stricter mode stays. */
+        fun elsewhere(agent: ChatAgent) = if (mode(agent) == ChatMode.FULL_ACCESS) OwnMode(before) else this
 
         private fun stays(agent: ChatAgent) = chosen != ChatMode.FULL_ACCESS || onPi == (agent == ChatAgent.PI)
 

@@ -94,10 +94,11 @@ struct NewChatMode: Equatable {
     /// The chat was to run on a local model.
     let onPi: Bool
 
-    /// It holds for that device. Full access also goes when the user changes
-    /// between a local model and another agent: only there it keeps the sandbox.
+    /// Full access goes when the user changes the device, or between a local
+    /// model and another agent: only there it keeps the sandbox. Another mode
+    /// stays, so nobody who chose Ask ends up in a usual Full access.
     func kept(on place: Place, onPi: Bool) -> NewChatMode? {
-        place == self.place && (choice.mode != .fullAccess || onPi == self.onPi) ? self : nil
+        choice.mode != .fullAccess || (place == self.place && onPi == self.onPi) ? self : nil
     }
 }
 

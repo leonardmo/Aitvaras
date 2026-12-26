@@ -34,7 +34,7 @@ final class DraftsTests: XCTestCase {
 
     /// Ask chosen for a new chat isn't Auto again because the user looked at
     /// something else; nobody leaves the sandbox by changing the agent.
-    func testANewChatsModeStaysWithItsTextAndDevice() async throws {
+    func testANewChatsModeStaysWithItsText() async throws {
         let session = try await open()
         session.select(.newChat(project: nil))
         let draft = session.draft
@@ -44,7 +44,9 @@ final class DraftsTests: XCTestCase {
         session.select(.newChat(project: nil))
         session.draft.forgetUnusedMode()
         XCTAssertEqual(session.draft.mode(on: .mac, onPi: false), .mode(.ask))
-        XCTAssertNil(draft.mode(on: .device("d"), onPi: true))
+        // Another device's usual mode may be Full access, so Ask goes along.
+        draft.settleMode(on: .device("d"), onPi: true)
+        XCTAssertEqual(draft.mode(on: .device("d"), onPi: true), .mode(.ask))
         draft.text = " "
         draft.forgetUnusedMode()
         XCTAssertNil(draft.mode(on: .mac, onPi: true))

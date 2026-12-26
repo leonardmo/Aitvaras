@@ -187,9 +187,19 @@ class NewChatChoiceTest {
         }
     }
 
+    /** The user chose Ask: another device doesn't make that the usual Full access. */
+    @Test
+    fun aStricterModeGoesAlongToAnotherDevice() {
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.FULL_ACCESS)
+        val session = session(listOf(account("claude")), listOf(account("claude")))
+        session.startNewChat("general")
+        session.on("a").choose(ChatMode.ASK)
+        assertEquals(ChatMode.ASK, session.on("b").mode)
+    }
+
     /** Full access for one device isn't Full access for another. */
     @Test
-    fun theChosenModeIsForOneDevice() {
+    fun chosenFullAccessIsForOneDevice() {
         val session = session(listOf(account("claude")), listOf(account("claude")))
         session.startNewChat("general")
         val usual = session.on("b").mode
