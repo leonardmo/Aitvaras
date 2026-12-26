@@ -78,11 +78,12 @@ const launchWindow = (inner) => `<div class="s-launch-stage"><div class="s-launc
 const progress = '<div class="s-progress" role="progressbar" aria-label="Updating your data"><i></i></div>';
 const launchViews = {
   update: () => launchWindow(`${mark(64)}<h3>Updating your data…</h3>${progress}<p>Aitvaras saves a copy first. This can take a minute.</p>`),
-  failed: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras couldn’t update your data</h3><p>It was restored from the copy saved before the update, so nothing is lost.</p><div class="s-actions">${btn('Show Backups in Finder', 'secondary', { size: '' })}${btn('Quit', 'primary', { size: '' })}</div>`),
+  again: () => launchWindow(`${mark(64)}<h3>Opening Aitvaras…</h3>${progress}`),
+  failed: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras couldn’t update your data</h3><p>It was restored from the copy saved before the update, so nothing is lost.</p><div class="s-code">duplicate column name: title</div>${btn('Show Backups in Finder')}<div class="s-actions">${btn('Quit', 'secondary', { size: '' })}${btn('Try Again', 'primary', { size: '' })}</div>`),
   newer: () => launchWindow(`${mark(64, { gray: true })}<h3>Your data is from a newer version</h3><p>Install that version or a later one to open it. Nothing was changed.</p><div class="s-actions">${btn('Quit', 'primary', { size: '' })}</div>`),
-  running: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras is already running</h3><p>Another copy is using the same data. Quit it first, then open Aitvaras again.</p><div class="s-actions">${btn('Quit', 'primary', { size: '' })}</div>`),
-  space: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras couldn’t update your data</h3><p>There isn’t enough free space to back it up first. Free up some space, then open Aitvaras again. Nothing was changed.</p><div class="s-actions">${btn('Quit', 'primary', { size: '' })}</div>`),
-  other: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras couldn’t start</h3><p>Aitvaras can’t read its data. Nothing was changed.</p><div class="s-code">file is not a database</div><div class="s-actions">${btn('Quit', 'primary', { size: '' })}</div>`),
+  running: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras is open already</h3><p>Switch to it, or quit it first.</p><div class="s-actions">${btn('Quit', 'secondary', { size: '' })}${btn('Try Again', 'primary', { size: '' })}</div>`),
+  space: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras couldn’t update your data</h3><p>There isn’t enough free space to back it up first. Free up some space, then try again. Nothing was changed.</p><div class="s-actions">${btn('Quit', 'secondary', { size: '' })}${btn('Try Again', 'primary', { size: '' })}</div>`),
+  other: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras couldn’t start</h3><p>Aitvaras can’t read its data. Nothing was changed.</p><div class="s-code">file is not a database</div><div class="s-actions">${btn('Quit', 'secondary', { size: '' })}${btn('Try Again', 'primary', { size: '' })}</div>`),
 };
 
 // ---------- settings ----------
@@ -271,8 +272,8 @@ export function addSurfaces(helpers) {
     <div class="s-inventory"><div class="wide"><h3>Choices for you</h3><table class="c2">${choices.map(([name, id, text]) => `<tr><td><a href="#${id}">${name}</a></td><td>${text}</td></tr>`)}</table></div>
     ${inventory.map(([title, items]) => h`<div><h3>${title}</h3><table>${items.map(([name, kind, id, where]) => `<tr><td><a href="#${id}">${name}</a></td><td><span class="s-tag ${kind}">${kind}</span></td><td class="label">${where}</td></tr>`)}</table></div>`)}</div>`);
 
-  section('launch', 'Starting up', 'Normally the main window just opens, already filled. Only when updating your data takes longer than a second does this small window show first. There is no percentage, since nothing can tell how far it is. If starting fails, the same window says why.', () => h`
-    <div class="row" style="margin-bottom:10px">${uiSeg('launch', [['update', 'Updating'], ['failed', 'Update failed'], ['space', 'No space'], ['newer', 'Newer data'], ['running', 'Already running'], ['other', 'Can’t start']])}</div>
+  section('launch', 'Starting up', 'Normally the main window just opens, already filled. Only when updating your data takes longer than a second does this small window show first. There is no percentage, since nothing can tell how far it is. If starting fails, the same window says why and stays until you pick a button.', () => h`
+    <div class="row" style="margin-bottom:10px">${uiSeg('launch', [['update', 'Updating'], ['failed', 'Update failed'], ['space', 'No space'], ['newer', 'Newer data'], ['running', 'Already running'], ['other', 'Can’t start'], ['again', 'Trying again']])}</div>
     ${two(() => launchViews[ui.launch]())}`);
 
   section('rows', 'Sidebar in detail', 'The marks a chat row can carry, and the menus. Rename and New project happen in the row itself: type, Return keeps it, Escape doesn’t. The menu and + of a project show on hover.', () => two(() => h`<div class="s-duo">

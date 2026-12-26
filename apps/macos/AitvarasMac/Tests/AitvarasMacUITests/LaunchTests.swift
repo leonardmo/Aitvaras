@@ -88,14 +88,83 @@ final class LaunchTests: XCTestCase {
 
     func testTheUpdateNoticeShowsOnlyForAnUpdate() async throws {
         sql("CREATE TABLE chats (mine TEXT); PRAGMA user_version = 1;")
-        let notice = UpdateNotice(database: database, after: .zero)
-        let deadline = ContinuousClock.now + .seconds(10)
-        while notice.window == nil, ContinuousClock.now < deadline {
+        let launch = LaunchWindow()
+        let notice = UpdateNotice(database: database, in: launch, after: .zero)
+        try await until("the notice") { launch.window != nil }
+        XCTAssertEqual(launch.window?.isVisible, true)
+        XCTAssertGreaterThan(launch.window?.frame.width ?? 0, 150, "the text fits")
+        notice.cancel()
+        launch.close()
+        XCTAssertNil(launch.window)
+    }
+
+    func testTheCausesAreDetailsNotPartOfTheSentence() {
+        let failed = LaunchProblem(OpenError.Failed(message: "Aitvaras can't read its data.\n\nfile is not a database"))
+        XCTAssertEqual(failed.text, "Aitvaras can't read its data.")
+        XCTAssertEqual(failed.detail, "file is not a database")
+        let backup = LaunchProblem(OpenError.NoBackup(message: "No backup.\n\ndisk I/O error"))
+        XCTAssertEqual(backup.text, "No backup.")
+        XCTAssertEqual(backup.detail, "disk I/O error")
+    }
+
+    /// Only a newer version helps with newer data.
+    func testEveryProblemButNewerDataCanBeTriedAgain() {
+        XCTAssertFalse(LaunchProblem(OpenError.NewerData(message: "")).canTryAgain)
+        for error in [
+            OpenError.AlreadyRunning(message: ""), .NoBackup(message: ""), .Failed(message: ""),
+            .UpdateFailed(message: "", backups: "/backups"),
+        ] {
+            XCTAssertTrue(LaunchProblem(error).canTryAgain, "\(error)")
+        }
+    }
+
+    /// The whole way: a file that isn't a database, Try Again with nothing
+    /// changed, and Try Again once it's gone.
+    func testAFailedStartWaitsAndTriesAgainUntilItWorks() async throws {
+        try Data("not a database, long enough to have a header".utf8).write(to: database)
+        let launch = LaunchWindow(tryingShows: .milliseconds(20))
+        var tries = 0
+        let opening = Task {
+            await launch.open {
+                tries += 1
+                return try await self.open()
+            }
+        }
+        try await until("the first problem") { launch.isAsking }
+        XCTAssertEqual(tries, 1)
+        XCTAssertEqual(launch.window?.isVisible, true)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(tries, 1, "tried again without the user")
+
+        launch.answer(.tryAgain)
+        launch.answer(.tryAgain) // a double click is one answer
+        try await until("the second problem") { tries == 2 && launch.isAsking }
+
+        try FileManager.default.removeItem(at: database)
+        launch.answer(.tryAgain)
+        let opened = await opening.value
+        let session = try XCTUnwrap(opened)
+        XCTAssertEqual(tries, 3)
+        await session.close()
+        launch.close()
+    }
+
+    func testQuitEndsTheTries() async throws {
+        struct Broken: Error {}
+        let launch = LaunchWindow()
+        let opening = Task { await launch.open { () async throws -> Int in throw Broken() } }
+        try await until("the problem") { launch.isAsking }
+        launch.answer(.quit)
+        let opened = await opening.value
+        XCTAssertNil(opened)
+        launch.close()
+    }
+
+    private func until(_ what: String, _ done: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !done() {
+            guard ContinuousClock.now < deadline else { return XCTFail("timed out: \(what)") }
             try await Task.sleep(for: .milliseconds(2))
         }
-        XCTAssertEqual(notice.window?.isVisible, true)
-        XCTAssertGreaterThan(notice.window?.frame.width ?? 0, 150, "the text fits")
-        notice.close()
-        XCTAssertNil(notice.window)
     }
 }

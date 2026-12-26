@@ -43,6 +43,10 @@ every app").
   never hides the app; that screen fills in when it arrives. The one
   exception is the small "Updating your data…" window, when a migration
   takes longer than a second (`UpdateNotice`).
+- An error never ends the app. A failed start keeps the launch window open with
+  Try Again (`LaunchWindow`); after a crash `CrashWatch`, a second process of
+  the same program, opens the app again
+  (`design/components/launch-and-notices.md`).
 - Long lists are windowed `NSTableView`s that follow the scroll rule
   (`docs/features/chat.md`, "Following"). The activity list has fixed row
   heights, so resizing measures nothing. Transcript rows differ in height:

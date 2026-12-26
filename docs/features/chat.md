@@ -524,7 +524,7 @@ What is written and not sent yet belongs to its chat, with its attached files.
   with its files, also when another chat is open by then. What was typed
   while it went out stays too; while a new chat starts, it goes along into
   that chat's field. Emptying the field removes the draft.
-- **Kept across closing and updating the app.** The core stores drafts within
+- **Kept across closing, updating and a crash of the app.** The core stores drafts within
   a second of a change, on leaving the chat and on quitting. A file that was
   refused isn't kept. A new chat's draft includes what the user picked for it
   (device, agent, model).

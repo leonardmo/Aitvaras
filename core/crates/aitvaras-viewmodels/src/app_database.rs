@@ -126,7 +126,7 @@ fn describe(error: MigrateError, backups: &Path) -> OpenError {
         },
         MigrateError::Backup { no_space: true, .. } => OpenError::NoBackup {
             message: "There isn't enough free space to back up your data before updating it. \
-                      Free up some space, then open Aitvaras again. Nothing was changed."
+                      Free up some space, then try again. Nothing was changed."
                 .into(),
         },
         MigrateError::Backup { error, .. } => OpenError::NoBackup {
@@ -138,8 +138,7 @@ fn describe(error: MigrateError, backups: &Path) -> OpenError {
         },
         MigrateError::Restored { error, .. } => update_failed(format!(
             "Your data couldn't be updated for this version, so it was restored from the \
-             backup. Nothing was lost. Aitvaras tries again the next time you open \
-             it.\n\n{}",
+             backup. Nothing was lost.\n\n{}",
             brief(&error)
         )),
         MigrateError::NotRestored { error, restore, .. } => update_failed(format!(

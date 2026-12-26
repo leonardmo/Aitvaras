@@ -16,15 +16,27 @@ updating the database takes **longer than one second** does this window show.
   copy first. This can take a minute." With Reduce Motion the bar stands still.
 - It closes by itself into the main window.
 
-**Problems** use the same window, with the dragon gray and at most two buttons:
+**Problems** use the same window, with the dragon gray and at most two buttons.
+A failed start never closes the app by itself: the window stays until the user
+picks one.
 
 | Problem | Says | Buttons |
 |---|---|---|
-| Update failed | the data was restored from the copy | Show Backups in Finder, Quit |
-| No space for the copy | free up space and open it again; nothing was changed | Quit |
+| Update failed | the data was restored from the copy | Quit, Try Again |
+| No space for the copy | free up space; nothing was changed | Quit, Try Again |
 | Newer data | a newer Aitvaras wrote it; update this one | Quit |
-| Already running | Aitvaras is open already | Quit |
-| Anything else | what failed, in one sentence | Quit |
+| Already running | Aitvaras is open already | Quit, Try Again |
+| Anything else | what failed, in one sentence | Quit, Try Again |
+
+- **Details:** what failed, as the core said it, in a code well under the text.
+  It can be selected and copied. It may name a file of Aitvaras's own, and
+  nothing else of the user's.
+- **Show Backups in Finder** is a plain button under the details of a failed
+  update. The window stays open.
+- **Try Again** starts over in the same window: the dragon in color, "Opening
+  Aitvaras…" and the bar, for at least half a second, so a second failure
+  doesn't look like a button that does nothing. Then the main window opens, or
+  the window says what is wrong now.
 
 ## Notices
 
@@ -52,6 +64,25 @@ keeps working:
 **Details** name only the place in Aitvaras's own code, such as
 `aitvaras-chat/src/service.rs:120`. They never hold text from a chat, a file, a
 key or an address, on screen or in a log.
+
+### When the app itself ends
+
+Some errors can't be caught, and macOS ends the app. Then it opens again by
+itself, and the error bar says: "Aitvaras closed unexpectedly. Your chats and
+drafts are still here." Turns that were running show as stopped in their chats,
+as after any quit, and the text typed in the last second may be missing.
+
+- **Only after a crash.** Not after Quit, Force Quit, an update, logging out or
+  a shutdown: the app stays closed when the user or macOS closed it.
+- **Not in a loop.** If it crashes again within a minute of opening again, it
+  stays closed. Whenever the user opens it next, the bar says the same.
+- macOS may show its own "quit unexpectedly" dialog as well. Aitvaras can't turn
+  that off.
+- **The bar keeps a place** for a second button next to Dismiss, to send a
+  report. There is none yet.
+
+On the Mac this works for the app in its bundle. Android has its own rules for
+starting again: not built yet (#576).
 
 ## Before something can't be undone
 
