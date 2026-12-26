@@ -160,10 +160,16 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
             // ever gets further.
             if matches!(
                 e,
-                MigrateError::Restored { .. } | MigrateError::NotRestored { .. }
+                MigrateError::Backup { .. }
+                    | MigrateError::Restored { .. }
+                    | MigrateError::NotRestored { .. }
             ) {
                 let wait = async {
-                    tracing::error!("ending in an hour; restart aitvarasd to try again now");
+                    if matches!(e, MigrateError::NotRestored { .. }) {
+                        tracing::error!("ending in an hour; put the backup in place first");
+                    } else {
+                        tracing::error!("ending in an hour; restart aitvarasd to try again now");
+                    }
                     tokio::time::sleep(MIGRATE_AGAIN).await;
                 };
                 tokio::select! {

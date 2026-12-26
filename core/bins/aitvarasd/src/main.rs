@@ -235,7 +235,7 @@ fn update_source() -> (Option<UpdateKey>, Feed) {
 fn connect(state_dir: &Path) -> Result<UnixStream, String> {
     let state = StateDir::open(state_dir).map_err(|e| e.to_string())?;
     UnixStream::connect(state.control_socket()).map_err(|_| {
-        "aitvarasd isn't running for this user (start it with: systemctl --user start aitvarasd; see why with: journalctl --user -u aitvarasd)"
+        "aitvarasd isn't running for this user (start it with: systemctl --user restart aitvarasd; see why with: journalctl --user -u aitvarasd)"
             .to_owned()
     })
 }
