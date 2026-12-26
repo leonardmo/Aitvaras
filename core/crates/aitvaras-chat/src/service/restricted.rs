@@ -6,6 +6,16 @@ use aitvaras_store::restricted::{self, Access, Mark, Reach};
 
 use super::*;
 
+impl Session {
+    /// Whether the running agent was started so that it may get the text of a
+    /// chat with `mark`.
+    pub(super) fn may_get(&self, mark: Mark) -> bool {
+        let web = lock(&self.launched).is_none_or(|mode| mode.web);
+        let local = self.launched_local.load(Ordering::SeqCst);
+        (!web || restricted::may_browse(mark)) && (!mark.restricted || local)
+    }
+}
+
 impl ChatService {
     /// Refuses to give a chat's text to `backend` with `model`, if the chat
     /// is restricted and that doesn't count as local now.
@@ -58,10 +68,7 @@ impl ChatService {
     pub(super) async fn check_turn(&self, session: &Session) -> Result<(), ChatError> {
         self.check_restricted(session.chat, &session.backend, &session.model())
             .await?;
-        let web = lock(&session.launched).is_none_or(|mode| mode.web);
-        let mark = self.record(session.chat).await?.mark;
-        let local = session.launched_local.load(Ordering::SeqCst);
-        if (web && !restricted::may_browse(mark)) || (mark.restricted && !local) {
+        if !session.may_get(self.record(session.chat).await?.mark) {
             return Err(StoreError::Refused(
                 "This chat got sensitive text while its agent was starting. Send the message \
                  again.",

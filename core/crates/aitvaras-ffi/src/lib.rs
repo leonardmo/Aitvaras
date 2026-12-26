@@ -27,8 +27,8 @@ use aitvaras_viewmodels::{
     MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView,
     NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
     ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
-    ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
-    WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    ReturnedMessage, SendTiming, SignInCli, Subscription, TranscriptListener, TurnAction,
+    UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -427,16 +427,20 @@ impl AitvarasCore {
     }
 
     /// Sends a message with staged attachments; the text may be empty
-    /// when there are some. A busy chat queues the message and its files.
+    /// when there are some. `timing` says what it does while a turn runs.
     pub async fn send_message_with(
         &self,
         chat_id: String,
         text: String,
         attachments: Vec<String>,
+        timing: SendTiming,
     ) -> Result<(), CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.send_message_with(&chat_id, &text, &attachments).await })
-            .await
+        self.run(async move {
+            core.send_message_at(&chat_id, &text, &attachments, timing)
+                .await
+        })
+        .await
     }
 
     /// An existing file inside the chat's folder that the chat names, for
@@ -1918,10 +1922,14 @@ impl RemoteCore {
         chat_id: String,
         text: String,
         attachments: Vec<String>,
+        timing: SendTiming,
     ) -> Result<(), CoreError> {
         let r = self.remote.clone();
-        self.run(async move { r.send_message_with(&chat_id, &text, &attachments).await })
-            .await
+        self.run(async move {
+            r.send_message_at(&chat_id, &text, &attachments, timing)
+                .await
+        })
+        .await
     }
 
     pub async fn open_attachment(

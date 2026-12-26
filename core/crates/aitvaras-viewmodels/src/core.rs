@@ -13,6 +13,7 @@ pub mod workers;
 
 use crate::remote::client::run_subscription;
 use crate::remote::outbox::KeptMerge;
+use crate::turn_flow::SendTiming;
 use aitvaras_contain::{Caught, lock, supervised};
 use std::fmt;
 use std::path::PathBuf;
@@ -3631,8 +3632,8 @@ async move {
         Ok(self.chats.set_archived(chat_id(chat)?, archived).await?)
     }
 
-    /// Sends a message. While a turn runs it joins the chat's queue and
-    /// goes out in order.
+    /// Sends a message. A running turn takes it without stopping, if its
+    /// agent can; otherwise it joins the chat's queue.
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
         self.chats.send(chat_id(chat)?, text).await?;
         Ok(())
@@ -3645,9 +3646,12 @@ async move {
         chat: &str,
         id: &str,
         text: &str,
+        timing: SendTiming,
     ) -> Result<(), CoreError> {
         let id = crate::turn_flow::queued_id(id)?;
-        self.chats.deliver(chat_id(chat)?, id, text).await?;
+        self.chats
+            .deliver_with(chat_id(chat)?, id, text, Vec::new(), None, timing.into())
+            .await?;
         Ok(())
     }
 
@@ -3660,8 +3664,26 @@ async move {
         text: &str,
         attachments: &[String],
     ) -> Result<(), CoreError> {
+        self.send_message_at(chat, text, attachments, SendTiming::default())
+            .await
+    }
+
+    /// [`Core::send_message_with`], with the user's choice of what it does
+    /// while a turn runs.
+    pub async fn send_message_at(
+        &self,
+        chat: &str,
+        text: &str,
+        attachments: &[String],
+        timing: SendTiming,
+    ) -> Result<(), CoreError> {
         self.chats
-            .send_with(chat_id(chat)?, text, attachment_ids(attachments)?)
+            .send_with(
+                chat_id(chat)?,
+                text,
+                attachment_ids(attachments)?,
+                timing.into(),
+            )
             .await?;
         Ok(())
     }
@@ -3862,9 +3884,14 @@ async move {
     /// A message from another device. Its chip asks for another model once
     /// it knows this one is gone (#282); a message it sent without knowing,
     /// or from a version without the chip, runs on the CLI's default.
-    pub(crate) async fn send_from_device(&self, chat: &str, text: &str) -> Result<(), CoreError> {
+    pub(crate) async fn send_from_device(
+        &self,
+        chat: &str,
+        text: &str,
+        timing: SendTiming,
+    ) -> Result<(), CoreError> {
         self.chats.replace_retired_model(chat_id(chat)?).await?;
-        self.send_message(chat, text).await
+        self.send_message_at(chat, text, &[], timing).await
     }
 
     /// Stops the running turn and pauses automation until Resume or Send.
@@ -4986,12 +5013,17 @@ impl RemoteDevice {
     /// Sends a message, or keeps it here while the device is offline
     /// ("Queued, delivers when ‹device› is online").
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
+        self.send_message_at(chat, text, &[], SendTiming::default())
+            .await
+    }
+
+    async fn send_text(&self, chat: &str, text: &str, timing: SendTiming) -> Result<(), CoreError> {
         let chat = chat_id(chat)?;
         let client = self.client.clone();
         let device = self.device;
         let text = text.to_owned();
         self.runtime
-            .spawn(async move { client.send_or_keep(device, chat, &text).await })
+            .spawn(async move { client.send_or_keep(device, chat, &text, timing).await })
             .await
             .map_err(|error| CoreError::from(Caught::from(error)))?
     }
@@ -5002,8 +5034,21 @@ impl RemoteDevice {
         text: &str,
         attachments: &[String],
     ) -> Result<(), CoreError> {
+        self.send_message_at(chat, text, attachments, SendTiming::default())
+            .await
+    }
+
+    /// [`RemoteDevice::send_message_with`], with the user's choice of what
+    /// it does while a turn runs.
+    pub async fn send_message_at(
+        &self,
+        chat: &str,
+        text: &str,
+        attachments: &[String],
+        timing: SendTiming,
+    ) -> Result<(), CoreError> {
         if attachments.is_empty() {
-            return self.send_message(chat, text).await;
+            return self.send_text(chat, text, timing).await;
         }
         let chat = chat_id(chat)?;
         let ids = attachment_ids(attachments)?;
@@ -5017,7 +5062,7 @@ impl RemoteDevice {
         self.runtime
             .spawn(async move {
                 client
-                    .send_with_attachments(&core, device, chat, text, ids)
+                    .send_with_attachments(&core, device, chat, text, ids, timing)
                     .await
             })
             .await

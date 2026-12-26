@@ -103,7 +103,7 @@ impl Core {
                 for record in aitvaras_store::chats::suspended(conn, project, MAX_CHATS + 1)? {
                     let state = if record.automation_paused {
                         "paused"
-                    } else if crate::turn_flow::load(conn, Some(&record))?
+                    } else if crate::turn_flow::load(conn, Some(&record), false)?
                         .stop
                         .is_some_and(|s| s.usage_limit.is_some())
                     {
