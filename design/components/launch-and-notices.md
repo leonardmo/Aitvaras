@@ -47,7 +47,7 @@ keeps working:
 | Something they just did | the error where that action always shows its errors: "Something went wrong inside Aitvaras, so this wasn't finished." | do it again |
 | A chat's turn | the turn ends as "Stopped unexpectedly"; its open approvals are withdrawn, never answered with yes | Retry, Continue |
 | One message | "This message can't be shown." in its place | none; the rest of the chat shows |
-| A screen or work in the background | nothing at first: it starts again by itself, after a pause that grows to a minute | none needed |
+| A screen or work in the background | nothing at first: it starts again by itself, after a short pause that grows (a screen: at most 2 seconds, other work: a minute) | none needed |
 
 **Details** name only the place in Aitvaras's own code, such as
 `aitvaras-chat/src/service.rs:120`. They never hold text from a chat, a file, a

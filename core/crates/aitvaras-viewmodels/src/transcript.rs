@@ -1223,12 +1223,7 @@ impl TranscriptScreen {
         for stored in stored {
             let item = match serde_json::from_str::<Row>(&stored.json) {
                 Ok(row) => {
-                    // One message that can't be drawn doesn't take the
-                    // chat with it (#576).
-                    let item = match caught_now(|| context.item(stored.seq, &row)) {
-                        Ok(item) => item?,
-                        Err(_) => not_shown(),
-                    };
+                    let item = drawn(|| context.item(stored.seq, &row))?;
                     if may_change(&row, &item, context.folder.as_deref()) {
                         cards.insert(stored.seq, (row, item.clone()));
                     } else {
@@ -1255,6 +1250,13 @@ impl TranscriptScreen {
         }
         Ok(rows)
     }
+}
+
+/// One message that can't be drawn doesn't take the chat with it (#576).
+fn drawn(
+    draw: impl FnOnce() -> Result<TranscriptItem, StoreError>,
+) -> Result<TranscriptItem, StoreError> {
+    caught_now(draw).unwrap_or_else(|_| Ok(not_shown()))
 }
 
 fn not_shown() -> TranscriptItem {
@@ -1634,6 +1636,12 @@ impl Screen for TranscriptScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_that_panics_while_drawn_is_said_to_be_there() {
+        assert_eq!(drawn(|| panic!("quoted chat text")).unwrap(), not_shown());
+        assert!(drawn(|| Err(StoreError::Closed)).is_err());
+    }
 
     #[test]
     fn the_live_state_shows_each_gateway_call_under_review() {

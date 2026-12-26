@@ -1718,6 +1718,41 @@ async fn send_reply(send: &mut quinn::SendStream, reply: &[u8]) {
 mod tests {
     use super::*;
 
+    /// A panic while the connections are looked at must not keep a revoked
+    /// device connected (#576).
+    #[tokio::test]
+    async fn a_revoked_device_is_cut_off_after_a_panic_with_the_connections_locked() {
+        let any: SocketAddr = ([127, 0, 0, 1], 0).into();
+        let start = |config| {
+            let id = DeviceIdentity::generate().expect("identity");
+            QuicMesh::start(id, TrustStore::new(), config)
+        };
+        let (server, _rx) = start(QuicConfig::listener(any)).await.expect("server");
+        let (phone, _rx_p) = start(QuicConfig::outgoing_only(any)).await.expect("phone");
+        let link = server.open_pairing(vec![server.local_addr().expect("addr")]);
+        phone.pair(&link).await.expect("pair");
+        let conn = phone
+            .inner
+            .cached(&server.local_id())
+            .expect("connected")
+            .conn;
+
+        let inner = server.inner.clone();
+        std::thread::spawn(move || {
+            let _held = (inner.conns.lock(), inner.open.lock(), inner.peers.lock());
+            panic!("with the locks held");
+        })
+        .join()
+        .expect_err("panicked");
+        assert!(server.inner.conns.is_poisoned() && server.inner.open.is_poisoned());
+
+        server.revoke(&phone.local_id());
+        tokio::time::timeout(Duration::from_secs(10), conn.closed())
+            .await
+            .expect("cut off");
+        assert!(server.inner.cached(&phone.local_id()).is_none());
+    }
+
     /// A claim to rest that isn't exactly one is refused and changes
     /// nothing, and a claim over a connection that ended isn't kept.
     #[tokio::test]

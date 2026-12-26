@@ -1662,3 +1662,41 @@ async fn a_panic_while_answering_a_request_denies_it() {
         "{answers:?}"
     );
 }
+
+/// A message sent while the broken turn's agent still shuts down must not
+/// start one that nothing can stop, nor lose what comes after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_during_the_cleanup_after_a_panic_gets_its_own_agent() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, first) = running(&s, &fake, "First").await;
+    first.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    first
+        .shutdown_ms
+        .store(300, std::sync::atomic::Ordering::SeqCst);
+    *first.panics_in.lock().unwrap() = Some("next_event");
+    first.emit(AgentEvent::ContextAdded { bytes: 1 });
+    common::poll("the cleanup", || {
+        first.shut_down.load(std::sync::atomic::Ordering::SeqCst)
+    })
+    .await;
+
+    s.service.send(chat, "Second").await.unwrap();
+    common::poll("the next agent", || fake.launched() == 2).await;
+    let second = fake.latest();
+    wait_sent(&second, 1).await;
+    // Past the first agent's end: the new turn still runs.
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let status = s.chat(chat).status;
+    assert_eq!(status, ChatStatus::Running);
+    second.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    s.service.send(chat, "Third").await.unwrap();
+    wait_sent(&second, 2).await;
+    second.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    assert_eq!(user_texts(&s, chat), ["First", "Second", "Third"]);
+    s.service.shutdown().await;
+    assert!(second.shut_down.load(std::sync::atomic::Ordering::SeqCst));
+}

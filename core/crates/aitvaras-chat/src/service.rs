@@ -1594,8 +1594,10 @@ impl ChatService {
         let service = Arc::clone(self);
         self.runtime.spawn(async move {
             let run = Arc::clone(&service).run_turn(session.clone(), record, turn_input, turn);
-            if caught(run).await.is_err() && session.is_current(turn) {
-                service.turn_broke(&session).await;
+            if caught(run).await.is_err() {
+                service
+                    .turn_broke(&session, || session.is_current(turn))
+                    .await;
             }
         });
     }
@@ -1606,8 +1608,16 @@ impl ChatService {
     /// Cards still open are cancelled, never approved.
     ///
     /// The session goes too, since what it held may be half changed. The
-    /// next message starts from the rows that were stored.
-    async fn turn_broke(self: &Arc<Self>, session: &Arc<Session>) {
+    /// next message starts from the rows that were stored. Both locks are
+    /// held to the end, so no message starts an agent on it meanwhile, which
+    /// nothing could stop later. `still` says, once they are, whether what
+    /// broke still runs: a Stop or a next turn may have come first.
+    async fn turn_broke(self: &Arc<Self>, session: &Arc<Session>, still: impl Fn() -> bool) {
+        let _sending = session.sending.lock().await;
+        let _launching = session.launching.lock().await;
+        if !still() {
+            return;
+        }
         session.cancel_turn();
         let chat = session.chat;
         let ended = caught(async {
@@ -2839,12 +2849,15 @@ impl ChatService {
         let events_agent = agent.clone();
         let handle = self.runtime.spawn(async move {
             let events = Arc::clone(&service).events(events_session.clone(), events_agent.clone());
-            if caught(events).await.is_err()
-                && events_session
-                    .agent()
-                    .is_some_and(|current| Arc::ptr_eq(&current, &events_agent))
-            {
-                service.turn_broke(&events_session).await;
+            if caught(events).await.is_err() {
+                // Or none any more: the agent had ended, and what follows
+                // its end broke.
+                let still = || {
+                    events_session
+                        .agent()
+                        .is_none_or(|current| Arc::ptr_eq(&current, &events_agent))
+                };
+                service.turn_broke(&events_session, still).await;
             }
         });
         *lock(&session.events) = Some(handle);
