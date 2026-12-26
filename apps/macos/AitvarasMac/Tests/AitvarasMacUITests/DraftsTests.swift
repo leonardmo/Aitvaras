@@ -32,6 +32,37 @@ final class DraftsTests: XCTestCase {
         return session
     }
 
+    /// Ask chosen for a new chat isn't Auto again because the user looked at
+    /// something else; nobody leaves the sandbox by changing the agent.
+    func testANewChatsModeStaysWithItsText() async throws {
+        let session = try await open()
+        session.select(.newChat(project: nil))
+        let draft = session.draft
+        draft.text = "Plan the garden"
+        draft.choose(.mode(.ask), on: .mac, onPi: true)
+        session.select(.activity)
+        session.select(.newChat(project: nil))
+        session.draft.forgetUnusedMode()
+        XCTAssertEqual(session.draft.mode(on: .mac, onPi: false), .mode(.ask))
+        // Another device's usual mode may be Full access, so Ask goes along.
+        draft.settleMode(on: .device("d"), onPi: true)
+        XCTAssertEqual(draft.mode(on: .device("d"), onPi: true), .mode(.ask))
+        draft.text = " "
+        draft.forgetUnusedMode()
+        XCTAssertNil(draft.mode(on: .mac, onPi: true))
+
+        // Never on another device or outside Pi's sandbox, also where nothing
+        // told the draft that they changed while another chat was open.
+        draft.choose(.fullAccess(open: false), on: .device("d"), onPi: true)
+        XCTAssertNotNil(draft.mode(on: .device("d"), onPi: true))
+        XCTAssertNil(draft.mode(on: .device("d"), onPi: false))
+        XCTAssertNil(draft.mode(on: .mac, onPi: true))
+        // Changing back doesn't bring it back.
+        draft.settleMode(on: .device("d"), onPi: false)
+        XCTAssertNil(draft.mode(on: .device("d"), onPi: true))
+        await session.close()
+    }
+
     private func until(_ what: String, _ done: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(20)
         while !done() {

@@ -311,6 +311,9 @@ struct Session {
     /// Counts turns started and stops. A turn whose number is no longer
     /// current was stopped (or replaced) and sends nothing.
     turn: AtomicU64,
+    /// Ends the wait for a model of the launch that runs now
+    /// ([`ChatLaunch::stopped`]).
+    launch_stopped: Mutex<CancellationToken>,
     /// Held while the agent starts, so one chat never starts two.
     launching: tokio::sync::Mutex<()>,
     /// Held from Send's status check until the turn is marked running, so
@@ -684,7 +687,9 @@ impl Session {
 
     /// Ends the current turn's claim: a starting turn sends nothing.
     fn cancel_turn(&self) -> u64 {
-        self.turn.fetch_add(1, Ordering::SeqCst) + 1
+        let stopped = self.turn.fetch_add(1, Ordering::SeqCst) + 1;
+        lock(&self.launch_stopped).cancel();
+        stopped
     }
 }
 
@@ -2528,6 +2533,8 @@ impl ChatService {
             // A turn sent while an earlier (stopped) one still starts the
             // agent waits here and then uses that agent.
             let _launching = session.launching.lock().await;
+            // Before the check: a Stop from here on finds this launch's.
+            *lock(&session.launch_stopped) = CancellationToken::new();
             if !session.is_current(turn) {
                 return;
             }
@@ -2855,6 +2862,7 @@ impl ChatService {
             reviewer: self.gateway_reviewer(session, &cwd, &record.running_model().0),
             model: record.running_model().0,
             effort: record.running_model().1,
+            stopped: lock(&session.launch_stopped).clone(),
             // As it is now: a restricted chat's agent starts only on a local
             // model. Unreadable counts as restricted.
             mark: current.as_ref().map_or(Mark::UNKNOWN, |now| now.mark),
@@ -4480,6 +4488,7 @@ impl ChatService {
             wakeup_calls: Mutex::new(HashMap::new()),
             flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
             naming: tokio::sync::Mutex::new(()),
+            launch_stopped: Mutex::new(CancellationToken::new()),
             naming_ended: CancellationToken::new(),
             title_offered: AtomicBool::new(false),
             own_wakeups: Mutex::new(HashSet::new()),

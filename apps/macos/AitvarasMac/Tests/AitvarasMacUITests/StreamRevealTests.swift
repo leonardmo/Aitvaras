@@ -168,6 +168,30 @@ final class StreamRevealTests: XCTestCase {
         XCTAssertEqual(Array(texts.prefix(3)), ["Alpha para.", "Bravo para.", "Charlie."])
     }
 
+    /// A covered window draws no frames: the first of two answers must not
+    /// stay invisible when the second one comes.
+    func testAnAnswerShowsWholeOnceTheNextOneAppears() {
+        let h = harness()
+        for seq in 21...22 as ClosedRange<UInt64> {
+            h.apply([.stream(change: MarkdownStream().update(text: "goodbye"))])
+            h.apply([
+                .append(rows: [answer(seq, "goodbye")]), .counts(total: seq, newer: 0), .stream(change: .end),
+            ])
+            XCTAssertEqual(h.controller.revealing?.seq, seq)
+        }
+        h.layout()
+        let view = h.table.view(atColumn: 0, row: 20, makeIfNecessary: false)!
+        let text = view.subviews.compactMap { ($0 as? MarkdownPartView)?.subviews.compactMap { $0 as? NSTextField }.first }.first
+        XCTAssertEqual(text?.stringValue, "goodbye")
+        let color = text?.attributedStringValue.attribute(.foregroundColor, at: 6, effectiveRange: nil) as? NSColor
+        XCTAssertGreaterThan(color?.usingColorSpace(.sRGB)?.alphaComponent ?? 1, 0.8)
+        let measured = TranscriptLayouts.layout(
+            .assistant(answer: parseMarkdown(text: "goodbye"), commentary: false),
+            actions: TranscriptActions(), inputs: CardInputs()
+        ).height(width: h.table.bounds.width)
+        XCTAssertEqual(h.table.rect(ofRow: 20).height, measured)
+    }
+
     func testStoppingFinishesTheRevealOfTheKeptText() {
         let h = harness()
         let partial = String(mixedAnswer.prefix(400))
