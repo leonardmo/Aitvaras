@@ -290,7 +290,9 @@ on screen, so the button stays under the pointer; pressing it again hides them.
 They are closed at first and open for one turn at a time by the user only.
 Find opens the one row it looks at.
 
-Android still shows a history list inside the panel instead (#503).
+Which rows show, where a panel stands, the count on the cards and the lines of
+the summary are the same in every app: `design/turns.json` has the cases, and
+each app's tests run them. A change here starts with a case there.
 
 ## Service and MCP icons
 
