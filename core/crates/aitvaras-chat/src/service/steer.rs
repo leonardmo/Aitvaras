@@ -25,6 +25,10 @@ const TAKES: Duration = Duration::from_secs(15);
 
 /// A message the running agent was given and hasn't read.
 pub(super) struct Steered {
+    /// Its place in the queue. The agent knows it by another ID, a new one
+    /// each time it is given: Claude Code drops a message whose ID it has
+    /// seen before, also one it gave back.
+    message: Uuid,
     text: String,
     attachments: Vec<AttachmentRef>,
     /// The agent read it. It stays here until the write that takes it out of
@@ -42,12 +46,14 @@ impl ChatService {
             && parse_agent(record.running_agent())
                 .is_ok_and(|kind| kind.capabilities().is_native(Feature::Steering))
             && lock(&self.sessions).get(&record.id).is_none_or(|session| {
+                // By the clock too: the change is stored a moment later.
+                let inside = record.sandboxed() || record.full_access_ended(self.store.now_ms());
                 // None between two processes: the next one starts with what
                 // is picked now.
                 let mode = *lock(&session.launched);
                 mode.is_none_or(|mode| {
                     *lock(&session.launched_model) == Some(record.running_model())
-                        && (mode.sandboxed() || !record.sandboxed())
+                        && (mode.sandboxed() || !inside)
                 })
             })
     }
@@ -75,14 +81,17 @@ impl ChatService {
             }
             // Before the queue is read: a message the agent reads meanwhile
             // leaves the queue first and this list after.
-            let given: Vec<InputId> = lock(&session.steered).keys().copied().collect();
+            let given: Vec<Uuid> = lock(&session.steered)
+                .values()
+                .map(|given| given.message)
+                .collect();
             let Ok(queue) = self.queue(chat).await else {
                 return;
             };
             let next = queue
                 .into_iter()
                 .take_while(|message| message.into_turn && !message.held)
-                .find(|message| !given.contains(&InputId(message.id)));
+                .find(|message| !given.contains(&message.id));
             let Some(message) = next else {
                 return;
             };
@@ -90,7 +99,7 @@ impl ChatService {
             let Some(agent) = session.agent() else {
                 return;
             };
-            let id = InputId(message.id);
+            let id = InputId(self.input_ids.new_uuid());
             let mut input = TurnInput::text(id, message.text.clone());
             input.attachments = self
                 .attachments()
@@ -98,6 +107,7 @@ impl ChatService {
             lock(&session.steered).insert(
                 id,
                 Steered {
+                    message: message.id,
                     text: message.text,
                     attachments: message.attachments,
                     read: false,
@@ -119,15 +129,19 @@ impl ChatService {
     /// queue into the transcript, in one write.
     pub(super) async fn joined(&self, session: &Session, input: InputId) {
         let mut state = session.state.lock().await;
-        let (text, attachments) = match lock(&session.steered).get_mut(&input) {
+        let (id, text, attachments) = match lock(&session.steered).get_mut(&input) {
             Some(message) if !message.read => {
                 message.read = true;
-                (message.text.clone(), message.attachments.clone())
+                (
+                    message.message,
+                    message.text.clone(),
+                    message.attachments.clone(),
+                )
             }
             _ => return,
         };
         state.transcript.user_joined(input, text, attachments);
-        state.read.push(input.0);
+        state.read.push(id);
         // A write that fails is done again with the next one. Until then the
         // message is still in the queue, and known as read.
         if self.flush(session, &mut state).await.is_ok() {
@@ -147,8 +161,11 @@ impl ChatService {
             return Ok(None);
         };
         let steering = Arc::clone(&session.steering).lock_owned().await;
-        let input = InputId(id);
-        let Some(read) = lock(&session.steered).get(&input).map(|m| m.read) else {
+        let given = lock(&session.steered)
+            .iter()
+            .find(|(_, given)| given.message == id)
+            .map(|(input, given)| (*input, given.read));
+        let Some((input, read)) = given else {
             return Ok(Some(steering));
         };
         let taken = !read
@@ -216,10 +233,10 @@ impl ChatService {
             return false;
         };
         let start = TurnStart {
-            dequeue: Some(input.0),
+            dequeue: Some(message.message),
             from_user: true,
             attachments: Attaching::Committed(message.attachments),
-            carried: true,
+            carried: Some(input),
             ..TurnStart::default()
         };
         self.start_idle_turn(

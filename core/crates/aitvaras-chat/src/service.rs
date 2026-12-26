@@ -1490,11 +1490,10 @@ impl ChatService {
             self.note_repository(&session, record.id, record.project)
                 .await;
         }
-        // The agent knows a message it already has by its queue ID.
-        let input = InputId(match start.dequeue {
-            Some(id) if start.carried => id,
-            _ => self.input_ids.new_uuid(),
-        });
+        // The agent has a carried message already, under this ID.
+        let input = start
+            .carried
+            .unwrap_or_else(|| InputId(self.input_ids.new_uuid()));
         let turn = {
             let mut state = session.state.lock().await;
             let compacting = matches!(opening, Opening::User)
@@ -1569,7 +1568,7 @@ impl ChatService {
             }
             turn
         };
-        if start.carried && session.agent().is_some() {
+        if start.carried.is_some() && session.agent().is_some() {
             return Ok(());
         }
         let mut turn_input = TurnInput::text(input, text);
@@ -3070,6 +3069,7 @@ impl ChatService {
             if current.as_ref().is_some_and(|a| Arc::ptr_eq(a, &agent)) {
                 *current = None;
                 lock(&session.steered).clear();
+                *lock(&session.launched) = None;
                 drop(lock(&session.tools).take());
             }
         }

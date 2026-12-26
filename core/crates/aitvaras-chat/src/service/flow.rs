@@ -130,7 +130,7 @@ pub(super) struct TurnStart {
     pub(super) into_turn: bool,
     /// The agent has this queued message already and starts the turn with
     /// it by itself.
-    pub(super) carried: bool,
+    pub(super) carried: Option<InputId>,
 }
 
 /// A message's attachments: still staged, or already in the chat's
@@ -160,7 +160,7 @@ impl TurnStart {
     pub(super) fn may_resume(&self, record: &ChatRecord) -> bool {
         self.from_user
             && !self.next_only
-            && !self.carried
+            && self.carried.is_none()
             && (self.delivery.is_none() || self.live_at_stop_revision == Some(record.stop_revision))
     }
 
@@ -1214,7 +1214,7 @@ mod tests {
         let carried = |id| TurnStart {
             dequeue: Some(id),
             from_user: true,
-            carried: true,
+            carried: Some(aitvaras_agents::InputId(id)),
             ..Default::default()
         };
         let refused = |result| matches!(result, Err(StoreError::Refused(_)));

@@ -205,6 +205,27 @@ fn arrived(peer: &Peer, chat: &str, text: &str) -> (usize, usize) {
     (rows.len(), rows.iter().filter(|into| **into).count())
 }
 
+/// A chat whose agent runs `sleep 12` and then answers.
+async fn at_a_command(peer: &Peer, project: &str, agent: ChatAgent) -> String {
+    const COMMAND: &str = "Run the shell command `sleep 12` in the foreground, once, and wait \
+                           for it. Then reply with one line that has COMMAND-OK in it.";
+    let chat = peer
+        .core
+        .start_chat_in_mode(project, agent, COMMAND, ChatMode::Auto)
+        .await
+        .unwrap();
+    until("the command runs", TURN, || {
+        peer.core
+            .store()
+            .read(|c| chats::range(c, id(&chat), 1, u64::MAX >> 2))
+            .unwrap()
+            .iter()
+            .any(|r| r.json.contains("sleep 12") && r.json.contains("running"))
+    })
+    .await;
+    chat
+}
+
 async fn into_turn(agent: ChatAgent) {
     let net = MemoryNetwork::new();
     let mac = peer(&net, "Mac").await;
@@ -219,23 +240,8 @@ async fn into_turn(agent: ChatAgent) {
         |chat: &str| status(&mac, chat) == Some(ChatStatus::Idle) && queued(&mac, chat) == 0;
 
     // During a command: the same turn answers it.
-    const COMMAND: &str = "Run the shell command `sleep 12` in the foreground, once, and wait \
-                           for it. Then reply with one line that has COMMAND-OK in it.";
     const ADDED: &str = "One more thing: that line must have STEERED-OK in it too.";
-    let chat = mac
-        .core
-        .start_chat_in_mode(&project, agent, COMMAND, ChatMode::Auto)
-        .await
-        .unwrap();
-    until("the command runs", TURN, || {
-        mac.core
-            .store()
-            .read(|c| chats::range(c, id(&chat), 1, u64::MAX >> 2))
-            .unwrap()
-            .iter()
-            .any(|r| r.json.contains("sleep 12") && r.json.contains("running"))
-    })
-    .await;
+    let chat = at_a_command(&mac, &project, agent).await;
     mac.core.send_message(&chat, ADDED).await.unwrap();
     until("the turn ended", TURN * 2, || ended(&chat)).await;
     let answer = last_answer(&mac, &chat);
@@ -286,4 +292,48 @@ async fn claude_code_takes_messages_into_a_running_turn() {
 #[ignore = "live: runs Codex on the cheapest model"]
 async fn codex_takes_messages_into_a_running_turn() {
     into_turn(ChatAgent::Codex).await;
+}
+
+/// Claude Code gives a message back, and drops one whose ID it has seen. So
+/// what the user changed must still reach it, in the same turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "live: runs Claude Code on the cheapest model"]
+async fn claude_code_reads_an_edited_message() {
+    let net = MemoryNetwork::new();
+    let mac = peer(&net, "Mac").await;
+    let project = mac.core.create_project("Live").await.unwrap().id;
+    let folder = mac.dir.path().join("live");
+    std::fs::create_dir_all(&folder).unwrap();
+    mac.core
+        .set_project_folder(&project, Some(folder.to_string_lossy().into()))
+        .await
+        .unwrap();
+    const TYPO: &str = "One more thing: that line must have TYPO-OK in it too.";
+    const FIXED: &str = "One more thing: that line must have FIXED-OK in it too.";
+    let chat = at_a_command(&mac, &project, ChatAgent::ClaudeCode).await;
+    mac.core.send_message(&chat, TYPO).await.unwrap();
+    // The CLI has it by then, and reads it when the command ends.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let queue = mac.core.store().read(|c| turns::queue(c, id(&chat)));
+    let message = queue.unwrap()[0].id.to_string();
+    let hold = TurnAction::HoldQueued {
+        id: message.clone(),
+    };
+    mac.core.turn_action(&chat, hold).await.unwrap();
+    let save = TurnAction::SaveQueued {
+        id: message,
+        text: FIXED.into(),
+    };
+    mac.core.turn_action(&chat, save).await.unwrap();
+    until("the turn ended", TURN * 2, || {
+        status(&mac, &chat) == Some(ChatStatus::Idle) && queued(&mac, &chat) == 0
+    })
+    .await;
+    let answer = last_answer(&mac, &chat);
+    println!("ClaudeCode answered the edited message: {answer}");
+    assert_eq!(arrived(&mac, &chat, FIXED), (1, 1));
+    assert_eq!(arrived(&mac, &chat, TYPO), (0, 0));
+    assert!(answer.contains("FIXED-OK"), "{answer}");
+    assert!(!answer.contains("TYPO-OK"), "{answer}");
+    mac.core.shutdown().await;
 }

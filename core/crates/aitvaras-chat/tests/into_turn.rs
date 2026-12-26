@@ -473,10 +473,20 @@ async fn a_message_for_another_model_waits_for_it() {
 /// The other way round the message goes in.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_after_full_access_waits_for_the_sandbox() {
+    after_full_access(false).await;
+}
+
+/// Its hour ran out a moment ago, and nothing has stored that yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_after_full_access_ran_out_waits_for_the_sandbox() {
+    after_full_access(true).await;
+}
+
+async fn after_full_access(ran_out: bool) {
     let fake = Arc::new(FakeLauncher::default());
     let s = setup(fake.clone()).await;
     let (chat, first) = running(&s, &fake).await;
-    s.service.set_full_access(chat, true).await.unwrap();
+    s.service.set_full_access(chat, !ran_out).await.unwrap();
     assert!(s.service.takes_messages(&s.chat(chat)), "a stricter turn");
     first.end_turn();
     wait_status(&s, chat, ChatStatus::Idle).await;
@@ -486,7 +496,12 @@ async fn a_message_after_full_access_waits_for_the_sandbox() {
     let outside = fake.latest();
     outside.steers.store(true, Ordering::SeqCst);
     wait_sent(&outside, 1).await;
-    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    assert!(s.service.takes_messages(&s.chat(chat)), "the same process");
+    if ran_out {
+        s.clock.advance_ms(61 * 60_000);
+    } else {
+        s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    }
     send(&s, chat, "inside", SendTiming::IntoTurn).await;
     assert!(!s.queue(chat)[0].into_turn);
     outside.end_turn();
@@ -559,6 +574,16 @@ async fn the_cli_goes_on_in_its_own_order_after_an_edit() {
 /// for that one, so it goes into its turn.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_follow_up_while_another_model_starts_goes_into_its_turn() {
+    while_another_model_starts(false).await;
+}
+
+/// The same after the CLI ended by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_follow_up_while_another_model_starts_after_a_crash_goes_into_its_turn() {
+    while_another_model_starts(true).await;
+}
+
+async fn while_another_model_starts(crashed: bool) {
     let gate = GatedLauncher::new();
     let fake = &gate.inner;
     *fake.models.lock().unwrap() = vec![model("big", true), model("small", false)];
@@ -568,8 +593,13 @@ async fn a_follow_up_while_another_model_starts_goes_into_its_turn() {
     refresh.await.unwrap();
     gate.allow(1);
     let (chat, first) = running(&s, fake).await;
-    first.end_turn();
-    wait_status(&s, chat, ChatStatus::Idle).await;
+    if crashed {
+        first.emit(AgentEvent::Exited { failure: None });
+        wait_status(&s, chat, ChatStatus::Failed).await;
+    } else {
+        first.end_turn();
+        wait_status(&s, chat, ChatStatus::Idle).await;
+    }
     s.service.set_model(chat, "small", "").await.unwrap();
     let service = Arc::clone(&s.service);
     let second = tokio::spawn(async move { service.send(chat, "second").await });
@@ -589,4 +619,27 @@ async fn a_follow_up_while_another_model_starts_goes_into_its_turn() {
         output: serde_json::Value::Null,
     });
     wait_given(&agent, &["and this"]).await;
+}
+
+/// Claude Code drops a message whose ID it has seen, also after giving it
+/// back. So one that was edited, or whose edit was cancelled, goes in anew.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_given_back_goes_in_under_a_new_id() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    agent.gives_back.store(true, Ordering::SeqCst);
+    let id = send(&s, chat, "typo", SendTiming::IntoTurn).await;
+    wait_given(&agent, &["typo"]).await;
+    s.service.hold_queued(chat, id).await.unwrap();
+    assert!(given(&agent).is_empty());
+    s.service.save_queued(chat, id, "fixed").await.unwrap();
+    wait_given(&agent, &["fixed"]).await;
+    s.service.hold_queued(chat, id).await.unwrap();
+    s.service.release_queued(chat, id).await.unwrap();
+    wait_given(&agent, &["fixed"]).await;
+    assert_eq!(queued(&s, chat), ["fixed"], "not read yet");
+    agent.read_steered();
+    wait_users(&s, chat, &[user("first", false), user("fixed", true)]).await;
+    assert!(s.queue(chat).is_empty());
 }

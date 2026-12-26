@@ -2,6 +2,7 @@
 //! sent and answered. For chat tests that need a turn in a state no
 //! recording has (a crash at a chosen moment, a request that stays open).
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -45,6 +46,8 @@ pub struct FakeAgent {
     pub steered: Mutex<Vec<(InputId, String)>>,
     /// It gives back a message it hasn't read.
     pub gives_back: AtomicBool,
+    /// Every message it was ever given during a turn.
+    seen: Mutex<HashSet<InputId>>,
     /// When the CLI last said something no event carries.
     pub sign: Mutex<Option<tokio::time::Instant>>,
     /// `send` fails, and only a moment after the process ended.
@@ -80,6 +83,7 @@ impl FakeAgent {
             steers: AtomicBool::new(false),
             steered: Mutex::new(Vec::new()),
             gives_back: AtomicBool::new(false),
+            seen: Mutex::default(),
             sign: Mutex::new(None),
             hangs_send: AtomicBool::new(false),
             panics_in: Mutex::new(None),
@@ -230,6 +234,16 @@ impl Agent for FakeAgent {
     async fn steer(&self, input: TurnInput) -> Result<(), AgentError> {
         if !self.steers.load(Ordering::SeqCst) {
             return Err(AgentError::Unsupported(aitvaras_agents::Feature::Steering));
+        }
+        // Like Claude Code: one it has seen is confirmed, and goes nowhere.
+        let seen = !self
+            .seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(input.id);
+        if seen {
+            self.emit(AgentEvent::InputAccepted { input: input.id });
+            return Ok(());
         }
         self.steered
             .lock()
