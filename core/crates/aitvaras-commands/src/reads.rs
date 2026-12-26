@@ -364,6 +364,99 @@ const SHELL_WORDS: &[&str] = &[
     "}",
 ];
 
+/// Programs that are part of the shell and can change it, although some of
+/// their forms are reads. Never on a project's list.
+const HALF_READS: &[&str] = &["cd", "pushd", "popd"];
+
+/// The commands that have to be on the project's list for `command` to run
+/// without a card: every part that isn't a read, as [`exact`] writes it.
+/// `None` where the list can't cover it (local-models.md, "The list of
+/// allowed commands").
+pub(crate) fn needs(command: &str, place: &Place) -> Option<Vec<String>> {
+    if crate::is_too_long(command) || place.start()? != normal(place.folder.as_deref()?) {
+        return None;
+    }
+    let mut reads = Reads {
+        place,
+        moved: false,
+        depth: 1,
+    };
+    let mut needed = Vec::new();
+    let mut before = End::Next;
+    for part in split::commands(command)? {
+        let piped = std::mem::replace(&mut before, part.end) == End::Pipe;
+        if part.end == End::Background {
+            return None;
+        }
+        if reads.command(&part) {
+            continue;
+        }
+        // What feeds it decides what it does (`cat x.sql | sqlite3 app.db`).
+        if reads.moved || piped || !part.redirects.iter().all(output) {
+            return None;
+        }
+        let exact = exact(part.program().1)?;
+        if !needed.contains(&exact) {
+            needed.push(exact);
+        }
+    }
+    (!needed.is_empty()).then_some(needed)
+}
+
+/// Whether `command` is `entry` and nothing else.
+pub(crate) fn is_only(command: &str, entry: &str) -> bool {
+    split::commands(command).is_some_and(|parts| {
+        matches!(parts.as_slice(), [part] if part.redirects.is_empty()
+            && part.end == End::Next
+            && exact(&part.words).as_deref() == Some(entry))
+    })
+}
+
+/// A program with its arguments, written in one way however it was quoted.
+/// This text is what the user sees, what is stored and what is compared.
+/// `None` for a word the shell would change, for shell syntax and builtins,
+/// for a program named by its path, and for characters that could be taken
+/// for others: only printable ASCII is certain to look like what it is.
+fn exact(words: &[Word]) -> Option<String> {
+    let (name, args) = words.split_first()?;
+    let text = name.text.as_str();
+    let plain = text.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.+".contains(&b));
+    if !plain
+        || SHELL_WORDS.contains(&text)
+        || HALF_READS.contains(&text)
+        || builtin(text, args).is_some()
+        || !words.iter().all(|word| {
+            word.is_fixed() && word.text.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
+        })
+    {
+        return None;
+    }
+    let words: Vec<String> = words.iter().map(|word| quoted(&word.text)).collect();
+    Some(words.join(" "))
+}
+
+/// `text` as one word every shell reads the same, in quotes if it needs them.
+fn quoted(text: &str) -> String {
+    let plain = !text.is_empty()
+        && !text.starts_with('=')
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.+/:=@%,".contains(&b));
+    if plain {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
+/// The redirects a listed command may have: none from or to a file.
+fn output(to: &Redirect) -> bool {
+    to.operator != "<" && to.operator != "<&" && redirect(to)
+}
+
 /// The folders a shell may be in, `None` for one that isn't known.
 type Folders = BTreeSet<Option<PathBuf>>;
 

@@ -67,18 +67,25 @@ struct McpServersPage: View {
 /// with Remove.
 struct PermissionsPage: View {
     let model: SettingsModel
+    var projects: [ProjectRow] = []
+    @State private var adding = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
-            PageTitle("Permissions")
+            HStack {
+                PageTitle("Permissions")
+                Spacer()
+                Button("Allow Command…") { adding = true }
+                    .buttonStyle(.aitvaras(.secondary))
+            }
             if model.grants.rows.isEmpty {
                 Text("Nothing yet. Always Allow on a card adds it here.")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
-            ForEach(projects, id: \.self) { project in
+            ForEach(allowedIn, id: \.self) { project in
                 SettingsGroup(title: project) {
                     ForEach(model.grants.rows.filter { $0.projectName == project }, id: \.id) { grant in
-                        SettingsRow(label: grant.tool, hint: "Always allowed") {
+                        SettingsRow(label: grant.tool, hint: grant.hint ?? "Always allowed", mono: grant.folder != nil) {
                             Button("Remove") { model.removeGrant(grant) }
                                 .buttonStyle(.plain)
                                 .foregroundStyle(AitvarasTokens.Color.Text.link)
@@ -86,10 +93,17 @@ struct PermissionsPage: View {
                     }
                 }
             }
+            if model.grants.rows.contains(where: { $0.folder != nil }) {
+                Text("An allowed command can still do anything the sandbox allows: the agent can change the files it runs.")
+                    .font(.aitvaras(.footnote))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .sheet(isPresented: $adding) { AllowCommandSheet(model: model, projects: projects) }
     }
 
-    private var projects: [String] {
+    private var allowedIn: [String] {
         var seen: [String] = []
         for grant in model.grants.rows where !seen.contains(grant.projectName) {
             seen.append(grant.projectName)
@@ -392,6 +406,80 @@ struct DevicePage: View {
                 try await device.setSetting(id, json)
             } catch {
                 session.lastError = AppSession.describe(error)
+            }
+        }
+    }
+}
+
+extension GrantRow {
+    /// Where an allowed command holds; `nil` for a whole tool.
+    var hint: String? { folder.map { "For chats on Pi, in \($0)" } }
+}
+
+/// Allow Command: one exact command for a project's folder on this Mac, so
+/// that chats on Pi stop asking for it.
+struct AllowCommandSheet: View {
+    let model: SettingsModel
+    let projects: [ProjectRow]
+    @Environment(\.dismiss) private var dismiss
+    @State private var project = ""
+    @State private var command = ""
+    @State private var adding = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
+                Text("Allow a command").font(.aitvaras(.title3, weight: .semibold))
+                Text("Chats on Pi run exactly this command in the project's folder without asking. \(RequestContent.listNote)")
+                    .font(.aitvaras(.footnote))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Picker("Project", selection: $project) {
+                ForEach(projects, id: \.id) { Text(verbatim: $0.name).tag($0.id) }
+            }
+            TextField("npm test", text: $command)
+                .font(.system(size: AitvarasTokens.Text.body, design: .monospaced))
+                .accessibilityLabel("Command")
+                .onSubmit(add)
+            if let error {
+                Text(verbatim: error)
+                    .foregroundStyle(AitvarasTokens.Color.Accent.destructive)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.aitvaras(.secondary))
+                    .keyboardShortcut(.cancelAction)
+                Button("Allow", action: add)
+                    .buttonStyle(.aitvaras(.primary))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canAdd)
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+        .padding(AitvarasTokens.Space.xl)
+        .frame(width: AitvarasTokens.Layout.sheetWidth)
+        .onAppear { project = projects.first(where: { !$0.isGeneral })?.id ?? projects.first?.id ?? "" }
+    }
+
+    private var canAdd: Bool {
+        !adding && !project.isEmpty && !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func add() {
+        guard canAdd else { return }
+        adding = true
+        error = nil
+        Task {
+            defer { adding = false }
+            do {
+                try await model.allowCommand(command, in: project)
+                dismiss()
+            } catch {
+                self.error = AppSession.describe(error)
             }
         }
     }

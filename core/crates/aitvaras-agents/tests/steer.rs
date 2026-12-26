@@ -285,7 +285,7 @@ async fn pi_takes_the_message_into_its_turn() {
     }));
     let mut spec = LaunchSpec::new(CWD, Profile::default_home("default"));
     spec.policy = PermissionPolicy::Auto;
-    spec.model_access = Some(pi_access(None));
+    spec.model_access = Some(pi_access());
     let agent = PiAdapter::new(sink.clone(), spec);
     agent.start(SessionStart::New).await.unwrap();
     assert!(agent.steer(text(9, "too early")).await.is_err());

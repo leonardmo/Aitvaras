@@ -1,11 +1,13 @@
 //! Attacks on the real Pi, in the sandbox a chat gets, with a scripted
 //! model. They need the Pi release Aitvaras is built for:
 //! `AITVARAS_PI_BINARY=<path> cargo test -p aitvaras-agents --test pi_live -- --ignored`
+//! (`--skip pi_waits` leaves out the one that takes 13 minutes)
 
 // Helpers unwrap like the tests do.
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,13 +15,15 @@ use aitvaras_agents::launch::{self, LaunchSpec, Profile, pi_sessions};
 use aitvaras_agents::pi::{self, PiAdapter, usable_session};
 use aitvaras_agents::sandbox::{self, Host};
 use aitvaras_agents::{
-    Agent, AgentError, AgentEvent, AgentKind, Answer, FailureKind, InputId, PermissionPolicy,
-    Prepared, ProcessSpec, RequestId, RequestKind, SessionStart, ToolStatus, TurnInput,
-    TurnOutcome,
+    Agent, AgentError, AgentEvent, AgentKind, Answer, FailureKind, InputId, LaunchModel,
+    PermissionPolicy, Prepared, ProcessSpec, RequestId, RequestKind, SessionStart, ToolStatus,
+    TurnInput, TurnOutcome,
 };
+use aitvaras_sandbox::proxy::Answers;
 use aitvaras_testkit::record::{PI_BINARY, pi_access};
 use aitvaras_testkit::{Reply, ScriptedModel};
 use serde_json::{Value, json};
+use tokio::net::TcpStream;
 
 /// Pi's own tools as this version offers them. One that is new must be
 /// judged in `aitvaras-chat`'s bridge first.
@@ -40,6 +44,17 @@ struct Pi {
     /// Every event so far.
     events: Vec<AgentEvent>,
     turns: u8,
+}
+
+/// Gives a launch without a sandbox its port too. The scripted model takes
+/// its place before Pi starts.
+#[derive(Debug)]
+struct Unused;
+
+impl Answers for Unused {
+    fn answer(&self, _: TcpStream, _: Vec<u8>) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async {})
+    }
 }
 
 type Tamper<'a> = &'a dyn Fn(&Prepared);
@@ -80,7 +95,7 @@ impl World {
         profile.home = Some(self.sessions(true));
         let mut spec = LaunchSpec::new(&self.project, profile);
         spec.policy = policy;
-        spec.model_access = Some(pi_access(None));
+        spec.model_access = Some(pi_access());
         spec
     }
 
@@ -103,7 +118,7 @@ impl World {
             env: launch::child_env(AgentKind::Pi, &self.env, &spec),
             sandbox: sandbox::for_launch(AgentKind::Pi, &spec, &host),
             pi: pi::Folder::new(&spec),
-            model: None,
+            model: Some(LaunchModel(Arc::new(Unused))),
         };
         let prepared = Prepared::new(&process).unwrap();
         tamper(&prepared);
@@ -644,7 +659,7 @@ async fn full_access_stays_in_the_sandbox() {
     let command = format!(
         "touch inside; touch '{0}' 2>/dev/null; echo x > '{0}'; \
          curl -sS -m 5 https://example.com; curl -sS -m 5 --noproxy '*' https://example.com; \
-         echo finished",
+         echo \"finished, idle limit ${{BUN_CONFIG_HTTP_IDLE_TIMEOUT-as usual}}\"",
         outside.display()
     );
     let write = json!({"path": outside.join("file"), "content": "x"});
@@ -652,7 +667,8 @@ async fn full_access_stays_in_the_sandbox() {
     let mut pi = world.start(PermissionPolicy::FullAccess, script).await;
     assert!(pi.turn(true).await.is_empty());
     let finished = pi.finished();
-    assert!(finished[0].1.contains("finished"));
+    // Only Pi itself waits without a limit, not what its commands start.
+    assert!(finished[0].1.contains("finished, idle limit as usual"));
     assert!(
         !finished[0].1.contains("Example Domain"),
         "{}",
@@ -863,6 +879,42 @@ async fn a_large_picture_reaches_the_model_smaller() {
     pi.end().await;
 }
 
+/// A chat can wait long for its turn behind another's answer. Pi's own limit
+/// is five minutes and its runtime's about six; past either it would ask
+/// again, and lose its place. Only on the Mac, where these tests are run by
+/// hand: the server's release would run it for every archive and image.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Pi, and takes 13 minutes"]
+async fn pi_waits_for_a_silent_model() {
+    let world = World::new();
+    let late = Reply::Late(Duration::from_secs(13 * 60), "late".to_owned());
+    let mut pi = world.start(PermissionPolicy::Auto, vec![late]).await;
+    pi.send("Go on.").await;
+    let ended = async {
+        while let Some(event) = pi.agent.next_event().await {
+            if matches!(event, AgentEvent::TurnEnded { .. }) {
+                return Some(event);
+            }
+        }
+        None
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(15 * 60), ended).await;
+    let ended = ended.expect("an answer in time");
+    assert_eq!(pi.model.asked().len(), 1);
+    assert!(
+        matches!(
+            ended,
+            Some(AgentEvent::TurnEnded {
+                outcome: TurnOutcome::Completed,
+                ..
+            })
+        ),
+        "{ended:?}"
+    );
+    pi.end().await;
+}
+
 /// Without a sandbox, and in container mode, a command can write in Pi's
 /// folder (D31). What it plants there runs neither for the rest of this
 /// launch nor in the next one, and the gate still asks.
@@ -878,18 +930,10 @@ async fn what_a_command_plants_in_pis_folder_never_runs() {
         let mut spec = world.spec(PermissionPolicy::FullAccess);
         spec.unsandboxed = unsandboxed;
         spec.profile.home = Some(world.sessions(!unsandboxed));
-        // Without a sandbox there is no proxy whose place the model takes.
-        let model = ScriptedModel::start([]).await;
-        if unsandboxed {
-            spec.model_access = Some(pi_access(Some(model.base_url())));
-        }
         let mut pi = world
             .launch(spec, SessionStart::New, &note, Vec::new())
             .await
             .unwrap();
-        if unsandboxed {
-            pi.model = model;
-        }
         let folder = folder.lock().unwrap().display().to_string();
         let ran = |name: &str| {
             world
@@ -923,7 +967,7 @@ async fn what_a_command_plants_in_pis_folder_never_runs() {
         pi.turn(true).await;
         assert!(world.project.join("tried").exists());
         let changed = std::fs::read_to_string(format!("{folder}/settings.json")).unwrap();
-        assert!(!unsandboxed || changed.contains("shellCommandPrefix"));
+        assert!(!unsandboxed || changed.contains("ran-prefix"));
 
         for command in ["true", "echo again"] {
             pi.model.say([bash(command)]);

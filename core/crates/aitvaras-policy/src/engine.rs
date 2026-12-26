@@ -546,8 +546,12 @@ impl Engine {
         // A grant matters only where the mode would ask.
         let could_ask =
             decide(mode, definition.risk, false, false, Review::NotReviewed) == Verdict::Ask;
+        // A call that names its parts runs by all of their grants together,
+        // never by the one it is offered as.
+        let parts = tool.covered_by();
+        let by_name = could_ask && !always_asks && parts.is_empty();
         let granted = scoped_grant
-            || match (could_ask && !always_asks, call.project) {
+            || match (by_name, call.project) {
                 (true, Some(project)) => {
                     let grant = Grant {
                         project,
@@ -574,6 +578,33 @@ impl Engine {
             .await?
         } else {
             false
+        };
+
+        // Every part was allowed by itself. Like any grant, that doesn't count
+        // once Full access ended under the call (D14).
+        let covered = match call.project {
+            Some(project) if !parts.is_empty() && !stricter && !left_outside => {
+                let grants: Vec<Grant> = parts
+                    .into_iter()
+                    .map(|part| Grant {
+                        project,
+                        definition_hash: part.hash(),
+                        tool: part.name,
+                    })
+                    .collect();
+                self.read(move |store| {
+                    store.read(|conn| {
+                        for grant in &grants {
+                            if !has_grant(conn, grant)? {
+                                return Ok(false);
+                            }
+                        }
+                        Ok(true)
+                    })
+                })
+                .await?
+            }
+            _ => false,
         };
 
         // Stopped, or released by Full access, while the grant was read.
@@ -615,8 +646,8 @@ impl Engine {
             decide(
                 mode,
                 definition.risk,
-                granted || connected,
-                always_asks && (!connected || stricter || left_outside),
+                granted || connected || covered,
+                always_asks && !covered && (!connected || stricter || left_outside),
                 review,
             )
         };

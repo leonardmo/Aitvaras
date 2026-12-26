@@ -8,7 +8,7 @@ use aitvaras_model::{ChatId, ProjectId, StorageMode};
 use aitvaras_store::worktrees::{self, WorktreeRecord};
 use aitvaras_store::{StoreError, chats, ops};
 
-use super::{ChatError, ChatService, lock};
+use super::{ChatError, ChatService, Session, lock, real_folder};
 use crate::git::{GitError, Included, Repo, canonical};
 
 /// Branches of chat worktrees: `aitvaras/chat-<short id>`.
@@ -326,6 +326,18 @@ impl ChatService {
             ));
         }
         Ok(path)
+    }
+
+    /// The project's folder as the list of allowed commands names it, if the
+    /// chat works in it at `cwd` or in a worktree of it.
+    pub(super) async fn list_folder(&self, session: &Session, cwd: &Path) -> Option<String> {
+        let folder = self.folder(session.project).await.ok()?;
+        let real = real_folder(&folder).await.ok()?;
+        let at = match self.worktree(session.chat).await.ok()? {
+            Some(worktree) => real_folder(Path::new(&worktree.repo)).await.ok()?,
+            None => cwd.to_owned(),
+        };
+        (at == real).then(|| real.to_string_lossy().into_owned())
     }
 
     /// The fact-line note for a chat in a worktree.

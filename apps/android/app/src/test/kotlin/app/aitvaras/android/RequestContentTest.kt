@@ -136,4 +136,19 @@ class RequestContentTest {
         assertTrue(!content.risky)
         assertNull(content.stopped)
     }
+
+    /** The card says exactly what "Always allow" stores, even when the button is too short for it. */
+    @Test
+    fun oneCommandIsNamedAsItIsStored() {
+        val whole = request("bash", """{"command":"npm test 2>&1 | tail -5"}""")
+        assertEquals("Always allow in this project", whole.allowing(null).always)
+        assertNull(whole.allowing(null).alwaysCommand)
+        val short = whole.allowing("npm test")
+        assertEquals("Always allow npm test", short.always)
+        assertEquals("npm test", short.alwaysCommand)
+        val command = "npm run a-script-with-a-very-long-name"
+        val long = whole.allowing(command)
+        assertEquals("Always allow this command", long.always)
+        assertEquals(command, long.alwaysCommand)
+    }
 }

@@ -1555,6 +1555,57 @@ async fn a_block_shows_the_reviewers_reason_on_both_cards() {
     core.shutdown().await;
 }
 
+/// #543: in the chat, a card on Pi names the one command "Always allow"
+/// would store, or offers none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_on_pi_names_the_command_it_would_store() {
+    use aitvaras_agents::{AgentEvent, RequestId, RequestKind};
+
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::Pi, "Run the tests")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _t = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let offers = |request: &str| {
+        mirror.window().rows.iter().find_map(|row| match &row.item {
+            TranscriptItem::Approval {
+                request: id,
+                actionable: true,
+                can_allow_for_project,
+                always_command,
+                ..
+            } if id == request => Some((*can_allow_for_project, always_command.clone())),
+            _ => None,
+        })
+    };
+    for (id, command, expected) in [
+        (
+            "r1",
+            "npm test 2>&1 | tail -5",
+            (true, Some("npm test".to_owned())),
+        ),
+        ("r2", "npm test $(id)", (false, None)),
+    ] {
+        agent.emit(AgentEvent::Request {
+            id: RequestId(id.into()),
+            call: Some(format!("call-{id}")),
+            kind: RequestKind::Approval {
+                tool: "bash".into(),
+                input: serde_json::json!({ "command": command }),
+            },
+        });
+        mirror.deliveries.until(|| offers(id).is_some()).await;
+        assert_eq!(offers(id), Some(expected));
+    }
+    core.shutdown().await;
+}
+
 /// A call too long for the reviewer: a note instead of "stopped", still
 /// without "Always allow", and with the whole call to look at, its end
 /// included.

@@ -44,7 +44,7 @@ pub use service::{
     DISCARD_TOOL, Disagreement, Draft, FLAGGED, HandoverAnswer, HandoverCard, HandoverState, Live,
     MAX_MESSAGE_BYTES, ModelState, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL, QueueHold, Returned,
     Reviewing, RunningChat, SendTiming, Sent, Sibling, StartOptions, Stuck, StuckKind, ToolReview,
-    TurnContext, WorktreeRemoval, backend_sessions, handover_state, model_state, ordered_files,
-    parse_agent, parse_backend, pin_choice, pin_default, short_id, takes_messages,
+    TurnContext, WorktreeRemoval, backend_sessions, general_folder, handover_state, model_state,
+    ordered_files, parse_agent, parse_backend, pin_choice, pin_default, short_id, takes_messages,
 };
 pub use title::placeholder_title;

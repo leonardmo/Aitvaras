@@ -299,7 +299,7 @@ async fn pi_lockdown_declines_outside_tools() {
     }));
     let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
     spec.policy = PermissionPolicy::Lockdown;
-    spec.model_access = Some(aitvaras_testkit::record::pi_access(None));
+    spec.model_access = Some(aitvaras_testkit::record::pi_access());
     let agent = aitvaras_agents::pi::PiAdapter::new(sink.clone(), spec);
     agent.start(SessionStart::New).await.unwrap();
     agent

@@ -2320,7 +2320,7 @@ async fn a_launch_reaches_its_model_only_at_its_own_address() {
     outside.program = "/bin/cat".into();
     outside.args = Vec::new();
     let mut access = LaunchSpec::new(&layout.project, Profile::default_home("x"));
-    access.model_access = Some(aitvaras_testkit::record::pi_access(None));
+    access.model_access = Some(aitvaras_testkit::record::pi_access());
     outside.pi = aitvaras_agents::pi::Folder::new(&access);
     let prepared = Prepared::new(&outside).expect("prepare");
     let port = prepared.proxy.as_ref().expect("a port").port();

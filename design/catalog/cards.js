@@ -16,6 +16,9 @@ export const card = (iconName, title, body, actions = '', { tone = 'needs', sub 
 };
 
 export const allow = (always = true) => `${always ? btn('Always allow in this project', 'plain lead') : ''}${btn('Deny')}${btn('Allow once', 'primary')}`;
+// One command on Pi: the button names what is stored, and the note says it whole.
+const allowCommand = (text) => `${btn(`Always allow <code>${text}</code>`, 'plain lead')}${btn('Deny')}${btn('Allow once', 'primary')}`;
+const listNote = (text) => `<div class="ask-note">${ic('list', 14)}<span>Always allow stores exactly this, for this project’s folder: <code>${text}</code><br>It can still do anything the sandbox allows: the agent can change the files it runs.</span></div>`;
 export const approve = () => btn('Reject') + btn('Approve', 'primary');
 
 // A command in its terminal; what makes it risky hangs on the bottom edge.
@@ -38,6 +41,7 @@ export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
   const at = Number(ui.answer ?? 0);
   return `
   ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), allow(), { sub: 'Build the site and run its tests' })}
+  ${card('terminal', 'Run a command', command('npm test 2&gt;&amp;1 | tail -5') + listNote('npm test'), allowCommand('npm test'))}
   ${card('terminal', 'Run a command', command('rm -rf target &amp;&amp; git push --force', ['Deletes files', 'Rewrites git history']), allow(), { tone: 'risk', sub: 'Clean up and publish the branch' })}
   ${card('shieldAlert', 'Run a command outside the sandbox', command('npm install'), allow(false), { tone: 'risk', sub: 'The tests need the network' })}
   ${card('question', 'Which timeout should the test use?', `<div class="ask-options" role="radiogroup">${option(0, at === 0, '5 seconds', 'Fails fast on CI')}${option(1, at === 1, '30 seconds', 'Tolerates slow runners')}

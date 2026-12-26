@@ -1,7 +1,7 @@
 //! Running chats: sessions, the event loop and the stored transcript.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -12,7 +12,8 @@ use aitvaras_agents::{
     RequestKind, SessionStart, ToolStatus, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
 };
 use aitvaras_model::{
-    ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance, Tool, Trigger,
+    AllowedCommand, ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance,
+    Tool, Trigger,
 };
 use aitvaras_policy::{
     CallResult, CallReview, Engine, FullAccess, PolicyError, Review, ToolCall, Verdict, decide,
@@ -31,8 +32,8 @@ use uuid::Uuid;
 
 use crate::attachments::{AttachmentError, Attachments, NATIVE};
 use crate::bridge::{
-    AgentApproval, ApprovalGate, Backend, Judged, Moved, agent_name, agent_title, command_warnings,
-    definition, is_command, moves_shell,
+    AgentApproval, ApprovalGate, Backend, Judged, Listed, Moved, agent_name, agent_title,
+    command_warnings, definition, is_command, listed_commands, moves_shell,
 };
 use crate::edit_audit::{self, EditAudit};
 use crate::gateway::{ChatLaunch, failed_to_connect, missing_notice};
@@ -275,6 +276,10 @@ struct Session {
     tools: Mutex<Option<Tools>>,
     /// The folder the running agent works in.
     cwd: Mutex<Option<PathBuf>>,
+    /// The project's folder this launch works in, itself or as a worktree
+    /// of it: what the project's list of commands holds for (#543). `None`
+    /// where that isn't certain, and then no entry counts.
+    list_folder: Mutex<Option<String>>,
     /// Canonical folder passed to the CLI, even for a symlinked project.
     launch_root: Mutex<Option<PathBuf>>,
     turn_branch: Mutex<Option<String>>,
@@ -678,6 +683,11 @@ impl Session {
 /// Folders granted to chat launches during this app run. Removing or
 /// changing a project's folder does not revoke a running sandbox's access.
 type LaunchFolders = Arc<tokio::sync::RwLock<BTreeSet<PathBuf>>>;
+
+/// Where chats in General work when the user chose no folder for it.
+pub fn general_folder(workspace: &Path) -> PathBuf {
+    workspace.join("general")
+}
 
 /// Every chat this device owns. One per core.
 pub struct ChatService {
@@ -2763,6 +2773,7 @@ impl ChatService {
         // As the sandbox knows it: the hook guard and the overlap warnings
         // compare with it.
         let launch_cwd = real_folder(&cwd).await?;
+        let list_folder = self.list_folder(session, &launch_cwd).await;
         if !self.launch_folders.read().await.contains(&launch_cwd) {
             self.launch_folders.write().await.insert(launch_cwd.clone());
         }
@@ -2807,6 +2818,7 @@ impl ChatService {
         *lock(&session.launched_instructions) = instructions;
         *lock(&session.launched_hosts) = hosts;
         *lock(&session.cwd) = Some(launch_cwd.clone());
+        *lock(&session.list_folder) = list_folder;
         *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
         // The mode may have changed while the agent started: its calls
@@ -2897,7 +2909,7 @@ impl ChatService {
             return Ok(path);
         }
         if project == ProjectId::GENERAL {
-            let path = self.workspace.join("general");
+            let path = general_folder(&self.workspace);
             tokio::fs::create_dir_all(&path)
                 .await
                 .map_err(|error| format!("Can't create General's folder: {error}"))?;
@@ -3313,6 +3325,12 @@ impl ChatService {
                         .rposition(|row| matches!(row, Row::Card { request, .. } if request == id))
                         .map(|index| base + 1 + index as u64)
                 };
+                let listed = match kind {
+                    RequestKind::Approval { tool, input } => {
+                        self.listed(session, tool, input).await
+                    }
+                    _ => Listed::default(),
+                };
                 let pending = {
                     let mut approvals = lock(&session.approvals);
                     if !approvals.accepting {
@@ -3330,7 +3348,7 @@ impl ChatService {
                 let prepared = match (&pending, kind) {
                     (Some(pending), RequestKind::Approval { tool, input }) => {
                         Some(self.prepare_approval(
-                            session, agent, mode, id, pending, tool, input, warnings,
+                            session, agent, mode, id, pending, tool, input, warnings, listed,
                         ))
                     }
                     _ => None,
@@ -3575,6 +3593,45 @@ impl ChatService {
         }
     }
 
+    /// What the command needs on the project's list (#543). The card offers
+    /// the only entry, or the only one that isn't there yet.
+    async fn listed(&self, session: &Session, tool: &str, input: &serde_json::Value) -> Listed {
+        let Some(folder) = lock(&session.list_folder).clone() else {
+            return Listed::default();
+        };
+        let cwd = lock(&session.cwd).clone();
+        let needs: Vec<AllowedCommand> = listed_commands(session.kind, tool, input, cwd.as_deref())
+            .into_iter()
+            .map(|command| AllowedCommand {
+                command,
+                folder: folder.clone(),
+            })
+            .collect();
+        if needs.len() < 2 {
+            let offer = needs.first().cloned();
+            return Listed { needs, offer };
+        }
+        let (project, entries) = (session.project, needs.clone());
+        let missing = self
+            .read(move |store| {
+                store.read(|conn| {
+                    let mut missing = Vec::new();
+                    for entry in entries {
+                        if !ops::has_grant(conn, &entry.grant(project))? {
+                            missing.push(entry);
+                        }
+                    }
+                    Ok(missing)
+                })
+            })
+            .await
+            .unwrap_or_default();
+        let offer = <[AllowedCommand; 1]>::try_from(missing)
+            .ok()
+            .map(|[one]| one);
+        Listed { needs, offer }
+    }
+
     /// The policy call for an agent's approval request: its definition by
     /// what the call is (`bridge::judge`), and in Auto, for a change, the
     /// reviewer (D33). Without one, D30's rules decide instead.
@@ -3589,6 +3646,7 @@ impl ChatService {
         tool: &str,
         input: &serde_json::Value,
         warnings: Vec<CommandWarning>,
+        listed: Listed,
     ) -> PolicyCall {
         let redacted;
         let input = if aitvaras_model::is_configuration_proposal_call(tool, input) {
@@ -3616,7 +3674,8 @@ impl ChatService {
         // Full access ended during this turn, whose process keeps running
         // outside the sandbox: Ask and Auto count on the sandbox, so until
         // the turn ends every call asks (D14).
-        let judged = if mode != Mode::FullAccess && session.runs_outside() {
+        let outside = mode != Mode::FullAccess && session.runs_outside();
+        let judged = if outside {
             judged.outside_the_sandbox()
         } else {
             judged
@@ -3652,18 +3711,21 @@ impl ChatService {
         } else {
             judged
         };
-        let approval = Arc::new(
-            AgentApproval::new(
-                session.kind,
-                tool,
-                input,
-                warnings,
-                agent.clone(),
-                request.clone(),
-                Arc::clone(&pending.gate),
-            )
-            .judged(judged, mode == Mode::FullAccess),
-        );
+        let mut approval = AgentApproval::new(
+            session.kind,
+            tool,
+            input,
+            warnings,
+            agent.clone(),
+            request.clone(),
+            Arc::clone(&pending.gate),
+        )
+        .judged(judged, mode == Mode::FullAccess);
+        // What the list lets run counts on the sandbox, too.
+        if !listed.needs.is_empty() && !outside {
+            approval = approval.on_the_list(listed);
+        }
+        let approval = Arc::new(approval);
         let runs = review.is_none()
             && match mode {
                 Mode::FullAccess => !approval.asks_in_full_access(),
@@ -4262,6 +4324,7 @@ impl ChatService {
             launched_hosts: Mutex::default(),
             tools: Mutex::new(None),
             cwd: Mutex::new(None),
+            list_folder: Mutex::new(None),
             launch_root: Mutex::new(None),
             turn_branch: Mutex::new(None),
             mail: Mutex::default(),
