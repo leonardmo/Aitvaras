@@ -9,6 +9,9 @@ struct ComposerEditor: NSViewRepresentable {
     /// Raised to put the caret in the field.
     var focusRequest: Int
     var submit: () -> Void
+    /// ⌥Return: "Send after this turn". Nil when there is no such choice, and
+    /// it is a new line then.
+    var submitAfterTurn: (() -> Void)?
     /// Pasted files; false when they can't be attached here.
     var pasteFiles: ([URL]) -> Bool
     /// A pasted picture, as PNG.
@@ -84,6 +87,12 @@ struct ComposerEditor: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            // ⌥Return, as the system's key bindings name it.
+            if selector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
+               let submitAfterTurn = parent.submitAfterTurn {
+                submitAfterTurn()
+                return true
+            }
             guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
             // Shift-Return is a new line; Return sends.
             if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
