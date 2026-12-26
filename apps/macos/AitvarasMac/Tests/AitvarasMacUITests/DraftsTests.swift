@@ -127,6 +127,19 @@ final class DraftsTests: XCTestCase {
 
         session = try await open()
         XCTAssertEqual(session.draft.pick, pick)
+        // Only a device was picked, and it isn't there: the message waits for
+        // it instead of going to this Mac's agent.
+        session.draft.pick = NewChatPick()
+        session.draft.pick.choose(.device("a"))
+        await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.newChatPlace(session.draft.pick, in: nil), .device("a"))
+        XCTAssertEqual(session.newChatProblem(session.draft.pick, in: nil), "Another device can't be reached now.")
+        session.draft.pick.choose(.mac)
+        XCTAssertNil(session.newChatProblem(session.draft.pick, in: nil))
+        XCTAssertNil(session.newChatProblem(NewChatPick(), in: nil))
+
         // Started or given up: the next one follows the defaults.
         session.draft.text = ""
         session.draft.pick = NewChatPick()

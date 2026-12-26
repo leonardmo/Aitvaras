@@ -272,6 +272,24 @@ extension AppSession {
             servers: modelServers(on: place))
     }
 
+    /// Where a new chat in `project` runs: on the device the user picked, also
+    /// while it can't, else on the project's default.
+    func newChatPlace(_ pick: NewChatPick, in project: String?) -> Place {
+        pick.place ?? defaultPlace(for: project)
+    }
+
+    /// Why the new chat can't start on the device the user picked. It waits
+    /// for it then: another device could have another agent.
+    func newChatProblem(_ pick: NewChatPick, in project: String?) -> String? {
+        guard let place = pick.place, !places(for: project).contains(place) else { return nil }
+        let name = name(of: place)
+        if let id = place.deviceId {
+            guard let device = device(id), device.isOnline else { return "\(name) can't be reached now." }
+            if device.isBlocked { return "\(name) doesn't let this Mac run chats yet." }
+        }
+        return "\(name) has no folder for this project."
+    }
+
     /// The user's choice of a device takes effect once the chat runs there.
     func settle(_ pick: inout NewChatPick, on place: Place) {
         let local = LocalModels.runs(

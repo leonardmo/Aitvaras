@@ -578,10 +578,12 @@ struct Composer: View {
     /// project has a folder on more than one device.
     private var places: [Place] { session.places(for: newChatProject) }
 
-    /// The chosen place if still offered, else the project's default.
-    private var runOn: Place {
-        if let place = draft.pick.place, places.contains(place) { return place }
-        return session.defaultPlace(for: newChatProject)
+    /// The chosen place, else the project's default.
+    private var runOn: Place { session.newChatPlace(draft.pick, in: newChatProject) }
+
+    /// Why the new chat can't start where the user wants it.
+    private var placeProblem: String? {
+        session.openChat == nil ? session.newChatProblem(draft.pick, in: newChatProject) : nil
     }
 
     /// A turn is in progress: Stop is offered, and Send queues the message
@@ -654,7 +656,8 @@ struct Composer: View {
         let staged = draft.staged
         let ready = staged.contains { $0.core != nil }
         let adding = staged.contains { $0.state == .staging }
-        return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired && (draft.hasText || ready)
+        return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired && placeProblem == nil
+            && (draft.hasText || ready)
     }
 
     /// The system's file picker; what's chosen is attached.
@@ -698,6 +701,11 @@ struct Composer: View {
                 } else {
                     CatchUpLine(handover: handover)
                 }
+            }
+            if let placeProblem {
+                Text("\(placeProblem) The message waits; you can also choose another device.")
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !draft.staged.isEmpty {
                 AttachmentTiles(

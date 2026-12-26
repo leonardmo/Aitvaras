@@ -312,8 +312,8 @@ class Session(
             newChat = it
             return
         }
-        val saved = savedPick?.takeIf { newDraft.isNotBlank() && (project == null || project == it.project) }
-        val wanted = saved?.project ?: project
+        val saved = savedPick?.takeIf { newDraft.isNotBlank() && (project == null || project == it.projectId) }
+        val wanted = saved?.projectId ?: project
         val row = projects.rows.firstOrNull { it.id == wanted } ?: byUse(projects.rows, allChats).firstOrNull() ?: return
         val chat = NewChat(this, row)
         saved?.let(chat::restore)
@@ -523,10 +523,10 @@ data class SavedPlace(val device: String?, val chat: String?, val draft: String,
 
 /** What a new chat's text was written for. */
 data class SavedPick(
-    val project: String, val device: String?, val touched: Boolean,
+    val projectId: String, val device: String?, val touched: Boolean,
     val agent: String, val account: String?, val model: String, val effort: String, val localOn: String?,
 ) {
-    fun values() = arrayOf(project, device, touched.toString(), agent, account, model, effort, localOn)
+    fun values() = arrayOf(projectId, device, touched.toString(), agent, account, model, effort, localOn)
 
     companion object {
         fun of(values: Array<String?>?): SavedPick? {
