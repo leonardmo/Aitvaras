@@ -527,6 +527,12 @@ pub enum Action {
     EndFullAccess {
         chat: String,
     },
+    /// On a local model in Full access: the agent leaves the sandbox, or
+    /// comes back.
+    SetLeavesSandbox {
+        chat: String,
+        leaves: bool,
+    },
     /// Full access in a chat lasts an hour longer.
     AddFullAccessHour {
         chat: String,

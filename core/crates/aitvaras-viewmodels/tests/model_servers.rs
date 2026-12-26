@@ -49,6 +49,18 @@ impl Screen {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_first_warning_shows_until_it_is_read() {
+    let h = open().await;
+    for _ in 0..2 {
+        assert!(h.core.local_model_warning_unread().await.unwrap());
+    }
+    for _ in 0..2 {
+        h.core.local_model_warning_read().await.unwrap();
+        assert!(!h.core.local_model_warning_unread().await.unwrap());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_is_added_shown_and_removed() {
     let h = open().await;
     let server = FakeModelServer::start().await;
