@@ -156,8 +156,12 @@ chip says what they are); arrow keys and Return work in them.
     chat's device, a line says why ("Server can't be reached now."), and
     nothing is sent.
   - Where no model is named, a remembered one that counts as cloud isn't used.
-  - Full access chosen for a new chat goes when the user changes between a
-    local model and another agent, because only there it keeps the sandbox.
+  - The mode chosen for a new chat stays with its draft while the app runs.
+    Android also brings it back after the system ended the app, except Full
+    access.
+  - Full access chosen for a new chat goes when the user changes the device, or
+    between a local model and another agent, because only there it keeps the
+    sandbox. Ask and Auto stay.
   - The model column has a heading per **model server** (`PickerTitle`, the
     server's name), in the order of the device's list. Only the servers of the
     device that runs the chat are listed.
