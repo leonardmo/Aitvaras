@@ -16,7 +16,7 @@ const interfaceIcons = `
   add all_inclusive archive arrow_downward arrow_forward arrow_upward attach_file auto_awesome bolt check
   check_circle chevron_left chevron_right close close_fullscreen cloud content_copy
   create_new_folder delete description devices dns edit edit_square error expand_less expand_more
-  fingerprint folder fork_right gpp_maybe help history hourglass_empty image info link lock
+  fingerprint folder fork_right gpp_maybe help history hourglass_empty image info link lock memory
   open_in_full pause photo_camera picture_as_pdf priority_high qr_code_2 schedule search settings
   shield swap_horiz terminal tune visibility vital_signs warning wifi_off
 `.trim().split(/\s+/);

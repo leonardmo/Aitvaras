@@ -143,6 +143,44 @@ pub struct ChatDraft {
     pub text: String,
     /// Staged, ready to be sent.
     pub attachments: Vec<AttachmentView>,
+    /// For a chat not started yet, once the user picked something.
+    pub pick: Option<DraftPick>,
+}
+
+/// Where and on what the user wants a chat not started yet. It stays with
+/// the text: what was written for a local model must not go to a cloud agent
+/// because the app was closed in between (composer.md, "Local models").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct DraftPick {
+    /// `None` follows the project's "New chats run on".
+    pub device: Option<DraftDevice>,
+    /// `None` follows the default.
+    pub choice: Option<DraftChoice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(tag = "on", rename_all = "camelCase")]
+pub enum DraftDevice {
+    ThisDevice,
+    /// By its mesh ID.
+    Paired {
+        id: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct DraftChoice {
+    pub agent: ChatAgent,
+    pub account: Option<String>,
+    pub model: String,
+    pub effort: String,
+    /// The device it was picked for: each has its own models.
+    pub made_for: DraftDevice,
 }
 
 /// Without what was typed: it never belongs in a log.

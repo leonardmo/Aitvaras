@@ -55,6 +55,11 @@ pub struct ProjectRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub full_access_minutes: Option<u32>,
+    /// [`ProjectRow::mode`] for a chat on a local model, which has no
+    /// reviewer and so starts in Ask. Absent on older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub local_mode: Option<ChatMode>,
 }
 
 /// A project as the project page creates it: everything at once, so a
@@ -199,6 +204,7 @@ impl From<&Project> for ProjectRow {
             links: Vec::new(),
             glyph: aitvaras_tools::glyphs::unset(project).to_owned(),
             glyph_chosen: false,
+            local_mode: Some(ChatMode::Ask),
         }
     }
 }
@@ -266,6 +272,7 @@ impl Screen for ProjectsScreen {
                         glyph: glyph.name.to_owned(),
                         glyph_chosen: glyph.chosen,
                         full_access_minutes: minutes,
+                        local_mode: Some(chats::start_mode(conn, project.id, "pi")?.into()),
                         ..ProjectRow::from(project)
                     })
                 })

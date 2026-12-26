@@ -15,6 +15,7 @@ struct AgentsGroup: View {
 
     private var device: PairedDevice? { place.deviceId.flatMap(session.device) }
     private var accounts: [AgentAccount] { session.accounts(on: place) ?? [] }
+    private var needsAgent: Bool { session.needsAgent(on: place) }
     private var logins: [LoginRow] { session.logins(on: place) }
     private var gitHub: CliRow? { session.clis(on: place).first { $0.cli == .gitHub } }
 
@@ -47,11 +48,11 @@ struct AgentsGroup: View {
                     }
                 }
                 SettingsRow(
-                    label: accounts.isEmpty ? "No agents yet" : "Another agent or account",
-                    hint: accounts.isEmpty ? "Chats on \(session.name(of: place)) need one." : ""
+                    label: needsAgent ? "No agents yet" : "Another agent or account",
+                    hint: needsAgent ? "Chats on \(session.name(of: place)) need one." : ""
                 ) {
                     Button("Add Agent…") { session.addingAgent = AddAgentRequest(place: place) }
-                        .buttonStyle(.aitvaras(accounts.isEmpty ? .primary : .secondary, size: .sm))
+                        .buttonStyle(.aitvaras(needsAgent ? .primary : .secondary, size: .sm))
                 }
             }
             if let gitHub, gitHub.state != .missing {

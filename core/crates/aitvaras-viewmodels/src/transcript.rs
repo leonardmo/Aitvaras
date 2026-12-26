@@ -402,6 +402,11 @@ pub struct ContextGauge {
     pub added_bytes: u64,
     pub can_compact: bool,
     pub compact_queued: bool,
+    /// How fast a local model answered last; `None` on the other agents,
+    /// which have limits instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub tokens_per_second: Option<u32>,
 }
 
 impl ContextGauge {
@@ -415,6 +420,7 @@ impl ContextGauge {
                     .context
                     .is_some_and(|(used, window)| u128::from(used) * 10 >= u128::from(window) * 7),
                 compact_queued: live.compact_queued,
+                tokens_per_second: live.speed,
             }
         })
     }
@@ -1132,6 +1138,7 @@ pub(crate) fn describe(marker: &Marker) -> (String, MarkerTone) {
                     FailureKind::SignedOut => "Signed out of the agent",
                     FailureKind::Offline => "Connection lost",
                     FailureKind::Provider => "The provider reported an error",
+                    FailureKind::ModelServer => "The model server can't be used right now",
                     FailureKind::Crashed => "Stopped unexpectedly",
                     FailureKind::Protocol => "The agent sent something unexpected",
                     FailureKind::ApiKey => "Signed in with an API key, not a subscription",

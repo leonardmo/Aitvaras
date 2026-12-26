@@ -1199,7 +1199,7 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Keeps the text and the staged attachments (their IDs) of a message
      * not sent yet; an empty one is removed. Stays on this device.
      */
-    func saveDraft(place: DraftPlace, text: String, attachments: [String]) async throws 
+    func saveDraft(place: DraftPlace, text: String, attachments: [String], pick: DraftPick?) async throws 
     
     func searchActivity(query: String, limit: UInt32) async throws  -> ActivitySearch
     
@@ -3008,12 +3008,12 @@ open func runDemo(action: DemoAction, projectId: String?)throws  -> String  {
      * Keeps the text and the staged attachments (their IDs) of a message
      * not sent yet; an empty one is removed. Stays on this device.
      */
-open func saveDraft(place: DraftPlace, text: String, attachments: [String])async throws   {
+open func saveDraft(place: DraftPlace, text: String, attachments: [String], pick: DraftPick?)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_save_draft(
-                        self.uniffiCloneHandle(),FfiConverterTypeDraftPlace_lower(place),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments)
+                        self.uniffiCloneHandle(),FfiConverterTypeDraftPlace_lower(place),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments),FfiConverterOptionTypeDraftPick.lower(pick)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5296,6 +5296,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func addFullAccessHour(chatId: String) async throws 
     
     /**
+     * Adds a model server on that device; its list comes with the device's
+     * page.
+     */
+    func addModelServer(name: String, address: String) async throws 
+    
+    /**
      * The models an agent offers on that device, from its last status
      * report (#282).
      */
@@ -5314,6 +5320,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func cancelLogin(login: String) async throws 
     
     func cancelMessage(chatId: String, message: String) async throws 
+    
+    /**
+     * Only for the user's own tap, with the row's `confirmable` as it was
+     * shown.
+     */
+    func confirmModelServer(serverId: String, shown: String) async throws 
     
     /**
      * Creates `~/Aitvaras/Projects/<name>` there and uses it.
@@ -5369,6 +5381,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func relayLogin(login: String, port: UInt16) async throws 
     
     func removeAgent(account: String) async throws 
+    
+    func removeModelServer(serverId: String) async throws 
     
     func renameAgent(account: String, name: String) async throws 
     
@@ -5465,6 +5479,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      */
     func turnAction(chatId: String, action: TurnAction) async throws 
     
+    func unconfirmModelServer(serverId: String) async throws 
+    
 }
 /**
  * A paired device's screens and actions, the same listeners as this
@@ -5551,6 +5567,26 @@ open func addFullAccessHour(chatId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_add_full_access_hour(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Adds a model server on that device; its list comes with the device's
+     * page.
+     */
+open func addModelServer(name: String, address: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_add_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(name),FfiConverterString.lower(address)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5677,6 +5713,26 @@ open func cancelMessage(chatId: String, message: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_cancel_message(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(message)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Only for the user's own tap, with the row's `confirmable` as it was
+     * shown.
+     */
+open func confirmModelServer(serverId: String, shown: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_confirm_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(shown)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5949,6 +6005,22 @@ open func removeAgent(account: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_remove_agent(
                         self.uniffiCloneHandle(),FfiConverterString.lower(account)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func removeModelServer(serverId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_remove_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -6388,6 +6460,22 @@ open func turnAction(chatId: String, action: TurnAction)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_turn_action(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeTurnAction_lower(action)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func unconfirmModelServer(serverId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_unconfirm_model_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -6985,6 +7073,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeDraftPick: FfiConverterRustBuffer {
+    typealias SwiftType = DraftPick?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeDraftPick.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeDraftPick.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -7788,7 +7900,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo() != 60587) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_save_draft() != 8164) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_save_draft() != 41001) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_activity() != 23544) {
@@ -8007,6 +8119,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_full_access_hour() != 45507) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_model_server() != 11437) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models() != 19273) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8029,6 +8144,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_message() != 6567) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_confirm_model_server() != 4339) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_create_project_folder() != 37196) {
@@ -8077,6 +8195,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_remove_agent() != 61589) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_remove_model_server() != 55655) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_rename_agent() != 6567) {
@@ -8158,6 +8279,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_turn_action() != 7099) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_unconfirm_model_server() != 8099) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_screensubscription_close() != 6165) {

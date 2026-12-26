@@ -125,4 +125,125 @@ final class ModelChoiceTests: XCTestCase {
         XCTAssertFalse(ModelChoice(agent: .claudeCode, model: "big", effort: "").isRetired(in: list))
         XCTAssertFalse(ModelChoice(agent: .claudeCode, model: "", effort: "").isRetired(in: list))
     }
+
+    // MARK: Local models (#511)
+
+    private func row(
+        _ models: [ServerModel], problem: String? = nil, checking: Bool = false, trust: ModelServerTrust? = .thisDevice
+    ) -> ModelServerRow {
+        ModelServerRow(
+            id: Self.server, name: "Mine", address: "http://127.0.0.1:11434", checking: checking, problem: problem,
+            kind: .ollama, trust: trust, confirmable: nil, models: models)
+    }
+
+    private func local(_ id: String, tokens: UInt64? = nil, running: Bool? = nil, unusable: String? = nil) -> ServerModel {
+        ServerModel(
+            id: id, contextTokens: tokens, maxContextTokens: 262_144, images: nil, tools: true, running: running,
+            local: true, coding: .yes, choice: "\(Self.server)/\(id)", unusable: unusable)
+    }
+
+    private static let server = "00000000-0000-0000-0000-000000000001"
+
+    /// A row ends in the context it runs with, never in its maximum.
+    func testALocalModelsRowSaysHowItStands() {
+        XCTAssertEqual(LocalModels.ending(local("a", tokens: 32_768, running: true)), "32k")
+        XCTAssertEqual(LocalModels.ending(local("a", running: false)), "Not running")
+        XCTAssertEqual(LocalModels.ending(local("a", running: true)), "")
+        XCTAssertEqual(LocalModels.ending(local("a", running: false, unusable: "No tools")), "No tools")
+        XCTAssertEqual(LocalModels.note(row([], checking: true)), "Checking…")
+        XCTAssertEqual(LocalModels.note(row([], problem: "Nothing answers.")), "Can't be reached")
+        XCTAssertEqual(LocalModels.note(row([])), "No models")
+        XCTAssertNil(LocalModels.note(row([local("a")])))
+    }
+
+    @MainActor func testAServersHintSaysWhatItCountsAs() {
+        let models = [local("a"), local("b")]
+        XCTAssertEqual(ModelServerRows.hint(row(models)), "Ollama, 2 models, http://127.0.0.1:11434")
+        XCTAssertEqual(
+            ModelServerRows.hint(row(models, trust: .confirmedElsewhere)),
+            "Ollama, 2 models, http://127.0.0.1:11434. Counts as cloud in this network.")
+        XCTAssertEqual(
+            ModelServerRows.hint(row([], problem: "Nothing answers at this address.", trust: nil)),
+            "Nothing answers at this address, http://127.0.0.1:11434")
+    }
+
+    /// The chip follows the server: away is not gone.
+    func testAChatsLocalModelFollowsItsServer() {
+        let choice = "\(Self.server)/small:4b"
+        let models = LocalModels(servers: [row([local("small:4b", tokens: 32_768, running: true)])])
+        XCTAssertEqual(models.model(choice).state, .ready)
+        XCTAssertEqual(models.model(choice).name, "small:4b")
+        XCTAssertEqual(LocalModels(servers: nil).model(choice).state, .checking)
+        XCTAssertEqual(LocalModels(servers: [row([], problem: "Down")]).model(choice).state, .unreachable)
+        XCTAssertEqual(LocalModels(servers: [row([local("other")])]).model(choice).state, .gone)
+        XCTAssertEqual(LocalModels(servers: []).model(choice).state, .gone)
+        XCTAssertFalse(LocalModels.any(in: [row([local("a", unusable: "No tools")])]))
+        XCTAssertTrue(LocalModels.any(in: [row([local("a")])]))
+        let pi = BundledPi(version: "1", found: true)
+        XCTAssertTrue(LocalModels.only(accounts: [], pi: pi))
+        XCTAssertFalse(LocalModels.only(accounts: nil, pi: pi), "not known yet")
+        XCTAssertFalse(LocalModels.only(accounts: [], pi: BundledPi(version: "1", found: false)))
+        // This Mac's default is no reason to fail on a device without local models.
+        let work = AgentAccount(
+            id: "claude", agent: .claudeCode, title: "Claude Code", name: "", state: .signedIn, problem: nil,
+            version: nil, models: [])
+        func runs(
+            _ agent: ChatAgent, elsewhere: Bool = true, accounts: [AgentAccount]? = [work],
+            found: Bool = true, servers: [ModelServerRow]? = []
+        ) -> Bool {
+            LocalModels.runs(
+                agent, elsewhere: elsewhere, accounts: accounts,
+                pi: BundledPi(version: "1", found: found), servers: servers)
+        }
+        XCTAssertFalse(runs(.pi))
+        XCTAssertFalse(runs(.pi, found: false))
+        XCTAssertTrue(runs(.pi, elsewhere: false))
+        XCTAssertTrue(runs(.pi, servers: [row([], problem: "Down")]))
+        XCTAssertTrue(runs(.claudeCode, accounts: []), "nobody set Claude up")
+        XCTAssertFalse(runs(.claudeCode, servers: [row([local("a")])]))
+        // A new chat is held back only once it's sure that none can run it.
+        XCTAssertTrue(LocalModels.mayRun(on: nil))
+        XCTAssertTrue(LocalModels.mayRun(on: [row([local("a")])]))
+        XCTAssertTrue(LocalModels.mayRun(on: [row([], problem: "Down")]))
+        XCTAssertFalse(LocalModels.mayRun(on: []))
+        XCTAssertFalse(LocalModels.mayRun(on: [row([]), row([local("a", unusable: "No tools")])]))
+    }
+
+    func testAStoredAgentIsRead() {
+        XCTAssertEqual([ChatAgent(kind: "pi"), ChatAgent(kind: "codex"), ChatAgent(kind: "new")], [.pi, .codex, .claudeCode])
+    }
+
+    /// Only what the user does changes the pick: a device that drops out for a
+    /// moment doesn't, nor does one that is chosen but can't be used yet.
+    func testAPickChangesOnlyByWhatTheUserDoes() {
+        let (server, other) = (Place.device("a"), Place.device("b"))
+        let small = ModelChoice(agent: .pi, model: "s/a", effort: "")
+        var pick = NewChatPick()
+        pick.pick(small, on: server)
+        // The server is gone, the chat would run here, and it comes back.
+        pick.arrive(on: .mac, runsLocal: false)
+        pick.arrive(on: server, runsLocal: true)
+        XCTAssertEqual(pick.choice, small)
+        XCTAssertEqual(pick.place, server)
+
+        // Another device has its own local models, and keeps to them.
+        pick.choose(other)
+        XCTAssertEqual(pick.choice, small, "not there yet, as without a folder")
+        pick.arrive(on: other, runsLocal: true)
+        let theirs = ModelChoice(agent: .pi, model: "", effort: "")
+        XCTAssertEqual(pick.choice, theirs)
+        pick.arrive(on: .mac, runsLocal: false)
+        XCTAssertEqual(pick.choice, theirs)
+
+        // The user's own change to one without any follows the default there.
+        pick.choose(.mac)
+        pick.arrive(on: .mac, runsLocal: false)
+        XCTAssertNil(pick.choice)
+
+        // A cloud agent goes along, its model doesn't.
+        pick.pick(ModelChoice(agent: .codex, model: "x", effort: "high", account: "codex:b"), on: .mac)
+        pick.choose(server)
+        pick.arrive(on: server, runsLocal: true)
+        XCTAssertEqual(pick.choice, ModelChoice(agent: .codex, model: "", effort: "", account: "codex:b"))
+    }
 }

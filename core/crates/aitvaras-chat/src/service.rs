@@ -82,6 +82,8 @@ pub struct Draft {
     pub text: String,
     /// Staged, so they can be sent.
     pub attachments: Vec<AttachmentRef>,
+    /// What the user picked for a new chat, as it was saved.
+    pub pick: Option<String>,
 }
 
 /// Without what was typed: it never belongs in a log.
@@ -155,6 +157,8 @@ pub struct Live {
     pub reviewing_tools: Vec<ToolReview>,
     /// Last completed turn's usable CLI report (tokens used, context window).
     pub context: Option<(u64, u64)>,
+    /// Tokens per second of the last answer on a local model.
+    pub speed: Option<u32>,
     /// Prompt text sent by Aitvaras since the last compaction, in UTF-8 bytes.
     pub added_context_bytes: u64,
     pub compact_queued: bool,
@@ -468,6 +472,7 @@ struct SessionState {
     /// Finished rollups are retried with any pending transcript writes.
     unsaved_activity: Option<PendingEditLog>,
     pending_context: Option<(u64, u64)>,
+    pending_speed: Option<u32>,
 }
 
 impl SessionState {
@@ -827,6 +832,7 @@ impl ChatService {
                         .into_iter()
                         .filter_map(|id| attachments.restage(id).ok())
                         .collect(),
+                    pick: draft.pick,
                 })
                 .filter(|draft| !draft.text.trim().is_empty() || !draft.attachments.is_empty())
                 .collect())
@@ -841,12 +847,14 @@ impl ChatService {
         place: drafts::Place,
         text: String,
         attachments: Vec<uuid::Uuid>,
+        pick: Option<String>,
     ) -> Result<(), ChatError> {
         let files = attachments.clone();
         let draft = drafts::Draft {
             place,
             text,
             attachments,
+            pick,
         };
         let kept = self
             .store
@@ -3077,7 +3085,9 @@ impl ChatService {
                 return false;
             }
             AgentEvent::Usage(usage) => {
-                session.state.lock().await.pending_context = usage.context();
+                let mut state = session.state.lock().await;
+                state.pending_context = usage.context();
+                state.pending_speed = usage.tokens_per_second.or(state.pending_speed);
                 return false;
             }
             AgentEvent::ContextAdded { bytes } => {
@@ -3378,6 +3388,7 @@ impl ChatService {
                     let queued = {
                         let mut live = lock(&session.live);
                         live.context = state.pending_context.take();
+                        live.speed = state.pending_speed.take().or(live.speed);
                         reported = live.context.map(|(_, window)| window);
                         live.compacting = false;
                         live.compact_queued &= status == ChatStatus::Idle;
@@ -4227,6 +4238,7 @@ impl ChatService {
                 edit_turn: None,
                 unsaved_activity: None,
                 pending_context: None,
+                pending_speed: None,
             }),
             pulse: Mutex::default(),
             began: tokio::sync::Notify::new(),

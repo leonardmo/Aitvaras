@@ -23,7 +23,8 @@ expression: "*projects.batches.lock().unwrap()"
             "on": "allDevices"
           },
           "glyph": "house",
-          "fullAccessMinutes": 60
+          "fullAccessMinutes": 60,
+          "localMode": "ask"
         },
         {
           "id": "00000000-0000-0000-0000-000000000004",
@@ -41,7 +42,8 @@ expression: "*projects.batches.lock().unwrap()"
             "on": "allDevices"
           },
           "glyph": "house",
-          "fullAccessMinutes": 60
+          "fullAccessMinutes": 60,
+          "localMode": "ask"
         }
       ]
     }

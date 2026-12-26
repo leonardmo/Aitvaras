@@ -66,6 +66,9 @@ public final class AppSession {
     /// The models each agent's CLI offers on this Mac, for the Model chip
     /// (#282). Empty until read, or when a CLI lists none.
     public private(set) var agentModels: [ChatAgent: [ChatModel]] = [:]
+    /// This Mac's model servers as last seen; they are asked only while
+    /// something shows them.
+    var macModelServers: [ModelServerRow]?
     /// Read once per run; the core reads a CLI's list again at its start
     /// when the CLI changed.
     @ObservationIgnored private var modelsLoaded = false
@@ -122,6 +125,9 @@ public final class AppSession {
         return AppSession(core: core, notifier: notifier, userCheck: userCheck)
     }
 
+    /// What new chats start with, by project (`loadNewChatDefault`).
+    private var newChatDefaults: [String: ModelChoice] = [:]
+
     /// Model context sizes learned from turns, for the model picker.
     let contextSizes = ContextSizes()
 
@@ -135,8 +141,8 @@ public final class AppSession {
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
         memory = MemoryModel(core: core)
-        drafts = Drafts { [core] place, text, attachments in
-            try await core.saveDraft(place: place, text: text, attachments: attachments)
+        drafts = Drafts { [core] place, text, attachments, pick in
+            try await core.saveDraft(place: place, text: text, attachments: attachments, pick: pick)
         }
         updates = UpdatesModel(core: core, enabled: Self.agentsAllowed)
         settings.applyUpdates = { [updates] check, keep, automatic in
@@ -622,12 +628,14 @@ public final class AppSession {
         return all.first { $0.agent == agent && $0.account == account }
     }
 
-    func projectMode(in project: String?, on place: Place) -> ChatMode? {
+    /// The mode new chats on `agent` start in; local models have their own.
+    func projectMode(in project: String?, on place: Place, agent: ChatAgent? = nil) -> ChatMode? {
         guard let id = project ?? generalProjectId else { return nil }
-        switch place {
-        case .mac: return projects.rows.first { $0.id == id }?.mode
-        case .device(let deviceID): return device(deviceID)?.projects.rows.first { $0.id == id }?.mode
+        let row = switch place {
+        case .mac: projects.rows.first { $0.id == id }
+        case .device(let deviceID): device(deviceID)?.projects.rows.first { $0.id == id }
         }
+        return agent == .pi ? row?.localMode ?? row.map { _ in .ask } : row?.mode
     }
 
     /// How long Full access lasts with a limit, by the settings of `place`.
@@ -675,8 +683,25 @@ public final class AppSession {
               let defaults = try? await core.newChatDefaults(projectId: id)
         else { return nil }
         return ModelChoice(
-            agent: defaults.agent == "codex" ? .codex : .claudeCode, model: defaults.model, effort: defaults.effort,
+            agent: ChatAgent(kind: defaults.agent), model: defaults.model, effort: defaults.effort,
             account: defaults.account)
+    }
+
+    /// Reads that for a new chat in the project.
+    func loadNewChatDefault(for project: String?) async {
+        guard let id = project ?? generalProjectId else { return }
+        guard let choice = await newChatModel(in: id) else {
+            if !Task.isCancelled, newChatDefaults[id] == nil {
+                lastError = "The default agent for new chats can't be read. Choose a model to go on."
+            }
+            return
+        }
+        if newChatDefaults[id] != choice { newChatDefaults[id] = choice }
+    }
+
+    /// `nil` while it isn't known.
+    func newChatDefault(for project: String?) -> ModelChoice? {
+        (project ?? generalProjectId).flatMap { newChatDefaults[$0] }
     }
 
     /// Changes the open chat's model and effort; they apply from its next

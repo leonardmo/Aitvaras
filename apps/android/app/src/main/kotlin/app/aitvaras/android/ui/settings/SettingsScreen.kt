@@ -47,6 +47,7 @@ import app.aitvaras.android.device.Trust
 import app.aitvaras.android.session.AgentChoice
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.PairedDevice
+import app.aitvaras.android.session.chatAgent
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SettingValues
 import app.aitvaras.android.ui.AitvarasButton
@@ -82,7 +83,6 @@ import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.pairing.AddDevicePage
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.AccessRow
-import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
@@ -150,7 +150,7 @@ private fun Pages(session: Session, open: (String) -> Unit) = PlacePage("Setting
 private fun startsWith(session: Session): String {
     val rows = session.settings.rows
     fun value(id: String) = rows.firstOrNull { it.id == id }?.let { SettingValues.string(it.valueJson) }.orEmpty()
-    val agent = if (value("chats.agent") == "codex") ChatAgent.CODEX else ChatAgent.CLAUDE_CODE
+    val agent = chatAgent(value("chats.agent"))
     val model = agentTitle(session.devices.firstOrNull { it.takesChats }, AgentChoice(agent, value("chats.model"), value("chats.effort")))
     return listOf(model, SettingValues.title(value("chats.mode"))).filter { it.isNotEmpty() }.joinToString(", ")
 }
@@ -295,6 +295,7 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
         val online = device.isOnline
         item(key = "state") { DeviceState(device) }
         if (device.takesChats) item(key = "agents") { AgentRows(session, device) }
+        if (device.takesChats) item(key = "model servers") { ModelServers(session, device) }
         val access = device.details?.access.orEmpty()
         if (online && access.isNotEmpty()) item(key = "access") {
             Group(title = "May use ${device.row.name}") { for (row in access) key(row.device) { AccessSwitch(session, device, row) } }

@@ -946,6 +946,11 @@ RustBuffer uniffi_aitvaras_viewmodels_fn_func_pi_notices(RustCallStatus *_Nonnul
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_LOCAL_MODEL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_LOCAL_MODEL
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_local_model(RustBuffer choice, RustBuffer servers, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUSTBUFFER_ALLOC
 RustBuffer ffi_aitvaras_viewmodels_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -1209,6 +1214,12 @@ void ffi_aitvaras_viewmodels_rust_future_complete_void(uint64_t handle, RustCall
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_PI_NOTICES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_PI_NOTICES
 uint16_t uniffi_aitvaras_viewmodels_checksum_func_pi_notices(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_LOCAL_MODEL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_LOCAL_MODEL
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_local_model(void
     
 );
 #endif

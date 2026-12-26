@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -71,6 +72,8 @@ import app.aitvaras.tokens.LocalDarkAppearance
 
 private val SHEET_RADIUS = T.Radius.sheetTouch
 private val WELL_RADIUS = T.Radius.smTouch
+/** Text in a sheet starts where its title does. */
+val SHEET_TEXT = 10.dp
 
 /** What a popover or a menu is on the Mac: a sheet that floats near the bottom edge (android.md, "Sheets and dialogs"). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,7 +88,7 @@ fun Sheet(name: String, close: () -> Unit, title: String? = name, content: @Comp
         Box(Modifier.imePadding().padding(start = T.Space.sm, end = T.Space.sm, bottom = maxOf(T.Space.sm, systemBottom - T.Space.s2xl)).semantics { paneTitle = name }) {
             SheetCard { Column(Modifier.heightIn(max = 720.dp).verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 22.dp, bottom = T.Space.s3xl)) {
                 if (title != null) Text(
-                    title, Modifier.padding(start = 10.dp, end = 10.dp, top = T.Space.s, bottom = 14.dp).semantics { heading() }, color = T.Color.Text.primary(),
+                    title, Modifier.padding(start = SHEET_TEXT, end = SHEET_TEXT, top = T.Space.s, bottom = 14.dp).semantics { heading() }, color = T.Color.Text.primary(),
                     style = TypeRole.Title2.style(T.FontWeight.bold),
                 )
                 content()
@@ -130,7 +133,7 @@ fun <Value> OptionList(options: List<Option<Value>>, chosen: Value, pick: (Value
 @Composable
 fun OptionTile(
     title: String, hint: String, on: Boolean, modifier: Modifier = Modifier, @DrawableRes symbol: Int? = null, risky: Boolean = false, compact: Boolean = false,
-    pick: () -> Unit,
+    enabled: Boolean = true, pick: () -> Unit,
 ) {
     val red = risky && on
     val ink = if (red) T.Color.Risk.text() else T.Color.Text.primary()
@@ -138,7 +141,7 @@ fun OptionTile(
     val ground = if (red) T.Color.Risk.fill() else if (on) T.Color.Surface.selection() else T.Color.Surface.cardWell()
     Row(
         modifier.clip(shape).background(ground).then(if (on && !red) Modifier.border(1.5.dp, T.Color.Line.focus(), shape) else Modifier)
-            .selectable(on, role = Role.RadioButton, onClick = pick).heightIn(min = if (compact) 60.dp else T.Layout.rowHeightTouch).padding(horizontal = 14.dp, vertical = T.Space.sm),
+            .selectable(on, enabled, Role.RadioButton, onClick = pick).alpha(if (enabled) 1f else 0.45f).heightIn(min = if (compact) 60.dp else T.Layout.rowHeightTouch).padding(horizontal = 14.dp, vertical = T.Space.sm),
         horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (symbol != null) Box(Modifier.width(T.Space.s2xl), contentAlignment = Alignment.Center) { Symbol(symbol, tint = ink, size = 19.dp) }

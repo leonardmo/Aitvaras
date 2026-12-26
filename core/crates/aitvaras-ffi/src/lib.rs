@@ -20,11 +20,11 @@ use aitvaras_viewmodels::{
     AppDatabase, AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent,
     ChatDraft, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core,
     CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets,
-    DevicesListener, DraftPlace, FolderListing, GatewayHelper, GroupListener, HandoverChoice,
-    LoginRequest, McpServerInput, McpServersListener, McpSignInsListener, MemoryChangeRow,
-    MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot,
-    MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView, NewChatsRunOn,
-    NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
+    DevicesListener, DraftPick, DraftPlace, FolderListing, GatewayHelper, GroupListener,
+    HandoverChoice, LoginRequest, McpServerInput, McpServersListener, McpSignInsListener,
+    MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription,
+    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView,
+    NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
     ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
     ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
     WindowRequest, WindowSubscription, WorktreeRemovalResult,
@@ -216,6 +216,10 @@ impl AitvarasCore {
         } else {
             AgentSource::Disabled
         };
+        // Local models need Pi, so without it there is nothing to find.
+        if options.agents_enabled && aitvaras_viewmodels::ships_pi() {
+            config.ollama = Some(aitvaras_viewmodels::OLLAMA_ADDRESS.to_owned());
+        }
         config.gateway_helper = Some(bundled_helper());
         // MCP secrets live in the app's own store, next to the device key
         // (one Keychain item on the Mac), from when it connects devices.
@@ -476,9 +480,10 @@ impl AitvarasCore {
         place: DraftPlace,
         text: String,
         attachments: Vec<String>,
+        pick: Option<DraftPick>,
     ) -> Result<(), CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.save_draft(place, text, attachments).await })
+        self.run(async move { core.save_draft(place, text, attachments, pick).await })
             .await
     }
 
@@ -1105,13 +1110,13 @@ impl AitvarasCore {
     /// empty name.
     pub async fn add_model_server(&self, name: String, address: String) -> Result<(), CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.add_model_server(&name, &address).await })
+        self.run(async move { core.add_model_server(&name, &address, None).await })
             .await
     }
 
     pub async fn remove_model_server(&self, server_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.remove_model_server(&server_id).await })
+        self.run(async move { core.remove_model_server(&server_id, None).await })
             .await
     }
 
@@ -1124,14 +1129,14 @@ impl AitvarasCore {
         shown: String,
     ) -> Result<(), CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.confirm_model_server(&server_id, &shown).await })
+        self.run(async move { core.confirm_model_server(&server_id, &shown, None).await })
             .await
     }
 
     /// Takes the user's word for a server back.
     pub async fn unconfirm_model_server(&self, server_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.unconfirm_model_server(&server_id).await })
+        self.run(async move { core.unconfirm_model_server(&server_id, None).await })
             .await
     }
 
@@ -2113,6 +2118,38 @@ impl RemoteCore {
     pub async fn remove_agent(&self, account: String) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.remove_agent(&account).await })
+            .await
+    }
+
+    /// Adds a model server on that device; its list comes with the device's
+    /// page.
+    pub async fn add_model_server(&self, name: String, address: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.add_model_server(&name, &address).await })
+            .await
+    }
+
+    pub async fn remove_model_server(&self, server_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.remove_model_server(&server_id).await })
+            .await
+    }
+
+    /// Only for the user's own tap, with the row's `confirmable` as it was
+    /// shown.
+    pub async fn confirm_model_server(
+        &self,
+        server_id: String,
+        shown: String,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.confirm_model_server(&server_id, &shown).await })
+            .await
+    }
+
+    pub async fn unconfirm_model_server(&self, server_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.unconfirm_model_server(&server_id).await })
             .await
     }
 

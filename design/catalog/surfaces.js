@@ -99,6 +99,11 @@ const agents = (offline = false) => group('Agents',
   row('Claude Code', 'Signed in, 2.4.1', '', { lead: tile('cloud'), off: offline }),
   row('Codex', 'Not signed in', btn('Sign In…', 'secondary', { disabled: offline }), { lead: tile('cloud'), off: offline }),
   row('Pi', 'Version 1.11.0. Comes with Aitvaras, for local models.', offline ? '' : btn('Licenses…'), { lead: tile('sparkle'), off: offline }));
+const modelServers = () => group('Model servers',
+  row('Ollama', 'Ollama, 4 models, http://127.0.0.1:11434', btn('•••', 'plain'), { lead: tile('chip') }),
+  row('Workshop', 'LM Studio, 2 models, http://192.0.2.10:1234. Counts as cloud until you say it’s yours.', btn('My Own Machine…') + btn('•••', 'plain'), { lead: tile('server') }),
+  row('Attic', 'Can’t be reached, http://192.0.2.11:8080', btn('•••', 'plain'), { lead: tile('server') }),
+  row('Another server', 'Ollama, LM Studio, llama.cpp or another one with an OpenAI-compatible address', btn('Add Server…')));
 const settingsPages = {
   chats: () => `<h3>Chats</h3>
     ${group('New chats start with', row('Model', 'A project you’ve used before starts with its last choice', popup('Claude, Opus, Medium')), row('Mode', '', popup('Auto')))}
@@ -123,6 +128,7 @@ const settingsPages = {
   mac: () => `<h3>This Mac</h3>
     ${group('', row('Aitvaras 1.4 is ready', 'You have 1.3', btn('Update', 'primary')), row('Update on its own', 'When no chat is running', sw(false)))}
     ${agents()}
+    ${modelServers()}
     ${group('Notifications', row('When a chat needs you', '', sw(true)))}
     ${group('Other devices', row('May use this Mac', 'Run chats, read project folders', popup('Always')), row('Reachable on', '', popup('All networks')))}
     ${group('Activity', row('Clear entries older than', '', popup('90 days') + btn('Clear…')))}`,
@@ -134,6 +140,7 @@ const settingsPages = {
   server: () => `<h3>Home server</h3><p class="s-sub">Online, aitvarasd 1.3, 2 chats running</p>
     ${group('', row('Version 1.4 is ready', 'Chats there stop for a moment', btn('Update', 'primary')))}
     ${agents()}
+    ${modelServers()}
     ${group('Other devices', row('May use Home server', 'Run chats, read project folders', popup('Always')), row('Reachable on', '', popup('Chosen addresses')), row('Port', '', field('4242', '', 'short')))}
     ${group('Activity', row('Clear entries older than', '', popup('90 days') + btn('Clear…')))}
     ${btn('Unpair…', 'destructive')}`,
@@ -316,6 +323,7 @@ export function addSurfaces(helpers) {
   section('composer-states', 'Composer: menus and special states', 'What each chip opens, and what sits on or replaces the composer. The queue and a stopped turn attach to its top, so they’re where you’ll act next.', () => two(() => h`<div class="stack">
     <div class="s-menus across"><div>${lbl('Device')}${menu([{ label: 'This Mac', icon: 'laptop', on: true }, { label: 'Home server', icon: 'server', hint: 'Claude Code, Codex' }, { label: 'Phone', icon: 'phone', hint: 'Offline', off: true }], { width: 200 })}</div>
       <div>${lbl('Model')}${menu(['Claude', { label: 'Opus', on: true }, { label: 'Sonnet' }, 'Codex •', { label: 'Sol', hint: 'Has a session, 12 new' }, '-', { label: 'Effort', end: 'Medium ›' }], { width: 200 })}</div>
+      <div>${lbl('Model: local models, by server')}${menu(['Ollama', { label: 'Qwen 3 4B', on: true, end: '32k' }, { label: 'Gemma 3 12B', end: 'Not running' }, { label: 'Tiny', end: 'No tools', off: true }, 'Workshop', { label: 'Llama 8B', icon: 'cloud', end: '64k' }, 'Attic', { label: 'Can’t be reached', off: true }], { width: 230 })}</div>
       <div>${lbl('Mode')}${menu([{ label: 'Ask', icon: 'shield', hint: 'Asks before every change' }, { label: 'Auto', icon: 'sparkle', on: true, hint: 'Works alone, asks when it’s risky' }, { label: 'Full access', icon: 'shieldAlert', danger: true, hint: 'Skips routine approvals' }, { label: 'For an hour', icon: 'clock' }, { label: 'Until I turn it off', icon: 'shieldAlert' }], { width: 250 })}</div>
       <div>${lbl('Usage')}<div class="s-menu glass s-ctx" style="width:230px"><b>Claude usage</b>${[['5 hours', 64, 'g-elevated', 'Resets at 16:00', 40, 'Ahead of pace: at this rate the limit is reached at about 14:05'], ['Week', 13, 'g-low', 'Resets on Monday at 9:00', 43]].map(([what, pct, g, when, passed, pace]) => `<div class="s-limit"><div><span>${what}</span><b>${pct}%</b></div><div class="s-pace"><div class="s-meter"><i class="${g}" style="width:${pct}%"></i></div><i class="tick" style="left:calc((100% - 2px) * ${passed / 100})"></i></div>${pace ? `<span class="ahead">${pace}</span>` : ''}<span class="label">${when}</span></div>`).join('')}</div></div>
       <div>${lbl('Context')}${`<div class="s-menu glass s-ctx" style="width:230px"><b>72% of the context used</b><div class="s-meter"><i style="width:72%"></i></div><p>Aitvaras added 4 KB since the last compaction.</p><p class="label">Breakdown not available for Claude Code.</p>${btn('Compact Now')}</div>`}</div></div>

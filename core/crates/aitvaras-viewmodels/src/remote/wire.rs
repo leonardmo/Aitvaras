@@ -616,6 +616,22 @@ pub enum Action {
     RemoveAgent {
         account: String,
     },
+    /// Changes the device's model servers (#511).
+    AddModelServer {
+        name: String,
+        address: String,
+    },
+    RemoveModelServer {
+        server: String,
+    },
+    /// The user's tap, with the row's `confirmable` as they saw it.
+    ConfirmModelServer {
+        server: String,
+        shown: String,
+    },
+    UnconfirmModelServer {
+        server: String,
+    },
     /// Lets `device` use the device that gets this, or no longer (D35).
     SetAccess {
         device: String,

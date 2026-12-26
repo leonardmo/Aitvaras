@@ -236,6 +236,7 @@ enum MemoryWords {
         switch agent {
         case "claude": "Claude"
         case "codex": "Codex"
+        case "pi": "Local model"
         default: agent
         }
     }

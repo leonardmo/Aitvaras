@@ -127,7 +127,61 @@ pub fn add(
     })
 }
 
+/// Where Ollama listens unless it is told otherwise.
+pub const OLLAMA_PORT: u16 = 11434;
+/// Set once this device's own Ollama was found, added or removed, and never
+/// taken back: it is added by itself only once.
+const OLLAMA_SEEN: &str = "modelServers.ollama";
+
+/// Whether this address is the one a found Ollama gets, in any spelling.
+fn is_own_ollama(address: &ServerAddress) -> bool {
+    let here = address.ip().map_or_else(
+        || address.host().eq_ignore_ascii_case("localhost"),
+        |ip| ip.is_loopback(),
+    );
+    here && address.port() == OLLAMA_PORT
+}
+
+/// Whether this device's own Ollama is still to be looked for.
+pub fn seeks_ollama(conn: &Connection) -> Result<bool, StoreError> {
+    let seen: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM meta WHERE key = ?1)",
+        [OLLAMA_SEEN],
+        |row| row.get(0),
+    )?;
+    let servers = list(conn)?;
+    Ok(!seen && servers.len() < MAX_SERVERS && !servers.iter().any(|s| is_own_ollama(&s.address)))
+}
+
+fn ollama_seen(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, x'01')",
+        [OLLAMA_SEEN],
+    )?;
+    Ok(())
+}
+
+/// Adds this device's own Ollama, which just answered at `address`, once in
+/// the life of this profile. `None` when it isn't wanted any more.
+pub fn add_found(
+    ctx: &mut WriteCtx<'_>,
+    name: &str,
+    address: &ServerAddress,
+) -> Result<Option<ModelServer>, StoreError> {
+    if !seeks_ollama(ctx.conn())? {
+        return Ok(None);
+    }
+    ollama_seen(ctx)?;
+    // Where the user calls another server that, its address is its name.
+    let taken = conflict(ctx.conn(), name, address)?.is_some();
+    let name = if taken { "" } else { name };
+    add(ctx, name, address).map(Some)
+}
+
 pub fn remove(ctx: &mut WriteCtx<'_>, id: Uuid) -> Result<(), StoreError> {
+    if get(ctx.conn(), id)?.is_some_and(|server| is_own_ollama(&server.address)) {
+        ollama_seen(ctx)?;
+    }
     let changed = ctx.conn().execute(
         "DELETE FROM model_servers WHERE id = ?1",
         [id.as_bytes().as_slice()],

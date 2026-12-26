@@ -199,7 +199,7 @@ const composer = ({ text = '', focused = false, running = false, narrow = false,
       ${how ? `<span class="chip" title="Plan: the agent plans first and changes nothing">${icon('plan', { size: 13, cls: 'dim' })}Plan${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
       ${worktree !== null ? `<span class="chip toggle-chip ${worktree ? 'on' : ''}" title="Work in a worktree: another chat is running in this checkout">${icon('branch', { size: 13, cls: 'dim' })}Own worktree</span>` : ''}` : ''}
       <span class="grow"></span>
-      ${contextPill(35)}${local ? '' : usage(five, week) + usageMini(five, week, 35)}
+      ${contextPill(35)}${local ? '<span class="chip num" title="42 tokens per second">42 tok/s</span>' : usage(five, week) + usageMini(five, week, 35)}
       ${running && !text && !files ? '<span class="send-room"></span>' : ''}${running ? `<button class="btn secondary send" title="Stop (⌘.)">${icon('stop', { size: 16 })}</button>` : ''}${!running || text || files ? `<button class="btn primary send" title="${running ? 'Queue' : 'Send'}" ${text || files ? '' : 'disabled'}>${icon('arrowUp', { size: 20, stroke: 2.25 })}</button>` : ''}
     </div>
   </div>`;

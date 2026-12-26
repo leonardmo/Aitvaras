@@ -255,7 +255,7 @@ final class ProjectSettings {
     var agent: ModelChoice? {
         guard let agent = value(SettingIds.projectAgent).flatMap({ SettingJSON.string($0.valueJson) }) else { return nil }
         return ModelChoice(
-            agent: agent == "codex" ? .codex : .claudeCode,
+            agent: ChatAgent(kind: agent),
             model: value(SettingIds.projectModel).flatMap { SettingJSON.string($0.valueJson) } ?? "",
             effort: value(SettingIds.projectEffort).flatMap { SettingJSON.string($0.valueJson) } ?? "")
     }

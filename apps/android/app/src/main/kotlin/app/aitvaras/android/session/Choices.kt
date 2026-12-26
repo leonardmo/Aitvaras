@@ -7,7 +7,7 @@ import uniffi.aitvaras_viewmodels.ChatMode
 object Choices {
     /** Only what was chosen; an empty model or effort is the agent's default. */
     fun values(agent: ChatAgent?, model: String?, effort: String?, mode: ChatMode?): List<Pair<String, String>> = listOfNotNull(
-        agent?.let { "chats.agent" to if (it == ChatAgent.CODEX) "codex" else "claude" },
+        agent?.let { "chats.agent" to it.id },
         model?.let { "chats.model" to it },
         effort?.let { "chats.effort" to it },
         mode?.let {

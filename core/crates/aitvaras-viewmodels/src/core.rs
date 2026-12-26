@@ -47,7 +47,7 @@ use crate::approvals::{ApprovalsListener, ApprovalsScreen};
 use crate::changes::{ChangesView, PullRequestDraft, WorktreeRemovalResult};
 use crate::chats::ChatsPatch;
 use crate::chats::{
-    ChatAgent, ChatDraft, ChatMode, ChatModel, ChatsListener, ChatsScreen, DraftPlace,
+    ChatAgent, ChatDraft, ChatMode, ChatModel, ChatsListener, ChatsScreen, DraftPick, DraftPlace,
 };
 use crate::demo::{DemoAction, DemoTool};
 use crate::error::CoreError;
@@ -177,6 +177,9 @@ pub struct CoreConfig {
     pub move_retry: Duration,
     /// The network the model servers are in; this device's own when `None`.
     pub model_network: Option<Arc<dyn aitvaras_models::Network>>,
+    /// Where to look for this device's own Ollama, which is then added once
+    /// ([`crate::OLLAMA_ADDRESS`]); `None` looks for none.
+    pub ollama: Option<String>,
 }
 
 /// How long a Move may take by default: enough for a large branch.
@@ -237,6 +240,7 @@ impl CoreConfig {
             move_timeout: MOVE_TIMEOUT,
             move_retry: Duration::from_secs(5),
             model_network: None,
+            ollama: None,
         }
     }
 }
@@ -314,7 +318,7 @@ const LOGIN_CARD_WAIT: Duration = Duration::from_secs(5);
 const ASK_FIRST: Duration = Duration::from_secs(5);
 const ASK_SLOWEST: Duration = Duration::from_secs(60);
 
-async fn model_servers_changed(changes: &mut tokio::sync::broadcast::Receiver<Change>) {
+pub(crate) async fn model_servers_changed(changes: &mut tokio::sync::broadcast::Receiver<Change>) {
     use tokio::sync::broadcast::error::RecvError;
     loop {
         match changes.recv().await {
@@ -322,6 +326,55 @@ async fn model_servers_changed(changes: &mut tokio::sync::broadcast::Receiver<Ch
             Ok(_) => {}
             Err(RecvError::Closed) => std::future::pending().await,
         }
+    }
+}
+
+/// Looks for this device's own Ollama until it is in the list once: many
+/// have it already, and nothing needs to be set up for it. It vouches for
+/// nothing, and removing it holds.
+async fn find_ollama(
+    ids: Arc<dyn IdSource>,
+    engine: std::sync::Weak<Engine>,
+    servers: std::sync::Weak<aitvaras_models::ModelServers>,
+    address: String,
+) {
+    let Ok(at) = aitvaras_model::model_server::ServerAddress::parse(&address) else {
+        return;
+    };
+    loop {
+        // Kept only while asking, so that a closed core is really gone.
+        let Some(servers) = servers.upgrade() else {
+            return;
+        };
+        if !servers.seeks_ollama().await {
+            return;
+        }
+        if servers.finds_ollama(&at).await {
+            let Some(engine) = engine.upgrade() else {
+                return;
+            };
+            let change = crate::model_servers::Change::Found {
+                address: address.clone(),
+            };
+            let Ok(input) = serde_json::to_value(change) else {
+                return;
+            };
+            let call = ToolCall {
+                tool: crate::model_servers::MODEL_SERVERS_TOOL.to_owned(),
+                input,
+                project: None,
+                provenance: Provenance {
+                    trigger: Trigger::Event,
+                    ..Provenance::default()
+                },
+                chat_mode: false,
+                mode: Mode::Auto,
+            };
+            let _ = engine.invoke(InvocationId::new(ids.as_ref()), call).await;
+            return;
+        }
+        drop(servers);
+        tokio::time::sleep(MODEL_REFRESH).await;
     }
 }
 
@@ -555,6 +608,10 @@ impl Core {
                     .with_attachments(attachments_dir.clone())
                     .with_caches(caches_dir.clone())
                     .with_memory(store.clone());
+                if let Some(pi) = aitvaras_agents::pi_release::bundled() {
+                    let models = aitvaras_chat::ServerModels(model_servers.clone());
+                    launcher = launcher.with_pi(pi, Arc::new(models));
+                }
                 #[cfg(test)]
                 if let Some((kind, home)) = config.recording_profile.clone() {
                     let profile = aitvaras_agents::launch::Profile {
@@ -633,6 +690,14 @@ impl Core {
                     let _ = chats.prune_drafts().await;
                 }
             });
+        }
+        if let Some(address) = config.ollama {
+            tokio::spawn(find_ollama(
+                store.ids().clone(),
+                Arc::downgrade(&engine),
+                Arc::downgrade(&model_servers),
+                address,
+            ));
         }
         // The Model chip's lists (#282): read at start and again every few
         // minutes, so a CLI installed, updated or signed in while the
@@ -2112,6 +2177,12 @@ impl Core {
         }))
     }
 
+    /// The model servers as they last answered, asked again if that is more
+    /// than a few seconds ago.
+    pub(crate) fn model_servers(&self) -> &Arc<aitvaras_models::ModelServers> {
+        &self.model_servers
+    }
+
     /// This device's model servers with their models. They are asked again
     /// every few seconds while someone looks, and not otherwise.
     pub fn subscribe_model_servers(&self, listener: Arc<dyn ModelServersListener>) -> Subscription {
@@ -2152,7 +2223,12 @@ impl Core {
 
     /// Adds a server the user entered; its host and port stand in for an
     /// empty name. Agents don't call this: their changes are proposals (D16).
-    pub async fn add_model_server(&self, name: &str, address: &str) -> Result<(), CoreError> {
+    pub async fn add_model_server(
+        &self,
+        name: &str,
+        address: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
         // Read before anything is logged: a login or a key somebody typed
         // into it isn't part of an address.
         let address =
@@ -2161,38 +2237,63 @@ impl Core {
                     message: error.to_string(),
                 }
             })?;
-        self.change_model_servers(crate::model_servers::Change::Add {
-            name: name.to_owned(),
-            address: address.to_string(),
-        })
+        self.change_model_servers(
+            crate::model_servers::Change::Add {
+                name: name.to_owned(),
+                address: address.to_string(),
+            },
+            requested_by,
+        )
         .await
     }
 
-    pub async fn remove_model_server(&self, server: &str) -> Result<(), CoreError> {
+    pub async fn remove_model_server(
+        &self,
+        server: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
         let (server, name) = self.model_server(server).await?;
-        self.change_model_servers(crate::model_servers::Change::Remove { server, name })
-            .await
+        self.change_model_servers(
+            crate::model_servers::Change::Remove { server, name },
+            requested_by,
+        )
+        .await
     }
 
     /// The user says that this server is their own machine and passes
     /// nothing on. The app calls this for the user's tap only, with the
     /// row's `confirmable`: if the server is another one by now, or in
     /// another network, it is refused.
-    pub async fn confirm_model_server(&self, server: &str, shown: &str) -> Result<(), CoreError> {
+    pub async fn confirm_model_server(
+        &self,
+        server: &str,
+        shown: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
         let (server, name) = self.model_server(server).await?;
-        self.change_model_servers(crate::model_servers::Change::Confirm {
-            server,
-            name,
-            shown: shown.to_owned(),
-        })
+        self.change_model_servers(
+            crate::model_servers::Change::Confirm {
+                server,
+                name,
+                shown: shown.to_owned(),
+            },
+            requested_by,
+        )
         .await
     }
 
     /// Takes the user's word for a server back.
-    pub async fn unconfirm_model_server(&self, server: &str) -> Result<(), CoreError> {
+    pub async fn unconfirm_model_server(
+        &self,
+        server: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
         let (server, name) = self.model_server(server).await?;
-        self.change_model_servers(crate::model_servers::Change::TakeBack { server, name })
-            .await
+        self.change_model_servers(
+            crate::model_servers::Change::TakeBack { server, name },
+            requested_by,
+        )
+        .await
     }
 
     async fn model_server(&self, server: &str) -> Result<(uuid::Uuid, String), CoreError> {
@@ -2212,12 +2313,18 @@ impl Core {
     async fn change_model_servers(
         &self,
         change: crate::model_servers::Change,
+        requested_by: Option<&DeviceId>,
     ) -> Result<(), CoreError> {
         let input = serde_json::to_value(change).map_err(|error| CoreError::Invalid {
             message: error.to_string(),
         })?;
-        self.user_call(crate::model_servers::MODEL_SERVERS_TOOL, input, None, None)
-            .await
+        self.user_call(
+            crate::model_servers::MODEL_SERVERS_TOOL,
+            input,
+            None,
+            requested_by,
+        )
+        .await
     }
 
     /// Lets one of the user's devices use this one, or no longer (D35).
@@ -3029,22 +3136,43 @@ impl Core {
                     message: "cancelled".into(),
                 })??;
         let mut backend = defaults.agent;
-        if let Some(first) = set_up.first()
-            && !set_up.iter().any(|account| account.id == backend)
+        // Local models need no account.
+        let pi = ChatAgent::Pi.kind();
+        if backend != aitvaras_chat::agent_name(pi) {
+            if let Some(first) = set_up.first()
+                && !set_up.iter().any(|account| account.id == backend)
+            {
+                backend = first.id.clone();
+                model = String::new();
+            } else if set_up.is_empty() && self.chats.runs_local_models() {
+                // Also while no server answers: never an agent nobody set up.
+                backend = aitvaras_chat::agent_name(pi).to_owned();
+                model = self.chats.pin(&pi.into(), "", "").await?.0;
+            }
+        } else if self.chats.runs_local_models()
+            && self.chats.pin(&pi.into(), &model, "").await.is_err()
         {
-            backend = first.id.clone();
             model = String::new();
         }
         let agent = aitvaras_chat::Backend::parse(&backend).map_or_else(
             || backend.clone(),
             |b| aitvaras_chat::agent_name(b.kind).into(),
         );
+        // The agent may be another one than the stored choice now.
+        let (store, starts) = (self.store.clone(), backend.clone());
+        let mode = tokio::task::spawn_blocking(move || {
+            store.read(|conn| aitvaras_store::chats::start_mode(conn, project, &starts))
+        })
+        .await
+        .map_err(|_| CoreError::Storage {
+            message: "cancelled".into(),
+        })??;
         Ok(crate::settings::NewChatDefaultsView {
             account: (backend != agent).then_some(backend),
             agent,
             model,
             effort: defaults.effort,
-            mode: defaults.mode.into(),
+            mode: mode.into(),
         })
     }
 
@@ -3591,18 +3719,21 @@ impl Core {
                     .iter()
                     .map(|staged| self.staged_view(staged))
                     .collect(),
+                pick: draft.pick.and_then(|pick| serde_json::from_str(&pick).ok()),
             })
             .collect())
     }
 
     /// Keeps the text and the staged attachments (their IDs) of a message
     /// not sent yet; an empty one is removed. Stays on this device. Nothing
-    /// is kept for a chat or project that was deleted.
+    /// is kept for a chat or project that was deleted. `pick` is for a chat
+    /// not started yet.
     pub async fn save_draft(
         &self,
         place: DraftPlace,
         text: String,
         attachments: Vec<String>,
+        pick: Option<DraftPick>,
     ) -> Result<(), CoreError> {
         let place = match place {
             DraftPlace::Chat { id } => drafts::Place::Chat(chat_id(&id)?),
@@ -3612,7 +3743,11 @@ impl Core {
             }
         };
         let attachments = attachment_ids(&attachments)?;
-        Ok(self.chats.save_draft(place, text, attachments).await?)
+        let pick = pick.and_then(|pick| serde_json::to_string(&pick).ok());
+        Ok(self
+            .chats
+            .save_draft(place, text, attachments, pick)
+            .await?)
     }
 
     pub(crate) fn staged_view(&self, staged: &aitvaras_agents::AttachmentRef) -> AttachmentView {
@@ -5130,6 +5265,39 @@ impl RemoteDevice {
     pub async fn remove_agent(&self, account: &str) -> Result<(), CoreError> {
         self.done(Action::RemoveAgent {
             account: account.to_owned(),
+        })
+        .await
+    }
+
+    /// Changes that device's model servers. Its list comes with its page
+    /// ([`DeviceDetails::model_servers`]).
+    pub async fn add_model_server(&self, name: &str, address: &str) -> Result<(), CoreError> {
+        self.done(Action::AddModelServer {
+            name: name.to_owned(),
+            address: address.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn remove_model_server(&self, server: &str) -> Result<(), CoreError> {
+        self.done(Action::RemoveModelServer {
+            server: server.to_owned(),
+        })
+        .await
+    }
+
+    /// Only for the user's own tap ([`Core::confirm_model_server`]).
+    pub async fn confirm_model_server(&self, server: &str, shown: &str) -> Result<(), CoreError> {
+        self.done(Action::ConfirmModelServer {
+            server: server.to_owned(),
+            shown: shown.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn unconfirm_model_server(&self, server: &str) -> Result<(), CoreError> {
+        self.done(Action::UnconfirmModelServer {
+            server: server.to_owned(),
         })
         .await
     }

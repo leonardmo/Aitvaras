@@ -28,6 +28,11 @@ text. The name is always there; the mark never stands alone.
 
 ## Why the glyph says where it runs
 
+In a chat on a model server the glyph goes by what the model counts as
+(`local-models.md`, "Model access"): the chip on the device that runs the chat,
+the server glyph when that device is a server, and the cloud for a model that
+counts as cloud, wherever its server is.
+
 Whether text leaves the user's devices is the distinction that matters (D4, D20,
 the local-only switch), so it is the one thing the default mark encodes. Which
 company it is, the name says.
