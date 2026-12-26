@@ -179,7 +179,8 @@ class FullAccess(
             endsMs = row.fullAccessEndsMs?.toLong(),
             minutes = minutes,
             turnSandboxed = row.sandboxed.takeIf { row.sandboxNext != null },
-            outside = row.mode == ChatMode.FULL_ACCESS && !(row.sandboxNext ?: row.sandboxed),
+            // While a switch of agents waits, sandboxNext is still about the old one.
+            outside = row.mode == ChatMode.FULL_ACCESS && !(row.sandboxNext.takeIf { row.mayLeaveSandbox } ?: row.sandboxed),
             mayLeave = row.mayLeaveSandbox,
             turnRuns = row.state == ChatState.RUNNING || row.state == ChatState.NEEDS_YOU,
             leaveSandbox = leaveSandbox, start = start, addHour = addHour, end = end,

@@ -297,6 +297,9 @@ class LayoutTest {
         assertEquals(Triple(true, true, true), says(row(sandboxed = false, state = ChatState.RUNNING)))
         assertEquals(Triple(false, true, true), says(row(sandboxed = true, state = ChatState.NEEDS_YOU)))
         assertEquals(Triple(true, false, true), says(row(sandboxed = false, mayLeave = false, state = ChatState.RUNNING)))
+        assertEquals(Triple(false, false, true), says(row(sandboxed = true, next = false, mayLeave = false, state = ChatState.RUNNING)))
+        assertEquals(Triple(false, true, true), says(row(sandboxed = false, next = true, state = ChatState.RUNNING)))
+        assertEquals(Triple(true, true, true), says(row(sandboxed = true, next = false, state = ChatState.RUNNING)))
         assertEquals(Triple(false, false, true), says(row(sandboxed = false, next = true, mayLeave = false, mode = ChatMode.ASK, state = ChatState.RUNNING)))
     }
 

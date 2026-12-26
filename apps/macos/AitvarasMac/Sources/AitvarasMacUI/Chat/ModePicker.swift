@@ -31,14 +31,15 @@ struct SandboxChoice: Equatable {
     init?(chat: ChatSummary) {
         guard chat.mayLeaveSandbox else { return nil }
         self.init(
-            outside: chat.staysOutside,
+            outside: chat.runsOutside,
             turnRuns: chat.state == .running || chat.state == .needsYou)
     }
 }
 
 private extension ChatSummary {
-    /// Outside the sandbox now, or from the next turn if that differs.
-    var staysOutside: Bool { !(sandboxNext ?? sandboxed) }
+    /// Outside the sandbox now, or from the next turn if that differs. While
+    /// a switch of agents waits, `sandboxNext` is still about the old one.
+    var runsOutside: Bool { !(mayLeaveSandbox ? sandboxNext ?? sandboxed : sandboxed) }
 }
 
 /// The mode a chat is in, as the Mode chip and its picker show it.
@@ -74,7 +75,7 @@ struct ModeState: Equatable {
             mode: chat.mode, open: chat.fullAccessOpen, endsMs: chat.fullAccessEndsMs,
             turnStays: chat.sandboxNext == nil ? nil : chat.sandboxed, minutes: minutes, local: chat.agent == .pi,
             sandbox: SandboxChoice(chat: chat))
-        outside = chat.mode == .fullAccess && chat.staysOutside
+        outside = chat.mode == .fullAccess && chat.runsOutside
     }
 
     /// What the dialog's button says: "For an Hour", "For 15 Minutes".
