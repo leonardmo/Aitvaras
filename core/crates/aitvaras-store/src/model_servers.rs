@@ -133,6 +133,9 @@ pub const OLLAMA_PORT: u16 = 11434;
 /// taken back: it is added by itself only once.
 const OLLAMA_SEEN: &str = "modelServers.ollama";
 
+/// In `meta`, once the user has read the first warning on local models.
+const WARNING_READ: &str = "localModelWarningRead";
+
 /// Whether this address is the one a found Ollama gets, in any spelling.
 fn is_own_ollama(address: &ServerAddress) -> bool {
     let here = address.ip().map_or_else(
@@ -157,6 +160,26 @@ fn ollama_seen(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
     ctx.conn().execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, x'01')",
         [OLLAMA_SEEN],
+    )?;
+    Ok(())
+}
+
+/// Whether the user still has to see what can go wrong with a local model
+/// (local-models.md, "Warnings"): once, on each device they look from.
+pub fn warning_unread(conn: &Connection) -> Result<bool, StoreError> {
+    let read: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM meta WHERE key = ?1)",
+        [WARNING_READ],
+        |row| row.get(0),
+    )?;
+    Ok(!read)
+}
+
+/// The user has read it.
+pub fn warning_read(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, x'01')",
+        [WARNING_READ],
     )?;
     Ok(())
 }

@@ -299,6 +299,14 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "setLeavesSandbox",
+      "chat": "c",
+      "leaves": true
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "setChatModel",
       "chat": "c",
       "model": "big-1",

@@ -536,6 +536,12 @@ fn remote_messages_as_json() {
             action: Action::EndFullAccess { chat: "c".into() },
         },
         AppMessage::Action {
+            action: Action::SetLeavesSandbox {
+                chat: "c".into(),
+                leaves: true,
+            },
+        },
+        AppMessage::Action {
             action: Action::SetChatModel {
                 chat: "c".into(),
                 model: "big-1".into(),
