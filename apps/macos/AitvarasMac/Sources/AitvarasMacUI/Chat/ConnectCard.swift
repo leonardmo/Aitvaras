@@ -44,7 +44,12 @@ enum ConnectStep: Equatable {
         } else if !server.keys.isEmpty {
             self = .keys(server.keys, problem: server.problem)
         } else if server.needsSignIn {
-            self = here ? ConnectStep(signIn) : .elsewhere
+            if here {
+                self = ConnectStep(signIn)
+            } else {
+                // Until it can start there, nobody can sign in there either.
+                self = server.problem.map { .failed($0) } ?? .elsewhere
+            }
         } else if server.status == "failed" {
             // Another device's older version gives no reason.
             self = .failed(
@@ -168,7 +173,7 @@ struct ConnectSteps: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
             details
-            if let message = Self.message(step, error: error, busy: busy) { problem(message) }
+            if let message = Self.message(step, error: error, busy: busy) { ConnectProblemLine(text: message) }
             fields
             foot.disabled(busy)
         }
@@ -323,8 +328,13 @@ struct ConnectSteps: View {
             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
+}
 
-    private func problem(_ text: String) -> some View {
+/// Why a try failed (mcp-servers.md, "A failed try").
+struct ConnectProblemLine: View {
+    let text: String
+
+    var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
             Image(systemName: "exclamationmark.circle.fill")
                 .foregroundStyle(AitvarasTokens.Color.State.failed)

@@ -38,6 +38,12 @@ final class ConnectTests: XCTestCase {
     func testAnotherDevicesSignInStaysThere() {
         XCTAssertEqual(
             ConnectStep(server("failed", needsSignIn: true), signIn: signIn(.waiting), here: false), .elsewhere)
+        // It couldn't start there: its state is on that device, so the card says why.
+        let failed = server("failed", needsSignIn: true, problem: "No answer.")
+        XCTAssertEqual(ConnectStep(failed, signIn: nil, here: false), .failed("No answer."))
+        // On this Mac the sign-in's own state says it, once.
+        XCTAssertEqual(
+            ConnectStep(failed, signIn: signIn(.failed, problem: "No answer."), here: true), .failed("No answer."))
     }
 
     func testOnlyWebPagesOpen() {
@@ -131,5 +137,12 @@ final class ConnectTests: XCTestCase {
             .step(.failed("Too slow.", keys: ["Authorization"], saved: true)))
         XCTAssertEqual(state(nil, .failed(problem: "Too slow.", hasKey: false)), .step(.failed("Too slow.")))
         XCTAssertEqual(state(problem: "Offline"), .step(.failed("Offline")))
+        // A key that couldn't be saved can be typed again at once.
+        XCTAssertEqual(
+            state(nil, .needsKey(problem: "Refused."), problem: "Not saved."),
+            .step(.keys(["Authorization"], problem: "Not saved.")))
+        XCTAssertEqual(
+            state(nil, .failed(problem: "Too slow.", hasKey: true), problem: "Not saved."),
+            .step(.failed("Not saved.", keys: ["Authorization"], saved: true)))
     }
 }

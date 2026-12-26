@@ -106,6 +106,20 @@ class ServerReviewTest {
         compose.onNodeWithText("Try Again").assertIsDisplayed()
     }
 
+    /** The sign-in's own state is on the device the chat runs on. */
+    @Test
+    fun aSignInThatCantStartSaysWhy() {
+        val elsewhere = "Sign in with Aitvaras on the device the chat runs on: Settings, MCP servers."
+        server = failed().copy(needsSignIn = true)
+        show()
+        compose.onNodeWithText(elsewhere).assertIsDisplayed()
+        server = server.copy(problem = "The server's sign-in service didn't answer as expected.")
+        compose.onNodeWithText("The server's sign-in service didn't answer as expected.").assertIsDisplayed()
+        compose.onAllNodesWithText(elsewhere).assertCountEquals(0)
+        compose.onNodeWithText("Try Again").performClick()
+        assertEquals(1, remote.checks)
+    }
+
     @Test
     fun aDeviceThatGivesNoReasonStillShowsTheFailure() {
         show()

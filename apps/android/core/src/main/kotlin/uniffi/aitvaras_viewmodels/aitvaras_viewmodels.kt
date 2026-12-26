@@ -13243,7 +13243,8 @@ data class ProposalServerView (
     , 
     /**
      * Why the check failed, as a sentence of Aitvaras's own. Not there
-     * where the step itself says it: a sign-in, or a first key.
+     * where the step itself says it: a sign-in, or a first key. With
+     * `needs_sign_in`: why that sign-in couldn't start.
      */
     var `problem`: kotlin.String?
     

@@ -55,6 +55,35 @@ pub enum McpConnection {
     },
 }
 
+impl McpConnection {
+    /// A failed check of a server that takes `keys` keys.
+    fn failed(problem: ConnectProblem, keys: usize) -> Self {
+        match problem {
+            // Set up on another device, whose key isn't here.
+            ConnectProblem::KeyMissing => Self::NeedsKey { problem: None },
+            ConnectProblem::KeyRefused => Self::NeedsKey {
+                problem: Some(problem.sentence()),
+            },
+            problem => Self::Failed {
+                problem: problem.sentence(),
+                has_key: keys == 1,
+            },
+        }
+    }
+
+    /// It wants a sign-in, and has none Aitvaras can use.
+    fn without_sign_in(keys: usize) -> Self {
+        // It wanted something other than the key it has.
+        let refused = keys > 0;
+        let problem = if refused {
+            ConnectProblem::KeyRefused
+        } else {
+            ConnectProblem::KeyMissing
+        };
+        Self::failed(problem, keys)
+    }
+}
+
 /// How long the agent's turn may still run before it hears of the server
 /// only with the user's next message.
 const CARRY_ON: Duration = Duration::from_secs(10 * 60);
@@ -215,12 +244,21 @@ impl Core {
                 let Some(SignInState::Failed(error)) = state else {
                     return started;
                 };
-                if started.is_err() && error == SignInError::Unsupported {
+                if started.is_err() {
+                    // On the card, so that another device sees it too: the
+                    // sign-in's state is only here.
                     self.store
-                        .write(move |ctx| proposals::ask_for_key(ctx, proposal, server))
+                        .write(move |ctx| match error {
+                            SignInError::Unsupported => {
+                                proposals::ask_for_key(ctx, proposal, server)
+                            }
+                            error => {
+                                let problem = ConnectProblem::SignIn(error.to_string());
+                                proposals::sign_in_failed(ctx, proposal, server, problem)
+                            }
+                        })
                         .await?;
                 }
-                // Any other problem is on the card, from the sign-in's state.
                 Ok(())
             }
             _ => checked,
@@ -372,24 +410,12 @@ impl Core {
                 let started = crate::mcp_sign_in::run(self, gateway.clone(), server, false).await;
                 match gateway.sign_ins().borrow().get(&server) {
                     Some(SignInState::Failed(SignInError::Unsupported)) => {
-                        // It wanted something other than the key it has.
-                        let refused = (keys > 0).then_some(ConnectProblem::KeyRefused);
-                        Ok(McpConnection::NeedsKey {
-                            problem: refused.map(|problem| problem.sentence()),
-                        })
+                        Ok(McpConnection::without_sign_in(keys))
                     }
                     _ => started.map(|()| McpConnection::SignIn),
                 }
             }
-            // Set up on another device, whose key isn't here.
-            Err(ConnectProblem::KeyMissing) => Ok(McpConnection::NeedsKey { problem: None }),
-            Err(problem @ ConnectProblem::KeyRefused) => Ok(McpConnection::NeedsKey {
-                problem: Some(problem.sentence()),
-            }),
-            Err(problem) => Ok(McpConnection::Failed {
-                problem: problem.sentence(),
-                has_key: keys == 1,
-            }),
+            Err(problem) => Ok(McpConnection::failed(problem, keys)),
         }
     }
 
@@ -544,6 +570,27 @@ mod tests {
     use super::*;
     use crate::proposals::StoredMcpSecrets;
     use crate::{CoreConfig, GatewayHelper, McpServerInput, McpServerKind};
+
+    #[test]
+    fn settings_asks_for_a_key_again_only_when_it_was_refused() {
+        let asks = |problem: Option<&str>| McpConnection::NeedsKey {
+            problem: problem.map(Into::into),
+        };
+        let refused = asks(Some("The server didn't accept this key."));
+        let failed = McpConnection::failed;
+        assert_eq!(failed(ConnectProblem::KeyRefused, 1), refused);
+        assert_eq!(failed(ConnectProblem::KeyMissing, 1), asks(None));
+        assert_eq!(McpConnection::without_sign_in(1), refused);
+        assert_eq!(McpConnection::without_sign_in(0), asks(None));
+        // Settings can replace one key, not several.
+        for (keys, replaceable) in [(0, false), (1, true), (2, false)] {
+            let wanted = McpConnection::Failed {
+                problem: "The server didn't answer in time.".into(),
+                has_key: replaceable,
+            };
+            assert_eq!(failed(ConnectProblem::Timeout, keys), wanted);
+        }
+    }
 
     /// What an agent gets for its call of a tool.
     async fn call(core: &Core, dir: &std::path::Path, tool: &str) -> String {

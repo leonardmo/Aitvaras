@@ -480,7 +480,8 @@ pub struct ProposalServerView {
     #[serde(default)]
     pub has_key: bool,
     /// Why the check failed, as a sentence of Aitvaras's own. Not there
-    /// where the step itself says it: a sign-in, or a first key.
+    /// where the step itself says it: a sign-in, or a first key. With
+    /// `needs_sign_in`: why that sign-in couldn't start.
     #[serde(default)]
     pub problem: Option<String>,
 }
@@ -489,7 +490,7 @@ pub struct ProposalServerView {
 fn problem_shown(server: &proposals::ServerReview) -> Option<String> {
     let problem = server.problem.as_ref()?;
     match (server.asks, problem) {
-        (Some(Asks::SignIn), _) | (Some(Asks::Key), ConnectProblem::KeyMissing) => None,
+        (_, ConnectProblem::SignInNeeded) | (Some(Asks::Key), ConnectProblem::KeyMissing) => None,
         _ => Some(problem.sentence()),
     }
 }
@@ -1141,6 +1142,42 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn the_log_calls_a_sign_in_wanted_despite_a_key_a_refused_key() {
+        use aitvaras_model::{McpServerDefinition, Setting};
+        let said = |value: Option<SettingValue>, problem: ConnectProblem| {
+            let header = |value| Setting {
+                name: "Authorization".into(),
+                value,
+            };
+            let server = McpServerRecord {
+                id: Uuid::nil(),
+                definition: McpServerDefinition {
+                    name: "tracker".into(),
+                    transport: McpTransport::Http {
+                        url: "https://mcp.example.org/mcp".into(),
+                        headers: value.map(header).into_iter().collect(),
+                    },
+                    runs_locally_only: false,
+                },
+                pending_review: false,
+                reviewed_definition: false,
+                runs_on_device: None,
+                all_projects: true,
+            };
+            problem_logged(&problem, &server).to_string()
+        };
+        let key = || Some(SettingValue::Secret);
+        let wanted = ConnectProblem::SignInNeeded;
+        let refused = ConnectProblem::KeyRefused.sentence();
+        assert!(said(key(), wanted.clone()).contains(&refused));
+        for value in [None, Some(SettingValue::Plain("a-team".into()))] {
+            let said = said(value, wanted.clone());
+            assert!(said.contains(&wanted.sentence()), "{said}");
+        }
+        assert!(said(key(), ConnectProblem::Timeout).contains("in time"));
+    }
     use aitvaras_agents::launch::{LaunchSpec, Profile};
     use aitvaras_model::{ChatId, NoNotifier};
     use aitvaras_store::chats::{self, NewChat};

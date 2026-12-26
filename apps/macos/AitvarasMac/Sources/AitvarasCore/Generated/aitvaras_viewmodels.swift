@@ -11396,7 +11396,8 @@ public struct ProposalServerView: Equatable, Hashable {
     public var hasKey: Bool
     /**
      * Why the check failed, as a sentence of Aitvaras's own. Not there
-     * where the step itself says it: a sign-in, or a first key.
+     * where the step itself says it: a sign-in, or a first key. With
+     * `needs_sign_in`: why that sign-in couldn't start.
      */
     public var problem: String?
 
@@ -11422,7 +11423,8 @@ public struct ProposalServerView: Equatable, Hashable {
          */hasKey: Bool, 
         /**
          * Why the check failed, as a sentence of Aitvaras's own. Not there
-         * where the step itself says it: a sign-in, or a first key.
+         * where the step itself says it: a sign-in, or a first key. With
+         * `needs_sign_in`: why that sign-in couldn't start.
          */problem: String?) {
         self.id = id
         self.name = name

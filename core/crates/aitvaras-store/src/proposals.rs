@@ -1645,6 +1645,27 @@ pub fn ask_for_key(
     Ok(())
 }
 
+/// Keeps why a server's browser sign-in couldn't start. Without it, only the
+/// device this runs on knows.
+pub fn sign_in_failed(
+    ctx: &mut WriteCtx<'_>,
+    proposal_id: Uuid,
+    server_id: Uuid,
+    problem: ConnectProblem,
+) -> Result<(), StoreError> {
+    let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
+    let server = proposal
+        .servers
+        .iter_mut()
+        .find(|server| server.id == server_id)
+        .ok_or(StoreError::NotFound("proposal server"))?;
+    if server.check == ServerCheck::Failed && server.asks == Some(Asks::SignIn) {
+        server.problem = Some(problem);
+        save(ctx, &proposal)?;
+    }
+    Ok(())
+}
+
 /// Adds the user's key to a hosted server that has no browser sign-in. The
 /// value goes to `save`, never into the proposal.
 pub fn add_keys(

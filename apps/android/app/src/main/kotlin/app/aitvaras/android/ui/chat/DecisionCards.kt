@@ -289,7 +289,8 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
                     run { core.enterServerKey(proposal, server.id, entered) }
                 }
             }
-            server.needsSignIn -> Text(
+            // With a reason it couldn't start there, and trying again helps.
+            server.needsSignIn && server.problem == null -> Text(
                 "Sign in with Aitvaras on the device the chat runs on: Settings, MCP servers.",
                 color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
             )

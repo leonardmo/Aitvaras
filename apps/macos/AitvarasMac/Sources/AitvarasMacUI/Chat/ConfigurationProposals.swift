@@ -280,6 +280,7 @@ private struct ConfigurationServerReview: View {
 
     /// A command: the user looks at its tools before it is turned on.
     @ViewBuilder private var command: some View {
+            if let message = ConnectSteps.message(step, error: error, busy: working) { ConnectProblemLine(text: message) }
             switch server.status {
             case "enabled":
                 Label("Server is on", systemImage: "checkmark.circle")
@@ -305,20 +306,11 @@ private struct ConfigurationServerReview: View {
                 .buttonStyle(.aitvaras(.primary))
                 .disabled(working)
             default:
-                Text(verbatim: message)
-                Button("Check Connection") { submit(nil) }
+                if server.status != "failed" { Text("Waiting for a connection check.") }
+                Button(server.status == "failed" ? "Try Again" : "Check Connection") { submit(nil) }
                     .buttonStyle(.aitvaras(.secondary))
                     .disabled(working)
             }
-            if let error, server.status != "failed" {
-                Text(error).foregroundStyle(.red)
-            }
-    }
-
-    /// One message: a new error takes the place of the last check's.
-    private var message: String {
-        guard server.status == "failed" else { return "Waiting for a connection check." }
-        return error ?? server.problem ?? "Connection check failed."
     }
 
     private func riskName(_ mark: ToolMarkKind) -> String {

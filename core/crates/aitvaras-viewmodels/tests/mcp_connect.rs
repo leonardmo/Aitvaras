@@ -599,8 +599,9 @@ async fn a_failure_after_the_sign_in_says_why() {
         let view = s.server();
         assert_eq!(view.problem.as_deref(), Some(wanted));
         assert!(view.keys.is_empty() && view.other_keys.is_empty() && !view.needs_sign_in);
+        // The card has it before the action ends and is logged.
+        until(s.core.store(), "logged", || s.logged().contains(wanted)).await;
         let log = s.logged();
-        assert!(log.contains(wanted), "{log}");
         for hidden in ["SERVER", "access-token"] {
             assert!(!log.contains(hidden) && !s.on_disk(hidden), "{hidden}");
         }
@@ -616,23 +617,37 @@ async fn a_failure_after_the_sign_in_says_why() {
     );
 }
 
-/// A server that won't say why it can't sign anyone in: one message, from the
-/// sign-in's own state.
+/// The sign-in can't start. This device knows from the sign-in's own state;
+/// another one, which sees only the card, reads the same reason there.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failed_sign_in_is_said_once() {
+async fn a_sign_in_that_cant_start_says_why_on_every_device() {
     let s = setup().await;
     s.world
         .change(|b| b.register_status = Some("503 Service Unavailable"));
     let card = s.propose(&[], &[]).await;
     s.connect(&card).await;
-    s.sign_in(|sign_in| sign_in.status == McpSignInStatus::Failed)
+    s.until_server("the reason", |server| server.problem.is_some())
         .await;
-    let server = s.server();
-    let again = s.core.review_proposal_server(&card, &server.id, None).await;
+    let id = s.server().id;
+    // It is on the card, not in a second message.
+    let again = s.core.review_proposal_server(&card, &id, None).await;
     again.unwrap();
-    assert!(s.server().needs_sign_in && s.server().problem.is_none());
+    let server = s.server();
+    assert!(server.needs_sign_in);
+    assert_eq!(
+        server.problem.unwrap(),
+        "The server's sign-in service didn't answer as expected."
+    );
     let failed = s.sign_in(|sign_in| sign_in.problem.is_some()).await;
+    assert_eq!(failed.status, McpSignInStatus::Failed);
     assert!(failed.problem.unwrap().contains("sign-in service"));
+
+    // Once it can start, the reason goes.
+    s.world.change(|b| b.register_status = None);
+    let again = s.core.review_proposal_server(&card, &id, None).await;
+    again.unwrap();
+    s.page().await;
+    assert!(s.server().needs_sign_in && s.server().problem.is_none());
 }
 
 /// A command that can't start says so, too.

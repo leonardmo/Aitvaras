@@ -33,7 +33,10 @@ Settings under "All devices", since a server is set up once for all of them.
     Connect replaces Try Again.
   - Android shows the same sentences, fields and buttons in the proposal's card.
     It can't start a browser sign-in there: that belongs to the device the chat
-    runs on.
+    runs on. If that sign-in couldn't start, every other device shows why, with
+    Try Again.
+  - **A command** that couldn't be checked looks the same: the sentence with its
+    symbol, and Try Again.
 - **A project's own list** (`ListedServersCard`): the names, where they come from,
   Not Now and Review. Review puts one card per server in the chat.
 - Agents add servers through a proposal card (`transcript-and-cards.md`).
