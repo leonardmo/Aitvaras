@@ -53,6 +53,8 @@ use crate::remote::wire::{AppMessage, MirrorEntry, Reply, WireHead, WireRow};
 pub const DELETE_TOOL: &str = "chat.delete";
 /// The policy's name for continuing another device's chat here.
 pub const CONTINUE_TOOL: &str = "chat.continue";
+/// Lifts a chat's restriction to local models.
+pub(crate) const LIFT_TOOL: &str = "chat.lift_restriction";
 
 /// Tool output and command output kept in a mirror, from the end.
 pub const MAX_MIRRORED_OUTPUT: usize = 16 * 1024;
@@ -1550,8 +1552,9 @@ pub struct MirroredChat {
     pub branch: Option<String>,
 }
 
-/// `chat.delete` and `chat.continue`: the policy's view of deleting a chat
-/// and of continuing a mirrored one here.
+/// `chat.delete`, `chat.lift_restriction` and `chat.continue`: the policy's
+/// view of deleting a chat, of letting its text go to cloud models again, and
+/// of continuing a mirrored one here.
 #[derive(Debug)]
 pub(crate) struct ChatTool {
     definition: ToolDefinition,
@@ -1571,6 +1574,22 @@ impl ChatTool {
                 input_schema: serde_json::json!({"type": "object"}),
                 annotations: None,
                 always_asks: true,
+            },
+            service: Some(Arc::downgrade(service)),
+        })
+    }
+
+    pub(crate) fn lifting(service: &Arc<aitvaras_chat::ChatService>) -> Arc<Self> {
+        Arc::new(ChatTool {
+            definition: ToolDefinition {
+                name: LIFT_TOOL.to_owned(),
+                title: "Lift a chat's restriction".to_owned(),
+                description: "Lets cloud models get the text of a chat that has sensitive text."
+                    .to_owned(),
+                risk: Risk::ReversibleWrite,
+                input_schema: serde_json::json!({"type": "object"}),
+                annotations: None,
+                always_asks: false,
             },
             service: Some(Arc::downgrade(service)),
         })
@@ -1610,6 +1629,8 @@ impl Tool for ChatTool {
         };
         if self.definition.name == DELETE_TOOL {
             format!("Delete the chat “{}”", text("title"))
+        } else if self.definition.name == LIFT_TOOL {
+            "Let cloud models use a chat with sensitive text".to_owned()
         } else {
             format!(
                 "Continue “{}” from {} here",
@@ -1621,7 +1642,7 @@ impl Tool for ChatTool {
 
     async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let summary = self.describe(&input);
-        if self.definition.name == DELETE_TOOL {
+        if self.service.is_some() {
             let chat: ChatId = input
                 .get("chat")
                 .and_then(|v| v.as_str())
@@ -1632,10 +1653,12 @@ impl Tool for ChatTool {
                 .as_ref()
                 .and_then(Weak::upgrade)
                 .ok_or_else(|| ToolError::Failed("The app is closing.".into()))?;
-            service
-                .delete(chat)
-                .await
-                .map_err(|e| ToolError::Failed(e.to_string()))?;
+            let done = if self.definition.name == LIFT_TOOL {
+                service.lift_restriction(chat).await
+            } else {
+                service.delete(chat).await
+            };
+            done.map_err(|e| ToolError::Failed(e.to_string()))?;
         }
         Ok(ToolOutput {
             summary,

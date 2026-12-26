@@ -55,6 +55,8 @@ export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
   ${card('sparkle', 'Auto wasn’t sure', command('rm -rf ~/Documents/old-site'), allow(false), { tone: 'risk', sub: 'Deletes a folder the task doesn’t mention' })}
   ${card('arrowUp', 'Push 2 commits', route('aitvaras/chat-7f3a', 'origin'), allow(false))}
   ${card('pullRequest', 'Open a pull request', `<b class="ask-lead">Wait for the merged event in the sync test</b>${route('aitvaras/chat-7f3a', 'main')}`, allow(false), { sub: 'As a draft' })}
+  ${card('compose', 'Start a subchat?', `<label class="ask-option own"><input value="Check that the new migration keeps every row, and list what it changes." aria-label="Brief"></label><div class="row" style="gap:6px"><span class="chip">${ic('server', 13, 'dim')}Home server</span><span class="chip">Claude Opus, Medium</span><span class="chip">${ic('sparkle', 13, 'dim')}Auto</span><span class="chip">${ic('branch', 13, 'dim')}Own worktree</span></div>`, btn('Don’t start') + btn('Start', 'primary'), { sub: 'The migration can be checked while the test runs' })}
+  ${card('terminal', 'Run a command', command('npm run migrate -- --dry-run'), allow(), { sub: '<a>Check the migration</a>, subchat. See what the migration would do' })}
   ${card('bulb', 'Save to memory', '<p class="ask-lead">The tomatoes are sown in the first week of April.</p>', allow(), { sub: 'For Garden planner' })}
   ${lbl('Nothing to decide')}
   ${card('bulb', 'Prefers short answers with the result first', '', btn('Forget', 'plain') + btn('Edit'), { tone: 'quiet', sub: 'Remembered in “Plan the week”, only local models' })}

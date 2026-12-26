@@ -5264,3 +5264,6 @@ async fn a_paired_devices_search_service_is_set_up_from_here() {
     assert!(remote.remove_web_search().await.is_err());
     assert_eq!(search.requests().len(), asked);
 }
+
+#[path = "restricted/remote.rs"]
+mod restricted_chats;

@@ -146,6 +146,8 @@ The one entry for everything the user wants done.
   sidebar's. The line for a running chat needs an addition to the core's chat
   list; until then the row shows the state in words.
 - A project's "+" opens the start page on that project.
+- **Subchats** are indented below their parent as in the sidebar. The chevron is a
+  48 dp target at the end of the row; folded, the number stands beside it.
 - **Long press** opens the row's menu as a sheet, with the same entries as on
   the Mac: Rename, Choose glyph, Move to…, Archive, Delete…. On a project it
   offers New chat, Rename, Choose icon (with **Automatic** once the user chose
@@ -181,7 +183,7 @@ The one entry for everything the user wants done.
 - **A command the user ran** shows the last 12 lines of a long output, as on the
   Mac, where selecting the row opens it. Here **Show all** below it does, and so
   does a match of Find.
-- **Cards** (approval, plan, questions, proposal, worker) are as wide as the
+- **Cards** (approval, plan, questions, proposal, start a subchat) are as wide as the
   transcript. Their buttons share the row, the main one at the right; an
   "Always allow" is a quiet row below them. They stack when a label doesn't fit.
   For one command on Pi it names the command, with the note, as on the Mac.
@@ -193,10 +195,17 @@ The one entry for everything the user wants done.
     fills most of the screen.
   - **Stop and continue** is on a line of its own below the title: beside it
     there is no room for a button 48 dp high.
-- **Cards the chat waits for outside its transcript** (worker, configuration
-  proposal, Aitvaras's own tools, catch-up over budget) sit between transcript
+- **Cards the chat waits for outside its transcript** (start a subchat,
+  configuration proposal, Aitvaras's own tools, catch-up over budget, a subchat's
+  cards in its parent) sit between transcript
   and composer and scroll within half the screen, so the composer stays
   reachable.
+- **Subchats** stand in the strip of `composer.md`, "Subchats above the composer",
+  with two differences for the small screen: it starts folded to its one line, and
+  its rows are `layout.rowHeightTouch` high with the step below the title. **Stop
+  All** is in the open strip and in the chat's menu.
+- **New subchat** in the chat's menu opens the start page's composer with the
+  parent's name above it; Send starts the subchat and opens it.
 - **Device away:** after four seconds the chat shows its copy, and goes back to
   the live chat by itself. In a copy, one line takes the composer's place: whose
   copy it is, and **Open on …** or **Allow…**. There is no Continue Here,

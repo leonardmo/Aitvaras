@@ -188,7 +188,7 @@ pub struct Access {
 }
 
 impl Access {
-    fn allows(&self, memory: &Memory) -> bool {
+    pub fn allows(&self, memory: &Memory) -> bool {
         (self.local || !memory.sensitive)
             && (memory.scope == ProjectId::GENERAL || memory.scope == self.project)
             && !matches!(memory.state, State::Trashed { .. })

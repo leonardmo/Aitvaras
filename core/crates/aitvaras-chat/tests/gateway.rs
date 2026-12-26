@@ -23,7 +23,7 @@ use aitvaras_model::{
     ToolDefinition, ToolError, ToolOutput,
 };
 use aitvaras_policy::DecisionError;
-use aitvaras_store::chats::ChatStatus;
+use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_store::ops::has_grant;
 use aitvaras_store::{approvals, mcp};
 use aitvaras_testkit::FakeAgent;
@@ -426,6 +426,32 @@ async fn a_tool_that_needs_a_card_waits_for_the_user() {
     assert!(text(&denied).contains("Not yet."));
     t.status(chat, ChatStatus::Running).await;
     assert_eq!(t.published.load(Ordering::SeqCst), 1);
+}
+
+/// The question about sensitive text outlives its turn. Answered while the
+/// chat waits for something else with no turn running, as at the handover
+/// card, it starts none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_answered_between_turns_starts_nothing() {
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    let _client = t.connect(0).await;
+    t.s.service.ask_about_sensitive(chat);
+    let card = t.s.pending_card().await;
+    t.status(chat, ChatStatus::NeedsYou).await;
+    t.launcher.agent(0).end_turn();
+    t.status(chat, ChatStatus::Idle).await;
+    t.s.store
+        .write(move |ctx| chats::set_status(ctx, chat, ChatStatus::NeedsYou, None))
+        .await
+        .unwrap();
+    t.s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    let running = t.status(chat, ChatStatus::Running);
+    let wrong = tokio::time::timeout(std::time::Duration::from_millis(500), running).await;
+    assert!(wrong.is_err());
 }
 
 /// A CLI's own card and a tool's card wait at once: answering one leaves
