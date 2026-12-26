@@ -6,7 +6,11 @@ import app.aitvaras.android.session.id
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import uniffi.aitvaras_viewmodels.AgentAccount
+import uniffi.aitvaras_viewmodels.BundledPi
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.DeviceDetails
+import uniffi.aitvaras_viewmodels.DeviceUpdate
 import uniffi.aitvaras_viewmodels.LocalModel
 import uniffi.aitvaras_viewmodels.LocalModelState
 import uniffi.aitvaras_viewmodels.ModelFit
@@ -14,6 +18,7 @@ import uniffi.aitvaras_viewmodels.ModelServerKind
 import uniffi.aitvaras_viewmodels.ModelServerRow
 import uniffi.aitvaras_viewmodels.ModelServerTrust
 import uniffi.aitvaras_viewmodels.ServerModel
+import uniffi.aitvaras_viewmodels.SignInState
 
 internal fun serverModel(id: String, tokens: ULong? = null, running: Boolean? = null, local: Boolean = true, unusable: String? = null) =
     ServerModel(id, tokens, 262_144uL, null, true, running, local, ModelFit.YES, "server/$id", unusable)
@@ -71,5 +76,21 @@ class LocalModelsTest {
     fun everyAgentIsStoredAndRead() {
         assertEquals(ChatAgent.entries, ChatAgent.entries.map { chatAgent(it.id) })
         assertEquals("an agent this version doesn't know", ChatAgent.CLAUDE_CODE, chatAgent("new"))
+    }
+
+    /** A default from another device is no reason to fail on one without local models, and nobody lands on an agent that isn't set up. */
+    @Test
+    fun aNewChatRunsWhereTheDeviceCan() {
+        val claude = AgentAccount("claude", ChatAgent.CLAUDE_CODE, "Claude Code", "", SignInState.SIGNED_IN, null, null, emptyList())
+        fun details(accounts: List<AgentAccount> = listOf(claude), found: Boolean = true, vararg servers: ModelServerRow) = DeviceDetails(
+            "Server", "1", DeviceUpdate.UpToDate, emptyList(), emptyList(), emptyList(), accounts = accounts, pi = BundledPi("1", found), modelServers = servers.toList(),
+        )
+        assertEquals(false, LocalModels.runs(ChatAgent.PI, false, details()))
+        assertEquals(false, LocalModels.runs(ChatAgent.PI, true, details(found = false)))
+        assertEquals(true, LocalModels.runs(ChatAgent.PI, true, details()))
+        assertEquals(true, LocalModels.runs(ChatAgent.PI, false, details(servers = arrayOf(modelServer(problem = "Nothing answers.")))))
+        assertEquals(true, LocalModels.runs(ChatAgent.CLAUDE_CODE, false, details(accounts = emptyList())))
+        assertEquals(false, LocalModels.runs(ChatAgent.CLAUDE_CODE, false, details(servers = arrayOf(modelServer(serverModel("a"))))))
+        assertEquals("not known yet", true, LocalModels.runs(ChatAgent.PI, false, null))
     }
 }

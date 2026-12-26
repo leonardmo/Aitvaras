@@ -1018,6 +1018,7 @@ async fn device_screen(
     }));
     let mut listed = store.subscribe();
     let mut last: Option<DeviceDetails> = None;
+    let mut could_use = true;
     loop {
         answers.mark_unchanged();
         let (mut report, usage, accounts, may_use, access) = {
@@ -1054,6 +1055,11 @@ async fn device_screen(
             DeviceDetails::new(&report, Vec::new(), Vec::new(), Vec::new(), Vec::new())
         };
         details.may_use = may_use;
+        if may_use && !could_use {
+            // Let in just now: its servers weren't asked before.
+            ask_again.notify_one();
+        }
+        could_use = may_use;
         details.pi = may_use.then(BundledPi::here);
         details.access = access;
         if may_use && let Some(core) = here.upgrade() {

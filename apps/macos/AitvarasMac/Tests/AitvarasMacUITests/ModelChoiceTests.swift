@@ -183,6 +183,25 @@ final class ModelChoiceTests: XCTestCase {
         XCTAssertTrue(LocalModels.only(accounts: [], pi: pi))
         XCTAssertFalse(LocalModels.only(accounts: nil, pi: pi), "not known yet")
         XCTAssertFalse(LocalModels.only(accounts: [], pi: BundledPi(version: "1", found: false)))
+        // This Mac's default is no reason to fail on a device without local models.
+        let work = AgentAccount(
+            id: "claude", agent: .claudeCode, title: "Claude Code", name: "", state: .signedIn, problem: nil,
+            version: nil, models: [])
+        func runs(
+            _ agent: ChatAgent, picked: Bool = false, elsewhere: Bool = true, accounts: [AgentAccount]? = [work],
+            found: Bool = true, servers: [ModelServerRow]? = []
+        ) -> Bool {
+            LocalModels.runs(
+                agent, picked: picked, elsewhere: elsewhere, accounts: accounts,
+                pi: BundledPi(version: "1", found: found), servers: servers)
+        }
+        XCTAssertFalse(runs(.pi))
+        XCTAssertFalse(runs(.pi, picked: true, found: false))
+        XCTAssertTrue(runs(.pi, picked: true))
+        XCTAssertTrue(runs(.pi, elsewhere: false))
+        XCTAssertTrue(runs(.pi, servers: [row([], problem: "Down")]))
+        XCTAssertTrue(runs(.claudeCode, accounts: []), "nobody set Claude up")
+        XCTAssertFalse(runs(.claudeCode, servers: [row([local("a")])]))
         // A new chat is held back only once it's sure that none can run it.
         XCTAssertTrue(LocalModels.mayRun(on: nil))
         XCTAssertTrue(LocalModels.mayRun(on: [row([local("a")])]))

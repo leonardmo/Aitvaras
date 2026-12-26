@@ -41,6 +41,14 @@ object LocalModels {
     /** Only local models can run a chat there: Pi is there, but no agent is set up. */
     fun only(details: DeviceDetails?) = details?.pi?.found == true && details.accounts.isEmpty()
 
+    /**
+     * Whether a new chat runs on a local model there, when its choice so far
+     * is [agent]. One [picked] for the device stays; a default from elsewhere
+     * goes to the device's own agent where no local model can run it.
+     */
+    fun runs(agent: ChatAgent, picked: Boolean, details: DeviceDetails?) =
+        only(details) || agent == ChatAgent.PI && (details == null || details.pi?.found == true && (picked || mayRun(details.modelServers)))
+
     /** What a chat's model stands with on its chip. */
     fun symbol(device: PairedDevice?, model: LocalModel?): Int = when {
         model?.state == LocalModelState.GONE || model?.state == LocalModelState.UNREACHABLE -> R.drawable.sym_warning

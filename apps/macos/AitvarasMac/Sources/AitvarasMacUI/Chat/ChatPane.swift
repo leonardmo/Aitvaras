@@ -1027,7 +1027,10 @@ struct Composer: View {
     /// The new chat's agent, model and effort: the user's pick, else this
     /// Mac's project default for a chat here.
     private var newChoice: ModelChoice {
-        if session.onlyLocalModels(on: runOn) || (agent == .pi && session.runsLocalModels(on: runOn)) {
+        if LocalModels.runs(
+            agent, picked: draftChoice?.agent == .pi, elsewhere: runOn != .mac, accounts: session.accounts(on: runOn),
+            pi: session.pi(on: runOn), servers: session.modelServers(on: runOn)
+        ) {
             // A choice belongs to the device whose server has the model.
             let known = session.modelServers(on: runOn)
             let picked = [draftChoice, runOn == .mac ? defaultChoice : nil].compactMap { $0 }

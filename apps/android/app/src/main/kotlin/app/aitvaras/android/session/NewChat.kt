@@ -18,14 +18,31 @@ import uniffi.aitvaras_viewmodels.ProjectStorage
 class NewChat(private val session: Session, project: ProjectRow) {
     var project by mutableStateOf(project)
         private set
-    var device by mutableStateOf<PairedDevice?>(null)
+    private var chosenDevice by mutableStateOf<PairedDevice?>(null)
+    var device
+        get() = chosenDevice
+        set(to) {
+            chosenDevice = to
+            own = own.on(agent)
+        }
 
     /** The session keeps it, also when the user looks at something else first. */
     var draft by session::newDraft
     private var chosenAgent by mutableStateOf(ChatAgent.CLAUDE_CODE)
 
-    /** Never an agent nobody set up there: with no account on the device, only a local model can run it. */
-    val agent get() = if (LocalModels.only(device?.details)) ChatAgent.PI else chosenAgent
+    /** The device a local model was picked on; a default has none. */
+    private var localOn by mutableStateOf<String?>(null)
+
+    /** The choice, as the device can run it: never on an agent nobody set up there, nor on local models it doesn't have. */
+    val agent
+        get() = when {
+            LocalModels.runs(chosenAgent, localOn != null && localOn == device?.id, device?.details) -> ChatAgent.PI
+            chosenAgent != ChatAgent.PI -> chosenAgent
+            else -> instead?.agent ?: ChatAgent.CLAUDE_CODE
+        }
+
+    /** The device's own agent, where the chosen one can't run. */
+    private val instead get() = device?.details?.accounts?.firstOrNull()
 
     /** Empty: the agent's default. */
     val model get() = if (agent == chosenAgent) chosenModel else ""
@@ -60,7 +77,8 @@ class NewChat(private val session: Session, project: ProjectRow) {
             ownWorktree = on
         }
     private var ownWorktree by mutableStateOf<Boolean?>(null)
-    private var account by mutableStateOf<String?>(null)
+    private var chosenAccount by mutableStateOf<String?>(null)
+    private val account get() = if (agent == chosenAgent) chosenAccount else instead?.let { own -> own.id.takeIf { it != own.agent.id } }
 
     init {
         choose(project)
@@ -97,11 +115,12 @@ class NewChat(private val session: Session, project: ProjectRow) {
 
     private fun use(defaults: NewChatDefaultsView) {
         chosenAgent = chatAgent(defaults.agent)
-        account = defaults.account
+        chosenAccount = defaults.account
+        localOn = null
         chosenModel = defaults.model
         effort = defaults.effort
         // For a local model the mode is its own; the others' is in the project.
-        defaultMode = if (agent == ChatAgent.PI) session.projects.rows.firstOrNull { it.id == project.id }?.mode ?: ChatMode.ASK else defaults.mode
+        defaultMode = if (chosenAgent == ChatAgent.PI) session.projects.rows.firstOrNull { it.id == project.id }?.mode ?: ChatMode.ASK else defaults.mode
         own = OwnMode()
     }
 
@@ -116,15 +135,27 @@ class NewChat(private val session: Session, project: ProjectRow) {
     }
 
     fun choose(agent: ChatAgent) {
-        if (agent == this.agent) return
+        if (agent == this.agent) return adopt()
         chosenAgent = agent
+        localOn = null
+        own = own.on(this.agent)
         // Models, efforts and accounts belong to one agent.
-        account = null
+        chosenAccount = null
         chosenModel = ""
         effort = ""
     }
 
+    /** What the device made of the choice is the user's own now. */
+    private fun adopt() {
+        val (agent, account) = agent to account
+        if (agent == chosenAgent) return
+        chosenAgent = agent
+        chosenAccount = account
+        chosenModel = ""
+    }
+
     fun choose(model: ChatModel) {
+        adopt()
         chosenModel = model.id
         if (effort !in model.efforts) effort = ""
     }
@@ -133,6 +164,8 @@ class NewChat(private val session: Session, project: ProjectRow) {
     fun chooseLocal(choice: String) {
         choose(ChatAgent.PI)
         chosenAgent = ChatAgent.PI
+        localOn = device?.id
+        own = own.on(agent)
         chosenModel = choice
     }
 
@@ -144,7 +177,9 @@ class NewChat(private val session: Session, project: ProjectRow) {
         val target = device ?: return
         // As it was at Start: the user may choose other things while it starts.
         val chosen = Chosen(project.id, agent, shownModel, effort, mode)
-        val account = account.takeIf { agent == chosenAgent }
+        val account = account
+        // What only this device made of it is no choice for the next chat.
+        val asChosen = agent == chosenAgent
         val ownFolder = worktree
         val open = fullAccessOpen
         val files = attachments.ready.map { it.id }
@@ -163,7 +198,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
                     session.open(target, id)
                 }
                 // No time limit is for this chat alone.
-                session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode.takeIf { !open })
+                if (asChosen) session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode.takeIf { !open })
                 if (open && chosen.agent != ChatAgent.PI) session.forgetFullAccess(chosen.project)
             } finally {
                 session.startingChat = false
@@ -182,6 +217,9 @@ class NewChat(private val session: Session, project: ProjectRow) {
         fun mode(agent: ChatAgent) = if (stays(agent)) chosen else before
 
         fun open(agent: ChatAgent) = open && stays(agent)
+
+        /** For good: going back to the first agent doesn't bring Full access back. */
+        fun on(agent: ChatAgent) = if (stays(agent)) this else OwnMode(before)
 
         private fun stays(agent: ChatAgent) = chosen != ChatMode.FULL_ACCESS || onPi == (agent == ChatAgent.PI)
 

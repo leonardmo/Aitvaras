@@ -5035,6 +5035,21 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
         assert_eq!(models.asked().len(), asked);
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    // Let in again with the page open, they are asked at once.
+    let me = device(2).to_hex();
+    server
+        .core
+        .set_device_access(&me, true, None)
+        .await
+        .unwrap();
+    wait_on(&mut rx, || rows().is_some_and(|rows| !rows.is_empty())).await;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while models.asked().len() == asked {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("asked long before the page's next round");
     let log = server.core.search_activity("model server".into(), 10).await;
     let hits = log.unwrap().hits;
     // The refused confirmation is in the log too.

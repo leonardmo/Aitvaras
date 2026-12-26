@@ -34,6 +34,18 @@ struct LocalModels {
         pi?.found == true && accounts?.isEmpty == true
     }
 
+    /// Whether a new chat runs on a local model of a device, whose choice so
+    /// far is `agent`. One `picked` for it stays; a default from `elsewhere`
+    /// goes to the device's own agent where no local model can run it.
+    static func runs(
+        _ agent: ChatAgent, picked: Bool, elsewhere: Bool, accounts: [AgentAccount]?, pi: BundledPi?,
+        servers: [ModelServerRow]?
+    ) -> Bool {
+        if only(accounts: accounts, pi: pi) { return true }
+        guard agent == .pi, pi?.found == true else { return false }
+        return picked || !elsewhere || mayRun(on: servers)
+    }
+
     /// Below the server's name when it lists no models.
     static func note(_ server: ModelServerRow) -> String? {
         if server.checking { return "Checking…" }

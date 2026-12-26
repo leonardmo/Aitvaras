@@ -41,6 +41,8 @@ class NewChatTest {
         for (agent in listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)) {
             assertEquals(ChatMode.AUTO, full.mode(agent))
             assertEquals(false, full.open(agent))
+            // Nor does it come back with the first one.
+            assertEquals(ChatMode.AUTO, full.on(agent).mode(ChatAgent.PI))
         }
         val outside = NewChat.OwnMode().choose(ChatMode.FULL_ACCESS, false, ChatAgent.CODEX, false)
         assertEquals(ChatMode.FULL_ACCESS, outside.mode(ChatAgent.CLAUDE_CODE))
