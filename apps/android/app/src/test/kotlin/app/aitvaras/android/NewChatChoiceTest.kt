@@ -170,6 +170,36 @@ class NewChatChoiceTest {
         assertEquals(ChatAgent.PI, after.starts("b").agent)
     }
 
+    /** A stricter mode the user chose comes back; Full access is chosen again. */
+    @Test
+    fun theChosenModeSurvivesTooButNotFullAccess() {
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.AUTO)
+        for ((chosen, back) in listOf(ChatMode.ASK to ChatMode.ASK, ChatMode.FULL_ACCESS to ChatMode.AUTO)) {
+            val before = session(listOf(account("claude")), emptyList())
+            before.startNewChat("general")
+            before.on("a").choose(chosen)
+            before.newChat!!.draft = "Plan the garden"
+            val after = session(listOf(account("claude")), emptyList())
+            after.restore(SavedPlace(null, null, "", before.newDraft, SavedPick.of(before.newPick?.values())))
+            after.startNewChat()
+            assertEquals(back, after.newChat!!.mode)
+        }
+    }
+
+    /** The defaults of the next project can't be read: it doesn't get the mode of the one before. */
+    @Test
+    fun anUnreadProjectStartsInAsk() {
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.FULL_ACCESS)
+        val session = session(listOf(account("claude")), emptyList())
+        session.startNewChat("general")
+        val chat = session.on("a")
+        assertEquals(ChatMode.FULL_ACCESS, chat.mode)
+        phone.defaultsWait = CompletableDeferred()
+        chat.choose(session.projects.rows.first { it.id == "other" })
+        chat.choose(opus)
+        assertEquals(ChatMode.ASK, chat.mode)
+    }
+
     @Test
     fun defaultsThatComeLateDontReplaceAPick() {
         phone.defaultsWait = CompletableDeferred()

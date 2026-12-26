@@ -96,6 +96,8 @@ class NewChat(private val session: Session, project: ProjectRow) {
         touched = false
         known = false
         own = OwnMode()
+        // Not that of the project before, should this one's not be readable.
+        defaultMode = ChatMode.ASK
         device = preferred(session.devices.sortedByDescending { hasFolder(it) }, project.runsOn, PairedDevice::id, PairedDevice::takesChats)
         session.act {
             val defaults = session.core.newChatDefaults(project.id)
@@ -186,11 +188,12 @@ class NewChat(private val session: Session, project: ProjectRow) {
     val shownModel get() = if (localOn != device?.id && LocalModels.of(device, agent, model)?.state == LocalModelState.GONE) "" else model
 
     /** Its choices, for after Android ended the app. */
-    val saved get() = SavedPick(project.id, device?.id, touched, chosenAgent.name, chosenAccount, chosenModel, effort, localOn)
+    val saved get() = SavedPick(project.id, device?.id, touched, chosenAgent.name, chosenAccount, chosenModel, effort, localOn, own.mode(agent)?.takeIf { it != ChatMode.FULL_ACCESS }?.name)
 
     /** As it was when Android ended the app. Without its device, the user has to choose one. */
     fun restore(saved: SavedPick) {
         device = session.devices.firstOrNull { it.id == saved.device }
+        own = OwnMode(ChatMode.entries.firstOrNull { it.name == saved.mode })
         if (!saved.touched) return
         touched = true
         chosenAgent = ChatAgent.entries.firstOrNull { it.name == saved.agent } ?: return

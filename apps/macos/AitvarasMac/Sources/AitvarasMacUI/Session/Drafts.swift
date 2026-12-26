@@ -13,6 +13,8 @@ final class Draft {
     var staged: [StagedAttachment] = [] { didSet { if staged != oldValue { changed(self) } } }
     /// Where and on what a new chat's first message goes.
     var pick = NewChatPick() { didSet { if pick != oldValue { changed(self) } } }
+    /// The mode chosen for a new chat. It goes when the app closes.
+    var mode: NewChatMode?
     /// Send is on its way.
     var sending = false
     /// The chat's draft this one went into when its chat started.
@@ -34,6 +36,12 @@ final class Draft {
     func prepend(_ text: String) {
         guard !text.isEmpty else { return }
         self.text = self.text.isEmpty ? text : text + "\n" + self.text
+    }
+
+    /// A mode chosen for a new chat stays with what is written. Without that,
+    /// the next one starts in the usual mode.
+    func forgetUnusedMode() {
+        if !hasText, staged.isEmpty { mode = nil }
     }
 
     /// Sends what is written now. Only when `work` got it through does it
@@ -59,6 +67,20 @@ final class Draft {
             case .ready(let view): attachments.contains(view.id)
             }
         }
+    }
+}
+
+/// The mode the user chose for a new chat, and for what.
+struct NewChatMode: Equatable {
+    let choice: ModeChoice
+    let place: Place
+    /// The chat was to run on a local model.
+    let onPi: Bool
+
+    /// It holds for that device. Full access also goes when the user changes
+    /// between a local model and another agent: only there it keeps the sandbox.
+    func kept(on place: Place, onPi: Bool) -> NewChatMode? {
+        place == self.place && (choice.mode != .fullAccess || onPi == self.onPi) ? self : nil
     }
 }
 

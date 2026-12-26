@@ -646,7 +646,8 @@ and the new chat's come back, the latter with what was picked for it.
     The newest characters fade in; the word being written is laid out whole,
     so words never jump to the next line. Code shows line by line, tables
     row by row, formulas and pictures fade in whole. Progress notes
-    animate too.
+    animate too. A window that can't be seen draws nothing; an answer
+    that hadn't fully appeared shows whole once the next one comes.
   - **End and Stop.** When the message is stored (or the turn is stopped
     and its text stored), the row finishes the reveal within 0.3 seconds
     and then looks exactly like the stored row, height included.

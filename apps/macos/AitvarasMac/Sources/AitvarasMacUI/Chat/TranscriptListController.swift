@@ -197,6 +197,7 @@ public final class TranscriptListController: NSObject {
         let rowsBefore = window.rows
         let hadStreaming = window.streaming != nil
         let change = window.apply(patches)
+        let appearing = revealing?.seq
         let streamRowChanged = updateAnswer(change)
         state.newer = window.newer
         state.total = window.total
@@ -212,11 +213,17 @@ public final class TranscriptListController: NSObject {
             panelViews.removeAll()
         }
         // A panel's news redraws the panel, not its row.
-        let redraw = change.updated.filter { seq in
+        var redraw = change.updated.filter { seq in
             guard let old = rowsBefore.first(where: { $0.seq == seq }),
                   let index = window.index(of: seq) else { return true }
             let new = window.rows[index]
             return old.item != new.item
+        }
+        // The next answer came before this one had appeared, as in a covered
+        // window, which draws no frames: it shows whole now.
+        if let appearing, revealing?.seq != appearing {
+            redraw.insert(appearing)
+            heights[appearing] = nil
         }
         // Rows coming back into the window may have changed while they were
         // out of it (the core sends them as new rows, not as updates).
@@ -280,7 +287,7 @@ public final class TranscriptListController: NSObject {
                     refresh(.streaming)
                 }
                 tableView.endUpdates()
-                let changed = moved.redraw.union(moved.resize).union(change.updated)
+                let changed = moved.redraw.union(moved.resize).union(change.updated).union(redraw)
                 if !changed.isEmpty {
                     tableView.noteHeightOfRows(withIndexesChanged: indexes(of: changed))
                     tableView.reloadData(

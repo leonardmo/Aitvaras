@@ -474,7 +474,9 @@ Built in the core (#509).
   for one model only, another chat's can push it out at once, so it tries three
   times. A context that can't be read fails the request.
 - **One request per model at a time,** across all chats. Stop, or the end of
-  the launch, ends the request at the server too and frees the model. A
+  the launch, ends the request at the server too and frees the model. Stop also
+  ends the wait for a model that still loads, so the next message, another
+  agent or Delete doesn't wait for it. A
   launch can have four more requests waiting.
 - **The other ports stay closed.** The sandbox opens only the launch's own port
   now. When D31's localhost is built, the ports of the listed servers have to be

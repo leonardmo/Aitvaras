@@ -13,6 +13,7 @@ use aitvaras_model::{ChatId, ProjectId};
 use aitvaras_tools::network::Commands;
 use aitvaras_tools::{CallState, Gateway, LaunchConnection, LaunchContext};
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 use crate::bridge::agent_name;
 use crate::launcher::is_executable;
@@ -47,6 +48,9 @@ pub struct ChatLaunch {
     /// The chat's model and effort; empty: the CLI's default (#282).
     pub model: String,
     pub effort: String,
+    /// The turn it starts for was stopped. A launch that still waits for its
+    /// model ends then: loading one can take minutes.
+    pub stopped: CancellationToken,
 }
 
 /// The gateway as chats use it.
@@ -157,6 +161,7 @@ mod tests {
             reviewer: None,
             model: String::new(),
             effort: String::new(),
+            stopped: CancellationToken::new(),
             edit_hook: None,
         };
         let spec = LaunchSpec::new("/", launch::Profile::default_home("default"));
