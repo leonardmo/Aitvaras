@@ -555,9 +555,15 @@ async fn settings_follow_the_new_key() {
     )
     .await
     .unwrap();
+    let (id, device): (ProjectId, _) = (project.parse().unwrap(), old.clone());
+    mac.store()
+        .write(move |ctx| ctx.set_project_created_on(id, &device))
+        .await
+        .unwrap();
     let says = |peer: &Peer, id: &str| {
         let s = peer.settings(&project);
         s.storage == StorageMode::OneDevice { device: id.into() }
+            && s.created_on.as_deref() == Some(id)
             && s.runs_on == RunsOn::Device { device: id.into() }
             && s.mirrors
                 == aitvaras_model::MirrorSetting::Selected {

@@ -63,12 +63,17 @@ impl WindowRequest {
                 (total.saturating_sub(rows - 1).max(1), total)
             }
             WindowRequest::Around { seq, before, after } => {
-                let half = u64::from(MAX_WINDOW_ROWS / 2);
+                // Each side gets half, and what the other one doesn't need:
+                // the rows of a long folded turn all lie on one side.
+                let most = u64::from(MAX_WINDOW_ROWS);
+                let before =
+                    u64::from(before).min((most / 2).max(most.saturating_sub(after.into())));
+                let after = u64::from(after).min(most - before);
                 // Not clamped to the end: the window stays where it was
                 // asked to be and fills as entries arrive, never moving.
                 let seq = seq.max(1);
-                let first = seq.saturating_sub(u64::from(before).min(half)).max(1);
-                let last = seq.saturating_add(u64::from(after).min(half)).min(total);
+                let first = seq.saturating_sub(before).max(1);
+                let last = seq.saturating_add(after).min(total);
                 (first, last)
             }
         };
@@ -436,5 +441,22 @@ mod tests {
         assert_eq!(around(12, 3, 3).range(10), Some((9, 10)));
         assert_eq!(around(0, 1, 1).range(10), Some((1, 2)));
         assert_eq!(around(5, 1, 1).range(0), None);
+    }
+
+    #[test]
+    fn one_side_of_a_window_gets_what_the_other_leaves() {
+        let around = |before, after| {
+            WindowRequest::Around {
+                seq: 5_000,
+                before,
+                after,
+            }
+            .range(10_000)
+        };
+        assert_eq!(around(1_600, 150), Some((3_400, 5_150)));
+        assert_eq!(around(150, 1_600), Some((4_850, 6_600)));
+        assert_eq!(around(u32::MAX, u32::MAX), Some((4_000, 6_000)));
+        assert_eq!(around(u32::MAX, 0), Some((3_000, 5_000)));
+        assert_eq!(around(0, u32::MAX), Some((5_000, 7_000)));
     }
 }

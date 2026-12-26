@@ -54,7 +54,7 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
         new.creating = true
         session.act {
             val id = try {
-                session.core.createProjectWith(NewProject(new.name.trim(), "", NewProjectFolder.Elsewhere)).id
+                session.core.createProjectWith(NewProject(new.name.trim(), "", NewProjectFolder.Elsewhere, device)).id
             } finally {
                 new.creating = false
             }

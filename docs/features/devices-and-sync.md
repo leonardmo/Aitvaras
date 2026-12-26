@@ -514,7 +514,8 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   be named. The core also knows "ask"; the Mac doesn't offer it yet.
   Nothing moves automatically when a Mac sleeps.
   - The picker offers the devices that have the project's folder (this Mac
-    first). A project that lives on one device runs its chats only there.
+    first). Which one is preselected: [projects.md](projects.md), "New chats
+    run on". A project that lives on one device runs its chats only there.
   - The sidebar shows every device's chats under their project, marked
     with the device. In an open chat the device chip names where it runs;
     choosing another device opens the Move sheet.

@@ -1,5 +1,8 @@
 package app.aitvaras.android.ui.chat
 
+import androidx.compose.runtime.CompositionLocalProvider
+import app.aitvaras.android.session.cardCount
+import app.aitvaras.android.session.waits
 import uniffi.aitvaras_viewmodels.ProposalChangeView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -85,6 +88,15 @@ import uniffi.aitvaras_viewmodels.WorkerState
  */
 @Composable
 fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcript: Transcript) {
+    val counted = countedBelow(device, chat, transcript)
+    val above = transcript.waiting.size
+
+    /** Its place among all cards that wait here, after those in the transcript. */
+    @Composable
+    fun Counted(id: String, card: @Composable () -> Unit) {
+        val index = counted.indexOf(id)
+        CompositionLocalProvider(LocalCardCount provides if (index < 0) null else cardCount(above + index, above + counted.size), content = card)
+    }
     val live = transcript.live
     val core = device.core
     val overBudget = live?.handover?.takeIf { it.card != null }
@@ -97,11 +109,18 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = T.Space.sm),
         verticalArrangement = Arrangement.spacedBy(T.Space.sm),
     ) {
-        if (worker != null) key(worker.id) { WorkerStart(worker) { session.act { core.decideWorker(worker.creator, worker.id, it) } } }
-        for (proposal in proposals) key(proposal.id, proposal.revision) { Proposal(session, core, proposal) }
-        for (card in waiting) key(card.id) { WaitingCardView(session, device, card, remember { CardInputs() }) }
+        if (worker != null) key(worker.id) { Counted(worker.id) { WorkerStart(worker) { session.act { core.decideWorker(worker.creator, worker.id, it) } } } }
+        for (proposal in proposals) key(proposal.id, proposal.revision) { Counted(proposal.id) { Proposal(session, core, proposal) } }
+        for (card in waiting) key(card.id) { Counted(card.id) { WaitingCardView(session, device, card, remember { CardInputs() }) } }
         if (live != null) overBudget?.let { Handover(it) { choice -> session.answerHandover(device, chat, live, choice) } }
     }
+}
+
+/** The cards below the transcript that count, in their order. The catch-up belongs to the message beside it. */
+internal fun countedBelow(device: PairedDevice, chat: String, transcript: Transcript): List<String> {
+    val live = transcript.live
+    return listOfNotNull(live?.worker?.takeIf { it.creator == chat && it.state == WorkerState.DRAFT }?.id) +
+        live?.proposals.orEmpty().filter { it.waits }.map { it.id } + Approvals.outsideTranscript(device.waitingCards, chat, transcript.rows).map { it.id }
 }
 
 object WorkerWords {
@@ -193,26 +212,14 @@ internal fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView
     }
     AskCard(
         R.drawable.sym_tune,
-        when (proposal.status) {
-            "approved" -> "Configuration proposal approved"
-            "rejected" -> "Configuration proposal rejected"
-            else -> "Review configuration changes"
-        },
-        when {
-            pending && proposal.revision > 1u -> "The previous values changed. Review this updated proposal."
-            proposal.status == "rejected" && proposal.mayRepeat -> "The agent can draft this proposal again."
-            else -> null
-        },
+        // Declined, it is a line in the turn's details; accepted, it stays only while a server needs the user.
+        if (pending) "Review configuration changes" else "Configuration proposal approved",
+        if (pending && proposal.revision > 1u) "The previous values changed. Review this updated proposal." else null,
         if (pending) CardTone.NeedsYou else CardTone.Quiet,
-        when {
-            pending -> listOf(
-                CardButton("Reject", ButtonKind.Secondary, needsReady = false) { decide(false) },
-                CardButton("Approve", ButtonKind.Primary) { decide(true) },
-            )
-            proposal.status == "rejected" && !proposal.mayRepeat ->
-                listOf(CardButton("Allow Proposal Again", ButtonKind.Secondary) { session.act { core.allowProposalAgain(proposal.id, proposal.revision) } })
-            else -> emptyList()
-        },
+        if (pending) listOf(
+            CardButton("Reject", ButtonKind.Secondary, needsReady = false) { decide(false) },
+            CardButton("Approve", ButtonKind.Primary) { decide(true) },
+        ) else emptyList(),
         inputs,
         ready = !pending || proposal.fields.none { credentials[it].isNullOrEmpty() },
         body = {

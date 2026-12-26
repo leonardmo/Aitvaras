@@ -1,6 +1,5 @@
 package app.aitvaras.android.ui.chat
 
-import androidx.compose.ui.graphics.lerp
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +30,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -62,6 +64,9 @@ import app.aitvaras.tokens.AitvarasTokens as T
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.QuestionOptionView
 import uniffi.aitvaras_viewmodels.QuestionView
+
+/** "1 of 3" in the head of a card, where several wait in one chat. */
+val LocalCardCount = compositionLocalOf<String?> { null }
 
 enum class CardTone { NeedsYou, Risk, Quiet }
 
@@ -105,10 +110,12 @@ fun AskCard(
             horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
         ) {
             CardTile(symbol, tone)
+            val count = LocalCardCount.current
             Column(Modifier.weight(1f)) {
                 Text(title, Modifier.semantics { heading() }, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold))
                 if (!subtitle.isNullOrEmpty()) Text(subtitle, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
+            if (count != null) Text(count, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().steady())
         }
         if (body != null) Box(Modifier.fillMaxWidth().padding(horizontal = T.Space.lg).padding(bottom = 14.dp)) { body() }
         if (buttons.isNotEmpty()) Answers(buttons, inputs, ready)
@@ -177,7 +184,7 @@ private fun Answers(buttons: List<CardButton>, inputs: CardInputs, ready: Boolea
 @Composable
 fun RequestBody(request: RequestContent) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch))) {
-        request.stopped?.let { RiskLine(R.drawable.sym_visibility, "The reviewer stopped this: $it", "The reviewer stopped this: $it") }
+        request.stopped?.let { RiskLine(R.drawable.sym_back_hand, "The reviewer stopped this: $it", "The reviewer stopped this: $it") }
         request.unreviewed?.let { NoteLine(R.drawable.sym_visibility, it) }
         val terminal = request.command != null
         val well = if (terminal) Modifier.background(terminalGround()) else Modifier.background(T.Color.Surface.cardWell())
@@ -237,6 +244,19 @@ private fun NoteLine(@DrawableRes symbol: Int, text: AnnotatedString) {
     }
 }
 
+/** What a call may do or did, under its line: the sign in the column of the call's own, and the words. No ground of its own. */
+@Composable
+fun RiskMark(@DrawableRes symbol: Int, text: String, spoken: String = text) {
+    Row(
+        Modifier.padding(bottom = T.Space.xs).semantics(mergeDescendants = true) { contentDescription = spoken },
+        horizontalArrangement = Arrangement.spacedBy(T.Space.sm),
+    ) {
+        Box(Modifier.width(T.Icon.frameMd), contentAlignment = Alignment.Center) { Symbol(symbol, tint = T.Color.Risk.text(), size = T.Icon.frameSm) }
+        Text(text, color = T.Color.Risk.text(), style = TypeRole.Footnote.style(T.FontWeight.medium))
+    }
+}
+
+/** What is risky about a request, on the edge of its body: whoever shows it alone rounds it. */
 @Composable
 fun RiskLine(@DrawableRes symbol: Int, text: String, spoken: String) {
     Row(

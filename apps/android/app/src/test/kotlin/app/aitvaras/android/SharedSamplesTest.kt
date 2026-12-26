@@ -85,6 +85,7 @@ import uniffi.aitvaras_viewmodels.Markdown
 import uniffi.aitvaras_viewmodels.MdBlock
 import uniffi.aitvaras_viewmodels.MdBlockKind
 import uniffi.aitvaras_viewmodels.MdSpan
+import uniffi.aitvaras_viewmodels.MemoryRow
 import uniffi.aitvaras_viewmodels.MemoryUndoView
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsPatch
@@ -226,6 +227,10 @@ class SharedSamplesTest {
         override fun cancelMessage(id: String) = Unit
         override fun undoMemory(change: MemoryUndoView) = Unit
         override fun openMemory() = Unit
+        override fun forgetMemory(memory: MemoryRow) = Unit
+        override fun editMemory(memory: MemoryRow) = Unit
+        override val allowProposalAgain: ((String, UInt) -> Unit)? = null
+        override val stopAndContinue: (() -> Unit)? = null
         override fun openFile(seq: ULong, file: AttachmentView) = Unit
         override val filesStayOn: String? = null
     }

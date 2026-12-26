@@ -87,6 +87,10 @@ pub struct ProjectSettings {
     /// launch. Written only by the user; empty for none.
     #[serde(default)]
     pub instructions: String,
+    /// The device (mesh ID, hex) the project was started for: where it got
+    /// its first folder. None for General and older projects.
+    #[serde(default)]
+    pub created_on: Option<String>,
 }
 
 /// "Always allow in this project": an exact grant for one tool definition in

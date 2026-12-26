@@ -22,6 +22,7 @@ expect "design" design/components/composer.md
 expect "design" design/PRINCIPLES.md docs/README.md
 expect "design" design/tokens/size.tokens.json
 expect "design mac android" design/samples.json
+expect "design mac android" design/turns.json
 expect "design mac" design/generated/swift/AitvarasMotion.swift
 expect "design android" design/generated/kotlin/app/aitvaras/tokens/AitvarasMotion.kt
 expect "design mac" apps/macos/AitvarasMac/Sources/AitvarasMacUI/Chat/TurnPanel.swift

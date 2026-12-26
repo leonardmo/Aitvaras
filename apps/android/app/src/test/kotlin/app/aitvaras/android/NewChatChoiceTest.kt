@@ -31,6 +31,7 @@ import uniffi.aitvaras_viewmodels.DevicesPatch
 import uniffi.aitvaras_viewmodels.ModelServerRow
 import uniffi.aitvaras_viewmodels.NewChatDefaultsView
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStorage
 import uniffi.aitvaras_viewmodels.ProjectsPatch
 import uniffi.aitvaras_viewmodels.SignInState
 
@@ -168,6 +169,21 @@ class NewChatChoiceTest {
         after.restore(SavedPlace(null, null, "", before.newDraft, before.newPick))
         after.startNewChat("general")
         assertEquals(ChatAgent.PI, after.starts("b").agent)
+    }
+
+    /** projects.md, "New chats run on". */
+    @Test
+    fun aNewChatStartsWhereItsProjectWasCreatedOrItsFilesStay() {
+        val session = session(emptyList(), emptyList())
+        val other = ProjectRow("other", "other", false, null, null, null, null, null)
+        fun starts(project: ProjectRow): String? {
+            phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(project))))
+            session.startNewChat("other")
+            return session.newChat!!.device?.id.also { session.leaveNewChat() }
+        }
+        assertEquals("a", starts(other.copy(createdOn = "a")))
+        assertEquals("b", starts(other.copy(createdOn = "b")))
+        assertEquals("b", starts(other.copy(createdOn = "a", storage = ProjectStorage.OneDevice("b"))))
     }
 
     @Test

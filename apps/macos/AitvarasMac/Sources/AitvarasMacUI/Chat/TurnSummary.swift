@@ -68,7 +68,7 @@ struct TurnSummary: View {
     }
 
     /// "7 commands  1:44"
-    private var meta: String {
+    var meta: String {
         var parts: [String] = []
         if activity.commands > 0 { parts.append(Self.count(Int(activity.commands), "command")) }
         if let time = model.elapsed(at: model.clock()) { parts.append(time) }

@@ -222,7 +222,7 @@ private const val MAX_TEXT = 600
  * is sent, so a change an agent made meanwhile to another field stays.
  */
 @Composable
-private fun MemorySheet(session: Session, memory: MemoryRow?, close: () -> Unit) = Sheet(if (memory == null) "Add memory" else "Edit memory", close) {
+internal fun MemorySheet(session: Session, memory: MemoryRow?, close: () -> Unit) = Sheet(if (memory == null) "Add memory" else "Edit memory", close) {
     var title by remember { mutableStateOf(memory?.title.orEmpty()) }
     var text by remember { mutableStateOf(memory?.text.orEmpty()) }
     var project by remember { mutableStateOf(memory?.projectId) }

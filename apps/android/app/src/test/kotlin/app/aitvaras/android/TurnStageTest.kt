@@ -12,9 +12,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import uniffi.aitvaras_viewmodels.ActivityEntry
 import uniffi.aitvaras_viewmodels.ActivityKind
+import uniffi.aitvaras_viewmodels.StuckKind
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
+import uniffi.aitvaras_viewmodels.TurnStuck
 
 @RunWith(RobolectricTestRunner::class)
 class TurnStageTest {
@@ -171,22 +173,31 @@ class TurnStageTest {
     }
 
     @Test
-    fun theHistorySaysWhatItLeavesOut() {
-        assertEquals("3 earlier calls not shown", TurnWords.earlier(turn(call(1), all = 4)))
-        assertEquals("1 earlier call not shown", TurnWords.earlier(turn(call(1), all = 2)))
-        assertEquals(null, TurnWords.earlier(turn(call(1))))
+    fun thePillSaysWhatItDoesNow() {
+        assertNull("the title says it", TurnWords.doing(turn(phase = TurnPhase.WAITING, narration = "Looks around")))
+        assertEquals("Looks around", TurnWords.doing(turn(narration = "Looks around")))
+        val stuck = turn(narration = "Looks around").copy(stuck = TurnStuck(StuckKind.SILENT, 1_000uL, null))
+        assertNull(TurnWords.doing(stuck))
+        assertEquals("No sign of life for 2:14", TurnWords.title(stuck, 135_000))
+        assertEquals("No network", TurnWords.title(stuck.copy(stuck = TurnStuck(StuckKind.SILENT, 1_000uL, "No network")), 135_000))
+        assertEquals("over, nothing is stuck", "Stopped", TurnWords.title(stuck.copy(phase = TurnPhase.STOPPED), 135_000))
     }
 
     @Test
-    fun thePillSaysWhatWasDone() {
-        val done = TurnPhase.FINISHED
-        assertEquals("Read 2 files, edited 1", TurnWords.doing(turn(call(1), call(2), call(3, kind = ActivityKind.EDIT), phase = done, files = 1)))
-        assertEquals("Ran 1 command", TurnWords.doing(turn(call(1, kind = ActivityKind.TERMINAL), phase = done)))
-        // Parts of a longer turn wouldn't add up.
-        assertEquals("80 tool calls", TurnWords.doing(turn(call(1), phase = done, all = 80)))
-        assertEquals("0 tool calls", TurnWords.doing(turn(phase = done)))
-        assertEquals("The beds are watered", TurnWords.doing(turn(phase = done, narration = "Finished: the beds are watered")))
-        assertEquals("Waiting for you", TurnWords.doing(turn(phase = TurnPhase.WAITING, narration = "Looks around")))
-        assertEquals("Looks around", TurnWords.doing(turn(narration = "Looks around")))
+    fun aLongCallShowsHowLongItRuns() {
+        val running = turn(call(1).copy(at = 5u), narration = "Looks around").copy(startedMs = 1_000uL)
+        assertNull("not worth telling yet", TurnWords.runningCall(running, 15_000))
+        assertEquals("Read: file 1" to "0:10", TurnWords.runningCall(running, 16_000))
+        assertNull(TurnWords.runningCall(running.copy(phase = TurnPhase.WAITING), 60_000))
+        assertNull("its time isn't known", TurnWords.runningCall(turn(call(1)), 60_000))
+    }
+
+    @Test
+    fun callsSayWhatCameOfThem() {
+        assertEquals("failed", TurnWords.outcome(call(1, ToolRowState.FAILED)))
+        assertEquals("8 results", TurnWords.outcome(call(1, ToolRowState.SUCCEEDED).copy(result = "8 results")))
+        assertNull(TurnWords.outcome(call(1, ToolRowState.SUCCEEDED)))
+        assertEquals("Searched the web: file 1", TurnWords.label(call(1).copy(label = "Searched the web")))
+        assertEquals("the last four that are over", listOf(2, 3, 4, 5), TurnWords.recentCalls(turn(*Array(6) { call(it + 1, if (it == 5) ToolRowState.RUNNING else ToolRowState.SUCCEEDED) })).map { it.seq.toInt() })
     }
 }

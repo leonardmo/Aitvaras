@@ -26,6 +26,19 @@ class NewChatTest {
         assertEquals(server, pick(listOf(mac, server), NewChatsRunOn.Device("gone")))
     }
 
+    /** projects.md, "New chats run on": not the first in the list, also while its folder is on its way or it is away. */
+    @Test
+    fun aProjectStartsOnTheDeviceItWasCreatedOn() {
+        fun pick(folders: Set<String>, createdOn: String?, runsOn: NewChatsRunOn? = NewChatsRunOn.ThisDevice) =
+            NewChat.preferred(listOf(server, mac), runsOn, Device::id, Device::online, createdOn) { it.id in folders }
+        assertEquals("both have a folder", mac, pick(setOf("mac", "server"), "mac"))
+        assertEquals("nobody has one yet", mac, pick(emptySet(), "mac"))
+        assertEquals("its folder was taken away", server, pick(setOf("server"), "mac"))
+        assertEquals("the setting comes first", server, pick(setOf("mac", "server"), "mac", NewChatsRunOn.Device("server")))
+        assertEquals("an older project runs where its folder is", mac, pick(setOf("mac"), null))
+        assertEquals("a device that is gone", server, pick(setOf("mac", "server"), "gone"))
+    }
+
     @Test
     fun withNothingOnlineItStillNamesADevice() {
         assertEquals(mac, pick(listOf(mac), null))

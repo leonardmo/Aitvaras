@@ -1,39 +1,59 @@
 package app.aitvaras.android
 
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.PanelMemory
+import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.chat.RowActions
+import app.aitvaras.android.ui.chat.Rows
 import app.aitvaras.android.ui.chat.TranscriptRowView
 import app.aitvaras.android.ui.chat.TurnPanel
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.aitvaras_viewmodels.ActivityEntry
 import uniffi.aitvaras_viewmodels.ActivityKind
+import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.Markdown
+import uniffi.aitvaras_viewmodels.MarkerTone
+import uniffi.aitvaras_viewmodels.MdBlock
+import uniffi.aitvaras_viewmodels.MdBlockKind
+import uniffi.aitvaras_viewmodels.StuckKind
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TranscriptItem
+import uniffi.aitvaras_viewmodels.TranscriptLive
+import uniffi.aitvaras_viewmodels.TranscriptPatch
 import uniffi.aitvaras_viewmodels.TranscriptRow
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
+import uniffi.aitvaras_viewmodels.TurnStuck
 
 /** What the panel draws in its first frame. */
 @RunWith(RobolectricTestRunner::class)
@@ -43,20 +63,103 @@ class TurnPanelTest {
     @get:Rule
     val compose = createComposeRule()
 
-    /** Through the row, as the chat shows it. */
+    /** Through the list, as the chat shows it. */
     @Test
     fun aChatOpenedAgainKeepsItsPanelOpen() {
         val turn = TurnActivity(TurnPhase.WORKING, true, emptyList(), emptyList(), 0u, 0u, null, null, 0uL, null, 1uL)
         val row = TranscriptRow(1uL, TranscriptItem.User("Go", true, emptyList()), activity = turn)
+        val transcript = Transcript { }
+        transcript.apply(listOf(TranscriptPatch.Reset(listOf(row), 1uL, 0uL, TranscriptLive(state = ChatState.RUNNING, queue = emptyList(), stop = null, nextWakeupMs = null), null)))
         val actions = object : RowActions by FollowTest.None {
             override val panels = PanelMemory()
         }
         var visit by mutableStateOf(0)
-        compose.setContent { AitvarasTheme(dark = false) { key(visit) { TranscriptRowView(row, { CardInputs() }, actions) } } }
-        compose.onAllNodesWithText("History").assertCountEquals(0)
+        compose.setContent { AitvarasTheme(dark = false) { key(visit) { Rows(transcript, null, { CardInputs() }, actions) } } }
+        compose.onAllNodesWithText("Tool calls land here").assertCountEquals(0)
         actions.panels.opened(turn, true)
         visit = 1
-        compose.onNodeWithText("History").assertExists()
+        compose.onNodeWithText("Tool calls land here").assertExists()
+    }
+
+    /** activity-panel.md, "Details" and "Place". */
+    @Test
+    fun detailsShowTheTurnsRowsAboveItsSummary() {
+        val turn = TurnActivity(TurnPhase.FINISHED, true, emptyList(), emptyList(), 1u, 0u, "Finished: watered.", null, 1uL, 7_001uL, 0uL, first = 1uL, below = 2uL)
+        val transcript = Transcript { }
+        fun marker(seq: Int, text: String, details: Boolean = false) = TranscriptRow(seq.toULong(), TranscriptItem.Marker(text, MarkerTone.INFO), details = details)
+        val rows = listOf(TranscriptRow(1uL, TranscriptItem.User("Go", true, emptyList()), activity = turn), marker(2, "the call", details = true), marker(3, "the answer"))
+        transcript.apply(listOf(TranscriptPatch.Reset(rows, 3uL, 0uL, TranscriptLive(state = ChatState.FINISHED, queue = emptyList(), stop = null, nextWakeupMs = null), null)))
+        compose.setContent { AitvarasTheme(dark = false) { Rows(transcript, null, { CardInputs() }, FollowTest.None) } }
+        compose.onAllNodesWithText("the call").assertCountEquals(0)
+        compose.onNodeWithText("Watered.").assertExists()
+        compose.onNodeWithText("Details").performClick()
+        fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+        assertTrue("above the summary", top("Go") < top("the call") && top("the call") < top("Watered.") && top("Watered.") < top("the answer"))
+        compose.onNodeWithText("Details").performClick()
+        compose.onAllNodesWithText("the call").assertCountEquals(0)
+    }
+
+    /** The pill still lies behind the open panel: a tap goes to what is seen. */
+    @Test
+    fun anOpenPanelClosesAtItsHead() {
+        val turn = TurnActivity(TurnPhase.WORKING, true, emptyList(), emptyList(), 0u, 0u, null, null, 0uL, null, 1uL)
+        compose.setContent { AitvarasTheme(dark = false) { TurnPanel(turn, Modifier.testTag("turn"), starts = true, memory = PanelMemory()) } }
+        for (part in listOf(0.2f, 0.5f, 0.95f)) {
+            compose.onNodeWithText("Tool calls land here").assertExists()
+            compose.onNodeWithTag("turn").performTouchInput { click(Offset(width * part, 20.dp.toPx())) }
+            compose.onAllNodesWithText("Tool calls land here").assertCountEquals(0)
+            compose.onNodeWithTag("turn").performTouchInput { click(Offset(width * 0.3f, 20.dp.toPx())) }
+        }
+    }
+
+    /** A long output shows its end, and all of it when asked or when Find is at it. */
+    @Test
+    fun aLongOutputOpens() {
+        val row = TranscriptRow(1uL, TranscriptItem.Command("make", (1..30).joinToString("\n") { "line $it" }))
+        var found by mutableStateOf(false)
+        compose.setContent { AitvarasTheme(dark = false) { TranscriptRowView(row, { CardInputs() }, FollowTest.None, found) } }
+        fun shown(line: String) = compose.onAllNodesWithText("$line\n", substring = true).fetchSemanticsNodes().size
+        assertEquals(0, shown("line 2"))
+        compose.onNodeWithText("Show all").performClick()
+        assertEquals(1, shown("line 2"))
+        compose.onNodeWithText("Show less").performClick()
+        assertEquals(0, shown("line 2"))
+        found = true
+        compose.waitForIdle()
+        assertEquals(1, shown("line 2"))
+    }
+
+    /** transcript-and-cards.md, "Code and pictures". */
+    @Test
+    fun codeOfAnAnswerCanBeCopied() {
+        val code = "let a = 1\nlet b = 2"
+        val answer = Markdown("", listOf(MdBlock(0u, 0u, null, MdBlockKind.Code("rust", code, false))))
+        compose.setContent { AitvarasTheme(dark = false) { TranscriptRowView(TranscriptRow(1uL, TranscriptItem.Assistant(answer, false)), { CardInputs() }, FollowTest.None) } }
+        compose.onNodeWithText("rust").assertExists()
+        compose.onNodeWithText("Copy").performClick()
+        val clipboard = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+        assertEquals(code, clipboard.primaryClip!!.getItemAt(0).text.toString())
+        compose.onNodeWithText("Copied").assertExists()
+    }
+
+    /** Only silence can be ended here, and only where the chat runs. */
+    @Test
+    fun aSilentTurnOffersToStopAndContinue() {
+        fun turn(kind: StuckKind) =
+            TurnActivity(TurnPhase.WORKING, false, emptyList(), emptyList(), 0u, 0u, null, null, 1uL, null, 0uL, stuck = TurnStuck(kind, System.currentTimeMillis().toULong(), null))
+        var stops = 0
+        var kind by mutableStateOf(StuckKind.entries.first { it != StuckKind.SILENT })
+        var live by mutableStateOf(true)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { AitvarasTheme(dark = false) { TurnPanel(turn(kind), stop = if (live) ({ stops++; Unit }) else null) } }
+        compose.onAllNodesWithText("Stop and continue").assertCountEquals(0)
+        kind = StuckKind.SILENT
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithText("Stop and continue").performClick()
+        assertTrue("$stops", stops == 1)
+        live = false
+        compose.mainClock.advanceTimeBy(100)
+        compose.onAllNodesWithText("Stop and continue").assertCountEquals(0)
     }
 
     /** activity-panel.md, "Once, and only while it is watched". */

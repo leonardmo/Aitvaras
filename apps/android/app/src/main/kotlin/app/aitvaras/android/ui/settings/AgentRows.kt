@@ -1,6 +1,5 @@
 package app.aitvaras.android.ui.settings
 
-import app.aitvaras.android.ui.LineButton
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -41,6 +42,7 @@ import app.aitvaras.android.ui.AskText
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.Group
 import app.aitvaras.android.ui.GroupNote
+import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.MenuRow
 import app.aitvaras.android.ui.Next
@@ -230,7 +232,7 @@ private fun SignInSteps(session: Session, signIns: SignIns, login: LoginRow) {
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
-        signIns.problem(login)?.let { RiskLine(R.drawable.sym_warning, it, it) }
+        signIns.problem(login)?.let { Box(Modifier.clip(RoundedCornerShape(T.Radius.smTouch))) { RiskLine(R.drawable.sym_warning, it, it) } }
         val host = login.linkHost
         if (host != null && login.link != null) {
             Column {

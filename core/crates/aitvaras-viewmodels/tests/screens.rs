@@ -381,6 +381,7 @@ async fn a_project_is_created_with_its_folder_or_not_at_all() {
         name: name.into(),
         instructions: instructions.into(),
         folder,
+        device: None,
     };
 
     let picked = tempfile::tempdir().unwrap();
@@ -527,6 +528,7 @@ async fn a_new_project_gets_a_default_folder_of_its_own() {
         name: name.into(),
         instructions: String::new(),
         folder: NewProjectFolder::Default,
+        device: None,
     };
     let projects = home.join("Aitvaras").join("Projects");
 

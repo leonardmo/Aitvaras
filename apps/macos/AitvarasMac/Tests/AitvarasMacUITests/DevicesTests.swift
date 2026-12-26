@@ -143,6 +143,20 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(AppSession.places(macHasFolder: true, isGeneral: false, others: []), [.mac])
     }
 
+    /// projects.md, "New chats run on".
+    func testANewChatStartsOnThisMacOrWhereTheProjectWasCreated() {
+        let server = Place.device("server"), laptop = Place.device("laptop")
+        func start(_ offered: [Place], createdOn: Place?, without: [Place] = []) -> Place {
+            AppSession.defaultPlace(offered: offered, createdOn: createdOn) { !without.contains($0) }
+        }
+        XCTAssertEqual(start([.mac, server], createdOn: server), .mac)
+        XCTAssertEqual(start([server, laptop], createdOn: laptop), laptop)
+        XCTAssertEqual(start([.mac, server, laptop], createdOn: laptop, without: [.mac]), laptop)
+        XCTAssertEqual(start([server, laptop], createdOn: laptop, without: [laptop]), server)
+        XCTAssertEqual(start([server, laptop], createdOn: nil), server)
+        XCTAssertEqual(start([.mac], createdOn: laptop), .mac)
+    }
+
     /// Without paired devices, every project's chats run on this Mac.
     func testWithoutDevicesEverythingRunsHere() async throws {
         try await until("General") { session.generalProjectId != nil }
