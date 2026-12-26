@@ -2,6 +2,7 @@ package app.aitvaras.android.ui.chat
 
 import androidx.annotation.DrawableRes
 import app.aitvaras.android.R
+import app.aitvaras.android.session.ToolNames
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -129,11 +130,7 @@ data class RequestContent(
         private fun withoutAgent(title: String) = title.removeSuffix(" (Claude Code)").removeSuffix(" (Codex)")
 
         /** "mcp__calendar__add_event" is "add_event (calendar)". */
-        fun plainName(tool: String): String {
-            val parts = tool.split("__")
-            if (parts.size < 3 || parts[0] != "mcp") return tool
-            return "${parts.drop(2).joinToString("__")} (${parts[1]})"
-        }
+        fun plainName(tool: String): String = ToolNames.plain(tool)
 
         /** A command as one shell line; arguments with spaces are quoted so that their borders can be seen. */
         fun commandLine(value: Any?): String? = when (value) {

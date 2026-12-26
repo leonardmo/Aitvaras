@@ -9,9 +9,11 @@ import app.aitvaras.tokens.AitvarasTokens as T
 import java.time.Duration
 import uniffi.aitvaras_viewmodels.ActivityEntry
 import uniffi.aitvaras_viewmodels.ActivityKind
+import uniffi.aitvaras_viewmodels.ActivityStepState
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
+import uniffi.aitvaras_viewmodels.TurnStuck
 
 val TurnPhase.isActive get() = this == TurnPhase.WORKING || this == TurnPhase.WAITING
 
@@ -178,22 +180,48 @@ class PanelMemory {
     }
 }
 
+/** Why the running turn doesn't get on (chat.md, "Is it really working?"). */
+val TurnActivity.stopsBy: TurnStuck? get() = if (phase == TurnPhase.WORKING) stuck else null
+
+/** Whether there is anything to list. */
+val TurnActivity.hasDetails get() = calls > 0u || entries.isNotEmpty() || below > first
+
+/** "0:07", "62:30". */
+fun clock(ms: Long): String {
+    val seconds = (ms / 1000).coerceAtLeast(0)
+    return "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
+/** What the panel, the pill and the summary say: the same as the Mac's `TurnPanelModel`. */
 object TurnWords {
-    fun name(entry: ActivityEntry) = if (entry.kind == ActivityKind.TERMINAL) "Terminal" else entry.name
+    /** Until a call shows how long it runs. */
+    private const val LONG_CALL = 10_000L
+    private const val FINISHED = "Finished:"
+
+    /** "Searched the web", "Terminal", "add_event (calendar)". */
+    fun name(entry: ActivityEntry) = entry.label ?: if (entry.kind == ActivityKind.TERMINAL) "Terminal" else ToolNames.plain(entry.name)
 
     fun label(entry: ActivityEntry) = if (entry.text.isEmpty() || entry.text == entry.name) name(entry) else "${name(entry)}: ${entry.text}"
 
-    /** The panel gets a turn's newest calls only. */
-    fun earlier(activity: TurnActivity): String? {
-        val missing = activity.calls.toInt() - activity.entries.count { it.kind != ActivityKind.NARRATION }
-        return if (missing > 0) "$missing earlier ${if (missing == 1) "call" else "calls"} not shown" else null
+    /** What came of a call, in a few words. */
+    fun outcome(entry: ActivityEntry) = when (entry.state) {
+        ToolRowState.FAILED -> "failed"
+        ToolRowState.DENIED -> "denied"
+        ToolRowState.NOT_RUN -> "not run"
+        ToolRowState.WAITING_FOR_APPROVAL -> "waiting for you"
+        else -> entry.result
     }
 
-    fun title(phase: TurnPhase) = when (phase) {
-        TurnPhase.WORKING, TurnPhase.WAITING -> "Working"
-        TurnPhase.FINISHED -> "Finished"
-        TurnPhase.STOPPED -> "Stopped"
-        TurnPhase.FAILED -> "Failed"
+    /** "No sign of life for 2:14" counts, so it needs the time. */
+    fun title(activity: TurnActivity, now: Long): String {
+        activity.stopsBy?.let { return it.note ?: "No sign of life for ${clock(now - it.sinceMs.toLong())}" }
+        return when (activity.phase) {
+            TurnPhase.WORKING -> "Working"
+            TurnPhase.WAITING -> "Waiting for you"
+            TurnPhase.FINISHED -> "Finished"
+            TurnPhase.STOPPED -> "Stopped"
+            TurnPhase.FAILED -> "Failed"
+        }
     }
 
     /** The newest sentence. The heading says "Finished" already. */
@@ -203,33 +231,39 @@ object TurnWords {
         return text.removePrefix(FINISHED).trim().replaceFirstChar { it.uppercase() }
     }
 
-    /** The pill's one line: what it is doing, or in short what it did. */
-    fun doing(activity: TurnActivity): String = when (activity.phase) {
-        TurnPhase.WAITING -> "Waiting for you"
-        TurnPhase.WORKING -> narration(activity) ?: activity.thinking?.trim()?.lines()?.lastOrNull { it.isNotBlank() } ?: "Working"
-        // This paragraph isn't in the chat, so the pill has to say it is there.
-        TurnPhase.FINISHED -> if (activity.narration?.startsWith(FINISHED) == true) narration(activity)!! else done(activity)
-        TurnPhase.STOPPED -> "Stopped"
-        TurnPhase.FAILED -> "Failed"
+    /** The pill's sentence. Nothing where the title says it all. */
+    fun doing(activity: TurnActivity): String? = if (activity.phase == TurnPhase.WAITING || activity.stopsBy != null) null else narration(activity)
+
+    /** The time the agent worked, without the time it waited for the user; null when it isn't known. */
+    fun elapsed(activity: TurnActivity, now: Long): String? =
+        activity.startedMs?.let { clock((activity.stoppedMs?.toLong() ?: now) - it.toLong() - activity.waitedMs.toLong()) }
+
+    /** "2 of 5  1:04". Nothing counts beside "No sign of life for". */
+    fun meta(activity: TurnActivity, now: Long): String {
+        val steps = activity.steps
+        return listOfNotNull(
+            if (steps.isEmpty()) null else "${steps.count { it.state == ActivityStepState.DONE }} of ${steps.size}",
+            if (activity.stopsBy == null) elapsed(activity, now) else null,
+        ).joinToString("  ")
     }
 
-    /** "Read 6 files, edited 2". */
-    private fun done(activity: TurnActivity): String {
-        val calls = activity.entries.filter { it.kind != ActivityKind.NARRATION }
-        // Only the newest calls are here: then the parts wouldn't add up.
-        if (calls.size.toUInt() < activity.calls || calls.isEmpty()) return count(activity.calls.toInt(), "tool call")
-        fun number(kind: ActivityKind) = calls.count { it.kind == kind }
-        val read = number(ActivityKind.READ)
-        val edited = activity.files.toInt()
-        val parts = listOfNotNull(
-            if (read > 0) "read ${count(read, "file")}" else null,
-            if (edited > 0) "edited " + (if (read > 0) "$edited" else count(edited, "file")) else null,
-            number(ActivityKind.TERMINAL).takeIf { it > 0 }?.let { "ran ${count(it, "command")}" },
-            number(ActivityKind.SEARCH).takeIf { it > 0 }?.let { count(it, "search", "searches") },
-            number(ActivityKind.WEB).takeIf { it > 0 }?.let { "opened ${count(it, "page")}" },
-        )
-        return parts.take(3).joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { count(calls.size, "tool call") }
+    /** How long a call has been running, once that is worth telling. */
+    fun runningTime(call: ActivityEntry, activity: TurnActivity, now: Long): String? {
+        val started = activity.startedMs ?: return null
+        val at = call.at ?: return null
+        val time = now - started.toLong() - at.toLong() * 1000
+        return if (call.state == ToolRowState.RUNNING && time >= LONG_CALL) clock(time) else null
     }
+
+    /** The call that runs now and its time, once that is worth telling. */
+    fun runningCall(activity: TurnActivity, now: Long): Pair<String, String>? {
+        if (activity.phase != TurnPhase.WORKING) return null
+        val call = activity.entries.lastOrNull { it.kind != ActivityKind.NARRATION && it.state == ToolRowState.RUNNING } ?: return null
+        return runningTime(call, activity, now)?.let { label(call) to it }
+    }
+
+    /** The last calls, oldest first, for the stage while the model tells nothing of its thinking. */
+    fun recentCalls(activity: TurnActivity) = activity.entries.filter { it.kind != ActivityKind.NARRATION && it.state != ToolRowState.RUNNING }.takeLast(4)
 
     fun batch(calls: List<ActivityEntry>): String {
         val size = calls.size
@@ -242,7 +276,14 @@ object TurnWords {
         }
     }
 
-    fun count(number: Int, one: String, more: String = "${one}s") = if (number == 1) "1 $one" else "$number $more"
+    fun count(number: Int, one: String) = if (number == 1) "1 $one" else "$number ${one}s"
+}
 
-    private const val FINISHED = "Finished:"
+object ToolNames {
+    /** "mcp__calendar__add_event" is "add_event (calendar)". */
+    fun plain(tool: String): String {
+        val parts = tool.split("__")
+        if (parts.size < 3 || parts[0] != "mcp") return tool
+        return "${parts.drop(2).joinToString("__")} (${parts[1]})"
+    }
 }

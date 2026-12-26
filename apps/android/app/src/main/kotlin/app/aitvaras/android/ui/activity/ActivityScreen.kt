@@ -1,7 +1,6 @@
 package app.aitvaras.android.ui.activity
 
 import android.text.format.DateFormat
-import java.util.Locale
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,6 +50,7 @@ import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.age
 import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
+import app.aitvaras.android.ui.chat.Warnings
 import app.aitvaras.android.ui.chat.monoText
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.diagonal
@@ -61,6 +61,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ActivityOutcome
 import uniffi.aitvaras_viewmodels.ActivityRow
@@ -185,7 +186,7 @@ private fun Entry(row: ActivityRow, found: Boolean) {
         ListRow(
             row.summary, ActivityWords.line(row.projectName, row.outcomeText), lead = { OutcomeTile(row.outcome) },
             below = {
-                if (row.warnings.isNotEmpty()) Text(row.warnings.joinToString(", "), color = T.Color.Risk.text(), style = TypeRole.Footnote.style())
+                Warnings(row.warnings)
                 if (open) SelectionContainer(Modifier.padding(top = T.Space.xs)) {
                     Text(listOfNotNull(row.tool, row.detail).joinToString("\n"), color = T.Color.Text.secondary(), style = monoText())
                 }

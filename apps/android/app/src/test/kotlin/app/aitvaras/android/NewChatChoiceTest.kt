@@ -31,6 +31,7 @@ import uniffi.aitvaras_viewmodels.DevicesPatch
 import uniffi.aitvaras_viewmodels.ModelServerRow
 import uniffi.aitvaras_viewmodels.NewChatDefaultsView
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStorage
 import uniffi.aitvaras_viewmodels.ProjectsPatch
 import uniffi.aitvaras_viewmodels.SignInState
 
@@ -209,6 +210,28 @@ class NewChatChoiceTest {
         chat.choose(session.projects.rows.first { it.id == "other" })
         chat.choose(opus)
         assertEquals(ChatMode.ASK, chat.mode)
+    }
+
+    /** projects.md, "New chats run on". */
+    @Test
+    fun aNewChatStartsWhereItsProjectWasCreatedOrItsFilesStay() {
+        val session = session(emptyList(), emptyList())
+        val other = ProjectRow("other", "other", false, null, null, null, null, null)
+        fun starts(project: ProjectRow): String? {
+            phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(project))))
+            session.startNewChat("other")
+            return session.newChat!!.device?.id.also { session.leaveNewChat() }
+        }
+        assertEquals("a", starts(other.copy(createdOn = "a")))
+        assertEquals("b", starts(other.copy(createdOn = "b")))
+        assertEquals("b", starts(other.copy(createdOn = "a", storage = ProjectStorage.OneDevice("b"))))
+
+        // "a" says nothing about its folder until it lets the phone in: the chat doesn't quietly go elsewhere.
+        fun folder(device: String, path: String?) = phone.remotes[device]!!.projects!!.onPatches(listOf(ProjectsPatch.Reset(listOf(other.copy(folder = path)))))
+        folder("b", "/home/user/other")
+        assertEquals("a", starts(other.copy(createdOn = "a")))
+        folder("a", null)
+        assertEquals("b", starts(other.copy(createdOn = "a")))
     }
 
     @Test

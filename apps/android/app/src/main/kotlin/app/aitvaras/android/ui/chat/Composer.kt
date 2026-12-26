@@ -395,7 +395,7 @@ private fun StopRow(stop: StopActions, turn: (TurnAction) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.xs), itemVerticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.padding(end = T.Space.xs), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
             Symbol(if (limit == null) R.drawable.sym_pause else R.drawable.sym_hourglass_empty, tint = T.Color.State.stopped(), size = T.Icon.frameSm)
-            Text(if (limit == null) "Stopped by you" else limitTitle(limit), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            Text(if (limit == null) stop.reason.ifEmpty { "Stopped by you" } else limitTitle(limit), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
         }
         if (limit == null) {
             if (stop.canRetry) LineButton("Retry") { turn(TurnAction.Retry(stop.afterSeq)) }
