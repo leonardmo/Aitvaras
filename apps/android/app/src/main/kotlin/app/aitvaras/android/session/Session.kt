@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.aitvaras_ffi.AitvarasCore
@@ -428,6 +429,11 @@ class Session(
     /** Connecting, or connected. */
     private var connects = false
 
+    /** Said where the devices would be; the app tries again when the user comes back to it. */
+    fun cantConnect(error: Exception) {
+        devicesProblem = error.words()
+    }
+
     /** Reads the device key and connects to the paired devices. After a failure it can be called again. */
     suspend fun connect(keys: DeviceKeyStore, peers: File, name: String, version: String) {
         if (connects) return
@@ -435,7 +441,7 @@ class Session(
         try {
             core.connectDevices(keys, peers.path, name, version)
         } catch (error: Exception) {
-            devicesProblem = error.words()
+            cantConnect(error)
             connects = false
             return
         }
@@ -523,8 +529,17 @@ class Session(
                 // No agents on the phone until the Android spike (#110).
                 AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false), notifier)
             }
-            return Session(core, notifier, files, main)
+            return over(core) { Session(core, notifier, files, main) }
         }
+
+        /** Whatever fails once the core is open closes it: else the next try finds the data in use. */
+        internal suspend fun over(core: AitvarasCore, screens: () -> Session): Session =
+            try {
+                screens()
+            } catch (error: Exception) {
+                withContext(NonCancellable) { runCatching { core.shutdown() } }
+                throw error
+            }
     }
 }
 
@@ -630,7 +645,7 @@ class PairedDevice(
 }
 
 /** The core's errors carry a sentence written for the user. */
-fun Exception.words(): String = when (this) {
+fun Throwable.words(): String = when (this) {
     is CoreException.NotFound -> text
     is CoreException.AlreadyDecided -> text
     is CoreException.Invalid -> text
@@ -644,5 +659,7 @@ fun Exception.words(): String = when (this) {
     is OpenException.UpdateFailed -> text
     is OpenException.Failed -> text
     is KeyStoreException.Unavailable -> text
+    // A panic of the core or a mistake of the app: its text may quote what it was working on.
+    is uniffi.aitvaras_ffi.InternalException, is uniffi.aitvaras_viewmodels.InternalException, is RuntimeException -> SOMETHING_WENT_WRONG
     else -> "That didn't work (${message ?: javaClass.simpleName})."
 }

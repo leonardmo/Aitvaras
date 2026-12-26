@@ -22,6 +22,7 @@ import android.provider.Settings
 import app.aitvaras.android.AitvarasApp
 import app.aitvaras.android.MainActivity
 import app.aitvaras.android.R
+import app.aitvaras.android.session.contained
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,7 +37,7 @@ import kotlinx.coroutines.launch
  * networks or slept for long.
  */
 class StayConnected : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + contained {})
     private val connectivity get() = getSystemService(ConnectivityManager::class.java)
 
     private val networks = object : ConnectivityManager.NetworkCallback() {
