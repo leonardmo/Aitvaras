@@ -379,7 +379,8 @@ impl ChatService {
         opened: Option<u64>,
     ) -> Result<(), ChatError> {
         let chat = session.chat;
-        if session.untouched.load(Ordering::SeqCst) {
+        // What a replacement stored is its own agent's, not this one's.
+        if session.untouched.load(Ordering::SeqCst) && !self.replaced(session) {
             self.store
                 .write(move |ctx| chats::forget_session(ctx, chat))
                 .await?;

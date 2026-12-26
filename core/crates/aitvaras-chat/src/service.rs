@@ -2135,10 +2135,7 @@ impl ChatService {
     /// Not from a session the chat has no more: its mode is an old one, and
     /// would replace what the agent that runs now was given.
     fn apply_mode(&self, session: &Session) {
-        let replaced = lock(&self.sessions)
-            .get(&session.chat)
-            .is_some_and(|current| !std::ptr::eq(Arc::as_ptr(current), session));
-        if replaced {
+        if self.replaced(session) {
             return;
         }
         // Held to the end, so two of these can't finish in each other's
@@ -4283,6 +4280,13 @@ impl ChatService {
             .entry(record.id)
             .or_insert_with(|| Self::new_session(record, backend))
             .clone()
+    }
+
+    /// Whether the chat runs on another session than `session` now.
+    fn replaced(&self, session: &Session) -> bool {
+        lock(&self.sessions)
+            .get(&session.chat)
+            .is_some_and(|current| !std::ptr::eq(Arc::as_ptr(current), session))
     }
 
     /// Whether `session` is still the chat's: a switch replaces it.
