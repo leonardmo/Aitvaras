@@ -10,6 +10,7 @@ use std::sync::Arc;
 use aitvaras_agents::launch::{self, GATEWAY_SERVER, LaunchSpec, LaunchToken, McpOrigin};
 use aitvaras_agents::{AgentKind, McpServerInfo};
 use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_store::restricted::Mark;
 use aitvaras_tools::network::Commands;
 use aitvaras_tools::{CallState, Gateway, LaunchConnection, LaunchContext};
 use tokio::sync::watch;
@@ -51,6 +52,8 @@ pub struct ChatLaunch {
     /// The turn it starts for was stopped. A launch that still waits for its
     /// model ends then: loading one can take minutes.
     pub stopped: CancellationToken,
+    /// Whether its text may go to a cloud model.
+    pub mark: Mark,
 }
 
 /// The gateway as chats use it.
@@ -163,6 +166,7 @@ mod tests {
             effort: String::new(),
             stopped: CancellationToken::new(),
             edit_hook: None,
+            mark: Default::default(),
         };
         let spec = LaunchSpec::new("/", launch::Profile::default_home("default"));
         for (kind, asks) in [

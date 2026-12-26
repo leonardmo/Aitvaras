@@ -300,7 +300,15 @@ impl AppHandler for AppRouter {
                     .core
                     .upgrade()
                     .ok_or("closing")?
-                    .accept_mail(Some(from), offer, nonce)
+                    .accept_mail(Some(from), offer, nonce, false)
+                    .await?
+            }
+            AppMessage::OfferRestrictedMail { offer, nonce } => {
+                self.client
+                    .core
+                    .upgrade()
+                    .ok_or("closing")?
+                    .accept_mail(Some(from), offer, nonce, true)
                     .await?
             }
             AppMessage::FetchMail { offer, nonce } => {
@@ -315,9 +323,11 @@ impl AppHandler for AppRouter {
                 project,
                 caller,
                 request,
+                restricted,
             } => {
                 let core = self.client.core.upgrade().ok_or("device shutting down")?;
-                core.serve_history(from, project, caller, request).await?
+                core.serve_history(from, project, caller, request, restricted)
+                    .await?
             }
             AppMessage::ProjectPresence { project } => {
                 let core = self.client.core.upgrade().ok_or("device shutting down")?;
@@ -351,6 +361,7 @@ impl AppHandler for AppRouter {
             m @ (AppMessage::MoveCheck { .. }
             | AppMessage::MoveOffer { .. }
             | AppMessage::PausedMoveOffer { .. }
+            | AppMessage::RestrictedMoveOffer { .. }
             | AppMessage::MoveFetch { .. }
             | AppMessage::MoveReady { .. }
             | AppMessage::MoveFailed { .. }

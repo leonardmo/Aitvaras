@@ -617,6 +617,10 @@ pub struct ModelAccess {
     pub images: bool,
     /// Whether the model can call tools.
     pub tools: bool,
+    /// The model counted as local when the launch got it. Everything that
+    /// decides about sensitive text goes by this; a launch without model
+    /// access of its own runs on a cloud model.
+    pub local: bool,
 }
 
 /// Everything that is fixed for the lifetime of one CLI process.

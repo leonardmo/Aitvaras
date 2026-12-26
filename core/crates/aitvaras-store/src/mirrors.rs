@@ -28,6 +28,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::chats::{self, ChatRecord, ChatStatus, StoredRow};
 use crate::error::StoreError;
+use crate::restricted::Mark;
 use crate::store::{Change, WriteCtx};
 
 /// A chat as devices announce it to each other: its owner, where its
@@ -46,6 +47,9 @@ pub struct Head {
     pub title: String,
     pub archived: Option<bool>,
     pub archive_sig: Option<Vec<u8>>,
+    /// `None`: the owner didn't say ([`Mark::UNKNOWN`]).
+    pub mark: Option<Mark>,
+    pub mark_sig: Option<Vec<u8>>,
     pub status: ChatStatus,
     pub mode: Mode,
     pub created_ms: u64,
@@ -85,14 +89,15 @@ pub struct Tombstone {
 }
 
 impl Head {
-    // An archive-aware signature upgrades a legacy head even if the
-    // owner has not written to this chat since upgrading.
-    fn key(&self) -> (u32, u64, u64, bool) {
+    // What an owner says only since it was updated upgrades a legacy head
+    // even if the owner has not written to this chat since.
+    fn key(&self) -> (u32, u64, u64, bool, bool) {
         (
             self.hops,
             self.rev,
             self.updated_ms,
             self.archived.is_some(),
+            self.mark.is_some(),
         )
     }
 }
@@ -103,9 +108,26 @@ pub struct Mirror {
     pub head: Head,
     /// This device's revision of the rows (for screens).
     pub local_rev: u64,
+    /// The copy is from before restricted chats, so it isn't one.
+    pub before_marks: bool,
 }
 
 impl Mirror {
+    pub fn mark(&self) -> Mark {
+        match self.head.mark {
+            Some(mark) => mark,
+            None if self.before_marks => Mark::default(),
+            None => Mark::UNKNOWN,
+        }
+    }
+
+    /// Whether the owner didn't say if the chat is restricted. Its text goes
+    /// to no agent then: one that got it would be restricted for good, and
+    /// maybe for nothing.
+    pub fn unsaid(&self) -> bool {
+        self.head.mark.is_none() && !self.before_marks
+    }
+
     /// The mirror in the shape of a chat of this device's own, for
     /// screens that show either.
     pub fn record(&self) -> ChatRecord {
@@ -140,6 +162,7 @@ impl Mirror {
             mode_before: None,
             full_access_for: Some(chats::FullAccessFor::Cli),
             full_access_open: false,
+            mark: self.mark(),
         }
     }
 }
@@ -171,7 +194,7 @@ pub struct MirrorRow {
 
 const MIRROR_COLUMNS: &str = "id, owner, owner_name, hops, project, agent, title, status, mode, \
      created_ms, updated_ms, owner_rev, rows, rev, branch, continued_from, continued_owner, \
-     cert, sig, handovers, archived, archive_sig";
+     cert, sig, handovers, archived, archive_sig, restricted, web_answer, mark_sig";
 
 fn chat_id(bytes: &[u8]) -> Result<ChatId, StoreError> {
     ChatId::from_slice(bytes).ok_or_else(|| StoreError::Corrupt("chat id".into()))
@@ -198,6 +221,14 @@ fn mirror(row: &rusqlite::Row<'_>) -> Result<Mirror, StoreError> {
             title: row.get(6)?,
             archived: row.get(20)?,
             archive_sig: row.get(21)?,
+            mark: match row.get(22)? {
+                Some(restricted) => Some(Mark {
+                    restricted,
+                    web: row.get(23)?,
+                }),
+                None => None,
+            },
+            mark_sig: row.get(24)?,
             status: ChatStatus::parse(&status)?,
             mode: Mode::parse(&mode)
                 .ok_or_else(|| StoreError::Corrupt(format!("mirror mode {mode:?}")))?,
@@ -214,13 +245,14 @@ fn mirror(row: &rusqlite::Row<'_>) -> Result<Mirror, StoreError> {
             },
         },
         local_rev: row.get::<_, i64>(13)? as u64,
+        before_marks: row.get(25)?,
     })
 }
 
 /// The mirror of `chat`, if this device holds one.
 pub fn get(conn: &Connection, chat: ChatId) -> Result<Option<Mirror>, StoreError> {
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT {MIRROR_COLUMNS} FROM mirrors WHERE id = ?1"
+        "SELECT {MIRROR_COLUMNS}, before_marks FROM mirrors WHERE id = ?1"
     ))?;
     let mut rows = statement.query(params![chat.as_bytes().as_slice()])?;
     match rows.next()? {
@@ -232,7 +264,7 @@ pub fn get(conn: &Connection, chat: ChatId) -> Result<Option<Mirror>, StoreError
 /// Every mirror held here, most recently active first.
 pub fn list(conn: &Connection) -> Result<Vec<Mirror>, StoreError> {
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT {MIRROR_COLUMNS} FROM mirrors ORDER BY updated_ms DESC, id DESC"
+        "SELECT {MIRROR_COLUMNS}, before_marks FROM mirrors ORDER BY updated_ms DESC, id DESC"
     ))?;
     let mut rows = statement.query([])?;
     let mut out = Vec::new();
@@ -269,6 +301,8 @@ pub fn own_heads(
             title: record.title,
             archived: Some(record.archived),
             archive_sig: None,
+            mark: Some(record.mark),
+            mark_sig: None,
             status: record.status,
             mode: record.mode,
             created_ms: record.created_ms,
@@ -364,12 +398,18 @@ pub fn plan(conn: &Connection, head: &Head) -> Result<Plan, StoreError> {
     let Some(held) = get(conn, head.chat)? else {
         return Ok(Plan::Rows { since: 0 });
     };
+    let before_marks = held.before_marks;
     let held = held.head;
     // Another owner at the same hops is no Move: keep the copy held.
     if head.key() <= held.key() || (head.hops == held.hops && head.owner != held.owner) {
         return Ok(Plan::Ignore);
     }
     if head.hops != held.hops {
+        return Ok(Plan::Rows { since: 0 });
+    }
+    // Rows that come in pages are stored before their head. Those of a chat
+    // restricted since wait for it, so none is here without the mark.
+    if (held.mark != head.mark || before_marks) && head.rev > held.rev {
         return Ok(Plan::Rows { since: 0 });
     }
     if head.rev > held.rev {
@@ -460,7 +500,7 @@ pub fn apply(
             &format!(
                 "INSERT OR REPLACE INTO mirrors ({MIRROR_COLUMNS}) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-                 ?18, ?19, ?20, ?21, ?22)"
+                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
             ),
             params![
                 key,
@@ -485,6 +525,9 @@ pub fn apply(
                 head.proof.handovers,
                 head.archived,
                 head.archive_sig,
+                head.mark.map(|mark| mark.restricted),
+                head.mark.and_then(|mark| mark.web),
+                head.mark_sig,
             ],
         )?;
         changed = true;

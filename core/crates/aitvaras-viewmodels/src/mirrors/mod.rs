@@ -38,7 +38,7 @@ use aitvaras_peer::PeerClient;
 use aitvaras_policy::{CallResult, ToolCall};
 use aitvaras_store::chats::{self, ChatStatus, NewChat};
 use aitvaras_store::mirrors::{self as stored, Head, MirrorRow, Plan};
-use aitvaras_store::{Change, Store, StoreError, approvals, devices, ops, worktrees};
+use aitvaras_store::{Change, Store, StoreError, approvals, devices, ops, restricted, worktrees};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, broadcast};
@@ -390,15 +390,16 @@ impl Mirrorer {
             seen.insert(from);
         }
         match message {
-            AppMessage::MirrorHeads { after } => self.heads(from, after).await,
+            AppMessage::MirrorHeads { after, marks } => self.heads(from, after, marks).await,
             AppMessage::MirrorRows {
                 chat,
                 hops,
                 since,
                 after_seq,
+                marks,
             } => {
                 let chat: ChatId = chat.parse().map_err(|_| CoreError::not_found("chat"))?;
-                self.rows(from, chat, hops, since, after_seq).await
+                self.rows(from, chat, hops, since, after_seq, marks).await
             }
             AppMessage::MirrorsChanged => {
                 self.kick.notify_one();
@@ -476,7 +477,12 @@ impl Mirrorer {
         branches
     }
 
-    async fn heads(&self, from: DeviceId, after: Option<String>) -> Result<Reply, CoreError> {
+    async fn heads(
+        &self,
+        from: DeviceId,
+        after: Option<String>,
+        marks: bool,
+    ) -> Result<Reply, CoreError> {
         let after: Option<ChatId> = match after {
             Some(after) => Some(after.parse().map_err(|_| invalid("malformed cursor"))?),
             None => None,
@@ -490,12 +496,12 @@ impl Mirrorer {
                 let may = |project| may_have(conn, project, &asker);
                 let mut entries: Vec<(ChatId, Entry)> = Vec::new();
                 for head in stored::own_heads(conn, &me, &name, &branch)? {
-                    if may(head.project)? {
+                    if may(head.project)? && takes_mark(&head, marks) {
                         entries.push((head.chat, Entry::Own(head)));
                     }
                 }
                 for mirror in stored::list(conn)? {
-                    if may(mirror.head.project)? {
+                    if may(mirror.head.project)? && takes_mark(&mirror.head, marks) {
                         entries.push((mirror.head.chat, Entry::Held(mirror.head)));
                     }
                 }
@@ -559,6 +565,7 @@ impl Mirrorer {
         hops: u32,
         since: u64,
         after_seq: u64,
+        marks: bool,
     ) -> Result<Reply, CoreError> {
         let branches = self.branches(Some(chat)).await;
         let (me, name) = (self.me(), self.my_name());
@@ -574,7 +581,7 @@ impl Mirrorer {
                     else {
                         return Err(StoreError::NotFound("chat"));
                     };
-                    if !may_have(conn, head.project, &asker)? {
+                    if !may_have(conn, head.project, &asker)? || !takes_mark(&head, marks) {
                         return Err(refused);
                     }
                     let since = if hops == head.hops { since } else { 0 };
@@ -584,7 +591,8 @@ impl Mirrorer {
                 let Some(mirror) = stored::get(conn, chat)? else {
                     return Err(StoreError::NotFound("chat"));
                 };
-                if !may_have(conn, mirror.head.project, &asker)? {
+                if !may_have(conn, mirror.head.project, &asker)? || !takes_mark(&mirror.head, marks)
+                {
                     return Err(refused);
                 }
                 let since = if hops == mirror.head.hops { since } else { 0 };
@@ -644,6 +652,7 @@ impl Mirrorer {
                     device,
                     &AppMessage::MirrorHeads {
                         after: after.map(|chat: ChatId| chat.to_string()),
+                        marks: true,
                     },
                 )
                 .await?
@@ -767,6 +776,7 @@ impl Mirrorer {
                         hops: head.hops,
                         since,
                         after_seq,
+                        marks: true,
                     },
                 )
                 .await?;
@@ -789,6 +799,12 @@ impl Mirrorer {
                 return Err(invalid("a mirror its owner didn't sign"));
             }
             let first_head = first.get_or_insert_with(|| page_head.clone()).clone();
+            // Text of a chat restricted during the pull never gets into a
+            // copy without the mark: the next round starts over.
+            let kept_as = if since == 0 { &first_head } else { &head };
+            if page_head.mark != kept_as.mark {
+                return Err(invalid("the chat's mark changed during the pull"));
+            }
             let mut checked = Vec::with_capacity(rows.len());
             for row in rows {
                 if row.seq <= after_seq || row.row.len() > MAX_ROW || row.rev <= since {
@@ -902,6 +918,13 @@ impl Mirrorer {
         if owner_online {
             return Err(invalid(format!(
                 "{} is online: open the chat there, or move it here.",
+                clean(&head.owner_name, MAX_NAME)
+            )));
+        }
+        if mirror.unsaid() {
+            return Err(invalid(format!(
+                "Whether this chat is restricted to local models isn't known yet. Open Aitvaras \
+                 on {} once, updated, then continue it.",
                 clean(&head.owner_name, MAX_NAME)
             )));
         }
@@ -1061,7 +1084,15 @@ impl Mirrorer {
                 if !ops::project_is_live(ctx.conn(), project)? {
                     return Err(StoreError::NotFound("project"));
                 }
+                // As it is now: the text above was read before this.
+                let mark =
+                    stored::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("mirrored chat"))?;
+                if mark.unsaid() {
+                    return Err(StoreError::Refused("The chat changed. Try again."));
+                }
+                let mark = mark.mark();
                 chats::create(ctx, &record)?;
+                restricted::inherit(ctx, new_chat, mark)?;
                 stored::set_continued_from(ctx, new_chat, Some((chat, &owner)))?;
                 stored::set_catch_up(ctx, new_chat, &note)?;
                 chats::write_rows(ctx, new_chat, &[(1, row)])?;
@@ -1102,6 +1133,12 @@ pub(crate) fn may_have(
     asker: &str,
 ) -> Result<bool, StoreError> {
     Ok(ops::known_mirror_setting(conn, project)?.is_some_and(|setting| setting.keeps(asker)))
+}
+
+/// Whether a device gets this chat: a restricted one only where its mark is
+/// kept (`marks`).
+fn takes_mark(head: &Head, marks: bool) -> bool {
+    marks || !head.mark.is_some_and(|mark| mark.restricted)
 }
 
 /// Whether a line of owners counts here: its owner is one of the user's
@@ -1365,6 +1402,8 @@ fn to_wire(head: &Head) -> WireHead {
     WireHead {
         archived: head.archived,
         archive_sig: head.archive_sig.as_deref().map(proof::encode),
+        mark: head.mark,
+        mark_sig: head.mark_sig.as_deref().map(proof::encode),
         chat: head.chat.to_string(),
         owner: head.owner.clone(),
         owner_name: head.owner_name.clone(),
@@ -1456,6 +1495,12 @@ fn from_wire(wire: &WireHead) -> Result<Head, CoreError> {
             .archive_sig
             .as_deref()
             .map(|s| proof::unb64(s).ok_or_else(|| bad("archive signature")))
+            .transpose()?,
+        mark: wire.mark,
+        mark_sig: wire
+            .mark_sig
+            .as_deref()
+            .map(|s| proof::unb64(s).ok_or_else(|| bad("mark signature")))
             .transpose()?,
         chat: wire.chat.parse().map_err(|_| bad("chat"))?,
         owner: wire.owner.to_ascii_lowercase(),

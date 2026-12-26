@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, Weak};
 use aitvaras_agents::launch::LaunchSpec;
 use aitvaras_agents::sandbox::may_leave_sandbox;
 use aitvaras_model::{ChatId, Mode, ProjectId};
+use aitvaras_store::restricted::Reach;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
@@ -74,6 +75,9 @@ pub struct LaunchContext {
     pub(crate) reviewer: Option<CallReviewer>,
     /// Changes through the user's servers ask in Auto too, or need a grant.
     pub(crate) server_changes_ask: bool,
+    /// What it runs with, which decides about sensitive text. Only from the
+    /// launch's spec, too.
+    pub reach: Reach,
 }
 
 impl LaunchContext {
@@ -102,6 +106,10 @@ impl LaunchContext {
             title_input: None,
             reviewer: None,
             server_changes_ask: false,
+            reach: Reach {
+                local: spec.model_access.as_ref().is_some_and(|model| model.local),
+                web: spec.web,
+            },
         }
     }
 
@@ -344,6 +352,34 @@ mod tests {
         );
         spec.policy = policy;
         spec
+    }
+
+    /// Claude Code and Codex have no model access of their own, so they never
+    /// count as local, whatever a caller believes.
+    #[test]
+    fn only_a_model_access_that_says_so_counts_as_local() {
+        let mut spec = spec(aitvaras_agents::PermissionPolicy::Auto);
+        let (_, state) = watch::channel(CallState {
+            mode: Mode::Auto,
+            turn: None,
+        });
+        let local = |spec: &LaunchSpec| {
+            LaunchContext::new(spec, "pi", None, None, state.clone())
+                .reach
+                .local
+        };
+        assert!(!local(&spec));
+        for counts in [false, true] {
+            spec.model_access = Some(aitvaras_agents::launch::ModelAccess {
+                token: aitvaras_agents::launch::LaunchToken::new("token"),
+                model: "small:1b".into(),
+                context_tokens: 32_768,
+                images: false,
+                tools: true,
+                local: counts,
+            });
+            assert_eq!(local(&spec), counts);
+        }
     }
 
     #[test]

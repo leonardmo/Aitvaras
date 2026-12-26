@@ -14,6 +14,7 @@ use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::Store;
 use aitvaras_store::chats::ChatRecord;
 use aitvaras_store::memory::{self, Access};
+use aitvaras_store::restricted;
 use aitvaras_tools::LaunchConnection;
 use aitvaras_tools::network::Commands;
 use aitvaras_tools::outside::passed_env;
@@ -66,7 +67,7 @@ impl LaunchMode {
             mode: record.mode,
             user_started: record.user_started,
             leaves_sandbox: !record.sandboxed(),
-            web,
+            web: web && restricted::may_browse(record.mark),
         }
     }
 }
@@ -91,6 +92,9 @@ pub struct Launched {
     /// Why the agent runs without Aitvaras's tools, in words for the chat,
     /// when it should have them.
     pub missing_tools: Option<String>,
+    /// Its model counted as local when it started. Only then does the model's
+    /// address stop answering once that changes.
+    pub local: bool,
 }
 
 impl std::fmt::Debug for Launched {
@@ -127,6 +131,7 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            local: false,
         })
     }
 
@@ -152,6 +157,13 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
     /// The chat is gone from this device, and so is what the launcher kept
     /// for it: Pi's sessions.
     async fn forget_chat(&self, _chat: ChatId) {}
+
+    /// Whether a chat on `backend` with `model` runs on a local model now.
+    /// Everything else counts as cloud (local-models.md). `None` while its
+    /// server doesn't answer.
+    async fn counts_as_local(&self, _backend: &Backend, _model: &str) -> Option<bool> {
+        Some(false)
+    }
 
     /// How to start the Auto reviewer (D33) for a chat on `backend` that
     /// runs `model` (empty: the CLI's default): a one-shot run of the same
@@ -220,6 +232,10 @@ pub trait LocalModels: Send + Sync + std::fmt::Debug {
     /// answers for it on the launch's port. The error says why it can't, in
     /// words for the chat.
     async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String>;
+
+    /// Whether `model` counts as local now; `None` while its server doesn't
+    /// answer.
+    async fn counts_as_local(&self, model: &str) -> Option<bool>;
 }
 
 /// Pi on this device.
@@ -523,6 +539,13 @@ impl Launcher for CliLauncher {
         tokio::task::spawn_blocking(move || pi::usable_session(&sessions, &cwd, &session).is_some())
             .await
             .unwrap_or(false)
+    }
+
+    async fn counts_as_local(&self, backend: &Backend, model: &str) -> Option<bool> {
+        match (&self.pi, backend.kind) {
+            (Some(pi), AgentKind::Pi) => pi.models.counts_as_local(model).await,
+            _ => Some(false),
+        }
     }
 
     fn reviewer(&self, backend: &Backend, model: &str) -> Option<aitvaras_review::agent::Launch> {
@@ -850,6 +873,12 @@ impl CliLauncher {
             spec.model_access = Some(access);
             answers = Some(model);
         }
+        let local = spec.model_access.as_ref().is_some_and(|m| m.local);
+        // Nothing of a restricted chat is started on a cloud model.
+        if let Some(chat) = chat {
+            restricted::may_run(chat.mark, local)
+                .map_err(|error| LaunchError::Failed(error.to_string()))?;
+        }
         // The chat's attachment folder exists before the sandbox is built:
         // a rule is only made for a folder that is already there.
         let read = match (&self.attachments, chat) {
@@ -954,6 +983,7 @@ impl CliLauncher {
             agent,
             connection,
             missing_tools,
+            local,
         })
     }
 }
@@ -1405,6 +1435,7 @@ mod tests {
             turn: None,
         });
         let chat = ChatLaunch {
+            mark: Default::default(),
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -1711,6 +1742,7 @@ mod mode_tests {
             turn: None,
         });
         let chat = ChatLaunch {
+            mark: Default::default(),
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -1796,6 +1828,7 @@ mod mode_tests {
     async fn a_chat_launches_with_its_model_and_effort() {
         let launcher = CliLauncher::from_environment();
         let chat = |model: &str, effort: &str| ChatLaunch {
+            mark: Default::default(),
             instructions: String::new(),
             account: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
@@ -1848,6 +1881,10 @@ mod mode_tests {
     #[cfg(target_os = "macos")]
     #[async_trait]
     impl LocalModels for Models {
+        async fn counts_as_local(&self, _model: &str) -> Option<bool> {
+            Some(false)
+        }
+
         async fn list(&self) -> Vec<ModelInfo> {
             Vec::new()
         }
@@ -1866,6 +1903,7 @@ mod mode_tests {
                 context_tokens: 32_768,
                 images: false,
                 tools: true,
+                local: false,
             };
             Ok((access, LaunchModel(Arc::new(Self))))
         }
@@ -1884,6 +1922,7 @@ mod mode_tests {
 
     fn pi_chat(model: &str) -> ChatLaunch {
         ChatLaunch {
+            mark: Default::default(),
             instructions: String::new(),
             account: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
@@ -1915,6 +1954,10 @@ mod mode_tests {
 
         async fn offer(&self, _model: &str) -> Offer {
             Offer::Here
+        }
+
+        async fn counts_as_local(&self, _model: &str) -> Option<bool> {
+            Some(true)
         }
 
         async fn access(&self, _model: &str) -> Result<(ModelAccess, LaunchModel), String> {
@@ -1997,6 +2040,23 @@ mod mode_tests {
         assert!(launcher.reviewer(&backend, "small:1b").is_none());
         let error = start(launcher.clone(), mode, "gone:1b").await.to_string();
         assert!(error.contains("There is no model \"gone:1b\"."), "{error}");
+        assert!(!project.join("own").exists());
+        // Nothing starts for a restricted chat: this model isn't local.
+        let restricted = ChatLaunch {
+            mark: restricted::Mark::UNKNOWN,
+            ..pi_chat("small:1b")
+        };
+        let error = launcher
+            .launch_chat(
+                AgentKind::Pi,
+                &project,
+                SessionStart::New,
+                mode,
+                &restricted,
+            )
+            .await
+            .expect_err("a cloud model");
+        assert_eq!(error.to_string(), restricted::NEEDS_LOCAL);
         assert!(!project.join("own").exists());
 
         let sessions = home
@@ -2087,6 +2147,7 @@ mod mode_tests {
             turn: None,
         });
         let mut chat = ChatLaunch {
+            mark: Default::default(),
             instructions: "Write in German.".into(),
             account: None,
             edit_hook: None,
