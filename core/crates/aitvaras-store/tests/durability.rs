@@ -241,10 +241,12 @@ fn a_crash_mid_write_loses_only_whole_writes() {
     assert_eq!(record.rows, 2 * rounds);
     assert_eq!(rows.len() as u64, 2 * rounds);
     assert_eq!(rows.last().unwrap().json, format!("\"answer {rounds}\""));
-    assert_eq!(drafts.len(), 2);
-    for draft in crash_drafts(rounds) {
-        assert!(drafts.contains(&draft), "{draft:?} is not in {drafts:?}");
-    }
+    // Field by field: a draft's `Debug` leaves out its text and pick.
+    let fields = |drafts: &[Draft]| {
+        let fields = |d: &Draft| (d.place, d.text.clone(), d.pick.clone());
+        drafts.iter().map(fields).collect::<Vec<_>>()
+    };
+    assert_eq!(fields(&drafts), fields(&crash_drafts(rounds)));
 
     // The store keeps working, and numbering continues without a gap.
     let invocation = InvocationId::new(peer.ids.as_ref() as &dyn IdSource);

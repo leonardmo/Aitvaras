@@ -535,7 +535,8 @@ async fn stop_and_continue_never_brings_full_access_back_after_a_panic() {
             item: None,
             text: "x".into(),
         });
-        w.agent.shutdown_ms.store(150, Ordering::SeqCst);
+        // Long, so a busy machine still gets through the rest before.
+        w.agent.shutdown_ms.store(1500, Ordering::SeqCst);
         let click = click_then_break(&w.s, w.chat, &w.agent).await;
         w.s.service.set_mode(w.chat, Mode::Ask).await.unwrap();
         w.s.service.send(w.chat, "after").await.unwrap();
@@ -573,7 +574,8 @@ async fn stop_and_continue_keeps_the_session_of_an_agent_that_came_after_a_panic
         poll("the agent", || fake.launched() == 1).await;
         let first = fake.latest();
         poll("the message", || !first.sent().is_empty()).await;
-        first.shutdown_ms.store(150, Ordering::SeqCst);
+        // Long, so a busy machine still gets through the rest before.
+        first.shutdown_ms.store(1500, Ordering::SeqCst);
         let click = click_then_break(&s, chat, &first).await;
         fake.no_ack.store(false, Ordering::SeqCst);
         s.service.send(chat, "after").await.unwrap();
