@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use aitvaras_model::{Risk, StoredMark, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_model::{RESULT_NOTE, Risk, StoredMark, Tool, ToolDefinition, ToolError, ToolOutput};
 use aitvaras_policy::marks::effective_mark;
 use async_trait::async_trait;
 use rmcp::model::{CallToolResult, ContentBlock, Tool as McpTool, ToolAnnotations};
@@ -17,6 +17,49 @@ const DESCRIBE_ARGS: usize = 120;
 
 /// The longest error text taken from a server's error result.
 const ERROR_TEXT: usize = 500;
+
+/// The result as the agent gets it: the note first, then what the server
+/// sent. A CLI may show its model the structured answer alone, without the
+/// note, so that one becomes text, unless the text has it already.
+pub(crate) fn with_note(mut result: CallToolResult) -> CallToolResult {
+    if let Some(answer) = result.structured_content.take() {
+        let texts: Vec<&str> = result
+            .content
+            .iter()
+            .filter_map(ContentBlock::as_text)
+            .map(|block| block.text.as_str())
+            .collect();
+        if !says(&texts, &answer) {
+            result.content.push(ContentBlock::text(answer.to_string()));
+        }
+    }
+    result.content.insert(0, ContentBlock::text(RESULT_NOTE));
+    result
+}
+
+/// Whether the texts have the structured `answer` already: as JSON, or as
+/// what is in its only field `result`, where some servers put a plain
+/// answer (a list has one text per item).
+fn says(texts: &[&str], answer: &Value) -> bool {
+    let same = |text: &str, value: &Value| {
+        value.as_str() == Some(text)
+            || serde_json::from_str::<Value>(text).is_ok_and(|read| read == *value)
+    };
+    let one = |value: &Value| texts.iter().any(|text| same(text, value));
+    let wrapped = answer
+        .as_object()
+        .filter(|fields| fields.len() == 1)
+        .and_then(|fields| fields.get("result"));
+    one(answer)
+        || wrapped.is_some_and(|value| {
+            one(value)
+                || value.as_array().is_some_and(|items| {
+                    !texts.is_empty()
+                        && items.len() == texts.len()
+                        && texts.iter().zip(items).all(|(text, item)| same(text, item))
+                })
+        })
+}
 
 /// The policy definition of `tool` from `server`, with the user's mark.
 pub(crate) fn definition(
@@ -52,6 +95,8 @@ pub(crate) fn definition(
 pub(crate) fn exposed(definition: &ToolDefinition, upstream: &McpTool) -> McpTool {
     let mut tool = upstream.clone();
     tool.name = definition.name.clone().into();
+    // It describes the structured answer, which goes back as text.
+    tool.output_schema = None;
     let mut hints = ToolAnnotations::new();
     hints.title = upstream.annotations.as_ref().and_then(|a| a.title.clone());
     hints.read_only_hint = Some(definition.risk == Risk::Read);
@@ -85,7 +130,8 @@ impl UpstreamTool {
         }
     }
 
-    /// The server's own result, if the tool ran and the server answered.
+    /// The server's own result or error, if the tool ran and the server
+    /// answered. Aitvaras's own errors aren't in it.
     pub(crate) fn take_result(&self) -> Option<CallToolResult> {
         self.result.lock().ok()?.take()
     }
@@ -128,7 +174,15 @@ impl Tool for UpstreamTool {
             .upstream
             .call(&self.upstream_name, arguments)
             .await
-            .map_err(|error| ToolError::Failed(error.to_string()))?;
+            .map_err(|error| {
+                if error.is_the_servers()
+                    && let Ok(mut slot) = self.result.lock()
+                {
+                    let text = format!("The tool failed: {error}");
+                    *slot = Some(CallToolResult::error(vec![ContentBlock::text(text)]));
+                }
+                ToolError::Failed(error.to_string())
+            })?;
         let text = text_of(&result);
         let failed = result.is_error == Some(true);
         if let Ok(mut slot) = self.result.lock() {
@@ -189,6 +243,25 @@ mod tests {
         );
         tool.annotations = annotations;
         tool
+    }
+
+    #[test]
+    fn a_structured_answer_the_text_has_isnt_repeated() {
+        for (texts, answer, there) in [
+            (vec!["milk"], json!({"result": "milk"}), true),
+            (vec!["7"], json!({"result": 7}), true),
+            (vec!["a", "b"], json!({"result": ["a", "b"]}), true),
+            (vec![r#"{"a": 1}"#], json!({"a": 1}), true),
+            (vec!["a"], json!({"result": ["a", "b"]}), false),
+            (vec!["milk"], json!({"result": "tea"}), false),
+            (vec!["milk"], json!({"result": "milk", "more": 1}), false),
+            (vec!["2 found"], json!({"found": ["a", "b"]}), false),
+            // "Nothing found" must reach the agent.
+            (vec![], json!({"result": []}), false),
+            (vec![], json!({"a": 1}), false),
+        ] {
+            assert_eq!(says(&texts, &answer), there, "{texts:?} {answer}");
+        }
     }
 
     #[test]
