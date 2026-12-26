@@ -25,6 +25,7 @@
 //!   [`devices`] and [`memory`] are.
 //! - [`page`]: `aitvaras_open_page`, a public web page as text. Which
 //!   addresses need the reviewer is in [`address`].
+//! - [`search`]: `aitvaras_web_search`, with the service the user set up.
 //! - [`network`]: `run_with_hosts`, one command with hosts the sandbox
 //!   doesn't reach, in a sandbox and a proxy of its own (D31).
 //! - [`outside`]: `run_outside_sandbox`, one command outside Aitvaras's
@@ -42,6 +43,7 @@ pub mod oauth;
 pub mod outside;
 pub mod own;
 pub mod page;
+pub mod search;
 pub mod secrets;
 mod session;
 mod signed_in;
@@ -55,6 +57,7 @@ pub use launch::{CallReviewer, CallState, GatewayToken, LaunchContext, LaunchReg
 pub use oauth::{Prompt, SignInError, SignInState};
 pub use own::AitvarasTool;
 pub use page::PageTool;
+pub use search::{SearchTool, WebSearch};
 pub use secrets::{McpSecrets, MemorySecrets, SecretWriteError};
 pub use upstream::Timeouts;
 pub use upstream::UpstreamError;

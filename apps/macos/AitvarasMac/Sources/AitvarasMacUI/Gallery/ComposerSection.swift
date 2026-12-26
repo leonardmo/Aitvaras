@@ -86,6 +86,16 @@ struct ComposerSection: View {
         sample("Model servers on a device's page") {
             ModelServerRows(servers: Self.local.servers).frame(width: 600)
         }
+        sample("Web search on a device's page: none, set up, off") {
+            VStack(spacing: AitvarasTokens.Space.md) {
+                WebSearchRow(view: WebSearchView(service: nil, webAccess: true))
+                WebSearchRow(view: WebSearchView(service: WebSearchService(
+                    kind: .searxng, name: "SearXNG", address: "http://127.0.0.1:8888", problem: nil), webAccess: true))
+                WebSearchRow(view: WebSearchView(service: WebSearchService(
+                    kind: .brave, name: "Brave Search", address: nil, problem: nil), webAccess: false))
+            }
+            .frame(width: 600)
+        }
         sample("Model chip: chosen model and effort, a change waiting for the next turn, a retired model, a CLI that lists none") {
             HStack(spacing: AitvarasTokens.Space.sm) {
                 ModelChip(choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),

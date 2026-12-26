@@ -180,6 +180,8 @@ pub struct CoreConfig {
     pub move_retry: Duration,
     /// The network the model servers are in; this device's own when `None`.
     pub model_network: Option<Arc<dyn aitvaras_models::Network>>,
+    /// Tests: a fake in place of the search services on the internet.
+    pub search_at: Option<String>,
     /// Where to look for this device's own Ollama, which is then added once
     /// ([`crate::OLLAMA_ADDRESS`]); `None` looks for none.
     pub ollama: Option<String>,
@@ -243,6 +245,7 @@ impl CoreConfig {
             move_timeout: MOVE_TIMEOUT,
             move_retry: Duration::from_secs(5),
             model_network: None,
+            search_at: None,
             ollama: None,
         }
     }
@@ -279,6 +282,7 @@ pub struct Core {
     demo_count: AtomicU64,
     logins: Arc<Logins>,
     model_servers: Arc<aitvaras_models::ModelServers>,
+    search_service: Arc<crate::web_search::SearchServiceTool>,
     /// The devices that asked for a sign-in here: whose sign-ins
     /// [`Core::idle`] looks at.
     sign_in_owners: std::sync::Mutex<BTreeSet<String>>,
@@ -320,6 +324,17 @@ const MODEL_SERVERS_REFRESH: Duration = Duration::from_secs(10);
 const LOGIN_CARD_WAIT: Duration = Duration::from_secs(5);
 const ASK_FIRST: Duration = Duration::from_secs(5);
 const ASK_SLOWEST: Duration = Duration::from_secs(60);
+
+pub(crate) async fn web_search_changed(changes: &mut tokio::sync::broadcast::Receiver<Change>) {
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match changes.recv().await {
+            Ok(Change::WebSearch | Change::Settings) | Err(RecvError::Lagged(_)) => return,
+            Ok(_) => {}
+            Err(RecvError::Closed) => std::future::pending().await,
+        }
+    }
+}
 
 pub(crate) async fn model_servers_changed(changes: &mut tokio::sync::broadcast::Receiver<Change>) {
     use tokio::sync::broadcast::error::RecvError;
@@ -562,6 +577,19 @@ impl Core {
             logins.clone(),
         ));
         settle_agents(&store, &logins).await?;
+        let device_secrets = config.device_secrets;
+        let mcp_secrets = config
+            .mcp_secrets
+            .or_else(|| {
+                device_secrets
+                    .clone()
+                    .map(|s| s as Arc<dyn aitvaras_tools::McpSecrets>)
+            })
+            .unwrap_or_else(|| Arc::new(MemorySecrets::new()));
+        let search_service = crate::web_search::SearchServiceTool::new(
+            aitvaras_tools::WebSearch::new(store.clone(), mcp_secrets.clone())
+                .asking(config.search_at.as_deref()),
+        );
         let model_servers = aitvaras_models::ModelServers::new(
             store.clone(),
             config
@@ -572,6 +600,7 @@ impl Core {
             store.clone(),
             model_servers.clone(),
         ));
+        tools.register(search_service.clone());
         tools.register(crate::links::LinkTool::new(store.clone()));
         tools.register(crate::moves::MoveTool::sending());
         tools.register(crate::moves::MoveTool::receiving());
@@ -583,15 +612,6 @@ impl Core {
         let engine = Engine::new(store.clone(), tools, notifier);
         engine.recover().await?;
         let mut gateway = None;
-        let device_secrets = config.device_secrets;
-        let mcp_secrets = config
-            .mcp_secrets
-            .or_else(|| {
-                device_secrets
-                    .clone()
-                    .map(|s| s as Arc<dyn aitvaras_tools::McpSecrets>)
-            })
-            .unwrap_or_else(|| Arc::new(MemorySecrets::new()));
         let installed_agents = matches!(&config.agents, AgentSource::Installed);
         let new_gateway = || {
             Arc::new(Gateway::new(
@@ -768,6 +788,7 @@ impl Core {
             demo_count: AtomicU64::new(0),
             logins,
             model_servers,
+            search_service,
             sign_in_owners: std::sync::Mutex::default(),
             installed_agents,
             worker_ready: Default::default(),
@@ -792,6 +813,8 @@ impl Core {
         if let Some(gateway) = &core.gateway {
             gateway.add_tool(Arc::new(DevicesTool::new(core.device_directory())));
             gateway.add_tool(Arc::new(aitvaras_tools::PageTool::new(core.store.clone())));
+            let search = core.search_service.search.clone();
+            gateway.add_tool(Arc::new(aitvaras_tools::SearchTool(search)));
             for tool in
                 crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets, &workspace)
             {
@@ -1500,6 +1523,8 @@ async move {
         // use it now, whether or not the mesh starts below (D32).
         if let Some(device_secrets) = &self.device_secrets {
             device_secrets.attach(keys);
+            // Its page said that the key can't be read yet.
+            self.store.announce(Change::WebSearch);
         }
         let me = identity.id().to_hex();
         let trust = aitvaras_peer::Peers::load(&peers_file).trust();
@@ -2342,6 +2367,75 @@ async move {
         self.user_call(
             crate::model_servers::MODEL_SERVERS_TOOL,
             input,
+            None,
+            requested_by,
+        )
+        .await
+    }
+
+    /// The search service of this device, as its page shows it.
+    pub(crate) async fn web_search(&self) -> Result<crate::WebSearchView, CoreError> {
+        let (store, search) = (self.store.clone(), self.search_service.search.clone());
+        tokio::task::spawn_blocking(move || crate::web_search::view(&store, &search))
+            .await
+            .map_err(|error| CoreError::from(Caught::from(error)))?
+    }
+
+    /// This device's search service, now and whenever it changes.
+    pub fn subscribe_web_search(
+        self: &Arc<Self>,
+        listener: Arc<dyn crate::WebSearchListener>,
+    ) -> Subscription {
+        let core = Arc::downgrade(self);
+        Subscription::from_task(self.runtime.spawn(supervised(move || {
+            let (core, listener) = (core.clone(), listener.clone());
+            async move {
+                let Some(mut changes) = core.upgrade().map(|core| core.store.subscribe()) else {
+                    return;
+                };
+                let mut last = None;
+                loop {
+                    let Some(core) = core.upgrade() else { return };
+                    if let Ok(view) = core.web_search().await
+                        && last.as_ref() != Some(&view)
+                    {
+                        listener.on_web_search(view.clone());
+                        last = Some(view);
+                    }
+                    drop(core);
+                    web_search_changed(&mut changes).await;
+                }
+            }
+        })))
+    }
+
+    /// Sets this device's search service up, after one search with it. The
+    /// key goes into the device's secret store and nowhere else.
+    pub async fn set_web_search(
+        &self,
+        input: crate::WebSearchInput,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let id = self.store.ids().new_uuid();
+        let mut call = self.search_service.checked(id, input).await?;
+        let input = std::mem::take(&mut call.input);
+        self.user_call(
+            crate::web_search::WEB_SEARCH_SERVICE_TOOL,
+            input,
+            None,
+            requested_by,
+        )
+        .await
+    }
+
+    /// Removes the service and its key.
+    pub async fn remove_web_search(
+        &self,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        self.user_call(
+            crate::web_search::WEB_SEARCH_SERVICE_TOOL,
+            crate::web_search::SearchServiceTool::removal(),
             None,
             requested_by,
         )
@@ -5553,6 +5647,16 @@ impl RemoteDevice {
             server: server.to_owned(),
         })
         .await
+    }
+
+    /// Sets that device's search service up; the key goes into its secret
+    /// store.
+    pub async fn set_web_search(&self, input: crate::WebSearchInput) -> Result<(), CoreError> {
+        self.done(Action::SetWebSearch { input }).await
+    }
+
+    pub async fn remove_web_search(&self) -> Result<(), CoreError> {
+        self.done(Action::RemoveWebSearch).await
     }
 
     /// Listens on this device's `localhost:<port>` for the login's browser

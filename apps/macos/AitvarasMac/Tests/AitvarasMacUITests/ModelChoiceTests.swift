@@ -272,6 +272,20 @@ final class ModelChoiceTests: XCTestCase {
             "Nothing answers at this address, http://127.0.0.1:11434")
     }
 
+    /// The Web search row says what is missing before how it is set up.
+    @MainActor func testTheWebSearchRowSaysWhyNothingIsSearched() {
+        func hint(_ problem: String? = nil, address: String? = nil, webAccess: Bool = true) -> String {
+            WebSearchRow.hint(WebSearchView(service: WebSearchService(
+                kind: .brave, name: "Brave Search", address: address, problem: problem), webAccess: webAccess))
+        }
+        XCTAssertEqual(hint(), "With your key")
+        XCTAssertEqual(hint(address: "http://127.0.0.1:8888"), "http://127.0.0.1:8888")
+        XCTAssertEqual(hint(webAccess: false), "Web access is off, so nothing is searched.")
+        XCTAssertEqual(hint("The key is missing.", webAccess: false), "The key is missing.")
+        XCTAssertTrue(WebSearchRow.hint(WebSearchView(service: nil, webAccess: true)).contains("Opening pages works"))
+        XCTAssertEqual(TranscriptLayouts.symbol(tool: "mcp__aitvaras__aitvaras_web_search"), "globe")
+    }
+
     /// The chip follows the server: away is not gone.
     func testAChatsLocalModelFollowsItsServer() {
         let choice = "\(Self.server)/small:4b"

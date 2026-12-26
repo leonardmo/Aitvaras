@@ -1075,7 +1075,7 @@ pub(crate) fn plan_lines(tool: &str, input: &Value) -> Option<String> {
 }
 
 fn kind(tool: &str) -> ActivityKind {
-    if aitvaras_model::is_open_page(tool) {
+    if aitvaras_model::is_open_page(tool) || aitvaras_model::is_web_search(tool) {
         return ActivityKind::Web;
     }
     if aitvaras_model::is_run_with_hosts(tool) {

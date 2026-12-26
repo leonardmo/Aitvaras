@@ -852,6 +852,14 @@ impl ScreenHost {
                 core.unconfirm_model_server(&server, Some(&from)).await?;
                 Reply::Done
             }
+            Action::SetWebSearch { input } => {
+                core.set_web_search(input, Some(&from)).await?;
+                Reply::Done
+            }
+            Action::RemoveWebSearch => {
+                core.remove_web_search(Some(&from)).await?;
+                Reply::Done
+            }
             Action::PreviewMove { chat, to, folder } => Reply::Preview {
                 preview: core.preview_move(&chat, &to, folder).await?,
             },
@@ -1104,6 +1112,7 @@ async fn device_screen(
         details.access = access;
         if may_use && let Some(core) = here.upgrade() {
             details.network = core.network().await.unwrap_or_default();
+            details.web_search = core.web_search().await.ok();
             let servers = servers.list().await.unwrap_or_default();
             details.model_servers = servers.into_iter().map(crate::model_servers::row).collect();
         }
@@ -1137,7 +1146,13 @@ pub(crate) async fn agents_changed(changes: &mut broadcast::Receiver<Change>) {
 async fn usage_changed(changes: &mut broadcast::Receiver<Change>) {
     loop {
         match changes.recv().await {
-            Ok(Change::Usage | Change::Agents | Change::Devices | Change::Settings)
+            Ok(
+                Change::Usage
+                | Change::Agents
+                | Change::Devices
+                | Change::Settings
+                | Change::WebSearch,
+            )
             | Err(broadcast::error::RecvError::Lagged(_)) => {
                 return;
             }

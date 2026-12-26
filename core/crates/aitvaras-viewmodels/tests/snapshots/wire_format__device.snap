@@ -94,7 +94,16 @@ expression: device
         "version": "1.11.0",
         "found": true
       },
-      "modelServers": []
+      "modelServers": [],
+      "webSearch": {
+        "service": {
+          "kind": "searxng",
+          "name": "SearXNG",
+          "address": "http://127.0.0.1:8888",
+          "problem": null
+        },
+        "webAccess": true
+      }
     }
   }
 ]

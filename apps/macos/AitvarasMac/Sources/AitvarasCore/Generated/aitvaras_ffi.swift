@@ -1183,6 +1183,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func removeModelServer(serverId: String) async throws 
     
+    func removeWebSearch() async throws 
+    
     func renameAgent(account: String, name: String) async throws 
     
     func renameChat(chatId: String, title: String) async throws 
@@ -1330,6 +1332,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * the policy and is in the activity log.
      */
     func setSetting(settingId: String, projectId: String?, valueJson: String?) async throws 
+    
+    /**
+     * Searches once with what the user entered and keeps it if that
+     * worked; the key only in the secret store.
+     */
+    func setWebSearch(input: WebSearchInput) async throws 
     
     /**
      * Ends every agent process and lets another copy of the app open the
@@ -1485,6 +1493,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * This device's usage limits.
      */
     func subscribeUsage(listener: UsageListener)  -> ScreenSubscription
+    
+    /**
+     * The search service chats on local models use on this device.
+     */
+    func subscribeWebSearch(listener: WebSearchListener)  -> ScreenSubscription
     
     /**
      * The composer's default for "Work in a worktree".
@@ -2968,6 +2981,22 @@ open func removeModelServer(serverId: String)async throws   {
         )
 }
     
+open func removeWebSearch()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_web_search(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func renameAgent(account: String, name: String)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -3567,6 +3596,26 @@ open func setSetting(settingId: String, projectId: String?, valueJson: String?)a
 }
     
     /**
+     * Searches once with what the user entered and keeps it if that
+     * worked; the key only in the secret store.
+     */
+open func setWebSearch(input: WebSearchInput)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_web_search(
+                        self.uniffiCloneHandle(),FfiConverterTypeWebSearchInput_lower(input)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Ends every agent process and lets another copy of the app open the
      * database. Call it when the app quits; don't use the core after it.
      */
@@ -4066,6 +4115,19 @@ open func subscribeUsage(listener: UsageListener) -> ScreenSubscription  {
     uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_usage(
             self.uniffiCloneHandle(),
         FfiConverterTypeUsageListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The search service chats on local models use on this device.
+     */
+open func subscribeWebSearch(listener: WebSearchListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_web_search(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeWebSearchListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -5529,6 +5591,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func removeModelServer(serverId: String) async throws 
     
+    func removeWebSearch() async throws 
+    
     func renameAgent(account: String, name: String) async throws 
     
     func renameChat(chatId: String, title: String) async throws 
@@ -5586,6 +5650,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * `value_json` `None` resets it.
      */
     func setSetting(settingId: String, valueJson: String?) async throws 
+    
+    /**
+     * Sets that device's search service up, after one search with it there.
+     */
+    func setWebSearch(input: WebSearchInput) async throws 
     
     func startChat(projectId: String, agent: ChatAgent, text: String) async throws  -> String
     
@@ -6197,6 +6266,22 @@ open func removeModelServer(serverId: String)async throws   {
         )
 }
     
+open func removeWebSearch()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_remove_web_search(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func renameAgent(account: String, name: String)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -6469,6 +6554,25 @@ open func setSetting(settingId: String, valueJson: String?)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_set_setting(
                         self.uniffiCloneHandle(),FfiConverterString.lower(settingId),FfiConverterOptionString.lower(valueJson)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sets that device's search service up, after one search with it there.
+     */
+open func setWebSearch(input: WebSearchInput)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_set_web_search(
+                        self.uniffiCloneHandle(),FfiConverterTypeWebSearchInput_lower(input)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -8164,6 +8268,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_model_server() != 39982) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_web_search() != 13486) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_agent() != 47241) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8266,6 +8373,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_setting() != 34927) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_web_search() != 23684) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_shutdown() != 6135) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8360,6 +8470,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage() != 22686) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search() != 41370) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree() != 52355) {
@@ -8497,6 +8610,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_remove_model_server() != 55655) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_remove_web_search() != 57322) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_rename_agent() != 6567) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8543,6 +8659,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_setting() != 43763) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_web_search() != 48219) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat() != 47860) {

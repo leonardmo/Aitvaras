@@ -68,6 +68,15 @@ pub const CONFIGURATION_PROPOSAL_TOOL: &str = "aitvaras_propose_configuration";
 /// The gateway's tool that reads a public web page.
 pub const OPEN_PAGE_TOOL: &str = "aitvaras_open_page";
 
+/// The gateway's tool that searches the web with the user's own service.
+pub const WEB_SEARCH_TOOL: &str = "aitvaras_web_search";
+
+/// Whether an agent's tool call is [`WEB_SEARCH_TOOL`], under whatever name
+/// the agent shows it.
+pub fn is_web_search(tool: &str) -> bool {
+    own_tool_name(tool) == WEB_SEARCH_TOOL
+}
+
 /// The tool that reads settings, projects and MCP servers.
 pub const READ_SETTINGS_TOOL: &str = "aitvaras_read_settings";
 
