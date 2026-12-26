@@ -71,9 +71,9 @@ import uniffi.aitvaras_viewmodels.ApprovalCardView
 /** One waiting approval, answered on the device that asks. */
 @Composable
 fun WaitingCardView(session: Session, device: PairedDevice, card: ApprovalCardView, inputs: CardInputs, open: (() -> Unit)? = null, chat: String? = null) = RequestCard(
-    RequestContent.of(card.title, card.summary, card.detail, card.warnings, card.blocked, title = card.title, hosts = card.hosts).copy(unreviewed = card.unreviewed).allowing(card.alwaysCommand),
+    RequestContent.of(card.title, card.summary, card.detail, card.warnings, card.blocked, title = card.title, hosts = card.hosts).copy(unreviewed = card.unreviewed).allowing(card.alwaysCommand).forChat(card.forChat),
     ActivityWords.place(card.projectName, chat, device.row.name), card.canAllowForProject, inputs,
-    conversation = card.conversation, open = open,
+    conversation = card.conversation, forChat = card.forChat, open = open,
     deny = { session.act { device.core.deny(card.id, null) } },
     approve = { forProject -> session.act { device.core.approve(card, forProject) } },
 )

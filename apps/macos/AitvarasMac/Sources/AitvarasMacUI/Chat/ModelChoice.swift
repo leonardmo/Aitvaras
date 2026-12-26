@@ -226,6 +226,9 @@ struct ModelChip: View {
     var gone = false
     /// The local models on the chat's device; `nil` where none can run.
     var local: LocalModels?
+    /// Set in a restricted chat, which only local models may read: the way
+    /// to a cloud model is a new chat without this one's text.
+    var newChat: (() -> Void)?
     /// The picker opened: time to check the agents again.
     var opened: () -> Void = {}
     let choose: (ModelChoice) -> Void
@@ -260,7 +263,7 @@ struct ModelChip: View {
             ModelColumns(
                 choice: choice, options: options, switching: switching,
                 usage: usage, problems: problems, sizes: sizes, leavesToDevice: leavesToDevice,
-                local: local, close: close
+                local: local, newChat: newChat, close: close
             ) { picked, done in
                 choose(picked)
                 if done { close() }
@@ -316,6 +319,8 @@ struct ModelColumns: View {
     var sizes: [ChatAgent: [String: UInt64]] = [:]
     var leavesToDevice = false
     var local: LocalModels?
+    /// Set in a restricted chat ([`ModelChip`]).
+    var newChat: (() -> Void)?
     var close: () -> Void = {}
     /// The new choice, and whether the picker is done.
     let choose: (ModelChoice, Bool) -> Void
@@ -326,11 +331,12 @@ struct ModelColumns: View {
     /// The agents with their accounts, then the local models.
     private var rows: [AgentOption] { options.filter { $0.agent != .pi } + (local == nil ? [] : [.local]) }
     private var shown: AgentOption {
-        rows.first { $0.id == browsing ?? choice.backend }
+        rows.first { $0.id == browsing ?? (restricted ? AgentOption.local.id : choice.backend) }
             ?? AgentOption(agent: choice.agent, account: choice.account, title: choice.agent.title, models: [])
     }
     private var list: [ChatModel] { shown.models }
     private var isChosen: Bool { shown.id == choice.backend }
+    private var restricted: Bool { newChat != nil }
     private var localExtra: CGFloat { shown.agent == .pi ? Self.localExtra : 0 }
     /// The chosen model, when it's of the agent shown.
     private var picked: ChatModel? {
@@ -353,6 +359,16 @@ struct ModelColumns: View {
         HStack(alignment: .top, spacing: 0) {
             column("Agent", width: Self.agentWidth) {
                 ForEach(rows, content: agentRow)
+                if let newChat {
+                    PickerRow(title: "New Chat", detail: "Starts without this chat's text") {
+                        close()
+                        newChat()
+                    } icon: {
+                        PickerMark(symbol: "square.and.pencil")
+                    } extra: {
+                        EmptyView()
+                    }
+                }
             }
             line
             // Named after the agent on its left, whose models these are.
@@ -427,10 +443,11 @@ struct ModelColumns: View {
     }
 
     private func localRow(_ model: ServerModel) -> some View {
-        let ending = LocalModels.ending(model)
+        let kept = restricted && !model.local
+        let ending = kept ? RestrictedChat.label : LocalModels.ending(model)
         return PickerRow(
             title: model.id,
-            detail: [model.id, ending, model.local ? nil : "Counts as cloud"]
+            detail: [model.id, kept ? RestrictedChat.reason : ending, model.local ? nil : "Counts as cloud"]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". "),
             selected: isChosen && choice.model == model.choice,
             trailing: ending.isEmpty ? nil : AnyView(note(ending).monospacedDigit().fixedSize())
@@ -446,7 +463,7 @@ struct ModelColumns: View {
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
         }
-        .disabled(model.unusable != nil)
+        .disabled(model.unusable != nil || kept)
     }
 
     private func note(_ text: String) -> some View {
@@ -463,12 +480,13 @@ struct ModelColumns: View {
     }
 
     private func agentRow(_ item: AgentOption) -> some View {
+        let kept = restricted && item.agent != .pi
         // Kept sessions are known per agent, not per account.
-        let session = item.account == nil ? switching[item.agent] : nil
-        let readings = usage[item.id] ?? []
+        let session = item.account == nil && !kept ? switching[item.agent] : nil
+        let readings = kept ? [] : usage[item.id] ?? []
         let spoken = readings.map { "\($0.name) \($0.text)" }.joined(separator: ", ")
-        let problem = problems[item.id]
-        let detail = [problem, session?.summary, spoken.isEmpty ? nil : "Used: \(spoken)"].compactMap { $0 }
+        let problem = kept ? RestrictedChat.label : problems[item.id]
+        let detail = [kept ? RestrictedChat.reason : problem, session?.summary, spoken.isEmpty ? nil : "Used: \(spoken)"].compactMap { $0 }
         // What stops it comes before what it has used.
         let trailing: AnyView? = if let problem {
             AnyView(note(problem))
@@ -489,6 +507,7 @@ struct ModelColumns: View {
             // What switching to it does: "12 new", "Up to date", "Fresh".
             if let session { note(session.short) }
         }
+        .disabled(kept)
     }
 
     private func modelRow(_ model: ChatModel) -> some View {

@@ -223,7 +223,7 @@ const inventory = [
     ['Row marks: copy, other device, offline, moving, kept awake', N, 'rows', 'in the app'],
     ['Archived chats, project menu, chat menu, rename, new project', N, 'rows', 'in the app'],
     ['Subchats: sidebar, strip above the composer, cards in the parent', N, 'subchats', 'planned'],
-    ['Chat header: agent, device, branch, “Outside the sandbox”', N, 'header', 'in the app'],
+    ['Chat header: agent, device, branch, “Outside the sandbox”, “Local models only”', N, 'header', 'in the app'],
     ['Error bar, notifications, “needs an update”, sign-in finished page', N, 'notices', 'in the app'],
   ]],
   ['Chat', [
@@ -234,7 +234,7 @@ const inventory = [
     ['Queue, stopped turn, copy of a chat, archived chat, context', N, 'composer-states', 'in the app'],
     ['Attachments', N, 'attachments', '#245'],
     ['Approval, plan and question cards', C, 'cards', 'in the app'],
-    ['Outside the sandbox, network, Auto reviewer, push, proposals, memory', N, 'cards', 'partly in the app; #233, #224'],
+    ['Outside the sandbox, network, Auto reviewer, push, proposals, memory, sensitive memories', N, 'cards', 'partly in the app; #233, #224'],
     ['Activity panel', C, 'activity', '#176'],
   ]],
   ['Work', [
@@ -309,10 +309,11 @@ export function addSurfaces(helpers) {
     ${lbl('Above the composer of the parent')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 260, strip: `<div class="s-subs"><div class="q"><b class="step">2 subchats, 1 needs you, 1 running</b>${btn('Stop All', 'plain')}<button class="btn plain icon-only sm" title="Fold">${ic('chevronDown', 13)}</button></div>${[['list', 'needs', 'Check the migration', 'Wants to run a command', '2:14'], ['terminal', 'running', 'Run the sync test 20 times', 'Run 12 of 20', '0:38']].map(([g, s, t, step, time]) => `<div class="q">${d.glyph(g, s)}<span>${t}</span><span class="step">${step}</span><span class="time">${time}</span></div>`).join('')}</div>` })}
   </div>`));
 
-  section('header', 'Chat header', 'One line: glyph, title, then what the chat runs on in quiet text. A chat with its own worktree shows its branch. “Outside the sandbox” is in the risk color as long as it applies. In a git project, Chat and Changes switch on the right.', () => two(() => h`<div class="stack">
+  section('header', 'Chat header', 'One line: glyph, title, then what the chat runs on in quiet text. A chat with its own worktree shows its branch. “Outside the sandbox” is in the risk color as long as it applies. “Local models only” protects the user, so it’s neutral; a press on it asks whether cloud models may read the chat. In a git project, Chat and Changes switch on the right.', () => two(() => h`<div class="stack">
     ${[[`${d.glyph('bug', 'running')}Fix flaky sync test<span class="sub">Website</span><span class="grow"></span>${seg(['Chat', 'Changes'], 0)}`, 'A chat in a git project'],
       [`${d.glyph('server', 'running')}Nightly import<span class="sub">Codex, Website, on Home server</span>`, 'On another device'],
       [`${d.glyph('doc')}Draft release notes<span class="chip s-branch">${ic('branch', 12, 'dim')}aitvaras/chat-21bc</span><span class="grow"></span><span class="chip risk s-branch">${ic('shieldAlert', 12)}Outside the sandbox</span>`, 'Its own worktree, and Full access'],
+      [`${d.glyph('doc')}Ask about the lab results<span class="sub">General</span><span class="grow"></span><span class="chip s-branch">${ic('lock', 12, 'dim')}Local models only</span>`, 'Restricted: it contains something from a sensitive memory'],
       [`${d.glyph('calendar')}Plan the week<span class="sub">Garden planner, continued from <a>Plan the garden</a></span>`, 'Continued from another chat']].map(([html, l]) => h`${lbl(l)}<div class="content s-head">${header(html)}</div>`)}
   </div>`));
 
@@ -321,7 +322,7 @@ export function addSurfaces(helpers) {
     ${lbl('Above the sidebar icons: at most one, the most important')}<div class="s-duo even">${sideBox(`<div class="s-notice">${ic('download', 14)}<span class="text">Aitvaras 1.4 is ready</span>${btn('Update')}</div>`)}${sideBox(`<div class="s-notice">${ic('server', 14)}<span class="text">Home server needs an update</span>${btn('Show')}</div>`)}</div>
     ${lbl('System notification: only when a chat needs you and you aren’t looking at it. It disappears once answered.')}<div class="s-note"><span class="s-app">${d.dragon('head', 26, { fill: 'ember' })}</span><div class="text"><b>Approval needed</b><div>Fix flaky sync test: Run a command</div></div><span class="label">now</span></div>
     ${lbl('In the browser after signing in an agent')}<div class="s-browser">${mark(40)}<h3>Signed in</h3><p>You can close this tab.</p></div>
-    ${lbl('Before something can’t be undone')}<div class="s-duo even"><div>${card('trash', 'Delete “Draft release notes”', '', allow(false), { tone: 'risk', sub: 'On all devices' })}</div><div>${dialog('Unpair Home server?', 'It can’t reach this Mac or your chats until you pair it again.', btn('Cancel', 'secondary', { size: '' }) + btn('Unpair', 'destructive confirm', { size: '' }))}</div></div>
+    ${lbl('Before something can’t be undone')}<div class="s-duo even"><div>${card('trash', 'Delete “Draft release notes”', '', allow(false), { tone: 'risk', sub: 'On all devices' })}</div><div>${dialog('Unpair Home server?', 'It can’t reach this Mac or your chats until you pair it again.', btn('Cancel', 'secondary', { size: '' }) + btn('Unpair', 'destructive confirm', { size: '' }))}</div><div>${dialog('Let cloud models read this chat?', 'It contains something from a sensitive memory. Cloud models may then get its text. If web access was off only because of this, it comes back. The next sensitive memory restricts the chat again.', btn('Cancel', 'secondary', { size: '' }) + btn('Allow Cloud Models', 'destructive confirm', { size: '' }))}</div></div>
   </div>`));
 
   const tool = (name, title, detail, state = '', body = '') => `<div class="s-tool"><div class="line">${state === 'run' ? '<span class="spin-dot"></span>' : ic(name, 13)}<span class="t1">${title}</span><span class="t2">${detail}</span>${state === 'bad' ? '<span class="s-bad">Failed</span>' : state === 'denied' ? '<span class="label">You denied it</span>' : state === 'wait' ? '<span class="label">Waiting for you</span>' : ''}</div>${body}</div>`;
@@ -343,6 +344,7 @@ export function addSurfaces(helpers) {
     <div class="s-menus across"><div>${lbl('Device')}${menu([{ label: 'This Mac', icon: 'laptop', on: true }, { label: 'Home server', icon: 'server', hint: 'Claude Code, Codex' }, { label: 'Phone', icon: 'phone', hint: 'Offline', off: true }], { width: 200 })}</div>
       <div>${lbl('Model')}${menu(['Claude', { label: 'Opus', on: true }, { label: 'Sonnet' }, 'Codex •', { label: 'Sol', hint: 'Has a session, 12 new' }, '-', { label: 'Effort', end: 'Medium ›' }], { width: 200 })}</div>
       <div>${lbl('Model: local models, by server')}${menu(['Ollama', { label: 'Qwen 3 4B', on: true, end: '32k' }, { label: 'Gemma 3 12B', end: 'Not running' }, { label: 'Tiny', end: 'No tools', off: true }, 'Workshop', { label: 'Llama 8B', icon: 'cloud', end: '64k' }, 'Attic', { label: 'Can’t be reached', off: true }], { width: 230 })}</div>
+      <div>${lbl('Agent: in a restricted chat')}${menu([{ label: 'Claude Code', icon: 'cloud', end: 'Local models only', off: true }, { label: 'Codex', icon: 'cloud', end: 'Local models only', off: true }, { label: 'Local models', icon: 'chip', on: true }, { label: 'New Chat', icon: 'pencil' }], { width: 256 })}</div>
       <div>${lbl('Mode')}${menu([{ label: 'Ask', icon: 'shield', hint: 'Asks before every change' }, { label: 'Auto', icon: 'sparkle', on: true, hint: 'Works alone, asks when it’s risky' }, { label: 'Full access', icon: 'shieldAlert', danger: true, hint: 'Skips routine approvals' }, { label: 'For an hour', icon: 'clock' }, { label: 'Until I turn it off', icon: 'shieldAlert' }], { width: 250 })}</div>
       <div>${lbl('Mode: on a local model, in Full access')}${menu([{ label: 'Ask', icon: 'shield' }, { label: 'Auto', icon: 'sparkle', hint: 'Asks more here, such as before commands you haven’t allowed. Text it reads can mislead it.' }, { label: 'Full access', icon: 'shieldAlert', danger: true, on: true, hint: 'Only the sandbox limits it. Text it reads can mislead it.' }, { label: 'Leave the sandbox…', icon: 'shieldAlert', danger: true }], { width: 260 })}</div>
       <div>${lbl('Usage')}<div class="s-menu glass s-ctx" style="width:230px"><b>Claude usage</b>${[['5 hours', 64, 'g-elevated', 'Resets at 16:00', 40, 'Ahead of pace: at this rate the limit is reached at about 14:05'], ['Week', 13, 'g-low', 'Resets on Monday at 9:00', 43]].map(([what, pct, g, when, passed, pace]) => `<div class="s-limit"><div><span>${what}</span><b>${pct}%</b></div><div class="s-pace"><div class="s-meter"><i class="${g}" style="width:${pct}%"></i></div><i class="tick" style="left:calc((100% - 2px) * ${passed / 100})"></i></div>${pace ? `<span class="ahead">${pace}</span>` : ''}<span class="label">${when}</span></div>`).join('')}</div></div>

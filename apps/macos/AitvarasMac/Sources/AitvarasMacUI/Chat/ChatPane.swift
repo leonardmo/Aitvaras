@@ -233,6 +233,13 @@ struct ChatPane: View {
                 }
                 ChatLinks(session: session, summary: summary, place: summaryPlace)
                 Spacer()
+                if summary.restricted {
+                    RestrictedBadge(
+                        canLift: RestrictedChat.canLift(summary),
+                        lift: session.openChat.map { chat in { session.liftRestriction(chat.id, on: chat.place) } })
+                        // A question asked in one chat never changes another.
+                        .id(summary.id)
+                }
                 if !summary.sandboxed {
                     UnsandboxedBadge(endsWithTurn: summary.sandboxNext == true)
                 }
@@ -1184,7 +1191,11 @@ struct Composer: View {
                     usage: usageReadings(on: chat.place), problems: agentProblems(on: chat.place),
                     sizes: contextSizes(on: chat.place),
                     pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place),
-                    gone: accountGone(chat), local: local, opened: { checkAgents(on: chat.place) }
+                    gone: accountGone(chat), local: local,
+                    newChat: openSummary.flatMap { chat in
+                        chat.restricted ? { session.select(.newChat(project: chat.projectId)) } : nil
+                    },
+                    opened: { checkAgents(on: chat.place) }
                 ) { choice in
                     if isWorking { pendingModel = chat.id }
                     Task { await session.setModel(choice, for: chat) }

@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -64,6 +65,7 @@ import app.aitvaras.android.ui.PlacePage
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.chat.RestrictedChat
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.dot
 import app.aitvaras.android.ui.drawable
@@ -213,6 +215,7 @@ fun ChatRow(
             )
             Text(line, color = quiet, maxLines = lines, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
         }
+        if (row.chat.restricted) Symbol(R.drawable.sym_lock, Modifier.semantics { contentDescription = RestrictedChat.LABEL }, tint = quiet, size = 14.dp)
         if (row.copy) Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 14.dp)
         Text(shortAge(row.chat.updatedMs), color = quiet, style = TypeRole.Footnote.style())
     }

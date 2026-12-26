@@ -9103,6 +9103,12 @@ data class ApprovalCardView (
     var `conversation`: kotlin.Boolean = false 
     , 
     /**
+     * The user's answer holds for the whole chat, not for one call: whether
+     * it may use sensitive memories although it has web access.
+     */
+    var `forChat`: kotlin.Boolean = false 
+    , 
+    /**
      * Why the Auto reviewer stopped this call (D33); `None` for a card
      * the policy asked for on its own.
      */
@@ -9154,6 +9160,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceString.read(buf),
@@ -9172,6 +9179,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.allocationSize(value.`canAllowForProject`) +
             FfiConverterOptionalString.allocationSize(value.`alwaysCommand`) +
             FfiConverterBoolean.allocationSize(value.`conversation`) +
+            FfiConverterBoolean.allocationSize(value.`forChat`) +
             FfiConverterOptionalString.allocationSize(value.`blocked`) +
             FfiConverterOptionalString.allocationSize(value.`unreviewed`) +
             FfiConverterSequenceString.allocationSize(value.`hosts`) +
@@ -9189,6 +9197,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.write(value.`canAllowForProject`, buf)
             FfiConverterOptionalString.write(value.`alwaysCommand`, buf)
             FfiConverterBoolean.write(value.`conversation`, buf)
+            FfiConverterBoolean.write(value.`forChat`, buf)
             FfiConverterOptionalString.write(value.`blocked`, buf)
             FfiConverterOptionalString.write(value.`unreviewed`, buf)
             FfiConverterSequenceString.write(value.`hosts`, buf)
@@ -9982,6 +9991,12 @@ data class ChatSummary (
     var `mayLeaveSandbox`: kotlin.Boolean = false 
     , 
     /**
+     * Only local models may read the chat (local-models.md, "Restricted
+     * chats"), until the user lifts that. An older peer sends none.
+     */
+    var `restricted`: kotlin.Boolean = false 
+    , 
+    /**
      * A configuration proposal waits for the user, whatever the chat's
      * turn does. An older peer sends none.
      */
@@ -10032,6 +10047,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeStuckKind.read(buf),
         )
     }
@@ -10060,6 +10076,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalULong.allocationSize(value.`fullAccessEndsMs`) +
             FfiConverterBoolean.allocationSize(value.`fullAccessOpen`) +
             FfiConverterBoolean.allocationSize(value.`mayLeaveSandbox`) +
+            FfiConverterBoolean.allocationSize(value.`restricted`) +
             FfiConverterBoolean.allocationSize(value.`proposalWaits`) +
             FfiConverterOptionalTypeStuckKind.allocationSize(value.`stuck`)
     )
@@ -10088,6 +10105,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalULong.write(value.`fullAccessEndsMs`, buf)
             FfiConverterBoolean.write(value.`fullAccessOpen`, buf)
             FfiConverterBoolean.write(value.`mayLeaveSandbox`, buf)
+            FfiConverterBoolean.write(value.`restricted`, buf)
             FfiConverterBoolean.write(value.`proposalWaits`, buf)
             FfiConverterOptionalTypeStuckKind.write(value.`stuck`, buf)
     }

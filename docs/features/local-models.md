@@ -568,10 +568,11 @@ Built in the core (#509).
 
 Built in the core (#514): the mark and what it means for a chat's own model, its
 web access, other agents and other devices; the memories; the user's question;
-and lifting the mark. The question shows as an ordinary approval card. Still
-open are the apps: showing that a chat is restricted, lifting it with the
-warning, and offering a new chat where a cloud model can't be picked. The parts
-about the Aitvaras chat wait for that chat.
+and lifting the mark. Both apps show the mark in the chat list and the header,
+ask the question on a card of its own, lift the mark after a warning, and offer a
+new chat where a cloud model can't be picked (`shell-and-sidebar.md`,
+`composer.md`, `transcript-and-cards.md` and `android.md` in
+`design/components/`). The parts about the Aitvaras chat wait for that chat.
 
 A chat that has received a sensitive memory may repeat it in any message, title
 or summary. Sensitive memories never reach a cloud model (D20), so neither does
