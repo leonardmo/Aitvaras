@@ -982,8 +982,20 @@ async fn a_tool_that_always_asks_asks_even_in_full_access() {
             s.call_in("settings.propose", Mode::FullAccess),
         );
         let card = s.pending_card().await;
+        // #563: nothing is offered or stored that would do nothing.
+        assert!(card.once_only);
+        assert!(matches!(
+            s.engine.approve(card.id, ApprovalScope::Project).await,
+            Err(DecisionError::OnceOnly)
+        ));
+        assert!(
+            s.store
+                .read(aitvaras_store::ops::active_grants)
+                .unwrap()
+                .is_empty()
+        );
         s.engine
-            .approve(card.id, ApprovalScope::Project)
+            .approve(card.id, ApprovalScope::Once)
             .await
             .unwrap();
         call.await.unwrap().unwrap();
@@ -1065,7 +1077,7 @@ impl Tool for Alarming {
     }
 
     fn warnings(&self, _input: &serde_json::Value) -> Vec<CommandWarning> {
-        CommandWarning::ALL.to_vec()
+        CommandWarning::KINDS.to_vec()
     }
 
     async fn run(
@@ -1110,7 +1122,7 @@ async fn warnings_never_change_the_decision() {
                 asked.push(card.is_some());
                 if let Some(card) = card {
                     let expected = if alarming {
-                        &CommandWarning::ALL[..]
+                        &CommandWarning::KINDS[..]
                     } else {
                         &[]
                     };
@@ -1122,7 +1134,7 @@ async fn warnings_never_change_the_decision() {
                     // Logged however it ended.
                     let entries = s.entries();
                     assert_eq!(entries.len(), 1);
-                    assert_eq!(entries[0].warnings.len(), CommandWarning::ALL.len());
+                    assert_eq!(entries[0].warnings.len(), CommandWarning::KINDS.len());
                     assert!(entries[0].warnings.contains(&"Deletes files".to_owned()));
                 }
             }
@@ -1686,6 +1698,10 @@ impl aitvaras_model::Tool for Message {
     ) -> Result<Option<(Grant, String)>, aitvaras_model::ToolError> {
         let grant = serde_json::from_value(input["grant"].clone()).unwrap();
         Ok(Some((grant, "Message Other".into())))
+    }
+
+    fn remembers(&self) -> bool {
+        true
     }
 
     async fn run(

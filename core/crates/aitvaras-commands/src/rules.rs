@@ -297,14 +297,17 @@ impl Scan<'_> {
                 }
             }
             "ssh" => {
-                let rest = after_options(args, "BbcDEeFIiJLlmOopQRSWw");
-                if let Some((_host, command)) = rest.split_first() {
+                let rest = after_options(args, SSH_WITH_VALUE);
+                if let Some((host, command)) = rest.split_first() {
                     if self.place.folder.is_some() {
-                        self.warn(OutsideProject);
+                        let options = &args[..args.len() - rest.len()];
+                        self.computers.push(computer(options, host));
                     }
                     // Its paths are the other machine's.
                     let here = self.cwd.take();
+                    let elsewhere = std::mem::replace(&mut self.elsewhere, true);
                     self.joined(command);
+                    self.elsewhere = elsewhere;
                     self.cwd = here;
                 }
             }
@@ -837,6 +840,35 @@ fn flag(args: &[Word], letter: char, with_value: &str) -> bool {
                     .any(|c| c == letter)
         })
     })
+}
+
+/// `ssh`'s options with a value.
+const SSH_WITH_VALUE: &str = "BbcDEeFIiJLlmOopQRSWw";
+
+/// The host `ssh` names, without its user and port. `None` when it isn't
+/// written out, or when an option can lead to another one.
+fn computer(options: &[Word], host: &Word) -> Option<String> {
+    let redirected = flag(options, 'F', &SSH_WITH_VALUE.replace('F', ""))
+        || options.iter().any(|option| {
+            let option = option.text.to_ascii_lowercase();
+            !option.is_ascii() || option.contains("hostname") || option.contains("proxycommand")
+        });
+    if redirected || !host.literal {
+        return None;
+    }
+    let text = host.text.as_str();
+    let url = text.strip_prefix("ssh://");
+    let text = url.unwrap_or(text);
+    let text = text.split('/').next().unwrap_or_default();
+    let text = text.rsplit_once('@').map_or(text, |(_, host)| host);
+    let name = if let Some(rest) = text.strip_prefix('[') {
+        rest.split(']').next().unwrap_or_default()
+    } else if url.is_some() {
+        text.split(':').next().unwrap_or_default()
+    } else {
+        text
+    };
+    Some(name.to_owned())
 }
 
 /// `host:path`, as scp and rsync write it.

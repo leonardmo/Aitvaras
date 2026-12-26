@@ -59,6 +59,14 @@ pub use secrets::{McpSecrets, MemorySecrets, SecretWriteError};
 pub use upstream::Timeouts;
 pub use upstream::UpstreamError;
 
+/// The definitions of Aitvaras's own tools that ask every time, so nothing
+/// stored for them can let a call run.
+pub fn tools_that_always_ask() -> impl Iterator<Item = aitvaras_model::ToolDefinition> {
+    [outside::definition()]
+        .into_iter()
+        .chain(memory::trash_that_asks())
+}
+
 /// The tool that searches the current tools by name and description.
 pub const FIND_TOOLS: &str = "find_tools";
 /// The tool that calls any current tool by name, for agents that don't

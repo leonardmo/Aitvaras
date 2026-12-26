@@ -70,6 +70,11 @@ impl Tool for SendMessage {
         self.definition.title.clone()
     }
 
+    /// A connection between two chats, or across the project (D34).
+    fn remembers(&self) -> bool {
+        true
+    }
+
     async fn conversation_pair(&self, input: &Value) -> Result<Option<(Grant, String)>, ToolError> {
         let d = self.parse(input).ok_or_else(unavailable)?;
         let core = self.core.upgrade().ok_or_else(unavailable)?;

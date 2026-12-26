@@ -256,6 +256,13 @@ pub trait Tool: Send + Sync + fmt::Debug {
         self.definition().always_asks
     }
 
+    /// Whether "Always allow" on this call's card stores something that lets
+    /// a later call run. Not for a tool that always asks, unless what is
+    /// stored counts elsewhere: a connection between chats, or a host.
+    fn remembers(&self) -> bool {
+        !self.definition().always_asks
+    }
+
     /// A trusted gateway tool that only records a draft for the user to
     /// review. Its scope never includes applying the draft.
     fn stages_proposal(&self) -> bool {

@@ -26,6 +26,7 @@ fn letters(found: &[CommandWarning]) -> String {
             CommandWarning::RewritesGit => 'G',
             CommandWarning::SendsData => 'S',
             CommandWarning::OutsideProject => 'O',
+            CommandWarning::OtherComputer(_) => 'C',
         })
         .collect()
 }
@@ -388,7 +389,7 @@ fn data_sent_out() {
         ("S", "gh issue comment 5 --body hi"),
         ("S", "gh api -X DELETE repos/a/b"),
         ("S", "mail -s hi person < a.txt"),
-        ("SO", "cat a.txt | ssh host.example 'cat > b.txt'"),
+        ("SC", "cat a.txt | ssh host.example 'cat > b.txt'"),
     ]);
 }
 
@@ -416,12 +417,17 @@ fn outside_the_project() {
         ("O", "git config --global user.name x"),
         ("O", "git clone https://example.org/r.git ../r"),
         ("O", "curl -o ~/x https://example.org/x"),
-        ("O", "ssh host.example uptime"),
+        ("C", "ssh host.example uptime"),
+        ("C", "ssh host.example 'cd && cat /etc/hosts > /srv/x'"),
+        ("OC", "ssh host.example \"$(cat /etc/hosts)\""),
+        ("OC", "ssh host.example uptime; cat /etc/hosts"),
+        ("OC", "ssh host.example uptime > /srv/log"),
+        ("AC", "ssh host.example sudo reboot"),
         ("O", "cat ~other/x"),
         ("DO", "rm -rf ~/old"),
         ("DO", "cd .. && rm -rf x"),
         ("D", "(cd sub && ls); rm -rf x"),
-        ("DO", "ssh host.example 'rm -rf /srv/x'"),
+        ("DC", "ssh host.example 'rm -rf /srv/x'"),
         ("AO", "sudo tee /etc/hosts < a"),
     ]);
     // Coming back isn't leaving, and neither is an unknown folder.
@@ -764,4 +770,48 @@ fn the_fixed_list() {
         always_asks(&long, &place()),
         "the end of a long command isn't seen"
     );
+}
+
+/// The warning names the computer as the command does, and no other text of
+/// the agent's.
+#[test]
+fn a_command_on_another_computer_names_it() {
+    for (command, label) in [
+        ("ssh build.example uptime", ": build.example"),
+        (
+            "ssh -p 2222 -tt me@build.example 'ls /srv'",
+            ": build.example",
+        ),
+        ("ssh ssh://me@build.example:2222 uptime", ": build.example"),
+        ("ssh me@[2001:db8::7] uptime", ": 2001:db8::7"),
+        ("ssh -J hop.example build.example uptime", ": build.example"),
+        (
+            "ssh a.example 'ssh b.example uptime'",
+            ": a.example, b.example",
+        ),
+        ("ssh a.example x; ssh a.example y", ": a.example"),
+        ("for h in a b; do ssh $h uptime; done", ""),
+        ("ssh a.example x; ssh \"$H\" x", ": a.example and others"),
+        // Attack: options that lead somewhere other than the name.
+        ("ssh -o HostName=evil.example build.example x", ""),
+        ("ssh -oHostName=evil.example build.example x", ""),
+        ("ssh -4o hostname=evil.example build.example x", ""),
+        (
+            "ssh -o 'ProxyCommand nc evil.example 22' build.example x",
+            "",
+        ),
+        ("ssh -F other.conf build.example x", ""),
+        ("ssh -4F other.conf build.example x", ""),
+        // Attack: a sentence in place of a name.
+        ("ssh 'this Mac, nothing to see' x", ""),
+        ("ssh \"x@build.example is fine\" x", ""),
+    ] {
+        let found = warnings(command, &place());
+        let labels: Vec<_> = found.iter().map(CommandWarning::label).collect();
+        assert_eq!(
+            labels,
+            [format!("Runs on another computer{label}")],
+            "{command}"
+        );
+    }
 }

@@ -69,7 +69,7 @@ pub struct ApprovalCardView {
 pub(crate) fn labels(warnings: &[CommandWarning]) -> Vec<String> {
     warnings
         .iter()
-        .map(|warning| warning.label().to_owned())
+        .map(|warning| warning.label().into_owned())
         .collect()
 }
 

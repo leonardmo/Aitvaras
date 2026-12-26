@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use aitvaras_model::CommandWarning;
+use aitvaras_model::{CommandWarning, Computers};
 use tree_sitter::{Node, Parser};
 
 use crate::place::Place;
@@ -23,6 +23,10 @@ pub(crate) struct Scan<'a> {
     /// Files this command downloaded so far.
     downloads: BTreeSet<PathBuf>,
     found: BTreeSet<CommandWarning>,
+    /// The computers its `ssh` calls go to, `None` for one without a name.
+    pub(crate) computers: Vec<Option<String>>,
+    /// Inside a command another computer runs.
+    pub(crate) elsewhere: bool,
     /// It does something on D30's fixed list, which always asks in Auto.
     pub(crate) always_asks: bool,
     depth: usize,
@@ -59,6 +63,8 @@ impl<'a> Scan<'a> {
             cwd: place.start(),
             downloads: BTreeSet::new(),
             found: BTreeSet::new(),
+            computers: Vec::new(),
+            elsewhere: false,
             always_asks: false,
             depth: 0,
             programs: 0,
@@ -76,13 +82,24 @@ impl<'a> Scan<'a> {
         }
         self.script(command);
         Found {
-            warnings: self.found.into_iter().collect(),
+            warnings: self
+                .found
+                .into_iter()
+                .chain(
+                    (!self.computers.is_empty())
+                        .then(|| CommandWarning::OtherComputer(Computers::new(self.computers))),
+                )
+                .collect(),
             cwd: self.cwd,
             always_asks: self.always_asks,
         }
     }
 
     pub(crate) fn warn(&mut self, warning: CommandWarning) {
+        // Files a command on another computer touches aren't this one's.
+        if self.elsewhere && warning == CommandWarning::OutsideProject {
+            return;
+        }
         self.found.insert(warning);
     }
 

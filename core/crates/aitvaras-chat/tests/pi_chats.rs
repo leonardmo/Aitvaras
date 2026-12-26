@@ -906,3 +906,40 @@ async fn an_unnamed_model_is_asked_for_and_never_in_the_cloud() {
         assert_eq!(s.chat(unnamed).model, expected);
     }
 }
+
+/// #563: entries stored by a click that never did anything are gone after a
+/// start, so nothing a later version allows can bring them back. The ones
+/// that work stay, also a second time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_turns_off_entries_that_do_nothing() {
+    let s = setup(Arc::new(FakeLauncher::default())).await;
+    let listed = |command: &str| {
+        AllowedCommand {
+            command: command.into(),
+            folder: "/work/site".into(),
+        }
+        .grant(ProjectId::GENERAL)
+    };
+    let named = |tool: &str| Grant {
+        tool: tool.into(),
+        ..listed("x")
+    };
+    let useless = [named("pi.bash"), named("pi.powershell"), listed("rm a")];
+    let works = [listed("npm test"), named("claude.Bash"), named("pi.write")];
+    let all = [useless.clone(), works.clone()].concat();
+    s.store
+        .write(move |ctx| {
+            for grant in &all {
+                ctx.set_grant(grant, true)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        s.service.recover().await.unwrap();
+        let left = grants(&s);
+        assert_eq!(left.len(), works.len());
+        assert!(works.iter().all(|grant| left.contains(grant)));
+    }
+}

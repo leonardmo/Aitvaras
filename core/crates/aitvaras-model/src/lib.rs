@@ -51,4 +51,4 @@ pub use tool::{
     is_memory_call, is_open_page, is_run_with_hosts,
 };
 pub use usage::{LimitWindow, UsageLimits};
-pub use warning::CommandWarning;
+pub use warning::{CommandWarning, Computers};

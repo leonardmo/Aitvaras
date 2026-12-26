@@ -342,7 +342,7 @@ impl AskUser for SensitiveQuestion {
 
 const SENSITIVE_TOOL: &str = "chat.sensitive_access";
 
-fn question_definition() -> ToolDefinition {
+pub(super) fn question_definition() -> ToolDefinition {
     ToolDefinition {
         name: SENSITIVE_TOOL.into(),
         title: "Use sensitive memories in this chat".into(),

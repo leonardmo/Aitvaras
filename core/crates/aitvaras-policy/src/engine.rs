@@ -697,7 +697,7 @@ impl Engine {
                     detail: serde_json::to_string_pretty(&call.input).unwrap_or_default(),
                     warnings,
                     blocked,
-                    once_only: stricter || left_outside,
+                    once_only: stricter || left_outside || !tool.remembers(),
                     provenance,
                     created_ms: self.store.now_ms(),
                     state: CardState::Pending,
@@ -1107,7 +1107,7 @@ fn log_once(ctx: &mut WriteCtx<'_>, entry: NewActivity) -> Result<bool, StoreErr
 fn labels(warnings: &[CommandWarning]) -> Vec<String> {
     warnings
         .iter()
-        .map(|warning| warning.label().to_owned())
+        .map(|warning| warning.label().into_owned())
         .collect()
 }
 
