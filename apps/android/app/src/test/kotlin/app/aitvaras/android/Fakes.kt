@@ -30,6 +30,7 @@ import uniffi.aitvaras_viewmodels.WindowRequest
 internal class SilentRemote : RemoteCore(NoHandle) {
     var chats: ChatsListener? = null
     var details: DeviceListener? = null
+    var projects: ProjectsListener? = null
 
     /** What each chat was started with; it starts once the test says so. */
     val started = mutableListOf<Started>()
@@ -46,7 +47,7 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     override fun subscribeApprovals(listener: ApprovalsListener) = ScreenSubscription(NoHandle)
     override fun subscribeChats(listener: ChatsListener) = ScreenSubscription(NoHandle).also { chats = listener }
     override fun subscribeDevice(listener: DeviceListener) = ScreenSubscription(NoHandle).also { details = listener }
-    override fun subscribeProjects(listener: ProjectsListener) = ScreenSubscription(NoHandle)
+    override fun subscribeProjects(listener: ProjectsListener) = ScreenSubscription(NoHandle).also { projects = listener }
     override fun subscribeSettings(listener: SettingsListener) = ScreenSubscription(NoHandle)
 }
 

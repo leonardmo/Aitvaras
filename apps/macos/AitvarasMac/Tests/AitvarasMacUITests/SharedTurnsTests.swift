@@ -1,0 +1,185 @@
+import AitvarasCore
+import Foundation
+import XCTest
+@testable import AitvarasMacUI
+
+/// design/turns.json: the phone tests the same cases (`SharedTurnsTest.kt`),
+/// so a chat reads the same on both.
+@MainActor
+final class SharedTurnsTests: XCTestCase {
+    private static let file = (1...6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        .appendingPathComponent("design/turns.json")
+
+    private struct Cases: Decodable {
+        let place: [Place]
+        let summary: [Summary]
+        let proposals: [Proposal]
+    }
+
+    private struct Proposal: Decodable {
+        let name: String
+        let status: String
+        let servers: [String]
+        let waits: Bool
+    }
+
+    private struct Place: Decodable {
+        struct Row: Decodable {
+            struct Activity: Decodable {
+                let first: UInt64?
+                let below: UInt64
+            }
+            let seq: UInt64
+            let item: String
+            let grouped: Bool?
+            let details: Bool?
+            let activity: Activity?
+        }
+        let name: String
+        let rows: [Row]
+        let open: [UInt64]?
+        let shown: [String]
+        let waiting: [String?]?
+    }
+
+    /// A list of a text and what belongs to it.
+    private struct Pair<Value: Decodable>: Decodable {
+        let text: String
+        var values: [Value?] = []
+
+        init(from decoder: Decoder) throws {
+            var list = try decoder.unkeyedContainer()
+            text = try list.decode(String.self)
+            while !list.isAtEnd { values.append(try list.decodeIfPresent(Value.self)) }
+        }
+    }
+
+    private struct Summary: Decodable {
+        let name: String
+        let phase: String
+        let narration: String?
+        let worked: UInt64
+        let commands: UInt32?
+        let files: UInt32
+        let changes: [Pair<UInt32>]?
+        let checks: [Pair<Bool>]?
+        let alerts: [String]?
+        let steps: [Pair<String>]?
+        let memories: UInt32?
+        let title: String
+        let said: String?
+        let meta: String
+        let facts: [String]
+    }
+
+    private func cases() throws -> Cases { try JSONDecoder().decode(Cases.self, from: Data(contentsOf: Self.file)) }
+
+    private func activity(_ phase: TurnPhase = .working) -> TurnActivity {
+        TurnActivity(
+            phase: phase, panel: true, steps: [], entries: [], calls: 1, files: 0, narration: nil, thinking: nil,
+            startedMs: nil, stoppedMs: nil, waitedMs: 0)
+    }
+
+    private func item(_ kind: String) throws -> TranscriptItem {
+        func approval(waits: Bool) -> TranscriptItem {
+            .approval(
+                request: "r", cardId: waits ? "c" : nil, tool: "Bash", summary: "", detail: "{}", warnings: [],
+                canAllowForProject: true, answered: !waits, actionable: waits, reviewing: nil, blocked: nil, unreviewed: nil)
+        }
+        switch kind {
+        case "user": return .user(text: "Go", accepted: true, attachments: [])
+        case "answer": return .assistant(answer: parseMarkdown(text: "Done"), commentary: false)
+        case "tool":
+            return .tool(
+                name: "Read", summary: "a.rs", state: .succeeded, reason: nil, output: "", outputCut: false, warnings: [],
+                flagged: nil, memory: nil)
+        case "approval": return approval(waits: true)
+        case "answered": return approval(waits: false)
+        case "plan": return .plan(request: "p", plan: parseMarkdown(text: "Plan"), answered: false, actionable: true)
+        case "question": return .questions(request: "q", questions: [], answered: false, actionable: true)
+        default: throw XCTSkip("unknown item \(kind)")
+        }
+    }
+
+    func testRowsAndPanelsHaveTheSamePlace() throws {
+        let places = try cases().place
+        XCTAssertFalse(places.isEmpty)
+        for place in places {
+            let rows = try place.rows.map { row in
+                let turn = row.activity.map { given in
+                    var turn = activity()
+                    turn.first = given.first ?? row.seq
+                    turn.below = given.below
+                    return turn
+                }
+                return TranscriptRow(
+                    seq: row.seq, item: try item(row.item), grouped: row.grouped ?? false, activity: turn,
+                    details: row.details ?? false)
+            }
+            let controller = TranscriptListController(request: { _ in }, motion: .instant)
+            controller.apply([
+                .reset(
+                    rows: rows, total: rows.last?.seq ?? 0, newer: 0, live: TranscriptLive(state: .running), streaming: nil)
+            ])
+            for turn in place.open ?? [] { controller.toggleDetails(turn) }
+            XCTAssertEqual(controller.shown, place.shown, place.name)
+            let seqs = rows.map(\.seq).filter { controller.waiting.contains($0) }
+            XCTAssertEqual(seqs.map { controller.waiting.count(of: .row($0)) }, place.waiting ?? [], place.name)
+        }
+    }
+
+    func testASummarySaysTheSame() throws {
+        let phases: [String: TurnPhase] = ["finished": .finished, "stopped": .stopped, "failed": .failed]
+        let states: [String: ActivityStepState] = ["done": .done, "active": .active, "pending": .pending]
+        let summaries = try cases().summary
+        XCTAssertFalse(summaries.isEmpty)
+        for summary in summaries {
+            var turn = activity(try XCTUnwrap(phases[summary.phase]))
+            turn.steps = try (summary.steps ?? []).map {
+                ActivityStep(text: $0.text, state: try XCTUnwrap(states[$0.values.first.flatMap { $0 } ?? ""]))
+            }
+            turn.files = summary.files
+            turn.narration = summary.narration
+            turn.startedMs = 1_000
+            turn.stoppedMs = 1_000 + summary.worked * 1_000
+            turn.commands = summary.commands ?? 0
+            turn.memories = summary.memories ?? 0
+            turn.alerts = summary.alerts ?? []
+            turn.changes = (summary.changes ?? []).map { FileChange(path: $0.text, added: $0.values[0], removed: $0.values[1]) }
+            turn.checks = (summary.checks ?? []).map { CheckResult(command: $0.text, passed: $0.values[0]) }
+            let model = TurnPanelModel(turn, automatic: false)
+            XCTAssertEqual(model.title(at: Date()), summary.title, summary.name)
+            XCTAssertEqual(model.narration, summary.said, summary.name)
+            XCTAssertEqual(TurnSummary(model: model).meta, summary.meta, summary.name)
+            XCTAssertEqual(TurnSummary.facts(turn).map(line), summary.facts, summary.name)
+        }
+    }
+
+    func testTheSameProposalsWait() throws {
+        let proposals = try cases().proposals
+        XCTAssertFalse(proposals.isEmpty)
+        for proposal in proposals {
+            let servers = proposal.servers.map {
+                ProposalServerView(id: "s", name: "s", status: $0, tools: [], hosted: false, needsSignIn: false, keys: [])
+            }
+            let view = ProposalView(
+                id: "p", revision: 1, status: proposal.status, mayRepeat: false, changes: [], fields: [], servers: servers)
+            XCTAssertEqual(view.waits, proposal.waits, proposal.name)
+        }
+    }
+
+    private func line(_ fact: TurnSummary.Fact) -> String {
+        let kind = switch fact.kind {
+        case .files: "files"
+        case .file: "file"
+        case .passed: "passed"
+        case .failed: "failed"
+        case .unknown: "unknown"
+        case .alert: "alert"
+        case .open: "open"
+        case .memory: "memory"
+        }
+        guard let added = fact.added, let removed = fact.removed else { return "\(kind) \(fact.text)" }
+        return "\(kind) \(fact.text) +\(added) −\(removed)"
+    }
+}
