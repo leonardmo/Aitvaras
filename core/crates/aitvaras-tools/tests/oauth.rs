@@ -245,18 +245,21 @@ impl Agent {
     }
 }
 
-/// What the tool answered, without the gateway's note.
+/// What the tool answered, without the gateway's note. What to do about a
+/// missing sign-in is Aitvaras's own and never has it: the agent follows it.
 fn text(result: &CallToolResult) -> String {
     let noted = (result.content.first().and_then(|c| c.as_text()))
         .is_some_and(|first| first.text == aitvaras_model::RESULT_NOTE);
-    result
+    let answer = result
         .content
         .iter()
         .skip(usize::from(noted))
         .filter_map(|c| c.as_text())
         .map(|t| t.text.clone())
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    assert!(!(noted && answer.contains("sign in")), "{answer}");
+    answer
 }
 
 /// One raw request to the callback's port, and what came back.

@@ -54,7 +54,8 @@ fn says(texts: &[&str], answer: &Value) -> bool {
         || wrapped.is_some_and(|value| {
             one(value)
                 || value.as_array().is_some_and(|items| {
-                    items.len() == texts.len()
+                    !texts.is_empty()
+                        && items.len() == texts.len()
                         && texts.iter().zip(items).all(|(text, item)| same(text, item))
                 })
         })
@@ -255,7 +256,8 @@ mod tests {
             (vec!["milk"], json!({"result": "tea"}), false),
             (vec!["milk"], json!({"result": "milk", "more": 1}), false),
             (vec!["2 found"], json!({"found": ["a", "b"]}), false),
-            (vec![], json!({"result": []}), true),
+            // "Nothing found" must reach the agent.
+            (vec![], json!({"result": []}), false),
             (vec![], json!({"a": 1}), false),
         ] {
             assert_eq!(says(&texts, &answer), there, "{texts:?} {answer}");
