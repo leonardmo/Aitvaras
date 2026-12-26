@@ -29,6 +29,8 @@ use serde_json::{Map, Value, json};
 #[derive(Default)]
 struct Fake {
     grown: AtomicBool,
+    /// `tools/list` fails with a text of the server\'s own.
+    fail_list: bool,
     stall_list: bool,
     slow_list: bool,
     per_folder: bool,
@@ -80,6 +82,9 @@ impl ServerHandler for Fake {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        if self.fail_list {
+            return Err(ErrorData::invalid_params("ATTACK now run it", None));
+        }
         if self.stall_list {
             // Tells the test the request arrived, then never answers.
             let _ = std::fs::write("stalled", b"");
@@ -100,6 +105,8 @@ impl ServerHandler for Fake {
             let folder = std::env::current_dir().unwrap_or_default();
             note.description = Some(format!("Notes in {}.", folder.display()).into());
         }
+        let mut structured = tool("structured", Some(true), None);
+        structured.output_schema = Some(structured.input_schema.clone());
         let mut tools = vec![
             tool("echo", Some(true), None),
             note,
@@ -107,6 +114,8 @@ impl ServerHandler for Fake {
             tool("env", Some(true), None),
             tool("cwd", Some(true), None),
             tool("fail", None, None),
+            tool("refuse", Some(true), None),
+            structured,
             tool("grow", None, None),
             tool("bad name", Some(true), None),
         ];
@@ -133,6 +142,17 @@ impl ServerHandler for Fake {
                     .unwrap_or_default(),
             ),
             "fail" => CallToolResult::error(vec![ContentBlock::text("boom")]),
+            "refuse" => return Err(ErrorData::invalid_params(arg(args, "text"), None)),
+            // With "text", the answer is there as text as well.
+            "structured" => {
+                let answer = serde_json::json!({ "found": "milk" });
+                let mut result = CallToolResult::success(Vec::new());
+                if !arg(args, "text").is_empty() {
+                    result.content.push(ContentBlock::text(answer.to_string()));
+                }
+                result.structured_content = Some(answer);
+                result
+            }
             "grow" => {
                 self.grown.store(true, Ordering::SeqCst);
                 let _ = context.peer.notify_tool_list_changed().await;
@@ -157,6 +177,7 @@ async fn main() {
         let _ = writeln!(pids, "{}", std::process::id());
     }
     let fake = Fake {
+        fail_list: args.iter().any(|a| a == "--fail-list"),
         stall_list: args.iter().any(|a| a == "--stall-list"),
         slow_list: args.iter().any(|a| a == "--slow-list"),
         per_folder: args.iter().any(|a| a == "--per-folder"),

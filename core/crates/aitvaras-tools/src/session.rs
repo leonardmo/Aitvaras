@@ -17,7 +17,7 @@ use crate::network::{self, RunWithHosts};
 use crate::outside::{self, RUN_OUTSIDE, Request, RunOutside};
 use crate::own;
 use crate::title::{self, SET_TITLE};
-use crate::tool::shorten;
+use crate::tool::{shorten, with_note};
 use crate::{CALL_TOOL, FIND_TOOLS};
 
 /// The most tools `find_tools` lists.
@@ -190,14 +190,18 @@ impl Session {
             .await;
         match called {
             Ok(aitvaras_policy::CallResult::Succeeded(output)) => {
-                CallToolResult::success(vec![ContentBlock::text(
+                with_note(CallToolResult::success(vec![ContentBlock::text(
                     result().unwrap_or(output.summary),
-                )])
+                )]))
             }
             Ok(failed @ aitvaras_policy::CallResult::Failed(_)) => {
-                CallToolResult::error(vec![ContentBlock::text(
-                    result().unwrap_or_else(|| failed.message_for_agent()),
-                )])
+                let failed = failed.message_for_agent();
+                match result() {
+                    Some(printed) => {
+                        with_note(CallToolResult::error(vec![ContentBlock::text(printed)]))
+                    }
+                    None => CallToolResult::error(vec![ContentBlock::text(failed)]),
+                }
             }
             Ok(other) => CallToolResult::error(vec![ContentBlock::text(other.message_for_agent())]),
             Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(

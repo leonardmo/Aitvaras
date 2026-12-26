@@ -46,9 +46,9 @@ pub use record::{
 pub use risk::Risk;
 pub use tool::{
     CONFIGURATION_PROPOSAL_TOOL, DefinitionHash, MEMORY_TOOLS, MemoryEffect, MemoryReceipt,
-    OPEN_PAGE_TOOL, READ_SETTINGS_TOOL, RUN_WITH_HOSTS_TOOL, Screening, Tool, ToolDefinition,
-    ToolError, ToolOutput, history_call, is_configuration_proposal_call, is_memory_call,
-    is_open_page, is_run_with_hosts,
+    OPEN_PAGE_TOOL, READ_SETTINGS_TOOL, RESULT_NOTE, RUN_WITH_HOSTS_TOOL, Screening, Tool,
+    ToolDefinition, ToolError, ToolOutput, history_call, is_configuration_proposal_call,
+    is_memory_call, is_open_page, is_run_with_hosts,
 };
 pub use usage::{LimitWindow, UsageLimits};
 pub use warning::CommandWarning;

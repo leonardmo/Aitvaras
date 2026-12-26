@@ -3281,6 +3281,7 @@ async fn history_call(
     };
     let data: serde_json::Value = serde_json::from_str(&answer.summary).unwrap();
     assert_eq!(data["project"], project.to_string());
+    assert_eq!(data["note"], aitvaras_model::RESULT_NOTE);
     data["untrustedData"].clone()
 }
 
