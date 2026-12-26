@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use aitvaras_model::model_server::ServerAddress;
 use aitvaras_model::settings::{self as registry, SettingKind};
 use aitvaras_model::{
-    AllowedCommand, ChatId, McpServerDefinition, McpTransport, ProjectId, Provenance, Risk,
-    Setting, SettingValue, StoredMark,
+    AllowedCommand, ChatId, ConnectProblem, McpServerDefinition, McpTransport, ProjectId,
+    Provenance, Risk, Setting, SettingValue, StoredMark,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -263,6 +263,50 @@ pub struct Proposal {
     pub may_repeat: bool,
 }
 
+impl Proposal {
+    /// Whether the user already entered this server's key.
+    pub fn has_key(&self, server: &ServerReview) -> bool {
+        self.requests.iter().any(|request| {
+            matches!(request, ChangeRequest::AddMcpServer {
+                name, transport: Transport::Http { headers, .. }, ..
+            } if *name == server.name && headers.iter().any(|field| field.public_value.is_none()))
+        })
+    }
+
+    /// Whether the user may enter a key now: the server wants one, or it
+    /// failed otherwise and one could be why.
+    pub fn takes_key(&self, server: &ServerReview) -> bool {
+        server.hosted
+            && server.check == ServerCheck::Failed
+            && match server.asks {
+                Some(asks) => asks == Asks::Key,
+                None => self.has_key(server) || server.names_a_key(),
+            }
+    }
+
+    /// What a failed check needs from the user. Only a refused or missing key
+    /// asks for one: after a timeout the saved key may be fine.
+    fn asks_after(&self, server: &ServerReview, problem: &ConnectProblem) -> Option<Asks> {
+        match problem {
+            ConnectProblem::SignInNeeded => Some(Asks::SignIn),
+            _ if !server.hosted => None,
+            ConnectProblem::KeyRefused | ConnectProblem::KeyMissing => Some(Asks::Key),
+            // The agent knew of a key, and without it the server refuses.
+            problem if problem.is_refusal() && server.names_a_key() && !self.has_key(server) => {
+                Some(Asks::Key)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl ServerReview {
+    /// Whether the agent named a header of its own for the key.
+    fn names_a_key(&self) -> bool {
+        !self.keys.is_empty() && self.keys != ["Authorization"]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerReview {
     pub id: Uuid,
@@ -278,6 +322,9 @@ pub struct ServerReview {
     /// What it waits for from the user.
     #[serde(default)]
     pub asks: Option<Asks>,
+    /// Why the last check failed.
+    #[serde(default)]
+    pub problem: Option<ConnectProblem>,
     /// What it was turned on with.
     #[serde(default)]
     pub tools: BTreeMap<String, StoredMark>,
@@ -1360,6 +1407,7 @@ fn apply(
                 hosted: false,
                 keys: Vec::new(),
                 asks: None,
+                problem: None,
                 tools: BTreeMap::new(),
                 enabled_after: None,
             }));
@@ -1456,18 +1504,23 @@ pub fn checked(
     ctx: &mut WriteCtx<'_>,
     proposal_id: Uuid,
     server_id: Uuid,
-    result: Result<BTreeMap<String, StoredMark>, Option<Asks>>,
+    result: Result<BTreeMap<String, StoredMark>, ConnectProblem>,
 ) -> Result<(), StoreError> {
     let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
+    let asks = result.as_ref().err().and_then(|problem| {
+        let review = proposal.servers.iter().find(|r| r.id == server_id)?;
+        proposal.asks_after(review, problem)
+    });
     let server = proposal
         .servers
         .iter_mut()
         .find(|server| server.id == server_id)
         .ok_or(StoreError::NotFound("proposal server"))?;
     if matches!(server.check, ServerCheck::Waiting | ServerCheck::Failed) {
-        (server.check, server.asks) = match result {
+        server.asks = asks;
+        (server.check, server.problem) = match result {
             Ok(tools) => (ServerCheck::Ready(tools), None),
-            Err(asks) => (ServerCheck::Failed, asks),
+            Err(problem) => (ServerCheck::Failed, Some(problem)),
         };
         save(ctx, &proposal)?;
     }
@@ -1571,6 +1624,10 @@ pub fn ask_for_key(
     server_id: Uuid,
 ) -> Result<(), StoreError> {
     let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
+    let refused = proposal
+        .servers
+        .iter()
+        .any(|server| server.id == server_id && proposal.has_key(server));
     let server = proposal
         .servers
         .iter_mut()
@@ -1578,6 +1635,36 @@ pub fn ask_for_key(
         .ok_or(StoreError::NotFound("proposal server"))?;
     if server.check == ServerCheck::Failed && server.asks == Some(Asks::SignIn) {
         server.asks = Some(Asks::Key);
+        server.problem = Some(if refused {
+            ConnectProblem::KeyRefused
+        } else {
+            ConnectProblem::KeyMissing
+        });
+        save(ctx, &proposal)?;
+    }
+    Ok(())
+}
+
+/// Keeps how a server's browser sign-in stands: why it couldn't start, or
+/// `SignInNeeded` once it can. Without it, only the device this runs on
+/// knows.
+pub fn sign_in_is(
+    ctx: &mut WriteCtx<'_>,
+    proposal_id: Uuid,
+    server_id: Uuid,
+    problem: ConnectProblem,
+) -> Result<(), StoreError> {
+    let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
+    let server = proposal
+        .servers
+        .iter_mut()
+        .find(|server| server.id == server_id)
+        .ok_or(StoreError::NotFound("proposal server"))?;
+    if server.check == ServerCheck::Failed
+        && server.asks == Some(Asks::SignIn)
+        && server.problem.as_ref() != Some(&problem)
+    {
+        server.problem = Some(problem);
         save(ctx, &proposal)?;
     }
     Ok(())
@@ -1593,12 +1680,16 @@ pub fn add_keys(
 ) -> Result<(), StoreError> {
     let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
     let target = server_for_check(ctx.conn(), &proposal, server_id)?;
+    let takes_key = proposal
+        .servers
+        .iter()
+        .any(|server| server.id == server_id && proposal.takes_key(server));
     let review = proposal
         .servers
         .iter_mut()
         .find(|server| server.id == server_id)
         .ok_or(StoreError::NotFound("proposal server"))?;
-    if review.check != ServerCheck::Failed || review.asks != Some(Asks::Key) {
+    if !takes_key {
         return Err(StoreError::Refused("This server doesn't ask for a key."));
     }
     let fields: Vec<_> = review
@@ -1638,6 +1729,7 @@ pub fn add_keys(
     save_credentials(server_id, &review.name, &fields)?;
     review.check = ServerCheck::Waiting;
     review.asks = None;
+    review.problem = None;
     save(ctx, &proposal)
 }
 

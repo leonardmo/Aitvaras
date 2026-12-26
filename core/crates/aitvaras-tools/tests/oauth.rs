@@ -13,17 +13,18 @@ use std::time::Duration;
 
 use aitvaras_agents::launch::{LaunchSpec, Profile};
 use aitvaras_model::{
-    ApprovalScope, McpServerDefinition, McpTransport, Mode, ProjectId, Setting, SettingValue,
+    ApprovalScope, ConnectProblem, McpServerDefinition, McpTransport, Mode, ProjectId, Setting,
+    SettingValue,
 };
 use aitvaras_policy::{Engine, ToolRegistry};
 use aitvaras_store::mcp::{McpServerRecord, get_mcp_server};
 use aitvaras_store::{Store, StoreConfig, approvals};
-use aitvaras_testkit::tracker::{Response, Site, World};
+use aitvaras_testkit::tracker::{Instead, Response, Site, World};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_tools::socket::HANDSHAKE;
 use aitvaras_tools::{
     CallState, Gateway, LaunchContext, LaunchRegistration, McpSecrets, SecretWriteError,
-    SignInError, SignInState,
+    SignInError, SignInState, Timeouts,
 };
 use reqwest::Url;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
@@ -882,6 +883,129 @@ async fn no_setting_reads_the_saved_sign_in() {
     let refused = s.gateway.check_server(&server, s.dir.path()).await;
     let refused = refused.unwrap_err().to_string();
     assert!(refused.contains("reserved name"), "{refused}");
+}
+
+// ---- Why a check failed ----------------------------------------------------
+
+/// What the user reads, with everything the server sent left out.
+async fn why(s: &Setup, server: &McpServerRecord) -> ConnectProblem {
+    let refused = s.gateway.check_server(server, s.dir.path()).await;
+    let refused = refused.unwrap_err();
+    let problem = refused.problem();
+    for text in [refused.to_string(), problem.sentence()] {
+        assert!(!text.contains("token"), "{text}");
+        assert!(!text.contains("SERVER"), "{text}");
+    }
+    problem
+}
+
+/// The same reason whichever request fails, also the handshake's second
+/// message, whose error `rmcp` drops.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_check_says_why() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+    let json = |method, status, body| Instead {
+        kind: "application/json",
+        body,
+        ..Instead::status(method, status)
+    };
+    const ERROR: &str =
+        r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32000,"message":"SERVER {token}"}}"#;
+    for method in ["initialize", "notifications/initialized", "tools/list"] {
+        for status in [
+            "500 Internal Server Error",
+            "429 Too Many Requests",
+            "403 Forbidden",
+        ] {
+            let plain = Instead {
+                body: "SERVER {token}",
+                ..Instead::status(method, status)
+            };
+            w.change(|b| b.instead = Some(plain));
+            let number = status[..3].parse().unwrap();
+            let wanted = ConnectProblem::Status(number);
+            assert_eq!(why(&s, &server).await, wanted, "{method} {status}");
+        }
+    }
+    for method in ["initialize", "tools/list"] {
+        for garbage in ["SERVER {token}", r#"{"SERVER":"{token}"}"#, ""] {
+            w.change(|b| b.instead = Some(json(method, "200 OK", garbage)));
+            let problem = why(&s, &server).await;
+            assert_eq!(problem, ConnectProblem::Protocol, "{method} {garbage}");
+        }
+        let page = Instead {
+            kind: "text/html",
+            body: "<h1>SERVER</h1>",
+            ..Instead::status(method, "200 OK")
+        };
+        w.change(|b| b.instead = Some(page));
+        assert_eq!(why(&s, &server).await, ConnectProblem::Protocol, "{method}");
+    }
+    w.change(|b| b.instead = Some(json("initialize", "200 OK", ERROR)));
+    assert_eq!(why(&s, &server).await, ConnectProblem::Error);
+    // The sign-in survived all of it.
+    w.change(|b| b.instead = None);
+    s.gateway.check_server(&server, s.dir.path()).await.unwrap();
+}
+
+/// A server that lets anyone begin and refuses the second message wants a
+/// sign-in just the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_after_the_first_message_asks_for_a_sign_in() {
+    let (w, s) = (World::start().await, setup().await);
+    w.change(|b| {
+        b.valid = vec![String::new()];
+        b.instead = Some(Instead::status(
+            "notifications/initialized",
+            "401 Unauthorized",
+        ));
+    });
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    assert_eq!(why(&s, &server).await, ConnectProblem::SignInNeeded);
+    assert_eq!(s.state(&server), Some(SignInState::Needed { again: false }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_or_absent_server_and_a_lost_sign_in_service_are_told_apart() {
+    let (w, s) = (World::start().await, setup().await);
+    let server = s.add("tracker", &w.url(), vec![]).await;
+    s.sign_in(&w, &server).await;
+    let short = Timeouts {
+        start: Duration::from_secs(3),
+        list: Duration::from_secs(3),
+        retry: Duration::ZERO,
+    };
+    let gateway = Gateway::with_timeouts(s.store.clone(), s.engine.clone(), s.keys.clone(), short);
+    let s = Setup { gateway, ..s };
+    for method in ["initialize", "tools/list"] {
+        let slow = Instead {
+            delay: Duration::from_secs(60),
+            ..Instead::status(method, "200 OK")
+        };
+        w.change(|b| b.instead = Some(slow));
+        assert_eq!(why(&s, &server).await, ConnectProblem::Timeout, "{method}");
+    }
+    w.change(|b| {
+        b.instead = None;
+        b.metadata = json!({"code_challenge_methods_supported": null});
+    });
+    let problem = why(&s, &server).await;
+    assert!(
+        matches!(&problem, ConnectProblem::SignIn(text) if text.contains("PKCE")),
+        "{problem:?}"
+    );
+
+    let gone = s.add("gone", "https://127.0.0.1:9/mcp", vec![]).await;
+    assert_eq!(why(&s, &gone).await, ConnectProblem::Unreachable);
+    *s.keys.closed.lock().unwrap() = true;
+    let key = Setting {
+        name: "X-Example-Key".into(),
+        value: SettingValue::Secret,
+    };
+    let keyed = s.add("keyed", "https://127.0.0.1:9/mcp", vec![key]).await;
+    assert_eq!(why(&s, &keyed).await, ConnectProblem::SecretsLocked);
 }
 
 // ---- Attacks on the callback ----------------------------------------------

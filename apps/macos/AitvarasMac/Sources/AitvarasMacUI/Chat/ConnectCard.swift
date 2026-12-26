@@ -12,9 +12,11 @@ enum ConnectStep: Equatable {
     case signIn(again: Bool)
     /// The page is ready. It opens only on a tap (D13).
     case open(host: String, url: String)
-    /// It has no browser sign-in: one key per header.
-    case keys([String])
-    case failed(String)
+    /// It has no browser sign-in: one key per header, and why it asks again.
+    case keys([String], problem: String? = nil)
+    /// Why, and the headers of a key the user may enter instead of trying
+    /// again. `saved`: it replaces one.
+    case failed(String, keys: [String] = [], saved: Bool = false)
     /// The browser sign-in belongs to the device the chat runs on.
     case elsewhere
     case connected([String])
@@ -40,11 +42,18 @@ enum ConnectStep: Equatable {
         if server.status == "enabled" {
             self = .connected(server.tools.map(\.tool))
         } else if !server.keys.isEmpty {
-            self = .keys(server.keys)
+            self = .keys(server.keys, problem: server.problem)
         } else if server.needsSignIn {
-            self = here ? ConnectStep(signIn) : .elsewhere
+            if here {
+                self = ConnectStep(signIn)
+            } else {
+                // Until it can start there, nobody can sign in there either.
+                self = server.problem.map { .failed($0) } ?? .elsewhere
+            }
         } else if server.status == "failed" {
-            self = .failed("The server didn't answer as expected.")
+            // Another device's older version gives no reason.
+            self = .failed(
+                server.problem ?? "The server didn't answer as expected.", keys: server.otherKeys, saved: server.hasKey)
         } else {
             self = .connecting
         }
@@ -158,19 +167,55 @@ struct ConnectSteps: View {
     var busy = false
     let actions: ConnectActions
     @State private var keys: [String: String] = [:]
+    /// The user enters a key instead of trying again.
+    @State private var entering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
             details
-            if let error { problem(error) }
+            if let message = Self.message(step, error: error, busy: busy) { ConnectProblemLine(text: message) }
+            fields
             foot.disabled(busy)
         }
-        .onChange(of: step) { keys = [:] }
+        .onChange(of: step) {
+            keys = [:]
+            entering = false
+        }
+    }
+
+    /// The one message: an error of the last click, or else why the step is
+    /// there. The next click takes it away.
+    static func message(_ step: ConnectStep, error: String?, busy: Bool) -> String? {
+        if busy { return nil }
+        if let error { return error }
+        return switch step {
+        case .failed(let reason, _, _): sentence(reason)
+        case .keys(_, let reason): reason.map(sentence)
+        default: nil
+        }
+    }
+
+    /// The headers to enter a key for now.
+    private var headers: [String] {
+        switch step {
+        case .keys(let headers, _): headers
+        case .failed(_, let headers, _) where entering: headers
+        default: []
+        }
+    }
+
+    @ViewBuilder private var fields: some View {
+        ForEach(headers, id: \.self) { header in
+            SecureField(headers.count == 1 ? "Key" : header, text: Binding(
+                get: { keys[header, default: ""] }, set: { keys[header] = $0 }))
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(save)
+        }
     }
 
     @ViewBuilder private var details: some View {
         switch step {
-        case .ask, .connecting:
+        case .ask, .connecting, .failed:
             EmptyView()
         case .signIn(let again):
             note(again ? "The sign-in ended. Until you sign in again, its tools don't work." : "It opens in your browser.")
@@ -184,16 +229,8 @@ struct ConnectSteps: View {
             }
         case .elsewhere:
             note("Sign in with Aitvaras on \(device): Settings, MCP servers.")
-        case .keys(let headers):
-            note("It has no browser sign-in. The key stays in this device's secret store; the agent never sees it.")
-            ForEach(headers, id: \.self) { header in
-                SecureField(headers.count == 1 ? "Key" : header, text: Binding(
-                    get: { keys[header, default: ""] }, set: { keys[header] = $0 }))
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(save)
-            }
-        case .failed(let reason):
-            problem(Self.sentence(reason))
+        case .keys:
+            note("It needs a key: it has no browser sign-in. The key stays in this device's secret store; the agent never sees it.")
         case .connected(let tools):
             note(tools.isEmpty ? "It has no tools." : "\(tools.count) \(tools.count == 1 ? "tool" : "tools"): \(Self.list(tools))")
         }
@@ -241,15 +278,27 @@ struct ConnectSteps: View {
             buttons("Cancel") {
                 Button("Sign In") { actions.openPage(url) }.buttonStyle(.aitvaras(.primary))
             }
-        case .keys(let headers):
+        case .keys:
+            buttons("Not Now") { connect }
+        case .failed(_, let headers, let saved):
             buttons("Not Now") {
-                Button("Connect", action: save)
-                    .buttonStyle(.aitvaras(.primary))
-                    .disabled(!complete(headers))
+                if entering {
+                    connect
+                } else {
+                    if !headers.isEmpty {
+                        Button(saved ? "Use Another Key" : "Enter a Key") { entering = true }
+                            .buttonStyle(.aitvaras(.secondary))
+                    }
+                    Button("Try Again", action: actions.retry).buttonStyle(.aitvaras(.primary))
+                }
             }
-        case .failed:
-            buttons("Not Now") { Button("Try Again", action: actions.retry).buttonStyle(.aitvaras(.primary)) }
         }
+    }
+
+    private var connect: some View {
+        Button("Connect", action: save)
+            .buttonStyle(.aitvaras(.primary))
+            .disabled(!complete)
     }
 
     private func buttons(_ cancel: String, @ViewBuilder _ primary: () -> some View) -> some View {
@@ -262,14 +311,15 @@ struct ConnectSteps: View {
         }
     }
 
-    private func complete(_ headers: [String]) -> Bool {
-        headers.allSatisfy { !keys[$0, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var complete: Bool {
+        !headers.isEmpty && headers.allSatisfy { !keys[$0, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     private func save() {
-        guard case .keys(let headers) = step, complete(headers), !busy else { return }
+        guard complete, !busy else { return }
         actions.enterKeys(keys)
         keys = [:]
+        entering = false
     }
 
     private func note(_ text: String) -> some View {
@@ -278,8 +328,13 @@ struct ConnectSteps: View {
             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
+}
 
-    private func problem(_ text: String) -> some View {
+/// Why a try failed (mcp-servers.md, "A failed try").
+struct ConnectProblemLine: View {
+    let text: String
+
+    var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
             Image(systemName: "exclamationmark.circle.fill")
                 .foregroundStyle(AitvarasTokens.Color.State.failed)

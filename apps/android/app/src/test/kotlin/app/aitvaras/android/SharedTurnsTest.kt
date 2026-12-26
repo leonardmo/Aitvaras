@@ -109,7 +109,7 @@ class SharedTurnsTest {
         val proposals = cases.getJSONArray("proposals").map { it as JSONObject }
         assertTrue(proposals.isNotEmpty())
         for (case in proposals) {
-            val servers = case.getJSONArray("servers").map { ProposalServerView("s", "s", it as String, emptyList(), false, false, emptyList()) }
+            val servers = case.getJSONArray("servers").map { ProposalServerView("s", "s", it as String, emptyList(), false, false, emptyList(), emptyList(), false, null) }
             assertEquals(case.getString("name"), case.getBoolean("waits"), ProposalView("p", 1u, case.getString("status"), false, emptyList(), emptyList(), servers).waits)
         }
     }
@@ -118,7 +118,7 @@ class SharedTurnsTest {
     @Test
     fun onlyProposalsThatWaitCount() {
         fun proposal(id: String, server: String) =
-            ProposalView(id, 1u, "approved", false, emptyList(), emptyList(), listOf(ProposalServerView("s", "s", server, emptyList(), false, false, emptyList())))
+            ProposalView(id, 1u, "approved", false, emptyList(), emptyList(), listOf(ProposalServerView("s", "s", server, emptyList(), false, false, emptyList(), emptyList(), false, null)))
         val row = DeviceRow("a", "a", true, DeviceLink.ONLINE, null, false, null, true)
         val device = PairedDevice(SilentRemote(), row, CoroutineScope(Dispatchers.Unconfined)) { _, _ -> }
         val transcript = Transcript { }

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::{Duration, Instant};
 
-use aitvaras_model::{McpServerDefinition, McpTransport, SettingValue};
+use aitvaras_model::{ConnectProblem, McpServerDefinition, McpTransport, SettingValue};
 use aitvaras_store::mcp::McpServerRecord;
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
@@ -26,8 +26,10 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::MAX_TOOL_NAME;
-use crate::oauth::{Account, SECRET, SignInError, SignIns, wants_key, wants_sign_in};
+use crate::oauth::{Account, SECRET, SignInError, SignIns, wants_sign_in};
+use crate::problem::{Refusal, Sent, problem};
 use crate::secrets::McpSecrets;
+use crate::signed_in::ServerClient;
 
 /// Variables a stdio server inherits from Aitvaras's own environment, as
 /// for agent CLIs. Anything else, including API keys, is dropped.
@@ -87,9 +89,9 @@ pub enum UpstreamError {
          for a key or send them to a terminal, and try again once they have"
     )]
     SignIn,
-    /// It has no sign-in, or got a key it doesn't take.
-    #[error("the server doesn't accept its key, or needs one")]
-    Key,
+    /// A web server didn't connect or list its tools.
+    #[error("{0}")]
+    Connect(ConnectProblem),
     #[error("the user signed in to it again while this call waited: try it again")]
     Renewed,
     #[error("the server couldn't start: {0}")]
@@ -107,6 +109,22 @@ impl UpstreamError {
     pub(crate) fn is_the_servers(&self) -> bool {
         matches!(self, UpstreamError::Start(_) | UpstreamError::Call(_))
     }
+
+    /// The same for the user: no text of the server, whatever failed.
+    pub fn problem(&self) -> ConnectProblem {
+        match self {
+            UpstreamError::InvalidHttp => ConnectProblem::Address,
+            UpstreamError::MissingSecret(_) => ConnectProblem::KeyMissing,
+            UpstreamError::SecretsLocked => ConnectProblem::SecretsLocked,
+            UpstreamError::SignIn => ConnectProblem::SignInNeeded,
+            UpstreamError::Connect(problem) => problem.clone(),
+            UpstreamError::Renewed => ConnectProblem::SignInChanged,
+            UpstreamError::Start(_) => ConnectProblem::Start,
+            UpstreamError::Timeout => ConnectProblem::Timeout,
+            UpstreamError::Closed => ConnectProblem::Stopped,
+            UpstreamError::Call(_) => ConnectProblem::Error,
+        }
+    }
 }
 
 /// One running server.
@@ -122,6 +140,8 @@ pub(crate) struct Upstream {
     account: Option<Arc<Account>>,
     /// The sign-in it began with.
     session: Option<Uuid>,
+    /// What its requests carry, for a web server.
+    sent: Sent,
     sign_ins: Arc<SignIns>,
     /// The server no longer takes its sign-in: the next call starts it
     /// again. Calls that run on it go on.
@@ -157,7 +177,12 @@ impl Upstream {
         )
         .await
         .map_err(|_| UpstreamError::Timeout)?
-        .map_err(|error| self.failed(&error))?;
+        .map_err(|error| match self.failed(&error) {
+            UpstreamError::Call(_) if self.is_http() => {
+                UpstreamError::Connect(problem(&error, self.sent))
+            }
+            other => other,
+        })?;
         // Any of them may come back in a tool's text.
         let credentials = self.credentials();
         let tools: Vec<McpTool> = list
@@ -230,10 +255,14 @@ impl Upstream {
         self.safe_error(error.to_string())
     }
 
+    fn is_http(&self) -> bool {
+        matches!(self.definition.transport, McpTransport::Http { .. })
+    }
+
     fn safe_error(&self, message: String) -> UpstreamError {
         if contains_credential(&message, &self.credentials()) {
             UpstreamError::Call("The server returned a credential. Its result was hidden.".into())
-        } else if matches!(self.definition.transport, McpTransport::Http { .. }) {
+        } else if self.is_http() {
             UpstreamError::Call("The HTTP server request failed.".into())
         } else {
             UpstreamError::Call(message)
@@ -582,10 +611,10 @@ async fn start(
         key: key.clone(),
         changes,
     };
-    let service = match &record.definition.transport {
+    let (service, sent) = match &record.definition.transport {
         McpTransport::Stdio { command, args, .. } => {
             let transport = stdio_transport(command, args, key, &environment)?;
-            tokio::time::timeout(timeouts.start, client.serve(transport))
+            let service = tokio::time::timeout(timeouts.start, client.serve(transport))
                 .await
                 .map_err(|_| UpstreamError::Timeout)?
                 .map_err(|error| {
@@ -595,74 +624,32 @@ async fn start(
                     } else {
                         UpstreamError::Start(message)
                     }
-                })?
+                })?;
+            (service, Sent::Nothing)
         }
         McpTransport::Http { url, headers } => {
             let (http, config) = http_client(&record.definition, url, headers, &environment)?;
             if environment.account.is_none() {
                 sign_ins.not_needed(record.id);
             }
-            let connect = async {
-                let signed_in = match &environment.account {
-                    Some(account) => {
-                        account
-                            .client(url, &http)
-                            .await
-                            .map_err(|error| match error {
-                                SignInError::Locked => UpstreamError::SecretsLocked,
-                                _ => UpstreamError::Start(
-                                    "its sign-in service didn't answer as expected".into(),
-                                ),
-                            })?
-                    }
-                    None => None,
-                };
-                let has_token = signed_in.is_some();
-                let served = match signed_in {
-                    Some(http) => {
-                        let transport = StreamableHttpClientTransport::with_client(http, config);
-                        client.serve(transport).await
-                    }
-                    None => {
-                        let transport = StreamableHttpClientTransport::with_client(http, config);
-                        client.serve(transport).await
-                    }
-                };
-                match served {
-                    Ok(service) => {
-                        if has_token {
-                            sign_ins.connected(record.id);
-                        } else {
-                            sign_ins.connected_without(record.id, url);
-                        }
-                        Ok(service)
-                    }
-                    Err(error) => {
-                        let cause: &(dyn std::error::Error + 'static) = match &error {
-                            ClientInitializeError::TransportError { error, .. } => {
-                                error.error.as_ref()
-                            }
-                            error => error,
-                        };
-                        match wants_sign_in(cause) {
-                            Some(wanted) if environment.account.is_some() => {
-                                Err(sign_ins.needed(record.id, url, environment.session, wanted))
-                            }
-                            _ if !has_token && wants_key(cause) => Err(UpstreamError::Key),
-                            _ => Err(UpstreamError::Start("HTTP negotiation failed".into())),
-                        }
-                    }
-                }
-            };
-            tokio::time::timeout(timeouts.start, connect)
-                .await
-                .map_err(|_| UpstreamError::Timeout)??
+            connect(
+                record.id,
+                url,
+                http,
+                config,
+                client,
+                &environment,
+                timeouts,
+                sign_ins,
+            )
+            .await?
         }
     };
     Ok(Upstream {
         server: record.id,
         account: environment.account,
         session: environment.session,
+        sent,
         sign_ins: sign_ins.clone(),
         outdated: AtomicBool::new(false),
         name: record.definition.name.clone(),
@@ -673,6 +660,66 @@ async fn start(
         service,
         tools: RwLock::new(Vec::new()),
     })
+}
+
+/// The handshake with a web server, signed in where the user is.
+#[allow(clippy::too_many_arguments)]
+async fn connect(
+    server: Uuid,
+    url: &str,
+    http: reqwest::Client,
+    config: StreamableHttpClientTransportConfig,
+    client: Client,
+    environment: &Environment,
+    timeouts: Timeouts,
+    sign_ins: &SignIns,
+) -> Result<(RunningService<RoleClient, Client>, Sent), UpstreamError> {
+    let connect = async {
+        let mut http = ServerClient::new(http, !environment.credentials.is_empty());
+        if let Some(account) = &environment.account {
+            let manager = account.manager(url).await.map_err(|error| match error {
+                SignInError::Locked => UpstreamError::SecretsLocked,
+                error => UpstreamError::Connect(ConnectProblem::SignIn(error.to_string())),
+            })?;
+            if let Some(manager) = manager {
+                http = http.signed_in(account.clone(), manager);
+            }
+        }
+        let sent = http.sent();
+        let transport = StreamableHttpClientTransport::with_client(http.clone(), config);
+        match client.serve(transport).await {
+            Ok(service) => {
+                if sent == Sent::SignIn {
+                    sign_ins.connected(server);
+                } else {
+                    sign_ins.connected_without(server, url);
+                }
+                Ok((service, sent))
+            }
+            Err(error) => {
+                let refusal = http.first_refusal().unwrap_or_else(|| {
+                    Refusal::new(
+                        match &error {
+                            ClientInitializeError::TransportError { error, .. } => {
+                                error.error.as_ref()
+                            }
+                            error => error,
+                        },
+                        sent,
+                    )
+                });
+                match refusal.wanted {
+                    Some(wanted) if environment.account.is_some() => {
+                        Err(sign_ins.needed(server, url, environment.session, wanted))
+                    }
+                    _ => Err(UpstreamError::Connect(refusal.problem)),
+                }
+            }
+        }
+    };
+    tokio::time::timeout(timeouts.start, connect)
+        .await
+        .map_err(|_| UpstreamError::Timeout)?
 }
 
 fn stdio_transport(
@@ -823,6 +870,93 @@ mod tests {
             http_client(&server.definition, url, headers, &resolved),
             Err(UpstreamError::InvalidHttp)
         ));
+    }
+
+    /// A key goes out only over HTTPS, so this talks to the fake server past
+    /// that check.
+    #[tokio::test]
+    async fn a_refused_key_isnt_a_missing_one_or_a_broken_server() {
+        use aitvaras_testkit::tracker::{Instead, World};
+        let world = World::start().await;
+        let url = world.url();
+        let sign_ins = SignIns::new(Arc::new(crate::MemorySecrets::new()), crate::oauth::WINDOW);
+        let try_key = async |key: Option<&str>| {
+            let mut config = StreamableHttpClientTransportConfig::with_uri(url.clone());
+            config.max_error_response_size = 0;
+            let mut environment = Environment {
+                account: None,
+                session: None,
+                vars: Vec::new(),
+                credentials: Vec::new(),
+                digest: [0; 32],
+            };
+            if let Some(key) = key {
+                let value = format!("Bearer {key}").parse().expect("a header");
+                config
+                    .custom_headers
+                    .insert(reqwest::header::AUTHORIZATION, value);
+                environment.credentials = vec![Zeroizing::new(key.to_owned())];
+            }
+            let client = Client {
+                key: Key {
+                    server: Uuid::nil(),
+                    cwd: PathBuf::new(),
+                },
+                changes: mpsc::unbounded_channel().0,
+            };
+            connect(
+                Uuid::nil(),
+                &url,
+                reqwest::Client::new(),
+                config,
+                client,
+                &environment,
+                Timeouts::default(),
+                &sign_ins,
+            )
+            .await
+            .map(|(_, sent)| sent)
+            .map_err(|error| {
+                assert!(!error.to_string().contains("example-key"), "{error}");
+                error.problem()
+            })
+        };
+        // With and without a word on what it wants, twice the same.
+        for silent in [false, true] {
+            world.change(|b| b.silent = silent);
+            assert_eq!(try_key(None).await, Err(ConnectProblem::KeyMissing));
+            for _ in 0..2 {
+                let refused = try_key(Some("example-key")).await;
+                assert_eq!(refused, Err(ConnectProblem::KeyRefused));
+            }
+        }
+        world.change(|b| {
+            b.valid = vec!["example-key".into()];
+            b.instead = Some(Instead::status("initialize", "403 Forbidden"));
+        });
+        let refused = try_key(Some("example-key")).await;
+        assert_eq!(refused, Err(ConnectProblem::KeyRefused));
+        // Not the key's fault.
+        for (status, body, wanted) in [
+            (
+                "500 Internal Server Error",
+                "{token}",
+                ConnectProblem::Status(500),
+            ),
+            ("400 Bad Request", "{token}", ConnectProblem::Status(400)),
+            ("200 OK", "{token}", ConnectProblem::Protocol),
+        ] {
+            world.change(|b| {
+                b.instead = Some(Instead {
+                    kind: "application/json",
+                    body,
+                    ..Instead::status("initialize", status)
+                });
+            });
+            assert_eq!(try_key(Some("example-key")).await, Err(wanted), "{status}");
+        }
+        world.change(|b| b.instead = None);
+        assert_eq!(try_key(Some("example-key")).await, Ok(Sent::Key));
     }
 
     /// A signal Aitvaras ignores works in a tool server (#378).
