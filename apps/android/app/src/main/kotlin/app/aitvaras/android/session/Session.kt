@@ -311,6 +311,7 @@ class Session(
     fun startNewChat(project: String? = null) {
         unsent?.takeIf { it.goesOn(project) }?.let {
             newChat = it
+            it.readDefaults()
             return
         }
         val saved = savedPick?.takeIf { newDraft.isNotBlank() && (project == null || project == it.projectId) }

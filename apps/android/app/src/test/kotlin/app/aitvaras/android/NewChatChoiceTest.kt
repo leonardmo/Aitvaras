@@ -197,6 +197,52 @@ class NewChatChoiceTest {
         assertEquals(ChatMode.ASK, session.on("b").mode)
     }
 
+    /** Full access was for the first device; the Ask from before it still counts on the next one. */
+    @Test
+    fun askComesBackWhenFullAccessStaysBehind() {
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.FULL_ACCESS)
+        val session = session(listOf(account("claude")), listOf(account("claude")))
+        session.startNewChat("general")
+        session.on("a").choose(ChatMode.ASK)
+        session.newChat!!.choose(ChatMode.FULL_ACCESS)
+        assertEquals(ChatMode.FULL_ACCESS, session.newChat!!.mode)
+        assertEquals(ChatMode.ASK, session.on("b").mode)
+    }
+
+    /** The default's account isn't on the device: the same agent there, not one nobody set up. */
+    @Test
+    fun aMissingAccountFallsBackToTheSameAgent() {
+        phone.defaults = NewChatDefaultsView("claude", "claude:work", "", "", ChatMode.AUTO)
+        val lab = account("claude:lab")
+        val codex = account("codex", ChatAgent.CODEX)
+        val session = session(listOf(codex, lab), listOf(codex))
+        session.startNewChat("general")
+        assertEquals(SilentRemote.Started(ChatAgent.CLAUDE_CODE, null, "claude:lab", ChatMode.AUTO), session.starts("a"))
+        session.startNewChat("general")
+        assertEquals(SilentRemote.Started(ChatAgent.CODEX, null, null, ChatMode.AUTO), session.starts("b"))
+    }
+
+    /** Text without a choice follows the defaults, also ones changed while the user looked at something else. */
+    @Test
+    fun whatWasntChosenFollowsChangedDefaults() {
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.AUTO)
+        val session = session(listOf(account("claude"), account("codex", ChatAgent.CODEX)), emptyList())
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.draft = "Plan the garden"
+        session.leaveNewChat()
+        phone.defaults = NewChatDefaultsView("codex", null, "", "", ChatMode.ASK)
+        session.startNewChat()
+        assertEquals("the same chat goes on", chat, session.newChat)
+        assertEquals(ChatAgent.CODEX to ChatMode.ASK, chat.agent to chat.mode)
+
+        // What the user chose stays.
+        chat.choose(ChatAgent.CLAUDE_CODE)
+        session.leaveNewChat()
+        session.startNewChat()
+        assertEquals(ChatAgent.CLAUDE_CODE, chat.agent)
+    }
+
     /** Full access for one device isn't Full access for another. */
     @Test
     fun chosenFullAccessIsForOneDevice() {

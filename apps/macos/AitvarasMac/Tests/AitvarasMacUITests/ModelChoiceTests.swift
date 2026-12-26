@@ -15,6 +15,24 @@ final class ModelChoiceTests: XCTestCase {
         [model("big", default: true, efforts: ["low", "high"]), model("small")]
     }
 
+    /// The default's account isn't on the device: the same agent there, not
+    /// whatever is listed first.
+    func testAMissingAccountFallsBackToTheSameAgent() {
+        let options = [
+            AgentOption(agent: .codex, title: "Codex", models: []),
+            AgentOption(agent: .claudeCode, account: "claude:home", title: "Home", models: []),
+            AgentOption(agent: .claudeCode, account: "claude:lab", title: "Lab", models: []),
+        ]
+        func start(_ agent: ChatAgent, _ account: String?, in options: [AgentOption]) -> String? {
+            AgentOption.start(agent, account: account, in: options)?.id
+        }
+        XCTAssertEqual(start(.claudeCode, "claude:lab", in: options), "claude:lab")
+        XCTAssertEqual(start(.claudeCode, "claude:work", in: options), "claude:home")
+        XCTAssertEqual(start(.claudeCode, nil, in: options), "claude:home")
+        XCTAssertEqual(start(.claudeCode, "claude:work", in: [options[0]]), "codex")
+        XCTAssertNil(start(.claudeCode, nil, in: []))
+    }
+
     func testANewChatPinsTheDefaultModel() {
         let choice = ModelChoice.pinned(agent: .claudeCode, model: "", effort: "", in: list)
         XCTAssertEqual(choice, ModelChoice(agent: .claudeCode, model: "big", effort: "low"))

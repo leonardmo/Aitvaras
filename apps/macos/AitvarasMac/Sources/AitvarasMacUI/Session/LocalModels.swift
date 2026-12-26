@@ -235,16 +235,17 @@ extension NewChatPick {
         madeFor = stored.choice.map { Place($0.madeFor) }
     }
 
-    /// `nil` while nothing is picked.
-    var stored: DraftPick? {
-        guard self != NewChatPick() else { return nil }
+    /// With the chosen `mode`; `nil` while nothing is chosen at all.
+    func stored(mode: ChatMode?) -> DraftPick? {
+        guard self != NewChatPick() || mode != nil else { return nil }
         return DraftPick(
             device: place?.draftDevice,
             choice: choice.map {
                 DraftChoice(
                     agent: $0.agent, account: $0.account, model: $0.model, effort: $0.effort,
                     madeFor: (madeFor ?? .mac).draftDevice)
-            })
+            },
+            mode: mode)
     }
 }
 
@@ -278,15 +279,17 @@ extension AppSession {
         pick.place ?? defaultPlace(for: project)
     }
 
-    /// Why the new chat can't start on the device the user picked. It waits
-    /// for it then: another device could have another agent.
+    /// Why the new chat can't start on the device the user picked, or on the
+    /// one that keeps the project's files. It waits for it then: another
+    /// device could have another agent.
     func newChatProblem(_ pick: NewChatPick, in project: String?) -> String? {
-        guard let place = pick.place, !places(for: project).contains(place) else { return nil }
+        let place = newChatPlace(pick, in: project)
         let name = name(of: place)
         if let id = place.deviceId {
             guard let device = device(id), device.isOnline else { return "\(name) can't be reached now." }
             if device.isBlocked { return "\(name) doesn't let this Mac run chats yet." }
         }
+        if places(for: project).contains(place) { return nil }
         return "\(name) has no folder for this project."
     }
 
@@ -325,7 +328,7 @@ extension AppSession {
         let options = AgentOption.all(
             agents(on: place), accounts: accounts(on: place) ?? [], models: agentModels(on: place))
         let account = pick.choice.map(\.account) ?? standard?.account
-        let option = options.first { $0.id == account ?? agent.backend } ?? options.first
+        let option = AgentOption.start(agent, account: account, in: options)
         return .forNewChat(
             agent: option?.agent ?? agent, account: option?.account,
             picked: pick.choice.flatMap { $0.model.isEmpty ? nil : $0 },

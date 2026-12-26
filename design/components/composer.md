@@ -156,9 +156,15 @@ chip says what they are); arrow keys and Return work in them.
     chat's device, a line says why ("Server can't be reached now."), and
     nothing is sent.
   - Where no model is named, a remembered one that counts as cloud isn't used.
-  - The mode chosen for a new chat stays with its draft while the app runs.
-    Android also brings it back after the system ended the app, except Full
-    access.
+  - The mode chosen for a new chat stays with its draft, also when the app is
+    closed or ends, except Full access, which is chosen again then.
+  - What the user didn't choose follows the defaults for new chats, also ones
+    that change while the text waits.
+  - Where the default's account isn't set up on the chat's device, the chat
+    starts on the same agent there under another account, and only without one
+    on another agent.
+  - A project whose files stay on one device waits for that device like for a
+    picked one, with the same line.
   - Full access chosen for a new chat goes when the user changes the device, or
     between a local model and another agent, because only there it keeps the
     sandbox. Ask and Auto stay.

@@ -38,12 +38,15 @@ class NewChat(private val session: Session, project: ProjectRow) {
     val agent
         get() = when {
             LocalModels.runs(chosenAgent, chosenModel, localOn != null && localOn == device?.id, device?.details) -> ChatAgent.PI
-            chosenAgent != ChatAgent.PI -> chosenAgent
+            chosenAgent != ChatAgent.PI && (instead == null || accounts.any { it.agent == chosenAgent }) -> chosenAgent
             else -> instead?.agent ?: ChatAgent.CLAUDE_CODE
         }
 
     /** The device's own agent, where the chosen one can't run. */
-    private val instead get() = device?.details?.accounts?.firstOrNull()
+    private val instead get() = accounts.firstOrNull()
+
+    /** Empty also while the device hasn't said. */
+    private val accounts get() = device?.details?.accounts.orEmpty()
 
     /** Empty: the agent's default. */
     val model get() = if (agent == chosenAgent) chosenModel else ""
@@ -79,7 +82,14 @@ class NewChat(private val session: Session, project: ProjectRow) {
         }
     private var ownWorktree by mutableStateOf<Boolean?>(null)
     private var chosenAccount by mutableStateOf<String?>(null)
-    private val account get() = if (agent == chosenAgent) chosenAccount?.takeIf { id -> device?.details?.accounts?.any { it.id == id } != false } else instead?.let { own -> own.id.takeIf { it != own.agent.id } }
+
+    /** The chosen one, else another of the same agent there. */
+    private val account: String?
+        get() {
+            val own = accounts.filter { it.agent == agent }
+            val there = own.firstOrNull { agent == chosenAgent && it.id == (chosenAccount ?: agent.id) } ?: own.firstOrNull()
+            return if (there == null) chosenAccount.takeIf { agent == chosenAgent } else there.id.takeIf { it != agent.id }
+        }
 
     /** The user chose an agent or model for this project: its defaults come too late then. */
     private var touched by mutableStateOf(false)
@@ -102,6 +112,12 @@ class NewChat(private val session: Session, project: ProjectRow) {
         // Files that stay on one device run nowhere else.
         val runsOn = (project.storage as? ProjectStorage.OneDevice)?.let { NewChatsRunOn.Device(it.device) } ?: project.runsOn
         device = preferred(session.devices, runsOn, PairedDevice::id, PairedDevice::takesChats, project.createdOn, ::hasFolder, ::lacksFolder)
+        readDefaults()
+    }
+
+    /** Also when the user comes back to it: what they didn't choose follows the defaults, which may have changed since. */
+    fun readDefaults() {
+        val project = project
         session.act {
             val defaults = session.core.newChatDefaults(project.id)
             if (this.project.id == project.id) use(defaults)

@@ -63,6 +63,44 @@ final class DraftsTests: XCTestCase {
         await session.close()
     }
 
+    /// Ask chosen for a new chat doesn't turn into a usual Full access when
+    /// the app closes or crashes; Full access itself is chosen again.
+    func testANewChatsModeSurvivesARestartButNotFullAccess() async throws {
+        var session = try await open()
+        session.draft.text = "Plan the garden"
+        session.draft.choose(.mode(.ask), on: .device("d"), onPi: true)
+        await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.draft.pick, NewChatPick())
+        XCTAssertEqual(session.draft.mode(on: .mac, onPi: false), .mode(.ask))
+        session.draft.choose(.fullAccess(open: true), on: .mac, onPi: false)
+        await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.draft.text, "Plan the garden")
+        XCTAssertNil(session.draft.mode(on: .mac, onPi: false))
+        await session.close()
+    }
+
+    /// The files are on one device only and it isn't there: the chat waits
+    /// and says why, also when the user picked no device.
+    func testAProjectOnOneDeviceWaitsForIt() async throws {
+        let session = try await open()
+        func garden(_ storage: ProjectStorage?) -> ProjectRow {
+            ProjectRow(
+                id: "garden", name: "Garden", isGeneral: false, folder: "/home/user/garden", mode: .auto,
+                storage: storage, runsOn: nil, mirrors: nil)
+        }
+        session.projects.apply([.insert(index: 1, row: garden(nil))])
+        XCTAssertNil(session.newChatProblem(NewChatPick(), in: "garden"))
+        session.projects.apply([.update(index: 1, row: garden(.oneDevice(device: "a")))])
+        XCTAssertEqual(session.newChatPlace(NewChatPick(), in: "garden"), .device("a"))
+        XCTAssertEqual(
+            session.newChatProblem(NewChatPick(), in: "garden"), "Another device can't be reached now.")
+        await session.close()
+    }
+
     private func until(_ what: String, _ done: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(20)
         while !done() {
