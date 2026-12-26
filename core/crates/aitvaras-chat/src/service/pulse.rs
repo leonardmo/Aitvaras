@@ -1,6 +1,7 @@
 //! Whether a running turn still gives a sign of life (chat.md, "Is it
 //! really working?").
 
+use aitvaras_contain::Caught;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -340,7 +341,7 @@ impl ChatService {
         let ended = tokio::time::timeout(STOP_WAIT, async {
             match (&mut stop).await {
                 Ok(stopped) => stopped?,
-                Err(error) => return Err(ChatError::Invalid(error.to_string())),
+                Err(error) => return Err(ChatError::Invalid(Caught::from(error).to_string())),
             }
             while self.record(chat).await?.status.is_active() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -354,6 +355,10 @@ impl ChatService {
         {
             let _sending = session.sending.lock().await;
             let _launching = session.launching.lock().await;
+            if !self.is_current(session) {
+                // Replaced meanwhile, which ended its process and its turn.
+                return Ok(());
+            }
             self.detach(session).await;
             if self.record(chat).await?.status.is_active() {
                 self.end_turn(
@@ -374,7 +379,8 @@ impl ChatService {
         opened: Option<u64>,
     ) -> Result<(), ChatError> {
         let chat = session.chat;
-        if session.untouched.load(Ordering::SeqCst) {
+        // What a replacement stored is its own agent's, not this one's.
+        if session.untouched.load(Ordering::SeqCst) && !self.replaced(session) {
             self.store
                 .write(move |ctx| chats::forget_session(ctx, chat))
                 .await?;

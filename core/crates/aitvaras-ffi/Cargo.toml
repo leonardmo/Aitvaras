@@ -25,6 +25,7 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
 [dependencies]
+aitvaras-contain.workspace = true
 aitvaras-model.workspace = true
 aitvaras-peer.workspace = true
 aitvaras-sandbox.workspace = true

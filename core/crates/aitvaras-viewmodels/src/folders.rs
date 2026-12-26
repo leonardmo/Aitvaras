@@ -7,6 +7,7 @@
 //! of a folder through a symlink. Creating the default project folder
 //! (`~/Aitvaras/Projects/<name>`) is a change and passes the policy.
 
+use aitvaras_contain::Caught;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -236,13 +237,13 @@ impl Tool for CreateFolderTool {
         let found =
             tokio::task::spawn_blocking(move || store.read(|conn| ops::get_project(conn, project)))
                 .await
-                .map_err(|e| ToolError::Failed(e.to_string()))?
+                .map_err(|e| ToolError::Failed(Caught::from(e).to_string()))?
                 .map_err(|e| ToolError::Failed(e.to_string()))?
                 .ok_or_else(|| ToolError::Failed("There's no such project.".into()))?;
         let reader = self.store.clone();
         let used = tokio::task::spawn_blocking(move || reader.read(chats::folders))
             .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?
+            .map_err(|e| ToolError::Failed(Caught::from(e).to_string()))?
             .map_err(|e| ToolError::Failed(e.to_string()))?;
         let folder = free_default_folder(&self.home, &found.name, project, &used)
             .ok_or_else(|| ToolError::Failed("No free folder name is left.".into()))?;
@@ -331,7 +332,7 @@ impl Tool for SetFolderTool {
         let project = input.project;
         tokio::task::spawn_blocking(move || store.read(|conn| ops::get_project(conn, project)))
             .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?
+            .map_err(|e| ToolError::Failed(Caught::from(e).to_string()))?
             .map_err(|e| ToolError::Failed(e.to_string()))?
             .ok_or_else(|| ToolError::Failed("There's no such project.".into()))?;
         let stored = input.folder.clone();

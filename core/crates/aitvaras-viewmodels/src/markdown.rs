@@ -45,14 +45,38 @@ impl Markdown {
         Self::parse_in(text, None)
     }
 
+    /// The text as it is, when it can't be parsed.
+    fn plain(text: &str) -> Self {
+        Markdown {
+            text: text.to_owned(),
+            blocks: vec![MdBlock {
+                quote: 0,
+                depth: 0,
+                marker: None,
+                kind: MdBlockKind::Paragraph {
+                    spans: vec![MdSpan {
+                        text: text.to_owned(),
+                        ..MdSpan::default()
+                    }],
+                },
+            }],
+        }
+    }
+
     /// Parsed, with pictures and files resolved against the chat's
     /// `folder` ([`resolve_images`]).
     pub fn parse_in(text: &str, folder: Option<&Path>) -> Self {
-        let mut blocks = parse_with(text, &Definitions::new()).0;
-        resolve_images(&mut blocks, folder);
-        Markdown {
-            text: text.to_owned(),
-            blocks,
+        let blocks = aitvaras_contain::caught_now(|| {
+            let mut blocks = parse_with(text, &Definitions::new()).0;
+            resolve_images(&mut blocks, folder);
+            blocks
+        });
+        match blocks {
+            Ok(blocks) => Markdown {
+                text: text.to_owned(),
+                blocks,
+            },
+            Err(_) => Self::plain(text),
         }
     }
 }

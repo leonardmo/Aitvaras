@@ -4,6 +4,7 @@
 //! in the OS secret store, which the app implements this trait over. The
 //! gateway reads a value only to put it into a server's environment.
 
+use aitvaras_contain::lock;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Mutex;
@@ -43,7 +44,8 @@ impl MemorySecrets {
     }
 
     pub fn set(&self, server: Uuid, setting: &str, value: &str) {
-        if let Ok(mut values) = self.values.lock() {
+        {
+            let mut values = lock(&self.values);
             values.insert(
                 (server, setting.to_owned()),
                 Zeroizing::new(value.to_owned()),
@@ -54,7 +56,8 @@ impl MemorySecrets {
 
 impl MemorySecrets {
     pub fn remove(&self, server: Uuid, setting: &str) {
-        if let Ok(mut values) = self.values.lock() {
+        {
+            let mut values = lock(&self.values);
             values.remove(&(server, setting.to_owned()));
         }
     }
@@ -68,9 +71,7 @@ impl fmt::Debug for MemorySecrets {
 
 impl McpSecrets for MemorySecrets {
     fn get(&self, server: Uuid, setting: &str) -> Option<Zeroizing<String>> {
-        self.values
-            .lock()
-            .ok()?
+        lock(&self.values)
             .get(&(server, setting.to_owned()))
             .cloned()
     }

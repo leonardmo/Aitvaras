@@ -15,6 +15,7 @@
 //! Before 2 the old key counts and the new one is dropped; after it the
 //! rest is done at the next start, or before the next pairing.
 
+use aitvaras_contain::Caught;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -101,7 +102,5 @@ pub(crate) async fn blocking<T: Send + 'static>(
 ) -> Result<T, CoreError> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|_| CoreError::Storage {
-            message: "cancelled".into(),
-        })?
+        .map_err(|error| CoreError::from(Caught::from(error)))?
 }

@@ -474,3 +474,120 @@ async fn full_access_for_the_next_agent_isnt_for_the_turn_left_outside() {
     assert_eq!(w.s.service.sandbox(&w.s.chat(w.chat)), (false, Some(true)));
     w.is_asked("left", "Bash", shell("git status")).await;
 }
+
+/// The mode chosen while a broken turn is cleaned up (#576) reaches the
+/// agent that starts meanwhile: Full access that is off allows nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_full_access_during_the_cleanup_after_a_panic_reaches_the_new_agent() {
+    use std::sync::atomic::Ordering;
+    let mut w = outside(Mode::Ask, Says::NoReviewer).await;
+    w.agent.end_turn();
+    w.s.finish_turn(w.chat, None).await;
+    w.agent.shutdown_ms.store(300, Ordering::SeqCst);
+    *w.agent.panics_in.lock().unwrap() = Some("next_event");
+    w.agent.emit(AgentEvent::ContextAdded { bytes: 1 });
+    poll("the cleanup", || w.agent.shut_down.load(Ordering::SeqCst)).await;
+    let (service, chat) = (w.s.service.clone(), w.chat);
+    let sending = tokio::spawn(async move { service.send(chat, "after").await });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    w.s.service.set_mode(w.chat, Mode::Ask).await.unwrap();
+    sending.await.unwrap().unwrap();
+    poll("the new agent", || w.fake.launched() == 3).await;
+    w.agent = w.fake.latest();
+    poll("the message", || !w.agent.sent().is_empty()).await;
+    w.is_asked("late", "Bash", json!({ "command": "make test" }))
+        .await;
+}
+
+/// "Stop and continue" on a silent agent that doesn't stop, whose turn then
+/// breaks: another session replaces the one the click waits for (#576). It
+/// goes on waiting until its time is up, unless it looks in the instant between
+/// the two turns: then it ends early, and the test tries again. The quiet
+/// limit is short already.
+async fn click_then_break(
+    s: &Setup,
+    chat: ChatId,
+    agent: &FakeAgent,
+) -> tokio::task::JoinHandle<()> {
+    agent.late_interrupt.store(true, Ordering::SeqCst);
+    s.wait_until("silence", |s| s.service.live(chat).stuck.map(|_| ()))
+        .await;
+    s.service
+        .set_quiet_after(std::time::Duration::from_secs(3600));
+    let service = s.service.clone();
+    let click = tokio::spawn(async move { service.stop_and_continue(chat).await.unwrap() });
+    poll("interrupt", || agent.interrupted.load(Ordering::SeqCst)).await;
+    *agent.panics_in.lock().unwrap() = Some("next_event");
+    agent.emit(AgentEvent::ContextAdded { bytes: 1 });
+    poll("cleanup", || agent.shut_down.load(Ordering::SeqCst)).await;
+    click
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_and_continue_never_brings_full_access_back_after_a_panic() {
+    for _ in 0..5 {
+        let mut w = outside(Mode::Ask, Says::NoReviewer).await;
+        w.s.service
+            .set_quiet_after(std::time::Duration::from_millis(100));
+        poll("the message", || !w.agent.sent().is_empty()).await;
+        // A sign, so the new limit counts from here.
+        w.agent.emit(AgentEvent::TextDelta {
+            item: None,
+            text: "x".into(),
+        });
+        w.agent.shutdown_ms.store(150, Ordering::SeqCst);
+        let click = click_then_break(&w.s, w.chat, &w.agent).await;
+        w.s.service.set_mode(w.chat, Mode::Ask).await.unwrap();
+        w.s.service.send(w.chat, "after").await.unwrap();
+        poll("the new agent", || w.fake.launched() == 3).await;
+        w.agent = w.fake.latest();
+        // Full access, even for a moment, would answer the card with yes.
+        w.ask("late", "Bash", shell("make test"));
+        w.wait_cards(1).await;
+        if click.is_finished() {
+            continue;
+        }
+        click.await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(w.allowed("late"), None, "Full access came back");
+        assert_eq!(w.cards().len(), 1);
+        return;
+    }
+    panic!("the click always ended early");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_and_continue_keeps_the_session_of_an_agent_that_came_after_a_panic() {
+    for _ in 0..5 {
+        let fake = Arc::new(FakeLauncher::default());
+        // It never took the message, so the click would forget its session.
+        fake.no_ack.store(true, Ordering::SeqCst);
+        let s = setup(fake.clone()).await;
+        s.service
+            .set_quiet_after(std::time::Duration::from_millis(100));
+        let chat = s
+            .service
+            .start_chat(ProjectId::GENERAL, AgentKind::Claude, "work")
+            .await
+            .unwrap();
+        poll("the agent", || fake.launched() == 1).await;
+        let first = fake.latest();
+        poll("the message", || !first.sent().is_empty()).await;
+        first.shutdown_ms.store(150, Ordering::SeqCst);
+        let click = click_then_break(&s, chat, &first).await;
+        fake.no_ack.store(false, Ordering::SeqCst);
+        s.service.send(chat, "after").await.unwrap();
+        poll("the new agent", || fake.launched() == 2).await;
+        fake.latest().emit(AgentEvent::SessionStarted {
+            session: "native-2".into(),
+        });
+        poll("its session", || s.chat(chat).session.is_some()).await;
+        if click.is_finished() {
+            continue;
+        }
+        click.await.unwrap();
+        assert_eq!(s.chat(chat).session.as_deref(), Some("native-2"));
+        return;
+    }
+    panic!("the click always ended early");
+}

@@ -1,3 +1,4 @@
+use aitvaras_contain::Caught;
 use aitvaras_policy::{DecisionError, PolicyError};
 use aitvaras_store::StoreError;
 
@@ -44,6 +45,14 @@ impl CoreError {
     }
 }
 
+impl From<Caught> for CoreError {
+    fn from(caught: Caught) -> Self {
+        CoreError::Storage {
+            message: caught.to_string(),
+        }
+    }
+}
+
 impl From<StoreError> for CoreError {
     fn from(error: StoreError) -> Self {
         match error {
@@ -52,6 +61,7 @@ impl From<StoreError> for CoreError {
             StoreError::Refused(message) => CoreError::Invalid {
                 message: message.to_owned(),
             },
+            StoreError::WritePanicked(caught) => caught.into(),
             error => CoreError::Storage {
                 message: error.to_string(),
             },

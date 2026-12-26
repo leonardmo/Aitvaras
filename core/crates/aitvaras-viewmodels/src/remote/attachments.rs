@@ -2,6 +2,7 @@
 //! to the device handling that particular send. A sent original is served
 //! by the chat's owner using the row, never a path supplied by a peer.
 
+use aitvaras_contain::Caught;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -122,9 +123,7 @@ pub(crate) async fn on_disk<T: Send + 'static>(
 ) -> Result<T, CoreError> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|e| CoreError::Storage {
-            message: e.to_string(),
-        })?
+        .map_err(|e| CoreError::from(Caught::from(e)))?
 }
 
 fn hash_hex(hash: &[u8]) -> String {

@@ -2,6 +2,7 @@
 //! level is the user's mark (D14). Its definition hash covers the tool as
 //! the server defines it, so a changed tool drops its grants (#53).
 
+use aitvaras_contain::lock;
 use std::sync::{Arc, Mutex};
 
 use aitvaras_model::{RESULT_NOTE, Risk, StoredMark, Tool, ToolDefinition, ToolError, ToolOutput};
@@ -133,7 +134,7 @@ impl UpstreamTool {
     /// The server's own result or error, if the tool ran and the server
     /// answered. Aitvaras's own errors aren't in it.
     pub(crate) fn take_result(&self) -> Option<CallToolResult> {
-        self.result.lock().ok()?.take()
+        lock(&self.result).take()
     }
 }
 
@@ -185,7 +186,8 @@ impl Tool for UpstreamTool {
             })?;
         let text = text_of(&result);
         let failed = result.is_error == Some(true);
-        if let Ok(mut slot) = self.result.lock() {
+        {
+            let mut slot = lock(&self.result);
             *slot = Some(result);
         }
         if failed {

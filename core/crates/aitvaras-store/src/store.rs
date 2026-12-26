@@ -1,3 +1,4 @@
+use aitvaras_contain::{Caught, lock};
 use std::any::Any;
 use std::fmt;
 use std::path::PathBuf;
@@ -207,13 +208,13 @@ struct Inner {
 impl Drop for Inner {
     fn drop(&mut self) {
         // Closing the channel ends the writer loop after queued jobs.
-        if let Ok(mut jobs) = self.jobs.lock() {
+        {
+            let mut jobs = lock(&self.jobs);
             jobs.take();
         }
         // The last handle can be dropped on the writer thread itself (by a
         // job that held one); joining there would wait forever.
-        if let Ok(mut writer) = self.writer.lock()
-            && let Some(handle) = writer.take()
+        if let Some(handle) = lock(&self.writer).take()
             && handle.thread().id() != std::thread::current().id()
         {
             let _ = handle.join();
@@ -307,14 +308,14 @@ impl Store {
         &self,
         f: impl FnOnce(&Connection) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let conn = match self.lock_readers()?.pop() {
+        let conn = match self.lock_readers().pop() {
             Some(conn) => conn,
             None => self.open_reader()?,
         };
         let snapshot = conn.unchecked_transaction()?;
         let result = f(&snapshot);
         drop(snapshot);
-        let mut readers = self.lock_readers()?;
+        let mut readers = self.lock_readers();
         if readers.len() < self.inner.max_idle_readers {
             readers.push(conn);
         }
@@ -335,7 +336,7 @@ impl Store {
             })
         })
         .await
-        .map_err(|error| StoreError::Corrupt(error.to_string()))??;
+        .map_err(|error| StoreError::Corrupt(Caught::from(error).to_string()))??;
         if eligible {
             self.write(|ctx| ctx.retry_quarantined()).await?;
         }
@@ -418,7 +419,7 @@ impl Store {
             run: Box::new(move |ctx| f(ctx).map(|value| Box::new(value) as Box<dyn Any + Send>)),
             reply,
         };
-        let jobs = self.inner.jobs.lock().map_err(|_| StoreError::Closed)?;
+        let jobs = lock(&self.inner.jobs);
         jobs.as_ref()
             .ok_or(StoreError::Closed)?
             .send(job)
@@ -426,11 +427,8 @@ impl Store {
         Ok(receiver)
     }
 
-    fn lock_readers(&self) -> Result<std::sync::MutexGuard<'_, Vec<Connection>>, StoreError> {
-        self.inner
-            .readers
-            .lock()
-            .map_err(|_| StoreError::Corrupt("reader pool poisoned".into()))
+    fn lock_readers(&self) -> std::sync::MutexGuard<'_, Vec<Connection>> {
+        lock(&self.inner.readers)
     }
 
     fn open_reader(&self) -> Result<Connection, StoreError> {

@@ -6,6 +6,7 @@
 //! agent behind the gateway runs on a cloud model today, so sensitive
 //! memories don't exist for any of them.
 
+use aitvaras_contain::Caught;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -351,7 +352,7 @@ impl Bound {
         let store = self.store.clone();
         tokio::task::spawn_blocking(move || store.read(f))
             .await
-            .map_err(|error| ToolError::Failed(error.to_string()))?
+            .map_err(|error| ToolError::Failed(Caught::from(error).to_string()))?
             .map_err(failed)
     }
 

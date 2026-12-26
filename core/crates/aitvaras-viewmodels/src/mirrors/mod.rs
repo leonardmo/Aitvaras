@@ -22,6 +22,7 @@
 
 pub(crate) mod proof;
 
+use aitvaras_contain::{Caught, lock, supervised};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
@@ -196,14 +197,16 @@ impl Mirrorer {
 
     /// Forgets a device that was unpaired.
     pub(crate) fn forget(&self, device: &DeviceId) {
-        if let Ok(mut seen) = self.seen.lock() {
+        {
+            let mut seen = lock(&self.seen);
             seen.remove(device);
         }
     }
 
     /// Forgets every device: this one has a new key none of them knows.
     pub(crate) fn forget_all(&self) {
-        if let Ok(mut seen) = self.seen.lock() {
+        {
+            let mut seen = lock(&self.seen);
             seen.clear();
         }
     }
@@ -215,9 +218,7 @@ impl Mirrorer {
         let store = self.store.clone();
         tokio::task::spawn_blocking(move || store.read(f))
             .await
-            .map_err(|_| CoreError::Storage {
-                message: "cancelled".into(),
-            })?
+            .map_err(|error| CoreError::from(Caught::from(error)))?
             .map_err(CoreError::from)
     }
 
@@ -241,69 +242,76 @@ impl Mirrorer {
     /// change; tells paired devices when this device's chats changed.
     pub(crate) fn start_background(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
-        let changes = self.store.subscribe();
-        let pull = tokio::spawn(async move {
-            let mut changes = changes;
-            loop {
-                let Some(mirrorer) = weak.upgrade() else {
-                    return;
-                };
-                mirrorer.pull_all().await;
-                let kick = mirrorer.kick.notified();
-                tokio::pin!(kick);
-                let wait = tokio::time::sleep(if mirrorer.client.rests() {
-                    PULL_RESTING
-                } else {
-                    PULL_EVERY
-                });
-                tokio::pin!(wait);
-                // Only a kick, the minute or a change to the projects'
-                // settings starts the next round; other writes don't.
+        let store = self.store.clone();
+        let pull = tokio::spawn(supervised(move || {
+            let weak = weak.clone();
+            let mut changes = store.subscribe();
+            async move {
                 loop {
-                    tokio::select! {
-                        () = &mut kick => break,
-                        () = &mut wait => break,
-                        change = changes.recv() => match change {
-                            Ok(Change::Projects | Change::Devices) => break,
-                            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                            Err(broadcast::error::RecvError::Closed) => return,
-                        },
-                    }
-                }
-            }
-        });
-        let weak = Arc::downgrade(self);
-        let changes = self.store.subscribe();
-        let hint = tokio::spawn(async move {
-            let mut changes = changes;
-            loop {
-                match changes.recv().await {
-                    Ok(Change::Chats) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Ok(_) => continue,
-                    Err(broadcast::error::RecvError::Closed) => return,
-                }
-                // Coalesce a burst of writes into one hint.
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                while changes.try_recv().is_ok() {}
-                let Some(mirrorer) = weak.upgrade() else {
-                    return;
-                };
-                let resting = mirrorer.mesh.resting().borrow().clone();
-                for device in mirrorer.peers() {
-                    // It asks by itself once it's in use again.
-                    if resting.contains(&device) {
-                        continue;
-                    }
-                    let mesh = mirrorer.mesh.clone();
-                    tokio::spawn(async move {
-                        let body =
-                            serde_json::to_value(AppMessage::MirrorsChanged).unwrap_or_default();
-                        let _ = PeerClient::new(mesh, device, HINT_DEADLINE).app(body).await;
+                    let Some(mirrorer) = weak.upgrade() else {
+                        return;
+                    };
+                    mirrorer.pull_all().await;
+                    let kick = mirrorer.kick.notified();
+                    tokio::pin!(kick);
+                    let wait = tokio::time::sleep(if mirrorer.client.rests() {
+                        PULL_RESTING
+                    } else {
+                        PULL_EVERY
                     });
+                    tokio::pin!(wait);
+                    // Only a kick, the minute or a change to the projects'
+                    // settings starts the next round; other writes don't.
+                    loop {
+                        tokio::select! {
+                            () = &mut kick => break,
+                            () = &mut wait => break,
+                            change = changes.recv() => match change {
+                                Ok(Change::Projects | Change::Devices) => break,
+                                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                                Err(broadcast::error::RecvError::Closed) => return,
+                            },
+                        }
+                    }
                 }
             }
-        });
-        if let Ok(mut tasks) = self.tasks.lock() {
+        }));
+        let weak = Arc::downgrade(self);
+        let store = self.store.clone();
+        let hint = tokio::spawn(supervised(move || {
+            let weak = weak.clone();
+            let mut changes = store.subscribe();
+            async move {
+                loop {
+                    match changes.recv().await {
+                        Ok(Change::Chats) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Ok(_) => continue,
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    }
+                    // Coalesce a burst of writes into one hint.
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    while changes.try_recv().is_ok() {}
+                    let Some(mirrorer) = weak.upgrade() else {
+                        return;
+                    };
+                    let resting = mirrorer.mesh.resting().borrow().clone();
+                    for device in mirrorer.peers() {
+                        // It asks by itself once it's in use again.
+                        if resting.contains(&device) {
+                            continue;
+                        }
+                        let mesh = mirrorer.mesh.clone();
+                        tokio::spawn(async move {
+                            let body = serde_json::to_value(AppMessage::MirrorsChanged)
+                                .unwrap_or_default();
+                            let _ = PeerClient::new(mesh, device, HINT_DEADLINE).app(body).await;
+                        });
+                    }
+                }
+            }
+        }));
+        {
+            let mut tasks = lock(&self.tasks);
             tasks.push(pull);
             tasks.push(hint);
         }
@@ -314,7 +322,8 @@ impl Mirrorer {
     fn peers(&self) -> Vec<DeviceId> {
         let mut peers: std::collections::BTreeSet<DeviceId> =
             self.client.paired().into_iter().collect();
-        if let Ok(seen) = self.seen.lock() {
+        {
+            let seen = lock(&self.seen);
             peers.extend(seen.iter().copied());
         }
         peers.into_iter().collect()
@@ -376,7 +385,8 @@ impl Mirrorer {
         {
             return Err(invalid("this device isn't accepted here"));
         }
-        if let Ok(mut seen) = self.seen.lock() {
+        {
+            let mut seen = lock(&self.seen);
             seen.insert(from);
         }
         match message {
@@ -1150,7 +1160,7 @@ pub(crate) async fn delete_chat(
         let reader = store.clone();
         tokio::task::spawn_blocking(move || reader.read(|conn| chats::get(conn, chat)))
             .await
-            .map_err(|_| invalid("cancelled"))??
+            .map_err(|error| CoreError::from(Caught::from(error)))??
             .ok_or_else(|| CoreError::not_found("chat"))?
     };
     if record.status.is_active() {
@@ -1188,7 +1198,7 @@ pub(crate) async fn delete_chat(
             reader.read(|conn| approvals::by_invocation(conn, invocation))
         })
         .await
-        .map_err(|_| invalid("cancelled"))??;
+        .map_err(|error| CoreError::from(Caught::from(error)))??;
         if let Some(card) = card {
             return Ok(card.id.to_string());
         }
@@ -1196,7 +1206,7 @@ pub(crate) async fn delete_chat(
             return Err(invalid(match task.await {
                 Ok(Ok(result)) => result.message_for_agent(),
                 Ok(Err(e)) => e.to_string(),
-                Err(e) => e.to_string(),
+                Err(e) => Caught::from(e).to_string(),
             }));
         }
         match tokio::time::timeout_at(deadline, changes.recv()).await {

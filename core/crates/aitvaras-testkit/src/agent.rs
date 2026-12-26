@@ -42,7 +42,16 @@ pub struct FakeAgent {
     pub hangs_interrupt: AtomicBool,
     /// When the CLI last said something no event carries.
     pub sign: Mutex<Option<tokio::time::Instant>>,
+    /// `send` fails, and only a moment after the process ended.
+    pub hangs_send: AtomicBool,
+    /// The next call of this method panics, once: `send`, `next_event`
+    /// (with the next event) or `answer`.
+    pub panics_in: Mutex<Option<&'static str>>,
 }
+
+/// What the panic of [`FakeAgent::panics_in`] says. It stands for the text
+/// a real one may quote, so it must never show up anywhere.
+pub const PANIC_TEXT: &str = "quoted chat text";
 
 impl FakeAgent {
     pub fn new() -> Arc<Self> {
@@ -64,7 +73,18 @@ impl FakeAgent {
             late_interrupt: AtomicBool::new(false),
             hangs_interrupt: AtomicBool::new(false),
             sign: Mutex::new(None),
+            hangs_send: AtomicBool::new(false),
+            panics_in: Mutex::new(None),
         })
+    }
+
+    fn may_panic(&self, method: &'static str) {
+        let panics = self
+            .panics_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|chosen| *chosen == method);
+        assert!(panics.is_none(), "{PANIC_TEXT}");
     }
 
     /// Queues an event, as if the CLI sent it.
@@ -135,6 +155,15 @@ impl Agent for FakeAgent {
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
+        if self.hangs_send.load(Ordering::SeqCst) {
+            while !self.shut_down.load(Ordering::SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            self.may_panic("send");
+            return Err(AgentError::InvalidState("exited"));
+        }
+        self.may_panic("send");
         // Held until the acknowledgement is queued: a test that sees the
         // message can end the turn, and that must come after it.
         let mut sent_texts = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
@@ -169,6 +198,7 @@ impl Agent for FakeAgent {
             return None;
         }
         let event = self.rx.lock().await.recv().await?;
+        self.may_panic("next_event");
         if matches!(event, AgentEvent::Exited { .. }) {
             self.ended.store(true, Ordering::SeqCst);
         }
@@ -183,6 +213,7 @@ impl Agent for FakeAgent {
         if self.ended.load(Ordering::SeqCst) {
             return Err(AgentError::InvalidState("exited"));
         }
+        self.may_panic("answer");
         self.answers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
