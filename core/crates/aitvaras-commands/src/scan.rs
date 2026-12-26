@@ -7,6 +7,7 @@ use aitvaras_model::{CommandWarning, Computers};
 use tree_sitter::{Node, Parser};
 
 use crate::place::Place;
+use crate::split;
 use crate::words::{self, Known, Word, children, descendants, program, stripped, text};
 
 /// How deep scripts in scripts (`sh -c "sh -c …"`) are followed.
@@ -27,6 +28,11 @@ pub(crate) struct Scan<'a> {
     pub(crate) computers: Vec<Option<String>>,
     /// Inside a command another computer runs.
     pub(crate) elsewhere: bool,
+    /// The program gets exactly the words of the command being looked at:
+    /// every shell reads them so, and nothing adds or changes any.
+    pub(crate) certain: bool,
+    /// The commands of the script being looked at, where all of it is plain.
+    split: Vec<split::Command>,
     /// It does something on D30's fixed list, which always asks in Auto.
     pub(crate) always_asks: bool,
     depth: usize,
@@ -65,6 +71,8 @@ impl<'a> Scan<'a> {
             found: BTreeSet::new(),
             computers: Vec::new(),
             elsewhere: false,
+            certain: true,
+            split: Vec::new(),
             always_asks: false,
             depth: 0,
             programs: 0,
@@ -126,6 +134,14 @@ impl<'a> Scan<'a> {
             return;
         };
         self.depth += 1;
+        // Only as sure as the command this script is part of.
+        let certain = self.certain;
+        let split = if certain {
+            split::commands(source).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let split = std::mem::replace(&mut self.split, split);
         // An explicit stack: a chain of commands nests one level per link,
         // and deep nesting must not exhaust the thread's stack.
         let mut steps = vec![Step::Visit(tree.root_node())];
@@ -148,6 +164,21 @@ impl<'a> Scan<'a> {
             }
         }
         self.depth -= 1;
+        self.certain = certain;
+        self.split = split;
+    }
+
+    /// Whether the strict reading of the script has a command of exactly
+    /// these words. The grammar guesses, and it loses words after a redirect.
+    fn is_certain(&self, words: &[Word]) -> bool {
+        self.split.iter().any(|command| {
+            command.words.len() == words.len()
+                && command.words.iter().zip(words).all(|(sure, word)| {
+                    // `~/file` becomes one path.
+                    let home = sure.path && !sure.glob && sure.text.starts_with('~');
+                    home || (sure.is_fixed() && sure.text == word.text)
+                })
+        })
     }
 
     fn visit(&mut self, node: Node<'_>, source: &str) {
@@ -160,6 +191,7 @@ impl<'a> Scan<'a> {
                 if let Some(input) = input {
                     self.input(&words, &self.herestring(input, source));
                 }
+                self.certain = self.is_certain(&words);
                 self.command(&words);
             }
             "pipeline" => self.pipeline(node, source),
@@ -207,6 +239,7 @@ impl<'a> Scan<'a> {
             return;
         }
         let command = stripped(words);
+        self.certain &= !command.fed && !command.split;
         if command.admin {
             self.warn(CommandWarning::AdminRights);
         }
@@ -235,7 +268,10 @@ impl<'a> Scan<'a> {
             && is_shell(program(name))
             && matches!(code(program(name), args), Some(Code::Input))
         {
+            // Its text may have been printed with escapes.
+            let certain = std::mem::replace(&mut self.certain, false);
             self.script(body);
+            self.certain = certain;
         }
     }
 

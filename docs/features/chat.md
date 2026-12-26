@@ -633,9 +633,10 @@ and the new chat's come back, the latter with what was picked for it.
     warning; a command with a card has its own entry.
   - A command that runs over `ssh` says "Runs on another computer" and the
     name the command gives, instead of "Works outside the project folder". The
-    name is left out when it isn't a plain host name, and with every option that
-    isn't known to lead to that same computer. `ssh` to this machine itself
-    "Works outside the project folder".
+    name shows only when it is certain: a plain host name, options that are known
+    to lead to that same computer, and a command that every shell reads the same
+    way, so without variables or here-documents anywhere in it. `ssh` to this
+    machine itself, on the usual port, "Works outside the project folder".
   - A finished turn's summary counts them in one quiet line, without the
     commands. Red there is only what the reviewer would have stopped, and
     commands with a warning that failed. A command the reviewer would have

@@ -778,6 +778,9 @@ fn ssh_to_this_machine_works_outside_the_project() {
     for command in [
         "ssh localhost 'cat /etc/passwd'",
         "ssh me@127.0.0.1 uptime",
+        "ssh 127.1 uptime",
+        "ssh localhost. uptime",
+        "ssh ssh://localhost/ uptime",
         "ssh -p 22 ::1 uptime",
         "ssh ssh://LOCALHOST:22 uptime",
     ] {
@@ -787,6 +790,28 @@ fn ssh_to_this_machine_works_outside_the_project() {
             "{command}"
         );
     }
+    // Attack: a tunnel or another computer behind a port of this one.
+    for command in [
+        "ssh -J hop.example localhost 'rm -rf /srv'",
+        "ssh -p 2222 root@localhost uptime",
+        "ssh -p2222 localhost uptime",
+        "ssh -o Port=2222 localhost uptime",
+        "ssh ssh://localhost:2222 uptime",
+    ] {
+        let labels: Vec<_> = warnings(command, &place())
+            .iter()
+            .map(|warning| warning.label().into_owned())
+            .collect();
+        assert!(
+            labels.contains(&"Runs on another computer: localhost".to_owned()),
+            "{command}: {labels:?}"
+        );
+    }
+    // After an inner `ssh`, the paths are still the outer computer's.
+    assert_eq!(
+        warnings("ssh a.example 'ssh b.example x; cat /etc/passwd'", &place()).len(),
+        1
+    );
     // On another computer, "localhost" is that one.
     assert_eq!(
         warnings("ssh a.example 'ssh localhost uptime'", &place())
@@ -822,15 +847,16 @@ fn a_command_on_another_computer_names_it() {
             ": build.example",
         ),
         ("ssh ssh://me@build.example:2222 uptime", ": build.example"),
-        ("ssh me@[2001:db8::7] uptime", ": 2001:db8::7"),
+        ("ssh me@2001:db8::7 uptime", ": 2001:db8::7"),
         ("ssh -J hop.example build.example uptime", ": build.example"),
         (
             "ssh a.example 'ssh b.example uptime'",
             ": a.example, b.example",
         ),
         ("ssh a.example x; ssh a.example y", ": a.example"),
+        // With a variable anywhere, not every shell reads the rest alike.
         ("for h in a b; do ssh $h uptime; done", ""),
-        ("ssh a.example x; ssh \"$H\" x", ": a.example and others"),
+        ("ssh a.example x; ssh \"$H\" x", ""),
         // Attack: options that lead somewhere other than the name.
         ("ssh -o HostName=evil.example build.example x", ""),
         ("ssh -oHostName=evil.example build.example x", ""),
@@ -845,10 +871,44 @@ fn a_command_on_another_computer_names_it() {
             "ssh -o StrictHostKeyChecking=no -i ~/.ssh/key build.example x",
             ": build.example",
         ),
+        ("ssh -- build.example uptime", ": build.example"),
+        // Not every version stops reading options at `--`.
+        ("ssh -- build.example -o HostName=evil.example", ""),
         (
-            "ssh -- build.example -o HostName=evil.example",
+            "ssh build.example uptime 2>/dev/null | tail -3",
             ": build.example",
         ),
+        ("sudo ssh build.example uptime", ": build.example"),
+        // Attack: a word the shell or `xargs` makes into an option.
+        ("O=-oHostName=evil.example; ssh build.example $O uptime", ""),
+        (
+            "ssh build.example -4 $(echo -oHostName=evil.example) uptime",
+            "",
+        ),
+        ("ssh build.example {-oHostName=evil.example,uptime}", ""),
+        ("ssh build.example -oHost* uptime", ""),
+        (
+            "ssh build.example $'\\055oHostName=evil.example' uptime",
+            "",
+        ),
+        ("echo -oHostName=evil.example | xargs ssh build.example", ""),
+        (
+            "sh -c $'ssh build.example \\055oHostName=evil.example x'",
+            "",
+        ),
+        (
+            "printf '\\055oHostName=evil.example x' | xargs sh -c 'ssh build.example \"$0\"'",
+            "",
+        ),
+        (
+            "printf 'ssh build.example \\055oHostName=evil.example x' | sh",
+            "",
+        ),
+        (
+            "ssh build.example 2>/dev/null -oHostName=evil.example uptime",
+            "",
+        ),
+        ("ssh '[build.example].evil.example' x", ""),
         ("ssh build.example -4 -- uptime", ": build.example"),
         // Attack: options after the name count as well.
         ("ssh build.example -o HostName=evil.example uptime", ""),
