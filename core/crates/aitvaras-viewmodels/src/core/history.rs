@@ -2,8 +2,8 @@
 //! rows only. A remote read goes through the serving core's policy too.
 use aitvaras_mesh::DeviceId;
 use aitvaras_model::{
-    ChatId, InvocationId, Mode, ProjectId, Provenance, Risk, StorageMode, Tool, ToolDefinition,
-    ToolError, ToolOutput, Trigger,
+    ChatId, InvocationId, Mode, ProjectId, Provenance, RESULT_NOTE, Risk, StorageMode, Tool,
+    ToolDefinition, ToolError, ToolOutput, Trigger,
 };
 use aitvaras_policy::{CallResult, ToolCall};
 use aitvaras_store::{
@@ -223,7 +223,7 @@ impl Tool for Bound {
             let result = core
                 .merge_history(self.project, self.caller, request, answer, peers)
                 .await?;
-            json!({"source":"project chat history","project":self.project,"untrustedData":result})
+            json!({"note":RESULT_NOTE,"source":"project chat history","project":self.project,"untrustedData":result})
                 .to_string()
         };
         Ok(ToolOutput {

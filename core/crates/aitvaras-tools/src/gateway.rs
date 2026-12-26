@@ -28,7 +28,7 @@ use crate::secrets::McpSecrets;
 use crate::session::Session;
 use crate::socket::{self, BoundSocket};
 use crate::title::SetTitle;
-use crate::tool::{UpstreamTool, definition, exposed};
+use crate::tool::{UpstreamTool, definition, exposed, with_note};
 use crate::upstream::{self, Key, Timeouts, Upstream, UpstreamError, Upstreams};
 
 #[derive(Debug, thiserror::Error)]
@@ -669,13 +669,18 @@ impl Inner {
         let as_tool: Arc<dyn Tool> = tool.clone();
         let result = self.invoke(launch, calls, as_tool, input, cancelled).await;
         match result {
-            Ok(CallResult::Succeeded(output)) => tool.take_result().unwrap_or_else(|| {
-                CallToolResult::success(vec![ContentBlock::text(output.summary)])
-            }),
-            // A server's own error result goes back as the server sent it.
-            Ok(failed @ CallResult::Failed(_)) => tool.take_result().unwrap_or_else(|| {
-                CallToolResult::error(vec![ContentBlock::text(failed.message_for_agent())])
-            }),
+            Ok(CallResult::Succeeded(output)) => {
+                with_note(tool.take_result().unwrap_or_else(|| {
+                    CallToolResult::success(vec![ContentBlock::text(output.summary)])
+                }))
+            }
+            // A server's own error result goes back as the server sent it,
+            // and the server may have written any other failure's text too.
+            Ok(failed @ CallResult::Failed(_)) => {
+                with_note(tool.take_result().unwrap_or_else(|| {
+                    CallToolResult::error(vec![ContentBlock::text(failed.message_for_agent())])
+                }))
+            }
             Ok(other) => CallToolResult::error(vec![ContentBlock::text(other.message_for_agent())]),
             Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Aitvaras couldn't run this tool: {error}"

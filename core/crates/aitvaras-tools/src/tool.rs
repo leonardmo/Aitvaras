@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use aitvaras_model::{Risk, StoredMark, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_model::{RESULT_NOTE, Risk, StoredMark, Tool, ToolDefinition, ToolError, ToolOutput};
 use aitvaras_policy::marks::effective_mark;
 use async_trait::async_trait;
 use rmcp::model::{CallToolResult, ContentBlock, Tool as McpTool, ToolAnnotations};
@@ -17,6 +17,24 @@ const DESCRIBE_ARGS: usize = 120;
 
 /// The longest error text taken from a server's error result.
 const ERROR_TEXT: usize = 500;
+
+/// The result as the agent gets it: the note first, then what the server
+/// sent. A CLI may show its model the structured answer alone, without the
+/// note, so that one becomes text, unless the text has it already.
+pub(crate) fn with_note(mut result: CallToolResult) -> CallToolResult {
+    if let Some(answer) = result.structured_content.take() {
+        let there = result
+            .content
+            .iter()
+            .filter_map(ContentBlock::as_text)
+            .any(|block| serde_json::from_str::<Value>(&block.text).is_ok_and(|v| v == answer));
+        if !there {
+            result.content.push(ContentBlock::text(answer.to_string()));
+        }
+    }
+    result.content.insert(0, ContentBlock::text(RESULT_NOTE));
+    result
+}
 
 /// The policy definition of `tool` from `server`, with the user's mark.
 pub(crate) fn definition(
@@ -52,6 +70,8 @@ pub(crate) fn definition(
 pub(crate) fn exposed(definition: &ToolDefinition, upstream: &McpTool) -> McpTool {
     let mut tool = upstream.clone();
     tool.name = definition.name.clone().into();
+    // It describes the structured answer, which goes back as text.
+    tool.output_schema = None;
     let mut hints = ToolAnnotations::new();
     hints.title = upstream.annotations.as_ref().and_then(|a| a.title.clone());
     hints.read_only_hint = Some(definition.risk == Risk::Read);

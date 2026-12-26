@@ -535,6 +535,37 @@ async fn an_entry_holds_in_worktrees_of_its_folder() {
     assert!(!runs(&s, &again, "npm test").await);
 }
 
+/// Full access on Pi asks nothing and has no reviewer: what is left are the
+/// fixed warnings (D30), in the activity log.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_leaves_only_the_fixed_warnings() {
+    let (s, fake, _) = start(PI, Some(Mode::FullAccess)).await;
+    let pi = fake.latest();
+    for command in ["npm run lint", "rm -rf build"] {
+        assert!(runs(&s, &pi, command).await, "{command}");
+    }
+    let entries = s
+        .wait_until("both entries", |s| {
+            let entries = s
+                .store
+                .read(|c| aitvaras_store::activity::range(c, 1, u64::MAX >> 2))
+                .unwrap();
+            (entries.len() == 2).then_some(entries)
+        })
+        .await;
+    for entry in entries {
+        let deletes = entry.summary.contains("rm -rf");
+        assert_eq!(entry.warnings.is_empty(), !deletes, "{entry:?}");
+        assert!(matches!(
+            entry.outcome,
+            Outcome::Succeeded {
+                decided_by: DecidedBy::FullAccess
+            }
+        ));
+    }
+    assert!(fake.prompts().is_empty(), "nothing reviewed it");
+}
+
 /// Full access on Pi starts in the sandbox. Leaving it is a choice of its
 /// own, ends the idle process and goes when Full access ends.
 #[tokio::test(flavor = "multi_thread")]

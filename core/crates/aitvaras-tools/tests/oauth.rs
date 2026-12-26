@@ -245,10 +245,14 @@ impl Agent {
     }
 }
 
+/// What the tool answered, without the gateway's note.
 fn text(result: &CallToolResult) -> String {
+    let noted = (result.content.first().and_then(|c| c.as_text()))
+        .is_some_and(|first| first.text == aitvaras_model::RESULT_NOTE);
     result
         .content
         .iter()
+        .skip(usize::from(noted))
         .filter_map(|c| c.as_text())
         .map(|t| t.text.clone())
         .collect::<Vec<_>>()
