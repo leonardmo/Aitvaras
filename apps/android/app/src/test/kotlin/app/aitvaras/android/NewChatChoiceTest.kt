@@ -1,0 +1,123 @@
+package app.aitvaras.android
+
+import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.session.Session
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import uniffi.aitvaras_viewmodels.AgentAccount
+import uniffi.aitvaras_viewmodels.BundledPi
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatModel
+import uniffi.aitvaras_viewmodels.DeviceDetails
+import uniffi.aitvaras_viewmodels.DeviceLink
+import uniffi.aitvaras_viewmodels.DevicePatch
+import uniffi.aitvaras_viewmodels.DeviceRow
+import uniffi.aitvaras_viewmodels.DeviceUpdate
+import uniffi.aitvaras_viewmodels.DevicesPatch
+import uniffi.aitvaras_viewmodels.ModelServerRow
+import uniffi.aitvaras_viewmodels.NewChatDefaultsView
+import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectsPatch
+import uniffi.aitvaras_viewmodels.SignInState
+
+/** On what a new chat really starts, over two devices with different agents. */
+@RunWith(RobolectricTestRunner::class)
+class NewChatChoiceTest {
+    private val phone = SilentCore()
+    private val opus = ChatModel("opus", "Opus", "", emptyList(), null, true, false)
+
+    private fun account(id: String, agent: ChatAgent = ChatAgent.CLAUDE_CODE) = AgentAccount(id, agent, id, "", SignInState.SIGNED_IN, null, null, emptyList())
+
+    /** "a" has [first], "b" [second], both with Pi and [servers]. */
+    private fun session(first: List<AgentAccount>, second: List<AgentAccount>, servers: List<ModelServerRow> = emptyList()): Session {
+        val context = RuntimeEnvironment.getApplication()
+        shadowOf(context).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES")
+        for (id in listOf("a", "b")) phone.remotes[id] = SilentRemote()
+        val session = Session(phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined))
+        runBlocking { session.connect(NoKeys, File("peers"), "Phone", "0") }
+        phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf("a", "b").map { DeviceRow(it, it, true, DeviceLink.ONLINE, null, false, null, true) })))
+        for ((id, accounts) in listOf("a" to first, "b" to second)) phone.remotes[id]!!.details!!.onPatches(listOf(DevicePatch.Reset(DeviceDetails(
+            id, "1", DeviceUpdate.UpToDate, emptyList(), emptyList(), emptyList(), accounts = accounts, mayUse = true, pi = BundledPi("1", true), modelServers = servers,
+        ))))
+        phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf("general", "other").map { ProjectRow(it, it, true, null, null, null, null, null) })))
+        return session
+    }
+
+    private fun Session.on(device: String) = newChat!!.also { it.device = devices.first { row -> row.id == device } }
+
+    /** Starts it and leaves, so that nothing opens. */
+    private fun Session.starts(device: String): SilentRemote.Started {
+        val chat = on(device)
+        chat.draft = "Plan the garden"
+        chat.start()
+        leaveNewChat()
+        phone.remotes[device]!!.starts.complete("chat")
+        return phone.remotes[device]!!.started.single()
+    }
+
+    @Test
+    fun withoutAnAgentItRunsLocallyWhichIsNoChoiceForLater() {
+        val session = session(emptyList(), listOf(account("claude")))
+        session.startNewChat("general")
+        assertEquals(ChatAgent.CLAUDE_CODE, session.on("b").agent)
+        assertEquals(ChatAgent.PI, session.starts("a").agent)
+        assertEquals(emptyList<Pair<String, String>>(), phone.remembered)
+    }
+
+    @Test
+    fun aLocalDefaultGivesWayToTheDevicesOwnAccountAndItsModelCanBePicked() {
+        phone.defaults = NewChatDefaultsView("pi", null, "", "", ChatMode.ASK)
+        val session = session(listOf(account("claude:work")), listOf(account("claude")))
+        session.startNewChat("general")
+        val chat = session.on("a")
+        assertEquals(ChatAgent.CLAUDE_CODE, chat.agent)
+        chat.choose(opus)
+        assertEquals("opus", chat.model)
+        // The other device doesn't have that account.
+        assertNull(session.starts("b").account)
+        assertEquals("claude", phone.remembered.toMap()["chats.agent"])
+    }
+
+    @Test
+    fun theDevicesOnlyAccountIsNamed() {
+        phone.defaults = NewChatDefaultsView("pi", null, "", "", ChatMode.ASK)
+        val session = session(listOf(account("claude:work")), emptyList())
+        session.startNewChat("general")
+        assertEquals("claude:work", session.starts("a").account)
+    }
+
+    /** What was written for a local model doesn't go to the cloud because the user looked at something else, or its server is gone. */
+    @Test
+    fun aPickedLocalModelStaysWithTheText() {
+        val session = session(listOf(account("claude")), listOf(account("claude")), listOf(modelServer(serverModel("a"))))
+        session.startNewChat("general")
+        session.on("a").chooseLocal("server/a")
+        session.newChat!!.draft = "Plan the garden"
+        session.leaveNewChat()
+        session.startNewChat()
+        assertEquals(ChatAgent.PI, session.newChat!!.agent)
+        phone.remotes["a"]!!.details!!.onPatches(listOf(DevicePatch.Reset(session.newChat!!.device!!.details!!.copy(modelServers = emptyList()))))
+        assertEquals(SilentRemote.Started(ChatAgent.PI, "server/a", null, ChatMode.ASK), session.starts("a"))
+        assertEquals("server/a", phone.remembered.toMap()["chats.model"])
+
+        // The next one, and one for another project, start afresh.
+        session.startNewChat("general")
+        assertEquals(ChatAgent.CLAUDE_CODE, session.newChat!!.agent)
+        session.on("a").chooseLocal("server/a")
+        session.newChat!!.draft = "Something else"
+        session.leaveNewChat()
+        session.startNewChat("other")
+        assertEquals(ChatAgent.CLAUDE_CODE, session.newChat!!.agent)
+    }
+}

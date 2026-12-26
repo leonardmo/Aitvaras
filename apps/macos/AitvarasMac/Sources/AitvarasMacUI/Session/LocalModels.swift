@@ -35,17 +35,16 @@ struct LocalModels {
     }
 
     /// Whether a new chat runs on a local model of a device, whose choice so
-    /// far is `agent`. A local model the user `picked` never becomes a cloud
-    /// agent by itself, whatever the device says; a default from `elsewhere`
+    /// far is `agent`, by default. One from `elsewhere`
     /// goes to the device's own agent where no local model can run it.
     static func runs(
-        _ agent: ChatAgent, picked: Bool, elsewhere: Bool, accounts: [AgentAccount]?, pi: BundledPi?,
+        _ agent: ChatAgent, elsewhere: Bool, accounts: [AgentAccount]?, pi: BundledPi?,
         servers: [ModelServerRow]?
     ) -> Bool {
         if only(accounts: accounts, pi: pi) { return true }
         guard agent == .pi else { return false }
         // Nothing known of the device yet is no reason to change it either.
-        if picked || (accounts == nil && pi == nil) { return true }
+        if accounts == nil, pi == nil { return true }
         return pi?.found == true && (!elsewhere || mayRun(on: servers))
     }
 
@@ -192,30 +191,77 @@ final class ModelServersFeed: ModelServersListener {
     func onModelServers(servers: [ModelServerRow]) { stream.yield(servers) }
 }
 
-/// The agent of a chat that isn't started yet.
-struct NewChatAgent: Equatable {
-    private(set) var agent: ChatAgent = .claudeCode
-    /// Its account, when it isn't the first one (#344).
-    private(set) var account: String?
-    /// The user picked it; the project's default no longer applies.
-    private(set) var picked = false
+/// Where and on what the user wants a chat that isn't started yet. It is
+/// kept with the draft and changes only by what the user does: what they wrote
+/// for a local model must not reach a cloud agent because a device dropped out
+/// or a view went away.
+struct NewChatPick: Equatable {
+    /// The device; `nil` follows the project's "New chats run on".
+    private(set) var place: Place?
+    /// The agent, model and effort; `nil` follows the default.
+    private(set) var choice: ModelChoice?
+    /// The device `choice` was made for.
+    private(set) var madeFor: Place?
 
-    mutating func pick(_ choice: ModelChoice) {
-        (agent, account, picked) = (choice.agent, choice.account, true)
+    /// The user picked a model for a chat on `place`, which is the device they
+    /// saw it on.
+    mutating func pick(_ choice: ModelChoice, on place: Place) {
+        (self.choice, madeFor, self.place) = (choice, place, place)
     }
 
-    /// The project's default, unless the user picked.
-    mutating func follow(_ standard: ModelChoice) {
-        if !picked { (agent, account) = (standard.agent, standard.account) }
+    mutating func choose(_ place: Place) { self.place = place }
+
+    /// The chat would run on `place` now. Only where the user chose that
+    /// device does it get a choice of its own: each has its own models. A
+    /// local model stays one where the device `runsLocal`.
+    mutating func arrive(on place: Place, runsLocal: Bool) {
+        guard place == self.place, let choice, madeFor != place else { return }
+        if choice.agent == .pi, !runsLocal {
+            (self.choice, madeFor) = (nil, nil)
+        } else {
+            self.choice = ModelChoice(agent: choice.agent, model: "", effort: "", account: choice.account)
+            madeFor = place
+        }
+    }
+}
+
+extension AppSession {
+    /// Whether a new chat whose agent so far is `agent` runs on a local model.
+    private func runsLocally(_ agent: ChatAgent, on place: Place) -> Bool {
+        LocalModels.runs(
+            agent, elsewhere: place != .mac, accounts: accounts(on: place), pi: pi(on: place),
+            servers: modelServers(on: place))
     }
 
-    /// The next chat follows the default again.
-    mutating func release() { picked = false }
+    /// The user's choice of a device takes effect once the chat runs there.
+    func settle(_ pick: inout NewChatPick, on place: Place) {
+        let local = LocalModels.runs(
+            .pi, elsewhere: true, accounts: accounts(on: place), pi: pi(on: place), servers: modelServers(on: place))
+        pick.arrive(on: place, runsLocal: local)
+    }
 
-    /// The user chose another device: a local model was one of the device
-    /// before. Not when a device only drops out: what was meant for a local
-    /// model would go to the cloud.
-    mutating func deviceChosen() {
-        if agent == .pi { release() }
+    /// A new chat's agent, model and effort on `place`: the user's pick, else
+    /// `standard`, this Mac's default for the project.
+    func newChoice(_ pick: NewChatPick, standard: ModelChoice?, on place: Place) -> ModelChoice {
+        // Also where it can't run now, which the chip says: never another one
+        // in its place.
+        if let choice = pick.choice, choice.agent == .pi { return choice }
+        let agent = pick.choice?.agent ?? standard?.agent ?? .claudeCode
+        if runsLocally(agent, on: place) {
+            // A default belongs to the device whose server has the model.
+            if place == .mac, let standard, standard.agent == .pi,
+                standard.model.isEmpty || localModel(choice: standard.model, servers: macModelServers).state != .gone
+            { return standard }
+            return ModelChoice(agent: .pi, model: "", effort: "")
+        }
+        // Only what the device that runs it has.
+        let options = AgentOption.all(
+            agents(on: place), accounts: accounts(on: place) ?? [], models: agentModels(on: place))
+        let account = pick.choice.map(\.account) ?? standard?.account
+        let option = options.first { $0.id == account ?? agent.backend } ?? options.first
+        return .forNewChat(
+            agent: option?.agent ?? agent, account: option?.account,
+            picked: pick.choice.flatMap { $0.model.isEmpty ? nil : $0 },
+            projectDefault: standard, here: place == .mac, in: option?.models ?? [])
     }
 }

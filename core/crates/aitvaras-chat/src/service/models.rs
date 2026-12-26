@@ -309,7 +309,14 @@ impl ChatService {
             (String::new(), String::new())
         };
         let effort = options.effort.clone().unwrap_or(remembered);
-        if self.local(backend).is_some() {
+        if let Some(local) = self.local(backend) {
+            local.refresh().await;
+            // The last choice isn't the user's word for this chat.
+            let model = if local.is_cloud(&model).await {
+                String::new()
+            } else {
+                model
+            };
             return match self.pin(backend, &model, &effort).await {
                 Ok(pinned) => Ok(pinned),
                 Err(_) => self.pin(backend, "", &effort).await,

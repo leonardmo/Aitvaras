@@ -148,9 +148,11 @@ chip says what they are); arrow keys and Return work in them.
   - A local model as the default for new chats is one of the device it was used
     on. On another device that has an agent but no local model, the new chat
     starts on that device's agent.
-  - A local model the user picked never becomes a cloud agent by itself, also
-    when its device drops out for a moment or no longer has it. Only choosing
-    another device, agent or project does that.
+  - What the user picked for a new chat (device, agent, model) is kept with its
+    draft and changes only by what they do. A local model never becomes a cloud
+    agent, or another model, by itself: when its device drops out or no longer
+    has it, the chip says that it is gone, and the message isn't sent.
+  - Where no model is named, a remembered one that counts as cloud isn't used.
   - Full access chosen for a new chat goes when the user changes between a
     local model and another agent, because only there it keeps the sandbox.
   - The model column has a heading per **model server** (`PickerTitle`, the

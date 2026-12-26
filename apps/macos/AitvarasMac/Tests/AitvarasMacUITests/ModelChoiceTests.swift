@@ -188,17 +188,15 @@ final class ModelChoiceTests: XCTestCase {
             id: "claude", agent: .claudeCode, title: "Claude Code", name: "", state: .signedIn, problem: nil,
             version: nil, models: [])
         func runs(
-            _ agent: ChatAgent, picked: Bool = false, elsewhere: Bool = true, accounts: [AgentAccount]? = [work],
+            _ agent: ChatAgent, elsewhere: Bool = true, accounts: [AgentAccount]? = [work],
             found: Bool = true, servers: [ModelServerRow]? = []
         ) -> Bool {
             LocalModels.runs(
-                agent, picked: picked, elsewhere: elsewhere, accounts: accounts,
+                agent, elsewhere: elsewhere, accounts: accounts,
                 pi: BundledPi(version: "1", found: found), servers: servers)
         }
         XCTAssertFalse(runs(.pi))
         XCTAssertFalse(runs(.pi, found: false))
-        XCTAssertTrue(runs(.pi, picked: true, found: false), "it says why it can't start, and stays off the cloud")
-        XCTAssertTrue(runs(.pi, picked: true))
         XCTAssertTrue(runs(.pi, elsewhere: false))
         XCTAssertTrue(runs(.pi, servers: [row([], problem: "Down")]))
         XCTAssertTrue(runs(.claudeCode, accounts: []), "nobody set Claude up")
@@ -215,29 +213,37 @@ final class ModelChoiceTests: XCTestCase {
         XCTAssertEqual([ChatAgent(kind: "pi"), ChatAgent(kind: "codex"), ChatAgent(kind: "new")], [.pi, .codex, .claudeCode])
     }
 
-    /// A device that drops out for a moment doesn't turn a picked local model
-    /// into a cloud agent; only the user's own change does.
-    func testAPickedLocalModelStaysUntilTheUserChangesSomething() {
-        let cloud = ModelChoice(agent: .claudeCode, model: "opus", effort: "", account: "claude:work")
-        var chosen = NewChatAgent()
-        chosen.pick(ModelChoice(agent: .pi, model: "s/a", effort: ""))
-        // Its device is gone, so the chat would run here, by this Mac's default.
-        chosen.follow(cloud)
-        XCTAssertEqual(chosen.agent, .pi)
-        XCTAssertTrue(LocalModels.runs(chosen.agent, picked: chosen.picked, elsewhere: false, accounts: nil, pi: nil, servers: []))
+    /// Only what the user does changes the pick: a device that drops out for a
+    /// moment doesn't, nor does one that is chosen but can't be used yet.
+    func testAPickChangesOnlyByWhatTheUserDoes() {
+        let (server, other) = (Place.device("a"), Place.device("b"))
+        let small = ModelChoice(agent: .pi, model: "s/a", effort: "")
+        var pick = NewChatPick()
+        pick.pick(small, on: server)
+        // The server is gone, the chat would run here, and it comes back.
+        pick.arrive(on: .mac, runsLocal: false)
+        pick.arrive(on: server, runsLocal: true)
+        XCTAssertEqual(pick.choice, small)
+        XCTAssertEqual(pick.place, server)
 
-        chosen.deviceChosen()
-        XCTAssertEqual(chosen.agent, .pi, "until the default is known")
-        chosen.follow(cloud)
-        XCTAssertEqual(chosen.agent, .claudeCode)
-        XCTAssertEqual(chosen.account, "claude:work")
+        // Another device has its own local models, and keeps to them.
+        pick.choose(other)
+        XCTAssertEqual(pick.choice, small, "not there yet, as without a folder")
+        pick.arrive(on: other, runsLocal: true)
+        let theirs = ModelChoice(agent: .pi, model: "", effort: "")
+        XCTAssertEqual(pick.choice, theirs)
+        pick.arrive(on: .mac, runsLocal: false)
+        XCTAssertEqual(pick.choice, theirs)
 
-        chosen.pick(ModelChoice(agent: .codex, model: "", effort: ""))
-        chosen.deviceChosen()
-        chosen.follow(cloud)
-        XCTAssertEqual(chosen.agent, .codex, "a cloud agent goes along")
-        chosen.release()
-        chosen.follow(cloud)
-        XCTAssertEqual(chosen.agent, .claudeCode)
+        // The user's own change to one without any follows the default there.
+        pick.choose(.mac)
+        pick.arrive(on: .mac, runsLocal: false)
+        XCTAssertNil(pick.choice)
+
+        // A cloud agent goes along, its model doesn't.
+        pick.pick(ModelChoice(agent: .codex, model: "x", effort: "high", account: "codex:b"), on: .mac)
+        pick.choose(server)
+        pick.arrive(on: server, runsLocal: true)
+        XCTAssertEqual(pick.choice, ModelChoice(agent: .codex, model: "", effort: "", account: "codex:b"))
     }
 }

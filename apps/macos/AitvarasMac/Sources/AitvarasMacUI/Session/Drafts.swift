@@ -11,6 +11,8 @@ final class Draft {
     var text = "" { didSet { if text != oldValue { changed(self) } } }
     /// Files on their way into the message.
     var staged: [StagedAttachment] = [] { didSet { if staged != oldValue { changed(self) } } }
+    /// Where and on what a new chat's first message goes.
+    var pick = NewChatPick()
     /// Send is on its way.
     var sending = false
     /// The chat's draft this one went into when its chat started.

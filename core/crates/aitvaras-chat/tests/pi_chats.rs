@@ -851,5 +851,20 @@ async fn an_unnamed_model_is_asked_for_and_never_in_the_cloud() {
             String::new()
         };
         assert_eq!(model, expected);
+
+        // Nor on the last one used, unless the user names it again.
+        let last = model_choice(added.id, name);
+        let start = |model: Option<String>| {
+            let options = aitvaras_chat::StartOptions {
+                model,
+                ..aitvaras_chat::StartOptions::default()
+            };
+            s.service
+                .start_chat_with(ProjectId::GENERAL, PI, "plan the garden", options)
+        };
+        let named = start(Some(last.clone())).await.unwrap();
+        assert_eq!(s.chat(named).model, last);
+        let unnamed = start(None).await.unwrap();
+        assert_eq!(s.chat(unnamed).model, expected);
     }
 }

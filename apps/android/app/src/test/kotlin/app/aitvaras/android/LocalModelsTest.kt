@@ -87,6 +87,7 @@ class LocalModelsTest {
         )
         assertEquals(false, LocalModels.runs(ChatAgent.PI, "", false, details()))
         assertEquals(false, LocalModels.runs(ChatAgent.PI, "", false, details(found = false)))
+        assertEquals("picked there", true, LocalModels.runs(ChatAgent.PI, "", true, details(found = false)))
         // The device's own default stays off the cloud, also when its model can't run now.
         val small = arrayOf(modelServer(serverModel("a", unusable = "Context too small")))
         assertEquals(true, LocalModels.runs(ChatAgent.PI, "server/a", false, details(servers = small)))

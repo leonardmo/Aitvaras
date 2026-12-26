@@ -294,10 +294,17 @@ class Session(
     var newChat by mutableStateOf<NewChat?>(null)
         private set
 
+    /** The last one that wasn't started: its text is kept, so what it was written for is, too. */
+    private var unsent: NewChat? = null
+
     /** Without a [project] it starts on the one used last. */
     fun startNewChat(project: String? = null) {
+        unsent?.takeIf { it.goesOn(project) }?.let {
+            newChat = it
+            return
+        }
         val row = projects.rows.firstOrNull { it.id == project } ?: byUse(projects.rows, allChats).firstOrNull() ?: return
-        newChat = NewChat(this, row)
+        newChat = NewChat(this, row).also { unsent = it }
     }
 
     fun leaveNewChat() {

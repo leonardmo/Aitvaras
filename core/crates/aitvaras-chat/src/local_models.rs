@@ -118,6 +118,24 @@ impl LocalModels for ServerModels {
         self.known_offer(model).await
     }
 
+    async fn is_cloud(&self, model: &str) -> bool {
+        let Some((id, name)) = chosen(model) else {
+            return false;
+        };
+        let servers = self.0.list().await.unwrap_or_default();
+        let Some(listed) = servers.into_iter().find(|listed| listed.server.id == id) else {
+            return false;
+        };
+        let (Some(trust), Some(Ok(found))) = (
+            listed.trust(),
+            listed.state.as_ref().map(|state| &state.found),
+        ) else {
+            return false;
+        };
+        let mut models = found.models.iter();
+        models.any(|model| model.id == name && !trust.is_local(found.kind, model))
+    }
+
     async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String> {
         let (server, model) = chosen(model).ok_or("Choose a model for this chat first.")?;
         let route = self.0.route(Wanted {

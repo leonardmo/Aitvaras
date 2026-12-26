@@ -535,10 +535,6 @@ struct Composer: View {
     /// part of it.
     let paneHeight: CGFloat
     let barHeight: CGFloat
-    @State private var newAgent = NewChatAgent()
-    /// The device the user picked for a new chat; `nil` follows the
-    /// project's "New chats run on".
-    @State private var place: Place?
     /// The device the open chat is about to move to (the Move sheet).
     @State private var moving: Place?
     @State private var requestingCompaction = false
@@ -546,8 +542,6 @@ struct Composer: View {
     /// A change into or out of Full access the core keeps until the turn
     /// has ended (DS9). The core holds it, so it survives leaving the chat.
     @State private var settingMode = false
-    /// The model the user picked for a new chat (#282).
-    @State private var draftChoice: ModelChoice?
     /// The project's model for new chats on this Mac.
     @State private var defaultChoice: ModelChoice?
     /// The open chat whose model changed during a turn: it applies next.
@@ -586,7 +580,7 @@ struct Composer: View {
 
     /// The chosen place if still offered, else the project's default.
     private var runOn: Place {
-        if let place, places.contains(place) { return place }
+        if let place = draft.pick.place, places.contains(place) { return place }
         return session.defaultPlace(for: newChatProject)
     }
 
@@ -818,16 +812,15 @@ struct Composer: View {
             focusRequest += 1
         }
         // Another device has its own models.
-        .onChange(of: runOn) {
+        .onChange(of: runOn, initial: true) {
             draftMode = nil
-            draftChoice = nil
+            session.settle(&draft.pick, on: runOn)
         }
         // Full access on Pi keeps the sandbox, elsewhere it doesn't: nobody
         // leaves the sandbox by picking a model (local-models.md).
         .onChange(of: newChoice.agent == .pi) {
             if draftMode?.mode == .fullAccess { draftMode = nil }
         }
-        .onChange(of: newChatProject) { place = nil; newAgent.release(); draftChoice = nil }
         .onChange(of: isWorking) {
             clearAppliedModel()
         }
@@ -963,8 +956,7 @@ struct Composer: View {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 PickerList(title: "Runs on", options: places.map { choice in
                     deviceOption(choice, selected: choice == runOn) {
-                        if choice != runOn { newAgent.deviceChosen() }
-                        place = choice
+                        choose(choice)
                         close()
                     }
                 })
@@ -991,8 +983,7 @@ struct Composer: View {
             problems: agentProblems(on: runOn), sizes: contextSizes(on: runOn), leavesToDevice: runOn != .mac,
             local: session.localModels(on: runOn), opened: { checkAgents(on: runOn) }
         ) { choice in
-            newAgent.pick(choice)
-            draftChoice = choice
+            draft.pick.pick(choice, on: runOn)
         }
         .task(id: runOn) { refreshModels(on: runOn) }
         // Its state on the chip.
@@ -1010,7 +1001,6 @@ struct Composer: View {
         ) {
             guard runOn == .mac, let chosen = await session.newChatModel(in: newChatProject) else { return }
             defaultChoice = chosen
-            newAgent.follow(chosen)
         }
         if offersWorktree {
             WorktreeChip(on: worktree == true) { worktree = !(worktree ?? false) }
@@ -1025,24 +1015,13 @@ struct Composer: View {
     /// The new chat's agent, model and effort: the user's pick, else this
     /// Mac's project default for a chat here.
     private var newChoice: ModelChoice {
-        if LocalModels.runs(
-            newAgent.agent, picked: newAgent.picked, elsewhere: runOn != .mac, accounts: session.accounts(on: runOn),
-            pi: session.pi(on: runOn), servers: session.modelServers(on: runOn)
-        ) {
-            // A choice belongs to the device whose server has the model.
-            let known = session.modelServers(on: runOn)
-            let picked = [draftChoice, runOn == .mac ? defaultChoice : nil].compactMap { $0 }
-                .first { $0.agent == .pi && ($0.model.isEmpty || localModel(choice: $0.model, servers: known).state != .gone) }
-            return picked ?? ModelChoice(agent: .pi, model: "", effort: "")
-        }
-        // Only what the device that runs it has.
-        let options = AgentOption.all(
-            session.agents(on: runOn), accounts: session.accounts(on: runOn) ?? [],
-            models: session.agentModels(on: runOn))
-        let option = options.first { $0.id == newAgent.account ?? newAgent.agent.backend } ?? options.first
-        return .forNewChat(
-            agent: option?.agent ?? newAgent.agent, account: option?.account, picked: draftChoice,
-            projectDefault: defaultChoice, here: runOn == .mac, in: option?.models ?? [])
+        session.newChoice(draft.pick, standard: defaultChoice, on: runOn)
+    }
+
+    /// The user wants the new chat on `place`.
+    private func choose(_ place: Place) {
+        draft.pick.choose(place)
+        session.settle(&draft.pick, on: runOn)
     }
 
     /// The open chat's model, where its CLI's list on the device that runs
@@ -1188,8 +1167,7 @@ struct Composer: View {
         ForEach(session.placesWithoutFolder(for: newChatProject), id: \.self) { choice in
             PickerRow(title: session.name(of: choice), detail: "Choose the project's folder there") {
                 close()
-                place = choice
-                newAgent.deviceChosen()
+                choose(choice)
                 if let project = newChatProject { session.chooseFolder(for: project, on: choice) }
             } icon: {
                 PickerMark(symbol: deviceSymbol(choice))
@@ -1311,12 +1289,8 @@ struct Composer: View {
                 from: draft, in: project, on: place, agent: choice.agent, text: message, mode: mode,
                 openFullAccess: openFullAccess, worktree: inWorktree, attachments: attachments,
                 model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
-            // The project remembers the choice now. One made meanwhile for
-            // another project's new chat stays.
-            if started, session.openChat != nil || newChatProject == project {
-                draftChoice = nil
-                newAgent.release()
-            }
+            // The project remembers the choice now.
+            if started { draft.pick = NewChatPick() }
             return started
         }
     }

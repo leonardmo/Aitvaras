@@ -211,6 +211,11 @@ pub trait LocalModels: Send + Sync + std::fmt::Debug {
     /// Where a chat's stored model stands.
     async fn offer(&self, model: &str) -> Offer;
 
+    /// Whether `model` is known to count as cloud, by its server's last answer.
+    async fn is_cloud(&self, _model: &str) -> bool {
+        false
+    }
+
     /// How one launch reaches `model`, with a token of its own, and what
     /// answers for it on the launch's port. The error says why it can't, in
     /// words for the chat.

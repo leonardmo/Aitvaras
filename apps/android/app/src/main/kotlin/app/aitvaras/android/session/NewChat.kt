@@ -87,6 +87,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
     /** Another project brings its own defaults (settings-and-empty-states.md, "New chats"). */
     fun choose(project: ProjectRow) {
         this.project = project
+        touched = false
         device = preferred(session.devices.sortedByDescending { hasFolder(it) }, project.runsOn, PairedDevice::id, PairedDevice::takesChats)
         session.act {
             val defaults = session.core.newChatDefaults(project.id)
@@ -113,14 +114,18 @@ class NewChat(private val session: Session, project: ProjectRow) {
     /** General has its own folder everywhere. */
     fun hasFolder(device: PairedDevice) = project.isGeneral || device.project(project.id)?.folder != null
 
+    /** The user chose something for this project: its defaults come too late then. */
+    private var touched = false
+
     private fun use(defaults: NewChatDefaultsView) {
+        // For a local model the mode is its own; the others' is in the project.
+        defaultMode = if (chatAgent(defaults.agent) == ChatAgent.PI) session.projects.rows.firstOrNull { it.id == project.id }?.mode ?: ChatMode.ASK else defaults.mode
+        if (touched) return
         chosenAgent = chatAgent(defaults.agent)
         chosenAccount = defaults.account
         localOn = null
         chosenModel = defaults.model
         effort = defaults.effort
-        // For a local model the mode is its own; the others' is in the project.
-        defaultMode = if (chosenAgent == ChatAgent.PI) session.projects.rows.firstOrNull { it.id == project.id }?.mode ?: ChatMode.ASK else defaults.mode
         own = OwnMode()
     }
 
@@ -131,10 +136,12 @@ class NewChat(private val session: Session, project: ProjectRow) {
     }
 
     fun choose(mode: ChatMode, open: Boolean = false) {
+        touched = true
         own = own.choose(mode, open, agent, this.mode == ChatMode.FULL_ACCESS)
     }
 
     fun choose(agent: ChatAgent) {
+        touched = true
         if (agent == this.agent) return adopt()
         chosenAgent = agent
         localOn = null
@@ -155,6 +162,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
     }
 
     fun choose(model: ChatModel) {
+        touched = true
         adopt()
         chosenModel = model.id
         if (effort !in model.efforts) effort = ""
@@ -169,8 +177,11 @@ class NewChat(private val session: Session, project: ProjectRow) {
         chosenModel = choice
     }
 
-    /** A local model belongs to one device: on another one it's that device's own choice. */
-    val shownModel get() = if (LocalModels.of(device, agent, model)?.state == LocalModelState.GONE) "" else model
+    /** A local model belongs to one device: on another one it's that device's own choice. One picked there stays, and says that it is gone. */
+    val shownModel get() = if (localOn != device?.id && LocalModels.of(device, agent, model)?.state == LocalModelState.GONE) "" else model
+
+    /** What is written for it goes on with everything chosen here, unless it is for another project or its device is gone. */
+    fun goesOn(project: String?) = (draft.isNotBlank() || attachments.ready.isNotEmpty()) && (project == null || project == this.project.id) && session.devices.any { it === device }
 
     fun start() {
         val text = draft.trim()

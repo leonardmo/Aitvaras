@@ -1,5 +1,6 @@
 package app.aitvaras.android
 
+import kotlinx.coroutines.CompletableDeferred
 import uniffi.aitvaras_ffi.AitvarasCore
 import uniffi.aitvaras_ffi.MemoryScreenSubscription
 import uniffi.aitvaras_ffi.NoHandle
@@ -8,6 +9,8 @@ import uniffi.aitvaras_ffi.ScreenSubscription
 import uniffi.aitvaras_ffi.WindowScreenSubscription
 import uniffi.aitvaras_viewmodels.ActivityListener
 import uniffi.aitvaras_viewmodels.ApprovalsListener
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceListener
@@ -17,6 +20,7 @@ import uniffi.aitvaras_viewmodels.McpServersListener
 import uniffi.aitvaras_viewmodels.MemoryFilter
 import uniffi.aitvaras_viewmodels.MemoryListener
 import uniffi.aitvaras_viewmodels.MirrorsListener
+import uniffi.aitvaras_viewmodels.NewChatDefaultsView
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.SettingsListener
@@ -25,9 +29,23 @@ import uniffi.aitvaras_viewmodels.WindowRequest
 /** A device that sends only what the test tells it to. */
 internal class SilentRemote : RemoteCore(NoHandle) {
     var chats: ChatsListener? = null
+    var details: DeviceListener? = null
+
+    /** What each chat was started with; it starts once the test says so. */
+    val started = mutableListOf<Started>()
+    val starts = CompletableDeferred<String>()
+
+    data class Started(val agent: ChatAgent, val model: String?, val account: String?, val mode: ChatMode?)
+
+    override suspend fun startChatWith(
+        projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, model: String?, effort: String?, account: String?, worktree: Boolean, attachments: List<String>,
+    ): String {
+        started += Started(agent, model, account, mode)
+        return starts.await()
+    }
     override fun subscribeApprovals(listener: ApprovalsListener) = ScreenSubscription(NoHandle)
     override fun subscribeChats(listener: ChatsListener) = ScreenSubscription(NoHandle).also { chats = listener }
-    override fun subscribeDevice(listener: DeviceListener) = ScreenSubscription(NoHandle)
+    override fun subscribeDevice(listener: DeviceListener) = ScreenSubscription(NoHandle).also { details = listener }
     override fun subscribeProjects(listener: ProjectsListener) = ScreenSubscription(NoHandle)
     override fun subscribeSettings(listener: SettingsListener) = ScreenSubscription(NoHandle)
 }
@@ -38,9 +56,18 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     lateinit var settings: SettingsListener
     lateinit var projects: ProjectsListener
     val remote = SilentRemote()
+
+    /** Devices with a fake of their own. */
+    val remotes = mutableMapOf<String, SilentRemote>()
+    var defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.ASK)
+    val remembered = mutableListOf<Pair<String, String>>()
+    override suspend fun newChatDefaults(projectId: String) = defaults
+    override suspend fun rememberChatChoice(projectId: String, settingId: String, value: String) {
+        remembered += settingId to value
+    }
     var problem: Exception? = null
     override suspend fun connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: String, appVersion: String) = problem?.let { throw it } ?: ""
-    override fun device(device: String): RemoteCore = remote
+    override fun device(device: String): RemoteCore = remotes[device] ?: remote
     override fun subscribeActivity(window: WindowRequest, listener: ActivityListener) = WindowScreenSubscription(NoHandle)
     override fun subscribeDevices(listener: DevicesListener) = ScreenSubscription(NoHandle).also { devices = listener }
     override fun subscribeGroup(listener: GroupListener) = ScreenSubscription(NoHandle)
