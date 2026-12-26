@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import app.aitvaras.android.R
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
 
 /** An icon beside text that already names it; pass [label] when it stands alone. */
 @Composable
@@ -114,6 +116,20 @@ fun AitvarasButton(
     else label(modifier.heightIn(min = height).then(press))
 }
 
+/** How many of a project's chats run or wait for the user, beside its name. */
+@Composable
+fun ActiveCount(running: Int, waiting: Int) {
+    if (running + waiting == 0) return
+    val words = listOfNotNull("$waiting waiting".takeIf { waiting > 0 }, "$running running".takeIf { running > 0 }).joinToString(", ")
+    val ground = if (waiting > 0) Modifier.background(T.Gradient.needsYou().diagonal(), CircleShape) else Modifier.background(T.Color.Fill.secondary(), CircleShape)
+    Box(ground.defaultMinSize(T.Icon.frameMd, T.Icon.frameMd).padding(horizontal = T.Space.s), contentAlignment = Alignment.Center) {
+        Text(
+            "${running + waiting}", Modifier.clearAndSetSemantics { contentDescription = words },
+            color = if (waiting > 0) T.Palette.Neutral.ink else T.Color.Text.secondary(), style = TypeRole.Caption.style(T.FontWeight.semibold),
+        )
+    }
+}
+
 /** A count that waits for the user: ink on the needs-you gradient. */
 @Composable
 fun CountBadge(count: Int, modifier: Modifier = Modifier) {
@@ -126,36 +142,42 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier) {
     }
 }
 
-val ChatState.label: String?
-    get() = when (this) {
-        ChatState.RUNNING -> "Running"
-        ChatState.NEEDS_YOU -> "Needs you"
-        ChatState.FINISHED -> "Finished, new"
-        ChatState.FAILED -> "Failed"
-        ChatState.STOPPED -> "Stopped"
-        ChatState.MOVING -> "Moving"
-        ChatState.SEEN -> null
+/** What a chat's dot says. [Seen] has none. */
+enum class DotState(val label: String?) {
+    Running("Running"), Stuck("Not responding"), NeedsYou("Needs you"), Finished("Finished, new"), Failed("Failed"), Stopped("Stopped"), Seen(null),
+}
+
+/** An open proposal needs the user as much as a card does, and outlives the turn. A running turn that doesn't get on says so. */
+val ChatSummary.dot: DotState
+    get() = if (proposalWaits) DotState.NeedsYou else when (state) {
+        ChatState.RUNNING -> if (this.stuck == null) DotState.Running else DotState.Stuck
+        ChatState.NEEDS_YOU -> DotState.NeedsYou
+        ChatState.FINISHED -> DotState.Finished
+        ChatState.FAILED -> DotState.Failed
+        ChatState.STOPPED -> DotState.Stopped
+        // A row that moves says so in its line.
+        ChatState.MOVING, ChatState.SEEN -> DotState.Seen
     }
 
 /** The colored dot of a chat (shell-and-sidebar.md, "Chat row"). A seen chat has none. */
 @Composable
-fun StateDot(state: ChatState, modifier: Modifier = Modifier, size: Dp = T.Icon.badgeTouch) {
+fun StateDot(state: DotState, modifier: Modifier = Modifier, size: Dp = T.Icon.badgeTouch) {
     val label = state.label ?: return
-    if (state == ChatState.MOVING) return
     Dot(state, modifier.semantics { contentDescription = label }, size)
 }
 
 /** The dot of a device that can be reached. */
 @Composable
-fun OnlineDot(modifier: Modifier = Modifier, size: Dp = T.Icon.badgeTouch) = Dot(ChatState.FINISHED, modifier, size)
+fun OnlineDot(modifier: Modifier = Modifier, size: Dp = T.Icon.badgeTouch) = Dot(DotState.Finished, modifier, size)
 
 @Composable
-private fun Dot(state: ChatState, modifier: Modifier, size: Dp) {
+private fun Dot(state: DotState, modifier: Modifier, size: Dp) {
     val fill = when (state) {
-        ChatState.RUNNING -> Modifier.runningFlow()
-        ChatState.NEEDS_YOU -> Modifier.background(T.Gradient.needsYou().diagonal())
-        ChatState.FINISHED -> Modifier.background(T.Gradient.finished().diagonal())
-        ChatState.FAILED -> Modifier.background(T.Color.State.failed())
+        DotState.Running -> Modifier.runningFlow()
+        DotState.Stuck -> Modifier.background(T.Gradient.stuck().diagonal())
+        DotState.NeedsYou -> Modifier.background(T.Gradient.needsYou().diagonal())
+        DotState.Finished -> Modifier.background(T.Gradient.finished().diagonal())
+        DotState.Failed -> Modifier.background(T.Color.State.failed())
         else -> Modifier.background(T.Color.State.stopped())
     }
     Canvas(modifier.size(size).clip(CircleShape).then(fill)) {
@@ -164,11 +186,12 @@ private fun Dot(state: ChatState, modifier: Modifier, size: Dp) {
         fun bar(x: Float, y: Float, w: Float, h: Float, r: Float) =
             drawRoundRect(Color.White, Offset(x * unit, y * unit), Size(w * unit, h * unit), CornerRadius(r * unit))
         when (state) {
-            ChatState.FAILED -> {
+            DotState.Stuck -> for (x in listOf(2.5f, 5.1f, 7.7f)) drawOval(T.Palette.Neutral.ink, Offset(x * unit, 5.1f * unit), Size(1.8f * unit, 1.8f * unit))
+            DotState.Failed -> {
                 bar(5.05f, 1.85f, 1.9f, 5.1f, 0.95f)
                 bar(4.85f, 7.85f, 2.3f, 2.3f, 1.15f)
             }
-            ChatState.STOPPED -> {
+            DotState.Stopped -> {
                 bar(3.5f, 3f, 1.9f, 6f, 0.5f)
                 bar(6.6f, 3f, 1.9f, 6f, 0.5f)
             }
@@ -179,7 +202,7 @@ private fun Dot(state: ChatState, modifier: Modifier, size: Dp) {
 
 /** A chat's glyph with its state on the corner. [ring] cuts the dot out of the glyph where the ground is one color. */
 @Composable
-fun ChatGlyph(@DrawableRes glyph: Int, state: ChatState?, modifier: Modifier = Modifier, dim: Boolean = false, ring: Color? = null) {
+fun ChatGlyph(@DrawableRes glyph: Int, state: DotState?, modifier: Modifier = Modifier, dim: Boolean = false, ring: Color? = null) {
     Box(modifier.size(28.dp), contentAlignment = Alignment.Center) {
         Symbol(glyph, Modifier.alpha(if (dim) 0.6f else 1f))
         if (state != null && !dim) StateDot(

@@ -44,7 +44,7 @@ object QuickHits {
             work()
         }
         val names = session.projects.rows.associate { it.id to it.name }
-        return session.projects.rows.map { QuickHit(R.drawable.sym_folder, it.name, "New chat in this project", go { chat.choose(it) }) } +
+        return session.projects.rows.map { QuickHit(it.icon.drawable, it.name, "New chat in this project", go { chat.choose(it) }) } +
             session.allChats.filterNot { it.chat.archived }.map { row ->
                 QuickHit(
                     AitvarasGlyph.of(row.chat.glyph).drawable, row.chat.title, listOfNotNull(names[row.chat.projectId], row.deviceName).joinToString(", "),

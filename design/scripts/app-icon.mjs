@@ -52,9 +52,10 @@ const favicon = svg
   .replace('</g>\n</svg>', '</g></g>\n</svg>');
 await writeFile(join(root, 'catalog/assets/favicon.svg'), favicon);
 
-// The Android launcher icon: the same head in ember on night, as an adaptive
-// icon. The launcher masks the outer sixth on each side, so the head is drawn
-// into the inner two thirds.
+// The Android launcher icon: the Mac's, as an adaptive icon. The launcher shows
+// the inner two thirds, so the Mac's tile is drawn there and the mane runs on
+// beneath the mask. There is no monochrome layer on purpose: with one, Android
+// recolors the icon in the phone's theme.
 const res = join(root, '../apps/android/app/src/main/res');
 const pathsOf = (svg) => [...svg.matchAll(/<path\b[^>]*>/g)].map(([tag]) => ({
   d: tag.match(/\bd="([^"]+)"/)[1],
@@ -82,7 +83,6 @@ ${body}
 const drawn = (paint, from = paths) => from.map((p) => `        <path android:pathData="${p.d}"${p.evenOdd ? ' android:fillType="evenOdd"' : ''}${p.stroke ? ` android:strokeWidth="${p.stroke}" android:strokeLineJoin="round"` : ''}${paint(p)}`).join('\n');
 const colored = drawn((p) => `>\n${[p.fill && gradient('fillColor'), p.stroke && gradient('strokeColor')].filter(Boolean).join('\n')}\n        </path>`);
 const white = (p) => `${p.fill ? ' android:fillColor="#FFFFFFFF"' : ''}${p.stroke ? ' android:strokeColor="#FFFFFFFF"' : ''} />`;
-const plain = drawn(white);
 // The mark inside the app, in one color that the app replaces: the whole one,
 // and the cut to a circle for small sizes.
 const part = async (name) => {
@@ -94,15 +94,15 @@ const part = async (name) => {
 };
 await mkdir(join(res, 'drawable'), { recursive: true });
 await mkdir(join(res, 'mipmap-anydpi'), { recursive: true });
-await writeFile(join(res, 'drawable/ic_launcher_foreground.xml'), vector(colored, 66 / side, 18, 21));
-await writeFile(join(res, 'drawable/ic_launcher_mono.xml'), vector(plain, 66 / side, 18, 21));
+await writeFile(join(res, 'drawable/ic_launcher_foreground.xml'), vector(colored, 72 / side, 10.8, 18));
+// The status bar shows only an icon's shape, so notifications get a plain one.
+await writeFile(join(res, 'drawable/ic_notification.xml'), vector(drawn(white), 66 / side, 18, 21));
 await writeFile(join(res, 'drawable/dragon_mark.xml'), await part('mark'));
 await writeFile(join(res, 'drawable/dragon_head_cut.xml'), await part('headCut'));
 await writeFile(join(res, 'mipmap-anydpi/ic_launcher.xml'), `<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
-    <monochrome android:drawable="@drawable/ic_launcher_mono" />
 </adaptive-icon>
 `);
 await mkdir(join(res, 'values'), { recursive: true });
