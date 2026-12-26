@@ -290,11 +290,21 @@ extension AppSession {
         return "\(name) has no folder for this project."
     }
 
+    /// Whether it's certain where and on what the new chat runs. A default
+    /// that isn't read yet may be a local model.
+    func canStartNewChat(_ pick: NewChatPick, in project: String?) -> Bool {
+        newChatProblem(pick, in: project) == nil && (pick.choice != nil || newChatDefault(for: project) != nil)
+    }
+
     /// The user's choice of a device takes effect once the chat runs there.
     func settle(_ pick: inout NewChatPick, on place: Place) {
         let local = LocalModels.runs(
             .pi, elsewhere: true, accounts: accounts(on: place), pi: pi(on: place), servers: modelServers(on: place))
         pick.arrive(on: place, runsLocal: local)
+    }
+
+    func newChoice(_ pick: NewChatPick, in project: String?, on place: Place) -> ModelChoice {
+        newChoice(pick, standard: newChatDefault(for: project), on: place)
     }
 
     /// A new chat's agent, model and effort on `place`: the user's pick, else

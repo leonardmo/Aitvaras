@@ -128,7 +128,10 @@ final class DraftsTests: XCTestCase {
         session = try await open()
         XCTAssertEqual(session.draft.pick, pick)
         // Only a device was picked, and it isn't there: the message waits for
-        // it instead of going to this Mac's agent.
+        // it instead of going to this Mac's agent. Once it's there, the chat
+        // starts on what this Mac's default says, a local model here.
+        let general = try XCTUnwrap(session.generalProjectId)
+        try await session.core.rememberChatChoice(projectId: general, settingId: "chats.agent", value: "pi")
         session.draft.pick = NewChatPick()
         session.draft.pick.choose(.device("a"))
         await session.close()
@@ -136,9 +139,23 @@ final class DraftsTests: XCTestCase {
         session = try await open()
         XCTAssertEqual(session.newChatPlace(session.draft.pick, in: nil), .device("a"))
         XCTAssertEqual(session.newChatProblem(session.draft.pick, in: nil), "Another device can't be reached now.")
+        XCTAssertFalse(session.canStartNewChat(session.draft.pick, in: nil))
+        await session.loadNewChatDefault(for: nil)
+        XCTAssertFalse(session.canStartNewChat(session.draft.pick, in: nil))
+        XCTAssertEqual(session.newChoice(session.draft.pick, in: nil, on: .device("a")).agent, .pi)
         session.draft.pick.choose(.mac)
         XCTAssertNil(session.newChatProblem(session.draft.pick, in: nil))
+        XCTAssertTrue(session.canStartNewChat(session.draft.pick, in: nil))
         XCTAssertNil(session.newChatProblem(NewChatPick(), in: nil))
+
+        await session.close()
+
+        // Nothing is sent before the default is known: it may be local.
+        session = try await open()
+        XCTAssertFalse(session.canStartNewChat(session.draft.pick, in: nil))
+        XCTAssertTrue(session.canStartNewChat({ var pick = NewChatPick(); pick.pick(cloud, on: .mac); return pick }(), in: nil))
+        await session.loadNewChatDefault(for: nil)
+        XCTAssertTrue(session.canStartNewChat(session.draft.pick, in: nil))
 
         // Started or given up: the next one follows the defaults.
         session.draft.text = ""

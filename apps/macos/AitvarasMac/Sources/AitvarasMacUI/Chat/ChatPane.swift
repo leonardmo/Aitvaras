@@ -542,8 +542,6 @@ struct Composer: View {
     /// A change into or out of Full access the core keeps until the turn
     /// has ended (DS9). The core holds it, so it survives leaving the chat.
     @State private var settingMode = false
-    /// The project's model for new chats on this Mac.
-    @State private var defaultChoice: ModelChoice?
     /// The open chat whose model changed during a turn: it applies next.
     @State private var pendingModel: String?
     @State private var showingUsage = false
@@ -656,7 +654,8 @@ struct Composer: View {
         let staged = draft.staged
         let ready = staged.contains { $0.core != nil }
         let adding = staged.contains { $0.state == .staging }
-        return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired && placeProblem == nil
+        return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired
+            && (session.openChat != nil || session.canStartNewChat(draft.pick, in: newChatProject))
             && (draft.hasText || ready)
     }
 
@@ -999,16 +998,15 @@ struct Composer: View {
             if showsLocalModels { await session.watchModelServers(on: runOn) }
         }
         // The project's agent and model for new chats (settings, #232),
-        // from this Mac's settings for a chat that runs here, unless the
-        // user picked.
+        // from this Mac's settings, unless the user picked. Another device
+        // takes only the agent from it.
         // Again when a model list arrives: an alias is looked up in it, and a
         // server that answers now may have the model to start on.
         .task(id: AgentDefaultKey(
-            project: newChatProject, place: runOn, models: session.agentModels, servers: session.macModelServers,
+            project: newChatProject ?? session.generalProjectId, models: session.agentModels, servers: session.macModelServers,
             accounts: session.accounts(on: .mac)?.map(\.id))
         ) {
-            guard runOn == .mac, let chosen = await session.newChatModel(in: newChatProject) else { return }
-            defaultChoice = chosen
+            await session.loadNewChatDefault(for: newChatProject)
         }
         if offersWorktree {
             WorktreeChip(on: worktree == true) { worktree = !(worktree ?? false) }
@@ -1023,7 +1021,7 @@ struct Composer: View {
     /// The new chat's agent, model and effort: the user's pick, else this
     /// Mac's project default for a chat here.
     private var newChoice: ModelChoice {
-        session.newChoice(draft.pick, standard: defaultChoice, on: runOn)
+        session.newChoice(draft.pick, in: newChatProject, on: runOn)
     }
 
     /// The user wants the new chat on `place`.
@@ -1384,7 +1382,6 @@ extension ChatMode {
 /// What the new chat's default agent depends on.
 private struct AgentDefaultKey: Equatable {
     let project: String?
-    let place: Place
     let models: [ChatAgent: [ChatModel]]
     let servers: [ModelServerRow]?
     let accounts: [String]?

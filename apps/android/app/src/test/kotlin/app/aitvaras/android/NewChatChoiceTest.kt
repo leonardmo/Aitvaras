@@ -180,4 +180,20 @@ class NewChatChoiceTest {
         assertEquals("server/a", session.newChat!!.shownModel)
         assertEquals(ChatAgent.PI, session.newChat!!.agent)
     }
+
+    /** A default that isn't read yet may be a local model: nothing starts on Claude Code meanwhile. */
+    @Test
+    fun nothingStartsBeforeTheDefaultsAreRead() {
+        phone.defaultsWait = CompletableDeferred()
+        phone.defaults = NewChatDefaultsView("pi", null, "", "", ChatMode.ASK)
+        val session = session(listOf(account("claude")), emptyList(), listOf(modelServer(serverModel("a"))))
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.draft = "Plan the garden"
+        assertEquals(false, chat.canStart)
+        chat.choose(ChatMode.AUTO)
+        assertEquals("a mode names no agent", false, chat.canStart)
+        phone.defaultsWait!!.complete(Unit)
+        assertEquals(SilentRemote.Started(ChatAgent.PI, null, null, ChatMode.AUTO), session.starts("a"))
+    }
 }

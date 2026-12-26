@@ -125,6 +125,9 @@ public final class AppSession {
         return AppSession(core: core, notifier: notifier, userCheck: userCheck)
     }
 
+    /// What new chats start with, by project (`loadNewChatDefault`).
+    private var newChatDefaults: [String: ModelChoice] = [:]
+
     /// Model context sizes learned from turns, for the model picker.
     let contextSizes = ContextSizes()
 
@@ -682,6 +685,23 @@ public final class AppSession {
         return ModelChoice(
             agent: ChatAgent(kind: defaults.agent), model: defaults.model, effort: defaults.effort,
             account: defaults.account)
+    }
+
+    /// Reads that for a new chat in the project.
+    func loadNewChatDefault(for project: String?) async {
+        guard let id = project ?? generalProjectId else { return }
+        guard let choice = await newChatModel(in: id) else {
+            if !Task.isCancelled, newChatDefaults[id] == nil {
+                lastError = "The default agent for new chats can't be read. Choose a model to go on."
+            }
+            return
+        }
+        if newChatDefaults[id] != choice { newChatDefaults[id] = choice }
+    }
+
+    /// `nil` while it isn't known.
+    func newChatDefault(for project: String?) -> ModelChoice? {
+        (project ?? generalProjectId).flatMap { newChatDefaults[$0] }
     }
 
     /// Changes the open chat's model and effort; they apply from its next

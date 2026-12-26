@@ -80,6 +80,12 @@ class NewChat(private val session: Session, project: ProjectRow) {
     private var chosenAccount by mutableStateOf<String?>(null)
     private val account get() = if (agent == chosenAgent) chosenAccount?.takeIf { id -> device?.details?.accounts?.any { it.id == id } != false } else instead?.let { own -> own.id.takeIf { it != own.agent.id } }
 
+    /** The user chose an agent or model for this project: its defaults come too late then. */
+    private var touched by mutableStateOf(false)
+
+    /** The defaults are read. Until then nothing starts on them: they may name a local model. */
+    private var known by mutableStateOf(false)
+
     init {
         choose(project)
     }
@@ -88,6 +94,8 @@ class NewChat(private val session: Session, project: ProjectRow) {
     fun choose(project: ProjectRow) {
         this.project = project
         touched = false
+        known = false
+        own = OwnMode()
         device = preferred(session.devices.sortedByDescending { hasFolder(it) }, project.runsOn, PairedDevice::id, PairedDevice::takesChats)
         session.act {
             val defaults = session.core.newChatDefaults(project.id)
@@ -109,24 +117,22 @@ class NewChat(private val session: Session, project: ProjectRow) {
         }
 
     /** Files that are still being added go along, so it waits for them. */
-    val canStart get() = (draft.isNotBlank() || attachments.ready.isNotEmpty()) && !attachments.adding && !starting && problem == null
+    val canStart get() = (draft.isNotBlank() || attachments.ready.isNotEmpty()) && !attachments.adding && !starting && (known || touched) && problem == null
 
     /** General has its own folder everywhere. */
     fun hasFolder(device: PairedDevice) = project.isGeneral || device.project(project.id)?.folder != null
 
-    /** The user chose something for this project: its defaults come too late then. */
-    private var touched = false
-
     private fun use(defaults: NewChatDefaultsView) {
         // For a local model the mode is its own; the others' is in the project.
         defaultMode = if (chatAgent(defaults.agent) == ChatAgent.PI) session.projects.rows.firstOrNull { it.id == project.id }?.mode ?: ChatMode.ASK else defaults.mode
+        known = true
         if (touched) return
         chosenAgent = chatAgent(defaults.agent)
         chosenAccount = defaults.account
         localOn = null
         chosenModel = defaults.model
         effort = defaults.effort
-        own = OwnMode()
+        own = own.on(agent)
     }
 
     fun endFullAccess() {
@@ -136,7 +142,6 @@ class NewChat(private val session: Session, project: ProjectRow) {
     }
 
     fun choose(mode: ChatMode, open: Boolean = false) {
-        touched = true
         own = own.choose(mode, open, agent, this.mode == ChatMode.FULL_ACCESS)
     }
 
