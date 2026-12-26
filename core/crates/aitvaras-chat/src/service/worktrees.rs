@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use aitvaras_model::{ChatId, ProjectId, StorageMode};
+use aitvaras_store::restricted::HIDDEN_TITLE;
 use aitvaras_store::worktrees::{self, WorktreeRecord};
 use aitvaras_store::{StoreError, chats, ops};
 
@@ -30,6 +31,9 @@ pub struct RunningChat {
     /// Its worktree, or `None` when it works in the project's checkout.
     pub worktree: Option<String>,
     pub branch: Option<String>,
+    /// Its title, branch and files are left out: a restricted chat, for
+    /// every agent (local-models.md).
+    pub restricted: bool,
 }
 
 /// What removing a chat's worktree did.
@@ -142,7 +146,7 @@ impl ChatService {
     /// progress, and where it works.
     pub async fn running_chats(&self, project: ProjectId) -> Result<Vec<RunningChat>, ChatError> {
         let mut rows = self.active_locations(project).await?;
-        for row in &mut rows {
+        for row in rows.iter_mut().filter(|row| !row.restricted) {
             let session = lock(&self.sessions).get(&row.chat).cloned();
             let Some(session) = session else { continue };
             let state = session.state.lock().await;
@@ -169,12 +173,20 @@ impl ChatService {
                             continue;
                         }
                         let worktree = worktrees::get(conn, chat.id)?;
+                        let hidden = chat.mark.restricted;
                         out.push(RunningChat {
                             chat: chat.id,
-                            title: chat.title,
+                            title: match hidden {
+                                true => HIDDEN_TITLE.into(),
+                                false => chat.title,
+                            },
                             files: Vec::new(),
                             truncated: false,
-                            branch: worktree.as_ref().map(|w| w.branch.clone()),
+                            branch: worktree
+                                .as_ref()
+                                .filter(|_| !hidden)
+                                .map(|w| w.branch.clone()),
+                            restricted: hidden,
                             worktree: worktree.map(|w| w.path),
                         });
                     }

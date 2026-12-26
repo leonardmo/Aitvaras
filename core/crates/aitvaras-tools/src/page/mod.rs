@@ -56,8 +56,8 @@ impl fmt::Debug for PageTool {
 
 impl PageTool {
     fn open_page(&self, launch: &LaunchContext) -> Option<OpenPage> {
-        launch.chat?;
-        if !crate::network::web_access(&self.store) {
+        let chat = launch.chat?;
+        if !crate::network::web_access(&self.store, Some(chat)) {
             return None;
         }
         Some(OpenPage {
@@ -265,6 +265,15 @@ mod tests {
             readers: 1,
         })
         .unwrap();
+        let chat = aitvaras_model::ChatId(uuid::Uuid::from_u128(1));
+        store
+            .write(move |ctx| {
+                let general = aitvaras_model::ProjectId::GENERAL;
+                let new = aitvaras_store::chats::NewChat::by_user(chat, general, "claude", "Chat");
+                aitvaras_store::chats::create(ctx, &new)
+            })
+            .await
+            .unwrap();
         let pages = PageTool::new(store);
         for (mode, follow) in [
             (Mode::Ask, false),
@@ -276,7 +285,6 @@ mod tests {
                 dir.path(),
                 aitvaras_agents::launch::Profile::default_home("default"),
             );
-            let chat = aitvaras_model::ChatId(uuid::Uuid::from_u128(1));
             let launch = LaunchContext::new(&spec, "claude", Some(chat), None, state.1);
             assert_eq!(pages.open_page(&launch).unwrap().follow, follow, "{mode}");
         }

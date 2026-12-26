@@ -38,8 +38,9 @@ pub(super) struct Steered {
 
 impl ChatService {
     /// Whether the chat's running turn takes messages: one runs, its agent
-    /// can, and the next message isn't meant for another agent or model, or
-    /// for the sandbox this turn runs outside of.
+    /// can, and the next message isn't meant for another agent or model, for
+    /// the sandbox this turn runs outside of, or for a local model without
+    /// web access (a restricted chat).
     pub fn takes_messages(&self, record: &ChatRecord) -> bool {
         record.status.is_active()
             && !record.switch_pending()
@@ -54,6 +55,7 @@ impl ChatService {
                 mode.is_none_or(|mode| {
                     *lock(&session.launched_model) == Some(record.running_model())
                         && (mode.sandboxed() || !inside)
+                        && session.may_get(record.mark)
                 })
             })
     }
@@ -96,6 +98,11 @@ impl ChatService {
                 return;
             };
             session.steer_waits.store(true, Ordering::SeqCst);
+            // As before a turn: nothing of a restricted chat goes to a model
+            // that doesn't count as local now.
+            if self.check_turn(session).await.is_err() {
+                return;
+            }
             let Some(agent) = session.agent() else {
                 return;
             };
@@ -226,6 +233,7 @@ impl ChatService {
             || record.switch_pending()
             || lock(&self.queue_holds).contains(&chat)
             || self.launch_changed(session, &record).await
+            || self.check_turn(session).await.is_err()
         {
             return false;
         }

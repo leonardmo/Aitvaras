@@ -431,9 +431,13 @@ issues from that app that are still wanted.
   - Edit, Save and Delete take it back from the agent first. Claude Code gives it
     back until it reads it. Codex and Pi don't: there the app says that the
     agent already has the message.
+    Each time a message is given to the agent it has a new ID, because Claude
+    Code drops one it has seen, also after giving it back.
   - Always after the turn: a message that starts with `/` (a command needs a
     turn of its own), any message once the user picked another agent or model
-    during the turn or ended a Full access that runs outside the sandbox, and
+    during the turn or ended a Full access that runs outside the sandbox, one in
+    a restricted chat whose turn runs on a cloud model or with web access
+    ([local-models.md](local-models.md), "Restricted chats"), and
     messages for an agent that takes none during a turn. The old model or the
     process outside the sandbox never gets what was sent for the next one. In
     all but the first case the composer says that it queues.

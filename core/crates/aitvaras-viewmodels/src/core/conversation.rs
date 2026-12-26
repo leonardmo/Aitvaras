@@ -13,6 +13,7 @@ use aitvaras_model::{
     conversation::{self, Draft, Message, Status},
 };
 use aitvaras_policy::{CallResult, ToolCall};
+use aitvaras_store::restricted::{self, Access};
 use aitvaras_store::{StoreError, chats, conversation as mail, devices, mirrors, ops};
 use aitvaras_tools::{AitvarasTool, LaunchContext};
 use async_trait::async_trait;
@@ -143,7 +144,7 @@ impl Tool for SendMessage {
             dispatched: false,
         };
         core.chats
-            .store_message(source, message)
+            .store_message(source, message, false)
             .await
             .map_err(|_| unavailable())?;
         core.mail_ready.notify_one();
@@ -177,6 +178,8 @@ impl From<&Message> for Offer {
 struct Receive {
     core: Weak<Core>,
     message: Message,
+    /// Its sender is a restricted chat.
+    restricted: bool,
     definition: ToolDefinition,
 }
 #[async_trait]
@@ -194,7 +197,11 @@ impl Tool for Receive {
         let core = self.core.upgrade().ok_or_else(unavailable)?;
         let status = core
             .chats
-            .store_message(self.message.draft.chat, self.message.clone())
+            .store_message(
+                self.message.draft.chat,
+                self.message.clone(),
+                self.restricted,
+            )
             .await
             .map_err(|_| unavailable())?;
         Ok(ToolOutput {
@@ -390,16 +397,23 @@ impl Core {
         offer: Offer,
         nonce: Uuid,
     ) -> Result<Reply, String> {
-        if !self.possible_owner(from, offer.project, offer.target).await
-            || self.offers.lock().await.remove(&nonce) != Some((from, offer.clone()))
-        {
+        if !self.possible_owner(from, offer.project, offer.target).await {
             return Err("Unknown offer".into());
         }
-        let message = self.dispatch(offer).await.ok_or("Offer expired")?;
+        let restricted = match self.offers.lock().await.remove(&nonce) {
+            Some((peer, offered, restricted)) if peer == from && offered == offer => restricted,
+            _ => return Err("Unknown offer".into()),
+        };
+        let message = self
+            .dispatch(offer, restricted)
+            .await
+            .ok_or("Offer expired")?;
         Ok(Reply::MailBody { message })
     }
 
-    async fn dispatch(&self, offer: Offer) -> Option<Message> {
+    /// `restricted`: what the receiver was told about the sender. It gets
+    /// nothing if that has become too little.
+    async fn dispatch(&self, offer: Offer, restricted: bool) -> Option<Message> {
         self.store
             .write(move |ctx| {
                 let Some((_, mut m)) = mail::find(ctx.conn(), offer.source, offer.id)? else {
@@ -408,6 +422,7 @@ impl Core {
                 if offer != Offer::from(&m)
                     || m.status != Status::Queued
                     || !mail::allowed(ctx.conn(), &m)?
+                    || (restricted::mark(ctx.conn(), offer.source)?.restricted && !restricted)
                 {
                     return Ok(None);
                 }
@@ -429,6 +444,7 @@ impl Core {
         from: Option<DeviceId>,
         offer: Offer,
         nonce: Uuid,
+        restricted: bool,
     ) -> Result<Reply, String> {
         if let Some(peer) = from
             && !self.possible_owner(peer, offer.project, offer.source).await
@@ -481,6 +497,20 @@ impl Core {
                 status,
             });
         }
+        if restricted {
+            match self.chats.takes_restricted(offer.target).await {
+                Ok(Access::Open) => {}
+                // It waits in the sender's chat for the user's word.
+                Ok(Access::NotAllowed) => return Err("Unavailable".into()),
+                Ok(Access::Never) => {
+                    return Ok(Reply::MailReceipt {
+                        id: offer.id,
+                        status: Status::Failed,
+                    });
+                }
+                Err(_) => return Err("Unavailable".into()),
+            }
+        }
         let message = if let Some(peer) = from {
             let Some(Reply::MailBody { message }) = self
                 .exchange(
@@ -499,7 +529,9 @@ impl Core {
             }
             message
         } else {
-            self.dispatch(offer.clone()).await.ok_or("Cancelled")?
+            self.dispatch(offer.clone(), restricted)
+                .await
+                .ok_or("Cancelled")?
         };
         if Offer::from(&message) != offer
             || message.status != Status::Delivered
@@ -537,6 +569,7 @@ impl Core {
         let tool = Receive {
             core: Arc::downgrade(self),
             message,
+            restricted,
             definition,
         };
         let id = InvocationId::new(self.store.ids().as_ref());
@@ -556,13 +589,17 @@ impl Core {
     async fn route_mail(self: &Arc<Self>, m: &Message) -> Option<Status> {
         let offer = Offer::from(m);
         let target = offer.target;
-        let local = self
-            .read_blocking(move |c| Ok(chats::get(c, target)?.is_some()))
+        let source = offer.source;
+        let (local, restricted) = self
+            .read_blocking(move |c| {
+                let restricted = restricted::mark(c, source)?.restricted;
+                Ok((chats::get(c, target)?.is_some(), restricted))
+            })
             .await
             .ok()?;
         if local {
             if let Ok(Reply::MailReceipt { status, .. }) =
-                self.accept_mail(None, offer, Uuid::nil()).await
+                self.accept_mail(None, offer, Uuid::nil(), restricted).await
             {
                 return Some(status);
             }
@@ -595,16 +632,13 @@ impl Core {
             self.offers
                 .lock()
                 .await
-                .insert(nonce, (peer, offer.clone()));
-            let result = self
-                .exchange(
-                    peer,
-                    AppMessage::OfferMail {
-                        offer: offer.clone(),
-                        nonce,
-                    },
-                )
-                .await;
+                .insert(nonce, (peer, offer.clone(), restricted));
+            let offer = offer.clone();
+            let request = match restricted {
+                true => AppMessage::OfferRestrictedMail { offer, nonce },
+                false => AppMessage::OfferMail { offer, nonce },
+            };
+            let result = self.exchange(peer, request).await;
             self.offers.lock().await.remove(&nonce);
             if let Some(Reply::MailReceipt { id, status }) = result
                 && self.possible_owner(peer, m.project, m.draft.chat).await
@@ -730,5 +764,54 @@ impl Core {
             Some((chat, message)),
         )
         .await
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::{AgentSource, CoreConfig};
+    use aitvaras_model::NoNotifier;
+
+    /// The chat was restricted between the offer and the fetch, so the other
+    /// device doesn't know: it gets nothing.
+    #[tokio::test]
+    async fn a_message_offered_before_its_chat_was_restricted_stays_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = CoreConfig::new(dir.path().join("test.sqlite"));
+        config.agents = AgentSource::Disabled;
+        let core = Core::open(config, Arc::new(NoNotifier)).await.unwrap();
+        let project = ProjectId::GENERAL;
+        let (offer, source) = core
+            .store
+            .write(move |ctx| {
+                let [a, b] = [0; 2].map(|_| ChatId::new(ctx.ids()));
+                for id in [a, b] {
+                    chats::create(ctx, &chats::NewChat::by_user(id, project, "pi", "Example"))?;
+                }
+                chats::set_status(ctx, a, chats::ChatStatus::Running, None)?;
+                ctx.set_grant(&conversation::grants(project, a, b)[0], true)?;
+                let message = Message {
+                    id: ctx.ids().new_uuid(),
+                    project,
+                    source: a,
+                    draft: serde_json::from_value(
+                        json!({"chat":b,"kind":"info","text":"Hello","replyTo":null}),
+                    )?,
+                    permission: mail::permission(ctx.conn(), project, a, b, None)?.unwrap(),
+                    status: Status::Queued,
+                    reported: false,
+                    dispatched: false,
+                };
+                mail::insert(ctx, a, 0, &message)?;
+                restricted::restrict(ctx, a)?;
+                Ok((Offer::from(&message), a))
+            })
+            .await
+            .unwrap();
+        assert!(core.dispatch(offer.clone(), false).await.is_none());
+        let sent = core.dispatch(offer, true).await.unwrap();
+        assert_eq!(sent.source, source);
     }
 }

@@ -403,6 +403,12 @@ pub struct FakeLauncher {
     pub kept: std::sync::Mutex<Vec<ChatId>>,
     /// Agents launched from now on never acknowledge a message.
     pub no_ack: std::sync::atomic::AtomicBool,
+    /// Pi's models count as local.
+    pub counts_local: std::sync::atomic::AtomicBool,
+    /// An agent starts before its model counts as local.
+    pub early: std::sync::atomic::AtomicBool,
+    /// The local model's server doesn't answer.
+    pub silent: std::sync::atomic::AtomicBool,
     /// Where chats on Pi get their models; `None`: from `models`.
     pub local: Mutex<Option<Arc<dyn aitvaras_chat::LocalModels>>>,
 }
@@ -439,6 +445,18 @@ impl FakeLauncher {
 
 #[async_trait]
 impl Launcher for FakeLauncher {
+    async fn counts_as_local(&self, backend: &aitvaras_chat::Backend, model: &str) -> Option<bool> {
+        if self.silent.load(Ordering::SeqCst) {
+            return None;
+        }
+        if backend.kind == AgentKind::Pi
+            && let Some(models) = self.local_models()
+        {
+            return models.counts_as_local(model).await;
+        }
+        Some(backend.kind == AgentKind::Pi && self.counts_local.load(Ordering::SeqCst))
+    }
+
     async fn launch_chat(
         &self,
         kind: AgentKind,
@@ -460,6 +478,7 @@ impl Launcher for FakeLauncher {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            local: kind == AgentKind::Pi && !self.early.load(Ordering::SeqCst),
         })
     }
 
@@ -625,6 +644,26 @@ impl GatedLauncher {
 
 #[async_trait]
 impl Launcher for GatedLauncher {
+    async fn counts_as_local(&self, backend: &aitvaras_chat::Backend, model: &str) -> Option<bool> {
+        self.inner.counts_as_local(backend, model).await
+    }
+
+    async fn launch_chat(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+        mode: aitvaras_chat::LaunchMode,
+        _chat: &aitvaras_chat::ChatLaunch,
+    ) -> Result<aitvaras_chat::Launched, LaunchError> {
+        Ok(aitvaras_chat::Launched {
+            agent: self.launch(kind, cwd, start, mode).await?,
+            connection: None,
+            missing_tools: None,
+            local: kind == AgentKind::Pi && !self.inner.early.load(Ordering::SeqCst),
+        })
+    }
+
     async fn launch(
         &self,
         kind: AgentKind,

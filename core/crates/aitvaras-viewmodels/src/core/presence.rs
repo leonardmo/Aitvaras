@@ -113,7 +113,10 @@ impl Core {
                     };
                     result.push(ActiveChat {
                         chat: record.id,
-                        title: label(&record.title),
+                        title: match record.mark.restricted {
+                            true => aitvaras_store::restricted::HIDDEN_TITLE.into(),
+                            false => label(&record.title),
+                        },
                         state: Some(state.into()),
                         worktree: false,
                         branch: None,
