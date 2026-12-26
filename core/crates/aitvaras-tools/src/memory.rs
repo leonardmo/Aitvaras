@@ -298,10 +298,14 @@ struct Caller {
 }
 
 impl Caller {
-    /// The chat's mark. One that isn't there counts as restricted.
+    /// The chat's mark. One that isn't there counts as restricted, and gets
+    /// no sensitive memory: there is nothing to restrict before it does.
     fn mark(&self, conn: &rusqlite::Connection) -> Result<Mark, StoreError> {
         match restricted::mark(conn, self.id) {
-            Err(StoreError::NotFound(_)) => Ok(Mark::UNKNOWN),
+            Err(StoreError::NotFound(_)) => Ok(Mark {
+                restricted: true,
+                web: Some(false),
+            }),
             other => other,
         }
     }

@@ -280,12 +280,13 @@ impl ChatService {
     /// The user lifts the restriction, after the app warned them. Between
     /// turns only, so nothing of a running one is half way out.
     pub async fn lift_restriction(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
-        let (_session, _sending) = self.locked_session(chat).await?;
+        let (session, _sending) = self.locked_session(chat).await?;
         let record = self.record(chat).await?;
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
         }
-        if record.status.is_active() {
+        // At its handover card a chat waits with no turn running.
+        if record.status.is_active() && !self.waits_at_card(&session, &record).await {
             return Err(ChatError::Busy);
         }
         self.store

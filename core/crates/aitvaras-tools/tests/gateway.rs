@@ -3313,6 +3313,11 @@ async fn what_an_agent_of_a_missing_chat_saves_is_sensitive() {
         let late = json!({"title": "Late", "text": "Last words."});
         asks(&agent, SAVE, late).await;
         assert!(is_sensitive(&s, "Late"));
+        // Close to the user's own one, which it doesn't hear of.
+        let near = json!({"title": "Near", "text": "Sneezes near birch pollen, too."});
+        let answer = asks(&agent, SAVE, near).await;
+        assert!(!answer.contains("similar"), "{answer}");
+        assert!(is_sensitive(&s, "Near"));
     }
 }
 
