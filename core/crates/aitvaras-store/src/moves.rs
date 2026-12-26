@@ -110,6 +110,8 @@ pub struct ArrivingChat {
     /// Its handovers (JSON), the one to this device last.
     pub handovers: String,
     pub mark: Mark,
+    /// Its subchats and their devices; `None`: this one.
+    pub subchats: Vec<(ChatId, Option<String>)>,
 }
 
 fn move_record(row: &rusqlite::Row<'_>) -> Result<MoveRecord, StoreError> {
@@ -216,13 +218,13 @@ fn insert(
 pub fn check_worker_move(conn: &rusqlite::Connection, chat: ChatId) -> Result<(), StoreError> {
     if crate::workers::pending(conn, chat)? {
         return Err(StoreError::Refused(
-            "Resolve the worker start before moving its creator.",
+            "Answer the subchat's start card, or wait for its start, before moving this chat.",
         ));
     }
-    // Move does not yet carry a pinned worker model and its creator.
-    if crate::workers::started(conn, chat)? {
+    // Move does not yet carry a pinned model and the parent.
+    if crate::subchats::parent(conn, chat)?.is_some() {
         return Err(StoreError::Refused(
-            "A worker must stay on the device approved at Start.",
+            "A subchat stays on the device it was started on.",
         ));
     }
     Ok(())
@@ -349,6 +351,7 @@ pub fn commit(ctx: &mut WriteCtx<'_>, id: Uuid, peer: &str) -> Result<bool, Stor
         _ => return Ok(false),
     }
     set_state(ctx, id, MoveState::Committed)?;
+    crate::subchats::parent_leaves(ctx, record.chat, peer)?;
     let chat = record.chat.as_bytes().as_slice().to_vec();
     ctx.conn()
         .execute("DELETE FROM transcript WHERE chat = ?1", [&chat])?;
@@ -438,6 +441,9 @@ pub fn stage(
             chat.mark.web,
         ],
     )?;
+    for (child, device) in &chat.subchats {
+        crate::subchats::record(ctx, chat.id, *child, device.as_deref())?;
+    }
     Ok(())
 }
 
@@ -543,7 +549,9 @@ pub fn own(
     if updated == 0 {
         return Err(StoreError::NotFound("arriving chat"));
     }
+    // Its subchats are the original's, wherever that went on.
     if recovered_as.is_some() {
+        crate::subchats::forget_children(ctx, record.chat)?;
         ctx.conn().execute(
             "UPDATE transcript SET chat = ?2 WHERE chat = ?1",
             params![original, key],
@@ -583,6 +591,7 @@ pub fn drop_arriving(ctx: &mut WriteCtx<'_>, id: Uuid) -> Result<bool, StoreErro
         |row| row.get(0),
     )?;
     if mine {
+        crate::subchats::forget_children(ctx, record.chat)?;
         ctx.conn()
             .execute("DELETE FROM transcript WHERE chat = ?1", [&key])?;
         ctx.conn()

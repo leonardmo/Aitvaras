@@ -1,22 +1,7 @@
-//! Device-local worker drafts and durable delivery receipts.
+//! Start cards of subchats and durable delivery receipts.
 use crate::{Change, StoreError, WriteCtx, chats};
-use aitvaras_model::{ChatId, ProjectId, conversation};
+use aitvaras_model::ChatId;
 use rusqlite::{Connection, OptionalExtension, params};
-
-pub fn creator(c: &Connection, id: ChatId) -> Result<Option<ChatId>, StoreError> {
-    let bytes: Option<Vec<u8>> = c
-        .query_row(
-            "SELECT creator FROM worker_starts WHERE worker=?1 AND started=1",
-            [id.as_bytes().as_slice()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(bytes.as_deref().and_then(ChatId::from_slice))
-}
-
-pub fn started(c: &Connection, id: ChatId) -> Result<bool, StoreError> {
-    Ok(outcome(c, id)? == Some(true))
-}
 
 pub fn outcome(c: &Connection, id: ChatId) -> Result<Option<bool>, StoreError> {
     Ok(c.query_row(
@@ -39,12 +24,15 @@ pub fn record_rejection(
     Ok(())
 }
 
+/// Queues the brief of a subchat that was just created and puts it under
+/// its parent, which is on `device` (`None`: here) and stands as in `state`.
 pub fn record_start(
     ctx: &mut WriteCtx<'_>,
-    project: ProjectId,
     creator: ChatId,
     id: ChatId,
     brief: &str,
+    device: Option<&str>,
+    state: Option<&crate::subchats::ParentState>,
 ) -> Result<uuid::Uuid, StoreError> {
     // A receipt must never outlive the only copy of the approved input.
     let queued = crate::turns::enqueue(ctx, id, brief)?;
@@ -52,63 +40,58 @@ pub fn record_start(
         "INSERT INTO worker_starts VALUES(?1,?2,1)",
         [id.as_bytes().as_slice(), creator.as_bytes().as_slice()],
     )?;
-    ctx.set_grant(&conversation::grants(project, creator, id)[0], true)?;
+    crate::subchats::attach(ctx, id, creator, device, state)?;
     Ok(queued)
 }
 
-/// The user's approved worker goes to the device `mesh_id`.
-pub fn record_sent(
-    ctx: &mut WriteCtx<'_>,
-    creator: ChatId,
-    worker: ChatId,
-    mesh_id: &str,
-) -> Result<(), StoreError> {
-    ctx.conn().execute(
-        "INSERT OR IGNORE INTO sent_workers (worker, creator, mesh_id) VALUES (?1, ?2, ?3)",
-        params![
-            worker.as_bytes().as_slice(),
-            creator.as_bytes().as_slice(),
-            mesh_id.to_ascii_lowercase()
-        ],
+/// At most this many cards of a chat wait at once.
+pub const MAX_CARDS: usize = 8;
+
+/// The chat's cards, the oldest first.
+pub fn cards(c: &Connection, creator: ChatId) -> Result<Vec<String>, StoreError> {
+    let mut q = c.prepare_cached(
+        "SELECT card FROM subchat_cards WHERE creator=?1 ORDER BY created_ms, worker",
     )?;
-    Ok(())
+    Ok(q.query_map([creator.as_bytes().as_slice()], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Whether `creator` here started a worker on `mesh_id`: `worker`, or any.
-pub fn sent_to(
-    c: &Connection,
-    creator: ChatId,
-    worker: Option<ChatId>,
-    mesh_id: &str,
-) -> Result<bool, StoreError> {
-    Ok(c.prepare_cached(
-        "SELECT 1 FROM sent_workers WHERE creator = ?1 AND mesh_id = ?2 \
-         AND (?3 IS NULL OR worker = ?3)",
-    )?
-    .exists(params![
-        creator.as_bytes().as_slice(),
-        mesh_id.to_ascii_lowercase(),
-        worker.as_ref().map(|id| id.as_bytes().as_slice())
-    ])?)
-}
-
-pub fn card(c: &Connection, creator: ChatId) -> Result<Option<String>, StoreError> {
+pub fn card(c: &Connection, creator: ChatId, worker: ChatId) -> Result<Option<String>, StoreError> {
     Ok(c.query_row(
-        "SELECT card FROM worker_cards WHERE creator=?1",
-        [creator.as_bytes().as_slice()],
+        "SELECT card FROM subchat_cards WHERE creator=?1 AND worker=?2",
+        [creator.as_bytes().as_slice(), worker.as_bytes().as_slice()],
         |r| r.get(0),
     )
     .optional()?)
 }
 
 pub fn pending(c: &Connection, creator: ChatId) -> Result<bool, StoreError> {
-    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM worker_cards WHERE creator=?1 AND json_extract(card,'$.state') IN ('draft','waiting','starting'))",[creator.as_bytes().as_slice()],|r|r.get(0))?)
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM subchat_cards WHERE creator=?1 \
+         AND json_extract(card,'$.state') IN ('draft','waiting','starting'))",
+        [creator.as_bytes().as_slice()],
+        |r| r.get(0),
+    )?)
 }
 
 pub fn waiting(c: &Connection) -> Result<Vec<String>, StoreError> {
-    let mut q=c.prepare_cached("SELECT card FROM worker_cards WHERE json_extract(card,'$.state') IN ('waiting','starting')")?;
+    let mut q = c.prepare_cached(
+        "SELECT card FROM subchat_cards \
+         WHERE json_extract(card,'$.state') IN ('waiting','starting') \
+         ORDER BY created_ms, worker",
+    )?;
     Ok(q.query_map([], |r| r.get(0))?
         .collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Takes back every approved start its device hasn't claimed yet.
+pub fn cancel_waiting(ctx: &mut WriteCtx<'_>, creator: ChatId) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "DELETE FROM subchat_cards WHERE creator=?1 AND json_extract(card,'$.state')='waiting'",
+        [creator.as_bytes().as_slice()],
+    )?;
+    ctx.changed(Change::Chat(creator));
+    Ok(())
 }
 
 pub fn stage(
@@ -117,18 +100,27 @@ pub fn stage(
     worker: ChatId,
     card: String,
 ) -> Result<(), StoreError> {
-    ctx.conn().execute("DELETE FROM worker_cards WHERE creator=?1 AND json_extract(card,'$.state') IN ('started','failed')",[creator.as_bytes().as_slice()])?;
-    if self::card(ctx.conn(), creator)?.is_some() {
-        return Err(StoreError::Refused(
-            "Review the existing worker card first.",
-        ));
+    if crate::subchats::parent(ctx.conn(), creator)?.is_some() {
+        return Err(StoreError::Refused("A subchat can't start subchats."));
     }
     ctx.conn().execute(
-        "INSERT INTO worker_cards VALUES(?1,?2,?3)",
+        "DELETE FROM subchat_cards WHERE creator=?1 \
+         AND json_extract(card,'$.state') IN ('started','failed')",
+        [creator.as_bytes().as_slice()],
+    )?;
+    if cards(ctx.conn(), creator)?.len() >= MAX_CARDS {
+        return Err(StoreError::Refused(
+            "Eight subchats already wait for their start. The user has to answer those first.",
+        ));
+    }
+    let now = ctx.now_ms() as i64;
+    ctx.conn().execute(
+        "INSERT INTO subchat_cards (worker, creator, card, created_ms) VALUES (?1, ?2, ?3, ?4)",
         params![
-            creator.as_bytes().as_slice(),
             worker.as_bytes().as_slice(),
-            card
+            creator.as_bytes().as_slice(),
+            card,
+            now
         ],
     )?;
     ctx.changed(Change::Chat(creator));
@@ -142,21 +134,21 @@ pub fn replace(
     after: Option<String>,
 ) -> Result<(), StoreError> {
     if chats::get(ctx.conn(), creator)?.is_none_or(|r| r.status == chats::ChatStatus::Moving) {
-        return Err(StoreError::Refused("Creator unavailable"));
+        return Err(StoreError::Refused("The chat is moving or gone."));
     }
     let id = creator.as_bytes().as_slice();
     let n = match after {
         Some(next) => ctx.conn().execute(
-            "UPDATE worker_cards SET card=?3 WHERE creator=?1 AND card=?2",
+            "UPDATE subchat_cards SET card=?3 WHERE creator=?1 AND card=?2",
             params![id, before, next],
         )?,
         None => ctx.conn().execute(
-            "DELETE FROM worker_cards WHERE creator=?1 AND card=?2",
+            "DELETE FROM subchat_cards WHERE creator=?1 AND card=?2",
             params![id, before],
         )?,
     };
     if n != 1 {
-        return Err(StoreError::Refused("Worker card changed"));
+        return Err(StoreError::Refused("The start card changed."));
     }
     ctx.changed(Change::Chat(creator));
     Ok(())

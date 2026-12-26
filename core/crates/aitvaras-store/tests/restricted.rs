@@ -179,6 +179,8 @@ fn head(chat: ChatId, updated_ms: u64, rev: u64, mark: Option<Mark>) -> Head {
         archive_sig: None,
         mark,
         mark_sig: None,
+        parent: None,
+        parent_sig: None,
         chat,
         owner: "ab".repeat(32),
         owner_name: "Laptop".into(),
