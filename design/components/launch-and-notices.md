@@ -78,6 +78,10 @@ as after any quit, and the text typed in the last second may be missing.
   it stays closed. Whenever the user opens it next, the bar says the same.
 - macOS may show its own "quit unexpectedly" dialog as well. Aitvaras can't turn
   that off.
+
+**A server** has no screen to say it on. It starts again by itself, also after a
+failed start, and shows as offline on the other devices until then. Its log says
+what happened (`docs/ARCHITECTURE.md`, "When it fails").
 - **The bar keeps a place** for a second button next to Dismiss, to send a
   report. There is none yet.
 

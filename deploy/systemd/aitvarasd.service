@@ -8,12 +8,20 @@ Description=Aitvaras server peer
 Documentation=https://github.com/leonardmo/Aitvaras/blob/main/deploy/README.md
 After=network-online.target
 Wants=network-online.target
+# Never give up: a failure may pass, or an update may fix it.
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=%h/.local/lib/aitvarasd/bin/aitvarasd run
 # Exit code 75 after a self-update: start the new binary.
 Restart=on-failure
 RestartSec=2
+# Later tries wait longer, up to half a minute (systemd 254; older ones keep
+# to RestartSec and say in the journal that they don't know these two).
+RestartSteps=5
+RestartMaxDelaySec=30
+# The database couldn't be restored after a failed update: a person has to look.
+RestartPreventExitStatus=78
 NoNewPrivileges=yes
 UMask=0077
 

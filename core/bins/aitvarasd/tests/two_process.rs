@@ -481,6 +481,26 @@ async fn a_second_run_on_the_same_state_refuses_and_leaves_the_service_alone() {
     client.status().await.expect("service still answers");
 }
 
+/// What systemd does after either: starts it again on the same state.
+#[test]
+fn the_service_starts_again_after_a_failed_start_and_after_a_kill() {
+    let env = Env::new();
+    std::fs::create_dir_all(env.state.join("aitvaras.db")).expect("a folder in the way");
+    let out = env.command().arg("run").output().expect("run");
+    assert_eq!(out.status.code(), Some(1), "systemd tries again");
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("aitvarasd failed"), "{log}");
+
+    std::fs::remove_dir(env.state.join("aitvaras.db")).expect("remove");
+    let mut server = env.start();
+    server.child.kill().expect("kill");
+    server.child.wait().expect("wait");
+    let mut again = env.start();
+    // The killed one's socket is still there until this one replaces it.
+    wait_until(|| env.cli(&["status"]).0);
+    assert_eq!(again.terminate(), 0);
+}
+
 #[test]
 fn a_database_from_a_newer_build_is_left_alone_and_the_service_stops() {
     let env = Env::new();

@@ -127,6 +127,12 @@ release workflow (or a manual run), with pinned CLI versions.
   and only after a paired device approves it does the server download the
   release, check it against the update key built into the binary,
   replace itself and exit with code 75 so systemd starts the new binary.
+- **When it fails.** An error inside stays in its part, as in the apps, and the
+  journal names the place in the code, never what it was working on. After a
+  crash or a failed start systemd starts it again, however often: after two
+  seconds, later up to half a minute. The one exception is a database that a
+  failed update left half done and that couldn't be restored (exit code 78):
+  there a person has to look, and the journal names the backup.
 - **Setup.** Pairing by QR code or link (D9; the server prints both). The
   user installs the agent CLIs with their official installers; the server
   checks for them and shows the install command when one is missing.

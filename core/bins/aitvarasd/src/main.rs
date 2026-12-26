@@ -235,7 +235,7 @@ fn update_source() -> (Option<UpdateKey>, Feed) {
 fn connect(state_dir: &Path) -> Result<UnixStream, String> {
     let state = StateDir::open(state_dir).map_err(|e| e.to_string())?;
     UnixStream::connect(state.control_socket()).map_err(|_| {
-        "aitvarasd isn't running for this user (start it with: systemctl --user start aitvarasd)"
+        "aitvarasd isn't running for this user (start it with: systemctl --user start aitvarasd; see why with: journalctl --user -u aitvarasd)"
             .to_owned()
     })
 }
@@ -255,6 +255,9 @@ fn control(state_dir: &Path, command: &Control) -> Result<ControlReply, String> 
         .map_err(|e| e.to_string())?;
     serde_json::from_str(&reply).map_err(|_| "unexpected answer from aitvarasd".to_owned())
 }
+
+/// How long work still running at the end may take.
+const LAST_WORK: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -424,8 +427,17 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            match runtime.block_on(daemon::run(options, Path::new("/"))) {
-                Ok(exit) => ExitCode::from(exit.code()),
+            let ended = aitvaras_contain::caught_now(|| {
+                runtime.block_on(daemon::run(options, Path::new("/")))
+            });
+            // Work that never ends must not keep systemd from starting it again.
+            runtime.shutdown_timeout(LAST_WORK);
+            match ended {
+                Ok(Ok(exit)) => ExitCode::from(exit.code()),
+                Ok(Err(e)) => {
+                    tracing::error!(error = %e, "aitvarasd failed");
+                    ExitCode::from(e.code())
+                }
                 Err(e) => {
                     tracing::error!(error = %e, "aitvarasd failed");
                     ExitCode::FAILURE
