@@ -2,18 +2,22 @@
 //! find, update and trash.
 //!
 //! What they say to the user's screens, the activity log and the approval
-//! log never includes a memory's text, so erasing a memory erases it. Every
-//! agent behind the gateway runs on a cloud model today, so sensitive
-//! memories don't exist for any of them.
+//! log never includes a memory's text, so erasing a memory erases it.
+//!
+//! Sensitive memories don't exist for an agent on a cloud model. One on a
+//! local model gets them as [`restricted`] says: with web access only after
+//! the user's yes, and its chat is restricted before it sees any. The same
+//! chat's mark decides whether what it saves is sensitive.
 
 use aitvaras_contain::Caught;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use aitvaras_model::{ProjectId, Risk, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_model::{ChatId, ProjectId, Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use aitvaras_store::memory::{
     self, Access, Actor, By, Edit, Memory, NewMemory, State, TRASHED_BEFORE_ASKING,
 };
+use aitvaras_store::restricted::{self, Mark, Reach};
 use aitvaras_store::{Store, StoreError, WriteCtx};
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -36,11 +40,20 @@ enum Kind {
     Trash,
 }
 
+/// Asks the user whether a chat with web access may use sensitive memories.
+#[async_trait]
+pub trait AskUser: Send + Sync {
+    /// Waits for their answer and returns whether it was yes. The answer is
+    /// stored in the chat's mark; without one it's no for now. Dropping it
+    /// withdraws the question.
+    async fn may_use_sensitive(&self, chat: ChatId) -> bool;
+}
+
 /// One memory tool, for [`crate::Gateway::add_tool`].
 pub struct MemoryTool {
     kind: Kind,
     store: Store,
-    definition: ToolDefinition,
+    asks: Option<Arc<dyn AskUser>>,
 }
 
 impl fmt::Debug for MemoryTool {
@@ -50,13 +63,14 @@ impl fmt::Debug for MemoryTool {
 }
 
 impl MemoryTool {
-    pub fn all(store: &Store) -> Vec<MemoryTool> {
+    /// Without `asks`, a chat that would have to ask goes without.
+    pub fn all(store: &Store, asks: Option<Arc<dyn AskUser>>) -> Vec<MemoryTool> {
         [Kind::Save, Kind::Find, Kind::Update, Kind::Trash]
             .into_iter()
             .map(|kind| MemoryTool {
                 kind,
                 store: store.clone(),
-                definition: definition(kind),
+                asks: asks.clone(),
             })
             .collect()
     }
@@ -64,8 +78,9 @@ impl MemoryTool {
 
 impl AitvarasTool for MemoryTool {
     fn for_launch(&self, launch: &LaunchContext) -> Option<Arc<dyn Tool>> {
-        let chat = launch.chat?.to_string();
-        let mut definition = self.definition.clone();
+        let id = launch.chat?;
+        let chat = id.to_string();
+        let mut definition = definition(self.kind, launch.reach.local);
         let mut trash_up_to = 0;
         if self.kind != Kind::Find {
             // An unreadable count asks.
@@ -80,21 +95,19 @@ impl AitvarasTool for MemoryTool {
                 trash_up_to = trashed + TRASHED_BEFORE_ASKING;
             }
         }
-        let access = Access {
-            project: launch.project.unwrap_or(ProjectId::GENERAL),
-            local: false,
-        };
         Some(Arc::new(Bound {
             kind: self.kind,
             definition,
             store: self.store.clone(),
-            access,
-            by: By {
+            asks: self.asks.clone(),
+            caller: Caller {
+                project: launch.project.unwrap_or(ProjectId::GENERAL),
+                id,
+                reach: launch.reach,
                 actor: Actor::Agent {
                     agent: launch.agent.clone(),
                     chat: chat.clone(),
                 },
-                access: Some(access),
             },
             chat,
             trash_up_to,
@@ -115,7 +128,7 @@ fn limit(trashed: usize) -> usize {
     }
 }
 
-fn definition(kind: Kind) -> ToolDefinition {
+fn definition(kind: Kind, local: bool) -> ToolDefinition {
     let title = json!({"type": "string", "description": "A few words, at most 80 characters"});
     let text = json!({
         "type": "string",
@@ -132,9 +145,16 @@ fn definition(kind: Kind) -> ToolDefinition {
     });
     let sensitive = json!({
         "type": "boolean",
-        "description": "Set it for anything about health, beliefs (religion, politics) or \
-                        judgments about other people. No cloud agent, you included, can find \
-                        or change the memory afterwards, and only the user can take it off."
+        "description": format!(
+            "Set it for anything about health, beliefs (religion, politics) or judgments \
+             about other people. {}, and only the user can take it off.",
+            if local {
+                "No agent on a cloud model can find or change the memory, or read this chat, \
+                 afterwards"
+            } else {
+                "No cloud agent, you included, can find or change the memory afterwards"
+            }
+        )
     });
     let end_date = json!({
         "type": "string",
@@ -267,13 +287,77 @@ struct TrashInput {
     id: Uuid,
 }
 
+/// The chat's agent that calls.
+#[derive(Clone)]
+struct Caller {
+    id: ChatId,
+    project: ProjectId,
+    /// What it was launched with.
+    reach: Reach,
+    actor: Actor,
+}
+
+impl Caller {
+    /// The chat's mark. One that isn't there counts as restricted.
+    fn mark(&self, conn: &rusqlite::Connection) -> Result<Mark, StoreError> {
+        match restricted::mark(conn, self.id) {
+            Err(StoreError::NotFound(_)) => Ok(Mark::UNKNOWN),
+            other => other,
+        }
+    }
+
+    fn access(&self, mark: Mark) -> Access {
+        Access {
+            project: self.project,
+            local: restricted::access(mark, self.reach) == restricted::Access::Open,
+        }
+    }
+
+    /// Who changes a memory now.
+    fn by(&self, conn: &rusqlite::Connection) -> Result<By, StoreError> {
+        Ok(By {
+            actor: self.actor.clone(),
+            access: Some(self.access(self.mark(conn)?)),
+        })
+    }
+
+    /// Whether the user's answer could open sensitive memories, and what the
+    /// chat could see then.
+    fn could_ask(&self, conn: &rusqlite::Connection) -> Result<Option<Access>, StoreError> {
+        let asks = restricted::access(self.mark(conn)?, self.reach) == restricted::Access::Ask;
+        Ok(asks.then_some(Access {
+            project: self.project,
+            local: true,
+        }))
+    }
+
+    /// Restricts the chat after its agent wrote a sensitive memory: what it
+    /// says is in the chat. An agent on a cloud model has sent it out already.
+    fn wrote_sensitive(&self, ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
+        if self.reach.local {
+            restricted::restrict(ctx, self.id)?;
+        }
+        Ok(())
+    }
+}
+
+/// Whether one of these memories is sensitive.
+fn any_sensitive(conn: &rusqlite::Connection, ids: &[Uuid]) -> Result<bool, StoreError> {
+    for id in ids {
+        if memory::get(conn, *id)?.is_some_and(|memory| memory.sensitive) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// A tool bound to one chat's launch.
 struct Bound {
     kind: Kind,
     definition: ToolDefinition,
     store: Store,
-    access: Access,
-    by: By,
+    asks: Option<Arc<dyn AskUser>>,
+    caller: Caller,
     chat: String,
     trash_up_to: usize,
     effects: Mutex<Vec<aitvaras_model::MemoryEffect>>,
@@ -312,8 +396,14 @@ impl Tool for Bound {
             Kind::Update => self.update(parse(input)?).await?,
             Kind::Trash => {
                 let TrashInput { id } = parse(input)?;
-                let trash = self.trasher(false);
-                let mut effects = self.write(move |ctx| trash(ctx, &[id])).await?;
+                self.ask_for(vec![id]).await?;
+                let (caller, trash) = (self.caller.clone(), self.trasher(false));
+                let mut effects = self
+                    .write(move |ctx| {
+                        let by = caller.by(ctx.conn())?;
+                        trash(ctx, &[id], &by)
+                    })
+                    .await?;
                 if effects.is_empty() {
                     effects.push(aitvaras_model::MemoryEffect {
                         memory: id,
@@ -360,7 +450,38 @@ impl Bound {
         if general {
             ProjectId::GENERAL
         } else {
-            self.access.project
+            self.caller.project
+        }
+    }
+
+    /// Asks the user, if one of these memories is sensitive and only their
+    /// answer keeps the agent from it.
+    async fn ask_for(&self, ids: Vec<Uuid>) -> Result<(), ToolError> {
+        let caller = self.caller.clone();
+        let needed = self
+            .read(move |conn| {
+                let Some(access) = caller.could_ask(conn)? else {
+                    return Ok(false);
+                };
+                for id in ids {
+                    let memory = memory::get(conn, id)?;
+                    if memory.is_some_and(|m| m.sensitive && access.allows(&m)) {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            })
+            .await?;
+        if needed {
+            self.ask().await;
+        }
+        Ok(())
+    }
+
+    async fn ask(&self) -> bool {
+        match &self.asks {
+            Some(asks) => asks.may_use_sensitive(self.caller.id).await,
+            None => false,
         }
     }
 
@@ -379,10 +500,14 @@ impl Bound {
     fn trasher(
         &self,
         ending: bool,
-    ) -> impl Fn(&mut WriteCtx<'_>, &[Uuid]) -> Result<Vec<aitvaras_model::MemoryEffect>, StoreError>
+    ) -> impl Fn(
+        &mut WriteCtx<'_>,
+        &[Uuid],
+        &By,
+    ) -> Result<Vec<aitvaras_model::MemoryEffect>, StoreError>
     + use<> {
-        let (by, chat, up_to) = (self.by.clone(), self.chat.clone(), self.trash_up_to);
-        move |ctx, ids| {
+        let (chat, up_to) = (self.chat.clone(), self.trash_up_to);
+        move |ctx, ids, by| {
             let count = ids.len() + usize::from(ending);
             if count == 0 {
                 return Ok(Vec::new());
@@ -397,7 +522,7 @@ impl Bound {
             }
             let mut effects = Vec::new();
             for id in ids {
-                if let Some(change) = memory::trash_with_change(ctx, *id, &by)? {
+                if let Some(change) = memory::trash_with_change(ctx, *id, by)? {
                     effects.push(aitvaras_model::MemoryEffect {
                         memory: *id,
                         change: Some(change),
@@ -412,7 +537,7 @@ impl Bound {
         &self,
         input: SaveInput,
     ) -> Result<(Value, Vec<aitvaras_model::MemoryEffect>), ToolError> {
-        let new = NewMemory {
+        let mut new = NewMemory {
             title: input.title,
             text: input.text,
             scope: self.scope(input.general),
@@ -423,11 +548,19 @@ impl Bound {
                 Some(date) => Some(self.coming(&date)?),
             },
         };
-        let (by, trash) = (self.by.clone(), self.trasher(false));
-        let access = self.access;
-        let (id, effects, similar) = self
+        self.ask_for(input.replaces.clone()).await?;
+        let (caller, trash) = (self.caller.clone(), self.trasher(false));
+        let (id, effects, similar, sensitive) = self
             .write(move |ctx| {
-                let mut effects = trash(ctx, &input.replaces)?;
+                let mark = caller.mark(ctx.conn())?;
+                let access = caller.access(mark);
+                let by = By {
+                    actor: caller.actor.clone(),
+                    access: Some(access),
+                };
+                // The agent can set the flag, but never leave it out.
+                new.sensitive |= mark.restricted || any_sensitive(ctx.conn(), &input.replaces)?;
+                let mut effects = trash(ctx, &input.replaces, &by)?;
                 let id = memory::save(ctx, &new, &by)?;
                 effects.insert(
                     0,
@@ -436,15 +569,21 @@ impl Bound {
                         change: None,
                     },
                 );
-                let similar = if new.sensitive {
+                let similar = if new.sensitive && !access.local {
                     Vec::new()
                 } else {
                     memory::similar(ctx.conn(), access, id)?
                 };
-                Ok((id, effects, similar))
+                // In this write, so it holds before the agent reads one.
+                let received = similar.iter().any(|memory| memory.sensitive);
+                restricted::pass(ctx, received, caller.id, caller.reach)?;
+                if new.sensitive {
+                    caller.wrote_sensitive(ctx)?;
+                }
+                Ok((id, effects, similar, new.sensitive.then_some(access.local)))
             })
             .await?;
-        if input.sensitive {
+        if sensitive == Some(false) {
             return Ok((
                 json!({
                     "saved": true,
@@ -454,6 +593,9 @@ impl Bound {
             ));
         }
         let mut answer = json!({ "saved": id });
+        if sensitive.is_some() {
+            answer["sensitive"] = json!(true);
+        }
         if !similar.is_empty() {
             answer["similar"] = self.quoted(&similar);
             answer["note"] = json!(format!(
@@ -464,10 +606,43 @@ impl Bound {
     }
 
     async fn find(&self, input: FindInput) -> Result<Value, ToolError> {
-        let access = self.access;
-        let found = self
-            .read(move |conn| memory::search(conn, access, &input.query, FOUND))
+        let query = Arc::<str>::from(input.query);
+        let (caller, words) = (self.caller.clone(), Arc::clone(&query));
+        let needed = self
+            .read(move |conn| {
+                let Some(access) = caller.could_ask(conn)? else {
+                    return Ok(false);
+                };
+                let found = memory::search(conn, access, &words, FOUND)?;
+                Ok(found.iter().any(|memory| memory.sensitive))
+            })
             .await?;
+        if needed {
+            self.ask().await;
+        }
+        let (caller, words) = (self.caller.clone(), Arc::clone(&query));
+        let mut found = self
+            .read(move |conn| {
+                let access = caller.access(caller.mark(conn)?);
+                memory::search(conn, access, &words, FOUND)
+            })
+            .await?;
+        if found.iter().any(|memory| memory.sensitive) {
+            let caller = self.caller.clone();
+            let passed = self
+                .write(move |ctx| restricted::pass(ctx, true, caller.id, caller.reach))
+                .await;
+            if passed.is_err() {
+                let project = self.caller.project;
+                let access = Access {
+                    project,
+                    local: false,
+                };
+                found = self
+                    .read(move |conn| memory::search(conn, access, &query, FOUND))
+                    .await?;
+            }
+        }
         let ids: Vec<Uuid> = found.iter().map(|memory| memory.id).collect();
         // When it was used only matters for the cap.
         let _ = self.write(move |ctx| memory::mark_used(ctx, &ids)).await;
@@ -484,7 +659,7 @@ impl Bound {
                 "a memory can't replace itself".into(),
             ));
         }
-        let edit = Edit {
+        let mut edit = Edit {
             title: input.title,
             text: input.text,
             scope: input.general.map(|general| self.scope(general)),
@@ -497,11 +672,26 @@ impl Bound {
             },
         };
         let ending = edit.end_ms.is_some();
-        let (by, trash) = (self.by.clone(), self.trasher(ending));
+        let mut named = input.replaces.clone();
+        named.push(id);
+        self.ask_for(named).await?;
+        let (caller, trash) = (self.caller.clone(), self.trasher(ending));
         let effects = self
             .write(move |ctx| {
-                let mut effects = trash(ctx, &input.replaces)?;
+                let by = caller.by(ctx.conn())?;
+                let own = any_sensitive(ctx.conn(), &[id])?;
+                let flag = caller.mark(ctx.conn())?.restricted
+                    || any_sensitive(ctx.conn(), &input.replaces)?;
+                // A sensitive one stays as it is, so taking its flag off is
+                // refused.
+                if flag && !own {
+                    edit.sensitive = Some(true);
+                }
+                let mut effects = trash(ctx, &input.replaces, &by)?;
                 let change = memory::edit_with_change(ctx, id, &edit, &by)?;
+                if own || edit.sensitive == Some(true) {
+                    caller.wrote_sensitive(ctx)?;
+                }
                 effects.insert(0, aitvaras_model::MemoryEffect { memory: id, change });
                 Ok(effects)
             })
@@ -524,6 +714,9 @@ impl Bound {
                 });
                 if memory.always_known {
                     quoted["always_known"] = json!(true);
+                }
+                if memory.sensitive {
+                    quoted["sensitive"] = json!(true);
                 }
                 if memory.state == State::Archived {
                     quoted["archived"] = json!(true);

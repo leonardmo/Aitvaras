@@ -50,6 +50,7 @@ mod mail;
 mod overlap;
 mod pulse;
 mod restricted;
+pub use restricted::SensitiveQuestion;
 mod worktrees;
 pub use overlap::Sibling;
 pub use pulse::{Stuck, StuckKind};
@@ -712,6 +713,10 @@ pub struct ChatService {
     trigger_waits: Mutex<HashMap<uuid::Uuid, flow::TriggerWait>>,
     /// Restricted chats that wait for a local model, and when to look again.
     local_waits: Mutex<HashMap<ChatId, u64>>,
+    /// The one question about sensitive text that a chat can have open.
+    questions: Mutex<HashMap<ChatId, Arc<tokio::sync::Mutex<()>>>>,
+    /// Set once the app quits: open questions end.
+    closing: CancellationToken,
     /// Every chat's attachments; by default next to the workspace.
     attachments: std::sync::OnceLock<Attachments>,
     /// One model-list read at a time (#282).
@@ -761,6 +766,8 @@ impl ChatService {
             forge,
             trigger_waits: Mutex::new(HashMap::new()),
             local_waits: Mutex::new(HashMap::new()),
+            questions: Mutex::new(HashMap::new()),
+            closing: CancellationToken::new(),
             attachments: std::sync::OnceLock::new(),
             models_refresh: tokio::sync::Mutex::new(()),
         })
@@ -2464,6 +2471,7 @@ impl ChatService {
     /// it quits; running turns are left as they are and become stopped at
     /// the next start ([`ChatService::recover`]).
     pub async fn shutdown(&self) {
+        self.closing.cancel();
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).drain().map(|(_, s)| s).collect();
         for session in sessions {
             lock(&session.hook_token).take();
@@ -2502,7 +2510,12 @@ impl ChatService {
             if !session.is_current(turn) {
                 return;
             }
-            let wanted = LaunchMode::of(&record, self.web_access().await);
+            let web = self.web_access().await;
+            let wanted = LaunchMode::of(&record, web);
+            // Its web tools are off until the user said yes.
+            if web && record.mark.restricted && record.mark.web.is_none() {
+                self.ask_about_sensitive(session.chat);
+            }
             // The grant belongs to one input and one launch, even though
             // the gateway's ordinary tools can carry over to another turn.
             let new_title_grant = turn_input.facts.is_some() && lock(&session.tools).is_some();

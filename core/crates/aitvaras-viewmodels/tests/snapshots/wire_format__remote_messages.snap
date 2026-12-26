@@ -86,6 +86,13 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "liftRestriction",
+      "chat": "c"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "startChatInMode",
       "project": "p",
       "agent": "codex",

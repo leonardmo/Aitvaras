@@ -694,6 +694,10 @@ pub enum Action {
     DeleteChat {
         chat: String,
     },
+    /// The user lifts a chat's restriction to local models.
+    LiftRestriction {
+        chat: String,
+    },
     /// Changes one of the device's own settings, or with `value_json`
     /// `None` resets it. It passes that device's policy (#232).
     SetSetting {

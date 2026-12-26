@@ -377,6 +377,9 @@ fn remote_messages_as_json() {
             action: Action::DeleteChat { chat: "c".into() },
         },
         AppMessage::Action {
+            action: Action::LiftRestriction { chat: "c".into() },
+        },
+        AppMessage::Action {
             action: Action::StartChatInMode {
                 project: "p".into(),
                 agent: ChatAgent::Codex,

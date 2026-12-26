@@ -11,10 +11,10 @@ use std::sync::atomic::Ordering;
 use aitvaras_agents::{AgentEvent, AgentKind, ModelInfo, Role};
 use aitvaras_chat::ChatError;
 use aitvaras_model::conversation::{Draft, Kind, Message, Status, grants};
-use aitvaras_model::{ChatId, Mode, ProjectId};
+use aitvaras_model::{ApprovalCard, ApprovalScope, ChatId, Mode, ProjectId};
 use aitvaras_store::chats::{self, ChatStatus, NewChat};
 use aitvaras_store::restricted::{self, Access};
-use aitvaras_store::{StoreError, conversation};
+use aitvaras_store::{StoreError, approvals, conversation};
 use common::{FakeAgent, FakeLauncher, Setup, setup, wait_sent};
 
 const CLAUDE: AgentKind = AgentKind::Claude;
@@ -609,4 +609,146 @@ async fn a_restricted_chat_stays_local_after_its_session_broke() {
     wait_sent(&fake.latest(), 1).await;
     let modes = fake.modes.lock().unwrap();
     assert!(!modes.last().unwrap().web);
+}
+
+fn cards(s: &Setup) -> Vec<ApprovalCard> {
+    s.store.read(approvals::pending).unwrap()
+}
+
+async fn question(s: &Setup) -> ApprovalCard {
+    s.wait_until("the question", |s| cards(s).pop()).await
+}
+
+/// The chat is restricted only by what it saved or got from another chat, and
+/// the user has web access on. Its web tools stay off until they said yes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restricted_chat_asks_once_before_it_gets_web_access() {
+    for yes in [true, false] {
+        let (s, fake, chat, _agent) = local_chat().await;
+        restrict(&s, chat).await;
+        // Both turns start while the question is open.
+        for n in [1, 2] {
+            s.service.send(chat, "go on").await.unwrap();
+            let agent = if n == 1 {
+                common::poll("the launch", || fake.launched() == 2).await;
+                fake.latest()
+            } else {
+                fake.latest()
+            };
+            wait_sent(&agent, n).await;
+            let card = question(&s).await;
+            assert_eq!(card.provenance.chat, Some(chat));
+            // Nobody can allow it for more than this chat.
+            assert_eq!(card.project, None);
+            end(&s, chat, &agent).await;
+            assert_eq!(cards(&s).len(), 1);
+        }
+        assert!(!fake.modes.lock().unwrap()[1].web);
+        let card = question(&s).await;
+        if yes {
+            s.engine
+                .approve(card.id, ApprovalScope::Once)
+                .await
+                .unwrap();
+        } else {
+            s.engine.deny(card.id, None).await.unwrap();
+        }
+        s.wait_until("the answer", |s| {
+            (s.chat(chat).mark.web == Some(yes)).then_some(())
+        })
+        .await;
+        s.service.send(chat, "go on").await.unwrap();
+        let launches = if yes { 3 } else { 2 };
+        common::poll("the launch", || fake.launched() == launches).await;
+        let agent = fake.latest();
+        wait_sent(&agent, if yes { 1 } else { 3 }).await;
+        assert_eq!(fake.modes.lock().unwrap()[launches - 1].web, yes);
+        end(&s, chat, &agent).await;
+        assert!(cards(&s).is_empty(), "asked once");
+        let expected = if yes { Access::Open } else { Access::Refused };
+        assert_eq!(s.service.takes_restricted(chat).await.unwrap(), expected);
+    }
+}
+
+/// Full access doesn't answer for the user, and everybody who needs the
+/// answer waits for the same card.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_doesnt_answer_the_question() {
+    let (s, _fake, chat, _agent) = local_chat().await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    let waiting: Vec<_> = (0..3)
+        .map(|_| {
+            let service = Arc::clone(&s.service);
+            tokio::spawn(async move { service.may_use_sensitive(chat).await })
+        })
+        .collect();
+    let card = question(&s).await;
+    s.service.ask_about_sensitive(chat);
+    assert!(waiting.iter().all(|asked| !asked.is_finished()));
+    assert_eq!(cards(&s).len(), 1);
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    for asked in waiting {
+        assert!(asked.await.unwrap());
+    }
+    assert!(cards(&s).is_empty());
+}
+
+/// Once the answer matters no more, the card goes, and nothing is stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_that_is_moot_is_withdrawn() {
+    for case in ["web off", "archived", "deleted", "dropped", "quit"] {
+        let (s, _fake, chat, _agent) = local_chat().await;
+        let service = Arc::clone(&s.service);
+        let asked = tokio::spawn(async move { service.may_use_sensitive(chat).await });
+        question(&s).await;
+        match case {
+            "web off" => s
+                .store
+                .write(|ctx| ctx.set_setting(WEB_SETTING, None, false.into()))
+                .await
+                .unwrap(),
+            "archived" => s.service.set_archived(chat, true).await.unwrap(),
+            "deleted" => s.service.delete(chat).await.unwrap(),
+            "quit" => s.service.shutdown().await,
+            _ => asked.abort(),
+        }
+        s.wait_until("no card", |s| cards(s).is_empty().then_some(()))
+            .await;
+        if case != "dropped" {
+            assert!(!asked.await.unwrap(), "{case}");
+        }
+        if case != "deleted" {
+            assert_eq!(s.chat(chat).mark.web, None, "{case}");
+        }
+    }
+}
+
+/// The user lifts the mark between turns; what comes in later sets it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lifted_chat_goes_to_a_cloud_model_again() {
+    let (s, _fake, chat, agent) = local_chat().await;
+    restrict(&s, chat).await;
+    s.service.send(chat, "go on").await.unwrap();
+    s.wait_until("the turn", |s| {
+        s.chat(chat).status.is_active().then_some(())
+    })
+    .await;
+    assert!(matches!(
+        s.service.lift_restriction(chat).await,
+        Err(ChatError::Busy)
+    ));
+    assert!(s.chat(chat).mark.restricted);
+    drop(agent);
+    s.service.stop(chat).await.unwrap();
+    s.wait_until("the stop", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    refused(s.service.set_agent(chat, CLAUDE, "m-1", "").await);
+    s.service.lift_restriction(chat).await.unwrap();
+    assert!(!s.chat(chat).mark.restricted);
+    s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
 }
