@@ -11,6 +11,7 @@
 //!   wake-ups are stored ([`turns`]), so they survive restarts and Moves.
 //!   The trigger loop fires those that are due.
 
+use aitvaras_contain::supervised;
 use aitvaras_store::turns::{ChatTrigger, Queued};
 use serde_json::Value;
 
@@ -989,41 +990,47 @@ impl ChatService {
     /// change to the chats.
     pub fn start_triggers(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
-        let mut changes = self.store.subscribe();
-        self.runtime.spawn(async move {
-            loop {
-                let wait = {
-                    let Some(service) = weak.upgrade() else {
-                        return;
-                    };
-                    service.end_full_access_sweep().await;
-                    service.fire_due_triggers().await;
-                    let next = match (
-                        service.next_trigger_ms().await,
-                        service.next_full_access_end().await,
-                    ) {
-                        (Some(a), Some(b)) => Some(a.min(b)),
-                        (a, b) => a.or(b),
-                    };
-                    let now = service.store.now_ms();
-                    next.map_or(TRIGGER_POLL, |due| {
-                        Duration::from_millis(due.saturating_sub(now)).min(TRIGGER_POLL)
-                    })
-                    .max(Duration::from_millis(250))
+        self.runtime.spawn(supervised(move || {
+            let weak = weak.clone();
+            async move {
+                let Some(mut changes) = weak.upgrade().map(|service| service.store.subscribe())
+                else {
+                    return;
                 };
-                let deadline = Instant::now() + wait;
                 loop {
-                    tokio::select! {
-                        () = tokio::time::sleep_until(deadline) => break,
-                        change = changes.recv() => match change {
-                            Ok(Change::Chats) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
-                            Ok(_) => {}
-                            Err(_) => return,
-                        },
+                    let wait = {
+                        let Some(service) = weak.upgrade() else {
+                            return;
+                        };
+                        service.end_full_access_sweep().await;
+                        service.fire_due_triggers().await;
+                        let next = match (
+                            service.next_trigger_ms().await,
+                            service.next_full_access_end().await,
+                        ) {
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (a, b) => a.or(b),
+                        };
+                        let now = service.store.now_ms();
+                        next.map_or(TRIGGER_POLL, |due| {
+                            Duration::from_millis(due.saturating_sub(now)).min(TRIGGER_POLL)
+                        })
+                        .max(Duration::from_millis(250))
+                    };
+                    let deadline = Instant::now() + wait;
+                    loop {
+                        tokio::select! {
+                            () = tokio::time::sleep_until(deadline) => break,
+                            change = changes.recv() => match change {
+                                Ok(Change::Chats) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                                Ok(_) => {}
+                                Err(_) => return,
+                            },
+                        }
                     }
                 }
             }
-        });
+        }));
     }
 }
 

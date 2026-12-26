@@ -5,6 +5,7 @@
 //! The approved card is the only way in. Nothing here opens a browser: the
 //! card shows whose page it is, and the user taps.
 
+use aitvaras_contain::{lock, supervised};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -94,7 +95,8 @@ impl Tool for ConnectAction {
             Ok(_) => Ok(done(&self.definition)),
             Err(error) => Err(ToolError::Failed(error.to_string())),
         };
-        if let Ok(mut slot) = self.result.lock() {
+        {
+            let mut slot = lock(&self.result);
             *slot = Some(result.map(|tools| tools.len()));
         }
         output
@@ -340,11 +342,7 @@ impl Core {
             result: Mutex::default(),
         });
         let ran = run_for_user(self, action.clone()).await;
-        let result = action
-            .result
-            .lock()
-            .ok()
-            .and_then(|mut result| result.take());
+        let result = lock(&action.result).take();
         let Some(result) = result else {
             ran?;
             return Err(CoreError::Invalid {
@@ -413,33 +411,36 @@ impl Core {
         let Some(gateway) = self.gateway.clone() else {
             return;
         };
-        let mut states = gateway.sign_ins();
+        let states = gateway.sign_ins();
         let core = Arc::downgrade(self);
         let gateway = Arc::downgrade(&gateway);
-        self.runtime.spawn(async move {
-            let mut done = std::collections::HashSet::new();
-            while states.changed().await.is_ok() {
-                let signed_in: std::collections::HashSet<Uuid> = states
-                    .borrow_and_update()
-                    .iter()
-                    .filter(|(_, state)| **state == SignInState::SignedIn)
-                    .map(|(server, _)| *server)
-                    .collect();
-                let (Some(core), Some(gateway)) = (core.upgrade(), gateway.upgrade()) else {
-                    return;
-                };
-                for server in signed_in.difference(&done).copied() {
-                    let (core, gateway) = (core.clone(), gateway.clone());
-                    core.runtime.clone().spawn(async move {
-                        if let Some(proposal) = core.waiting_proposal(server).await {
-                            // A failure is on the card.
-                            let _ = core.check_proposed(gateway, proposal.id, server).await;
-                        }
-                    });
+        self.runtime.spawn(supervised(move || {
+            let (mut states, core, gateway) = (states.clone(), core.clone(), gateway.clone());
+            async move {
+                let mut done = std::collections::HashSet::new();
+                while states.changed().await.is_ok() {
+                    let signed_in: std::collections::HashSet<Uuid> = states
+                        .borrow_and_update()
+                        .iter()
+                        .filter(|(_, state)| **state == SignInState::SignedIn)
+                        .map(|(server, _)| *server)
+                        .collect();
+                    let (Some(core), Some(gateway)) = (core.upgrade(), gateway.upgrade()) else {
+                        return;
+                    };
+                    for server in signed_in.difference(&done).copied() {
+                        let (core, gateway) = (core.clone(), gateway.clone());
+                        core.runtime.clone().spawn(async move {
+                            if let Some(proposal) = core.waiting_proposal(server).await {
+                                // A failure is on the card.
+                                let _ = core.check_proposed(gateway, proposal.id, server).await;
+                            }
+                        });
+                    }
+                    done = signed_in;
                 }
-                done = signed_in;
             }
-        });
+        }));
     }
 
     async fn is_on(&self, proposal: Uuid, server: Uuid) -> bool {

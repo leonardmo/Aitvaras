@@ -13,6 +13,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use aitvaras_contain::{Caught, caught, caught_now, lock};
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
@@ -32,6 +33,31 @@ use aitvaras_viewmodels::{
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
 use tokio::sync::Mutex;
+
+/// Runs `future` on the core's runtime. A panic in it ends this call with an
+/// error, and nothing else.
+async fn run<T: Send + 'static>(
+    runtime: &CoreRuntime,
+    future: impl Future<Output = Result<T, CoreError>> + Send + 'static,
+) -> Result<T, CoreError> {
+    match runtime.spawn(caught(future)).await {
+        Ok(result) => result?,
+        // The core closed.
+        Err(ended) => Err(Caught::from(ended).into()),
+    }
+}
+
+/// A start that panics is one that failed: what it had opened is closed on
+/// the way out, so the next try finds it free.
+fn opened<T>(open: impl FnOnce() -> Result<T, OpenError>) -> Result<T, OpenError> {
+    caught_now(open).map_err(CoreError::from)?
+}
+
+/// A call that answers at once, on the app's thread. Without this a panic
+/// would cross into Swift, which ends the app (#576).
+fn called<T>(call: impl FnOnce() -> Result<T, CoreError>) -> Result<T, CoreError> {
+    caught_now(call)?
+}
 
 /// The core's runtime. Shut down without waiting when the last owner goes:
 /// the app may drop the core on its main thread (which must not block) or
@@ -151,7 +177,7 @@ pub struct AitvarasCore {
 /// Reads the file; call it off the main thread.
 #[uniffi::export]
 pub fn database_needs_update(db_path: String) -> bool {
-    AppDatabase::needs_update(std::path::Path::new(&db_path))
+    caught_now(|| AppDatabase::needs_update(std::path::Path::new(&db_path))).unwrap_or(false)
 }
 
 impl fmt::Debug for AitvarasCore {
@@ -161,43 +187,10 @@ impl fmt::Debug for AitvarasCore {
 }
 
 impl AitvarasCore {
-    /// Runs `future` on the core's runtime and waits for it from whatever
-    /// executor the app uses.
-    async fn run<T: Send + 'static>(
-        &self,
-        future: impl Future<Output = Result<T, CoreError>> + Send + 'static,
-    ) -> Result<T, CoreError> {
-        self.runtime
-            .spawn(future)
-            .await
-            .map_err(|_| CoreError::Storage {
-                message: "the core is shutting down".into(),
-            })?
-    }
-}
-
-/// The MCP gateway's helper, which the app ships next to its own
-/// executable.
-fn bundled_helper() -> GatewayHelper {
-    GatewayHelper {
-        program: std::env::current_exe()
-            .unwrap_or_default()
-            .with_file_name("aitvaras-mcp"),
-        args: Vec::new(),
-    }
-}
-
-#[uniffi::export]
-impl AitvarasCore {
-    /// Opens the core. Blocks while the database is backed up, migrated and
-    /// opened; call it off the main thread.
-    #[uniffi::constructor]
-    pub fn open(
+    fn open_core(
         options: CoreOptions,
         notifications: Arc<dyn NotificationSink>,
     ) -> Result<Arc<Self>, OpenError> {
-        // First: every app comes through here, and none has Rust's `main`.
-        aitvaras_sandbox::spawn::ignore_broken_pipes();
         let database = AppDatabase::prepare(std::path::Path::new(&options.db_path))?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -228,12 +221,50 @@ impl AitvarasCore {
         }))
     }
 
+    /// Runs `future` on the core's runtime and waits for it from whatever
+    /// executor the app uses.
+    async fn run<T: Send + 'static>(
+        &self,
+        future: impl Future<Output = Result<T, CoreError>> + Send + 'static,
+    ) -> Result<T, CoreError> {
+        run(&self.runtime, future).await
+    }
+}
+
+/// The MCP gateway's helper, which the app ships next to its own
+/// executable.
+fn bundled_helper() -> GatewayHelper {
+    GatewayHelper {
+        program: std::env::current_exe()
+            .unwrap_or_default()
+            .with_file_name("aitvaras-mcp"),
+        args: Vec::new(),
+    }
+}
+
+#[uniffi::export]
+impl AitvarasCore {
+    /// Opens the core. Blocks while the database is backed up, migrated and
+    /// opened; call it off the main thread.
+    #[uniffi::constructor]
+    pub fn open(
+        options: CoreOptions,
+        notifications: Arc<dyn NotificationSink>,
+    ) -> Result<Arc<Self>, OpenError> {
+        // First: every app comes through here, and none has Rust's `main`.
+        aitvaras_sandbox::spawn::ignore_broken_pipes();
+        aitvaras_contain::install(|line| {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "{line}");
+        });
+        opened(|| Self::open_core(options, notifications))
+    }
+
     pub fn subscribe_projects(
         &self,
         listener: Arc<dyn ProjectsListener>,
     ) -> Arc<ScreenSubscription> {
-        let _guard = self.runtime.enter();
-        ScreenSubscription::new(self.core.subscribe_projects(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_projects(listener))
     }
 
     /// Settings → MCP servers.
@@ -241,8 +272,7 @@ impl AitvarasCore {
         &self,
         listener: Arc<dyn McpServersListener>,
     ) -> Arc<ScreenSubscription> {
-        let _guard = self.runtime.enter();
-        ScreenSubscription::new(self.core.subscribe_mcp_servers(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_mcp_servers(listener))
     }
 
     /// Settings (#232): every setting with its value; with a project, that
@@ -253,10 +283,11 @@ impl AitvarasCore {
         listener: Arc<dyn aitvaras_viewmodels::settings::SettingsListener>,
     ) -> Result<Arc<ScreenSubscription>, CoreError> {
         let _guard = self.runtime.enter();
-        let subscription = self
-            .core
-            .subscribe_settings(project_id.as_deref(), listener)?;
-        Ok(ScreenSubscription::new(subscription, &self.runtime))
+        let subscription = called(|| {
+            self.core
+                .subscribe_settings(project_id.as_deref(), listener)
+        })?;
+        Ok(ScreenSubscription::start(&self.runtime, || subscription))
     }
 
     /// Settings → Permissions: every "Always allow", per project.
@@ -264,8 +295,7 @@ impl AitvarasCore {
         &self,
         listener: Arc<dyn aitvaras_viewmodels::permissions::PermissionsListener>,
     ) -> Arc<ScreenSubscription> {
-        let _guard = self.runtime.enter();
-        ScreenSubscription::new(self.core.subscribe_permissions(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_permissions(listener))
     }
 
     /// Removes one "Always allow" (a row's id); the tool asks again.
@@ -280,21 +310,19 @@ impl AitvarasCore {
         &self,
         query: String,
     ) -> Vec<aitvaras_viewmodels::settings::SettingsSearchHit> {
-        self.core.search_settings(&query)
+        caught_now(|| self.core.search_settings(&query)).unwrap_or_default()
     }
 
     pub fn subscribe_approvals(
         &self,
         listener: Arc<dyn ApprovalsListener>,
     ) -> Arc<ScreenSubscription> {
-        let _guard = self.runtime.enter();
-        ScreenSubscription::new(self.core.subscribe_approvals(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_approvals(listener))
     }
 
     /// This device's usage limits.
     pub fn subscribe_usage(&self, listener: Arc<dyn UsageListener>) -> Arc<ScreenSubscription> {
-        let _guard = self.runtime.enter();
-        ScreenSubscription::new(self.core.subscribe_usage(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_usage(listener))
     }
 
     pub fn subscribe_activity(
@@ -302,17 +330,14 @@ impl AitvarasCore {
         window: WindowRequest,
         listener: Arc<dyn ActivityListener>,
     ) -> Arc<WindowScreenSubscription> {
-        let _guard = self.runtime.enter();
-        WindowScreenSubscription::new(
-            self.core.subscribe_activity(window, listener),
-            &self.runtime,
-        )
+        WindowScreenSubscription::start(&self.runtime, || {
+            self.core.subscribe_activity(window, listener)
+        })
     }
 
     /// Every chat, newest activity first.
     pub fn subscribe_chats(&self, listener: Arc<dyn ChatsListener>) -> Arc<ScreenSubscription> {
-        let _guard = self.runtime.enter();
-        ScreenSubscription::new(self.core.subscribe_chats(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_chats(listener))
     }
 
     /// One chat's transcript as a window.
@@ -323,8 +348,10 @@ impl AitvarasCore {
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<Arc<WindowScreenSubscription>, CoreError> {
         let _guard = self.runtime.enter();
-        let subscription = self.core.subscribe_transcript(&chat_id, window, listener)?;
-        Ok(WindowScreenSubscription::new(subscription, &self.runtime))
+        let subscription = called(|| self.core.subscribe_transcript(&chat_id, window, listener))?;
+        Ok(WindowScreenSubscription::start(&self.runtime, || {
+            subscription
+        }))
     }
 
     /// Creates a chat with its first message; returns the chat's ID.
@@ -726,8 +753,7 @@ impl AitvarasCore {
 
     /// This device's agents, their accounts and its own sign-ins.
     pub fn subscribe_agents(&self, listener: Arc<dyn AgentsListener>) -> Arc<ScreenSubscription> {
-        let _guard = self.runtime.enter();
-        ScreenSubscription::new(self.core.subscribe_agents(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_agents(listener))
     }
 
     /// Adds an account of `agent` on this device.
@@ -770,7 +796,7 @@ impl AitvarasCore {
 
     /// Asks the agents' CLIs again after a check that couldn't tell.
     pub fn retry_sign_in_check(&self) {
-        self.core.retry_sign_in_check();
+        let _ = caught_now(|| self.core.retry_sign_in_check());
     }
 
     pub async fn cancel_login(&self, login: String) -> Result<(), CoreError> {
@@ -881,8 +907,7 @@ impl AitvarasCore {
 
     /// Other devices' chats mirrored here, read-only.
     pub fn subscribe_mirrors(&self, listener: Arc<dyn MirrorsListener>) -> Arc<ScreenSubscription> {
-        let _guard = self.runtime.enter();
-        ScreenSubscription::new(self.core.subscribe_mirrors(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_mirrors(listener))
     }
 
     /// The transcript of a mirrored chat as a window.
@@ -893,10 +918,13 @@ impl AitvarasCore {
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<Arc<WindowScreenSubscription>, CoreError> {
         let _guard = self.runtime.enter();
-        let subscription = self
-            .core
-            .subscribe_mirror_transcript(&chat_id, window, listener)?;
-        Ok(WindowScreenSubscription::new(subscription, &self.runtime))
+        let subscription = called(|| {
+            self.core
+                .subscribe_mirror_transcript(&chat_id, window, listener)
+        })?;
+        Ok(WindowScreenSubscription::start(&self.runtime, || {
+            subscription
+        }))
     }
 
     /// Asks to delete a chat of this device; returns the approval card.
@@ -987,9 +1015,7 @@ impl AitvarasCore {
                 Ok(())
             })
             .await;
-        if let Ok(mut database) = self.database.lock() {
-            *database = None;
-        }
+        *lock(&self.database) = None;
     }
 
     pub async fn create_project(&self, name: String) -> Result<ProjectRow, CoreError> {
@@ -1086,7 +1112,9 @@ impl AitvarasCore {
         &self,
         listener: Arc<dyn aitvaras_viewmodels::ModelServersListener>,
     ) -> Arc<ScreenSubscription> {
-        ScreenSubscription::new(self.core.subscribe_model_servers(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || {
+            self.core.subscribe_model_servers(listener)
+        })
     }
 
     /// Adds a model server by its address; its host and port stand in for an
@@ -1128,7 +1156,7 @@ impl AitvarasCore {
         &self,
         listener: Arc<dyn McpSignInsListener>,
     ) -> Arc<ScreenSubscription> {
-        ScreenSubscription::new(self.core.subscribe_mcp_sign_ins(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_mcp_sign_ins(listener))
     }
 
     /// Starts a browser sign-in for the user's tap. The page's host and
@@ -1141,7 +1169,7 @@ impl AitvarasCore {
     }
 
     pub fn cancel_mcp_sign_in(&self, server_id: String) -> Result<(), CoreError> {
-        self.core.cancel_mcp_sign_in(&server_id)
+        called(|| self.core.cancel_mcp_sign_in(&server_id))
     }
 
     pub async fn sign_out_of_mcp_server(&self, server_id: String) -> Result<(), CoreError> {
@@ -1163,8 +1191,9 @@ impl AitvarasCore {
         listener: Arc<dyn MemoryListener>,
     ) -> Arc<MemoryScreenSubscription> {
         let _guard = self.runtime.enter();
+        let subscription = caught_now(|| self.core.subscribe_memories(filter, listener));
         Arc::new(MemoryScreenSubscription {
-            inner: Mutex::new(Some(self.core.subscribe_memories(filter, listener))),
+            inner: Mutex::new(subscription.ok()),
             runtime: self.runtime.clone(),
         })
     }
@@ -1473,7 +1502,7 @@ impl AitvarasCore {
         project_id: Option<String>,
     ) -> Result<String, CoreError> {
         let _guard = self.runtime.enter();
-        self.core.run_demo(action, project_id)
+        called(|| self.core.run_demo(action, project_id))
     }
 
     /// Adds `entries` logged demo calls, for trying long lists.
@@ -1515,7 +1544,7 @@ impl AitvarasCore {
     /// While it's away, only what can become a notification reaches this
     /// device, with as few packets as possible.
     pub fn set_resting(&self, resting: bool) {
-        self.core.set_resting(resting);
+        let _ = caught_now(|| self.core.set_resting(resting));
     }
 
     /// Finds out now which devices are there and what changed on them: after
@@ -1532,7 +1561,7 @@ impl AitvarasCore {
     /// This device's id, once it connects to others. Pairing changes it
     /// when this device was removed and comes back.
     pub fn device_id(&self) -> Option<String> {
-        self.core.device_id()
+        caught_now(|| self.core.device_id()).ok().flatten()
     }
 
     /// Pairs with the device that showed `link`; returns its id.
@@ -1550,7 +1579,7 @@ impl AitvarasCore {
 
     /// The link this device shows stops working.
     pub fn close_pairing(&self) {
-        self.core.close_pairing();
+        let _ = caught_now(|| self.core.close_pairing());
     }
 
     /// The user's OK for a waiting device, as the group screen showed it.
@@ -1569,8 +1598,7 @@ impl AitvarasCore {
     /// Whether this device belongs to the user's others or waits, and which
     /// devices wait for the user's OK.
     pub fn subscribe_group(&self, listener: Arc<dyn GroupListener>) -> Arc<ScreenSubscription> {
-        let _guard = self.runtime.enter();
-        ScreenSubscription::new(self.core.subscribe_group(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_group(listener))
     }
 
     /// Removes a device, or one that waits, from all the user's devices.
@@ -1588,14 +1616,13 @@ impl AitvarasCore {
 
     /// The paired devices and how they're reached.
     pub fn subscribe_devices(&self, listener: Arc<dyn DevicesListener>) -> Arc<ScreenSubscription> {
-        let _guard = self.runtime.enter();
-        ScreenSubscription::new(self.core.subscribe_devices(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_devices(listener))
     }
 
     /// Another device's screens and actions.
     pub fn device(&self, device: String) -> Result<Arc<RemoteCore>, CoreError> {
         Ok(Arc::new(RemoteCore {
-            remote: self.core.on(&device)?,
+            remote: called(|| self.core.on(&device))?,
             runtime: self.runtime.clone(),
         }))
     }
@@ -1650,12 +1677,7 @@ impl RemoteCore {
         &self,
         future: impl Future<Output = Result<T, CoreError>> + Send + 'static,
     ) -> Result<T, CoreError> {
-        self.runtime
-            .spawn(future)
-            .await
-            .map_err(|_| CoreError::Storage {
-                message: "the core is shutting down".into(),
-            })?
+        run(&self.runtime, future).await
     }
 }
 
@@ -1669,23 +1691,23 @@ impl RemoteCore {
         &self,
         listener: Arc<dyn ProjectsListener>,
     ) -> Arc<ScreenSubscription> {
-        ScreenSubscription::new(self.remote.subscribe_projects(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.remote.subscribe_projects(listener))
     }
 
     pub fn subscribe_chats(&self, listener: Arc<dyn ChatsListener>) -> Arc<ScreenSubscription> {
-        ScreenSubscription::new(self.remote.subscribe_chats(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.remote.subscribe_chats(listener))
     }
 
     pub fn subscribe_approvals(
         &self,
         listener: Arc<dyn ApprovalsListener>,
     ) -> Arc<ScreenSubscription> {
-        ScreenSubscription::new(self.remote.subscribe_approvals(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.remote.subscribe_approvals(listener))
     }
 
     /// The device's own page: status, agent CLIs, sign-ins.
     pub fn subscribe_device(&self, listener: Arc<dyn DeviceListener>) -> Arc<ScreenSubscription> {
-        ScreenSubscription::new(self.remote.subscribe_device(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.remote.subscribe_device(listener))
     }
 
     /// The device's own settings, for its page in Settings (#232).
@@ -1693,7 +1715,7 @@ impl RemoteCore {
         &self,
         listener: Arc<dyn aitvaras_viewmodels::settings::SettingsListener>,
     ) -> Arc<ScreenSubscription> {
-        ScreenSubscription::new(self.remote.subscribe_settings(listener), &self.runtime)
+        ScreenSubscription::start(&self.runtime, || self.remote.subscribe_settings(listener))
     }
 
     /// Changes one of the device's own settings through its policy, or with
@@ -1714,10 +1736,9 @@ impl RemoteCore {
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Arc<WindowScreenSubscription> {
-        WindowScreenSubscription::new(
-            self.remote.subscribe_transcript(&chat_id, window, listener),
-            &self.runtime,
-        )
+        WindowScreenSubscription::start(&self.runtime, || {
+            self.remote.subscribe_transcript(&chat_id, window, listener)
+        })
     }
 
     pub async fn start_chat(
@@ -1786,7 +1807,7 @@ impl RemoteCore {
     /// The models an agent offers on that device, from its last status
     /// report (#282).
     pub fn agent_models(&self, agent: ChatAgent) -> Vec<ChatModel> {
-        self.remote.agent_models(agent)
+        caught_now(|| self.remote.agent_models(agent)).unwrap_or_default()
     }
 
     /// Sets a chat's model and effort there, from its next turn.
@@ -2151,9 +2172,11 @@ pub struct ScreenSubscription {
 }
 
 impl ScreenSubscription {
-    fn new(subscription: Subscription, runtime: &Arc<CoreRuntime>) -> Arc<Self> {
+    /// A screen that can't even start stays empty; the app goes on.
+    fn start(runtime: &Arc<CoreRuntime>, start: impl FnOnce() -> Subscription) -> Arc<Self> {
+        let _guard = runtime.enter();
         Arc::new(ScreenSubscription {
-            inner: Mutex::new(Some(subscription)),
+            inner: Mutex::new(caught_now(start).ok()),
             runtime: runtime.clone(),
         })
     }
@@ -2209,9 +2232,11 @@ pub struct WindowScreenSubscription {
 }
 
 impl WindowScreenSubscription {
-    fn new(subscription: WindowSubscription, runtime: &Arc<CoreRuntime>) -> Arc<Self> {
+    /// A screen that can't even start stays empty; the app goes on.
+    fn start(runtime: &Arc<CoreRuntime>, start: impl FnOnce() -> WindowSubscription) -> Arc<Self> {
+        let _guard = runtime.enter();
         Arc::new(WindowScreenSubscription {
-            inner: Mutex::new(Some(subscription)),
+            inner: Mutex::new(caught_now(start).ok()),
             runtime: runtime.clone(),
         })
     }
@@ -2253,7 +2278,9 @@ pub fn parse_markdown(text: String) -> aitvaras_viewmodels::markdown::Markdown {
 pub fn project_status(
     chats: Vec<aitvaras_viewmodels::ChatSignal>,
 ) -> Option<aitvaras_viewmodels::ProjectStatus> {
-    aitvaras_viewmodels::project_status::project_status(&chats)
+    caught_now(|| aitvaras_viewmodels::project_status::project_status(&chats))
+        .ok()
+        .flatten()
 }
 
 /// The streaming patches a transcript sends for a growing text (chat.md,
@@ -2270,16 +2297,28 @@ impl MarkdownStream {
 
     /// The change for `text`, the whole text so far.
     pub fn update(&self, text: String) -> aitvaras_viewmodels::StreamChange {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .update(&text)
+        caught_now(|| lock(&self.0).update(&text)).unwrap_or(aitvaras_viewmodels::StreamChange::End)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_that_panics_fails_and_leaves_the_data_free() {
+        let dir = tempfile::tempdir().expect("dir");
+        let db = dir.path().join("core.sqlite");
+        let failed = opened(|| -> Result<(), OpenError> {
+            let _database = AppDatabase::prepare(&db)?;
+            panic!("quoted chat text")
+        });
+        let Err(OpenError::Failed { message }) = failed else {
+            panic!("{failed:?}");
+        };
+        assert!(!message.contains("quoted"), "{message}");
+        AppDatabase::prepare(&db).expect("free again");
+    }
 
     #[test]
     fn a_mac_can_be_used_and_a_phone_cant() {

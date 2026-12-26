@@ -5,6 +5,7 @@ use crate::{
     CoreError,
     remote::wire::{AppMessage, Reply},
 };
+use aitvaras_contain::supervised;
 use aitvaras_mesh::DeviceId;
 use aitvaras_model::{
     ChatId, Grant, InvocationId, Mode, ProjectId, Provenance, Risk, StorageMode, Tool,
@@ -207,17 +208,20 @@ impl Core {
     pub(super) fn start_mail(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         let ready = self.mail_ready.clone();
-        self.runtime.spawn(async move {
-            loop {
-                let Some(core) = weak.upgrade() else { return };
-                core.deliver_pending().await;
-                drop(core);
-                tokio::select! {
-                    _=tokio::time::sleep(Duration::from_secs(3))=>{},
-                    _=ready.notified()=>{},
+        self.runtime.spawn(supervised(move || {
+            let (weak, ready) = (weak.clone(), ready.clone());
+            async move {
+                loop {
+                    let Some(core) = weak.upgrade() else { return };
+                    core.deliver_pending().await;
+                    drop(core);
+                    tokio::select! {
+                        _=tokio::time::sleep(Duration::from_secs(3))=>{},
+                        _=ready.notified()=>{},
+                    }
                 }
             }
-        });
+        }));
     }
 
     pub(super) async fn exchange(&self, peer: DeviceId, request: AppMessage) -> Option<Reply> {

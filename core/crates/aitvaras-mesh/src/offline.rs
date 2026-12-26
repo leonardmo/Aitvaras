@@ -1,3 +1,4 @@
+use aitvaras_contain::lock;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,9 +29,7 @@ struct Failed {
 
 impl OfflineTracker {
     pub(crate) fn check(&self, id: &DeviceId) -> Result<(), MeshError> {
-        let Ok(map) = self.failed.lock() else {
-            return Ok(());
-        };
+        let map = lock(&self.failed);
         // One that is over stays, so the next failure counts on.
         match map.get(id) {
             Some(failed) if Instant::now() < failed.until => Err(failed.error.clone()),
@@ -45,7 +44,8 @@ impl OfflineTracker {
 
     /// A dial begun at `look` failed.
     pub(crate) fn mark_failed(&self, id: DeviceId, error: MeshError, look: u64) {
-        if let Ok(mut map) = self.failed.lock() {
+        {
+            let mut map = lock(&self.failed);
             // Read under the lock `clear_all` counts under.
             if self.look() != look {
                 return;
@@ -67,7 +67,8 @@ impl OfflineTracker {
 
     /// The device reached us (or we reached it): it's online again.
     pub(crate) fn clear(&self, id: &DeviceId) {
-        if let Ok(mut map) = self.failed.lock() {
+        {
+            let mut map = lock(&self.failed);
             map.remove(id);
         }
     }
@@ -75,7 +76,8 @@ impl OfflineTracker {
     /// This device woke up or changed networks: what failed before says
     /// nothing about now.
     pub(crate) fn clear_all(&self) {
-        if let Ok(mut map) = self.failed.lock() {
+        {
+            let mut map = lock(&self.failed);
             self.looks.fetch_add(1, Ordering::SeqCst);
             map.clear();
         }

@@ -11,14 +11,14 @@ use std::time::Duration;
 
 use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_agents::{
-    AgentEvent, AgentKind, FailureKind, Role, SessionStart, ToolStatus, TurnOrigin, TurnOutcome,
-    WakeReason,
+    AgentEvent, AgentKind, Answer, FailureKind, Role, SessionStart, ToolStatus, TurnOrigin,
+    TurnOutcome, WakeReason,
 };
 use aitvaras_chat::{CONTINUE_TEXT, ChatError, Sent};
 use aitvaras_model::{ChatId, ProjectId};
 use aitvaras_store::chats::ChatStatus;
 use aitvaras_store::turns::{self, TriggerKind};
-use aitvaras_testkit::agent::turn_ended;
+use aitvaras_testkit::agent::{PANIC_TEXT, turn_ended};
 use common::{FakeAgent, FakeLauncher, GatedLauncher, Setup, setup, wait_sent};
 
 const CLAUDE: AgentKind = AgentKind::Claude;
@@ -1570,4 +1570,95 @@ async fn stop_ends_the_turn_when_the_pause_cant_be_stored() {
         (s.chat(chat).status == ChatStatus::Stopped).then_some(())
     })
     .await;
+}
+
+// MARK: Mistakes in Aitvaras itself (#576)
+
+/// Nothing of what a panic said is stored in the chat.
+fn nothing_quoted(s: &Setup, chat: ChatId) {
+    let rows = format!("{:?}", s.rows(chat));
+    assert!(!rows.contains(PANIC_TEXT), "{rows}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_while_sending_ends_the_turn_and_the_next_message_works() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "First").await;
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+
+    *agent.panics_in.lock().unwrap() = Some("send");
+    s.service.send(chat, "Second").await.unwrap();
+    idle(&s, chat, ChatStatus::Failed).await;
+    assert!(agent.shut_down.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(user_texts(&s, chat), ["First", "Second"]);
+    assert!(matches!(
+        s.rows(chat).last(),
+        Some(Row::Marker(Marker::Stopped(TurnOutcome::Failed(
+            FailureKind::Crashed
+        ))))
+    ));
+    nothing_quoted(&s, chat);
+
+    s.service.send(chat, "Third").await.unwrap();
+    s.wait_until("a new agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let agent = fake.latest();
+    wait_sent(&agent, 1).await;
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    assert_eq!(user_texts(&s, chat), ["First", "Second", "Third"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_while_reading_events_ends_the_turn_and_cancels_its_card() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "First").await;
+    let (other, other_agent) = running(&s, &fake, "Another chat").await;
+    fake.says(common::Says::Block);
+    agent.request("1", "Bash");
+    let card = s.pending_card().await;
+
+    *agent.panics_in.lock().unwrap() = Some("next_event");
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Failed).await;
+    assert!(agent.shut_down.load(std::sync::atomic::Ordering::SeqCst));
+    let state = s
+        .store
+        .read(|c| aitvaras_store::approvals::get(c, card.id))
+        .unwrap()
+        .unwrap()
+        .state;
+    assert_eq!(state, aitvaras_model::CardState::Cancelled);
+    assert!(
+        !agent
+            .answers()
+            .iter()
+            .any(|(_, answer)| matches!(answer, Answer::Allow { .. })),
+        "a panic never says yes"
+    );
+    nothing_quoted(&s, chat);
+
+    // The other chat never noticed.
+    other_agent.end_turn();
+    idle(&s, other, ChatStatus::Idle).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_while_answering_a_request_denies_it() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (_, agent) = running(&s, &fake, "First").await;
+    agent.request("1", "Bash");
+    let card = s.pending_card().await;
+    *agent.panics_in.lock().unwrap() = Some("answer");
+    s.engine.deny(card.id, None).await.unwrap();
+    common::poll("the answer", || !agent.answers().is_empty()).await;
+    let answers = agent.answers();
+    assert!(
+        matches!(&answers[..], [(id, Answer::Deny { reason })] if id == "1" && !reason.contains(PANIC_TEXT)),
+        "{answers:?}"
+    );
 }

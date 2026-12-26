@@ -1,5 +1,6 @@
 //! Local user search over this device's chats and mirrored copies.
 use super::{Core, CoreError, chat_id};
+use aitvaras_contain::Caught;
 use aitvaras_store::find;
 
 #[derive(Clone, Debug)]
@@ -46,9 +47,7 @@ impl Core {
             })
         })
         .await
-        .map_err(|_| CoreError::Storage {
-            message: "Search was cancelled".into(),
-        })??;
+        .map_err(|error| CoreError::from(Caught::from(error)))??;
         Ok(hits
             .into_iter()
             .map(|hit| ChatMatches {

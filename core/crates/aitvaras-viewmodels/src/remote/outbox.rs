@@ -7,6 +7,7 @@
 //! sends twice. The chat's transcript shows them after the owner's own
 //! queue.
 
+use aitvaras_contain::{Caught, lock};
 use std::sync::{Arc, Mutex};
 
 use aitvaras_mesh::DeviceId;
@@ -29,9 +30,7 @@ async fn read<T: Send + 'static>(
     let store = store.clone();
     tokio::task::spawn_blocking(move || store.read(f))
         .await
-        .map_err(|e| CoreError::Storage {
-            message: e.to_string(),
-        })?
+        .map_err(|e| CoreError::from(Caught::from(e)))?
         .map_err(CoreError::from)
 }
 
@@ -334,9 +333,7 @@ impl KeptMerge {
         mut patches: Vec<TranscriptPatch>,
         deliver: impl Fn(Vec<TranscriptPatch>),
     ) {
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
+        let mut state = lock(&self.state);
         for patch in &mut patches {
             state.owner_patch(patch);
         }
@@ -375,9 +372,7 @@ impl KeptMerge {
                 undelivered: k.undelivered,
             })
             .collect();
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
+        let mut state = lock(&self.state);
         if state.kept == kept {
             return;
         }

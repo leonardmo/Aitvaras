@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aitvaras_agents::transcript::{Marker, Row, RowTimes, Transcript};
@@ -11,6 +11,7 @@ use aitvaras_agents::{
     Agent, AgentEvent, AgentKind, Answer, AttachmentRef, FailureKind, InputId, RequestId,
     RequestKind, SessionStart, ToolStatus, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
 };
+use aitvaras_contain::{caught, lock, supervised};
 use aitvaras_model::{
     ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance, Tool, Trigger,
 };
@@ -511,10 +512,6 @@ impl SessionState {
 struct PendingEditLog {
     entries: Vec<NewActivity>,
     status: Option<ChatStatus>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Session {
@@ -1586,8 +1583,48 @@ impl ChatService {
     ) {
         let service = Arc::clone(self);
         self.runtime.spawn(async move {
-            service.run_turn(session, record, turn_input, turn).await;
+            let run = Arc::clone(&service).run_turn(session.clone(), record, turn_input, turn);
+            if caught(run).await.is_err() && session.is_current(turn) {
+                service.turn_broke(&session).await;
+            }
         });
+    }
+
+    /// Something in Aitvaras itself failed during a turn (#576). Nobody
+    /// knows what its agent waits for now, so the agent ends, and the turn
+    /// with it, like one whose process crashed: with Retry and Continue.
+    /// Cards still open are cancelled, never approved.
+    ///
+    /// The session goes too, since what it held may be half changed. The
+    /// next message starts from the rows that were stored.
+    async fn turn_broke(self: &Arc<Self>, session: &Arc<Session>) {
+        session.cancel_turn();
+        let chat = session.chat;
+        let ended = caught(async {
+            self.detach(session).await;
+            let runs = self.record(chat).await.map(|chat| chat.status.is_active());
+            if runs.unwrap_or(true) {
+                self.end_turn(
+                    session,
+                    Some(Marker::Stopped(TurnOutcome::Failed(FailureKind::Crashed))),
+                    ChatStatus::Failed,
+                )
+                .await;
+            }
+        })
+        .await;
+        if ended.is_err() {
+            // What the session holds is what's broken: only the status.
+            self.stop_approvals(session, None).await;
+            let _ = self.set_status(chat, ChatStatus::Failed, None).await;
+        }
+        let mut sessions = lock(&self.sessions);
+        if sessions
+            .get(&chat)
+            .is_some_and(|current| Arc::ptr_eq(current, session))
+        {
+            sessions.remove(&chat);
+        }
     }
 
     /// Resume pending work without manufacturing a user message.
@@ -2740,7 +2777,13 @@ impl ChatService {
         if let Some(connection) = connection {
             let cards = self
                 .runtime
-                .spawn(Arc::clone(self).watch_cards(Arc::clone(session), self.store.subscribe()))
+                .spawn(supervised({
+                    let (service, session) = (Arc::clone(self), Arc::clone(session));
+                    move || {
+                        let changes = service.store.subscribe();
+                        Arc::clone(&service).watch_cards(Arc::clone(&session), changes)
+                    }
+                }))
                 .abort_handle();
             let state = session.state.lock().await;
             *lock(&session.tools) = Some(Tools {
@@ -2783,7 +2826,14 @@ impl ChatService {
         let events_session = Arc::clone(session);
         let events_agent = agent.clone();
         let handle = self.runtime.spawn(async move {
-            service.events(events_session, events_agent).await;
+            let events = Arc::clone(&service).events(events_session.clone(), events_agent.clone());
+            if caught(events).await.is_err()
+                && events_session
+                    .agent()
+                    .is_some_and(|current| Arc::ptr_eq(&current, &events_agent))
+            {
+                service.turn_broke(&events_session).await;
+            }
         });
         *lock(&session.events) = Some(handle);
         Ok(agent)
@@ -3306,9 +3356,22 @@ impl ChatService {
                     let agent = Arc::clone(agent);
                     let request = id.clone();
                     self.runtime.spawn(async move {
-                        service
-                            .approval(session, agent, request, pending, policy)
-                            .await;
+                        let invocation = pending.invocation;
+                        let asked = Arc::clone(&service).approval(
+                            session.clone(),
+                            agent.clone(),
+                            request.clone(),
+                            pending,
+                            policy,
+                        );
+                        if let Err(caught) = caught(asked).await {
+                            // No answer is never a yes, and the agent must
+                            // not wait for one that can't come (#576).
+                            service.stop_approvals(&session, Some(&request)).await;
+                            let _ = service.engine.stop(invocation).await;
+                            let reason = caught.to_string();
+                            let _ = agent.answer(&request, Answer::Deny { reason }).await;
+                        }
                     });
                 }
                 return true;

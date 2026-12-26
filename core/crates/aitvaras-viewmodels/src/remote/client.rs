@@ -7,6 +7,7 @@
 //! goes away or a batch goes missing, the subscription quietly subscribes
 //! again and starts over with a fresh `Reset`.
 
+use aitvaras_contain::{lock, supervised};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -223,7 +224,7 @@ impl RemoteClient {
     }
 
     pub(crate) fn peers(&self) -> Peers {
-        self.peers.lock().map(|p| p.clone()).unwrap_or_default()
+        lock(&self.peers).clone()
     }
 
     pub(crate) fn devices(&self) -> watch::Receiver<Vec<DeviceRow>> {
@@ -254,11 +255,7 @@ impl RemoteClient {
     }
 
     fn last_report(&self, device: &DeviceId) -> Report {
-        self.reports
-            .lock()
-            .ok()
-            .and_then(|reports| reports.get(device).cloned())
-            .unwrap_or_default()
+        lock(&self.reports).get(device).cloned().unwrap_or_default()
     }
 
     /// Keeps what `device` said about itself, checked.
@@ -278,7 +275,8 @@ impl RemoteClient {
             claude: received(&report.tools, aitvaras_agents::AgentKind::Claude),
             codex: received(&report.tools, aitvaras_agents::AgentKind::Codex),
         };
-        if let Ok(mut reports) = self.reports.lock() {
+        {
+            let mut reports = lock(&self.reports);
             reports.insert(device, report);
         }
     }
@@ -290,10 +288,9 @@ impl RemoteClient {
     /// The devices that said they don't accept this one since the last
     /// call.
     pub(crate) fn take_refused(&self) -> Vec<DeviceId> {
-        self.refused_by
-            .lock()
-            .map(|mut ids| std::mem::take(&mut *ids).into_iter().collect())
-            .unwrap_or_default()
+        std::mem::take(&mut *lock(&self.refused_by))
+            .into_iter()
+            .collect()
     }
 
     /// Keeps where a device was reached when it paired, for once it's
@@ -408,7 +405,8 @@ impl RemoteClient {
         self.relays().clear();
         self.devices.send_modify(Vec::clear);
         self.routes().clear();
-        if let Ok(mut reports) = self.reports.lock() {
+        {
+            let mut reports = lock(&self.reports);
             reports.clear();
         }
         saved.map_err(|e| CoreError::Storage {
@@ -508,7 +506,8 @@ impl RemoteClient {
             }
             ProtocolError::NotAccepted => {
                 self.set_link(device, DeviceLink::Offline);
-                if let Ok(mut ids) = self.refused_by.lock() {
+                {
+                    let mut ids = lock(&self.refused_by);
                     ids.insert(*device);
                 }
                 self.ask_again.notify_one();
@@ -660,13 +659,17 @@ impl RemoteClient {
         P: DeserializeOwned + Send + 'static,
         F: Fn(Vec<P>) + Send + Sync + 'static,
     {
-        let task = tokio::spawn(run_subscription(
-            self.clone(),
-            device,
-            spec,
-            window,
-            deliver,
-        ));
+        let (client, deliver) = (self.clone(), Arc::new(deliver));
+        let task = tokio::spawn(supervised(move || {
+            let deliver = deliver.clone();
+            run_subscription(
+                client.clone(),
+                device,
+                spec.clone(),
+                window.clone(),
+                move |patches| deliver(patches),
+            )
+        }));
         Subscription::from_task(task)
     }
 
@@ -675,8 +678,9 @@ impl RemoteClient {
     /// and at least every minute. Also refreshes the Devices list.
     pub(crate) fn start_background(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
         let client = self.clone();
-        let changes = self.store.subscribe();
-        tokio::spawn(async move { client.background(changes).await })
+        tokio::spawn(supervised(move || {
+            client.clone().background(client.store.subscribe())
+        }))
     }
 
     async fn background(self: Arc<Self>, mut changes: broadcast::Receiver<Change>) {

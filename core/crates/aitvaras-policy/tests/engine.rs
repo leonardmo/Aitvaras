@@ -1597,3 +1597,103 @@ async fn a_turn_left_outside_asks_about_every_message() {
         CallResult::Denied { .. }
     ));
 }
+
+/// A mistake in Aitvaras (#576): panics in one step, with a text that must
+/// not show up anywhere.
+#[derive(Debug)]
+struct Broken {
+    inner: Arc<FakeTool>,
+    describe: bool,
+}
+
+const QUOTED: &str = "quoted chat text";
+
+#[async_trait::async_trait]
+impl Tool for Broken {
+    fn definition(&self) -> &aitvaras_model::ToolDefinition {
+        self.inner.definition()
+    }
+    fn describe(&self, input: &serde_json::Value) -> String {
+        assert!(!self.describe, "{QUOTED}");
+        self.inner.describe(input)
+    }
+    async fn run(
+        &self,
+        _: serde_json::Value,
+    ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
+        panic!("{QUOTED}")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_panics_fails_its_call_with_one_entry_and_nothing_quoted() {
+    let s = setup(&[]).await;
+    s.engine.register_tool(Arc::new(Broken {
+        inner: FakeTool::new("files.tidy", Risk::ReversibleWrite),
+        describe: false,
+    }));
+    let result = s
+        .engine
+        .invoke(s.invocation(), s.call("files.tidy"))
+        .await
+        .unwrap();
+    let CallResult::Failed(message) = result else {
+        panic!("{result:?}");
+    };
+    assert!(!message.contains(QUOTED), "{message}");
+    let entries = s.entries();
+    assert_eq!(entries.len(), 1);
+    assert!(matches!(entries[0].outcome, Outcome::Failed { .. }));
+    assert!(!format!("{entries:?}").contains(QUOTED));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_before_the_decision_runs_nothing_and_asks_nobody() {
+    let inner = FakeTool::new("files.delete", Risk::Confirmable);
+    let s = setup(&[]).await;
+    s.engine.register_tool(Arc::new(Broken {
+        inner,
+        describe: true,
+    }));
+    let result = s
+        .engine
+        .invoke(s.invocation(), s.call("files.delete"))
+        .await;
+    assert!(
+        matches!(&result, Err(PolicyError::ToolFailed(m)) if !m.contains(QUOTED)),
+        "{result:?}"
+    );
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+}
+
+/// Its panic comes right after the card was stored.
+#[derive(Debug)]
+struct BrokenNotifier;
+impl aitvaras_model::Notifier for BrokenNotifier {
+    fn notify(&self, _: aitvaras_model::Notification) {
+        panic!("{QUOTED}")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_with_an_open_card_cancels_it_and_a_late_yes_runs_nothing() {
+    let tool = FakeTool::new("files.delete", Risk::Confirmable);
+    let s = setup(&[]).await;
+    let mut registry = ToolRegistry::new();
+    registry.register(tool.clone());
+    let engine = Engine::new(s.store.clone(), registry, Arc::new(BrokenNotifier));
+    let id = s.invocation();
+    let result = engine.invoke(id, s.call("files.delete")).await;
+    assert!(matches!(result, Err(PolicyError::ToolFailed(_))));
+    let entry = s.wait_until(|s| s.entries().pop()).await;
+    assert_eq!(entry.outcome, Outcome::Cancelled);
+    let card = s
+        .store
+        .read(|c| approvals::by_invocation(c, id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(card.state, CardState::Cancelled);
+    let late = engine.approve(card.id, ApprovalScope::Once).await;
+    assert!(matches!(late, Err(DecisionError::AlreadyDecided(_))));
+    assert_eq!(tool.runs(), 0);
+}

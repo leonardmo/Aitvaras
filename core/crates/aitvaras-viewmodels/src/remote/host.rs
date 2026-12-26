@@ -7,6 +7,7 @@
 //! as they do for this device's own app: side effects pass this device's
 //! policy (D14), and the authenticated sender is the only identity used.
 
+use aitvaras_contain::{lock, supervised};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -299,8 +300,12 @@ impl ScreenHost {
             notifier: Mutex::new(None),
             starting: Mutex::default(),
         });
-        let task = tokio::spawn(notify_ops(Arc::downgrade(&host), core.store().subscribe()));
-        if let Ok(mut slot) = host.notifier.lock() {
+        let task = tokio::spawn(supervised({
+            let (host, store) = (Arc::downgrade(&host), core.store().clone());
+            move || notify_ops(host.clone(), store.subscribe())
+        }));
+        {
+            let mut slot = lock(&host.notifier);
             *slot = Some(task);
         }
         host
@@ -430,15 +435,22 @@ impl ScreenHost {
                 }
             }
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
-            ScreenSpec::Device => Handle::Task(tokio::spawn(device_screen(
-                Arc::downgrade(&core),
-                self.info.clone(),
-                self.logins.clone(),
-                core.store().clone(),
-                self.mesh.local_id().to_hex(),
-                from.to_hex(),
-                forward,
-            ))),
+            ScreenSpec::Device => Handle::Task(tokio::spawn(supervised({
+                let (logins, store) = (self.logins.clone(), core.store().clone());
+                let (core, info) = (Arc::downgrade(&core), self.info.clone());
+                let (me, from) = (self.mesh.local_id().to_hex(), from.to_hex());
+                move || {
+                    device_screen(
+                        core.clone(),
+                        info.clone(),
+                        logins.clone(),
+                        store.clone(),
+                        me.clone(),
+                        from.clone(),
+                        forward.clone(),
+                    )
+                }
+            }))),
         };
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let task = tokio::spawn(forward_batches(
@@ -851,9 +863,7 @@ impl ScreenHost {
 
 impl Drop for ScreenHost {
     fn drop(&mut self) {
-        if let Ok(mut slot) = self.notifier.lock()
-            && let Some(task) = slot.take()
-        {
+        if let Some(task) = lock(&self.notifier).take() {
             task.abort();
         }
     }

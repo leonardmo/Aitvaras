@@ -8,6 +8,7 @@
 //! against the devices this one accepts (D9). Side effects still pass this peer's own policy: an update
 //! request becomes an approval card here, answered by a paired device.
 
+use aitvaras_contain::Caught;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -296,7 +297,7 @@ impl PeerServer {
                 return Err(ProtocolError::Remote(match task.await {
                     Ok(Ok(result)) => result.message_for_agent(),
                     Ok(Err(e)) => e.to_string(),
-                    Err(e) => e.to_string(),
+                    Err(e) => Caught::from(e).to_string(),
                 }));
             }
             match tokio::time::timeout_at(deadline, changes.recv()).await {
@@ -356,6 +357,6 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<T, ProtocolError> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|e| ProtocolError::Remote(e.to_string()))?
+        .map_err(|e| ProtocolError::Remote(Caught::from(e).to_string()))?
         .map_err(ProtocolError::from)
 }

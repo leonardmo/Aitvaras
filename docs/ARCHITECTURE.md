@@ -27,6 +27,7 @@ them (D7, D8).
 ```
 core/                     Rust workspace
   crates/
+    aitvaras-contain/     keeps an error in the part it belongs to: caught panics, tasks that start again
     aitvaras-model/       IDs (UUIDv7), records, operations, capability and tool types
     aitvaras-store/       SQLite schema, migrations, op log, FTS5 + sqlite-vec
     aitvaras-sync/        hybrid logical clock, operation merge, replication protocol

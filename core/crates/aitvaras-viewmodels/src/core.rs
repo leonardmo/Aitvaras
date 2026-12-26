@@ -13,6 +13,7 @@ pub mod workers;
 
 use crate::remote::client::run_subscription;
 use crate::remote::outbox::KeptMerge;
+use aitvaras_contain::{Caught, lock, supervised};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -332,9 +333,7 @@ async fn settle_agents(store: &Store, logins: &Logins) -> Result<(), CoreError> 
     let waiting =
         tokio::task::spawn_blocking(move || reader.read(aitvaras_store::accounts::unchecked))
             .await
-            .map_err(|_| CoreError::Storage {
-                message: "cancelled".into(),
-            })??;
+            .map_err(|error| CoreError::from(Caught::from(error)))??;
     if waiting.is_empty() {
         return Ok(());
     }
@@ -477,9 +476,7 @@ impl Core {
         };
         let store = tokio::task::spawn_blocking(move || Store::open(store_config))
             .await
-            .map_err(|_| CoreError::Storage {
-                message: "opening the database was cancelled".into(),
-            })??;
+            .map_err(|error| CoreError::from(Caught::from(error)))??;
         let mut tools = ToolRegistry::new();
         for tool in DemoTool::all() {
             tools.register(Arc::new(tool));
@@ -612,23 +609,26 @@ impl Core {
         let _ = chats.reconcile_worktrees().await;
         // A project deleted on another device takes its draft along here.
         {
-            let chats = Arc::downgrade(&chats);
-            let mut changes = store.subscribe();
-            tokio::spawn(async move {
-                use tokio::sync::broadcast::error::RecvError;
-                loop {
-                    match changes.recv().await {
-                        Ok(Change::Projects) | Err(RecvError::Lagged(_)) => {}
-                        Ok(_) => continue,
-                        Err(RecvError::Closed) => return,
+            let (chats, store) = (Arc::downgrade(&chats), store.clone());
+            tokio::spawn(supervised(move || {
+                let chats = chats.clone();
+                let mut changes = store.subscribe();
+                async move {
+                    use tokio::sync::broadcast::error::RecvError;
+                    loop {
+                        match changes.recv().await {
+                            Ok(Change::Projects) | Err(RecvError::Lagged(_)) => {}
+                            Ok(_) => continue,
+                            Err(RecvError::Closed) => return,
+                        }
+                        let Some(chats) = chats.upgrade() else {
+                            return;
+                        };
+                        // Tried again at the next start.
+                        let _ = chats.prune_drafts().await;
                     }
-                    let Some(chats) = chats.upgrade() else {
-                        return;
-                    };
-                    // Tried again at the next start.
-                    let _ = chats.prune_drafts().await;
                 }
-            });
+            }));
         }
         // The Model chip's lists (#282): read at start and again every few
         // minutes, so a CLI installed, updated or signed in while the
@@ -637,48 +637,51 @@ impl Core {
         {
             let chats = Arc::downgrade(&chats);
             let store = store.clone();
-            let mut changes = store.subscribe();
             #[cfg(test)]
             let recording = config.recording_profile.as_ref().map(|(kind, _)| *kind);
-            tokio::spawn(async move {
-                loop {
-                    let Some(service) = chats.upgrade() else {
-                        return;
-                    };
-                    let mut backends: Vec<aitvaras_chat::Backend> = Vec::new();
-                    let reader = store.clone();
-                    if installed_agents {
-                        let known = tokio::task::spawn_blocking(move || {
-                            reader.read(aitvaras_store::accounts::active)
-                        })
-                        .await;
-                        if let Ok(Ok(known)) = known {
-                            backends.extend(
-                                known
-                                    .iter()
-                                    .filter_map(|known| aitvaras_chat::Backend::parse(&known.id)),
-                            );
+            tokio::spawn(supervised(move || {
+                let (chats, store) = (chats.clone(), store.clone());
+                let mut changes = store.subscribe();
+                async move {
+                    loop {
+                        let Some(service) = chats.upgrade() else {
+                            return;
+                        };
+                        let mut backends: Vec<aitvaras_chat::Backend> = Vec::new();
+                        let reader = store.clone();
+                        if installed_agents {
+                            let known = tokio::task::spawn_blocking(move || {
+                                reader.read(aitvaras_store::accounts::active)
+                            })
+                            .await;
+                            if let Ok(Ok(known)) = known {
+                                backends.extend(
+                                    known.iter().filter_map(|known| {
+                                        aitvaras_chat::Backend::parse(&known.id)
+                                    }),
+                                );
+                            }
+                        } else {
+                            // A launcher the app brings itself needs no setup.
+                            let kinds = aitvaras_agents::AgentKind::ALL.iter();
+                            backends.extend(kinds.map(|&kind| aitvaras_chat::Backend::from(kind)));
                         }
-                    } else {
-                        // A launcher the app brings itself needs no setup.
-                        let kinds = aitvaras_agents::AgentKind::ALL.iter();
-                        backends.extend(kinds.map(|&kind| aitvaras_chat::Backend::from(kind)));
-                    }
-                    #[cfg(test)]
-                    if let Some(kind) = recording {
-                        backends = vec![kind.into()];
-                    }
-                    for backend in backends {
-                        let _ = service.refresh_models(backend, false).await;
-                    }
-                    drop(service);
-                    // Sooner when an account was added or signed in.
-                    tokio::select! {
-                        () = tokio::time::sleep(MODEL_REFRESH) => {}
-                        () = crate::remote::host::agents_changed(&mut changes) => {}
+                        #[cfg(test)]
+                        if let Some(kind) = recording {
+                            backends = vec![kind.into()];
+                        }
+                        for backend in backends {
+                            let _ = service.refresh_models(backend, false).await;
+                        }
+                        drop(service);
+                        // Sooner when an account was added or signed in.
+                        tokio::select! {
+                            () = tokio::time::sleep(MODEL_REFRESH) => {}
+                            () = crate::remote::host::agents_changed(&mut changes) => {}
+                        }
                     }
                 }
-            });
+            }));
         }
         let core = Arc::new(Core {
             store,
@@ -749,17 +752,20 @@ impl Core {
     fn keep_memories_tidy(self: &Arc<Self>) {
         const EVERY: Duration = Duration::from_secs(60 * 60);
         let core = Arc::downgrade(self);
-        self.runtime.spawn(async move {
-            loop {
-                let Some(store) = core.upgrade().map(|core| core.store.clone()) else {
-                    return;
-                };
-                // A failed run is tried again with the next one.
-                let _ = store.write(memory::cleanup).await;
-                drop(store);
-                tokio::time::sleep(EVERY).await;
+        self.runtime.spawn(supervised(move || {
+            let core = core.clone();
+            async move {
+                loop {
+                    let Some(store) = core.upgrade().map(|core| core.store.clone()) else {
+                        return;
+                    };
+                    // A failed run is tried again with the next one.
+                    let _ = store.write(memory::cleanup).await;
+                    drop(store);
+                    tokio::time::sleep(EVERY).await;
+                }
             }
-        });
+        }));
     }
 
     pub fn store(&self) -> &Store {
@@ -996,17 +1002,20 @@ impl Core {
             });
         }
         let mut tasks = vec![serve, background];
-        if let Some(mut said) = setup.network.farewells() {
+        if let Some(said) = setup.network.farewells() {
             // Removed on another device: which one, for the user.
             let joiner = joiner.clone();
-            tasks.push(self.runtime.spawn(async move {
-                while said.changed().await.is_ok() {
-                    let farewell = said.borrow_and_update().clone();
-                    if let Some(farewell) = farewell {
-                        let _ = joiner.dismissed(farewell).await;
+            tasks.push(self.runtime.spawn(supervised(move || {
+                let (mut said, joiner) = (said.clone(), joiner.clone());
+                async move {
+                    while said.changed().await.is_ok() {
+                        let farewell = said.borrow_and_update().clone();
+                        if let Some(farewell) = farewell {
+                            let _ = joiner.dismissed(farewell).await;
+                        }
                     }
                 }
-            }));
+            })));
         }
         {
             let _guard = self.runtime.enter();
@@ -1027,9 +1036,12 @@ impl Core {
         self.link.set(link).map_err(|_| CoreError::Invalid {
             message: "The mesh is already attached.".into(),
         })?;
-        let (core, mut changes) = (Arc::downgrade(self), self.store.subscribe());
+        let (core, store) = (Arc::downgrade(self), self.store.clone());
         let client = self.mesh_link()?.client.clone();
-        self.runtime.spawn(async move {
+        self.runtime.spawn(supervised(move || {
+let (core, client) = (core.clone(), client.clone());
+let mut changes = store.subscribe();
+async move {
             use tokio::sync::broadcast::error::RecvError;
             let mut pause = ASK_FIRST;
             loop {
@@ -1061,7 +1073,8 @@ impl Core {
                     }
                 }
             }
-        });
+        }
+}));
         Ok(())
     }
 
@@ -1119,7 +1132,8 @@ impl Core {
     fn apply_network(&self, network: &dyn crate::Network) -> Result<(), CoreError> {
         let wanted = crate::network::wanted(&self.store)?;
         let problem = crate::network::apply(network, &wanted);
-        if let Ok(mut slot) = self.network_problem.lock() {
+        {
+            let mut slot = lock(&self.network_problem);
             *slot = problem;
         }
         Ok(())
@@ -1138,11 +1152,7 @@ impl Core {
             return Ok(None);
         };
         let (store, network) = (self.store.clone(), mesh.network.clone());
-        let problem = self
-            .network_problem
-            .lock()
-            .ok()
-            .and_then(|problem| problem.clone());
+        let problem = lock(&self.network_problem).clone();
         rekey::blocking(move || {
             let wanted = crate::network::wanted(&store)?;
             Ok(crate::network::view(network.as_ref(), &wanted, problem))
@@ -1835,16 +1845,19 @@ impl Core {
             listener.on_patches(vec![DevicesPatch::Reset { devices: vec![] }]);
             return Subscription::from_task(self.runtime.spawn(async {}));
         };
-        let mut rows = mesh.client.devices();
-        Subscription::from_task(self.runtime.spawn(async move {
-            loop {
-                let devices = with_routes(rows.borrow_and_update().clone());
-                listener.on_patches(vec![DevicesPatch::Reset { devices }]);
-                if rows.changed().await.is_err() {
-                    return;
+        let rows = mesh.client.devices();
+        Subscription::from_task(self.runtime.spawn(supervised(move || {
+            let (mut rows, listener) = (rows.clone(), listener.clone());
+            async move {
+                loop {
+                    let devices = with_routes(rows.borrow_and_update().clone());
+                    listener.on_patches(vec![DevicesPatch::Reset { devices }]);
+                    if rows.changed().await.is_err() {
+                        return;
+                    }
                 }
             }
-        }))
+        })))
     }
 
     /// Another device's screens and actions.
@@ -1927,9 +1940,7 @@ impl Core {
                     reader.read(|conn| crate::accounts::for_sign_in(conn, cli, &id))
                 })
                 .await
-                .map_err(|_| CoreError::Storage {
-                    message: "cancelled".into(),
-                })??
+                .map_err(|error| CoreError::from(Caught::from(error)))??
                 .ok_or_else(|| CoreError::not_found("account"))?,
             ),
         };
@@ -1986,9 +1997,7 @@ impl Core {
                 reader.read(|conn| aitvaras_store::approvals::by_invocation(conn, invocation))
             })
             .await
-            .map_err(|_| CoreError::Storage {
-                message: "cancelled".into(),
-            })??;
+            .map_err(|error| CoreError::from(Caught::from(error)))??;
             if let Some(card) = card {
                 return Ok(LoginRequest {
                     login,
@@ -2055,93 +2064,99 @@ impl Core {
             store.read(|conn| crate::accounts::load(conn, &logins))
         })
         .await
-        .map_err(|_| CoreError::Storage {
-            message: "cancelled".into(),
-        })??)
+        .map_err(|error| CoreError::from(Caught::from(error)))??)
     }
 
     /// This device's agents, their accounts and its own sign-ins.
     pub fn subscribe_agents(&self, listener: Arc<dyn AgentsListener>) -> Subscription {
         let (store, logins) = (self.store.clone(), self.logins.clone());
         let owner = self.store.device_hex();
-        Subscription::from_task(self.runtime.spawn(async move {
-            let mut changed = logins.watch();
-            let mut stored = store.subscribe();
-            let refresh = logins.clone();
-            // Ends with this task: it waits in the same select.
-            let checking = async move {
+        Subscription::from_task(self.runtime.spawn(supervised(move || {
+            let (store, logins, owner) = (store.clone(), logins.clone(), owner.clone());
+            let listener = listener.clone();
+            async move {
+                let mut changed = logins.watch();
+                let mut stored = store.subscribe();
+                let refresh = logins.clone();
+                // Ends with this task: it waits in the same select.
+                let checking = async move {
+                    loop {
+                        refresh.refresh(false).await;
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                    }
+                };
+                tokio::pin!(checking);
+                let mut last: Option<AgentsView> = None;
                 loop {
-                    refresh.refresh(false).await;
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                }
-            };
-            tokio::pin!(checking);
-            let mut last: Option<AgentsView> = None;
-            loop {
-                let (reader, states) = (store.clone(), logins.clone());
-                let accounts = tokio::task::spawn_blocking(move || {
-                    reader.read(|conn| crate::accounts::load(conn, &states))
-                })
-                .await
-                .ok()
-                .and_then(Result::ok);
-                if let Some(accounts) = accounts {
-                    let view = AgentsView {
-                        accounts,
-                        clis: logins.clis(),
-                        logins: logins.rows_for(&owner),
-                        pi: Some(crate::accounts::BundledPi::here()),
-                    };
-                    if last.as_ref() != Some(&view) {
-                        listener.on_agents(view.clone());
-                        last = Some(view);
+                    let (reader, states) = (store.clone(), logins.clone());
+                    let accounts = tokio::task::spawn_blocking(move || {
+                        reader.read(|conn| crate::accounts::load(conn, &states))
+                    })
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
+                    if let Some(accounts) = accounts {
+                        let view = AgentsView {
+                            accounts,
+                            clis: logins.clis(),
+                            logins: logins.rows_for(&owner),
+                            pi: Some(crate::accounts::BundledPi::here()),
+                        };
+                        if last.as_ref() != Some(&view) {
+                            listener.on_agents(view.clone());
+                            last = Some(view);
+                        }
+                    }
+                    tokio::select! {
+                        r = changed.changed() => if r.is_err() { return },
+                        () = crate::remote::host::agents_changed(&mut stored) => {}
+                        () = &mut checking => {}
                     }
                 }
-                tokio::select! {
-                    r = changed.changed() => if r.is_err() { return },
-                    () = crate::remote::host::agents_changed(&mut stored) => {}
-                    () = &mut checking => {}
-                }
             }
-        }))
+        })))
     }
 
     /// This device's model servers with their models. They are asked again
     /// every few seconds while someone looks, and not otherwise.
     pub fn subscribe_model_servers(&self, listener: Arc<dyn ModelServersListener>) -> Subscription {
         let (store, servers) = (self.store.clone(), self.model_servers.clone());
-        Subscription::from_task(self.runtime.spawn(async move {
-            let mut answers = servers.watch();
-            let mut stored = store.subscribe();
-            // A new server is asked at once; ends with this task.
-            let again = tokio::sync::Notify::new();
-            let asking = async {
+        Subscription::from_task(self.runtime.spawn(supervised(move || {
+            let (store, servers, listener) = (store.clone(), servers.clone(), listener.clone());
+            async move {
+                let mut answers = servers.watch();
+                let mut stored = store.subscribe();
+                // A new server is asked at once; ends with this task.
+                let again = tokio::sync::Notify::new();
+                let asking = async {
+                    loop {
+                        let _ = servers.refresh(true).await;
+                        tokio::select! {
+                            () = tokio::time::sleep(MODEL_SERVERS_REFRESH) => {}
+                            () = again.notified() => {}
+                        }
+                    }
+                };
+                tokio::pin!(asking);
+                let mut last: Option<Vec<ModelServerRow>> = None;
                 loop {
-                    let _ = servers.refresh(true).await;
+                    answers.mark_unchanged();
+                    if let Ok(listed) = servers.list().await {
+                        let rows: Vec<_> =
+                            listed.into_iter().map(crate::model_servers::row).collect();
+                        if last.as_ref() != Some(&rows) {
+                            listener.on_model_servers(rows.clone());
+                            last = Some(rows);
+                        }
+                    }
                     tokio::select! {
-                        () = tokio::time::sleep(MODEL_SERVERS_REFRESH) => {}
-                        () = again.notified() => {}
+                        r = answers.changed() => if r.is_err() { return },
+                        () = model_servers_changed(&mut stored) => again.notify_one(),
+                        () = &mut asking => {}
                     }
-                }
-            };
-            tokio::pin!(asking);
-            let mut last: Option<Vec<ModelServerRow>> = None;
-            loop {
-                answers.mark_unchanged();
-                if let Ok(listed) = servers.list().await {
-                    let rows: Vec<_> = listed.into_iter().map(crate::model_servers::row).collect();
-                    if last.as_ref() != Some(&rows) {
-                        listener.on_model_servers(rows.clone());
-                        last = Some(rows);
-                    }
-                }
-                tokio::select! {
-                    r = answers.changed() => if r.is_err() { return },
-                    () = model_servers_changed(&mut stored) => again.notify_one(),
-                    () = &mut asking => {}
                 }
             }
-        }))
+        })))
     }
 
     /// Adds a server the user entered; its host and port stand in for an
@@ -2197,9 +2212,7 @@ impl Core {
             store.read(|conn| aitvaras_store::model_servers::get(conn, id))
         })
         .await
-        .map_err(|_| CoreError::Storage {
-            message: "cancelled".into(),
-        })??;
+        .map_err(|error| CoreError::from(Caught::from(error)))??;
         Ok((id, found.ok_or_else(missing)?.name))
     }
 
@@ -2230,9 +2243,7 @@ impl Core {
         let name =
             tokio::task::spawn_blocking(move || store.read(|conn| accepted::accepted(conn, &hex)))
                 .await
-                .map_err(|_| CoreError::Storage {
-                    message: "cancelled".into(),
-                })??
+                .map_err(|error| CoreError::from(Caught::from(error)))??
                 .map(|device| device.name)
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| crate::remote::devices::UNNAMED.to_owned());
@@ -2266,9 +2277,7 @@ impl Core {
             store.read(|conn| crate::access::rows(conn, &me, None))
         })
         .await
-        .map_err(|_| CoreError::Storage {
-            message: "cancelled".into(),
-        })??)
+        .map_err(|error| CoreError::from(Caught::from(error)))??)
     }
 
     /// Adds an account of `agent` on this device; the first one is the
@@ -2326,9 +2335,7 @@ impl Core {
             store.read(|conn| aitvaras_chat::backend_title(conn, &backend))
         })
         .await
-        .map_err(|_| CoreError::Storage {
-            message: "cancelled".into(),
-        })??)
+        .map_err(|error| CoreError::from(Caught::from(error)))??)
     }
 
     async fn change_accounts(
@@ -2571,16 +2578,19 @@ impl Core {
             listener.on_sign_ins(Vec::new());
             return Subscription::from_task(self.runtime.spawn(async {}));
         };
-        let mut states = gateway.sign_ins();
-        Subscription::from_task(self.runtime.spawn(async move {
-            loop {
-                let views = crate::mcp_sign_in::views(&states.borrow_and_update());
-                listener.on_sign_ins(views);
-                if states.changed().await.is_err() {
-                    return;
+        let states = gateway.sign_ins();
+        Subscription::from_task(self.runtime.spawn(supervised(move || {
+            let (mut states, listener) = (states.clone(), listener.clone());
+            async move {
+                loop {
+                    let views = crate::mcp_sign_in::views(&states.borrow_and_update());
+                    listener.on_sign_ins(views);
+                    if states.changed().await.is_err() {
+                        return;
+                    }
                 }
             }
-        }))
+        })))
     }
 
     /// Starts a browser sign-in; the page's host and address arrive through
@@ -2803,9 +2813,7 @@ impl Core {
         let store = self.store.clone();
         Ok(tokio::task::spawn_blocking(move || store.read(f))
             .await
-            .map_err(|_| CoreError::Storage {
-                message: "reading was cancelled".into(),
-            })??)
+            .map_err(|error| CoreError::from(Caught::from(error)))??)
     }
 
     /// Switches a server on or off in one project.
@@ -2956,9 +2964,7 @@ impl Core {
         let found =
             tokio::task::spawn_blocking(move || crate::permissions::find_grant(&store, &id))
                 .await
-                .map_err(|_| CoreError::Storage {
-                    message: "reading the permission was cancelled".into(),
-                })??;
+                .map_err(|error| CoreError::from(Caught::from(error)))??;
         let input = match found {
             Some(found) => serde_json::json!({ "grant": grant, "tool": found.tool }),
             None => serde_json::json!({ "grant": grant }),
@@ -2983,9 +2989,7 @@ impl Core {
             store.read(|conn| aitvaras_store::settings::new_chat_defaults(conn, project))
         })
         .await
-        .map_err(|_| CoreError::Storage {
-            message: "reading the defaults was cancelled".into(),
-        })??;
+        .map_err(|error| CoreError::from(Caught::from(error)))??;
         // The setting may name an alias; the chip knows only concrete ids.
         let mut model = defaults.model;
         if let Ok(backend) = aitvaras_chat::parse_backend(&defaults.agent)
@@ -3003,9 +3007,7 @@ impl Core {
         let set_up =
             tokio::task::spawn_blocking(move || store.read(aitvaras_store::accounts::active))
                 .await
-                .map_err(|_| CoreError::Storage {
-                    message: "cancelled".into(),
-                })??;
+                .map_err(|error| CoreError::from(Caught::from(error)))??;
         let mut backend = defaults.agent;
         if let Some(first) = set_up.first()
             && !set_up.iter().any(|account| account.id == backend)
@@ -3501,9 +3503,7 @@ impl Core {
             crate::markdown::resolve_file(&path, &folder)
         })
         .await
-        .map_err(|_| CoreError::Invalid {
-            message: "looking up the file was cancelled".into(),
-        })
+        .map_err(|error| CoreError::from(Caught::from(error)))
     }
 
     /// Opens a referenced original. A mirror only fetches from its verified owner.
@@ -3829,9 +3829,7 @@ impl Core {
         let store = self.store.clone();
         let used = tokio::task::spawn_blocking(move || store.read(aitvaras_store::chats::folders))
             .await
-            .map_err(|error| CoreError::Invalid {
-                message: error.to_string(),
-            })??;
+            .map_err(|error| CoreError::from(Caught::from(error)))??;
         // A project that doesn't exist yet: every used folder is another's.
         let fresh = aitvaras_model::ProjectId(uuid::Uuid::from_u128(u128::MAX));
         folders::free_default_folder(&self.home, &name, fresh, &used)
@@ -4054,9 +4052,7 @@ impl Core {
             store.read(|conn| activity::search(conn, &query, limit))
         })
         .await
-        .map_err(|_| CoreError::Storage {
-            message: "search was cancelled".into(),
-        })??;
+        .map_err(|error| CoreError::from(Caught::from(error)))??;
         Ok(hits.into())
     }
 
@@ -4565,9 +4561,7 @@ impl RemoteDevice {
         self.runtime
             .spawn(async move { client.act(device, action).await })
             .await
-            .map_err(|_| CoreError::Storage {
-                message: "the core is shutting down".into(),
-            })?
+            .map_err(|error| CoreError::from(Caught::from(error)))?
     }
 
     async fn done(&self, action: Action) -> Result<(), CoreError> {
@@ -4804,9 +4798,7 @@ impl RemoteDevice {
         self.runtime
             .spawn(async move { client.send_or_keep(device, chat, &text).await })
             .await
-            .map_err(|_| CoreError::Storage {
-                message: "the core is shutting down".into(),
-            })?
+            .map_err(|error| CoreError::from(Caught::from(error)))?
     }
 
     pub async fn send_message_with(
@@ -4910,9 +4902,7 @@ impl RemoteDevice {
                 .runtime
                 .spawn(async move { client.kept_action(device, id, &probe).await })
                 .await
-                .map_err(|_| CoreError::Storage {
-                    message: "the core is shutting down".into(),
-                })?;
+                .map_err(|error| CoreError::from(Caught::from(error)))?;
             if let Some(result) = kept {
                 return result;
             }
@@ -5122,9 +5112,7 @@ impl RemoteDevice {
         self.runtime
             .spawn(async move { client.relay_login(device, login, port).await })
             .await
-            .map_err(|_| CoreError::Storage {
-                message: "the core is shutting down".into(),
-            })?
+            .map_err(|error| CoreError::from(Caught::from(error)))?
     }
 
     pub async fn paste_login_code(&self, login: &str, code: &str) -> Result<(), CoreError> {

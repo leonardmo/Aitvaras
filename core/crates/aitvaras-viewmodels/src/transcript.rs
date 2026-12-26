@@ -21,6 +21,7 @@ use std::sync::Arc;
 use aitvaras_agents::transcript::{Marker, Row, ToolState};
 use aitvaras_agents::{FailureKind, Question, RequestKind, TurnOutcome, WakeReason};
 use aitvaras_chat::{ChatService, Live, parse_agent, plain};
+use aitvaras_contain::caught_now;
 use aitvaras_model::ChatId;
 use aitvaras_store::chats::{self, ChatStatus, StoredRow};
 use aitvaras_store::mirrors;
@@ -1214,7 +1215,12 @@ impl TranscriptScreen {
         for stored in stored {
             let item = match serde_json::from_str::<Row>(&stored.json) {
                 Ok(row) => {
-                    let item = context.item(stored.seq, &row)?;
+                    // One message that can't be drawn doesn't take the
+                    // chat with it (#576).
+                    let item = match caught_now(|| context.item(stored.seq, &row)) {
+                        Ok(item) => item?,
+                        Err(_) => not_shown(),
+                    };
                     if may_change(&row, &item, context.folder.as_deref()) {
                         cards.insert(stored.seq, (row, item.clone()));
                     } else {
@@ -1226,10 +1232,7 @@ impl TranscriptScreen {
                 // there instead of failing the whole chat.
                 Err(_) => {
                     cards.remove(&stored.seq);
-                    TranscriptItem::Marker {
-                        text: "This message can't be shown.".into(),
-                        tone: MarkerTone::Error,
-                    }
+                    not_shown()
                 }
             };
             let mut row = TranscriptRow {
@@ -1246,6 +1249,13 @@ impl TranscriptScreen {
     }
 }
 
+fn not_shown() -> TranscriptItem {
+    TranscriptItem::Marker {
+        text: "This message can't be shown.".into(),
+        tone: MarkerTone::Error,
+    }
+}
+
 impl Screen for TranscriptScreen {
     type Request = WindowRequest;
     type State = TranscriptState;
@@ -1257,6 +1267,12 @@ impl Screen for TranscriptScreen {
             || change == Change::Memories
             // An approved proposal waits until its server is set up or deleted.
             || change == Change::McpServers
+    }
+
+    fn start_over(&mut self) {
+        self.turns = Default::default();
+        self.stream.restart();
+        self.switch = None;
     }
 
     fn update(

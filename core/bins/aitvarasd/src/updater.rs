@@ -2,6 +2,7 @@
 //! status, and the `device.update` tool, which the policy runs only after
 //! a paired device approved its card (D14, D32).
 
+use aitvaras_contain::lock;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -88,11 +89,12 @@ impl Updater {
     }
 
     pub fn status(&self) -> UpdateStatus {
-        self.status.lock().map(|s| s.clone()).unwrap_or_default()
+        lock(&self.status).clone()
     }
 
     fn set_status(&self, status: UpdateStatus) {
-        if let Ok(mut s) = self.status.lock() {
+        {
+            let mut s = lock(&self.status);
             *s = status;
         }
     }
