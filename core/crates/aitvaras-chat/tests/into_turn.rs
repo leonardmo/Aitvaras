@@ -14,7 +14,7 @@ use aitvaras_chat::{ChatError, SendTiming, Sent};
 use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::chats::ChatStatus;
 use aitvaras_testkit::agent::turn_ended;
-use common::{FakeAgent, FakeLauncher, Setup, poll, setup, wait_sent};
+use common::{FakeAgent, FakeLauncher, GatedLauncher, Setup, poll, setup, wait_sent};
 use uuid::Uuid;
 
 /// A chat whose first turn runs, with an agent that takes messages.
@@ -532,4 +532,61 @@ async fn an_agent_that_refuses_the_stop_ends_with_the_message_it_has() {
     wait_status(&s, chat, ChatStatus::Stopped).await;
     assert!(agent.shut_down.load(Ordering::SeqCst));
     assert_eq!(queued(&s, chat), ["now"]);
+}
+
+/// Edited, a message goes to the end of what the CLI has. It goes on with the
+/// other one first, and isn't ended for that.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cli_goes_on_in_its_own_order_after_an_edit() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    agent.gives_back.store(true, Ordering::SeqCst);
+    let a = send(&s, chat, "a", SendTiming::IntoTurn).await;
+    send(&s, chat, "b", SendTiming::IntoTurn).await;
+    wait_given(&agent, &["a", "b"]).await;
+    s.service.hold_queued(chat, a).await.unwrap();
+    s.service.save_queued(chat, a, "a2").await.unwrap();
+    wait_given(&agent, &["b", "a2"]).await;
+    agent.end_turn_carrying();
+    wait_users(&s, chat, &[user("first", false), user("b", false)]).await;
+    assert_eq!(queued(&s, chat), ["a2"]);
+    assert!(!agent.shut_down.load(Ordering::SeqCst));
+    assert_eq!(fake.launched(), 1);
+}
+
+/// Picked between two turns: a follow-up sent while the new model starts is
+/// for that one, so it goes into its turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_follow_up_while_another_model_starts_goes_into_its_turn() {
+    let gate = GatedLauncher::new();
+    let fake = &gate.inner;
+    *fake.models.lock().unwrap() = vec![model("big", true), model("small", false)];
+    *fake.version.lock().unwrap() = Some("1".into());
+    let s = setup(gate.clone()).await;
+    let refresh = s.service.refresh_models(AgentKind::Claude, false);
+    refresh.await.unwrap();
+    gate.allow(1);
+    let (chat, first) = running(&s, fake).await;
+    first.end_turn();
+    wait_status(&s, chat, ChatStatus::Idle).await;
+    s.service.set_model(chat, "small", "").await.unwrap();
+    let service = Arc::clone(&s.service);
+    let second = tokio::spawn(async move { service.send(chat, "second").await });
+    poll("the launch", || gate.waiting.load(Ordering::SeqCst) == 2).await;
+    send(&s, chat, "and this", SendTiming::IntoTurn).await;
+    assert!(s.queue(chat)[0].into_turn);
+    gate.allow(1);
+    poll("the new agent", || fake.launched() == 2).await;
+    let agent = fake.latest();
+    agent.steers.store(true, Ordering::SeqCst);
+    wait_sent(&agent, 1).await;
+    second.await.unwrap().unwrap();
+    // Whatever the turn does next tries again.
+    agent.emit(AgentEvent::ToolFinished {
+        call: "call".into(),
+        status: aitvaras_agents::ToolStatus::Succeeded,
+        output: serde_json::Value::Null,
+    });
+    wait_given(&agent, &["and this"]).await;
 }

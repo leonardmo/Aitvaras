@@ -42,10 +42,13 @@ impl ChatService {
             && parse_agent(record.running_agent())
                 .is_ok_and(|kind| kind.capabilities().is_native(Feature::Steering))
             && lock(&self.sessions).get(&record.id).is_none_or(|session| {
-                let model = lock(&session.launched_model);
-                let mode = lock(&session.launched);
-                model.as_ref().is_none_or(|m| *m == record.running_model())
-                    && !(record.sandboxed() && mode.is_some_and(|mode| !mode.sandboxed()))
+                // None between two processes: the next one starts with what
+                // is picked now.
+                let mode = *lock(&session.launched);
+                mode.is_none_or(|mode| {
+                    *lock(&session.launched_model) == Some(record.running_model())
+                        && (mode.sandboxed() || !record.sandboxed())
+                })
             })
     }
 
@@ -214,8 +217,6 @@ impl ChatService {
         };
         let start = TurnStart {
             dequeue: Some(input.0),
-            // A Stop since then stays in force.
-            next_only: true,
             from_user: true,
             attachments: Attaching::Committed(message.attachments),
             carried: true,

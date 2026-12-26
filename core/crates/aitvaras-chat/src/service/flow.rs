@@ -159,6 +159,7 @@ impl TurnStart {
     pub(super) fn may_resume(&self, record: &ChatRecord) -> bool {
         self.from_user
             && !self.next_only
+            && !self.carried
             && (self.delivery.is_none() || self.live_at_stop_revision == Some(record.stop_revision))
     }
 
@@ -1188,6 +1189,37 @@ mod tests {
             .write_blocking(move |ctx| first.store(ctx, chat, &next.text))
             .unwrap();
         assert!(store.read(|c| turns::queue(c, chat)).unwrap().is_empty());
+    }
+
+    /// The CLI goes on with a message by itself, wherever it is in the queue.
+    /// A Stop or an edit just before the write stays in force.
+    #[test]
+    fn a_carried_message_resumes_nothing_and_needs_no_place() {
+        use aitvaras_store::turns;
+        let (_dir, store, chat) = store();
+        let ids = store
+            .write_blocking(move |ctx| {
+                let first = turns::enqueue_as(ctx, chat, "hello", &[], true)?;
+                turns::set_held(ctx, chat, first, true)?;
+                Ok([first, turns::enqueue_as(ctx, chat, "hello", &[], true)?])
+            })
+            .unwrap();
+        let carried = |id| TurnStart {
+            dequeue: Some(id),
+            from_user: true,
+            carried: true,
+            ..Default::default()
+        };
+        let refused = |result| matches!(result, Err(StoreError::Refused(_)));
+        assert!(refused(start(&store, chat, carried(ids[0]))), "held");
+        store
+            .write_blocking(move |ctx| turns::pause_automation(ctx, chat, true))
+            .unwrap();
+        assert!(refused(start(&store, chat, carried(ids[1]))), "paused");
+        store
+            .write_blocking(move |ctx| turns::pause_automation(ctx, chat, false))
+            .unwrap();
+        start(&store, chat, carried(ids[1])).unwrap();
     }
 
     /// Review of #216: two deliveries of the same message that both passed

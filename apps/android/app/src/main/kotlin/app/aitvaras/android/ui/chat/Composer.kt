@@ -314,6 +314,8 @@ internal fun Queue(
     archived: Boolean = false, working: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
+    val left = remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { left.value = true } }
     if (paused) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
     for (message in queue) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -327,7 +329,10 @@ internal fun Queue(
             if (message.waitingOn == null) {
                 if (!message.held) IconAction(R.drawable.sym_bolt, if (working) "Stop and send" else "Send now") { turn(TurnAction.SendQueuedNow(message.id)) }
                 IconAction(R.drawable.sym_edit, "Edit") {
-                    hold(message.id) { editing = message }
+                    hold(message.id) {
+                        // Nobody edits it any more, and it would stop the ones behind it.
+                        if (left.value) quietly(TurnAction.ReleaseQueued(message.id)) else editing = message
+                    }
                 }
             }
             IconAction(R.drawable.sym_close, "Delete") { turn(TurnAction.DeleteQueued(message.id)) }

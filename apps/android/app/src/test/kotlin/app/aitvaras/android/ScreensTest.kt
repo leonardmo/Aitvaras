@@ -1,5 +1,7 @@
 package app.aitvaras.android
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertCountEquals
 import app.aitvaras.android.session.TurnSend
 import app.aitvaras.android.ui.SendSheet
@@ -141,6 +143,22 @@ class ScreensTest {
         compose.onNodeWithText("Edit message").assertDoesNotExist()
         compose.runOnIdle { holds.getValue("a")() }
         compose.onNodeWithText("Edit message").assertExists()
+    }
+
+    @Test
+    fun anEditThatBeginsAfterLeavingIsGivenBack() {
+        val quiet = mutableListOf<TurnAction>()
+        var held: (() -> Unit)? = null
+        var shown by mutableStateOf(true)
+        val queue = listOf(QueuedMessage("a", "Also this", false, null, intoTurn = true))
+        compose.setContent {
+            AitvarasTheme(dark = false) { Column { if (shown) Queue(queue, false, {}, { quiet += it }, { _, done -> held = done }, {}) { _, _, _ -> } } }
+        }
+        compose.onNodeWithContentDescription("Edit").performClick()
+        compose.runOnIdle { shown = false }
+        compose.waitForIdle()
+        held!!()
+        assertEquals(listOf<TurnAction>(TurnAction.ReleaseQueued("a")), quiet)
     }
 
     @Test

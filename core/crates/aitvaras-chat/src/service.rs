@@ -2805,12 +2805,13 @@ impl ChatService {
         if let Some(reason) = missing_tools {
             let _ = self.notice(session.chat, &missing_notice(&reason)).await;
         }
-        *lock(&session.agent) = Some(agent.clone());
         // A new process: wake-ups an earlier one set are the core's to fire.
         lock(&session.wakeup_calls).clear();
         lock(&session.own_wakeups).clear();
-        *lock(&session.launched) = Some(mode);
         *lock(&session.launched_model) = Some(record.running_model());
+        *lock(&session.launched) = Some(mode);
+        // After what it runs on: a waiting message is checked against that.
+        *lock(&session.agent) = Some(agent.clone());
         session
             .untouched
             .store(record.session.is_none(), Ordering::SeqCst);
