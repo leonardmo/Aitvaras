@@ -5262,12 +5262,18 @@ async fn a_paired_devices_search_service_is_set_up_from_here() {
         .set_device_access(&device(2).to_hex(), false, None)
         .await
         .unwrap();
-    // Nor does it see which service that is, or where.
-    wait_on(&mut rx, || {
-        let details = details.lock().unwrap();
-        details.as_ref().is_some_and(|d| d.web_search.is_none())
-    })
-    .await;
+    // Nor does it see which service that is, or where, on a page it opens
+    // now.
+    let seen = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut news) = mpsc::unbounded_channel();
+    let _again = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: seen.clone(),
+        tx,
+    }));
+    wait_on(&mut news, || seen.lock().unwrap().is_some()).await;
+    let first = seen.lock().unwrap().clone().unwrap();
+    assert!(!first.may_use);
+    assert_eq!(first.web_search, None);
     assert!(remote.set_web_search(input()).await.is_err());
     assert!(remote.remove_web_search().await.is_err());
     assert_eq!(search.requests().len(), asked);

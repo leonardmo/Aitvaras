@@ -798,6 +798,9 @@ mod tests {
         assert_eq!(shown(noted).as_deref(), Some("milk"));
         let joined = format!("{RESULT_NOTE}\nmilk");
         assert_eq!(shown(joined.into()).as_deref(), Some("milk"));
+        // Only the gateway's own: a second one came with the result.
+        let twice = serde_json::json!([block(RESULT_NOTE), block(RESULT_NOTE)]);
+        assert_eq!(shown(twice).as_deref(), Some(RESULT_NOTE));
         // The web search has it in the same block as its results.
         let search = serde_json::json!([block(&format!("{RESULT_NOTE}\n\nResults"))]);
         assert_eq!(shown(search).as_deref(), Some("Results"));
