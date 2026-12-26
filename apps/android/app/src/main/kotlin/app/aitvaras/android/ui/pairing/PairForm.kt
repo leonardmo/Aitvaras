@@ -47,7 +47,8 @@ class PairForm(private val session: Session, private val activity: FragmentActiv
     val androidWillAsk get() = activity?.localNetworkAllowed() == false
 
     fun scan() = session.act {
-        if (activity!!.ask(Manifest.permission.CAMERA)) scanning = true
+        val activity = activity ?: return@act
+        if (activity.ask(Manifest.permission.CAMERA)) scanning = true
         else session.lastError = "Android doesn't let Aitvaras use the camera. Paste the link instead, or allow the camera for Aitvaras in Android's settings."
     }
 
@@ -67,8 +68,9 @@ class PairForm(private val session: Session, private val activity: FragmentActiv
 
     /** Whether the link was used up. The user may close the check and try again. */
     private suspend fun pairNow(link: String): Boolean {
+        val activity = activity ?: return false
         var used = true
-        val confirmed = Trust(activity!!) { session.lastError = it }.pair {
+        val confirmed = Trust(activity) { session.lastError = it }.pair {
             // Pairing goes on without it: a device reached another way needs no permission.
             val allowed = activity.askForLocalNetwork()
             try {

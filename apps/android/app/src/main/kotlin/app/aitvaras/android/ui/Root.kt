@@ -44,7 +44,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.device.ask
@@ -53,6 +52,7 @@ import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.Start
 import app.aitvaras.android.ui.activity.ActivityScreen
 import app.aitvaras.android.ui.chat.ChatScreen
 import app.aitvaras.android.ui.chats.ChatsScreen
@@ -70,16 +70,14 @@ import kotlinx.coroutines.launch
 import uniffi.aitvaras_viewmodels.GroupState
 
 @Composable
-fun Root(session: Session?, problem: String?) {
+fun Root(session: Session?, start: Start<*>, crashed: Boolean, read: () -> Unit) {
+    val problem = start.problem
     Box(Modifier.fillMaxSize().background(T.Color.Surface.content())) {
         when {
-            problem != null -> Text(
-                problem,
-                Modifier.align(Alignment.Center).padding(T.Space.xl),
-                color = T.Color.Text.primary(),
-                style = TypeRole.Body.style(),
-                textAlign = TextAlign.Center,
-            )
+            problem != null || (start.triesAgain && session == null) -> Box(Modifier.fillMaxSize()) {
+                BackdropPicture(emptyList())
+                if (problem != null) StartProblemPage(problem, start::tryAgain) else OpeningPage()
+            }
             session == null || (!session.devicesLoaded && session.devicesProblem == null) -> BackdropPicture(session?.settings?.rows.orEmpty())
             session.group.state == GroupState.Member -> Member(session)
             else -> Box(Modifier.fillMaxSize()) {
@@ -87,7 +85,8 @@ fun Root(session: Session?, problem: String?) {
                 PairingScreen(session)
             }
         }
-        session?.lastError?.let { error ->
+        if (crashed && session != null) CrashNote(read)
+        else session?.lastError?.let { error ->
             Ask(null, { session.lastError = null }, null, { AitvarasButton("OK", kind = ButtonKind.Plain) { session.lastError = null } }) {
                 Text(error, color = T.Color.Text.primary(), style = TypeRole.Body.style())
             }

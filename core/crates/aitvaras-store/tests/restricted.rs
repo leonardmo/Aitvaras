@@ -56,16 +56,43 @@ fn answer(store: &Store, chat: ChatId, yes: Option<bool>) {
 }
 
 #[test]
+fn the_first_answer_holds_and_lifting_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = common::open(dir.path(), 1).store;
+    let chat = new_chat(&store, "Clinic", "the blood results");
+    let write = |yes: bool| {
+        store
+            .write_blocking(move |ctx| restricted::answer(ctx, chat, yes))
+            .unwrap();
+    };
+    store
+        .write_blocking(move |ctx| restricted::restrict(ctx, chat))
+        .unwrap();
+    for later in [false, true] {
+        write(later);
+        assert_eq!(mark(&store, chat).web, Some(false));
+    }
+    store
+        .write_blocking(move |ctx| restricted::lift(ctx, chat))
+        .unwrap();
+    let lifted = Mark {
+        restricted: false,
+        web: Some(false),
+    };
+    assert_eq!(mark(&store, chat), lifted);
+}
+
+#[test]
 fn only_a_local_model_without_web_or_with_the_users_yes_gets_text() {
     for restricted in [false, true] {
         for (local, web, said, expected) in [
             (false, false, None, Access::Never),
             (false, true, Some(true), Access::Never),
             (true, false, None, Access::Open),
-            // The No is for the web: without it nothing can leave.
-            (true, false, Some(false), Access::Open),
-            (true, true, None, Access::NotAllowed),
-            (true, true, Some(false), Access::NotAllowed),
+            // The No holds, also once web access is off.
+            (true, false, Some(false), Access::Refused),
+            (true, true, Some(false), Access::Refused),
+            (true, true, None, Access::Ask),
             (true, true, Some(true), Access::Open),
         ] {
             let mark = Mark {
@@ -101,12 +128,14 @@ fn text_passes_only_after_the_chat_that_gets_it_is_restricted() {
         .unwrap()
         .unwrap()
         .updated_ms;
-    pass(true, LOCAL).unwrap();
+    assert!(pass(true, LOCAL).is_err(), "the no holds without the web");
+    answer(&store, to, Some(true));
+    pass(true, WEB).unwrap();
     assert_eq!(
         mark(&store, to),
         Mark {
             restricted: true,
-            web: Some(false)
+            web: Some(true)
         }
     );
     let after = store.read(|conn| chats::get(conn, to)).unwrap().unwrap();
@@ -318,4 +347,18 @@ fn copies_from_before_the_mark_are_noted_as_such() {
         )
         .unwrap();
     assert_eq!(mark, (None, None, true));
+}
+
+/// "Your answer holds for this chat": a subchat asks for its own yes.
+#[test]
+fn a_subchat_gets_the_restriction_and_never_the_yes() {
+    let mark = |restricted, web| Mark { restricted, web };
+    for (parent, child) in [
+        (mark(true, Some(true)), mark(true, None)),
+        (mark(true, Some(false)), mark(true, Some(false))),
+        (mark(true, None), mark(true, None)),
+        (mark(false, Some(true)), mark(false, None)),
+    ] {
+        assert_eq!(parent.for_subchat(), child);
+    }
 }

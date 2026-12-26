@@ -1016,7 +1016,8 @@ entry to start another.
   parent answers none of a subchat's cards.
 - **Restricted chats** ([local-models.md](local-models.md)): a subchat gets its
   parent's mark with the brief, so a restricted parent can only start one on a
-  model that counts as local. A subchat that becomes restricted later reports
+  model that counts as local. The user's yes to sensitive text beside web access
+  holds for the parent alone; their no holds in the subchat too. A subchat that becomes restricted later reports
   only its state to a parent on a cloud model, never its text. If the parent
   becomes restricted later, its subchats on cloud models go on, but get nothing
   from it any more: no message, no answer and no reason. Their questions and

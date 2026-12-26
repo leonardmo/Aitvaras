@@ -233,12 +233,17 @@ impl Core {
             if waiting.restricted && carries_text(&waiting.post) {
                 match self.chats.takes_restricted(target).await {
                     Ok(Access::Open) => {}
-                    Ok(_) => {
+                    Ok(Access::Never | Access::Refused) => {
                         if self.hide_text(&mut waiting).await {
                             return true;
                         }
                     }
-                    Err(_) => return false,
+                    // It waits for the user's word there.
+                    Ok(Access::Ask) => {
+                        self.chats.ask_about_sensitive(target);
+                        return false;
+                    }
+                    Ok(Access::NotAllowed) | Err(_) => return false,
                 }
             }
             return self.take_post(None, waiting).await.is_ok();
@@ -518,7 +523,12 @@ impl Core {
                 }
                 match self.chats.takes_restricted(target).await {
                     Ok(Access::Open) => Heard::Taken,
-                    Ok(_) => Heard::Hidden,
+                    Ok(Access::Never | Access::Refused) => Heard::Hidden,
+                    Ok(Access::Ask) => {
+                        self.chats.ask_about_sensitive(target);
+                        Heard::Refused
+                    }
+                    Ok(Access::NotAllowed) => Heard::Refused,
                     Err(_) if self.is_gone(target).await? => Heard::Gone,
                     Err(_) => return Err(unavailable()),
                 }

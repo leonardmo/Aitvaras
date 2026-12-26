@@ -264,6 +264,9 @@
 .ph-sheet { position: absolute; z-index: 11; left: var(--space-sm); right: var(--space-sm); bottom: var(--space-sm); max-height: 720px; overflow: hidden; padding: 22px 14px 32px; border-radius: var(--radius-sheet-touch); transform: translateY(calc(100% + 20px)); transition: transform var(--move);
   background: linear-gradient(180deg, var(--color-surface-gloss), transparent 30%), var(--color-surface-card); box-shadow: inset 0 1px 0 var(--color-surface-glass-edge), inset 0 0 0 .5px var(--color-line-separator), var(--shadow-popover); }
 [data-sheet] .ph-sheet { transform: none; }
+/* Android's own dialog, for what the user has to read or decide. */
+.ph-dialog { position: absolute; z-index: 11; left: var(--space-2xl); right: var(--space-2xl); top: 50%; transform: translateY(-50%); padding: 24px 24px 14px; border-radius: var(--radius-dialog-touch); background: var(--color-surface-card); box-shadow: var(--shadow-popover); }
+.ph-dialog h3 { margin: 0 0 12px; font-size: 19px; } .ph-dialog p { margin: 0; color: var(--color-text-secondary); } .ph-dialog-foot { display: flex; justify-content: flex-end; margin-top: 14px; }
 .ph-grip { position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: var(--radius-full); background: var(--color-line-border); }
 .ph-sheet h2 { margin: 6px 10px 14px; }
 .ph-sheet > .btn { width: 100%; }
