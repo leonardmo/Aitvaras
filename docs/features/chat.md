@@ -155,6 +155,8 @@ issues from that app that are still wanted.
   - Each project shows its five most recent chats, plus every running or
     waiting one, with Show more / Show less.
   - A project's + opens a new composer in that project.
+  - Subchats stand under their parent and don't count towards the five. The
+    parent shows as long as one of them runs or waits.
   - The selected chat always stays visible.
   - Another device's chat shows live while that device is online. While
     it isn't, or for a device this one isn't paired with, the copy kept
@@ -410,8 +412,8 @@ issues from that app that are still wanted.
     access.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
-    In chats Aitvaras started it stays inside, and with Pi too, unless
-    the user makes that separate choice
+    In chats Aitvaras started and in subchats it stays inside, and with Pi too, unless
+    the user makes that separate choice (never in a subchat)
     ([local-models.md](local-models.md), "Full access").
 - **A message into the running turn.** While a turn runs, Send (Return)
   gives the message to the agent without stopping it. The agent reads it at
@@ -682,7 +684,8 @@ and the new chat's come back, the latter with what was picked for it.
     The newest characters fade in; the word being written is laid out whole,
     so words never jump to the next line. Code shows line by line, tables
     row by row, formulas and pictures fade in whole. Progress notes
-    animate too.
+    animate too. A window that can't be seen draws nothing; an answer
+    that hadn't fully appeared shows whole once the next one comes.
   - **End and Stop.** When the message is stored (or the turn is stopped
     and its text stored), the row finishes the reveal within 0.3 seconds
     and then looks exactly like the stored row, height included.
@@ -920,6 +923,8 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
 - Each owner checks the synced permission. A message carries the original
   grant version, so removing access and granting it again cannot revive it.
   Archiving or deleting a chat ends pair access and fails pending messages.
+  Between a parent and its subchats, archiving ends no access, and only messages
+  that wait for an archived subchat fail ("Subchats").
   If a pending message may already be on another device, sync a closure
   marker containing its ID so it stays failed even with mirroring off.
   Offline devices see changes when they reconnect and sync.
@@ -944,52 +949,159 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
   schedules, background triggers, queue draining and automatic continuation.
   Messages can arrive while paused. Other agents see the pause. Resume or
   manually sending a message reactivates the chat, even after restart,
-  reconnect or Move. Stopping one worker leaves others running. Use Pause
+  reconnect or Move. Stopping a chat leaves its subchats running. Use Pause
   beside the composer to pause an idle chat. Resume releases queued work
   without sending a new user message. A paused chat can move only to a
   device that understands the pause. A fresh online Send with or without
   attachments resumes the chat. Deliveries from an offline outbox join
   the queue without lifting a pause on the owner.
 
-### Starting a worker (#307)
+### Subchats (#595)
 
-A project agent can compare worker choices and propose an independent
-chat. It explains its choice and supplies a short, standalone brief.
-The creator's chat shows one editable card. Choose the device, agent,
-model and effort, edit the brief, choose Ask or Auto and, in a git
-project, decide whether to use a separate worktree. Ask cannot delegate
-Auto. Workers start sandboxed. Start approves this brief and two-way
-messaging with the creator. Full access and project-wide messaging
-never skip the card.
+A chat can hand parts of its work to **subchats**. A subchat is a chat of its
+own, with its own agent, device and transcript, that stands under its **parent**
+and reports back by itself. What is built so far: the start card (one at a time,
+Claude Code and Codex only, #307), messages both ways and the report of a usage
+limit. The rest of this section is the plan of #595.
 
-The options separate devices from subscription limits. The CLI lists
-concrete models and efforts. Five-hour and weekly observations include
-resets when known. Passed resets and offline observations are stale.
-The CLIs expose no reliable shared account identifier here, so group
-observations by provider and never add capacity across devices.
-Workers don't run on local models yet, so none is listed.
-An offline device can be selected from its last response in this session.
+**Where they stand.** Subchats are indented under their parent in every chat
+list, on every device that shows the chats, copies included
+([shell-and-sidebar.md](../../design/components/shell-and-sidebar.md),
+"Subchats"). There is one level: a subchat gets neither the tools nor the menu
+entry to start another.
 
-An approved start waits on the creator's device and can be cancelled
-until claimed. The target checks the project and its own model list.
-If the choice is no longer available, ask for a new proposal. A retry
-uses the same worker identity and returns the recorded outcome, including
-a rejection. The target queues the brief in the transaction that creates
-the worker, so an interruption before the first turn leaves the input in
-its queue. Dismiss removes a result from the card.
-It does not stop or delete the worker. Resolve pending starts before
-moving the creator. Workers stay on the approved device until Move can
-carry their pinned model and creator link.
+**Starting one.**
 
-The worker starts with its approved brief, project instructions,
-applicable memories and creator identity. It has no copy of the
-creator's transcript. Deleting its creator leaves the worker running.
-A usage stop queues an informational message to the creator and keeps
-ordinary auto-continue. Only a user selection can replace a retired
-worker model.
+- **The agent proposes, the user starts.** `aitvaras_subchat_options` lists
+  devices, agents, models and efforts, and `aitvaras_propose_subchat` puts up a
+  card with a short, standalone brief. The user can change the brief, device,
+  agent, model, effort, permissions and, in a git project, the worktree. Every
+  subchat has a card of its own, several can wait at once (at most 8), and the
+  card comes in every mode, Full access included. No grant covers it and nothing
+  allows the next one.
+- **The user starts one alone:** "New subchat" in the chat's menu opens an empty
+  composer with the parent's settings. Sending the first message starts it. That
+  click is the user's, so there is no card.
+- **What it knows:** its brief, the project's instructions, applicable memories
+  and who its parent is. It gets no copy of the parent's transcript.
+- **Subscription limits** are listed apart from devices. Five-hour and weekly
+  observations include resets when known; passed resets and offline observations
+  are stale. The CLIs expose no reliable account identifier, so capacity is
+  never added across devices.
+- **Delivery.** An approved start waits on the parent's device and can be
+  cancelled until the other device claims it. That device checks the project and
+  its own model list; if the choice is gone, the card says so and asks for a new
+  proposal. A retry uses the same chat ID and returns the recorded outcome. The
+  brief is queued in the write that creates the chat, so an interruption before
+  the first turn loses nothing.
 
-After M1 revisit groups (#301) and an overview in the shared card system.
-Manual message forwarding and semantic search are deferred.
+**Permissions.**
+
+- **Never more than the parent, at any time.** A subchat's mode counts only up
+  to its parent's: when the parent goes back to Ask, its subchats ask too, from
+  the next call on. The mode picker greys what is above and says why. The
+  parent's Plan toggle (#133) holds for them as well: while the parent plans, a
+  subchat's plan can't be approved, and its card says why.
+- **A new subchat starts in Ask or Auto.** The user can pick Full access in it
+  while the parent has it, and it ends with the parent's at the latest.
+- **Always in the sandbox** (D31), also in Full access, with Pi, and when the user
+  started it with "New subchat". Leaving it isn't offered.
+- **On another device** the parent's last known mode and Plan toggle count. With Full access
+  travel its end and the mode that comes after it, and the subchat's device
+  applies both itself, also while the parent's device sleeps. A mode that isn't
+  known, the parent's or the one after Full access, counts as Ask.
+- Grants for a project apply as in every chat of it. Neither chat gets the
+  other's title grant, open cards or allowed hosts. Picking Full access in the
+  parent answers none of a subchat's cards.
+- **Restricted chats** ([local-models.md](local-models.md)): a subchat gets its
+  parent's mark with the brief, so a restricted parent can only start one on a
+  model that counts as local. A subchat that becomes restricted later reports
+  only its state to a parent on a cloud model, never its text. If the parent
+  becomes restricted later, its subchats on cloud models go on, but get nothing
+  from it any more: no message, no answer and no reason. Their questions and
+  proposals go straight to the user.
+
+**Talking to each other.** The start connects the two in both directions
+("Conversations", "Wake-ups"), so neither asks before a message. The connection
+lasts as long as the subchat has its parent, also while one of them is archived.
+It isn't in Settings → Permissions, because it ends only with one of the two.
+
+**Reports.** The app itself tells the parent what became of a subchat, whatever
+its agent did. No model writes them.
+
+| When | The parent gets | Wakes it |
+|---|---|---|
+| A turn is done | the final answer (up to 8 KB, then a pointer to the chat), changed files, time | yes |
+| It failed, or the agent process ended | the reason | yes |
+| Nothing for 2 minutes ("Is it really working?") | that it isn't responding, once | yes |
+| Usage limit | the limit, and when it goes on by itself | no |
+| Stopped, archived or deleted by the user | that, and which of the parent's messages it didn't read | no, unless the parent waits for an answer |
+
+- Each turn has one report, also after a restart or while the other device was
+  away: it is stored with the end of the turn and delivered like a message.
+- Several that wait are read in one turn. A paused or archived parent isn't woken;
+  it gets them when it goes on or is back.
+- A turn the user started in the subchat is reported too, but wakes nobody: the
+  user is there.
+- A report is quoted data (D19). It never counts as the user's word, for the
+  parent's agent or for the reviewer (D33).
+
+**Questions** of a subchat's agent go to the parent first.
+
+- The parent is woken with the question as quoted data. It answers with
+  `aitvaras_answer_subchat`, or passes it on with `aitvaras_ask_user`.
+- **It goes to the user** as soon as the parent passes it on, ends its turn
+  without an answer, or can't take it: paused, archived, at a limit, on a device
+  that is away, or on a model that may not see the text. The latest is 2 minutes
+  after it was asked, also when the parent is still busy.
+- The user can always open the subchat and answer first. The first answer
+  counts, and the other side sees who gave it.
+- The parent's answer reaches the subchat as the parent's, not as the user's. It
+  allows nothing.
+
+**Configuration proposals** (D16) of a subchat go the same way: the parent can
+turn one down with a reason or pass it on, with the same two tools. Only the user
+approves. Today a chat the user didn't start can't propose at all; a subchat can,
+because its proposals reach the user only this way.
+
+**Approvals and plans** go to the user at once, because an approval is never a
+model's to give (D14). The card appears in the subchat and in its parent, with
+the subchat's name on it. It is one card: answered in either place it is gone
+from both. The parent's agent sees only that its subchat waits for the user, and
+has no tool to answer. A device that may not use the subchat's device (D35)
+shows that it waits, without the card.
+
+**Following them.** While a subchat runs, waits or has something new, the parent
+shows a row for it above the composer: status, title, current step and time. A
+click opens it. The rows come from the app's own activity data. They cost no
+tokens, and the agent doesn't see them.
+
+**Stop, archive, delete.**
+
+- **Stop** in the parent stops only the parent. Its subchats go on, and their
+  reports wait until the parent goes on. **Stop all** stops the parent and every
+  subchat, on every device that can be reached, and says which it couldn't. It
+  also cancels approved starts that still wait for their device; open start cards
+  stay open.
+- **Archiving** the parent doesn't archive its subchats. They stand in the list
+  like normal chats until the parent is back. A subchat that is archived is never
+  woken: messages that wait for it fail, new ones fail at once, and the parent is
+  told. What waits for an archived parent stays until it is back.
+- **Deleting** the parent keeps them as normal chats that report to nobody. The
+  deletion gives them no new rights: each keeps the mode and the Plan toggle that
+  counted at that moment, and Full access ends. From then on they follow the rules
+  of any chat. One an agent proposed still counts as started by Aitvaras, so it
+  stays in the sandbox in a later Full access too (D31). The delete card says that the
+  subchats stay. Deleting a subchat leaves the parent.
+- **Move.** The parent can move between turns once no start is waiting. Its
+  subchats stay under it. A subchat stays on the device it was started on until
+  Move can carry its pinned model.
+- **Continue Here** from a copy of a subchat makes a normal chat.
+
+Only the user can replace a subchat's model after it is retired.
+
+After M1 revisit groups (#301). Manual message forwarding and semantic search
+are deferred.
 
 ## Git, worktrees, forge
 

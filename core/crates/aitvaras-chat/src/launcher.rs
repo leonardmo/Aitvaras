@@ -877,8 +877,13 @@ impl CliLauncher {
             let chat = chat.ok_or_else(|| LaunchError::Failed("Pi only runs chats".into()))?;
             spec.profile = self.pi_profile(chat.chat, mode)?;
             let model = spec.model.as_deref().unwrap_or_default();
-            let access = pi.models.access(model).await;
-            let (access, model) = access.map_err(LaunchError::Failed)?;
+            // Nothing was started yet, so a Stop can end the wait here.
+            let (access, model) = tokio::select! {
+                access = pi.models.access(model) => access.map_err(LaunchError::Failed)?,
+                () = chat.stopped.cancelled() => {
+                    return Err(LaunchError::Failed("It was stopped.".into()));
+                }
+            };
             spec.model_access = Some(access);
             answers = Some(model);
         }
@@ -1468,6 +1473,7 @@ mod tests {
             reviewer: None,
             model: String::new(),
             effort: String::new(),
+            stopped: tokio_util::sync::CancellationToken::new(),
         };
         let resume = || SessionStart::Resume {
             session: "00000000-0000-4000-8000-000000000001".into(),
@@ -1775,6 +1781,7 @@ mod mode_tests {
             reviewer: None,
             model: String::new(),
             effort: String::new(),
+            stopped: tokio_util::sync::CancellationToken::new(),
         };
         let cwd = Path::new("/home/user/project");
         let spec = async |chat: Option<&ChatLaunch>, resumed, reach: Reach| {
@@ -1916,6 +1923,7 @@ mod mode_tests {
             reviewer: None,
             model: model.into(),
             effort: effort.into(),
+            stopped: tokio_util::sync::CancellationToken::new(),
             edit_hook: None,
         };
         let cwd = Path::new("/home/user/project");
@@ -1992,7 +2000,6 @@ mod mode_tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     fn pi_chat(model: &str) -> ChatLaunch {
         ChatLaunch {
             mark: Default::default(),
@@ -2010,8 +2017,58 @@ mod mode_tests {
             reviewer: None,
             model: model.into(),
             effort: String::new(),
+            stopped: tokio_util::sync::CancellationToken::new(),
             edit_hook: None,
         }
+    }
+
+    /// A server that takes its time to load a model.
+    #[derive(Debug, Default)]
+    struct Loading(tokio::sync::Notify);
+
+    #[async_trait]
+    impl LocalModels for Loading {
+        async fn list(&self) -> Vec<ModelInfo> {
+            Vec::new()
+        }
+
+        async fn offer(&self, _model: &str) -> Offer {
+            Offer::Here
+        }
+
+        async fn counts_as_local(&self, _model: &str) -> Option<bool> {
+            Some(true)
+        }
+
+        async fn access(&self, _model: &str) -> Result<(ModelAccess, LaunchModel), String> {
+            self.0.notify_one();
+            std::future::pending().await
+        }
+    }
+
+    /// Stop ends the wait for a model that still loads.
+    #[tokio::test]
+    async fn a_stopped_launch_waits_for_no_model() {
+        let home = tempfile::tempdir().unwrap();
+        let models = Arc::new(Loading::default());
+        let mut launcher = CliLauncher::from_environment();
+        launcher.home = Some(home.path().to_owned());
+        let launcher = launcher.with_pi(std::env::current_exe().unwrap(), models.clone());
+        let chat = pi_chat("big:30b");
+        let launch = launcher.launch_chat(
+            AgentKind::Pi,
+            home.path(),
+            SessionStart::New,
+            LaunchMode::default(),
+            &chat,
+        );
+        let stop = async {
+            models.0.notified().await;
+            chat.stopped.cancel();
+        };
+        let both = async { tokio::join!(launch, stop).0 };
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(20), both);
+        assert!(ended.await.expect("it goes on waiting").is_err());
     }
 
     /// Chats on Pi: only with the program Aitvaras was given, never one
@@ -2182,6 +2239,7 @@ mod mode_tests {
             reviewer: None,
             model: String::new(),
             effort: String::new(),
+            stopped: tokio_util::sync::CancellationToken::new(),
         };
         let cwd = Path::new("/home/user/project");
         let mode = LaunchMode::default();

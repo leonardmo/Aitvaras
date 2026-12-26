@@ -180,7 +180,7 @@ How the list matches (`needs_allowed` in `aitvaras-commands`; #543):
   until they turn it off, as with every agent (`chat.md`, "Modes").
 - **Leaving the sandbox is a separate choice** in the same menu, with a warning
   that says what the agent can then reach. Only the user can make it, in a chat
-  they started, and the chat header says so. It is offered only
+  they started that isn't a subchat, and the chat header says so. It is offered only
   together with Full access and ends with it. When a chat in Full access changes
   between Pi and another agent, it goes back to its previous mode, so that
   nobody leaves the sandbox by picking a model.
@@ -474,7 +474,9 @@ Built in the core (#509).
   for one model only, another chat's can push it out at once, so it tries three
   times. A context that can't be read fails the request.
 - **One request per model at a time,** across all chats. Stop, or the end of
-  the launch, ends the request at the server too and frees the model. A
+  the launch, ends the request at the server too and frees the model. Stop also
+  ends the wait for a model that still loads, so the next message, another
+  agent or Delete doesn't wait for it. A
   launch can have four more requests waiting.
 - **The other ports stay closed.** The sandbox opens only the launch's own port
   now. When D31's localhost is built, the ports of the listed servers have to be
@@ -613,7 +615,9 @@ every way out goes through it:
   existed isn't restricted.
   Devices get restricted chats, their messages and Moves only in requests that an
   older version doesn't know.
-- Restricted chats start no workers, because those run only on cloud agents.
+- A restricted chat can start a subchat only on a model that counts as local
+  ([chat.md](chat.md), "Subchats"). Until #595 is built it starts none, because
+  subchats run only on cloud agents so far.
 
 Not covered: what the agent writes into the project's files and commits, and
 what it sends out where the user let it: outside the sandbox, or through an MCP

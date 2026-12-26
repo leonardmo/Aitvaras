@@ -411,6 +411,10 @@ pub struct FakeLauncher {
     pub silent: std::sync::atomic::AtomicBool,
     /// Where chats on Pi get their models; `None`: from `models`.
     pub local: Mutex<Option<Arc<dyn aitvaras_chat::LocalModels>>>,
+    /// Chat launches wait for their model until they are stopped.
+    pub loading: std::sync::atomic::AtomicBool,
+    /// How many did.
+    pub loads: std::sync::atomic::AtomicUsize,
 }
 
 impl FakeLauncher {
@@ -465,6 +469,11 @@ impl Launcher for FakeLauncher {
         mode: aitvaras_chat::LaunchMode,
         chat: &aitvaras_chat::ChatLaunch,
     ) -> Result<aitvaras_chat::Launched, LaunchError> {
+        if self.loading.load(std::sync::atomic::Ordering::SeqCst) {
+            self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            chat.stopped.cancelled().await;
+            return Err(LaunchError::Failed("It was stopped.".into()));
+        }
         if let Some(hook) = &chat.edit_hook {
             self.edit_hooks.lock().unwrap().push(hook.clone());
         }
