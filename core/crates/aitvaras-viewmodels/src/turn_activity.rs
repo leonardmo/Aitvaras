@@ -784,14 +784,16 @@ impl Turn<'_> {
                     commands += u32::from(ran && command);
                     memories += u32::from(call.remembers && call.state == ToolRowState::Succeeded);
                     if ran {
-                        if alerts.len() < MAX_FACTS {
-                            alerts.extend(
-                                call.flagged.as_ref().map(|why| {
-                                    format!("The reviewer would have stopped this: {why}")
-                                }),
-                            );
+                        // One line per call: the reviewer's says more.
+                        match &call.flagged {
+                            Some(why) if alerts.len() < MAX_FACTS => {
+                                alerts.push(format!("The reviewer would have stopped this: {why}"))
+                            }
+                            Some(_) => {}
+                            None => {
+                                warned.add(&call.warnings, call.state == ToolRowState::Failed);
+                            }
                         }
-                        warned.add(&call.warnings, call.state == ToolRowState::Failed);
                     }
                     entries.push(ActivityEntry {
                         seq: *seq,
@@ -2019,6 +2021,8 @@ mod tests {
         };
         let mut warned = tool("Bash", "succeeded", "scp a b:");
         warned["flagged"] = json!("It copies the database.");
+        // Its red line says it all: not counted again.
+        warned["warnings"] = json!(["sends_data"]);
         let mut looks_risky = tool("Bash", "succeeded", "rm -rf build");
         looks_risky["warnings"] = json!(["deletes_files"]);
         let mut goes_on = tool("Bash", "succeeded", "make check");

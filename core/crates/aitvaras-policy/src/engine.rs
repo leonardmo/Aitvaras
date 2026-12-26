@@ -635,7 +635,8 @@ impl Engine {
             _ => {}
         }
         // The reviewer, where the rule uses its verdict (D33).
-        let mut blocked = (mode == Mode::Auto).then(|| tool.unreviewed()).flatten();
+        // A call too long to check says so in every mode.
+        let mut blocked = tool.unreviewed();
         // A released call isn't reviewed: its answer is taken already.
         let review =
             match reviewer.filter(|_| !released && reviews(mode, definition.risk, always_asks)) {

@@ -332,6 +332,20 @@ async fn an_action_too_long_for_the_reviewer_is_a_card_unasked() {
     assert_eq!(agent.answers().len(), 1);
 }
 
+/// The rules read only a command's start, and the card shows only a few
+/// lines at first, so the card says it wasn't checked, in Ask as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_too_long_for_the_rules_says_so_in_ask() {
+    let (s, _fake, _chat, agent) = chat(Mode::Ask, Says::NoReviewer).await;
+    let command = format!("true {}\nrm -rf ~", "x".repeat(70_000));
+    request(&agent, "r1", "Bash", json!({ "command": command }));
+    let card = s.pending_card().await;
+    assert_eq!(
+        card.blocked.as_deref(),
+        Some(aitvaras_model::TOO_LONG_TO_REVIEW)
+    );
+}
+
 /// A project grant for the agent's shell never covers D30's fixed list or
 /// a command it can't read in Auto: they ask whatever was granted, and
 /// the reviewer never sees them, while an ordinary command still goes to

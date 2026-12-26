@@ -32,7 +32,9 @@ pub(crate) fn turn_off_useless(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError>
 fn is_useless(grant: &Grant, ours: &[ToolDefinition]) -> bool {
     if let Some(entry) = AllowedCommand::from_tool(&grant.tool) {
         // A command the list can't cover: a rule now warns about it.
-        return needs_allowed(&entry.command, &Place::new(Path::new(&entry.folder)))
+        // From the root, where no path is outside: the entry also counts in
+        // the folder's worktrees, and what is outside depends on which.
+        return needs_allowed(&entry.command, &Place::new(Path::new("/")))
             .is_none_or(|needed| needed != [entry.command]);
     }
     let agent = [AgentKind::Claude, AgentKind::Codex, AgentKind::Pi]
@@ -118,6 +120,8 @@ mod tests {
             grant(&definition(AgentKind::Pi, "write")),
             listed("npm test"),
             listed("npm run 'a b' -- --watch"),
+            // Allowed in a worktree of the folder, by its whole path.
+            listed("mkdir /work/worktrees/site/build"),
             // Unknown here: it may work on another device or version.
             Grant {
                 project: ProjectId::GENERAL,

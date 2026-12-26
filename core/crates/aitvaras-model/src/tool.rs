@@ -245,8 +245,8 @@ pub trait Tool: Send + Sync + fmt::Debug {
         Vec::new()
     }
 
-    /// Why the Auto reviewer can't judge this call, for the card of a call
-    /// that always asks (D33). It never changes what the policy decides,
+    /// Why nothing could check this call, neither the fixed rules (D30) nor
+    /// the Auto reviewer (D33), for its card in any mode. It never changes what the policy decides,
     /// except that such a card offers no project grant.
     fn unreviewed(&self) -> Option<String> {
         None

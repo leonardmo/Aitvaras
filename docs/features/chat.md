@@ -350,7 +350,9 @@ issues from that app that are still wanted.
     blocked card says "The reviewer stopped this" with the reason, above
     the call. A call too long for the reviewer has a card with a quiet note
     instead ("Too long to check automatically. Please look at it
-    yourself."): nothing was judged, so nothing was stopped. A waiting card
+    yourself."): nothing was judged, so nothing was stopped. In every mode a
+    command over 64 KB has it too, since the fixed warnings read only that
+    much. A waiting card
     holds the whole call, so there is something to look at. A gateway call's row comes from the CLI, so its review shows
     above the composer instead: "Reviewing Save a memory, quick check" with
     the time so far.
@@ -631,11 +633,13 @@ and the new chat's come back, the latter with what was picked for it.
     warning; a command with a card has its own entry.
   - A command that runs over `ssh` says "Runs on another computer" and the
     name the command gives, instead of "Works outside the project folder". The
-    name is left out when it isn't a plain host name, or when options such as
-    `HostName` or `ProxyCommand` can lead somewhere else.
+    name is left out when it isn't a plain host name, and with every option that
+    isn't known to lead to that same computer. `ssh` to this machine itself
+    "Works outside the project folder".
   - A finished turn's summary counts them in one quiet line, without the
     commands. Red there is only what the reviewer would have stopped, and
-    commands with a warning that failed.
+    commands with a warning that failed. A command the reviewer would have
+    stopped is only in that line, not counted again.
   - Temporary folders don't count as outside the project. Uploads to this
     machine itself don't count as sending data out. A script's contents, or
     a command a program only builds while running, can't be seen.

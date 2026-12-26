@@ -297,15 +297,22 @@ impl Scan<'_> {
                 }
             }
             "ssh" => {
-                let rest = after_options(args, SSH_WITH_VALUE);
-                if let Some((host, command)) = rest.split_first() {
-                    if self.place.folder.is_some() {
-                        let options = &args[..args.len() - rest.len()];
-                        self.computers.push(computer(options, host));
-                    }
-                    // Its paths are the other machine's.
+                if let Some(Ssh { name, command }) = Ssh::read(args) {
+                    // It starts in the home folder there. On this machine
+                    // that is outside the project; elsewhere, paths are the
+                    // other machine's.
                     let here = self.cwd.take();
-                    let elsewhere = std::mem::replace(&mut self.elsewhere, true);
+                    let elsewhere = self.elsewhere;
+                    if name.as_deref().is_some_and(is_this_machine) {
+                        if self.place.folder.is_some() {
+                            self.warn(OutsideProject);
+                        }
+                    } else {
+                        if self.place.folder.is_some() {
+                            self.computers.push(name);
+                        }
+                        self.elsewhere = true;
+                    }
                     self.joined(command);
                     self.elsewhere = elsewhere;
                     self.cwd = here;
@@ -816,18 +823,6 @@ fn operands<'w>(
     })
 }
 
-/// What follows the options, of which `with_value` take one.
-fn after_options<'w>(args: &'w [Word], with_value: &str) -> &'w [Word] {
-    let mut at = 0;
-    while let Some(arg) = args.get(at)
-        && arg.text.len() > 1
-        && arg.text.starts_with('-')
-    {
-        at += 1 + usize::from(takes_next(&arg.text, with_value));
-    }
-    args.get(at..).unwrap_or_default()
-}
-
 /// Whether a short option is set, alone or in a cluster (`-fu`). Letters
 /// after one in `with_value` are its value.
 fn flag(args: &[Word], letter: char, with_value: &str) -> bool {
@@ -843,23 +838,110 @@ fn flag(args: &[Word], letter: char, with_value: &str) -> bool {
 }
 
 /// `ssh`'s options with a value.
-const SSH_WITH_VALUE: &str = "BbcDEeFIiJLlmOopQRSWw";
+const SSH_WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpQRSWw";
+/// Its options that never lead to another computer than the one named.
+/// Any other leaves the name out: another settings file, an open connection
+/// (`-S`), a forward of the input (`-W`), or one a later `ssh` adds.
+const SSH_SAME_COMPUTER: &str = "46AaCfgKkMNnqsTtVvXxYyBbcDEeIiJLlmpRw";
+/// The same for `-o`, in lower case.
+const SSH_SAME_COMPUTER_SETTINGS: &[&str] = &[
+    "addkeystoagent",
+    "batchmode",
+    "compression",
+    "connectionattempts",
+    "connecttimeout",
+    "exitonforwardfailure",
+    "forwardagent",
+    "identitiesonly",
+    "identityfile",
+    "loglevel",
+    "passwordauthentication",
+    "port",
+    "preferredauthentications",
+    "requesttty",
+    "serveralivecountmax",
+    "serveraliveinterval",
+    "stricthostkeychecking",
+    "user",
+    "userknownhostsfile",
+];
 
-/// The host `ssh` names, without its user and port. `None` when it isn't
-/// written out, or when an option can lead to another one.
-fn computer(options: &[Word], host: &Word) -> Option<String> {
-    let redirected = flag(options, 'F', &SSH_WITH_VALUE.replace('F', ""))
-        || options.iter().any(|option| {
-            let option = option.text.to_ascii_lowercase();
-            !option.is_ascii() || option.contains("hostname") || option.contains("proxycommand")
-        });
-    if redirected || !host.literal {
+/// What an `ssh` call says.
+struct Ssh<'w> {
+    /// The computer's name. `None` when it isn't written out, or when an
+    /// option can lead to another one.
+    name: Option<String>,
+    /// What runs there.
+    command: &'w [Word],
+}
+
+impl<'w> Ssh<'w> {
+    /// Reads the arguments as `ssh` does: options may also follow the host,
+    /// up to `--`. `None` without a host.
+    fn read(args: &'w [Word]) -> Option<Self> {
+        let mut host = None;
+        let mut same = true;
+        let mut ended = false;
+        let mut at = 0;
+        while let Some(arg) = args.get(at) {
+            if !ended && arg.text == "--" {
+                ended = true;
+            } else if !ended && arg.text.len() > 1 && arg.text.starts_with('-') {
+                let value = takes_next(&arg.text, SSH_WITH_VALUE)
+                    .then(|| args.get(at + 1))
+                    .flatten();
+                same &= keeps_computer(arg, value);
+                at += usize::from(value.is_some());
+            } else if host.is_none() {
+                host = Some(arg);
+            } else {
+                break;
+            }
+            at += 1;
+        }
+        Some(Ssh {
+            name: host.map(|host| same.then(|| host_name(host)).flatten())?,
+            command: args.get(at..).unwrap_or_default(),
+        })
+    }
+}
+
+/// Whether an option, or several in one word, surely leaves `ssh` going to
+/// the computer it names.
+fn keeps_computer(option: &Word, next: Option<&Word>) -> bool {
+    // A variable or a pattern can become other words.
+    let plain = |word: &Word| word.literal && !word.text.contains(['*', '?', '[', '{']);
+    if !plain(option) || !next.is_none_or(plain) {
+        return false;
+    }
+    let letters = option.text.trim_start_matches('-');
+    for (at, letter) in letters.char_indices() {
+        if letter == 'o' {
+            let attached = &letters[at + 1..];
+            let setting = next.map_or(attached, |next| next.text.as_str());
+            let key = setting.split(['=', ' ']).next().unwrap_or_default();
+            return !setting.contains(char::is_control)
+                && SSH_SAME_COMPUTER_SETTINGS.contains(&key.to_ascii_lowercase().as_str());
+        }
+        if !SSH_SAME_COMPUTER.contains(letter) {
+            return false;
+        }
+        if SSH_WITH_VALUE.contains(letter) {
+            return true;
+        }
+    }
+    true
+}
+
+/// The host in `ssh`'s destination, without its user and port.
+fn host_name(host: &Word) -> Option<String> {
+    if !host.literal {
         return None;
     }
     let text = host.text.as_str();
     let url = text.strip_prefix("ssh://");
     let text = url.unwrap_or(text);
-    let text = text.split('/').next().unwrap_or_default();
+    // The user ends at the last `@` and can hold anything, also a `/`.
     let text = text.rsplit_once('@').map_or(text, |(_, host)| host);
     let name = if let Some(rest) = text.strip_prefix('[') {
         rest.split(']').next().unwrap_or_default()
@@ -905,14 +987,19 @@ fn is_local(urls: &[&Word]) -> bool {
             }
             let host = host.split(':').next().unwrap_or_default();
             // httpie's `:3000/path`.
-            (host.is_empty() && rest.starts_with(':'))
-                || host == "localhost"
-                || host.ends_with(".localhost")
-                || host == "0.0.0.0"
-                || host
-                    .parse::<std::net::Ipv4Addr>()
-                    .is_ok_and(|ip| ip.is_loopback())
+            (host.is_empty() && rest.starts_with(':')) || is_this_machine(host)
         })
+}
+
+/// Whether a host's name or address is this machine.
+fn is_this_machine(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "0.0.0.0"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// The file name a URL is saved under.

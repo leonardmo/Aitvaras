@@ -129,6 +129,8 @@ call. The card takes the risk tone.
 A call **too long for the reviewer** starts with a note instead: an eye,
 "Too long to check automatically. Please look at it yourself." in secondary
 text on the card's well. It judged nothing, so the card keeps its usual tone.
+A command longer than the fixed warnings read (64 KB) shows the same note in every
+mode, since a warning could be missing.
 
 ## Stopped row
 

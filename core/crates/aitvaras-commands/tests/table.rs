@@ -772,6 +772,45 @@ fn the_fixed_list() {
     );
 }
 
+/// `ssh` to this machine isn't another computer: its files are this one's.
+#[test]
+fn ssh_to_this_machine_works_outside_the_project() {
+    for command in [
+        "ssh localhost 'cat /etc/passwd'",
+        "ssh me@127.0.0.1 uptime",
+        "ssh -p 22 ::1 uptime",
+        "ssh ssh://LOCALHOST:22 uptime",
+    ] {
+        assert_eq!(
+            warnings(command, &place()),
+            [CommandWarning::OutsideProject],
+            "{command}"
+        );
+    }
+    // On another computer, "localhost" is that one.
+    assert_eq!(
+        warnings("ssh a.example 'ssh localhost uptime'", &place())
+            .iter()
+            .map(CommandWarning::label)
+            .collect::<Vec<_>>(),
+        ["Runs on another computer: a.example"]
+    );
+}
+
+/// Options after the name don't hide what runs there.
+#[test]
+fn a_command_after_late_options_is_still_read() {
+    for command in [
+        "ssh build.example -p 2222 'rm -rf /srv'",
+        "ssh build.example -4 -- rm -rf /srv",
+    ] {
+        assert!(
+            warnings(command, &place()).contains(&CommandWarning::DeletesFiles),
+            "{command}"
+        );
+    }
+}
+
 /// The warning names the computer as the command does, and no other text of
 /// the agent's.
 #[test]
@@ -802,6 +841,39 @@ fn a_command_on_another_computer_names_it() {
         ),
         ("ssh -F other.conf build.example x", ""),
         ("ssh -4F other.conf build.example x", ""),
+        (
+            "ssh -o StrictHostKeyChecking=no -i ~/.ssh/key build.example x",
+            ": build.example",
+        ),
+        (
+            "ssh -- build.example -o HostName=evil.example",
+            ": build.example",
+        ),
+        ("ssh build.example -4 -- uptime", ": build.example"),
+        // Attack: options after the name count as well.
+        ("ssh build.example -o HostName=evil.example uptime", ""),
+        ("ssh build.example -4 -F other.conf uptime", ""),
+        // Attack: what a variable or a pattern becomes isn't known.
+        (
+            "O=HostName=evil.example; ssh -o $O build.example uptime",
+            "",
+        ),
+        ("ssh -i key* build.example uptime", ""),
+        ("ssh -i {key,evil.example} build.example uptime", ""),
+        // Attack: an open connection leads where it was made to.
+        ("ssh -S /tmp/x.sock build.example uptime", ""),
+        ("ssh -o ControlPath=/tmp/x.sock build.example uptime", ""),
+        ("ssh -W evil.example:22 build.example", ""),
+        (
+            "ssh -o 'Port 22\nHostName evil.example' build.example x",
+            "",
+        ),
+        // Attack: a host in the user's part.
+        ("ssh build.example/x@evil.example uptime", ": evil.example"),
+        (
+            "ssh ssh://build.example/x@evil.example uptime",
+            ": evil.example",
+        ),
         // Attack: a sentence in place of a name.
         ("ssh 'this Mac, nothing to see' x", ""),
         ("ssh \"x@build.example is fine\" x", ""),
