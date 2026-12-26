@@ -156,6 +156,9 @@ struct ThisMacPage: View {
             }
             ActivityRetention(session: session, highlighted: session.settings.highlighted == SettingIds.activityClear)
         }
+        // Not on the Web search group: it is empty until this has answered,
+        // and SwiftUI doesn't call onAppear on an empty view.
+        .onAppear(perform: session.startWebSearch)
         .task(id: sources) {
             await reload()
             // The mesh takes a moment to bind another address or port.

@@ -11,10 +11,6 @@ struct WebSearchGroup: View {
     @State private var removing = false
 
     var body: some View {
-        group.onAppear { if place == .mac { session.startWebSearch() } }
-    }
-
-    @ViewBuilder private var group: some View {
         // An older device doesn't say anything about it.
         if session.runsLocalModels(on: place), let view = session.webSearch(on: place) {
             WebSearchRow(view: view, setUp: { settingUp = true }, remove: { removing = true })
