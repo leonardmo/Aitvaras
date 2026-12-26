@@ -17,10 +17,10 @@ enum HostedState: Equatable {
             self = .busy
         } else if let problem {
             self = .step(.failed(problem))
-        } else if connection == .needsKey {
-            self = .step(.keys(["Authorization"]))
-        } else if case .failed(let problem) = connection {
-            self = .step(.failed(problem))
+        } else if case .needsKey(let problem) = connection {
+            self = .step(.keys(["Authorization"], problem: problem))
+        } else if case .failed(let problem, let hasKey) = connection {
+            self = .step(.failed(problem, keys: hasKey ? ["Authorization"] : [], saved: hasKey))
         } else if let signIn, signIn.status != .signedIn {
             self = .step(ConnectStep(signIn))
         } else if case .connected(let tools) = connection {

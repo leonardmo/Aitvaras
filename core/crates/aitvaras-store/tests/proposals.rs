@@ -3,7 +3,9 @@
 mod common;
 
 use aitvaras_model::settings::id;
-use aitvaras_model::{ChatId, McpTransport, ProjectId, Provenance, SettingValue, Trigger};
+use aitvaras_model::{
+    ChatId, ConnectProblem, McpTransport, ProjectId, Provenance, SettingValue, Trigger,
+};
 use aitvaras_store::chats::{self, NewChat};
 use aitvaras_store::proposals::{self, ChangeRequest, Decision, Scope, Status, Transport};
 use aitvaras_store::{Store, StoreError, mcp, ops, settings};
@@ -476,13 +478,13 @@ fn a_hosted_servers_key_comes_later_or_never() {
             })
         })
     };
-    let failed = |asks| {
+    let failed = |problem: ConnectProblem| {
         store
-            .write_blocking(move |ctx| proposals::checked(ctx, id, server, Err(asks)))
+            .write_blocking(move |ctx| proposals::checked(ctx, id, server, Err(problem)))
             .unwrap();
     };
     assert!(add().is_err(), "not checked yet");
-    failed(Some(proposals::Asks::SignIn));
+    failed(ConnectProblem::SignInNeeded);
     assert!(add().is_err(), "it has a browser sign-in");
     store
         .write_blocking(move |ctx| proposals::ask_for_key(ctx, id, server))
@@ -495,18 +497,99 @@ fn a_hosted_servers_key_comes_later_or_never() {
     });
     assert!(lost.is_err() && headers().is_empty());
     assert_eq!(review().asks, Some(proposals::Asks::Key));
+    assert_eq!(review().problem, Some(ConnectProblem::KeyMissing));
 
     add().unwrap();
     assert_eq!(headers()[0].value, SettingValue::Secret);
-    assert_eq!(review().asks, None);
+    assert_eq!((review().asks, review().problem), (None, None));
     let waits = store
         .read(|conn| proposals::waiting_for(conn, server))
         .unwrap();
     assert_eq!(waits.unwrap().id, id);
     // A wrong key: it can be entered again, still as one header.
-    failed(Some(proposals::Asks::Key));
+    failed(ConnectProblem::KeyRefused);
+    assert_eq!(review().asks, Some(proposals::Asks::Key));
+    assert_eq!(review().problem, Some(ConnectProblem::KeyRefused));
     add().unwrap();
     assert_eq!(headers().len(), 1);
+    // It wanted a sign-in, has none, and the key was already there.
+    failed(ConnectProblem::SignInNeeded);
+    store
+        .write_blocking(move |ctx| proposals::ask_for_key(ctx, id, server))
+        .unwrap();
+    assert_eq!(review().problem, Some(ConnectProblem::KeyRefused));
+    // Any other failure doesn't ask for a key, but one can be entered.
+    for problem in [
+        ConnectProblem::Timeout,
+        ConnectProblem::Status(500),
+        ConnectProblem::Status(400),
+        ConnectProblem::SecretsLocked,
+    ] {
+        failed(problem.clone());
+        assert_eq!((review().asks, review().problem), (None, Some(problem)));
+        add().unwrap();
+    }
+}
+
+/// The agent named a header of its own for the key, and none is saved yet: a
+/// server that turns the request down probably wants it.
+#[test]
+fn a_named_key_is_asked_for_when_the_server_refuses() {
+    let (_dir, store, chat) = fixture();
+    let proposal = |named: &str| {
+        let id = stage(
+            &store,
+            chat,
+            named,
+            vec![ChangeRequest::AddMcpServer {
+                name: named.to_lowercase(),
+                transport: Transport::Http {
+                    url: "https://mcp.example.org/".into(),
+                    headers: vec![proposals::Field {
+                        name: named.into(),
+                        public_value: None,
+                    }],
+                },
+                scope: Scope::AllProjects,
+                runs_on: proposals::RunsOn::EveryDevice,
+                tool_marks: Default::default(),
+            }],
+        )
+        .unwrap();
+        decide(&store, id, 1, true).unwrap();
+        id
+    };
+    let read = |id| {
+        let found = store.read(|conn| proposals::get(conn, id));
+        found.unwrap().unwrap()
+    };
+    let after = |id, problem| {
+        let server = read(id).servers[0].id;
+        store
+            .write_blocking(move |ctx| proposals::checked(ctx, id, server, Err(problem)))
+            .unwrap();
+        let now = read(id);
+        (now.servers[0].asks, now.takes_key(&now.servers[0]))
+    };
+    let (own, common) = (proposal("X-Example-Key"), proposal("Authorization"));
+    let key = Some(proposals::Asks::Key);
+    assert_eq!(after(own, ConnectProblem::Status(400)), (key, true));
+    assert_eq!(after(own, ConnectProblem::Status(503)), (None, true));
+    assert_eq!(after(own, ConnectProblem::Timeout), (None, true));
+    assert_eq!(after(common, ConnectProblem::Status(400)), (None, false));
+}
+
+/// A proposal from before checks kept a reason.
+#[test]
+fn a_failed_check_without_a_reason_still_loads() {
+    let old = r#"{"id":"00000000-0000-0000-0000-00000000000b","name":"tracker",
+        "check":"Failed","hosted":true,"keys":["Authorization"],"asks":"Key"}"#;
+    let review: proposals::ServerReview = serde_json::from_str(old).unwrap();
+    assert_eq!(review.check, proposals::ServerCheck::Failed);
+    assert_eq!(
+        (review.asks, review.problem),
+        (Some(proposals::Asks::Key), None)
+    );
 }
 
 /// The user approves what the card shows, so nothing in it may hide.

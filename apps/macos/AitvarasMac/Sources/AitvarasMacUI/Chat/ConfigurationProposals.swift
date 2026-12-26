@@ -235,7 +235,7 @@ struct ConfigurationProposalCard: View {
                 try await target?.decide(proposal, approve: approve, credentials: fields)
                 credentials.removeAll()
             } catch {
-                self.error = error.localizedDescription
+                self.error = AppSession.describe(error)
             }
         }
     }
@@ -305,14 +305,20 @@ private struct ConfigurationServerReview: View {
                 .buttonStyle(.aitvaras(.primary))
                 .disabled(working)
             default:
-                Text(server.status == "failed" ? "Connection check failed." : "Waiting for a connection check.")
+                Text(verbatim: message)
                 Button("Check Connection") { submit(nil) }
                     .buttonStyle(.aitvaras(.secondary))
                     .disabled(working)
             }
-            if let error {
+            if let error, server.status != "failed" {
                 Text(error).foregroundStyle(.red)
             }
+    }
+
+    /// One message: a new error takes the place of the last check's.
+    private var message: String {
+        guard server.status == "failed" else { return "Waiting for a connection check." }
+        return error ?? server.problem ?? "Connection check failed."
     }
 
     private func riskName(_ mark: ToolMarkKind) -> String {
@@ -335,7 +341,7 @@ private struct ConfigurationServerReview: View {
             do {
                 try await work()
             } catch {
-                self.error = error.localizedDescription
+                self.error = AppSession.describe(error)
             }
         }
     }

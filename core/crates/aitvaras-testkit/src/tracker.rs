@@ -167,6 +167,29 @@ async fn serve(stream: TcpStream, handler: Handler, log: Arc<Mutex<Vec<Request>>
 
 // ---- The fake sign-in service and MCP server ------------------------------
 
+/// What the MCP server answers one method with instead. `{token}` in the body
+/// becomes the token it got.
+#[derive(Clone, Debug)]
+pub struct Instead {
+    pub method: &'static str,
+    pub status: &'static str,
+    pub kind: &'static str,
+    pub body: &'static str,
+    pub delay: Duration,
+}
+
+impl Instead {
+    pub fn status(method: &'static str, status: &'static str) -> Self {
+        Self {
+            method,
+            status,
+            kind: "text/plain",
+            body: "",
+            delay: Duration::ZERO,
+        }
+    }
+}
+
 /// What the fakes do; a test changes a field to misbehave.
 #[derive(Clone, Debug)]
 pub struct Behaviour {
@@ -211,6 +234,8 @@ pub struct Behaviour {
     pub calls_need_sign_in: bool,
     /// The scope the server wants for the call (403 without it).
     pub wants_scope: Option<String>,
+    /// One method fails, for a request that is allowed in.
+    pub instead: Option<Instead>,
     /// PKCE challenges by code, as the sign-in page saw them.
     pub codes: HashMap<String, String>,
     pub issued: u32,
@@ -240,6 +265,7 @@ impl Default for Behaviour {
             destructive: false,
             calls_need_sign_in: false,
             wants_scope: None,
+            instead: None,
             codes: HashMap::new(),
             issued: 0,
         }
@@ -477,6 +503,16 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
         return Response::empty("405 Method Not Allowed");
     }
     let asked: Value = serde_json::from_str(&request.body).unwrap();
+    if let Some(instead) = &b.instead
+        && asked["method"] == instead.method
+    {
+        return Response {
+            status: instead.status,
+            headers: vec![("Content-Type", instead.kind.into())],
+            body: instead.body.replace("{token}", &token),
+            delay: instead.delay,
+        };
+    }
     if asked["id"].is_null() {
         return Response::empty("202 Accepted");
     }

@@ -6,11 +6,12 @@ import XCTest
 @MainActor
 final class ConnectTests: XCTestCase {
     private func server(
-        _ status: String, needsSignIn: Bool = false, keys: [String] = [], tools: [String] = []
+        _ status: String, needsSignIn: Bool = false, keys: [String] = [], tools: [String] = [],
+        problem: String? = nil, otherKeys: [String] = [], hasKey: Bool = false
     ) -> ProposalServerView {
         ProposalServerView(
             id: "s", name: "Tracker", status: status, tools: tools.map { ToolMarkView(tool: $0, mark: .read) },
-            hosted: true, needsSignIn: needsSignIn, keys: keys)
+            hosted: true, needsSignIn: needsSignIn, keys: keys, otherKeys: otherKeys, hasKey: hasKey, problem: problem)
     }
 
     private func signIn(_ status: McpSignInStatus, problem: String? = nil) -> McpSignIn {
@@ -83,6 +84,28 @@ final class ConnectTests: XCTestCase {
         XCTAssertTrue(ConnectSteps.advice("http://127.0.0.1:4000/mcp").contains("127.0.0.1:4000 can use"))
     }
 
+    func testAFailedCheckSaysWhyOnce() {
+        let refused = ConnectStep(server("failed", keys: ["X-Key"], problem: "Refused."), signIn: nil, here: true)
+        XCTAssertNotEqual(refused, .keys(["X-Key"]), "a refused key differs from the first empty field")
+        XCTAssertEqual(ConnectSteps.message(refused, error: nil, busy: false), "Refused.")
+        XCTAssertNil(ConnectSteps.message(.keys(["X-Key"]), error: nil, busy: false))
+        // Until the next click, and then the newer reason alone.
+        XCTAssertNil(ConnectSteps.message(refused, error: nil, busy: true))
+        XCTAssertEqual(ConnectSteps.message(refused, error: "Offline.", busy: false), "Offline.")
+
+        XCTAssertEqual(
+            ConnectStep(
+                server("failed", problem: "Too slow.", otherKeys: ["X-Key"], hasKey: true), signIn: nil, here: true),
+            .failed("Too slow.", keys: ["X-Key"], saved: true))
+        XCTAssertEqual(
+            ConnectStep(server("failed"), signIn: nil, here: true), .failed("The server didn't answer as expected."),
+            "a proposal from before reasons were kept")
+    }
+
+    func testACoreErrorShowsItsWordsOnly() {
+        XCTAssertEqual(AppSession.describe(CoreError.Invalid(message: "Enter the server's key.")), "Enter the server's key.")
+    }
+
     func testAProblemReadsAsASentence() {
         XCTAssertEqual(ConnectSteps.sentence("the sign-in was cancelled"), "The sign-in was cancelled.")
         XCTAssertEqual(ConnectSteps.sentence("It failed."), "It failed.")
@@ -100,7 +123,13 @@ final class ConnectTests: XCTestCase {
         // A sign-in that ended wins over an earlier success.
         XCTAssertEqual(state(signIn(.again), .connected(tools: 2)), .step(.signIn(again: true)))
         // The failed sign-in only says it has none.
-        XCTAssertEqual(state(signIn(.failed), .needsKey), .step(.keys(["Authorization"])))
+        XCTAssertEqual(state(signIn(.failed), .needsKey(problem: nil)), .step(.keys(["Authorization"])))
+        XCTAssertEqual(
+            state(nil, .needsKey(problem: "Refused.")), .step(.keys(["Authorization"], problem: "Refused.")))
+        XCTAssertEqual(
+            state(nil, .failed(problem: "Too slow.", hasKey: true)),
+            .step(.failed("Too slow.", keys: ["Authorization"], saved: true)))
+        XCTAssertEqual(state(nil, .failed(problem: "Too slow.", hasKey: false)), .step(.failed("Too slow.")))
         XCTAssertEqual(state(problem: "Offline"), .step(.failed("Offline")))
     }
 }

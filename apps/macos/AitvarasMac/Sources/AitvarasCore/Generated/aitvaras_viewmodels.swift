@@ -11359,6 +11359,20 @@ public struct ProposalServerView: Equatable, Hashable {
      * Header names to ask a key for: only when it has no browser sign-in.
      */
     public var keys: [String]
+    /**
+     * Header names of a key the user may enter instead of trying again:
+     * the check failed, and not because of a key.
+     */
+    public var otherKeys: [String]
+    /**
+     * `other_keys` replaces a key that is saved.
+     */
+    public var hasKey: Bool
+    /**
+     * Why the check failed, as a sentence of Aitvaras's own. Not there
+     * where the step itself says it: a sign-in, or a first key.
+     */
+    public var problem: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11372,7 +11386,18 @@ public struct ProposalServerView: Equatable, Hashable {
          */needsSignIn: Bool, 
         /**
          * Header names to ask a key for: only when it has no browser sign-in.
-         */keys: [String]) {
+         */keys: [String], 
+        /**
+         * Header names of a key the user may enter instead of trying again:
+         * the check failed, and not because of a key.
+         */otherKeys: [String], 
+        /**
+         * `other_keys` replaces a key that is saved.
+         */hasKey: Bool, 
+        /**
+         * Why the check failed, as a sentence of Aitvaras's own. Not there
+         * where the step itself says it: a sign-in, or a first key.
+         */problem: String?) {
         self.id = id
         self.name = name
         self.status = status
@@ -11380,6 +11405,9 @@ public struct ProposalServerView: Equatable, Hashable {
         self.hosted = hosted
         self.needsSignIn = needsSignIn
         self.keys = keys
+        self.otherKeys = otherKeys
+        self.hasKey = hasKey
+        self.problem = problem
     }
 
     
@@ -11404,7 +11432,10 @@ public struct FfiConverterTypeProposalServerView: FfiConverterRustBuffer {
                 tools: FfiConverterSequenceTypeToolMarkView.read(from: &buf), 
                 hosted: FfiConverterBool.read(from: &buf), 
                 needsSignIn: FfiConverterBool.read(from: &buf), 
-                keys: FfiConverterSequenceString.read(from: &buf)
+                keys: FfiConverterSequenceString.read(from: &buf), 
+                otherKeys: FfiConverterSequenceString.read(from: &buf), 
+                hasKey: FfiConverterBool.read(from: &buf), 
+                problem: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -11416,6 +11447,9 @@ public struct FfiConverterTypeProposalServerView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.hosted, into: &buf)
         FfiConverterBool.write(value.needsSignIn, into: &buf)
         FfiConverterSequenceString.write(value.keys, into: &buf)
+        FfiConverterSequenceString.write(value.otherKeys, into: &buf)
+        FfiConverterBool.write(value.hasKey, into: &buf)
+        FfiConverterOptionString.write(value.problem, into: &buf)
     }
 }
 
@@ -16482,10 +16516,15 @@ public enum McpConnection: Equatable, Hashable {
      */
     case signIn
     /**
-     * It has no browser sign-in, so it takes a key.
+     * It has no browser sign-in, so it takes a key. `problem` is there when
+     * it refused the one it got.
      */
-    case needsKey
-    case failed(problem: String
+    case needsKey(problem: String?
+    )
+    case failed(problem: String, 
+        /**
+         * It has one key, which `set_mcp_server_key` replaces.
+         */hasKey: Bool
     )
 
 
@@ -16513,9 +16552,10 @@ public struct FfiConverterTypeMcpConnection: FfiConverterRustBuffer {
         
         case 2: return .signIn
         
-        case 3: return .needsKey
+        case 3: return .needsKey(problem: try FfiConverterOptionString.read(from: &buf)
+        )
         
-        case 4: return .failed(problem: try FfiConverterString.read(from: &buf)
+        case 4: return .failed(problem: try FfiConverterString.read(from: &buf), hasKey: try FfiConverterBool.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -16535,13 +16575,15 @@ public struct FfiConverterTypeMcpConnection: FfiConverterRustBuffer {
             writeInt(&buf, Int32(2))
         
         
-        case .needsKey:
+        case let .needsKey(problem):
             writeInt(&buf, Int32(3))
+            FfiConverterOptionString.write(problem, into: &buf)
+            
         
-        
-        case let .failed(problem):
+        case let .failed(problem,hasKey):
             writeInt(&buf, Int32(4))
             FfiConverterString.write(problem, into: &buf)
+            FfiConverterBool.write(hasKey, into: &buf)
             
         }
     }

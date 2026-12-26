@@ -4,15 +4,18 @@ use std::{
     collections::BTreeMap,
     fmt,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use aitvaras_model::StoredMark;
 use aitvaras_model::settings::{REGISTRY, SettingKind, ValueType};
 use aitvaras_model::{
-    ApprovalScope, CONFIGURATION_PROPOSAL_TOOL, DecidedBy, InvocationId, McpTransport, Mode,
-    Outcome, ProjectId, Provenance, READ_SETTINGS_TOOL, Risk, SettingValue, Tool, ToolDefinition,
-    ToolError, ToolOutput, Trigger,
+    ApprovalScope, CONFIGURATION_PROPOSAL_TOOL, ConnectProblem, DecidedBy, InvocationId,
+    McpTransport, Mode, Outcome, ProjectId, Provenance, READ_SETTINGS_TOOL, Risk, SettingValue,
+    Tool, ToolDefinition, ToolError, ToolOutput, Trigger,
 };
 use aitvaras_policy::{CallResult, Engine, ToolCall};
 use aitvaras_store::mcp::McpServerRecord;
@@ -20,7 +23,7 @@ use aitvaras_store::proposals::{
     self, Asks, ChangeRequest, Decision, Proposal, ServerCheck, Status, Transport,
 };
 use aitvaras_store::{Store, StoreError, activity, mcp, ops, settings};
-use aitvaras_tools::{AitvarasTool, Gateway, LaunchContext, McpSecrets, UpstreamError};
+use aitvaras_tools::{AitvarasTool, Gateway, LaunchContext, McpSecrets};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -469,10 +472,36 @@ pub struct ProposalServerView {
     /// Header names to ask a key for: only when it has no browser sign-in.
     #[serde(default)]
     pub keys: Vec<String>,
+    /// Header names of a key the user may enter instead of trying again:
+    /// the check failed, and not because of a key.
+    #[serde(default)]
+    pub other_keys: Vec<String>,
+    /// `other_keys` replaces a key that is saved.
+    #[serde(default)]
+    pub has_key: bool,
+    /// Why the check failed, as a sentence of Aitvaras's own. Not there
+    /// where the step itself says it: a sign-in, or a first key.
+    #[serde(default)]
+    pub problem: Option<String>,
+}
+
+/// What the card says about a failed check.
+fn problem_shown(server: &proposals::ServerReview) -> Option<String> {
+    let problem = server.problem.as_ref()?;
+    match (server.asks, problem) {
+        (Some(Asks::SignIn), _) | (Some(Asks::Key), ConnectProblem::KeyMissing) => None,
+        _ => Some(problem.sentence()),
+    }
 }
 
 impl From<Proposal> for ProposalView {
     fn from(proposal: Proposal) -> Self {
+        // Whether each server takes a key now, and has one.
+        let keyed: Vec<_> = proposal
+            .servers
+            .iter()
+            .map(|server| (proposal.takes_key(server), proposal.has_key(server)))
+            .collect();
         Self {
             id: proposal.id.to_string(),
             revision: proposal.revision,
@@ -486,7 +515,14 @@ impl From<Proposal> for ProposalView {
             servers: proposal
                 .servers
                 .into_iter()
-                .map(|server| {
+                .zip(keyed)
+                .map(|(server, (takes_key, has_key))| {
+                    let problem = problem_shown(&server);
+                    let (keys, other_keys) = match server.asks {
+                        _ if !takes_key => (Vec::new(), Vec::new()),
+                        Some(_) => (server.keys, Vec::new()),
+                        None => (Vec::new(), server.keys),
+                    };
                     let views = |tools: BTreeMap<String, StoredMark>| {
                         tools
                             .into_iter()
@@ -509,11 +545,10 @@ impl From<Proposal> for ProposalView {
                         tools,
                         hosted: server.hosted,
                         needs_sign_in: server.asks == Some(Asks::SignIn),
-                        keys: if server.asks == Some(Asks::Key) {
-                            server.keys
-                        } else {
-                            Vec::new()
-                        },
+                        keys,
+                        other_keys,
+                        has_key,
+                        problem,
                     }
                 })
                 .collect(),
@@ -804,6 +839,9 @@ pub struct ProposalToolChoice {
     pub risk: String,
 }
 
+/// The most tools a card's server may have.
+const MAX_TOOLS: usize = 100;
+
 struct ServerAction {
     store: Store,
     gateway: Arc<Gateway>,
@@ -813,6 +851,16 @@ struct ServerAction {
     proposal: Proposal,
     server: Uuid,
     step: ServerStep,
+    /// The check failed, and the card has the reason.
+    failed: AtomicBool,
+}
+
+/// What came of a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reviewed {
+    Done,
+    /// The check failed; the reason is on the card, so nobody says it twice.
+    Failed,
 }
 
 /// What the user's control does with an approved server.
@@ -890,14 +938,27 @@ pub(crate) fn save_credential(
     })
 }
 
-fn has_key(server: &McpServerRecord) -> bool {
-    let settings = match &server.definition.transport {
-        McpTransport::Http { headers, .. } => headers,
-        McpTransport::Stdio { env, .. } => env,
-    };
-    settings
-        .iter()
-        .any(|setting| setting.value == SettingValue::Secret)
+/// How many keys of the user's a web server takes.
+pub(crate) fn key_count(server: &McpServerRecord) -> usize {
+    match &server.definition.transport {
+        McpTransport::Http { headers, .. } => headers
+            .iter()
+            .filter(|setting| setting.value == SettingValue::Secret)
+            .count(),
+        McpTransport::Stdio { .. } => 0,
+    }
+}
+
+/// What the activity log says. A server that got a key and still wants a
+/// sign-in didn't accept the key.
+pub(crate) fn problem_logged(problem: &ConnectProblem, server: &McpServerRecord) -> ToolError {
+    ToolError::Failed(
+        match problem {
+            ConnectProblem::SignInNeeded if key_count(server) > 0 => &ConnectProblem::KeyRefused,
+            problem => problem,
+        }
+        .sentence(),
+    )
 }
 
 impl fmt::Debug for ServerAction {
@@ -967,11 +1028,14 @@ impl Tool for ServerAction {
                 target.project
             };
             let result = match self.chats.folder(place).await {
-                Ok(folder) => self.gateway.check_server(&target.record, &folder).await,
-                Err(_) => Err(UpstreamError::Closed),
+                Ok(folder) => {
+                    let checked = self.gateway.check_server(&target.record, &folder).await;
+                    checked.map_err(|error| error.problem())
+                }
+                Err(_) => Err(ConnectProblem::Folder),
             };
             let result = match result {
-                Ok(tools) if tools.len() <= 100 => Ok(tools
+                Ok(tools) if tools.len() <= MAX_TOOLS => Ok(tools
                     .into_iter()
                     .map(|(name, mut mark)| {
                         if let Some(risk) = target.marks.get(&name)
@@ -984,27 +1048,20 @@ impl Tool for ServerAction {
                         (name, mark)
                     })
                     .collect()),
-                Ok(_) => Err(None),
-                Err(UpstreamError::SignIn) => Err(Some(Asks::SignIn)),
-                Err(UpstreamError::Key) => Err(Some(Asks::Key)),
-                // It has the user's key and still doesn't work, so they can
-                // enter another one.
-                Err(_) if review.hosted && has_key(&target.record) => Err(Some(Asks::Key)),
-                // The agent knew of a key, and without one it doesn't work.
-                Err(_) if review.keys != ["Authorization"] && !review.keys.is_empty() => {
-                    Err(Some(Asks::Key))
-                }
-                Err(_) => Err(None),
+                Ok(_) => Err(ConnectProblem::TooManyTools),
+                Err(problem) => Err(problem),
             };
-            let connected = result.is_ok();
+            let failed = result
+                .as_ref()
+                .err()
+                .map(|problem| problem_logged(problem, &target.record));
             self.store
                 .write(move |ctx| proposals::checked(ctx, proposal, server, result))
                 .await
                 .map_err(|error| ToolError::Failed(error.to_string()))?;
-            if !connected {
-                return Err(ToolError::Failed(
-                    "The server couldn't connect and list its tools.".into(),
-                ));
+            if let Some(failed) = failed {
+                self.failed.store(true, Ordering::Relaxed);
+                return Err(failed);
             }
         }
         Ok(ToolOutput {
@@ -1023,7 +1080,7 @@ pub(crate) async fn review_server(
     proposal: Proposal,
     server: Uuid,
     step: ServerStep,
-) -> Result<(), CoreError> {
+) -> Result<Reviewed, CoreError> {
     let invalid = |message: String| CoreError::Invalid { message };
     let title = match &step {
         ServerStep::Check => "Check approved MCP server".to_owned(),
@@ -1063,9 +1120,17 @@ pub(crate) async fn review_server(
         server,
         step,
         secrets: core.mcp_secrets.clone(),
+        failed: AtomicBool::new(false),
     });
-    match core.engine().invoke_tool(invocation, tool, call).await {
-        Ok(CallResult::Succeeded(_)) => Ok(()),
+    match core
+        .engine()
+        .invoke_tool(invocation, tool.clone(), call)
+        .await
+    {
+        Ok(CallResult::Succeeded(_)) => Ok(Reviewed::Done),
+        Ok(CallResult::Failed(_)) if tool.failed.load(Ordering::Relaxed) => Ok(Reviewed::Failed),
+        // The tool's own words, without the ones meant for an agent.
+        Ok(CallResult::Failed(message)) => Err(invalid(message)),
         Ok(result) => Err(invalid(result.message_for_agent())),
         Err(error) => Err(invalid(error.to_string())),
     }

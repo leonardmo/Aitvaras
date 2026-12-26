@@ -7,11 +7,11 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aitvaras_model::{ChatId, Provenance, Risk, Trigger};
+use aitvaras_model::{ChatId, ConnectProblem, Provenance, Risk, Trigger};
 use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_store::proposals::{self, ChangeRequest, Field, RunsOn, Scope, Transport};
 use aitvaras_store::{Store, mcp};
-use aitvaras_testkit::tracker::World;
+use aitvaras_testkit::tracker::{Instead, World};
 use aitvaras_testkit::{FakeAgent, RecordingNotifier, SequentialIds};
 use aitvaras_tools::McpSecrets;
 use aitvaras_viewmodels::proposals::{
@@ -127,6 +127,25 @@ impl Setup {
                     .windows(text.len())
                     .any(|part| part == text.as_bytes())
             })
+    }
+
+    /// Every entry of the activity log, as text.
+    fn logged(&self) -> String {
+        let entries = self
+            .core
+            .store()
+            .read(|c| aitvaras_store::activity::range(c, 1, 100));
+        format!("{:?}", entries.unwrap())
+    }
+
+    /// As if the server had failed this way.
+    async fn fails(&self, card: &str, problem: ConnectProblem) {
+        let (card, server) = (card.parse().unwrap(), self.server().id.parse().unwrap());
+        self.core
+            .store()
+            .write(move |ctx| proposals::checked(ctx, card, server, Err(problem)))
+            .await
+            .unwrap();
     }
 
     fn log(&self) -> Vec<String> {
@@ -501,28 +520,138 @@ async fn a_key_that_doesnt_work_can_be_entered_again() {
     s.until_server("tried", |server| server.status == "failed")
         .await;
     let id = s.server().id;
-    let (proposal, server) = (card.parse().unwrap(), id.parse().unwrap());
-    // As if it had answered 401 without a browser sign-in.
-    s.core
-        .store()
-        .write(move |ctx| {
-            proposals::checked(ctx, proposal, server, Err(Some(proposals::Asks::Key)))
-        })
-        .await
-        .unwrap();
+    let server = id.parse().unwrap();
+    // As if it had answered 401 without a browser sign-in: a first key, with
+    // nothing gone wrong yet.
+    s.fails(&card, ConnectProblem::KeyMissing).await;
+    assert_eq!(
+        (s.server().keys.len(), s.server().problem),
+        (1, None::<String>)
+    );
     for (typed, sent) in [
         ("mistyped-key", "Bearer mistyped-key"),
         ("example-key", "Bearer example-key"),
     ] {
-        // It still doesn't answer, so the card says so and asks again.
-        let entered = s.core.enter_server_key(&card, &id, key(typed)).await;
-        assert!(entered.is_err());
+        // It still doesn't answer, which isn't the key's fault: the card says
+        // so, once, and offers both.
+        s.core
+            .enter_server_key(&card, &id, key(typed))
+            .await
+            .unwrap();
         let saved = s.secrets.get(server, "Authorization").unwrap();
         assert_eq!(saved.as_str(), sent);
-        assert_eq!(s.server().keys, ["Authorization"]);
+        let view = s.server();
+        assert_eq!(view.status, "failed");
+        assert_eq!(view.problem.unwrap(), "The server can't be reached.");
+        assert!(view.keys.is_empty() && view.has_key);
+        assert_eq!(view.other_keys, ["Authorization"]);
         assert!(!s.on_disk(typed), "{typed} is on disk");
+        // Refused, twice the same: the card asks again and says why.
+        s.fails(&card, ConnectProblem::KeyRefused).await;
+        let view = s.server();
+        assert_eq!(view.problem.unwrap(), "The server didn't accept this key.");
+        assert_eq!(view.keys, ["Authorization"]);
+        assert!(view.other_keys.is_empty());
     }
+    assert!(s.logged().contains("The server can't be reached."));
     assert!(s.on_disk("tracker"), "the search finds what is there");
+}
+
+/// The sign-in worked, and the next request fails: the card and the log say
+/// how, in Aitvaras's words, and Try Again goes on from there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_after_the_sign_in_says_why() {
+    let s = setup().await;
+    let json = |method, status, body| Instead {
+        kind: "application/json",
+        body,
+        ..Instead::status(method, status)
+    };
+    let card = s.propose(&[], &[]).await;
+    let first = json("notifications/initialized", "500 Oops", "SERVER {token}");
+    s.world.change(|b| b.instead = Some(first));
+    s.connect(&card).await;
+    come_back(&s.world.sign_in_on(&s.page().await)).await;
+    s.until_server("failed", |server| {
+        server.status == "failed" && !server.needs_sign_in
+    })
+    .await;
+    let id = s.server().id;
+    const ECHO: &str =
+        r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"SERVER {token}"}}"#;
+    for (instead, wanted) in [
+        (None, "The server answered with an error (HTTP 500)."),
+        (
+            Some(json("tools/list", "200 OK", "SERVER {token}")),
+            "The server's answer doesn't follow the MCP protocol.",
+        ),
+        (
+            Some(json("tools/list", "200 OK", ECHO)),
+            "The server answered with an error.",
+        ),
+    ] {
+        if instead.is_some() {
+            s.world.change(|b| b.instead = instead);
+            // The reason is on the card, not in a second message.
+            let again = s.core.review_proposal_server(&card, &id, None).await;
+            again.unwrap();
+        }
+        let view = s.server();
+        assert_eq!(view.problem.as_deref(), Some(wanted));
+        assert!(view.keys.is_empty() && view.other_keys.is_empty() && !view.needs_sign_in);
+        let log = s.logged();
+        assert!(log.contains(wanted), "{log}");
+        for hidden in ["SERVER", "access-token"] {
+            assert!(!log.contains(hidden) && !s.on_disk(hidden), "{hidden}");
+        }
+    }
+    s.world.change(|b| b.instead = None);
+    s.core
+        .review_proposal_server(&card, &id, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (s.server().status.as_str(), s.server().problem),
+        ("enabled", None)
+    );
+}
+
+/// A server that won't say why it can't sign anyone in: one message, from the
+/// sign-in's own state.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_sign_in_is_said_once() {
+    let s = setup().await;
+    s.world
+        .change(|b| b.register_status = Some("503 Service Unavailable"));
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    s.sign_in(|sign_in| sign_in.status == McpSignInStatus::Failed)
+        .await;
+    let server = s.server();
+    let again = s.core.review_proposal_server(&card, &server.id, None).await;
+    again.unwrap();
+    assert!(s.server().needs_sign_in && s.server().problem.is_none());
+    let failed = s.sign_in(|sign_in| sign_in.problem.is_some()).await;
+    assert!(failed.problem.unwrap().contains("sign-in service"));
+}
+
+/// A command that can't start says so, too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_cant_start_says_why() {
+    let s = setup().await;
+    let mut change = add(String::new(), vec![]);
+    if let ChangeRequest::AddMcpServer { transport, .. } = &mut change {
+        *transport = Transport::Stdio {
+            command: "/nonexistent/example-mcp".into(),
+            args: vec![],
+            environment: vec![],
+        };
+    }
+    let card = s.stage("turn", change).await;
+    s.connect(&card).await;
+    s.until_server("tried", |server| server.status == "failed")
+        .await;
+    assert_eq!(s.server().problem.unwrap(), "The server couldn't start.");
 }
 
 /// A command never turns on by itself: the user looks at its tools first
@@ -708,7 +837,10 @@ async fn settings_connects_a_server_the_user_added() {
 
     s.core.sign_out_of_mcp_server(&server).await.unwrap();
     s.world.change(|b| b.no_metadata = true);
-    assert_eq!(connect().await.unwrap(), McpConnection::NeedsKey);
+    assert_eq!(
+        connect().await.unwrap(),
+        McpConnection::NeedsKey { problem: None }
+    );
     let refused = s.core.set_mcp_server_key(&server, "example-key".into());
     assert!(refused.await.unwrap_err().to_string().contains("HTTPS"));
     s.world
@@ -748,12 +880,21 @@ async fn settings_actions_are_logged() {
     let saved = s.secrets.get(server.parse().unwrap(), "Authorization");
     assert_eq!(saved.unwrap().as_str(), "Bearer example-key");
     assert!(!s.on_disk("example-key"));
+    let again = s.core.connect_mcp_server(&server).await.unwrap();
+    assert_eq!(
+        again,
+        McpConnection::Failed {
+            problem: "The server can't be reached.".into(),
+            has_key: true,
+        }
+    );
+    assert!(s.logged().contains("The server can't be reached."));
 
     let command = add("command", McpServerKind::Stdio, "/usr/bin/touch").await;
     let command = command.unwrap();
     let refused = s.core.connect_mcp_server(&command).await;
     assert!(refused.unwrap_err().to_string().contains("web server"));
-    assert_eq!(s.log().len(), 2);
+    assert_eq!(s.log().len(), 3);
 }
 
 /// The card compares the server with what the user approved.
@@ -769,8 +910,8 @@ async fn a_key_from_settings_leaves_a_waiting_card_alone() {
     let refused = refused.unwrap_err().to_string();
     assert!(refused.contains("on its card"), "{refused}");
     let retry = s.core.review_proposal_server(&card, &id, None).await;
-    let retry = retry.unwrap_err().to_string();
-    assert!(!retry.contains("changed"), "{retry}");
+    retry.unwrap();
+    assert_eq!(s.server().problem.unwrap(), "The server can't be reached.");
 }
 
 impl Setup {
@@ -963,7 +1104,11 @@ async fn a_server_from_another_device_asks_for_its_key() {
             .unwrap();
         let server = id.to_string();
         let connected = s.core.connect_mcp_server(&server).await.unwrap();
-        assert_eq!(connected, McpConnection::NeedsKey, "{name}");
+        assert_eq!(
+            connected,
+            McpConnection::NeedsKey { problem: None },
+            "{name}"
+        );
         let entered = s.core.set_mcp_server_key(&server, "example-key".into());
         assert_eq!(entered.await.is_ok(), saved.is_some(), "{name}");
         let key = s.secrets.get(id, headers[0]);
@@ -1029,7 +1174,7 @@ async fn a_working_server_no_longer_asks_for_a_sign_in() {
     s.world.change(|b| b.valid.clear());
     let server = s.core.add_mcp_server(input).await.unwrap();
     let connected = s.core.connect_mcp_server(&server).await.unwrap();
-    assert_eq!(connected, McpConnection::NeedsKey);
+    assert_eq!(connected, McpConnection::NeedsKey { problem: None });
     let id: uuid::Uuid = server.parse().unwrap();
     let store = s.core.store();
     let definition = aitvaras_model::McpServerDefinition {

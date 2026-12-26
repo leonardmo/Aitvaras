@@ -19,6 +19,21 @@ Settings under "All devices", since a server is set up once for all of them.
   header values the agent chose in a mono well, Not Now and Connect. Sign-in: the page's host in `text.title2`,
   Cancel and Sign In. A key: one masked field per header. Connected: quiet,
   with the tools found.
+- **A failed try** always says why, in one plain sentence with
+  `exclamationmark.circle.fill` in `state.failed`, on the card, in "Finish
+  setting up" and in Settings. Never a second message for the same failure, and
+  never the server's text.
+  - **The key was refused:** the key step again, with "The server didn't accept
+    this key." above the empty field, so it differs from the first time. The
+    sentence stays until the next Connect. A first key has none: the step
+    itself says that a key is needed.
+  - **Anything else** (no answer in time, an error, not reachable): Try Again,
+    with the saved key. Where a key can be entered, **Use Another Key** (or
+    **Enter a Key** if none is saved) before it opens the field in place, and
+    Connect replaces Try Again.
+  - Android shows the same sentences, fields and buttons in the proposal's card.
+    It can't start a browser sign-in there: that belongs to the device the chat
+    runs on.
 - **A project's own list** (`ListedServersCard`): the names, where they come from,
   Not Now and Review. Review puts one card per server in the chat.
 - Agents add servers through a proposal card (`transcript-and-cards.md`).

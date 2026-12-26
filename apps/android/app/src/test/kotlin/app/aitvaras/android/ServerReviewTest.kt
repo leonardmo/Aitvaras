@@ -1,0 +1,116 @@
+package app.aitvaras.android
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.AitvarasTheme
+import app.aitvaras.android.ui.chat.Proposal
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import uniffi.aitvaras_ffi.NoHandle
+import uniffi.aitvaras_ffi.RemoteCore
+import uniffi.aitvaras_viewmodels.ProposalCredential
+import uniffi.aitvaras_viewmodels.ProposalServerView
+import uniffi.aitvaras_viewmodels.ProposalToolChoice
+import uniffi.aitvaras_viewmodels.ProposalView
+
+/** mcp-servers.md, "A failed try": one plain reason, and a key only where one helps. */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w412dp-h1000dp-xhdpi")
+class ServerReviewTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private class Remote : RemoteCore(NoHandle) {
+        val entered = mutableListOf<List<String>>()
+        var checks = 0
+
+        override suspend fun enterServerKey(proposal: String, server: String, keys: List<ProposalCredential>) {
+            entered += keys.map { "${it.field}: ${it.value}" }
+        }
+
+        override suspend fun reviewProposalServer(proposal: String, server: String, picks: List<ProposalToolChoice>?) {
+            checks++
+        }
+    }
+
+    private val remote = Remote()
+    private var server by mutableStateOf(failed())
+
+    private fun failed(problem: String? = null, keys: List<String> = emptyList(), otherKeys: List<String> = emptyList(), hasKey: Boolean = false) = ProposalServerView(
+        "s", "Tracker", "failed", emptyList(), hosted = true, needsSignIn = false, keys = keys, otherKeys = otherKeys, hasKey = hasKey, problem = problem,
+    )
+
+    private fun show() {
+        val context = RuntimeEnvironment.getApplication()
+        val session = Session(SilentCore(), PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined))
+        compose.setContent {
+            AitvarasTheme(dark = false) { Proposal(session, remote, ProposalView("p", 1u, "approved", false, emptyList(), emptyList(), listOf(server))) }
+        }
+    }
+
+    private fun enter(key: String) {
+        compose.onNode(hasSetTextAction()).performTextInput(key)
+        compose.onNodeWithText("Connect").performClick()
+    }
+
+    @Test
+    fun aRefusedKeySaysSoAndIsAskedForAgain() {
+        val refused = "The server didn't accept this key."
+        server = failed(keys = listOf("Authorization"))
+        show()
+        compose.onAllNodesWithText(refused).assertCountEquals(0)
+        enter("mistyped-key")
+        for (key in listOf("example-key", "other-key")) {
+            server = failed(refused, keys = listOf("Authorization"))
+            compose.onAllNodesWithText(refused).assertCountEquals(1)
+            compose.onNodeWithText("Connect").assertIsNotEnabled()
+            compose.onAllNodesWithText("Try Again").assertCountEquals(0)
+            enter(key)
+        }
+        assertEquals(listOf("mistyped-key", "example-key", "other-key").map { listOf("Authorization: $it") }, remote.entered)
+    }
+
+    @Test
+    fun anyOtherFailureTriesTheSavedKeyAgainOrTakesAnother() {
+        server = failed("The server didn't answer in time.", otherKeys = listOf("Authorization"), hasKey = true)
+        show()
+        compose.onNodeWithText("The server didn't answer in time.").assertIsDisplayed()
+        compose.onNodeWithText("Try Again").performClick()
+        assertEquals(1, remote.checks)
+        assertTrue(remote.entered.isEmpty())
+        compose.onNodeWithText("Use Another Key").performClick()
+        enter("example-key")
+        assertEquals(listOf(listOf("Authorization: example-key")), remote.entered)
+        // It fails the same way: both ways are there again.
+        compose.onNodeWithText("Try Again").assertIsDisplayed()
+    }
+
+    @Test
+    fun aDeviceThatGivesNoReasonStillShowsTheFailure() {
+        show()
+        compose.onNodeWithText("Connection check failed.").assertIsDisplayed()
+        compose.onNodeWithText("Try Again").performClick()
+        assertEquals(1, remote.checks)
+    }
+}

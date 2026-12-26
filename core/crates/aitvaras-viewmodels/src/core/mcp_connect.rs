@@ -14,12 +14,13 @@ use std::time::Duration;
 use aitvaras_chat::ChatError;
 use aitvaras_mesh::DeviceId;
 use aitvaras_model::{
-    ChatId, McpTransport, ProjectId, Tool, ToolDefinition, ToolError, ToolOutput, Trigger,
+    ChatId, ConnectProblem, McpTransport, ProjectId, Tool, ToolDefinition, ToolError, ToolOutput,
+    Trigger,
 };
 use aitvaras_store::mcp::{McpServerRecord, get_mcp_server, list_mcp_servers, servers_in_project};
 use aitvaras_store::proposals::{self, Asks, Proposal, ServerCheck};
 use aitvaras_store::{Change, Store, StoreError, chats};
-use aitvaras_tools::{Gateway, McpSecrets, SignInError, SignInState, UpstreamError};
+use aitvaras_tools::{Gateway, McpSecrets, SignInError, SignInState};
 use serde_json::Value;
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -28,7 +29,8 @@ use zeroize::Zeroizing;
 use super::{Core, CoreError};
 use crate::mcp_sign_in::{run_for_user, user_action};
 use crate::proposals::{
-    ProposalCredential, ServerStep, header_value, is_credential, review_server, save_credential,
+    ProposalCredential, ServerStep, header_value, is_credential, key_count, problem_logged,
+    review_server, save_credential,
 };
 use crate::repo_servers::Listed;
 
@@ -41,10 +43,15 @@ pub enum McpConnection {
     },
     /// Its page is ready to open: see `subscribe_mcp_sign_ins`.
     SignIn,
-    /// It has no browser sign-in, so it takes a key.
-    NeedsKey,
+    /// It has no browser sign-in, so it takes a key. `problem` is there when
+    /// it refused the one it got.
+    NeedsKey {
+        problem: Option<String>,
+    },
     Failed {
         problem: String,
+        /// It has one key, which `set_mcp_server_key` replaces.
+        has_key: bool,
     },
 }
 
@@ -68,7 +75,7 @@ struct ConnectAction {
     server: McpServerRecord,
     folder: PathBuf,
     /// What the log's one line can't say.
-    result: Mutex<Option<Result<usize, UpstreamError>>>,
+    result: Mutex<Option<Result<usize, ConnectProblem>>>,
 }
 
 impl fmt::Debug for ConnectAction {
@@ -91,9 +98,10 @@ impl Tool for ConnectAction {
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
         let result = self.gateway.check_server(&self.server, &self.folder).await;
+        let result = result.map_err(|error| error.problem());
         let output = match &result {
             Ok(_) => Ok(done(&self.definition)),
-            Err(error) => Err(ToolError::Failed(error.to_string())),
+            Err(problem) => Err(problem_logged(problem, &self.server)),
         };
         {
             let mut slot = lock(&self.result);
@@ -167,6 +175,8 @@ impl Core {
         let checked =
             review_server(self, gateway.clone(), approved, server, ServerStep::Check).await;
         let approved = self.load_proposal(&proposal.to_string()).await?;
+        // A failed check is on the card, with its reason.
+        let checked = checked.map(drop);
         let Some(review) = approved.servers.iter().find(|review| review.id == server) else {
             return checked;
         };
@@ -201,18 +211,17 @@ impl Core {
             (ServerCheck::Enabled, _) => Ok(()),
             (_, Some(Asks::SignIn)) => {
                 let started = crate::mcp_sign_in::run(self, gateway.clone(), server, false).await;
-                let unsupported = matches!(
-                    gateway.sign_ins().borrow().get(&server),
-                    Some(SignInState::Failed(SignInError::Unsupported))
-                );
-                if started.is_err() && unsupported {
+                let state = gateway.sign_ins().borrow().get(&server).cloned();
+                let Some(SignInState::Failed(error)) = state else {
+                    return started;
+                };
+                if started.is_err() && error == SignInError::Unsupported {
                     self.store
                         .write(move |ctx| proposals::ask_for_key(ctx, proposal, server))
                         .await?;
-                    return Ok(());
                 }
                 // Any other problem is on the card, from the sign-in's state.
-                started
+                Ok(())
             }
             _ => checked,
         }
@@ -334,6 +343,7 @@ impl Core {
         let folder = self.chats.folder(ProjectId::GENERAL).await;
         let folder = folder.map_err(|message| CoreError::Invalid { message })?;
         let title = format!("Connect {}", record.definition.name);
+        let keys = key_count(&record);
         let action = Arc::new(ConnectAction {
             definition: user_action("mcp.connect", &title),
             gateway: gateway.clone(),
@@ -358,21 +368,27 @@ impl Core {
             Ok(tools) if !refused => Ok(McpConnection::Connected {
                 tools: tools as u32,
             }),
-            Ok(_) | Err(UpstreamError::SignIn) => {
+            Ok(_) | Err(ConnectProblem::SignInNeeded) => {
                 let started = crate::mcp_sign_in::run(self, gateway.clone(), server, false).await;
                 match gateway.sign_ins().borrow().get(&server) {
                     Some(SignInState::Failed(SignInError::Unsupported)) => {
-                        Ok(McpConnection::NeedsKey)
+                        // It wanted something other than the key it has.
+                        let refused = (keys > 0).then_some(ConnectProblem::KeyRefused);
+                        Ok(McpConnection::NeedsKey {
+                            problem: refused.map(|problem| problem.sentence()),
+                        })
                     }
                     _ => started.map(|()| McpConnection::SignIn),
                 }
             }
             // Set up on another device, whose key isn't here.
-            Err(UpstreamError::Key | UpstreamError::MissingSecret(_)) => {
-                Ok(McpConnection::NeedsKey)
-            }
-            Err(error) => Ok(McpConnection::Failed {
-                problem: error.to_string(),
+            Err(ConnectProblem::KeyMissing) => Ok(McpConnection::NeedsKey { problem: None }),
+            Err(problem @ ConnectProblem::KeyRefused) => Ok(McpConnection::NeedsKey {
+                problem: Some(problem.sentence()),
+            }),
+            Err(problem) => Ok(McpConnection::Failed {
+                problem: problem.sentence(),
+                has_key: keys == 1,
             }),
         }
     }

@@ -122,7 +122,7 @@ struct WorkerStartCard: View {
         Task {
             defer { submitting = false }
             do { try await decide(value) }
-            catch { self.error = error.localizedDescription }
+            catch { self.error = AppSession.describe(error) }
         }
     }
 }

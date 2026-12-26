@@ -13210,6 +13210,23 @@ data class ProposalServerView (
      * Header names to ask a key for: only when it has no browser sign-in.
      */
     var `keys`: List<kotlin.String>
+    , 
+    /**
+     * Header names of a key the user may enter instead of trying again:
+     * the check failed, and not because of a key.
+     */
+    var `otherKeys`: List<kotlin.String>
+    , 
+    /**
+     * `other_keys` replaces a key that is saved.
+     */
+    var `hasKey`: kotlin.Boolean
+    , 
+    /**
+     * Why the check failed, as a sentence of Aitvaras's own. Not there
+     * where the step itself says it: a sign-in, or a first key.
+     */
+    var `problem`: kotlin.String?
     
 ){
     
@@ -13233,6 +13250,9 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -13243,7 +13263,10 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterSequenceTypeToolMarkView.allocationSize(value.`tools`) +
             FfiConverterBoolean.allocationSize(value.`hosted`) +
             FfiConverterBoolean.allocationSize(value.`needsSignIn`) +
-            FfiConverterSequenceString.allocationSize(value.`keys`)
+            FfiConverterSequenceString.allocationSize(value.`keys`) +
+            FfiConverterSequenceString.allocationSize(value.`otherKeys`) +
+            FfiConverterBoolean.allocationSize(value.`hasKey`) +
+            FfiConverterOptionalString.allocationSize(value.`problem`)
     )
 
     override fun write(value: ProposalServerView, buf: ByteBuffer) {
@@ -13254,6 +13277,9 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterBoolean.write(value.`hosted`, buf)
             FfiConverterBoolean.write(value.`needsSignIn`, buf)
             FfiConverterSequenceString.write(value.`keys`, buf)
+            FfiConverterSequenceString.write(value.`otherKeys`, buf)
+            FfiConverterBoolean.write(value.`hasKey`, buf)
+            FfiConverterOptionalString.write(value.`problem`, buf)
     }
 }
 
@@ -17265,13 +17291,24 @@ sealed class McpConnection {
     
     
     /**
-     * It has no browser sign-in, so it takes a key.
+     * It has no browser sign-in, so it takes a key. `problem` is there when
+     * it refused the one it got.
      */
-    object NeedsKey : McpConnection()
-    
+    data class NeedsKey(
+        val `problem`: kotlin.String?) : McpConnection()
+        
+    {
+        
+
+        companion object
+    }
     
     data class Failed(
-        val `problem`: kotlin.String) : McpConnection()
+        val `problem`: kotlin.String, 
+        /**
+         * It has one key, which `set_mcp_server_key` replaces.
+         */
+        val `hasKey`: kotlin.Boolean) : McpConnection()
         
     {
         
@@ -17299,9 +17336,12 @@ public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnecti
                 FfiConverterUInt.read(buf),
                 )
             2 -> McpConnection.SignIn
-            3 -> McpConnection.NeedsKey
+            3 -> McpConnection.NeedsKey(
+                FfiConverterOptionalString.read(buf),
+                )
             4 -> McpConnection.Failed(
                 FfiConverterString.read(buf),
+                FfiConverterBoolean.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -17325,6 +17365,7 @@ public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnecti
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
+                + FfiConverterOptionalString.allocationSize(value.`problem`)
             )
         }
         is McpConnection.Failed -> {
@@ -17332,6 +17373,7 @@ public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnecti
             (
                 4UL
                 + FfiConverterString.allocationSize(value.`problem`)
+                + FfiConverterBoolean.allocationSize(value.`hasKey`)
             )
         }
     }
@@ -17349,11 +17391,13 @@ public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnecti
             }
             is McpConnection.NeedsKey -> {
                 buf.putInt(3)
+                FfiConverterOptionalString.write(value.`problem`, buf)
                 Unit
             }
             is McpConnection.Failed -> {
                 buf.putInt(4)
                 FfiConverterString.write(value.`problem`, buf)
+                FfiConverterBoolean.write(value.`hasKey`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

@@ -42,6 +42,7 @@ pub mod oauth;
 pub mod outside;
 pub mod own;
 pub mod page;
+mod problem;
 pub mod secrets;
 mod session;
 mod signed_in;
