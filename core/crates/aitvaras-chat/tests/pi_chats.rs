@@ -720,6 +720,44 @@ async fn a_deleted_chats_sessions_go_with_it() {
     assert_eq!(*fake.forgotten.lock().unwrap(), [chat]);
 }
 
+/// Stop while the model still loads: the turn ends as stopped, and neither
+/// the next message nor Delete waits for that model.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_waits_for_the_model_of_a_stopped_turn() {
+    let (s, fake, chat) = start(PI, None).await;
+    end(&s, chat, &fake.latest(), "one").await;
+    // Another mode needs a new process.
+    s.service.set_mode(chat, Mode::Auto).await.unwrap();
+    let soon = std::time::Duration::from_secs(20);
+    for load in 1..=2 {
+        fake.loading.store(true, Ordering::SeqCst);
+        s.service.send(chat, "water them").await.unwrap();
+        // Nothing is stored when it begins.
+        let loads = async {
+            while fake.loads.load(Ordering::SeqCst) < load {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(soon, loads).await.expect("no load");
+        s.service.stop(chat).await.unwrap();
+        assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+        assert!(s.rows(chat).iter().all(|row| !matches!(
+            row,
+            Row::Marker(Marker::Notice(text)) if text.contains("stopped")
+        )));
+        fake.loading.store(false, Ordering::SeqCst);
+        if load == 1 {
+            s.service.send(chat, "and the trees").await.unwrap();
+            let pi = has(&fake, "and the trees").await;
+            assert_eq!(pi.sent(), ["and the trees"], "not the stopped one");
+            end(&s, chat, &pi, "one").await;
+            s.service.set_mode(chat, Mode::Ask).await.unwrap();
+        }
+    }
+    let deleted = tokio::time::timeout(soon, s.service.delete(chat));
+    deleted.await.expect("it waits for the model").unwrap();
+}
+
 /// Sessions of a deleted chat that couldn't be removed then are removed at
 /// the next start. Those of a chat this database doesn't know stay: every
 /// state folder under one home keeps its chats' sessions in the same place.

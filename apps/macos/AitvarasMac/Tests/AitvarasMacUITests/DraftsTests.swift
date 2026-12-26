@@ -23,13 +23,44 @@ final class DraftsTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func open() async throws -> AppSession {
+    private func open(in folder: URL? = nil) async throws -> AppSession {
         let session = try await AppSession.open(
-            database: directory.appendingPathComponent("core.sqlite"),
+            database: (folder ?? directory).appendingPathComponent("core.sqlite"),
             notifier: MacNotifier(enabled: false), agentsEnabled: false)
         let loaded = await session.firstContent(within: .seconds(20))
         XCTAssertTrue(loaded)
         return session
+    }
+
+    /// Ask chosen for a new chat isn't Auto again because the user looked at
+    /// something else; nobody leaves the sandbox by changing the agent.
+    func testANewChatsModeStaysWithItsText() async throws {
+        let session = try await open()
+        session.select(.newChat(project: nil))
+        let draft = session.draft
+        draft.text = "Plan the garden"
+        draft.choose(.mode(.ask), on: .mac, onPi: true)
+        session.select(.activity)
+        session.select(.newChat(project: nil))
+        session.draft.forgetUnusedMode()
+        XCTAssertEqual(session.draft.mode(on: .mac, onPi: false), .mode(.ask))
+        // Another device's usual mode may be Full access, so Ask goes along.
+        draft.settleMode(on: .device("d"), onPi: true)
+        XCTAssertEqual(draft.mode(on: .device("d"), onPi: true), .mode(.ask))
+        draft.text = " "
+        draft.forgetUnusedMode()
+        XCTAssertNil(draft.mode(on: .mac, onPi: true))
+
+        // Never on another device or outside Pi's sandbox, also where nothing
+        // told the draft that they changed while another chat was open.
+        draft.choose(.fullAccess(open: false), on: .device("d"), onPi: true)
+        XCTAssertNotNil(draft.mode(on: .device("d"), onPi: true))
+        XCTAssertNil(draft.mode(on: .device("d"), onPi: false))
+        XCTAssertNil(draft.mode(on: .mac, onPi: true))
+        // Changing back doesn't bring it back.
+        draft.settleMode(on: .device("d"), onPi: false)
+        XCTAssertNil(draft.mode(on: .device("d"), onPi: true))
+        await session.close()
     }
 
     private func until(_ what: String, _ done: () -> Bool) async throws {
@@ -45,6 +76,39 @@ final class DraftsTests: XCTestCase {
         let started = await session.startChat(in: nil, agent: .codex, text: text)
         XCTAssertTrue(started, session.lastError ?? "")
         return try XCTUnwrap(session.openChat?.id)
+    }
+
+    /// The app was killed: nothing was closed or flushed. A copy of the files
+    /// as they are while it runs is what the next start finds then.
+    func testACrashKeepsChatsDraftsAndWhatWasPicked() async throws {
+        let running = try await open()
+        let chat = try await startChat(running, "One")
+        running.draft.text = "For the chat"
+        running.select(.newChat(project: nil))
+        running.draft.text = "For a new one"
+        running.draft.pick.pick(ModelChoice(agent: .codex, model: "example", effort: "low"), on: .mac)
+        let pick = running.draft.pick
+        for _ in 0..<1000 {
+            let stored = try await running.core.drafts()
+            if stored.count == 2, stored.contains(where: { $0.pick != nil }) { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let crashed = directory.appendingPathComponent("crashed", isDirectory: true)
+        try FileManager.default.createDirectory(at: crashed, withIntermediateDirectories: true)
+        for name in ["core.sqlite", "core.sqlite-wal"] {
+            try FileManager.default.copyItem(
+                at: directory.appendingPathComponent(name), to: crashed.appendingPathComponent(name))
+        }
+        await running.close()
+
+        let session = try await open(in: crashed)
+        XCTAssertTrue(session.chats.rows.contains { $0.id == chat })
+        session.select(.chat(chat))
+        XCTAssertEqual(session.draft.text, "For the chat")
+        session.select(.newChat(project: nil))
+        XCTAssertEqual(session.draft.text, "For a new one")
+        XCTAssertEqual(session.draft.pick, pick)
+        await session.close()
     }
 
     func testEachChatAndEachProjectHasItsOwnDraftAcrossARestart() async throws {

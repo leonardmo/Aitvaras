@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
@@ -37,11 +38,13 @@ struct Chatting {
     how: Mutex<Chats>,
     /// Every chat request's body.
     bodies: Mutex<Vec<Value>>,
-    /// Chats that hung and whose client is gone.
+    /// Chats and loads that hung and whose client is gone.
     left: Left,
     /// What runs after each model that is loaded.
     loads: Mutex<VecDeque<Value>>,
     on_load: Mutex<Option<OnLoad>>,
+    /// A model never finishes loading.
+    loads_forever: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -131,6 +134,11 @@ impl FakeModelServer {
         *lock(&self.chats.on_load) = Some(OnLoad(Box::new(then)));
     }
 
+    /// Whether loading a model takes until its client is gone.
+    pub fn loads_forever(&self, forever: bool) {
+        self.chats.loads_forever.store(forever, Ordering::SeqCst);
+    }
+
     /// How chats go from now on.
     pub fn chats(&self, how: Chats) {
         *lock(&self.chats.how) = how;
@@ -141,7 +149,7 @@ impl FakeModelServer {
         lock(&self.chats.bodies).clone()
     }
 
-    /// Waits until the client of one hanging chat has left.
+    /// Waits until the client of one hanging chat or load has left.
     pub async fn client_left(&self) {
         if let Ok(permit) = self.chats.left.0.acquire().await {
             permit.forget();
@@ -244,6 +252,11 @@ async fn answer(
         return chat(stream, &body, &chats).await;
     }
     if path == "/api/generate" {
+        if chats.loads_forever.load(Ordering::SeqCst) {
+            let _ = stream.read(&mut [0u8; 1]).await;
+            chats.left.0.add_permits(1);
+            return Ok(());
+        }
         if let Some(OnLoad(then)) = lock(&chats.on_load).take() {
             then();
         }
