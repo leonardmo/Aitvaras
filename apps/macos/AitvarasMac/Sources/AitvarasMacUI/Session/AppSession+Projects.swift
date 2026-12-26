@@ -28,6 +28,9 @@ final class ProjectDraft {
     var mode: ChatMode?
     var creating = false
 
+    /// Of the devices that get a folder, the one listed first.
+    func firstDevice(among devices: [String]) -> String? { devices.first { deviceFolders[$0] != nil } }
+
     var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// What's still missing, or `nil` when it can be created.
@@ -65,7 +68,9 @@ extension AppSession {
         let id: String
         do {
             id = try await core.createProjectWith(
-                project: NewProject(name: draft.trimmedName, instructions: draft.instructions, folder: folder)).id
+                project: NewProject(
+                    name: draft.trimmedName, instructions: draft.instructions, folder: folder,
+                    device: draft.macFolder == .none ? draft.firstDevice(among: devices.map(\.id)) : nil)).id
         } catch {
             lastError = Self.describe(error)
             return

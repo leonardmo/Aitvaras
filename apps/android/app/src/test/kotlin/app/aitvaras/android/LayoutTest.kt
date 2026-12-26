@@ -262,7 +262,7 @@ class LayoutTest {
         var refused = 0
         show(1f) {
             AskCard(
-                R.drawable.sym_tune, "Review configuration changes", null, CardTone.NeedsYou,
+                R.drawable.sym_tune, "Change your configuration?", null, CardTone.NeedsYou,
                 listOf(CardButton("Reject", ButtonKind.Secondary, needsReady = false) { refused++ }, CardButton("Approve", ButtonKind.Primary) { refused = 99 }),
                 androidx.compose.runtime.remember { CardInputs() }, ready = false,
             )

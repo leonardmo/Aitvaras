@@ -1089,16 +1089,26 @@ public final class AppSession {
     }
 
     /// The place a new chat in `project` starts on: the project's "New chats
-    /// run on" device when it is offered, else the first offered place.
+    /// run on" device when it is offered, else this Mac with its folder, else
+    /// the device the project was created on (projects.md).
     func defaultPlace(for project: String?) -> Place {
         let offered = places(for: project)
         let id = project ?? generalProjectId
-        if case .device(let device) = projects.rows.first(where: { $0.id == id })?.runsOn {
+        let row = projects.rows.first { $0.id == id }
+        if case .device(let device) = row?.runsOn {
             let place = place(ofDevice: device)
             if offered.contains(place) { return place }
         }
+        return Self.defaultPlace(
+            offered: offered, createdOn: row?.createdOn.map { place(ofDevice: $0) },
+            runsAgents: { accounts(on: $0)?.isEmpty != true })
+    }
+
+    static func defaultPlace(offered: [Place], createdOn: Place?, runsAgents: (Place) -> Bool) -> Place {
         // A device without agents can't run it.
-        return offered.first { accounts(on: $0)?.isEmpty != true } ?? offered.first ?? .mac
+        let able = offered.filter(runsAgents)
+        if !able.contains(.mac), let createdOn, able.contains(createdOn) { return createdOn }
+        return able.first ?? offered.first ?? .mac
     }
 
     private func previewAttachment(seq: UInt64, id: String) {

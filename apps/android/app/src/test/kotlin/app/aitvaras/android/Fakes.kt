@@ -35,6 +35,7 @@ internal class SilentSubscription : ScreenSubscription(NoHandle) {
 internal class SilentRemote : RemoteCore(NoHandle) {
     var chats: ChatsListener? = null
     var details: DeviceListener? = null
+    var projects: ProjectsListener? = null
 
     /** What each chat was started with; it starts once the test says so. */
     val started = mutableListOf<Started>()
@@ -51,7 +52,7 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     override fun subscribeApprovals(listener: ApprovalsListener) = SilentSubscription()
     override fun subscribeChats(listener: ChatsListener) = SilentSubscription().also { chats = listener }
     override fun subscribeDevice(listener: DeviceListener) = SilentSubscription().also { details = listener }
-    override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription()
+    override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription().also { projects = listener }
     override fun subscribeSettings(listener: SettingsListener) = SilentSubscription()
 }
 

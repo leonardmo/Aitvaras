@@ -11,6 +11,7 @@ Source of truth for how Aitvaras looks and moves (D23, D24;
 | `glyphs.json` | the fixed glyph set for chats, services and MCP servers, with each platform's symbol name |
 | `catalog/` | the web catalog (`make catalog`, http://127.0.0.1:4600/catalog/), starting with a list of every screen (`?section=<id>` shows one section alone), with live token controls that save back, and the reference screenshots in `references/` (`node scripts/references.mjs` renders them and reads their text back through the privacy check) |
 | `samples.json` | the sample states every app draws; `make samples`, then http://127.0.0.1:4600/catalog/side-by-side.html shows the apps and the catalog next to each other |
+| `turns.json` | what a chat shows for a turn: the order of rows and panels, the count on waiting cards and the lines of a summary. Every app's tests run these cases |
 | `scripts/`, `test/` | generator, contrast and pixel checks, composer sizing rule and its tests |
 
 `make design` (part of `make check`, and the CI "Design system" job) fails when

@@ -12631,6 +12631,12 @@ data class NewProject (
     var `instructions`: kotlin.String
     , 
     var `folder`: NewProjectFolder
+    , 
+    /**
+     * The device (mesh ID, hex) that gets the first folder when it isn't
+     * this one ([`NewProjectFolder::Elsewhere`]).
+     */
+    var `device`: kotlin.String? = null 
     
 ){
     
@@ -12650,19 +12656,22 @@ public object FfiConverterTypeNewProject: FfiConverterRustBuffer<NewProject> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeNewProjectFolder.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
     override fun allocationSize(value: NewProject) = (
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterString.allocationSize(value.`instructions`) +
-            FfiConverterTypeNewProjectFolder.allocationSize(value.`folder`)
+            FfiConverterTypeNewProjectFolder.allocationSize(value.`folder`) +
+            FfiConverterOptionalString.allocationSize(value.`device`)
     )
 
     override fun write(value: NewProject, buf: ByteBuffer) {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterString.write(value.`instructions`, buf)
             FfiConverterTypeNewProjectFolder.write(value.`folder`, buf)
+            FfiConverterOptionalString.write(value.`device`, buf)
     }
 }
 
@@ -12823,6 +12832,13 @@ data class ProjectRow (
      * reviewer and so starts in Ask. Absent on older peers.
      */
     var `localMode`: ChatMode? = null 
+    , 
+    /**
+     * The device (mesh ID, hex) the project was started for. New chats
+     * prefer it where [`ProjectRow::runs_on`] names no device the app can
+     * use. Absent for General, older projects and older peers.
+     */
+    var `createdOn`: kotlin.String? = null 
     
 ){
     
@@ -12853,6 +12869,7 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalUInt.read(buf),
             FfiConverterOptionalTypeChatMode.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -12870,7 +12887,8 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterString.allocationSize(value.`glyph`) +
             FfiConverterBoolean.allocationSize(value.`glyphChosen`) +
             FfiConverterOptionalUInt.allocationSize(value.`fullAccessMinutes`) +
-            FfiConverterOptionalTypeChatMode.allocationSize(value.`localMode`)
+            FfiConverterOptionalTypeChatMode.allocationSize(value.`localMode`) +
+            FfiConverterOptionalString.allocationSize(value.`createdOn`)
     )
 
     override fun write(value: ProjectRow, buf: ByteBuffer) {
@@ -12888,6 +12906,7 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterBoolean.write(value.`glyphChosen`, buf)
             FfiConverterOptionalUInt.write(value.`fullAccessMinutes`, buf)
             FfiConverterOptionalTypeChatMode.write(value.`localMode`, buf)
+            FfiConverterOptionalString.write(value.`createdOn`, buf)
     }
 }
 
