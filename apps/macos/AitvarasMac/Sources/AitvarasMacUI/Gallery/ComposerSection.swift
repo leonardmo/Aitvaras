@@ -131,6 +131,21 @@ struct ComposerSection: View {
             }
             ModeChip(state: ModeState(mode: .fullAccess, open: true), pick: { _ in }, end: {})
         }
+        sample("On a local model: the permanent lines, leaving the sandbox, back into it, and the first warning") {
+            HStack(alignment: .bottom, spacing: AitvarasTokens.Space.md) {
+                Self.modes(ModeState(mode: .ask, local: true))
+                Self.modes(
+                    ModeState(mode: .fullAccess, endsMs: 1, local: true, sandbox: SandboxChoice(outside: false)),
+                    minutes: 42)
+            }
+            HStack(alignment: .bottom, spacing: AitvarasTokens.Space.md) {
+                Self.modes(ModeState(
+                    mode: .fullAccess, open: true, local: true, sandbox: SandboxChoice(outside: true)))
+                Self.modes(ModeState(
+                    mode: .fullAccess, open: true, local: true, sandbox: SandboxChoice(outside: true, turnRuns: true)))
+            }
+            LocalModelNotice {}.frame(width: 600)
+        }
         sample("Switching the agent: the catch-up line, the card over budget, Summarize greyed and running") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
                 CatchUpLine(handover: Self.handover(card: nil))

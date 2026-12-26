@@ -121,6 +121,8 @@ struct PickerRow<Icon: View, Extra: View>: View {
     let title: String
     /// The tooltip, also read by VoiceOver.
     var detail: String?
+    /// Always there, under the title.
+    var note: String?
     var selected = false
     var risk = false
     /// Reached with the arrow keys.
@@ -143,9 +145,20 @@ struct PickerRow<Icon: View, Extra: View>: View {
         Button(action: action) {
             HStack(spacing: AitvarasTokens.Space.s) {
                 icon
-                Text(title)
-                    .foregroundStyle(risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.primary)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .foregroundStyle(risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.primary)
+                        .lineLimit(1)
+                    if let note {
+                        Text(note)
+                            .font(.aitvaras(.footnote))
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                            .multilineTextAlignment(.leading)
+                            .frame(width: PickerMetrics.width, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.vertical, note == nil ? 0 : AitvarasTokens.Space.xs)
                 extra
                 Spacer(minLength: AitvarasTokens.Space.sm)
                 if let trailing { trailing }
@@ -166,7 +179,7 @@ struct PickerRow<Icon: View, Extra: View>: View {
         .onHover { hovering = $0 }
         .help(detail ?? "")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([title, detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([title, detail, note].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { action() }
     }
@@ -179,12 +192,12 @@ struct PickerRow<Icon: View, Extra: View>: View {
 
 extension PickerRow where Extra == EmptyView {
     init(
-        title: String, detail: String? = nil, selected: Bool = false, risk: Bool = false,
+        title: String, detail: String? = nil, note: String? = nil, selected: Bool = false, risk: Bool = false,
         highlighted: Bool = false, opens: Bool = false, action: @escaping () -> Void,
         @ViewBuilder icon: () -> Icon
     ) {
         self.init(
-            title: title, detail: detail, selected: selected, risk: risk, highlighted: highlighted,
+            title: title, detail: detail, note: note, selected: selected, risk: risk, highlighted: highlighted,
             opens: opens, action: action, icon: icon) { EmptyView() }
     }
 }
@@ -196,6 +209,8 @@ struct PickerOption: Identifiable {
     let title: String
     /// Its tooltip.
     let detail: String
+    /// Always there, under the title.
+    var note: String?
     var selected = false
     var risk = false
     var enabled = true
@@ -216,8 +231,8 @@ struct PickerList: View {
         VStack(alignment: .leading, spacing: PickerMetrics.gap) {
             ForEach(options) { option in
                 PickerRow(
-                    title: option.title, detail: option.detail, selected: option.selected, risk: option.risk,
-                    highlighted: option.id == highlighted, action: option.action
+                    title: option.title, detail: option.detail, note: option.note, selected: option.selected,
+                    risk: option.risk, highlighted: option.id == highlighted, action: option.action
                 ) {
                     PickerMark(symbol: option.symbol, selected: option.selected, risk: option.risk)
                 }

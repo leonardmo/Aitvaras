@@ -229,6 +229,13 @@ The one entry for everything the user wants done.
   "For an hour" and "Until I turn it off"; nothing changes before one is
   tapped. While it is on, the sheet says when it ends and has **Add an Hour**
   and **No Time Limit**, or "No time limit" and **End Now**.
+- **On a local model** the warnings are those of `composer.md`, "Pickers", with
+  the same words. The permanent lines take the place of the tiles' second line.
+  Tapping Full access opens its dialog instead of the two lengths under it.
+  **Leave the sandbox…** and **Back into the sandbox** are a tile below the
+  modes, neutral like the others until chosen; during a turn it is greyed, with "Once this turn has ended" as its
+  second line, because a phone has no tooltip. The line for the first local
+  model stands above the text field, also in a new chat.
 - **Local models** are the last choice next to the agents. Their tiles stand
   under the name of their server, with the context or "Not running" as the
   second line; one that can't run a chat is greyed with the reason, and a server
