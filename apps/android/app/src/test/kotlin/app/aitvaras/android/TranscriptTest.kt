@@ -106,7 +106,9 @@ class TranscriptTest {
                 if (asked.size == before) return
                 val window = asked.last()
                 val seq = window.seq.toInt()
-                load(maxOf(1, seq - window.before.toInt())..minOf(total, seq + window.after.toInt()))
+                // `WindowRequest::range`: 2,000 rows, a side gets what the other leaves.
+                val above = minOf(window.before.toInt(), maxOf(1_000, 2_000 - window.after.toInt()))
+                load(maxOf(1, seq - above)..minOf(total, seq + minOf(window.after.toInt(), 2_000 - above)))
             }
             throw AssertionError("it never stops asking")
         }
@@ -128,6 +130,15 @@ class TranscriptTest {
         chat.settle(oldest = 1, newest = 2)
         assertTrue("the answer behind the turn is loaded", chat.transcript.rows.any { it.seq == 900uL })
         assertEquals(1uL, chat.transcript.rows.first().seq)
+    }
+
+    @Test
+    fun whatComesBeforeAVeryLongFoldedTurnLoads() {
+        val chat = Folded(1_500, visible = setOf(1, 2, 1_400, 1_500))
+        chat.load(1_301..1_500)
+        chat.settle(oldest = 1_400, newest = 1_500)
+        assertTrue("the question above the turn is loaded", chat.transcript.rows.any { it.seq == 2uL })
+        assertEquals(1_500uL, chat.transcript.rows.last().seq)
     }
 
     @Test
