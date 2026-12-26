@@ -27,10 +27,10 @@ fn chosen(choice: &str) -> Option<(Uuid, &str)> {
 
 #[async_trait]
 impl LocalModels for ServerModels {
-    async fn counts_as_local(&self, model: &str) -> bool {
+    async fn counts_as_local(&self, model: &str) -> Option<bool> {
         match chosen(model) {
             Some((server, model)) => self.0.counts_as_local(server, model).await,
-            None => false,
+            None => Some(false),
         }
     }
 
@@ -97,7 +97,7 @@ mod tests {
             assert!(aitvaras_agents::models::safe_value(&choice), "{choice}");
             let (access, _, local) = models.access(&choice).await.unwrap();
             assert_eq!(access.model, "hf.co/org/small:4b");
-            assert!(local && models.counts_as_local(&choice).await);
+            assert!(local && models.counts_as_local(&choice).await == Some(true));
             assert_eq!(access.context_tokens, *context);
             assert!(access.tools && !access.images);
             tokens.push(access.token.expose().to_owned());
@@ -106,7 +106,13 @@ mod tests {
         let gone = model_choice(Uuid::nil(), "hf.co/org/small:4b");
         for wrong in ["", "hf.co/org/small:4b", "small", &gone] {
             assert!(models.access(wrong).await.is_err(), "{wrong:?}");
-            assert!(!models.counts_as_local(wrong).await, "{wrong:?}");
+            let local = models.counts_as_local(wrong).await;
+            assert_eq!(local, Some(false), "{wrong:?}");
         }
+        // Its server is gone for now: that isn't a cloud model.
+        let (id, _, server) = servers.remove(0);
+        drop(server);
+        let choice = model_choice(id, "hf.co/org/small:4b");
+        assert_eq!(models.counts_as_local(&choice).await, None);
     }
 }

@@ -348,3 +348,78 @@ async fn a_paused_restricted_chat_is_listed_without_its_title() {
     assert_eq!(title(&server).await, HIDDEN_TITLE);
     assert_eq!(title(&mac).await, HIDDEN_TITLE);
 }
+
+/// What the update leaves of the copies already here: no mark. They stay
+/// readable and guarded, pass on, and get the mark from their owner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_from_before_the_mark_passes_on_and_heals() {
+    let (server, mac, phone, net, project) = three().await;
+    let chat = mac.chat(&project, "Garden", vec![user("beds")]).await;
+    eventually(|| server.mirror(chat).is_some() && phone.mirror(chat).is_some()).await;
+    net.set_online(mac.mesh.local_id(), false);
+    let key = chat.as_bytes().as_slice().to_vec();
+    server
+        .store()
+        .write(move |ctx| {
+            let sql = "UPDATE mirrors SET restricted = NULL, mark_sig = NULL WHERE id = ?1";
+            ctx.conn().execute(sql, [key])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    phone
+        .store()
+        .write(move |ctx| mirrors::drop_mirror(ctx, chat))
+        .await
+        .unwrap();
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| phone.mirror(chat).is_some()).await;
+    assert!(phone.mirror(chat).unwrap().mark().restricted);
+
+    // The same revision, now with the owner's word.
+    net.set_online(mac.mesh.local_id(), true);
+    mac.core.pull_mirrors().await.unwrap();
+    for peer in [&server, &phone] {
+        peer.core.pull_mirrors().await.unwrap();
+        eventually(|| peer.mirror(chat).unwrap().head.mark == Some(Mark::default())).await;
+    }
+}
+
+/// The owner restricts the chat between two pages of a pull: none of the
+/// text after that gets into a copy without the mark, neither a first one
+/// nor one that was here before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_restricted_during_a_pull_leaves_no_unmarked_text() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for held in [false, true] {
+        let net = MemoryNetwork::new();
+        let server = peer(&net, 1, "Server").await;
+        let asked = Arc::new(AtomicBool::new(false));
+        let filter = AttachmentFilter::RestrictMidPull(asked.clone());
+        let mac = peer_with_filter(&net, 2, "Mac", Some(filter)).await;
+        mac.core
+            .pair(&server.mesh.open_pairing().encode())
+            .await
+            .unwrap();
+        let project = mac.core.create_project("Site").await.unwrap().id;
+        let mut rows = vec![user("beds"); 700];
+        rows.push(user("blood results"));
+        let chat = if held {
+            let chat = mac.chat(&project, "Garden", vec![user("hi")]).await;
+            eventually(|| server.mirror(chat).is_some()).await;
+            mac.add_rows(chat, rows).await;
+            chat
+        } else {
+            mac.chat(&project, "Garden", rows).await
+        };
+        eventually(|| asked.load(Ordering::SeqCst)).await;
+        // Waits for the pull that is under way.
+        let _ = server.core.pull_mirrors().await;
+        assert_eq!(server.mirror(chat).is_some(), held);
+        if held {
+            assert!(!server.mirror(chat).unwrap().mark().restricted);
+            let rows = server.mirror_rows(chat);
+            assert!(!rows.iter().any(|row| row.contains("blood")));
+        }
+    }
+}

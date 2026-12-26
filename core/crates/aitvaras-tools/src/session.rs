@@ -163,7 +163,7 @@ impl Session {
             )]);
         };
         // Read at each call: switched off, it holds at once.
-        let web = self.gateway.web_access().await;
+        let web = self.gateway.web_access(context.chat).await;
         let mode = context.state.borrow().mode;
         let tool = match RunWithHosts::new(commands, &context.cwd, mode, web, arguments) {
             Ok(tool) => Arc::new(tool),

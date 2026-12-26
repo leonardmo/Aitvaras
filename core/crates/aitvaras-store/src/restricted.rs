@@ -62,7 +62,8 @@ pub struct Reach {
 pub enum Access {
     /// Its model counts as cloud.
     Never,
-    /// It has web access and no yes from the user.
+    /// Not now: it has web access and no yes from the user, or its model's
+    /// server doesn't answer.
     NotAllowed,
     Open,
 }

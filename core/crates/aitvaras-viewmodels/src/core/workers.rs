@@ -654,6 +654,8 @@ impl Tool for Run {
         }
         core.chats.folder(a.project).await.map_err(failure)?;
         let options = StartOptions {
+            // A restricted chat starts no worker (`check_creator`).
+            mark: Default::default(),
             id: None,
             model: Some(a.target.model.clone()),
             effort: Some(a.target.effort.clone()),

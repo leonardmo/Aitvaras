@@ -111,6 +111,7 @@ impl Launcher for ToolLauncher {
             agent,
             connection,
             missing_tools,
+            local: false,
         })
     }
 

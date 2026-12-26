@@ -2,7 +2,7 @@
 //! come in from another restricted chat. The rule itself is in
 //! [`aitvaras_store::restricted`].
 
-use aitvaras_store::restricted::{self, Access, Reach};
+use aitvaras_store::restricted::{self, Access, Mark, Reach};
 
 use super::*;
 
@@ -19,21 +19,52 @@ impl ChatService {
             .read(move |store| store.read(|conn| restricted::mark(conn, chat)))
             .await?;
         // Its server is asked only where it matters.
-        let local = mark.restricted && self.launcher.counts_as_local(backend, model).await;
+        let local =
+            mark.restricted && self.launcher.counts_as_local(backend, model).await == Some(true);
         Ok(restricted::may_run(mark, local)?)
     }
 
+    /// Whether [`ChatService::start_chat_with`] may give a new chat text of
+    /// one with `options.mark`.
+    pub async fn may_start(
+        &self,
+        project: ProjectId,
+        backend: &Backend,
+        options: &StartOptions,
+    ) -> Result<(), ChatError> {
+        let (model, _) = self.new_chat_model(project, backend, options).await?;
+        self.check_start(backend, &model, options.mark).await
+    }
+
+    pub(super) async fn check_start(
+        &self,
+        backend: &Backend,
+        model: &str,
+        mark: Mark,
+    ) -> Result<(), ChatError> {
+        if mark.restricted && self.launcher.counts_as_local(backend, model).await != Some(true) {
+            return Err(StoreError::Refused(
+                "The message comes from a chat with sensitive text, so the new chat needs a model \
+                 that counts as local, and new chats in that project don't start on one.",
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     /// The last check before a turn's text goes to the agent: the model it
-    /// runs on, and that it hasn't got web access from before the mark.
+    /// runs on, and that it wasn't started before the mark with web access or
+    /// on a model that didn't count as local then.
     pub(super) async fn check_turn(&self, session: &Session) -> Result<(), ChatError> {
         self.check_restricted(session.chat, &session.backend, &session.model())
             .await?;
         let web = lock(&session.launched).is_none_or(|mode| mode.web);
         let mark = self.record(session.chat).await?.mark;
-        if web && !restricted::may_browse(mark) {
+        let local = session.launched_local.load(Ordering::SeqCst);
+        if (web && !restricted::may_browse(mark)) || (mark.restricted && !local) {
             return Err(StoreError::Refused(
-                "This chat got sensitive text while its agent had web access. Send the message \
-                 again to go on without the web.",
+                "This chat got sensitive text while its agent was starting. Send the message \
+                 again.",
             )
             .into());
         }
@@ -49,30 +80,50 @@ impl ChatService {
     }
 
     /// What the chat's agent runs with. With a switch waiting, both models
-    /// have to count as local: either may get what comes in now.
-    async fn reach(&self, record: &ChatRecord) -> Reach {
-        let mut local = true;
+    /// have to count as local: either may get what comes in now. `None` while
+    /// that can't be said.
+    async fn reach(&self, record: &ChatRecord) -> Option<Reach> {
+        let mut local = Some(true);
         for (agent, model) in [
             (record.running_agent(), record.running_model().0),
             (&record.agent, record.model.clone()),
         ] {
-            local &= match parse_backend(agent) {
+            let counts = match parse_backend(agent) {
                 Ok(backend) => self.launcher.counts_as_local(&backend, &model).await,
-                Err(_) => false,
+                Err(_) => Some(false),
+            };
+            local = match (local, counts) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
             };
         }
-        Reach {
-            local,
+        // An agent that runs since before its model counted as local would
+        // keep the text if that changed again. Its next turn starts it anew.
+        let session = lock(&self.sessions).get(&record.id).cloned();
+        if local == Some(true)
+            && record.status == ChatStatus::Running
+            && session.is_some_and(|session| {
+                session.agent().is_some() && !session.launched_local.load(Ordering::SeqCst)
+            })
+        {
+            return None;
+        }
+        Some(Reach {
+            local: local?,
             // A restricted chat has none without the user's yes, whatever the
             // setting says. Unreadable counts as on.
             web: restricted::may_browse(record.mark) && self.web_setting().await.unwrap_or(true),
-        }
+        })
     }
 
     /// Whether text of a restricted chat may come into this one now.
     pub async fn takes_restricted(&self, chat: ChatId) -> Result<Access, ChatError> {
         let record = self.record(chat).await?;
-        Ok(restricted::access(record.mark, self.reach(&record).await))
+        Ok(match self.reach(&record).await {
+            Some(reach) => restricted::access(record.mark, reach),
+            None => Access::NotAllowed,
+        })
     }
 
     /// Lets text of a restricted chat into the one in `record`, in the write
@@ -90,7 +141,7 @@ impl ChatService {
             if models_of(&now) != asked {
                 return Err(StoreError::Refused("The chat's model changed"));
             }
-            restricted::pass(ctx, true, chat, reach)
+            restricted::pass(ctx, true, chat, reach.unwrap_or_default())
         }
     }
 }

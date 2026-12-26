@@ -405,6 +405,8 @@ pub struct FakeLauncher {
     pub no_ack: std::sync::atomic::AtomicBool,
     /// Pi's models count as local.
     pub local: std::sync::atomic::AtomicBool,
+    /// The local model's server doesn't answer.
+    pub silent: std::sync::atomic::AtomicBool,
 }
 
 impl FakeLauncher {
@@ -439,8 +441,15 @@ impl FakeLauncher {
 
 #[async_trait]
 impl Launcher for FakeLauncher {
-    async fn counts_as_local(&self, backend: &aitvaras_chat::Backend, _model: &str) -> bool {
-        backend.kind == AgentKind::Pi && self.local.load(std::sync::atomic::Ordering::SeqCst)
+    async fn counts_as_local(
+        &self,
+        backend: &aitvaras_chat::Backend,
+        _model: &str,
+    ) -> Option<bool> {
+        if self.silent.load(Ordering::SeqCst) {
+            return None;
+        }
+        Some(backend.kind == AgentKind::Pi && self.local.load(Ordering::SeqCst))
     }
 
     async fn launch_chat(
@@ -464,6 +473,7 @@ impl Launcher for FakeLauncher {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            local: kind == AgentKind::Pi && self.local.load(Ordering::SeqCst),
         })
     }
 
@@ -625,6 +635,26 @@ impl GatedLauncher {
 
 #[async_trait]
 impl Launcher for GatedLauncher {
+    async fn counts_as_local(&self, backend: &aitvaras_chat::Backend, model: &str) -> Option<bool> {
+        self.inner.counts_as_local(backend, model).await
+    }
+
+    async fn launch_chat(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+        mode: aitvaras_chat::LaunchMode,
+        _chat: &aitvaras_chat::ChatLaunch,
+    ) -> Result<aitvaras_chat::Launched, LaunchError> {
+        Ok(aitvaras_chat::Launched {
+            agent: self.launch(kind, cwd, start, mode).await?,
+            connection: None,
+            missing_tools: None,
+            local: kind == AgentKind::Pi && self.inner.local.load(Ordering::SeqCst),
+        })
+    }
+
     async fn launch(
         &self,
         kind: AgentKind,

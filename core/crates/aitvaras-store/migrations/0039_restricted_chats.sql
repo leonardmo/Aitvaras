@@ -7,9 +7,9 @@ ALTER TABLE chats ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE chats ADD COLUMN web_answer INTEGER;
 
 -- The same for mirrors, with the owner's signature over both. NULL in
--- restricted: the owner didn't say, which counts as restricted.
+-- restricted: the owner didn't say, which counts as restricted. So do the
+-- mirrors that are here already, until their owner signs a mark: one without
+-- a signature would make the whole copy count as forged.
 ALTER TABLE mirrors ADD COLUMN restricted INTEGER;
 ALTER TABLE mirrors ADD COLUMN web_answer INTEGER;
 ALTER TABLE mirrors ADD COLUMN mark_sig BLOB;
--- No chat was restricted before this version.
-UPDATE mirrors SET restricted = 0;

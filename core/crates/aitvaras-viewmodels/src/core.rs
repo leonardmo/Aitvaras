@@ -2443,13 +2443,17 @@ impl Core {
         credentials: Vec<crate::proposals::ProposalCredential>,
         requested_by: Option<&DeviceId>,
     ) -> Result<(), CoreError> {
+        if approve {
+            // Before the approval is spent.
+            self.approved_starts(id, true).await?;
+        }
         let device = requested_by.map(|device| device.to_hex().chars().take(12).collect());
         let choice =
             crate::proposals::UserDecision::new(id, revision, approve, credentials, device)?;
         crate::proposals::decide(&self.store, &self.engine, self.mcp_secrets.clone(), choice)
             .await?;
         if approve {
-            self.start_approved_chats(id).await?;
+            self.approved_starts(id, false).await?;
         }
         if approve && let Some(gateway) = self.gateway.clone() {
             let core = self.clone();
@@ -2471,9 +2475,14 @@ impl Core {
     /// Starts the chats of a proposal the user just approved, each with the
     /// message its card showed and its project's defaults for new chats.
     /// Only the decision that approved it gets here, so none starts twice.
-    async fn start_approved_chats(&self, id: &str) -> Result<(), CoreError> {
+    /// With `check` it only says whether they may start: the message is text
+    /// of the chat that proposed it (local-models.md, "Restricted chats").
+    async fn approved_starts(&self, id: &str, check: bool) -> Result<(), CoreError> {
         use aitvaras_store::proposals::ChangeRequest;
-        for request in self.load_proposal(id).await?.requests {
+        use aitvaras_store::restricted::{self, Mark};
+        let proposal = self.load_proposal(id).await?;
+        let source = proposal.provenance.chat;
+        for request in proposal.requests {
             let ChangeRequest::StartChat { project, message } = request else {
                 continue;
             };
@@ -2482,21 +2491,36 @@ impl Core {
             let account = defaults.account.unwrap_or(defaults.agent);
             let backend = aitvaras_chat::Backend::parse(&account)
                 .ok_or_else(|| CoreError::not_found("agent"))?;
+            // Unknown, such as for a chat that is gone, counts as restricted.
+            let mark = self
+                .read_blocking(move |conn| match source {
+                    Some(chat) => restricted::mark(conn, chat),
+                    None => Ok(Mark::UNKNOWN),
+                })
+                .await
+                .unwrap_or(Mark::UNKNOWN);
+            let options = aitvaras_chat::StartOptions {
+                // Never the project's last Full access: the user chooses
+                // that chat by chat (D14).
+                mode: Some(match defaults.mode {
+                    ChatMode::Ask => aitvaras_model::Mode::Ask,
+                    _ => aitvaras_model::Mode::Auto,
+                }),
+                mark,
+                ..Default::default()
+            };
+            let project = project_id(&project)?;
+            if check {
+                if mark.restricted {
+                    let may = self.chats.may_start(project, &backend, &options).await;
+                    may.map_err(|error| CoreError::Invalid {
+                        message: error.to_string(),
+                    })?;
+                }
+                continue;
+            }
             self.chats
-                .start_chat_with(
-                    project_id(&project)?,
-                    backend,
-                    &message,
-                    aitvaras_chat::StartOptions {
-                        // Never the project's last Full access: the user
-                        // chooses that chat by chat (D14).
-                        mode: Some(match defaults.mode {
-                            ChatMode::Ask => aitvaras_model::Mode::Ask,
-                            _ => aitvaras_model::Mode::Auto,
-                        }),
-                        ..Default::default()
-                    },
-                )
+                .start_chat_with(project, backend, &message, options)
                 .await
                 .map_err(|error| CoreError::Invalid {
                     message: format!("Approved, but the new chat didn't start: {error}"),
@@ -3341,6 +3365,8 @@ impl Core {
                 chat.agent.backend()?,
                 &chat.text,
                 aitvaras_chat::StartOptions {
+                    // The user wrote the message.
+                    mark: Default::default(),
                     id,
                     mode: chat.mode.map(Into::into),
                     worktree: chat.worktree,

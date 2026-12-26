@@ -503,9 +503,11 @@ Built in the core (#509).
 
 ## Restricted chats
 
-The mark and every way out below are built in the core (#514). Sensitive
-memories, which set it, the user's question, lifting it and the apps follow;
-until then no chat is restricted.
+The mark, and what it means for a chat's own model, its web access, other
+agents and other devices, are built in the core (#514). Still open are the
+memories themselves ("Memories keep the flag" too), the user's question, lifting
+the mark and the apps. Nothing may set the mark before the memories keep their
+flag; until then no chat is restricted.
 
 A chat that has received a sensitive memory may repeat it in any message, title
 or summary. Sensitive memories never reach a cloud model (D20), so neither does
@@ -546,7 +548,15 @@ every way out goes through it:
 - Text for another chat is handed over only after that chat's mark is stored. It
   refuses if the model isn't local, or has web access without the user's yes.
 - A restricted chat runs without web access until the user says yes, also when
-  the setting is turned on later.
+  the setting is turned on later. Aitvaras's own page tool and commands with
+  other hosts ask for the mark at each call.
+- A turn doesn't go to an agent that was started before the chat was restricted
+  with web access, or before its model counted as local. The next message starts
+  the agent again.
+- A new chat the agent proposes gets the mark with the message. If it would start
+  on a cloud model, the approval is refused and the card stays open.
+- While a model's server doesn't answer, nothing is sent to it. Messages from
+  restricted chats wait instead of failing.
 - A keyword search restricts the local chat that gets a hit. For everyone else
   the chat has no hits, not even by its title.
 - The owner signs the mark of a mirror. A copy without one counts as restricted.

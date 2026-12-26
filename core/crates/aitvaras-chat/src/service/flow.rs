@@ -466,6 +466,13 @@ impl ChatService {
                 .start_turn(chat, next.text, Opening::User, start, false)
                 .await
             {
+                // It stays queued, and the user learns why.
+                Err(ChatError::Store(StoreError::Refused(
+                    why @ aitvaras_store::restricted::NEEDS_LOCAL,
+                ))) => {
+                    let _ = self.notice(chat, why).await;
+                    return;
+                }
                 Err(ChatError::Store(StoreError::Refused(_))) => {}
                 _ => return,
             }

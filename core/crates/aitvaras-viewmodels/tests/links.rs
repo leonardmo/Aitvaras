@@ -350,3 +350,33 @@ async fn a_chat_in_another_project_starts_only_with_the_approved_message() {
         .status;
     assert_eq!(status, Status::Approved);
 }
+
+/// The first message of a proposed chat is text of the chat that proposed
+/// it, also where that one was restricted after it proposed.
+#[tokio::test]
+async fn a_restricted_chat_starts_no_chat_on_a_cloud_model() {
+    use aitvaras_store::restricted;
+    let w = world().await;
+    let core = &w.c.h.core;
+    let (chat, other) = (w.chat, w.other);
+    let start = ChangeRequest::StartChat {
+        project: other,
+        message: "The blood results are in.".into(),
+    };
+    let card = w.stage("1", start).await.unwrap();
+    core.store()
+        .write(move |ctx| restricted::restrict(ctx, chat))
+        .await
+        .unwrap();
+    let refused = core.decide_proposal(&card, 1, true, vec![]).await;
+    assert!(
+        format!("{refused:?}").contains("sensitive text"),
+        "{refused:?}"
+    );
+    assert_eq!(w.c.launcher.launched(), 0);
+    let chats = core.store().read(chats::list).unwrap();
+    assert!(chats.iter().all(|chat| chat.project != other));
+    // The approval isn't spent.
+    let list = core.store().read(|conn| proposals::list(conn, chat));
+    assert_eq!(list.unwrap()[0].status, Status::Pending);
+}

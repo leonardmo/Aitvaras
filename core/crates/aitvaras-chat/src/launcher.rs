@@ -92,6 +92,9 @@ pub struct Launched {
     /// Why the agent runs without Aitvaras's tools, in words for the chat,
     /// when it should have them.
     pub missing_tools: Option<String>,
+    /// Its model counted as local when it started. Only then does the model's
+    /// address stop answering once that changes.
+    pub local: bool,
 }
 
 impl std::fmt::Debug for Launched {
@@ -128,6 +131,7 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            local: false,
         })
     }
 
@@ -155,9 +159,10 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
     async fn forget_chat(&self, _chat: ChatId) {}
 
     /// Whether a chat on `backend` with `model` runs on a local model now.
-    /// Everything else counts as cloud (local-models.md).
-    async fn counts_as_local(&self, _backend: &Backend, _model: &str) -> bool {
-        false
+    /// Everything else counts as cloud (local-models.md). `None` while its
+    /// server doesn't answer.
+    async fn counts_as_local(&self, _backend: &Backend, _model: &str) -> Option<bool> {
+        Some(false)
     }
 
     /// How to start the Auto reviewer (D33) for a chat on `backend` that
@@ -195,8 +200,9 @@ pub trait LocalModels: Send + Sync + std::fmt::Debug {
     /// words for the chat. With whether the model counts as local.
     async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel, bool), String>;
 
-    /// Whether `model` counts as local now.
-    async fn counts_as_local(&self, model: &str) -> bool;
+    /// Whether `model` counts as local now; `None` while its server doesn't
+    /// answer.
+    async fn counts_as_local(&self, model: &str) -> Option<bool>;
 }
 
 /// Pi on this device.
@@ -498,10 +504,10 @@ impl Launcher for CliLauncher {
             .unwrap_or(false)
     }
 
-    async fn counts_as_local(&self, backend: &Backend, model: &str) -> bool {
+    async fn counts_as_local(&self, backend: &Backend, model: &str) -> Option<bool> {
         match (&self.pi, backend.kind) {
             (Some(pi), AgentKind::Pi) => pi.models.counts_as_local(model).await,
-            _ => false,
+            _ => Some(false),
         }
     }
 
@@ -936,6 +942,7 @@ impl CliLauncher {
             agent,
             connection,
             missing_tools,
+            local,
         })
     }
 }
@@ -1830,8 +1837,8 @@ mod mode_tests {
     #[cfg(target_os = "macos")]
     #[async_trait]
     impl LocalModels for Models {
-        async fn counts_as_local(&self, _model: &str) -> bool {
-            false
+        async fn counts_as_local(&self, _model: &str) -> Option<bool> {
+            Some(false)
         }
 
         async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel, bool), String> {

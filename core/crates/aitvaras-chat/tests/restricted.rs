@@ -191,6 +191,86 @@ async fn a_mark_set_while_the_agent_starts_still_stops_the_turn() {
     assert!(gated.inner.latest().sent().is_empty());
 }
 
+/// The same on a model that counts as local: the agent has web access, or
+/// was started before its model counted, so its address would go on
+/// answering if that changed. The next message starts it anew.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_from_before_the_mark_gets_no_restricted_turn() {
+    for (web, was_local) in [(true, true), (false, false), (false, true)] {
+        let gated = common::GatedLauncher::new();
+        gated.inner.local.store(was_local, Ordering::SeqCst);
+        let s = setup(gated.clone()).await;
+        s.store
+            .write(move |ctx| ctx.set_setting(WEB_SETTING, None, web.into()))
+            .await
+            .unwrap();
+        let chat = s
+            .service
+            .start_chat(ProjectId::GENERAL, PI, "the blood results")
+            .await
+            .unwrap();
+        common::poll("the launch", || gated.waiting.load(Ordering::SeqCst) == 1).await;
+        restrict(&s, chat).await;
+        gated.open();
+        common::poll("the agent", || gated.inner.launched() == 1).await;
+        gated.inner.local.store(true, Ordering::SeqCst);
+        let first = gated.inner.latest();
+        if !web && was_local {
+            wait_sent(&first, 1).await;
+            continue;
+        }
+        s.wait_until("the turn's end", |s| {
+            (s.chat(chat).status == ChatStatus::Failed).then_some(())
+        })
+        .await;
+        assert!(first.sent().is_empty(), "web {web}, local {was_local}");
+        s.service.send(chat, "the blood results").await.unwrap();
+        common::poll("the next agent", || gated.inner.launched() == 2).await;
+        wait_sent(&gated.inner.latest(), 1).await;
+        assert!(!gated.inner.modes.lock().unwrap()[1].web);
+    }
+}
+
+/// While nobody can say whether the model is local, nothing goes to it, and
+/// what comes from other chats waits instead of failing for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_doesnt_answer_gets_nothing_and_fails_nothing() {
+    let (s, fake, chat, agent) = local_chat().await;
+    s.store
+        .write(|ctx| ctx.set_setting(WEB_SETTING, None, false.into()))
+        .await
+        .unwrap();
+    let takes = async || s.service.takes_restricted(chat).await.unwrap();
+    assert_eq!(takes().await, Access::Open);
+    fake.silent.store(true, Ordering::SeqCst);
+    assert_eq!(takes().await, Access::NotAllowed);
+    restrict(&s, chat).await;
+    refused(s.service.send(chat, "and the second page?").await);
+    assert_eq!(agent.sent().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_message_of_a_restricted_chat_waits_and_says_why() {
+    let (s, fake, chat, agent) = local_chat().await;
+    s.service.send(chat, "look again").await.unwrap();
+    wait_sent(&agent, 2).await;
+    s.service.send(chat, "and the second page?").await.unwrap();
+    assert_eq!(s.queue(chat).len(), 1);
+    restrict(&s, chat).await;
+    fake.local.store(false, Ordering::SeqCst);
+    agent.end_turn();
+    let why = || {
+        s.rows(chat)
+            .iter()
+            .filter(|row| format!("{row:?}").contains(restricted::NEEDS_LOCAL))
+            .count()
+    };
+    s.wait_until("the notice", |_| (why() == 1).then_some(()))
+        .await;
+    assert_eq!(s.queue(chat).len(), 1);
+    assert_eq!(agent.sent().len(), 2);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_running_restricted_chat_is_listed_without_title_branch_or_files() {
     let (s, _fake, chat, agent) = local_chat().await;
@@ -306,4 +386,32 @@ async fn a_restricted_chat_cant_change_to_a_model_that_isnt_local() {
     restrict(&s, chat).await;
     fake.local.store(false, Ordering::SeqCst);
     refused(s.service.set_model(chat, "m-1", "").await);
+}
+
+/// A chat that starts with text of a restricted one gets its mark with the
+/// row, or isn't there at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_started_with_restricted_text_has_the_mark_or_doesnt_start() {
+    let (s, fake, _chat, _agent) = local_chat().await;
+    let options = || aitvaras_chat::StartOptions {
+        mark: restricted::Mark {
+            restricted: true,
+            web: Some(false),
+        },
+        ..Default::default()
+    };
+    let count = || s.store.read(chats::list).unwrap().len();
+    let start = |kind: AgentKind| {
+        s.service
+            .start_chat_with(ProjectId::GENERAL, kind, "the blood results", options())
+    };
+    assert!(start(CLAUDE).await.is_err());
+    fake.silent.store(true, Ordering::SeqCst);
+    assert!(start(PI).await.is_err());
+    assert_eq!((count(), fake.launched()), (1, 1));
+    fake.silent.store(false, Ordering::SeqCst);
+    let new = start(PI).await.unwrap();
+    assert_eq!(s.chat(new).mark, options().mark);
+    common::poll("the launch", || fake.launched() == 2).await;
+    wait_sent(&fake.latest(), 1).await;
 }

@@ -50,8 +50,28 @@ impl FakeLauncher {
 
 #[async_trait]
 impl Launcher for FakeLauncher {
-    async fn counts_as_local(&self, backend: &aitvaras_chat::Backend, _model: &str) -> bool {
-        backend.kind == AgentKind::Pi && self.local.load(std::sync::atomic::Ordering::SeqCst)
+    async fn counts_as_local(
+        &self,
+        backend: &aitvaras_chat::Backend,
+        _model: &str,
+    ) -> Option<bool> {
+        Some(backend.kind == AgentKind::Pi && self.local.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    async fn launch_chat(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+        mode: aitvaras_chat::LaunchMode,
+        _chat: &aitvaras_chat::ChatLaunch,
+    ) -> Result<aitvaras_chat::Launched, LaunchError> {
+        Ok(aitvaras_chat::Launched {
+            agent: self.launch(kind, cwd, start, mode).await?,
+            connection: None,
+            missing_tools: None,
+            local: kind == AgentKind::Pi && self.local.load(std::sync::atomic::Ordering::SeqCst),
+        })
     }
 
     async fn launch(

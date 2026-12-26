@@ -255,3 +255,35 @@ fn a_mirror_takes_the_mark_no_later_than_the_text() {
         .unwrap();
     assert_eq!(held.mark(), Mark::UNKNOWN);
 }
+
+/// The update gives copies made before it no mark of its own: it would have
+/// no signature, and the copy would count as forged.
+#[test]
+fn copies_from_before_the_mark_count_as_unsaid() {
+    let at = aitvaras_store::MIGRATIONS
+        .iter()
+        .position(|(name, _)| *name == "0039_restricted_chats")
+        .unwrap() as u32;
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    aitvaras_store::migrate_to(&mut conn, at).unwrap();
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('mirrors') WHERE \"notnull\" OR pk")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA foreign_keys = OFF; INSERT INTO mirrors ({}) VALUES ({})",
+        columns.join(", "),
+        vec!["1"; columns.len()].join(", ")
+    ))
+    .unwrap();
+    aitvaras_store::migrate_to(&mut conn, at + 1).unwrap();
+    let mark: (Option<bool>, Option<Vec<u8>>) = conn
+        .query_row("SELECT restricted, mark_sig FROM mirrors", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(mark, (None, None));
+}

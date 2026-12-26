@@ -17,6 +17,7 @@ use aitvaras_model::{
     SettingValue, StoredMark, Trigger,
 };
 use aitvaras_policy::{CallReview, DecisionError, Engine, ReviewVerdict, ToolRegistry};
+use aitvaras_store::chats::{self, NewChat};
 use aitvaras_store::ops::has_grant;
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
@@ -263,11 +264,12 @@ impl Setup {
             turn: Some("turn-1".into()),
         });
         let mut spec = LaunchSpec::new(self.workdir.path(), Profile::default_home("default"));
+        let chat = self.chat(8).await;
         // As the launcher makes it, before the launch is locked down: the
         // context itself must refuse it.
         let sandbox = sandbox::for_command(&spec, &Host::default()).unwrap();
         edit(&mut spec);
-        let context = LaunchContext::new(&spec, "claude", None, Some(self.project), state)
+        let context = LaunchContext::new(&spec, "claude", Some(chat), Some(self.project), state)
             .with_commands(Some(aitvaras_tools::network::Commands {
                 sandbox,
                 env: vec![("PATH".into(), "/usr/bin:/bin".into())],
@@ -926,6 +928,21 @@ async fn the_reviewers_block_becomes_a_card_with_its_reason() {
 const PAGE: &str = "aitvaras_open_page";
 
 impl Setup {
+    /// A chat that exists, for launches that ask about its mark.
+    async fn chat(&self, n: u128) -> ChatId {
+        let (chat, project) = (ChatId(Uuid::from_u128(n)), self.project);
+        self.store
+            .write(move |ctx| {
+                if chats::get(ctx.conn(), chat)?.is_none() {
+                    chats::create(ctx, &NewChat::by_user(chat, project, "claude", "Chat"))?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        chat
+    }
+
     /// An agent in a chat, with the page tool and, if given, a reviewer.
     async fn connect_page(&self, mode: Mode, reviews: Option<&Arc<Reviews>>) -> Connected {
         self.gateway
@@ -935,7 +952,7 @@ impl Setup {
             turn: Some("turn-1".into()),
         });
         let spec = LaunchSpec::new(self.workdir.path(), Profile::default_home("default"));
-        let chat = ChatId(Uuid::from_u128(7));
+        let chat = self.chat(7).await;
         let context = LaunchContext::new(&spec, "claude", Some(chat), Some(self.project), state)
             .with_reviewer(reviews.cloned().map(|reviews| {
                 CallReviewer(Arc::new(move |definition, call| {
@@ -1060,6 +1077,48 @@ async fn without_web_access_there_is_no_page_tool() {
     .await;
     assert_eq!(result.is_error, Some(true));
     assert!(!text(&result).contains("no site"), "{}", text(&result));
+}
+
+/// The web setting is on: the mark alone takes the web from a chat that is
+/// running, until the user's yes. Then commands name hosts for the user only.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restricted_chat_has_no_web_in_its_running_agent() {
+    let s = setup().await;
+    let allows = Reviews::new(ReviewVerdict::Allow);
+    let pages = s.connect_page(Mode::Auto, None).await;
+    let commands = s.connect_commands(Mode::Auto, Some(&allows), |_| {}).await;
+    let has_page = async || names(&pages.client).await.contains(&PAGE.to_owned());
+    assert!(has_page().await);
+    let chats = [s.chat(7).await, s.chat(8).await];
+    s.store
+        .write(move |ctx| {
+            for chat in chats {
+                aitvaras_store::restricted::restrict(ctx, chat)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(!has_page().await);
+    let url = json!({ "url": "https://docs.invalid/?q=blood+results" });
+    let result = call(&pages.client, PAGE, url).await;
+    assert_eq!(result.is_error, Some(true));
+    assert!(!text(&result).contains("no site"), "{}", text(&result));
+
+    let pending = spawn_call(&commands.client, WITH_HOSTS, with_hosts("touch ran"));
+    let card = s.pending_card().await;
+    s.engine.deny(card.id, None).await.unwrap();
+    assert_eq!(pending.await.unwrap().is_error, Some(true));
+    assert!(allows.asked().is_empty());
+
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute("UPDATE chats SET web_answer = 1", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(has_page().await);
 }
 
 /// Real pages over real TLS, through the gateway: prints how each one reads.
