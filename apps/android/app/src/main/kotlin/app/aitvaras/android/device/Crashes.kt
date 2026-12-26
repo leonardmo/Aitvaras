@@ -69,9 +69,7 @@ class Crashes(private val context: Context, private val now: () -> Long = System
 
     /** Only now it counts: Android may refuse to start [Reopen], when the user was just leaving. */
     @SuppressLint("ApplySharedPref") // The app reads it in another process, which starts right after.
-    fun reopened() {
-        kept.edit().putLong(REOPENED, now()).commit()
-    }
+    fun reopened(): Boolean = kept.edit().putLong(REOPENED, now()).commit()
 
     private companion object {
         const val TOLD = "told"
@@ -91,8 +89,8 @@ class Reopen : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Crashes(this).reopened()
-        wait(intent.getIntExtra(ENDED, 0))
+        // Nothing would stop a loop that can't be written down, as with a full storage.
+        if (Crashes(this).reopened()) wait(intent.getIntExtra(ENDED, 0)) else finish()
     }
 
     private var endedAt: Long? = null
