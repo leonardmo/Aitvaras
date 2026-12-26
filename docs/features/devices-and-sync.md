@@ -179,7 +179,7 @@ Decisions: D1, D5, D7, D8, D9, D11.
   an open chat goes to its copy. Its waiting approvals are no longer listed.
   Both come back with the permission.
   A subchat the user started on a device still reports back to its parent here,
-  also when that device may not use this one. That holds on the device the
+  and its questions and proposals reach it, also when that device may not use this one. That holds on the device the
   subchat was started from: if the parent moves to another one, that one has to
   allow the subchat's device for more reports to arrive.
 

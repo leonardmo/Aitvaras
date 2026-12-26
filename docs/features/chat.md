@@ -412,7 +412,7 @@ issues from that app that are still wanted.
     access.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
-    In chats Aitvaras started it stays inside, and with Pi too, unless
+    In chats Aitvaras started and in subchats it stays inside, and with Pi too, unless
     the user makes that separate choice
     ([local-models.md](local-models.md), "Full access").
 - **A message into the running turn.** While a turn runs, Send (Return)
@@ -922,6 +922,7 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
 - Each owner checks the synced permission. A message carries the original
   grant version, so removing access and granting it again cannot revive it.
   Archiving or deleting a chat ends pair access and fails pending messages.
+  Archiving doesn't do that between a parent and its subchats ("Subchats").
   If a pending message may already be on another device, sync a closure
   marker containing its ID so it stays failed even with mirroring off.
   Offline devices see changes when they reconnect and sync.
@@ -996,23 +997,30 @@ entry to start another.
 
 - **Never more than the parent, at any time.** A subchat's mode counts only up
   to its parent's: when the parent goes back to Ask, its subchats ask too, from
-  the next call on. The mode picker greys what is above and says why.
+  the next call on. The mode picker greys what is above and says why. The
+  parent's Plan toggle (#133) holds for them as well.
 - **A new subchat starts in Ask or Auto.** The user can pick Full access in it
-  while the parent has it, and it ends with the parent's.
-- **Always in the sandbox** (D31), also in Full access and when the user started
-  it with "New subchat".
-- **On another device** the parent's last known mode counts. If that device has
-  never learned it, the subchat is in Ask.
+  while the parent has it, and it ends with the parent's at the latest.
+- **Always in the sandbox** (D31), also in Full access, with Pi, and when the user
+  started it with "New subchat". Leaving it isn't offered.
+- **On another device** the parent's last known mode counts. When its Full access
+  ends travels with it, and the subchat's device applies that itself, so it also
+  ends while the parent's device sleeps. If that device has never learned the
+  parent's mode, the subchat is in Ask.
 - Grants for a project apply as in every chat of it. Neither chat gets the
   other's title grant, open cards or allowed hosts. Picking Full access in the
   parent answers none of a subchat's cards.
 - **Restricted chats** ([local-models.md](local-models.md)): a subchat gets its
   parent's mark with the brief, so a restricted parent can only start one on a
   model that counts as local. A subchat that becomes restricted later reports
-  only its state to a parent on a cloud model, never its text.
+  only its state to a parent on a cloud model, never its text. If the parent
+  becomes restricted later, its subchats on cloud models go on, but get nothing
+  from it any more: no message, no answer and no reason. Their questions and
+  proposals go straight to the user.
 
 **Talking to each other.** The start connects the two in both directions
-("Conversations", "Wake-ups"), so neither asks before a message.
+("Conversations", "Wake-ups"), so neither asks before a message. The connection
+lasts as long as the subchat has its parent, also while one of them is archived.
 
 **Reports.** The app itself tells the parent what became of a subchat, whatever
 its agent did. No model writes them.
@@ -1027,8 +1035,8 @@ its agent did. No model writes them.
 
 - Each turn has one report, also after a restart or while the other device was
   away: it is stored with the end of the turn and delivered like a message.
-- Several that wait are read in one turn. A paused parent isn't woken; it gets
-  them when it goes on.
+- Several that wait are read in one turn. A paused or archived parent isn't woken;
+  it gets them when it goes on or is back.
 - A turn the user started in the subchat is reported too, but wakes nobody: the
   user is there.
 - A report is quoted data (D19). It never counts as the user's word, for the
@@ -1048,7 +1056,9 @@ its agent did. No model writes them.
   allows nothing.
 
 **Configuration proposals** (D16) of a subchat go the same way: the parent can
-turn one down with a reason or pass it on. Only the user approves.
+turn one down with a reason or pass it on. Only the user approves. Today a chat
+the user didn't start can't propose at all; a subchat can, because its proposals
+reach the user only this way.
 
 **Approvals and plans** go to the user at once, because an approval is never a
 model's to give (D14). The card appears in the subchat and in its parent, with
@@ -1066,12 +1076,16 @@ tokens, and the agent doesn't see them.
 
 - **Stop** in the parent stops only the parent. Its subchats go on, and their
   reports wait until the parent goes on. **Stop all** stops the parent and every
-  subchat, on every device that can be reached, and says which it couldn't.
+  subchat, on every device that can be reached, and says which it couldn't. It
+  also cancels approved starts that still wait for their device; open start cards
+  stay open.
 - **Archiving** the parent doesn't archive its subchats. They stand in the list
   like normal chats until the parent is back.
-- **Deleting** the parent keeps them as normal chats: they keep their settings,
-  nothing limits their mode any more, and they report to nobody. Deleting a
-  subchat leaves the parent.
+- **Deleting** the parent keeps them as normal chats that report to nobody. The
+  deletion gives them no new rights: each keeps the mode that counted at that
+  moment, and Full access ends. From then on they follow the rules of any chat,
+  so a later Full access is the user's own pick. The delete card says that the
+  subchats stay. Deleting a subchat leaves the parent.
 - **Move.** The parent can move between turns once no start is waiting. Its
   subchats stay under it. A subchat stays on the device it was started on until
   Move can carry its pinned model.

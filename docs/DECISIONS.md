@@ -630,9 +630,9 @@ command comes with something they can judge.
 
   | Launch | Writes | Network besides the provider |
   |---|---|---|
-  | Ask, Auto, Plan; Full access in a chat Aitvaras started or with Pi | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
+  | Ask, Auto, Plan; Full access in a chat Aitvaras started, in a subchat (D34) or with Pi | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
   | The Aitvaras chat (Lockdown), background jobs | the CLI's own home, the temp folder | none |
-  | Full access in a chat the user started; with Pi only after a separate choice | no sandbox | everything |
+  | Full access in a chat the user started, not in a subchat; with Pi only after a separate choice | no sandbox | everything |
 
   - **Package registries** on a fixed list: npm, PyPI, crates.io, the Go
     module proxy, RubyGems, Maven Central and Homebrew's bottles, so
@@ -1390,7 +1390,8 @@ background process, or a job that runs on a schedule or a trigger.
     in every mode and without a grant for the next, or "New subchat" and the
     first message. The start includes the communication between the two.
   - **Never more than the parent.** Its mode counts only up to the parent's, for
-    as long as it is a subchat, and it stays in the sandbox. A restricted chat
+    as long as it is a subchat, and it stays in the sandbox. When the parent is
+    deleted, Full access ends and the mode that counted stays. A restricted chat
     starts none on a cloud model.
   - **The app reports, not the agent.** When a subchat finishes, fails or gets
     stuck, the parent always gets to know, without a model call for it.
@@ -1401,7 +1402,8 @@ background process, or a job that runs on a schedule or a trigger.
     configuration proposal can be turned down by the parent, not approved. What
     a subchat reports or asks is data (D19).
 - Stop suspends that chat's automation until Resume or a manual send. Its
-  subchats go on; Stop all is a separate action. Deleting a parent keeps its
+  subchats go on; Stop all is a separate action that also
+  cancels waiting starts. Deleting a parent keeps its
   subchats as normal chats. Test real collaboration before setting a
   collaboration turn limit. The budget for goal and watch loops is separate.
 - M1 includes project collaboration and the search index it uses. The search
@@ -1432,8 +1434,8 @@ background process, or a job that runs on a schedule or a trigger.
   with a screen can switch it off.
 - **The used device decides.** It keeps the list in its own database, never in
   the synced log, and checks it for every request. What a device without the
-  yes still gets is a short list in one place in the code, plus the reports
-  and questions of a subchat the user started there to its parent; everything
+  yes still gets is a short list in one place in the code, plus the reports,
+  questions and proposals of a subchat the user started there to its parent; everything
   else, also what is added later, is refused. Changes pass the policy and are
   logged (D14).
 - Switching it off ends what that device watches there at once. Turns it
