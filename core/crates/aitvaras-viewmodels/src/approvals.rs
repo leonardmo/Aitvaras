@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use aitvaras_model::{ApprovalCard, CommandWarning, ProjectId, Provenance, TOO_LONG_TO_REVIEW};
+use aitvaras_model::{
+    AllowedCommand, ApprovalCard, CommandWarning, ProjectId, Provenance, TOO_LONG_TO_REVIEW,
+};
 use aitvaras_store::{Change, Store, StoreError, approvals, ops};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +32,11 @@ pub struct ApprovalCardView {
     /// Whether "Always allow in this project" can be offered: not without
     /// a project, and not for a call the reviewer stopped (D33).
     pub can_allow_for_project: bool,
+    /// The one command "Always allow" would store, exactly as it is stored
+    /// (#543); `None` where it would allow the whole tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub always_command: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default = false))]
     pub conversation: bool,
@@ -69,6 +76,10 @@ pub(crate) fn labels(warnings: &[CommandWarning]) -> Vec<String> {
 /// Whether the card is for a tool of the agent's own (`claude.Bash`), which
 /// the transcript shows as a row with its buttons.
 fn in_transcript(tool: &str, provenance: &Provenance) -> bool {
+    // A command on Pi that can be on the project's list.
+    if AllowedCommand::from_tool(tool).is_some() {
+        return true;
+    }
     provenance
         .agent
         .as_deref()
@@ -76,10 +87,23 @@ fn in_transcript(tool: &str, provenance: &Provenance) -> bool {
         .is_some_and(|rest| rest.starts_with('.'))
 }
 
-/// Whether the card offers "Always allow in this project": not for a call
-/// the reviewer stopped (D33), nor for one no grant covers.
-pub(crate) fn can_allow_for_project(card: &ApprovalCard) -> bool {
-    card.project.is_some() && card.blocked.is_none() && !card.once_only
+/// Whether the card can offer more than "Allow once": not for a call the
+/// reviewer stopped (D33), nor for one no grant covers, such as a command on
+/// Pi that can't be on the project's list: allowing Pi's shell as a whole
+/// would allow every command (#543).
+pub(crate) fn can_allow(card: &ApprovalCard) -> bool {
+    card.project.is_some()
+        && card.blocked.is_none()
+        && !card.once_only
+        && !matches!(card.tool.as_str(), "pi.bash" | "pi.powershell")
+}
+
+/// The command the card's "Always allow" would put on the project's list.
+pub(crate) fn always_command(card: &ApprovalCard) -> Option<String> {
+    can_allow(card)
+        .then(|| AllowedCommand::from_tool(&card.tool))
+        .flatten()
+        .map(|entry| entry.command)
 }
 
 /// Why the reviewer stopped the card's call.
@@ -103,7 +127,8 @@ impl ApprovalCardView {
             project_name: card.project.and_then(|p| names.get(&p).cloned()),
             conversation: card.tool == aitvaras_model::conversation::SEND
                 && card.definition_hash == aitvaras_model::conversation::definition().hash(),
-            can_allow_for_project: can_allow_for_project(card),
+            can_allow_for_project: can_allow(card),
+            always_command: always_command(card),
             blocked: blocked(card),
             unreviewed: unreviewed(card),
             hosts: aitvaras_tools::network::hosts_in(&card.tool),
@@ -204,6 +229,52 @@ impl Screen for ApprovalsScreen {
 mod tests {
     use super::*;
 
+    fn card(tool: &str) -> ApprovalCard {
+        ApprovalCard {
+            id: aitvaras_model::CardId(uuid::Uuid::from_u128(1)),
+            invocation: aitvaras_model::InvocationId(uuid::Uuid::from_u128(2)),
+            project: None,
+            tool: tool.into(),
+            tool_title: "Run a command with access to a.example.org".into(),
+            definition_hash: aitvaras_model::DefinitionHash("h".into()),
+            risk: aitvaras_model::Risk::ReversibleWrite,
+            summary: String::new(),
+            detail: String::new(),
+            warnings: Vec::new(),
+            blocked: None,
+            once_only: false,
+            provenance: Provenance::default(),
+            created_ms: 0,
+            state: aitvaras_model::CardState::Pending,
+        }
+    }
+
+    /// On Pi a card offers the one command it would store, or nothing
+    /// (#543); never the whole shell.
+    #[test]
+    fn on_pi_a_card_offers_one_command_or_nothing() {
+        let entry = AllowedCommand {
+            command: "npm test".into(),
+            folder: "/work/site".into(),
+        };
+        let offers = |tool: &str, change: fn(&mut ApprovalCard)| {
+            let mut card = card(tool);
+            card.project = Some(ProjectId::GENERAL);
+            change(&mut card);
+            let view = ApprovalCardView::new(&card, &HashMap::new());
+            (view.can_allow_for_project, view.always_command)
+        };
+        let entry = entry.definition().name;
+        assert_eq!(offers(&entry, |_| {}), (true, Some("npm test".into())));
+        assert_eq!(offers("pi.bash", |_| {}), (false, None));
+        assert_eq!(offers("claude.Bash", |_| {}), (true, None));
+        assert_eq!(offers(&entry, |card| card.project = None), (false, None));
+        let blocked = |card: &mut ApprovalCard| card.blocked = Some("No.".into());
+        assert_eq!(offers(&entry, blocked), (false, None));
+        // From a turn left outside the sandbox (D14).
+        assert_eq!(offers(&entry, |card| card.once_only = true), (false, None));
+    }
+
     #[test]
     fn only_the_agents_own_tools_have_their_card_in_the_transcript() {
         let by = |agent: Option<&str>| Provenance {
@@ -219,26 +290,7 @@ mod tests {
     /// Attack: a connected server titles its tool like a command with hosts.
     #[test]
     fn a_cards_hosts_come_from_the_policys_name_not_the_title() {
-        let hosts = |tool: &str| {
-            let card = ApprovalCard {
-                id: aitvaras_model::CardId(uuid::Uuid::from_u128(1)),
-                invocation: aitvaras_model::InvocationId(uuid::Uuid::from_u128(2)),
-                project: None,
-                tool: tool.into(),
-                tool_title: "Run a command with access to a.example.org".into(),
-                definition_hash: aitvaras_model::DefinitionHash("h".into()),
-                risk: aitvaras_model::Risk::ReversibleWrite,
-                summary: String::new(),
-                detail: String::new(),
-                warnings: Vec::new(),
-                blocked: None,
-                once_only: false,
-                provenance: Provenance::default(),
-                created_ms: 0,
-                state: aitvaras_model::CardState::Pending,
-            };
-            ApprovalCardView::new(&card, &HashMap::new()).hosts
-        };
+        let hosts = |tool: &str| ApprovalCardView::new(&card(tool), &HashMap::new()).hosts;
         assert_eq!(hosts("network.host.a.example.org"), ["a.example.org"]);
         assert!(hosts("fake__run").is_empty());
         assert!(hosts("network.host.a__run").is_empty());

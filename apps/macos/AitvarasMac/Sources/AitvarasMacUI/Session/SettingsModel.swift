@@ -135,6 +135,11 @@ public final class SettingsModel {
         }
     }
 
+    /// Throws what is wrong with the command, for the popup to show.
+    func allowCommand(_ command: String, in project: String) async throws {
+        try await core.allowCommand(projectId: project, command: command)
+    }
+
     public func removeGrant(_ grant: GrantRow) {
         Task {
             do { try await core.removeGrant(grantId: grant.id) } catch { report(error) }

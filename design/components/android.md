@@ -163,6 +163,7 @@ The one entry for everything the user wants done.
 - **Cards** (approval, plan, questions, proposal, worker) are as wide as the
   transcript. Their buttons share the row, the main one at the right; an
   "Always allow" is a quiet row below them. They stack when a label doesn't fit.
+  For one command on Pi it names the command, with the note, as on the Mac.
   A decided card becomes one quiet line; a plan's has **Show** for its text.
 - **Activity panel** starts as the working pill and opens in place.
 - **Cards the chat waits for outside its transcript** (worker, configuration
@@ -218,6 +219,8 @@ The one entry for everything the user wants done.
 - A device's page has its connection, agents with their sign-in, "May use this
   device" and its own settings. What only a Mac or a server does (updates of
   the phone app, shortcuts, network addresses) is left out.
+- **Permissions** shows allowed commands as on the Mac, each with Remove. Adding
+  one is left to the Mac: an entry belongs to a folder there.
 - **Signing in an agent:** the page opens in the phone's browser. The phone
   passes the browser's answer to the device; when it can't, the card offers the
   code instead.

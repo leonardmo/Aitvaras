@@ -23,7 +23,14 @@ The sidebar says where a setting applies. A search field is on top; a result
 jumps to its setting.
 
 - **All devices:** Chats, MCP servers (`mcp-servers.md`), Permissions (what was
-  allowed for good, per project, each with Remove).
+  allowed for good, per project, each with Remove). A command allowed for chats
+  on Pi is a row with the command in mono, exactly as it is stored, and "For
+  chats on Pi, in" its folder as the hint. While there is one, the page says
+  "An allowed command can still do anything the sandbox allows: the agent can
+  change the files it runs." On the Mac, **Allow Command…** adds one: a popup
+  with the project and the command. A refused one says why there. The phone
+  shows and removes them but adds none: an entry belongs to a folder on the
+  device that runs the chat.
 - **Devices:** This Mac with Appearance as its own line below it, one page per
   paired device, Add device (`devices-and-sign-in.md`).
 

@@ -297,6 +297,7 @@ version = "0.1.0"
 dependencies = [
  "aitvaras-agents",
  "aitvaras-chat",
+ "aitvaras-commands",
  "aitvaras-mesh",
  "aitvaras-model",
  "aitvaras-models",

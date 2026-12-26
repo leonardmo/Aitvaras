@@ -76,6 +76,16 @@ Once decided, a card collapses into a quiet **resolved line**: a check glyph and
 "Allowed: …" in secondary text; the same line says Denied, Answered on another
 device, or No longer waiting.
 
+**One command in a chat on Pi** (local-models.md, "The list of allowed
+commands"): the first button says "Always allow `npm test`" in place of "Always
+allow in this project", with the command exactly as it is stored, which can be
+shorter than the line above it (`npm test 2>&1 | tail -5`). Above 32 characters
+it says "Always allow this command". Below the terminal, a note on the card's
+well in secondary text with a checklist glyph: "Always allow stores exactly this,
+for this project's folder:", the stored command in mono, never cut, and "It can
+still do anything the sandbox allows: the agent can change the files it runs."
+Any other command on Pi has no Always allow.
+
 **Ask every time** (no Always allow): outside the sandbox, push, opening a pull
 request, deleting a chat, anything the Auto reviewer stopped.
 

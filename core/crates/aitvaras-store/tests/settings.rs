@@ -5,10 +5,10 @@
 mod common;
 
 use aitvaras_model::settings::{SettingKind, id};
-use aitvaras_model::{ChatId, Mode, ProjectId};
+use aitvaras_model::{AllowedCommand, ChatId, Mode, ProjectId};
 use aitvaras_store::chats::{self, NewChat};
 use aitvaras_store::mcp::tool_marks;
-use aitvaras_store::ops::{EntityKind, Op, all_ops, registers_digest};
+use aitvaras_store::ops::{EntityKind, Op, all_ops, has_grant, registers_digest};
 use aitvaras_store::replication::{VersionVector, ops_missing};
 use aitvaras_store::settings::{new_chat_defaults, own_value, states, value};
 use aitvaras_store::{Change, StoreError};
@@ -471,6 +471,39 @@ fn full_access_never_arrives_by_sync() {
         })
         .unwrap();
     assert_ne!(record.mode, Mode::FullAccess);
+}
+
+/// A command on a project's list (#543) is a grant like any other: removed
+/// on one device, it is gone on every one.
+#[test]
+fn a_removed_command_is_gone_on_every_device() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (open(a.path(), 1), open(b.path(), 2));
+    let project = a
+        .store
+        .write_blocking(|ctx| Ok(ctx.create_project("Site")?.id))
+        .unwrap();
+    let grant = AllowedCommand {
+        command: "npm test".into(),
+        folder: "/work/project".into(),
+    }
+    .grant(project);
+    let has = |peer: &Peer| {
+        let grant = grant.clone();
+        peer.store.read(move |c| has_grant(c, &grant)).unwrap()
+    };
+    let set = |peer: &Peer, on: bool| {
+        let grant = grant.clone();
+        peer.store
+            .write_blocking(move |ctx| ctx.set_grant(&grant, on))
+            .unwrap();
+    };
+    set(&a, true);
+    sync(&a, &b);
+    assert!(has(&a) && has(&b));
+    set(&b, false);
+    sync(&b, &a);
+    assert!(!has(&a) && !has(&b));
 }
 
 /// The phone's own memory of a project: no time limit forgets the hour

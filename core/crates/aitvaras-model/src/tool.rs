@@ -270,6 +270,14 @@ pub trait Tool: Send + Sync + fmt::Debug {
         Ok(None)
     }
 
+    /// The definitions whose grants together cover this one call, although
+    /// it always asks otherwise: a compound command whose every part is on
+    /// the project's list. Only a trusted tool supplies them, never from an
+    /// agent's claim. Empty: only a grant for the tool itself counts.
+    fn covered_by(&self) -> Vec<ToolDefinition> {
+        Vec::new()
+    }
+
     async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError>;
 }
 

@@ -489,6 +489,10 @@ impl Core {
         tools.register(SetFolderTool::new(store.clone()));
         tools.register(crate::settings::SetSettingTool::new(store.clone()));
         tools.register(crate::permissions::RemoveGrantTool::new(store.clone()));
+        tools.register(crate::permissions::AllowCommandTool::new(
+            store.clone(),
+            workspace.clone(),
+        ));
         let agents_off = matches!(&config.agents, AgentSource::Disabled);
         let runner = config.logins.unwrap_or_else(|| {
             let installed = InstalledLogins::from_environment();
@@ -599,7 +603,7 @@ impl Core {
             store.clone(),
             engine.clone(),
             launcher,
-            workspace,
+            workspace.clone(),
             input_ids,
         );
         chats.set_attachments(attachments_dir, guard);
@@ -717,7 +721,9 @@ impl Core {
         if let Some(gateway) = &core.gateway {
             gateway.add_tool(Arc::new(DevicesTool::new(core.device_directory())));
             gateway.add_tool(Arc::new(aitvaras_tools::PageTool::new(core.store.clone())));
-            for tool in crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets) {
+            for tool in
+                crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets, &workspace)
+            {
                 gateway.add_tool(Arc::new(tool));
             }
             for tool in workers::WorkerTool::all(&core) {
@@ -2949,6 +2955,20 @@ impl Core {
         )
     }
 
+    /// Lets chats on Pi run one exact command in the project's folder on this
+    /// device (#543). The error says why a command can't be on the list.
+    pub async fn allow_command(&self, project: &str, command: &str) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        let input = serde_json::json!({ "project": project, "command": command });
+        self.user_call(
+            crate::permissions::ALLOW_COMMAND_TOOL,
+            input,
+            Some(project),
+            None,
+        )
+        .await
+    }
+
     /// Removes one "Always allow" (a row's `id`); the tool asks again.
     pub async fn remove_grant(&self, grant: &str) -> Result<(), CoreError> {
         let store = self.store.clone();
@@ -2960,7 +2980,9 @@ impl Core {
                     message: "reading the permission was cancelled".into(),
                 })??;
         let input = match found {
-            Some(found) => serde_json::json!({ "grant": grant, "tool": found.tool }),
+            Some(found) => {
+                serde_json::json!({ "grant": grant, "tool": crate::permissions::name(&found.tool) })
+            }
             None => serde_json::json!({ "grant": grant }),
         };
         self.user_call(crate::permissions::REMOVE_GRANT_TOOL, input, None, None)

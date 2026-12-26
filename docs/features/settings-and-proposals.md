@@ -54,7 +54,7 @@ sidebar shows where a setting applies:
 |---|---|---|
 | All devices | Chats | defaults for new chats and user-only access switch for General history (off by default) and for web access (on by default, D36) |
 | | MCP servers | servers, on or off |
-| | Permissions | what the user always allowed, per project, with Remove |
+| | Permissions | what the user always allowed, per project, with Remove; on the Mac also adds a command for chats on Pi ([local-models.md](local-models.md)) |
 | Devices | one page per device | updates, notifications, agents and sign-ins, network, what other devices may use, activity |
 | | Add device | pairing |
 
@@ -85,6 +85,9 @@ the cutoff stay. The activity log records how many entries were cleared.
   server Notion (HTTPS, OAuth), this project only, writes need approval". It
   appears as a card in the chat that asked, in Home's attention list, and as a
   notification when the user isn't looking.
+- **An allowed command for chats on Pi** ([local-models.md](local-models.md)) can
+  be proposed for the chat's own project only. The card shows the exact command
+  and folder as they would be stored, never the agent's own wording.
 - **One card per request,** however many changes it has, each as old → new.
   The whole card is approved or rejected.
 - **An open proposal is a card that needs the user** like any other in the
