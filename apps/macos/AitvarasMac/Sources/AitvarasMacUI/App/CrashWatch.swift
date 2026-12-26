@@ -85,11 +85,11 @@ public enum CrashWatch {
     /// and never returns.
     public static func runIfAsked() {
         guard let job = Job(arguments: CommandLine.arguments) else { return }
-        let started = SuspendingClock.now
+        let started = ContinuousClock.now
         // Only its own parent: a number may belong to another program by now.
         guard let ending = wait(for: job.app, while: { getppid() == job.app }), ending.isCrash else { exit(0) }
         if let directory = try? StateDirectory.resolve() { CrashRecord.write(in: directory) }
-        if job.opensAgain(after: ending, lived: SuspendingClock.now - started) {
+        if job.opensAgain(after: ending, lived: ContinuousClock.now - started) {
             open(Bundle.main.bundleURL)
         }
         exit(0)
