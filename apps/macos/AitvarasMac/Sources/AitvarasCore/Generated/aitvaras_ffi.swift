@@ -1384,6 +1384,17 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func startLogin(cli: SignInCli, account: String?) async throws  -> String
     
+    /**
+     * "New subchat": a chat under `parent_id` on this device.
+     */
+    func startSubchat(parentId: String, projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool, attachments: [String], model: String?, effort: String?, account: String?) async throws  -> String
+    
+    /**
+     * Stops the chat and all of its subchats. Returns the names of the
+     * devices it couldn't reach.
+     */
+    func stopAll(chatId: String) async throws  -> [String]
+    
     func stopChat(chatId: String) async throws 
     
     /**
@@ -1459,6 +1470,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * project's own too.
      */
     func subscribeSettings(projectId: String?, listener: SettingsListener) throws  -> ScreenSubscription
+    
+    /**
+     * The subchats of a chat on this device, wherever that is (#595).
+     */
+    func subscribeSubchats(parentId: String, listener: SubchatsListener) throws  -> ScreenSubscription
     
     /**
      * One chat's transcript as a window.
@@ -3744,6 +3760,45 @@ open func startLogin(cli: SignInCli, account: String?)async throws  -> String  {
         )
 }
     
+    /**
+     * "New subchat": a chat under `parent_id` on this device.
+     */
+open func startSubchat(parentId: String, projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool, attachments: [String], model: String?, effort: String?, account: String? = nil)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_start_subchat(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(parentId),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text),FfiConverterOptionTypeChatMode.lower(mode),FfiConverterBool.lower(worktree),FfiConverterSequenceString.lower(attachments),FfiConverterOptionString.lower(model),FfiConverterOptionString.lower(effort),FfiConverterOptionString.lower(account)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Stops the chat and all of its subchats. Returns the names of the
+     * devices it couldn't reach.
+     */
+open func stopAll(chatId: String)async throws  -> [String]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_all(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func stopChat(chatId: String)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -3969,6 +4024,20 @@ open func subscribeSettings(projectId: String?, listener: SettingsListener)throw
             self.uniffiCloneHandle(),
         FfiConverterOptionString.lower(projectId),
         FfiConverterTypeSettingsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The subchats of a chat on this device, wherever that is (#595).
+     */
+open func subscribeSubchats(parentId: String, listener: SubchatsListener)throws  -> ScreenSubscription  {
+    return try  FfiConverterTypeScreenSubscription_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_subchats(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(parentId),
+        FfiConverterTypeSubchatsListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -5535,6 +5604,17 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      */
     func startLogin(cli: SignInCli, account: String?) async throws  -> LoginRequest
     
+    /**
+     * "New subchat": a chat under `parent_id` on that device.
+     */
+    func startSubchat(parentId: String, projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool, attachments: [String], model: String?, effort: String?, account: String?) async throws  -> String
+    
+    /**
+     * Stops the chat and all of its subchats. Returns the names of the
+     * devices it couldn't reach.
+     */
+    func stopAll(chatId: String) async throws  -> [String]
+    
     func stopChat(chatId: String) async throws 
     
     func subscribeApprovals(listener: ApprovalsListener)  -> ScreenSubscription
@@ -5552,6 +5632,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * The device's own settings, for its page in Settings (#232).
      */
     func subscribeSettings(listener: SettingsListener)  -> ScreenSubscription
+    
+    /**
+     * The device's subchats of a chat, wherever that is (#595).
+     */
+    func subscribeSubchats(parentId: String, listener: SubchatsListener)  -> ScreenSubscription
     
     func subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener)  -> WindowScreenSubscription
     
@@ -6467,6 +6552,45 @@ open func startLogin(cli: SignInCli, account: String? = nil)async throws  -> Log
         )
 }
     
+    /**
+     * "New subchat": a chat under `parent_id` on that device.
+     */
+open func startSubchat(parentId: String, projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool, attachments: [String], model: String?, effort: String?, account: String? = nil)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_start_subchat(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(parentId),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text),FfiConverterOptionTypeChatMode.lower(mode),FfiConverterBool.lower(worktree),FfiConverterSequenceString.lower(attachments),FfiConverterOptionString.lower(model),FfiConverterOptionString.lower(effort),FfiConverterOptionString.lower(account)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Stops the chat and all of its subchats. Returns the names of the
+     * devices it couldn't reach.
+     */
+open func stopAll(chatId: String)async throws  -> [String]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_stop_all(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func stopChat(chatId: String)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -6535,6 +6659,20 @@ open func subscribeSettings(listener: SettingsListener) -> ScreenSubscription  {
     uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_settings(
             self.uniffiCloneHandle(),
         FfiConverterTypeSettingsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The device's subchats of a chat, wherever that is (#595).
+     */
+open func subscribeSubchats(parentId: String, listener: SubchatsListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_subchats(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(parentId),
+        FfiConverterTypeSubchatsListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -7645,6 +7783,31 @@ fileprivate struct FfiConverterSequenceTypeSettingsSearchHit: FfiConverterRustBu
         return seq
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSubchatSignal: FfiConverterRustBuffer {
+    typealias SwiftType = [SubchatSignal]
+
+    public static func write(_ value: [SubchatSignal], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSubchatSignal.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SubchatSignal] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SubchatSignal]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSubchatSignal.read(from: &buf))
+        }
+        return seq
+    }
+}
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
 
@@ -7706,6 +7869,19 @@ public func databaseNeedsUpdate(dbPath: String) -> Bool  {
 })
 }
 /**
+ * What a folded parent shows instead of its own status: a subchat that is
+ * more urgent, or nothing (shell-and-sidebar.md, "Subchats").
+ */
+public func foldedStatus(parent: ChatSignal, subchats: [SubchatSignal]) -> ProjectStatus?  {
+    return try!  FfiConverterOptionTypeProjectStatus.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_func_folded_status(
+        FfiConverterTypeChatSignal_lower(parent),
+        FfiConverterSequenceTypeSubchatSignal.lower(subchats),uniffiCallStatus
+    )
+})
+}
+/**
  * Parses Markdown into blocks the way answers are parsed (chat.md,
  * "Readable answers"). No pictures are resolved: those need a chat.
  */
@@ -7746,6 +7922,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.contractVersionMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_func_database_needs_update() != 20798) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_func_folded_status() != 43598) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_func_parse_markdown() != 64040) {
@@ -8117,6 +8296,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_login() != 59682) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_subchat() != 46391) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_all() != 55949) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() != 7808) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8166,6 +8351,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_settings() != 54744) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_subchats() != 14605) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript() != 40512) {
@@ -8369,6 +8557,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_login() != 17208) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_subchat() != 49351) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_stop_all() != 46494) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_stop_chat() != 32951) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8385,6 +8579,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_settings() != 61285) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_subchats() != 55699) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_transcript() != 48962) {

@@ -128,6 +128,8 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeSettingsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSettingsSearchHit
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSignInCli
 import uniffi.aitvaras_viewmodels.FfiConverterTypeStreamChange
+import uniffi.aitvaras_viewmodels.FfiConverterTypeSubchatSignal
+import uniffi.aitvaras_viewmodels.FfiConverterTypeSubchatsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTranscriptListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTurnAction
 import uniffi.aitvaras_viewmodels.FfiConverterTypeUsageListener
@@ -176,6 +178,8 @@ import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsSearchHit
 import uniffi.aitvaras_viewmodels.SignInCli
 import uniffi.aitvaras_viewmodels.StreamChange
+import uniffi.aitvaras_viewmodels.SubchatSignal
+import uniffi.aitvaras_viewmodels.SubchatsListener
 import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.UsageListener
@@ -248,6 +252,8 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSettingsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSettingsSearchHit
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSignInCli
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferStreamChange
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSubchatSignal
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSubchatsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTranscriptListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTurnAction
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUsageListener
@@ -1068,6 +1074,8 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_aitvaras_ffi_checksum_func_database_needs_update(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_func_folded_status(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_func_parse_markdown(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_func_project_status(
@@ -1314,6 +1322,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_login(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_subchat(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_all(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_waiting(
@@ -1347,6 +1359,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_projects(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_settings(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_subchats(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript(
     ): Int
@@ -1482,6 +1496,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_start_login(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_start_subchat(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_stop_all(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_stop_chat(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_approvals(
@@ -1493,6 +1511,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_projects(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_settings(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_subchats(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_transcript(
     ): Int
@@ -1791,6 +1811,10 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_start_login(`ptr`: Long,`cli`: RustBufferSignInCli.ByValue,`account`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_start_subchat(`ptr`: Long,`parentId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`agent`: RustBufferChatAgent.ByValue,`text`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`worktree`: Byte,`attachments`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,`effort`: RustBuffer.ByValue,`account`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_all(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_waiting(`ptr`: Long,
@@ -1824,6 +1848,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_projects(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_settings(`ptr`: Long,`projectId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_subchats(`ptr`: Long,`parentId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_transcript(`ptr`: Long,`chatId`: RustBuffer.ByValue,`window`: RustBufferWindowRequest.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -1997,6 +2023,10 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_start_login(`ptr`: Long,`cli`: RustBufferSignInCli.ByValue,`account`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_start_subchat(`ptr`: Long,`parentId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`agent`: RustBufferChatAgent.ByValue,`text`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`worktree`: Byte,`attachments`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,`effort`: RustBuffer.ByValue,`account`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_stop_all(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_stop_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_approvals(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
@@ -2008,6 +2038,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_projects(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_settings(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_subchats(`ptr`: Long,`parentId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_transcript(`ptr`: Long,`chatId`: RustBuffer.ByValue,`window`: RustBufferWindowRequest.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -2031,6 +2063,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_func_database_needs_update(`dbPath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_aitvaras_ffi_fn_func_folded_status(`parent`: RustBufferChatSignal.ByValue,`subchats`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_aitvaras_ffi_fn_func_parse_markdown(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBufferMarkdown.ByValue
     external fun uniffi_aitvaras_ffi_fn_func_project_status(`chats`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -2155,6 +2189,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_func_database_needs_update() and 0xFFFF) != 20798) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_func_folded_status() and 0xFFFF) != 43598) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_func_parse_markdown() and 0xFFFF) != 64040) {
@@ -2526,6 +2563,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_login() and 0xFFFF) != 59682) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_subchat() and 0xFFFF) != 46391) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_all() and 0xFFFF) != 55949) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() and 0xFFFF) != 7808) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2575,6 +2618,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_settings() and 0xFFFF) != 54744) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_subchats() and 0xFFFF) != 14605) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript() and 0xFFFF) != 40512) {
@@ -2778,6 +2824,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_start_login() and 0xFFFF) != 17208) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_start_subchat() and 0xFFFF) != 49351) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_stop_all() and 0xFFFF) != 46494) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_stop_chat() and 0xFFFF) != 32951) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2794,6 +2846,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_settings() and 0xFFFF) != 61285) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_subchats() and 0xFFFF) != 55699) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_transcript() and 0xFFFF) != 48962) {
@@ -4189,6 +4244,17 @@ public interface AitvarasCoreInterface {
      */
     suspend fun `startLogin`(`cli`: SignInCli, `account`: kotlin.String?): kotlin.String
     
+    /**
+     * "New subchat": a chat under `parent_id` on this device.
+     */
+    suspend fun `startSubchat`(`parentId`: kotlin.String, `projectId`: kotlin.String, `agent`: ChatAgent, `text`: kotlin.String, `mode`: ChatMode?, `worktree`: kotlin.Boolean, `attachments`: List<kotlin.String>, `model`: kotlin.String?, `effort`: kotlin.String?, `account`: kotlin.String? = null): kotlin.String
+    
+    /**
+     * Stops the chat and all of its subchats. Returns the names of the
+     * devices it couldn't reach.
+     */
+    suspend fun `stopAll`(`chatId`: kotlin.String): List<kotlin.String>
+    
     suspend fun `stopChat`(`chatId`: kotlin.String)
     
     /**
@@ -4264,6 +4330,11 @@ public interface AitvarasCoreInterface {
      * project's own too.
      */
     fun `subscribeSettings`(`projectId`: kotlin.String?, `listener`: SettingsListener): ScreenSubscription
+    
+    /**
+     * The subchats of a chat on this device, wherever that is (#595).
+     */
+    fun `subscribeSubchats`(`parentId`: kotlin.String, `listener`: SubchatsListener): ScreenSubscription
     
     /**
      * One chat's transcript as a window.
@@ -7449,6 +7520,66 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     }
 
     
+    /**
+     * "New subchat": a chat under `parent_id` on this device.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `startSubchat`(`parentId`: kotlin.String, `projectId`: kotlin.String, `agent`: ChatAgent, `text`: kotlin.String, `mode`: ChatMode?, `worktree`: kotlin.Boolean, `attachments`: List<kotlin.String>, `model`: kotlin.String?, `effort`: kotlin.String?, `account`: kotlin.String?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_start_subchat(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`parentId`),
+        FfiConverterString.lower(`projectId`),
+        FfiConverterTypeChatAgent.lower(`agent`),
+        FfiConverterString.lower(`text`),
+        FfiConverterOptionalTypeChatMode.lower(`mode`),
+        FfiConverterBoolean.lower(`worktree`),
+        FfiConverterSequenceString.lower(`attachments`),
+        FfiConverterOptionalString.lower(`model`),
+        FfiConverterOptionalString.lower(`effort`),
+        FfiConverterOptionalString.lower(`account`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Stops the chat and all of its subchats. Returns the names of the
+     * devices it couldn't reach.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `stopAll`(`chatId`: kotlin.String) : List<kotlin.String> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_all(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`chatId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `stopChat`(`chatId`: kotlin.String) {
@@ -7746,6 +7877,25 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         
         FfiConverterOptionalString.lower(`projectId`),
         FfiConverterTypeSettingsListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The subchats of a chat on this device, wherever that is (#595).
+     */
+    @Throws(CoreException::class)override fun `subscribeSubchats`(`parentId`: kotlin.String, `listener`: SubchatsListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_subchats(
+        it,
+        
+        FfiConverterString.lower(`parentId`),
+        FfiConverterTypeSubchatsListener.lower(`listener`),_status)
 }
     }
     )
@@ -10239,6 +10389,17 @@ public interface RemoteCoreInterface {
      */
     suspend fun `startLogin`(`cli`: SignInCli, `account`: kotlin.String? = null): LoginRequest
     
+    /**
+     * "New subchat": a chat under `parent_id` on that device.
+     */
+    suspend fun `startSubchat`(`parentId`: kotlin.String, `projectId`: kotlin.String, `agent`: ChatAgent, `text`: kotlin.String, `mode`: ChatMode?, `worktree`: kotlin.Boolean, `attachments`: List<kotlin.String>, `model`: kotlin.String?, `effort`: kotlin.String?, `account`: kotlin.String? = null): kotlin.String
+    
+    /**
+     * Stops the chat and all of its subchats. Returns the names of the
+     * devices it couldn't reach.
+     */
+    suspend fun `stopAll`(`chatId`: kotlin.String): List<kotlin.String>
+    
     suspend fun `stopChat`(`chatId`: kotlin.String)
     
     fun `subscribeApprovals`(`listener`: ApprovalsListener): ScreenSubscription
@@ -10256,6 +10417,11 @@ public interface RemoteCoreInterface {
      * The device's own settings, for its page in Settings (#232).
      */
     fun `subscribeSettings`(`listener`: SettingsListener): ScreenSubscription
+    
+    /**
+     * The device's subchats of a chat, wherever that is (#595).
+     */
+    fun `subscribeSubchats`(`parentId`: kotlin.String, `listener`: SubchatsListener): ScreenSubscription
     
     fun `subscribeTranscript`(`chatId`: kotlin.String, `window`: WindowRequest, `listener`: TranscriptListener): WindowScreenSubscription
     
@@ -11618,6 +11784,66 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     }
 
     
+    /**
+     * "New subchat": a chat under `parent_id` on that device.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `startSubchat`(`parentId`: kotlin.String, `projectId`: kotlin.String, `agent`: ChatAgent, `text`: kotlin.String, `mode`: ChatMode?, `worktree`: kotlin.Boolean, `attachments`: List<kotlin.String>, `model`: kotlin.String?, `effort`: kotlin.String?, `account`: kotlin.String?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_start_subchat(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`parentId`),
+        FfiConverterString.lower(`projectId`),
+        FfiConverterTypeChatAgent.lower(`agent`),
+        FfiConverterString.lower(`text`),
+        FfiConverterOptionalTypeChatMode.lower(`mode`),
+        FfiConverterBoolean.lower(`worktree`),
+        FfiConverterSequenceString.lower(`attachments`),
+        FfiConverterOptionalString.lower(`model`),
+        FfiConverterOptionalString.lower(`effort`),
+        FfiConverterOptionalString.lower(`account`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Stops the chat and all of its subchats. Returns the names of the
+     * devices it couldn't reach.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `stopAll`(`chatId`: kotlin.String) : List<kotlin.String> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_stop_all(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`chatId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `stopChat`(`chatId`: kotlin.String) {
@@ -11710,6 +11936,24 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         it,
         
         FfiConverterTypeSettingsListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The device's subchats of a chat, wherever that is (#595).
+     */override fun `subscribeSubchats`(`parentId`: kotlin.String, `listener`: SubchatsListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_subchats(
+        it,
+        
+        FfiConverterString.lower(`parentId`),
+        FfiConverterTypeSubchatsListener.lower(`listener`),_status)
 }
     }
     )
@@ -13195,6 +13439,38 @@ public object FfiConverterSequenceTypeSettingsSearchHit: FfiConverterRustBuffer<
 
 
 
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSubchatSignal: FfiConverterRustBuffer<List<SubchatSignal>> {
+    override fun read(buf: ByteBuffer): List<SubchatSignal> {
+        val len = buf.getInt()
+        return List<SubchatSignal>(len) {
+            FfiConverterTypeSubchatSignal.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SubchatSignal>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSubchatSignal.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SubchatSignal>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSubchatSignal.write(it, buf)
+        }
+    }
+}
+
+
+
+
+
+
+
+
 
 
 
@@ -13375,6 +13651,22 @@ object OpenExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<Open
     
         
         FfiConverterString.lower(`dbPath`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * What a folded parent shows instead of its own status: a subchat that is
+         * more urgent, or nothing (shell-and-sidebar.md, "Subchats").
+         */ fun `foldedStatus`(`parent`: ChatSignal, `subchats`: List<SubchatSignal>): ProjectStatus? {
+            return FfiConverterOptionalTypeProjectStatus.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_func_folded_status(
+    
+        
+        FfiConverterTypeChatSignal.lower(`parent`),
+        FfiConverterSequenceTypeSubchatSignal.lower(`subchats`),_status)
 }
     )
     }

@@ -958,6 +958,16 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_start_chat_with(uint64_t ptr
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_start_login(uint64_t ptr, RustBuffer cli, RustBuffer account
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_START_SUBCHAT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_START_SUBCHAT
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_start_subchat(uint64_t ptr, RustBuffer parent_id, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode, int8_t worktree, RustBuffer attachments, RustBuffer model, RustBuffer effort, RustBuffer account
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_STOP_ALL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_STOP_ALL
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_all(uint64_t ptr, RustBuffer chat_id
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_STOP_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_STOP_CHAT
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_chat(uint64_t ptr, RustBuffer chat_id
@@ -1041,6 +1051,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_projects(uint64_t 
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_SETTINGS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_SETTINGS
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_settings(uint64_t ptr, RustBuffer project_id, uint64_t listener, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_SUBCHATS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_SUBCHATS
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_subchats(uint64_t ptr, RustBuffer parent_id, uint64_t listener, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_TRANSCRIPT
@@ -1474,6 +1489,16 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_with(uint64_t ptr, 
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_login(uint64_t ptr, RustBuffer cli, RustBuffer account
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_SUBCHAT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_SUBCHAT
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_subchat(uint64_t ptr, RustBuffer parent_id, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode, int8_t worktree, RustBuffer attachments, RustBuffer model, RustBuffer effort, RustBuffer account
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_STOP_ALL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_STOP_ALL
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_stop_all(uint64_t ptr, RustBuffer chat_id
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_STOP_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_STOP_CHAT
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_stop_chat(uint64_t ptr, RustBuffer chat_id
@@ -1502,6 +1527,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_projects(uint64_t pt
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SUBSCRIBE_SETTINGS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SUBSCRIBE_SETTINGS
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_settings(uint64_t ptr, uint64_t listener, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SUBSCRIBE_SUBCHATS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SUBSCRIBE_SUBCHATS
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_subchats(uint64_t ptr, RustBuffer parent_id, uint64_t listener, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SUBSCRIBE_TRANSCRIPT
@@ -1557,6 +1587,11 @@ void uniffi_aitvaras_ffi_fn_method_windowscreensubscription_set_window(uint64_t 
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_DATABASE_NEEDS_UPDATE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_DATABASE_NEEDS_UPDATE
 int8_t uniffi_aitvaras_ffi_fn_func_database_needs_update(RustBuffer db_path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_FOLDED_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_FOLDED_STATUS
+RustBuffer uniffi_aitvaras_ffi_fn_func_folded_status(RustBuffer parent, RustBuffer subchats, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_PARSE_MARKDOWN
@@ -1832,6 +1867,12 @@ void ffi_aitvaras_ffi_rust_future_complete_void(uint64_t handle, RustCallStatus 
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_FUNC_DATABASE_NEEDS_UPDATE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_FUNC_DATABASE_NEEDS_UPDATE
 uint16_t uniffi_aitvaras_ffi_checksum_func_database_needs_update(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_FUNC_FOLDED_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_FUNC_FOLDED_STATUS
+uint16_t uniffi_aitvaras_ffi_checksum_func_folded_status(void
     
 );
 #endif
@@ -2573,6 +2614,18 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_login(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_START_SUBCHAT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_START_SUBCHAT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_subchat(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_STOP_ALL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_STOP_ALL
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_all(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_STOP_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_STOP_CHAT
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat(void
@@ -2672,6 +2725,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_projects(voi
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_SETTINGS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_SETTINGS
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_settings(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_SUBCHATS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_SUBCHATS
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_subchats(void
     
 );
 #endif
@@ -3077,6 +3136,18 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_start_login(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_START_SUBCHAT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_START_SUBCHAT
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_start_subchat(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_STOP_ALL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_STOP_ALL
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_stop_all(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_STOP_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_STOP_CHAT
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_stop_chat(void
@@ -3110,6 +3181,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_projects(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SUBSCRIBE_SETTINGS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SUBSCRIBE_SETTINGS
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_settings(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SUBSCRIBE_SUBCHATS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SUBSCRIBE_SUBCHATS
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_subchats(void
     
 );
 #endif
