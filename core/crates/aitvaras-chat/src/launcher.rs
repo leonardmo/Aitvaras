@@ -1932,6 +1932,23 @@ mod mode_tests {
         let error = start(launcher.clone(), mode, "gone:1b").await.to_string();
         assert!(error.contains("There is no model \"gone:1b\"."), "{error}");
         assert!(!project.join("own").exists());
+        // Nothing starts for a restricted chat: this model isn't local.
+        let restricted = ChatLaunch {
+            mark: restricted::Mark::UNKNOWN,
+            ..pi_chat("small:1b")
+        };
+        let error = launcher
+            .launch_chat(
+                AgentKind::Pi,
+                &project,
+                SessionStart::New,
+                mode,
+                &restricted,
+            )
+            .await
+            .expect_err("a cloud model");
+        assert_eq!(error.to_string(), restricted::NEEDS_LOCAL);
+        assert!(!project.join("own").exists());
 
         let sessions = home
             .join(launch::PI_HOME)

@@ -393,8 +393,7 @@ impl Core {
         offer: Offer,
         nonce: Uuid,
     ) -> Result<Reply, String> {
-        if !self.possible_owner(from, offer.project, offer.target).await
-        {
+        if !self.possible_owner(from, offer.project, offer.target).await {
             return Err("Unknown offer".into());
         }
         let restricted = match self.offers.lock().await.remove(&nonce) {
@@ -761,5 +760,54 @@ impl Core {
             Some((chat, message)),
         )
         .await
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::{AgentSource, CoreConfig};
+    use aitvaras_model::NoNotifier;
+
+    /// The chat was restricted between the offer and the fetch, so the other
+    /// device doesn't know: it gets nothing.
+    #[tokio::test]
+    async fn a_message_offered_before_its_chat_was_restricted_stays_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = CoreConfig::new(dir.path().join("test.sqlite"));
+        config.agents = AgentSource::Disabled;
+        let core = Core::open(config, Arc::new(NoNotifier)).await.unwrap();
+        let project = ProjectId::GENERAL;
+        let (offer, source) = core
+            .store
+            .write(move |ctx| {
+                let [a, b] = [0; 2].map(|_| ChatId::new(ctx.ids()));
+                for id in [a, b] {
+                    chats::create(ctx, &chats::NewChat::by_user(id, project, "pi", "Example"))?;
+                }
+                chats::set_status(ctx, a, chats::ChatStatus::Running, None)?;
+                ctx.set_grant(&conversation::grants(project, a, b)[0], true)?;
+                let message = Message {
+                    id: ctx.ids().new_uuid(),
+                    project,
+                    source: a,
+                    draft: serde_json::from_value(
+                        json!({"chat":b,"kind":"info","text":"Hello","replyTo":null}),
+                    )?,
+                    permission: mail::permission(ctx.conn(), project, a, b, None)?.unwrap(),
+                    status: Status::Queued,
+                    reported: false,
+                    dispatched: false,
+                };
+                mail::insert(ctx, a, 0, &message)?;
+                restricted::restrict(ctx, a)?;
+                Ok((Offer::from(&message), a))
+            })
+            .await
+            .unwrap();
+        assert!(core.dispatch(offer.clone(), false).await.is_none());
+        let sent = core.dispatch(offer, true).await.unwrap();
+        assert_eq!(sent.source, source);
     }
 }

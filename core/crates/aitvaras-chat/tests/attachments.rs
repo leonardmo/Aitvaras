@@ -858,7 +858,7 @@ async fn startup_keeps_arriving_move_files_and_removes_unowned_folders() {
                     hops: 1,
                     continued_from: None,
                     handovers: "[]".into(),
- mark: Default::default(),
+                    mark: Default::default(),
                 },
                 "source",
             )?;

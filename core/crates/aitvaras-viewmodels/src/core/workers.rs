@@ -157,8 +157,9 @@ impl Core {
     pub(crate) async fn reports_to_creator(&self, from: DeviceId, message: &AppMessage) -> bool {
         let (creator, worker) = match message {
             AppMessage::ChatAddress { chat, .. } => (*chat, None),
-            AppMessage::OfferMail { offer, .. }
-            | AppMessage::OfferRestrictedMail { offer, .. } => (offer.target, Some(offer.source)),
+            AppMessage::OfferMail { offer, .. } | AppMessage::OfferRestrictedMail { offer, .. } => {
+                (offer.target, Some(offer.source))
+            }
             _ => return false,
         };
         self.read_blocking(move |c| workers::sent_to(c, creator, worker, &from.to_hex()))

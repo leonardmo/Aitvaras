@@ -71,7 +71,12 @@ async fn cloud_agents_never_find_a_restricted_chat_on_any_device() {
         .await;
     restrict(&mac, far).await;
     restrict(&server, near).await;
-    eventually(|| server.mirror(far).is_some_and(|m| m.head.mark == Some(MARK))).await;
+    eventually(|| {
+        server
+            .mirror(far)
+            .is_some_and(|m| m.head.mark == Some(MARK))
+    })
+    .await;
 
     let cloud = Reach::default();
     let waiting = Reach {
@@ -84,8 +89,7 @@ async fn cloud_agents_never_find_a_restricted_chat_on_any_device() {
         for reach in [cloud, waiting] {
             let [search, read] = tools(&server, p, caller, reach);
             for query in ["blood", "clinic"] {
-                let found =
-                    history_call(&server, &search, p, caller, json!({"query":query})).await;
+                let found = history_call(&server, &search, p, caller, json!({"query":query})).await;
                 assert_eq!(found["hits"], json!([]), "{reach:?}");
             }
             let list = history_call(&server, &search, p, caller, json!({})).await;
@@ -115,10 +119,7 @@ async fn a_local_agent_is_restricted_by_reading_not_by_a_list() {
         local: true,
         web: false,
     };
-    for (input, tool) in [
-        (json!({"query":"blood"}), 0),
-        (json!({"chat":far}), 1),
-    ] {
+    for (input, tool) in [(json!({"query":"blood"}), 0), (json!({"chat":far}), 1)] {
         let caller = server.chat(&project, "Caller", vec![user("hi")]).await;
         server
             .store()
@@ -154,7 +155,12 @@ async fn a_device_that_doesnt_know_the_mark_gets_no_restricted_chat() {
     let plain = server.chat(&project, "Garden", vec![user("beds")]).await;
     restrict(&server, own).await;
     restrict(&mac, held).await;
-    eventually(|| server.mirror(held).is_some_and(|m| m.head.mark == Some(MARK))).await;
+    eventually(|| {
+        server
+            .mirror(held)
+            .is_some_and(|m| m.head.mark == Some(MARK))
+    })
+    .await;
 
     let heads = json!({"type":"mirrorHeads","after":null});
     let old = ask(&mac, &server, heads).await;
@@ -163,14 +169,20 @@ async fn a_device_that_doesnt_know_the_mark_gets_no_restricted_chat() {
     let new = ask(&mac, &server, heads).await;
     assert!(new.contains("Clinic own") && new.contains("Clinic held"));
 
-    let rows = |chat: ChatId, marks: bool| {
-        json!({"type":"mirrorRows","chat":chat.to_string(),"hops":0,"since":0,"afterSeq":0,"marks":marks})
-    };
+    let rows = |chat: ChatId, marks: bool| json!({"type":"mirrorRows","chat":chat.to_string(),"hops":0,"since":0,"afterSeq":0,"marks":marks});
     for chat in [own, held] {
-        assert!(!ask(&mac, &server, rows(chat, false)).await.contains("blood"));
+        assert!(
+            !ask(&mac, &server, rows(chat, false))
+                .await
+                .contains("blood")
+        );
         assert!(ask(&mac, &server, rows(chat, true)).await.contains("blood"));
     }
-    assert!(ask(&mac, &server, rows(plain, false)).await.contains("beds"));
+    assert!(
+        ask(&mac, &server, rows(plain, false))
+            .await
+            .contains("beds")
+    );
 
     // Nor by asking for the history as before.
     let search = json!({"type":"projectHistory","project":project,"caller":plain,
@@ -223,8 +235,10 @@ async fn a_relay_cant_take_the_mark_off() {
     assert!(phone.mirror(chat).is_none());
 
     // It leaves the mark out: the copy counts as restricted.
-    change("UPDATE mirrors SET restricted = NULL, web_answer = NULL, mark_sig = NULL WHERE id = ?1")
-        .await;
+    change(
+        "UPDATE mirrors SET restricted = NULL, web_answer = NULL, mark_sig = NULL WHERE id = ?1",
+    )
+    .await;
     phone.core.pull_mirrors().await.unwrap();
     eventually(|| phone.mirror(chat).is_some()).await;
     let held = phone.mirror(chat).unwrap();
@@ -254,7 +268,12 @@ async fn continuing_a_mirror_keeps_the_mark_and_the_answer() {
         restricted: true,
         web: Some(false),
     };
-    eventually(|| server.mirror(chat).is_some_and(|m| m.head.mark == Some(mark))).await;
+    eventually(|| {
+        server
+            .mirror(chat)
+            .is_some_and(|m| m.head.mark == Some(mark))
+    })
+    .await;
     net.set_online(mac.mesh.local_id(), false);
     let new: ChatId = server
         .core
@@ -299,4 +318,33 @@ async fn a_message_from_a_restricted_chat_never_reaches_a_cloud_agent() {
         assert!(got.is_none());
         assert!(!is_restricted(peer, target));
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paused_restricted_chat_is_listed_without_its_title() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let chat = mac.chat(&project, "Clinic", vec![user("Work")]).await;
+    mac.store()
+        .write(move |ctx| {
+            ctx.conn().execute(
+                "UPDATE chats SET automation_paused = 1 WHERE id = ?1",
+                [chat.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let title = async |peer: &Peer| {
+        let devices = peer
+            .core
+            .project_presence(project.parse().unwrap())
+            .await
+            .unwrap();
+        let mut rows = devices.into_iter().flat_map(|device| device.rows);
+        rows.find(|row| row.chat == chat).unwrap().title
+    };
+    assert_eq!(title(&server).await, "Clinic");
+    restrict(&mac, chat).await;
+    assert_eq!(title(&server).await, HIDDEN_TITLE);
+    assert_eq!(title(&mac).await, HIDDEN_TITLE);
 }

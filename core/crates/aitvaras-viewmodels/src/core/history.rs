@@ -438,7 +438,8 @@ impl Core {
                     incomplete = true;
                     continue;
                 };
-                if !link.network.pinned().contains(&peer) || !valid(&request, &answer, caller)
+                if !link.network.pinned().contains(&peer)
+                    || !valid(&request, &answer, caller)
                     || (answer.restricted() && !covers)
                 {
                     incomplete = true;
@@ -510,10 +511,7 @@ impl Core {
                         found = Some(page);
                     }
                 }
-                Ok((
-                    json!({"page":found,"incomplete":incomplete}),
-                    restricts,
-                ))
+                Ok((json!({"page":found,"incomplete":incomplete}), restricts))
             }
         }
     }

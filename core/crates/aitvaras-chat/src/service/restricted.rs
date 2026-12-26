@@ -80,7 +80,8 @@ impl ChatService {
     pub(super) async fn admits(
         &self,
         record: &ChatRecord,
-    ) -> impl FnOnce(&mut aitvaras_store::WriteCtx<'_>) -> Result<(), StoreError> + Send + use<> {
+    ) -> impl FnOnce(&mut aitvaras_store::WriteCtx<'_>) -> Result<(), StoreError> + Send + use<>
+    {
         let reach = self.reach(record).await;
         let asked = models_of(record);
         let chat = record.id;

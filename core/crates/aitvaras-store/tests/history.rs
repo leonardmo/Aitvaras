@@ -54,7 +54,8 @@ fn history_filters_before_matching_and_tracks_mutations_and_rebuilds() {
     peer.store
         .read(|c| {
             assert_eq!(
-                history::search(c, scope(project, false, false), "", "src/auth.rs")?[0].file_matches,
+                history::search(c, scope(project, false, false), "", "src/auth.rs")?[0]
+                    .file_matches,
                 1
             );
             assert!(history::read(c, scope(project, false, true), other, 1, 0)?.is_none());
@@ -146,7 +147,8 @@ fn history_pages_resume_inside_unicode_and_skip_hidden_entries() {
         .read(|c| {
             let first = history::read(c, scope(project, false, false), chat, 1, 0)?.unwrap();
             let (seq, offset) = first.next.unwrap();
-            let second = history::read(c, scope(project, false, false), chat, seq, offset)?.unwrap();
+            let second =
+                history::read(c, scope(project, false, false), chat, seq, offset)?.unwrap();
             assert_eq!(
                 first.entries[0].text.clone() + &second.entries[0].text,
                 text
@@ -246,7 +248,9 @@ fn history_excludes_attachment_reads_and_subsequent_shell_output() {
     }).unwrap();
     peer.store
         .read(|conn| {
-            assert!(history::search(conn, scope(project, false, false), "restricted", "")?.is_empty());
+            assert!(
+                history::search(conn, scope(project, false, false), "restricted", "")?.is_empty()
+            );
             assert_eq!(
                 history::read(conn, scope(project, false, false), chat, 1, 0)?
                     .unwrap()

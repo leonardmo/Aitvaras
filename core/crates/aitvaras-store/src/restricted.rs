@@ -124,7 +124,14 @@ pub fn pass(
 /// Restricts a chat of this device's own.
 pub fn restrict(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
     let web = mark(ctx.conn(), chat)?.web;
-    set(ctx, chat, Mark { restricted: true, web })
+    set(
+        ctx,
+        chat,
+        Mark {
+            restricted: true,
+            web,
+        },
+    )
 }
 
 /// Gives the chat the mark of the one it continues, or never less than its

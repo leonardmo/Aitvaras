@@ -109,8 +109,11 @@ async fn a_restricted_chat_has_no_web_without_the_users_yes() {
     let (s, fake, chat, _agent) = local_chat().await;
     let web = |n: usize| fake.modes.lock().unwrap()[n].web;
     assert!(web(0));
-    for (n, answer, expected) in [(1, None, false), (2, Some(true), true), (3, Some(false), false)]
-    {
+    for (n, answer, expected) in [
+        (1, None, false),
+        (2, Some(true), true),
+        (3, Some(false), false),
+    ] {
         restrict(&s, chat).await;
         s.store
             .write(move |ctx| {
@@ -270,4 +273,37 @@ async fn a_message_from_a_restricted_chat_marks_the_chat_or_stays_out() {
         .await
         .unwrap();
     assert!(stored() && s.chat(chat).mark.restricted);
+}
+
+/// A cloud agent names a chat after its turn, from the chat's text.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restricted_chat_is_named_without_a_cloud_model() {
+    for restricts in [false, true] {
+        let fake = Arc::new(FakeLauncher::default());
+        *fake.name.lock().unwrap() = "Named by a model".into();
+        let s = setup(fake.clone()).await;
+        let chat = s
+            .service
+            .start_chat(ProjectId::GENERAL, CLAUDE, "sort the blood results")
+            .await
+            .unwrap();
+        common::poll("the launch", || fake.launched() == 1).await;
+        let agent = fake.latest();
+        wait_sent(&agent, 1).await;
+        if restricts {
+            restrict(&s, chat).await;
+        }
+        end(&s, chat, &agent).await;
+        s.wait_until("the name", |s| (!s.chat(chat).title_pending).then_some(()))
+            .await;
+        assert_eq!(fake.name_prompts.lock().unwrap().is_empty(), restricts);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restricted_chat_cant_change_to_a_model_that_isnt_local() {
+    let (s, fake, chat, _agent) = local_chat().await;
+    restrict(&s, chat).await;
+    fake.local.store(false, Ordering::SeqCst);
+    refused(s.service.set_model(chat, "m-1", "").await);
 }

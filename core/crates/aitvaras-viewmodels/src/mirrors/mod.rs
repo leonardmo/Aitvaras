@@ -581,8 +581,7 @@ impl Mirrorer {
                 let Some(mirror) = stored::get(conn, chat)? else {
                     return Err(StoreError::NotFound("chat"));
                 };
-                if !may_have(conn, mirror.head.project, &asker)?
-                    || !takes_mark(&mirror.head, marks)
+                if !may_have(conn, mirror.head.project, &asker)? || !takes_mark(&mirror.head, marks)
                 {
                     return Err(refused);
                 }

@@ -344,7 +344,7 @@ fn an_arriving_chat_carries_its_hops_and_link_into_ownership() {
         hops: 3,
         continued_from: Some((from, "ab".repeat(32))),
         handovers: "[]".into(),
- mark: Default::default(),
+        mark: Default::default(),
     };
     peer.store
         .write_blocking(move |ctx| {
