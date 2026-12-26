@@ -438,9 +438,11 @@ issues from that app that are still wanted.
   - Always after the turn: a message that starts with `/` (a command needs a
     turn of its own), any message once the user picked another agent or model
     during the turn or ended a Full access that runs outside the sandbox, one in
-    a restricted chat whose turn runs on a cloud model or with web access
+    a restricted chat whose turn runs on a cloud model, or with web access and
+    without the user's yes to that
     ([local-models.md](local-models.md), "Restricted chats"), and
-    messages for an agent that takes none during a turn. The old model or the
+    messages for an agent that takes none during a turn. A yes during the turn
+    lets a message go in that waits for it. The old model or the
     process outside the sandbox never gets what was sent for the next one. In
     all but the first case the composer says that it queues.
   - What the agents do (tested live with Claude Code 2.1.358, Codex 0.172.0,
