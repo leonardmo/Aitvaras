@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.StartProblem
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.GlassButton
@@ -37,6 +38,7 @@ import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.Segments
+import app.aitvaras.android.ui.StartProblemPage
 import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.TextDialog
 import app.aitvaras.android.ui.chat.AskCard
@@ -159,6 +161,20 @@ class LayoutTest {
         assertTargets()
         // A file's name is shortened in the middle on purpose.
         assertEquals(emptyList<String>(), cutOff(setOf("a-long-name-of-a-file.pdf")))
+    }
+
+    /** A page of its own height, so it isn't one of [Everything]. */
+    @Test
+    fun aFailedStartFitsAtTwiceTheTextSize() {
+        val problem = StartProblem("Aitvaras couldn't back up your data", "Your data couldn't be backed up, so it wasn't updated. Nothing was changed.", "database disk image is malformed: page_of_a_table_with_a_very_long_name")
+        var tries = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) { AitvarasTheme(dark = false) { StartProblemPage(problem) { tries++ } } }
+        }
+        assertTargets()
+        assertEquals(emptyList<String>(), cutOff())
+        compose.onNodeWithText("Try Again").performScrollTo().performClick()
+        assertEquals(1, tries)
     }
 
     @Test

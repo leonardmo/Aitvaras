@@ -104,7 +104,7 @@ private fun ShowCode(session: Session, page: OpenPage) {
     Note("It works once, for 10 minutes.")
     HeroButton("Show Code…", ButtonKind.Plain, enabled = activity != null && session.devicesProblem == null) {
         session.act {
-            Trust(activity!!) { session.lastError = it }.showCode {
+            Trust(activity ?: return@act) { session.lastError = it }.showCode {
                 session.showPairingCode()
                 if (!page.isOpen) session.hidePairingCode()
             }

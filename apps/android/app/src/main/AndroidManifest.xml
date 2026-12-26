@@ -41,6 +41,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Opens the app again after a crash, from a process that is still there. -->
+        <activity
+            android:name=".device.Reopen"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":reopen"
+            android:taskAffinity="" />
         <service
             android:name=".device.StayConnected"
             android:exported="false"
