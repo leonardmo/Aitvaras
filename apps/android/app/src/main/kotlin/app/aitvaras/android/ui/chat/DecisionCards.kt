@@ -213,9 +213,9 @@ internal fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView
     AskCard(
         R.drawable.sym_tune,
         // Declined, it is a line in the turn's details; accepted, it stays only while a server needs the user.
-        if (pending) "Review configuration changes" else "Configuration proposal approved",
-        if (pending && proposal.revision > 1u) "The previous values changed. Review this updated proposal." else null,
-        if (pending) CardTone.NeedsYou else CardTone.Quiet,
+        if (pending) "Change your configuration?" else if (proposal.waits) "Finish setting up" else "All set up",
+        if (pending && proposal.revision > 1u) "The previous values changed. Review this update." else null,
+        if (proposal.waits) CardTone.NeedsYou else CardTone.Quiet,
         if (pending) listOf(
             CardButton("Reject", ButtonKind.Secondary, needsReady = false) { decide(false) },
             CardButton("Approve", ButtonKind.Primary) { decide(true) },
@@ -224,7 +224,7 @@ internal fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView
         ready = !pending || proposal.fields.none { credentials[it].isNullOrEmpty() },
         body = {
             Column(verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
-                for (change in proposal.changes) Changed(change)
+                if (pending) for (change in proposal.changes) Changed(change)
                 for (server in proposal.servers) key(server.id, server.status) { ServerReview(session, core, proposal.id, server) }
                 if (pending) for (field in proposal.fields) SecretField("${field.server}: ${field.field}", credentials[field].orEmpty()) { credentials[field] = it }
             }

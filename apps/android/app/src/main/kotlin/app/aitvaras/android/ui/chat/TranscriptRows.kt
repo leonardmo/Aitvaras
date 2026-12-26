@@ -278,10 +278,10 @@ private fun rememberOpen(found: Boolean): MutableState<Boolean> {
     return open
 }
 
-/** The newest lines of what a command printed. */
-private fun lastLines(output: String): String {
-    val lines = output.split("\n")
-    return if (lines.size <= LINES) output else "…\n" + lines.takeLast(LINES).joinToString("\n")
+/** The newest [most] lines of what a command printed: how it ended counts. */
+private fun lastLines(output: String, most: Int = MOST_LINES - 1): String {
+    val lines = output.removeSuffix("\n").split("\n")
+    return if (lines.size <= most) lines.joinToString("\n") else "…\n" + lines.takeLast(most).joinToString("\n")
 }
 
 private const val LINES = 12
@@ -290,8 +290,8 @@ private const val LINES = 12
 @Composable
 private fun Terminal(line: String, output: String, found: Boolean) {
     var open by rememberOpen(found)
-    val all = shortened(output.removeSuffix("\n"))
-    val end = lastLines(all)
+    val all = lastLines(output)
+    val end = lastLines(output, LINES)
     Column {
         SelectionContainer {
             Column(
@@ -321,7 +321,7 @@ internal fun ToolRow(item: TranscriptItem.Tool, found: Boolean = false) {
         item.flagged?.let { RiskMark(R.drawable.sym_gpp_maybe, "The reviewer would have stopped this: $it") }
         if (open) {
             item.reason?.takeIf { it.isNotEmpty() }?.let { Text(it, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
-            if (item.output.isNotEmpty()) SelectionContainer { CodeBlock((if (item.outputCut) "…\n" else "") + item.output, color = T.Color.Text.secondary()) }
+            if (item.output.isNotEmpty()) SelectionContainer { CodeBlock(lastLines((if (item.outputCut) "…\n" else "") + item.output), color = T.Color.Text.secondary()) }
         }
     }
 }

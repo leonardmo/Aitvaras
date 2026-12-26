@@ -184,6 +184,13 @@ class NewChatChoiceTest {
         assertEquals("a", starts(other.copy(createdOn = "a")))
         assertEquals("b", starts(other.copy(createdOn = "b")))
         assertEquals("b", starts(other.copy(createdOn = "a", storage = ProjectStorage.OneDevice("b"))))
+
+        // "a" says nothing about its folder until it lets the phone in: the chat doesn't quietly go elsewhere.
+        fun folder(device: String, path: String?) = phone.remotes[device]!!.projects!!.onPatches(listOf(ProjectsPatch.Reset(listOf(other.copy(folder = path)))))
+        folder("b", "/home/user/other")
+        assertEquals("a", starts(other.copy(createdOn = "a")))
+        folder("a", null)
+        assertEquals("b", starts(other.copy(createdOn = "a")))
     }
 
     @Test

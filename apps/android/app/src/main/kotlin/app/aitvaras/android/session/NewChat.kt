@@ -98,7 +98,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
         own = OwnMode()
         // Files that stay on one device run nowhere else.
         val runsOn = (project.storage as? ProjectStorage.OneDevice)?.let { NewChatsRunOn.Device(it.device) } ?: project.runsOn
-        device = preferred(session.devices, runsOn, PairedDevice::id, PairedDevice::takesChats, project.createdOn, ::hasFolder)
+        device = preferred(session.devices, runsOn, PairedDevice::id, PairedDevice::takesChats, project.createdOn, ::hasFolder, ::lacksFolder)
         session.act {
             val defaults = session.core.newChatDefaults(project.id)
             if (this.project.id == project.id) use(defaults)
@@ -120,6 +120,9 @@ class NewChat(private val session: Session, project: ProjectRow) {
 
     /** Files that are still being added go along, so it waits for them. */
     val canStart get() = (draft.isNotBlank() || attachments.ready.isNotEmpty()) && !attachments.adding && !starting && (known || touched) && problem == null
+
+    /** It says that it has none. One that is away or doesn't let this phone in says nothing. */
+    private fun lacksFolder(device: PairedDevice) = !hasFolder(device) && device.project(project.id) != null
 
     /** General has its own folder everywhere. */
     fun hasFolder(device: PairedDevice) = project.isGeneral || device.project(project.id)?.folder != null
@@ -270,11 +273,12 @@ class NewChat(private val session: Session, project: ProjectRow) {
          */
         fun <D> preferred(
             devices: List<D>, runsOn: NewChatsRunOn?, id: (D) -> String, takesChats: (D) -> Boolean, createdOn: String? = null, hasFolder: (D) -> Boolean = { true },
+            lacksFolder: (D) -> Boolean = { !hasFolder(it) },
         ): D? {
             fun named(device: String?) = devices.firstOrNull { id(it) == device }
             val ready = devices.filter(hasFolder)
             // In a new project the first folder is still on its way.
-            return named((runsOn as? NewChatsRunOn.Device)?.device) ?: named(createdOn)?.takeIf { it in ready || ready.isEmpty() }
+            return named((runsOn as? NewChatsRunOn.Device)?.device) ?: named(createdOn)?.takeIf { ready.isEmpty() || !lacksFolder(it) }
                 ?: ready.firstOrNull(takesChats) ?: ready.firstOrNull() ?: devices.firstOrNull(takesChats) ?: devices.firstOrNull()
         }
     }

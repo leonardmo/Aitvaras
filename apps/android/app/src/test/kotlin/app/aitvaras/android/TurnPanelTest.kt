@@ -129,6 +129,16 @@ class TurnPanelTest {
         assertEquals(1, shown("line 2"))
     }
 
+    /** Also of more lines than can be laid out: how it ended counts. */
+    @Test
+    fun aVeryLongOutputKeepsItsEnd() {
+        val row = TranscriptRow(1uL, TranscriptItem.Command("make", (1..5_000).joinToString("\n")))
+        compose.setContent { AitvarasTheme(dark = false) { TranscriptRowView(row, { CardInputs() }, FollowTest.None) } }
+        compose.onNodeWithText("4999\n5000", substring = true).assertExists()
+        compose.onNodeWithText("Show all").performClick()
+        compose.onNodeWithText("4999\n5000", substring = true).assertExists()
+    }
+
     /** transcript-and-cards.md, "Code and pictures". */
     @Test
     fun codeOfAnAnswerCanBeCopied() {

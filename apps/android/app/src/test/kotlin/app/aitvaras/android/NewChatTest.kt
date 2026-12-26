@@ -30,7 +30,7 @@ class NewChatTest {
     @Test
     fun aProjectStartsOnTheDeviceItWasCreatedOn() {
         fun pick(folders: Set<String>, createdOn: String?, runsOn: NewChatsRunOn? = NewChatsRunOn.ThisDevice) =
-            NewChat.preferred(listOf(server, mac), runsOn, Device::id, Device::online, createdOn) { it.id in folders }
+            NewChat.preferred(listOf(server, mac), runsOn, Device::id, Device::online, createdOn, hasFolder = { it.id in folders })
         assertEquals("both have a folder", mac, pick(setOf("mac", "server"), "mac"))
         assertEquals("nobody has one yet", mac, pick(emptySet(), "mac"))
         assertEquals("its folder was taken away", server, pick(setOf("server"), "mac"))

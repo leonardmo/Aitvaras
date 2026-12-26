@@ -147,7 +147,7 @@ private fun Kind(kind: MdBlockKind, color: Color) {
 
 /** Compose can't lay out what is wider or higher than about 260,000 pixels, and crashes. */
 private const val WIDEST = 60_000
-private const val MOST_LINES = 1_500
+internal const val MOST_LINES = 1_500
 
 internal fun shortened(code: String): String {
     var end = -1

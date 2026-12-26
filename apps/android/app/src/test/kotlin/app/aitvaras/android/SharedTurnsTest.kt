@@ -1,13 +1,18 @@
 package app.aitvaras.android
 
 import app.aitvaras.android.session.Fact
+import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Placed
+import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.session.TurnFacts
 import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.session.cardCount
 import app.aitvaras.android.session.place
 import app.aitvaras.android.session.waits
+import app.aitvaras.android.ui.chat.countedBelow
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -17,13 +22,18 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import uniffi.aitvaras_viewmodels.ActivityStep
 import uniffi.aitvaras_viewmodels.ActivityStepState
+import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.CheckResult
+import uniffi.aitvaras_viewmodels.DeviceLink
+import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.FileChange
 import uniffi.aitvaras_viewmodels.Markdown
 import uniffi.aitvaras_viewmodels.ProposalServerView
 import uniffi.aitvaras_viewmodels.ProposalView
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TranscriptItem
+import uniffi.aitvaras_viewmodels.TranscriptLive
+import uniffi.aitvaras_viewmodels.TranscriptPatch
 import uniffi.aitvaras_viewmodels.TranscriptRow
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
@@ -102,6 +112,19 @@ class SharedTurnsTest {
             val servers = case.getJSONArray("servers").map { ProposalServerView("s", "s", it as String, emptyList(), false, false, emptyList()) }
             assertEquals(case.getString("name"), case.getBoolean("waits"), ProposalView("p", 1u, case.getString("status"), false, emptyList(), emptyList(), servers).waits)
         }
+    }
+
+    /** The count on the cards below the transcript goes by it. */
+    @Test
+    fun onlyProposalsThatWaitCount() {
+        fun proposal(id: String, server: String) =
+            ProposalView(id, 1u, "approved", false, emptyList(), emptyList(), listOf(ProposalServerView("s", "s", server, emptyList(), false, false, emptyList())))
+        val row = DeviceRow("a", "a", true, DeviceLink.ONLINE, null, false, null, true)
+        val device = PairedDevice(SilentRemote(), row, CoroutineScope(Dispatchers.Unconfined)) { _, _ -> }
+        val transcript = Transcript { }
+        val live = TranscriptLive(state = ChatState.RUNNING, queue = emptyList(), stop = null, nextWakeupMs = null, proposals = listOf(proposal("open", "ready"), proposal("done", "enabled")))
+        transcript.apply(listOf(TranscriptPatch.Reset(emptyList(), 0uL, 0uL, live, null)))
+        assertEquals(listOf("open"), countedBelow(device, "chat", transcript))
     }
 
     private fun JSONArray.number(index: Int) = if (isNull(index)) null else getInt(index).toUInt()
