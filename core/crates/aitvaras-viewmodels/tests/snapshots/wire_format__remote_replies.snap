@@ -39,6 +39,11 @@ expression: replies
     "heads": [
       {
         "type": "chat",
+        "mark": {
+          "restricted": true,
+          "web": false
+        },
+        "markSig": "c2ln",
         "chat": "c",
         "owner": "abababababababababababababababababababababababababababababababab",
         "ownerName": "Mac",
@@ -83,6 +88,11 @@ expression: replies
   {
     "type": "rows",
     "head": {
+      "mark": {
+        "restricted": true,
+        "web": false
+      },
+      "markSig": "c2ln",
       "chat": "c",
       "owner": "abababababababababababababababababababababababababababababababab",
       "ownerName": "Mac",
