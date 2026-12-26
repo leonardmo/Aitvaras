@@ -474,3 +474,27 @@ async fn full_access_for_the_next_agent_isnt_for_the_turn_left_outside() {
     assert_eq!(w.s.service.sandbox(&w.s.chat(w.chat)), (false, Some(true)));
     w.is_asked("left", "Bash", shell("git status")).await;
 }
+
+/// The mode chosen while a broken turn is cleaned up (#576) reaches the
+/// agent that starts meanwhile: Full access that is off allows nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_full_access_during_the_cleanup_after_a_panic_reaches_the_new_agent() {
+    use std::sync::atomic::Ordering;
+    let mut w = outside(Mode::Ask, Says::NoReviewer).await;
+    w.agent.end_turn();
+    w.s.finish_turn(w.chat, None).await;
+    w.agent.shutdown_ms.store(300, Ordering::SeqCst);
+    *w.agent.panics_in.lock().unwrap() = Some("next_event");
+    w.agent.emit(AgentEvent::ContextAdded { bytes: 1 });
+    poll("the cleanup", || w.agent.shut_down.load(Ordering::SeqCst)).await;
+    let (service, chat) = (w.s.service.clone(), w.chat);
+    let sending = tokio::spawn(async move { service.send(chat, "after").await });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    w.s.service.set_mode(w.chat, Mode::Ask).await.unwrap();
+    sending.await.unwrap().unwrap();
+    poll("the new agent", || w.fake.launched() == 3).await;
+    w.agent = w.fake.latest();
+    poll("the message", || !w.agent.sent().is_empty()).await;
+    w.is_asked("late", "Bash", json!({ "command": "make test" }))
+        .await;
+}

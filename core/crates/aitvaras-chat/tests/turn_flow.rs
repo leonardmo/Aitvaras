@@ -1700,3 +1700,45 @@ async fn a_message_during_the_cleanup_after_a_panic_gets_its_own_agent() {
     s.service.shutdown().await;
     assert!(second.shut_down.load(std::sync::atomic::Ordering::SeqCst));
 }
+
+/// A panic of a turn that is long over leaves the agent that replaced its
+/// own alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_panic_of_a_replaced_agent_leaves_the_new_turn_alone() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, first) = running(&s, &fake, "First").await;
+    first.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    first
+        .hangs_send
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    *first.panics_in.lock().unwrap() = Some("send");
+    s.service.send(chat, "Never answered").await.unwrap();
+    idle(&s, chat, ChatStatus::Running).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    first.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+
+    s.service
+        .set_agent(chat, AgentKind::Codex, "", "")
+        .await
+        .unwrap();
+    s.service.send(chat, "Second").await.unwrap();
+    common::poll("the new agent", || fake.launched() == 2).await;
+    let second = fake.latest();
+    wait_sent(&second, 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(first.panics_in.lock().unwrap().is_none(), "it panicked");
+    assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    assert_eq!(user_texts(&s, chat), ["First", "Never answered", "Second"]);
+    let rows = s.rows(chat);
+    assert!(
+        !rows
+            .iter()
+            .any(|row| matches!(row, Row::Marker(Marker::Stopped(_)))),
+        "{rows:?}"
+    );
+    second.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+}

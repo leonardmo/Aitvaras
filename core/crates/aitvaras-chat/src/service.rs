@@ -1615,7 +1615,7 @@ impl ChatService {
     async fn turn_broke(self: &Arc<Self>, session: &Arc<Session>, still: impl Fn() -> bool) {
         let _sending = session.sending.lock().await;
         let _launching = session.launching.lock().await;
-        if !still() {
+        if !self.is_current(session) || !still() {
             return;
         }
         session.cancel_turn();
@@ -1649,9 +1649,7 @@ impl ChatService {
 
     /// Resume pending work without manufacturing a user message.
     async fn resume_automation(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
-        let _sending = session.sending.lock().await;
+        let (_session, _sending) = self.locked_session(chat).await?;
         self.store
             .write(move |ctx| {
                 let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
@@ -1723,21 +1721,23 @@ impl ChatService {
         if self.stop_compaction(session) && !self.record(chat).await?.status.is_active() {
             return Ok(());
         }
-        let stopped = {
-            let _sending = session.sending.lock().await;
-            self.stop_compaction(session);
+        let (session, stopped) = {
+            // The session may have been replaced while this waited; what
+            // runs now is what stops.
+            let (session, _sending) = self.locked_session(chat).await?;
+            self.stop_compaction(&session);
             if !self.record(chat).await?.status.is_active() {
                 return Ok(());
             }
             let stopped = session.cancel_turn();
             // What came since, or in a turn that was only starting.
             session.stop_tool_calls();
-            self.stop_approvals(session, None).await;
+            self.stop_approvals(&session, None).await;
             let _ = self
                 .store
                 .write(move |ctx| chats::revoke_title(ctx, chat))
                 .await;
-            stopped
+            (session, stopped)
         };
         // Let completion events proceed while the CLI acknowledges Stop.
         if !session.is_current(stopped) {
@@ -1749,9 +1749,12 @@ impl ChatService {
         };
         if !interrupted {
             let _sending = session.sending.lock().await;
-            if session.is_current(stopped) && self.record(chat).await?.status.is_active() {
+            if self.is_current(&session)
+                && session.is_current(stopped)
+                && self.record(chat).await?.status.is_active()
+            {
                 self.end_turn(
-                    session,
+                    &session,
                     Some(Marker::Stopped(TurnOutcome::Interrupted)),
                     ChatStatus::Stopped,
                 )
@@ -1852,9 +1855,7 @@ impl ChatService {
         chat: ChatId,
         archived: bool,
     ) -> Result<(), ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
-        let _sending = session.sending.lock().await;
+        let (session, _sending) = self.locked_session(chat).await?;
         if archived && self.record(chat).await?.status.is_active() {
             return Err(ChatError::Busy);
         }
@@ -2052,11 +2053,9 @@ impl ChatService {
     }
 
     async fn choose_mode(&self, chat: ChatId, choice: ModeChoice) -> Result<(), ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
         // Serialize mode changes with Send and with each other, even when
         // another device has this chat open.
-        let _sending = session.sending.lock().await;
+        let (session, _sending) = self.locked_session(chat).await?;
         let record = self.record(chat).await?;
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
@@ -2170,9 +2169,7 @@ impl ChatService {
     /// that back (local-models.md, "Full access"). Only between turns: the
     /// running agent can't move.
     pub async fn set_leaves_sandbox(&self, chat: ChatId, leaves: bool) -> Result<(), ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
-        let _sending = session.sending.lock().await;
+        let (session, _sending) = self.locked_session(chat).await?;
         let record = self.record(chat).await?;
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
@@ -2255,6 +2252,10 @@ impl ChatService {
                 // A turn is starting; it ends Full access itself.
                 continue;
             };
+            if !self.is_current(&session) {
+                // Replaced just now; the next look comes at once.
+                continue;
+            }
             let Ok(record) = self.record(chat).await else {
                 continue;
             };
@@ -2287,8 +2288,7 @@ impl ChatService {
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
         }
-        let session = self.session(&record, parse_agent(&record.agent)?);
-        let _sending = session.sending.lock().await;
+        let (session, _sending) = self.locked_session(chat).await?;
         let ends = self
             .store
             .write(move |ctx| chats::extend_full_access(ctx, chat))
@@ -2308,10 +2308,8 @@ impl ChatService {
         move_id: uuid::Uuid,
         peer: &str,
     ) -> Result<ChatRecord, ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
         // Serialized with Send, so no turn starts while the chat freezes.
-        let _sending = session.sending.lock().await;
+        let (session, _sending) = self.locked_session(chat).await?;
         let peer = peer.to_owned();
         let frozen = self
             .store
@@ -2372,10 +2370,8 @@ impl ChatService {
     /// mirrors go too (D11). Refused while a turn runs, a card waits or
     /// the chat moves.
     pub async fn delete(&self, chat: ChatId) -> Result<(), ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
         // Serialized with Send, so no turn starts while the chat goes.
-        let _sending = session.sending.lock().await;
+        let (_session, _sending) = self.locked_session(chat).await?;
         let drafted = self
             .store
             .write(move |ctx| {
@@ -2574,6 +2570,7 @@ impl ChatService {
         }
         if let Err(error) = sent
             && session.is_current(turn)
+            && self.is_current(&session)
         {
             self.end_turn(
                 &session,

@@ -42,6 +42,8 @@ pub struct FakeAgent {
     pub hangs_interrupt: AtomicBool,
     /// When the CLI last said something no event carries.
     pub sign: Mutex<Option<tokio::time::Instant>>,
+    /// `send` returns only a moment after the process ended.
+    pub hangs_send: AtomicBool,
     /// The next call of this method panics, once: `send`, `next_event`
     /// (with the next event) or `answer`.
     pub panics_in: Mutex<Option<&'static str>>,
@@ -71,6 +73,7 @@ impl FakeAgent {
             late_interrupt: AtomicBool::new(false),
             hangs_interrupt: AtomicBool::new(false),
             sign: Mutex::new(None),
+            hangs_send: AtomicBool::new(false),
             panics_in: Mutex::new(None),
         })
     }
@@ -152,6 +155,12 @@ impl Agent for FakeAgent {
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
+        if self.hangs_send.load(Ordering::SeqCst) {
+            while !self.shut_down.load(Ordering::SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
         self.may_panic("send");
         // Held until the acknowledgement is queued: a test that sees the
         // message can end the turn, and that must come after it.
