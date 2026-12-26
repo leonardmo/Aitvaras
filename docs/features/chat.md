@@ -577,8 +577,10 @@ What is written and not sent yet belongs to its chat, with its attached files.
 
 Both apps do all of this. On the phone the project of a new chat is chosen next
 to its text, so what is written goes along to the project the user chooses, in
-front of a draft that is there already. With an empty field, the project's own
-draft shows. The start page opens with what was written last.
+front of a draft that is there already, and what was picked for that one then
+counts for both. With an empty field, the project's own draft shows. The start
+page opens with a draft if there is one: the last one, or after the app ended
+that of the project used last.
 
 ## Turns, activity and cards
 

@@ -328,4 +328,49 @@ class NewChatChoiceTest {
         session.newChat!!.start()
         assertEquals("Again", session.newChat!!.draft)
     }
+
+    /** What waits there was written for a local model: it doesn't go to the cloud because more text came. */
+    @Test
+    fun textThatJoinsADraftTakesOnWhatWasPickedForIt() {
+        val session = session(listOf(account("claude")), listOf(account("claude")), listOf(modelServer(serverModel("a"))))
+        session.startNewChat("other")
+        session.on("b").chooseLocal("server/a")
+        session.newChat!!.draft = "Private"
+        session.leaveNewChat()
+        session.startNewChat("general")
+        session.newChat!!.draft = "New"
+        session.newChat!!.choose(session.projects.rows.first { it.id == "other" })
+        assertEquals(listOf("New\nPrivate", "b", ChatAgent.PI, "server/a"), session.newChat!!.run { listOf(draft, device!!.id, agent, shownModel) })
+    }
+
+    /** Another project chosen while a chat starts: its draft isn't sent or moved, and the message that is on its way isn't left behind. */
+    @Test
+    fun choosingAnotherProjectWhileItStartsTouchesNoDraft() {
+        fun starting(): Session {
+            val session = session(listOf(account("claude")), emptyList())
+            session.startNewChat("other")
+            session.newChat!!.draft = "Old"
+            session.leaveNewChat()
+            session.startNewChat("general")
+            session.on("a").choose(opus)
+            session.newChat!!.draft = "New"
+            session.newChat!!.start()
+            session.newChat!!.choose(session.projects.rows.first { it.id == "other" })
+            assertEquals("Old", session.newChat!!.draft)
+            return session
+        }
+        val started = starting()
+        phone.remotes["a"]!!.starts.complete("chat")
+        assertEquals(emptySet<String>(), started.drafts.chats)
+        started.startNewChat("general")
+        assertEquals("", started.newChat!!.draft)
+        started.startNewChat("other")
+        assertEquals("Old", started.newChat!!.draft)
+
+        phone.drafts.clear()
+        val failed = starting()
+        phone.remotes["a"]!!.starts.completeExceptionally(CoreException.Unreachable("Gone"))
+        failed.startNewChat("general")
+        assertEquals(listOf("New", "opus"), failed.newChat!!.run { listOf(draft, model) })
+    }
 }

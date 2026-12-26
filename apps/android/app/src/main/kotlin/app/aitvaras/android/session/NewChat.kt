@@ -71,6 +71,9 @@ class NewChat(private val session: Session, project: ProjectRow) {
     /** What is left of the limits on the device it would run on. */
     val usage get() = device?.details?.usage?.firstOrNull { it.agent == agent && it.account == account }
 
+    /** The draft whose message is on its way. */
+    private var sending: Draft? = null
+
     /** The files of its first message, kept like its text. */
     val attachments get() = written.attachments
 
@@ -98,15 +101,19 @@ class NewChat(private val session: Session, project: ProjectRow) {
     }
 
     /**
-     * Another project brings its own defaults (settings-and-empty-states.md, "New chats"). What is written goes along;
-     * with an empty field, the project's own draft shows, with what was picked for it.
+     * Another project brings its own defaults (settings-and-empty-states.md, "New chats"), or what was picked for the draft
+     * it has already. What is written goes along, except a message that is on its way.
      */
     fun choose(project: ProjectRow) {
         val before = written
         written = session.drafts[project.newChatPlace]
-        val pick = if (written.waits && (written === before || !before.waits)) written.pick else null
-        if (before.chat === this) before.chat = null
-        session.drafts.move(before, written)
+        val pick = if (written.waits) written.pick else null
+        if (before.chat === this) {
+            // As it is now, should its text stay there.
+            before.pick = before.pick
+            before.chat = null
+        }
+        if (before !== sending) session.drafts.move(before, written)
         written.pick = pick
         written.chat = this
         session.newPlace = project.newChatPlace
@@ -242,18 +249,20 @@ class NewChat(private val session: Session, project: ProjectRow) {
         val open = fullAccessOpen
         val files = attachments.ready.map { it.id }
         if (!canStart) return
+        val sent = written
+        sending = sent
         session.startingChat = true
         session.act {
             try {
                 val id = target.core.startChatWith(chosen.project, chosen.agent, text, chosen.mode, chosen.model.ifEmpty { null }, chosen.effort.ifEmpty { null }, account, ownFolder, files)
                 // It started with the usual limit, which stays if this fails.
                 if (open) session.act { target.core.setFullAccess(id, true) }
-                attachments.sent(files.toSet())
-                if (draft.trim() == text) draft = ""
+                sent.attachments.sent(files.toSet())
+                if (sent.text.trim() == text) sent.text = ""
                 // Not over what the user went to meanwhile.
                 if (session.newChat === this@NewChat) {
                     // What was added meanwhile goes along into its field.
-                    session.drafts.move(written, session.drafts[DraftPlace.Chat(id)])
+                    session.drafts.move(sent, session.drafts[DraftPlace.Chat(id)])
                     session.leaveNewChat()
                     session.open(target, id)
                 }
@@ -261,6 +270,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
                 if (asChosen) session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode.takeIf { !open })
                 if (open && chosen.agent != ChatAgent.PI) session.forgetFullAccess(chosen.project)
             } finally {
+                sending = null
                 session.startingChat = false
             }
         }
