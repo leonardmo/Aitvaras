@@ -535,13 +535,15 @@ data class SavedPlace(val device: String?, val chat: String?, val draft: String,
 data class SavedPick(
     val projectId: String, val device: String?, val touched: Boolean,
     val agent: String, val account: String?, val model: String, val effort: String, val localOn: String?,
+    /** Full access isn't kept: the user chooses it again. */
+    val mode: String?,
 ) {
-    fun values() = arrayOf(projectId, device, touched.toString(), agent, account, model, effort, localOn)
+    fun values() = arrayOf(projectId, device, touched.toString(), agent, account, model, effort, localOn, mode)
 
     companion object {
         fun of(values: Array<String?>?): SavedPick? {
-            if (values?.size != 8) return null
-            return SavedPick(values[0] ?: return null, values[1], values[2] == "true", values[3].orEmpty(), values[4], values[5].orEmpty(), values[6].orEmpty(), values[7])
+            if (values?.size != 9) return null
+            return SavedPick(values[0] ?: return null, values[1], values[2] == "true", values[3].orEmpty(), values[4], values[5].orEmpty(), values[6].orEmpty(), values[7], values[8])
         }
     }
 }

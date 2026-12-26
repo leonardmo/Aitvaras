@@ -10,11 +10,11 @@ use aitvaras_agents::{
     Agent, AgentKind, LaunchModel, PermissionPolicy, ProcessSpec, ProcessTransport, SessionStart,
     Transport, claude, codex, pi, user_shell,
 };
-use aitvaras_model::{ChatId, Mode, ProjectId};
+use aitvaras_model::{ChatId, Mode};
 use aitvaras_store::Store;
 use aitvaras_store::chats::ChatRecord;
 use aitvaras_store::memory::{self, Access};
-use aitvaras_store::restricted;
+use aitvaras_store::restricted::{self, Reach};
 use aitvaras_tools::LaunchConnection;
 use aitvaras_tools::network::Commands;
 use aitvaras_tools::outside::passed_env;
@@ -634,8 +634,23 @@ impl CliLauncher {
                 instructions.push_str(&note);
             }
         }
+        spec
+    }
+
+    /// Adds the always-known memories, once the spec says what the launch runs
+    /// with: that decides about the sensitive ones.
+    async fn add_memories(
+        &self,
+        spec: &mut LaunchSpec,
+        chat: Option<&ChatLaunch>,
+        resumed_codex: bool,
+    ) {
+        let reach = Reach {
+            local: spec.model_access.as_ref().is_some_and(|model| model.local),
+            web: spec.web,
+        };
         if let (Some(store), Some(chat)) = (&self.memory, chat) {
-            let known = known_memories(store.clone(), chat.project).await;
+            let known = known_memories(store, chat, reach).await;
             if resumed_codex {
                 // App-server may keep the thread's original developer instructions.
                 // Send the refreshed list in the first model turn, even when empty.
@@ -657,7 +672,6 @@ impl CliLauncher {
                 instructions.push_str(&known);
             }
         }
-        spec
     }
 
     /// The reviewer's working folder: empty, of its own, outside every
@@ -863,11 +877,17 @@ impl CliLauncher {
             let chat = chat.ok_or_else(|| LaunchError::Failed("Pi only runs chats".into()))?;
             spec.profile = self.pi_profile(chat.chat, mode)?;
             let model = spec.model.as_deref().unwrap_or_default();
-            let access = pi.models.access(model).await;
-            let (access, model) = access.map_err(LaunchError::Failed)?;
+            // Nothing was started yet, so a Stop can end the wait here.
+            let (access, model) = tokio::select! {
+                access = pi.models.access(model) => access.map_err(LaunchError::Failed)?,
+                () = chat.stopped.cancelled() => {
+                    return Err(LaunchError::Failed("It was stopped.".into()));
+                }
+            };
             spec.model_access = Some(access);
             answers = Some(model);
         }
+        self.add_memories(&mut spec, chat, resumed_codex).await;
         let local = spec.model_access.as_ref().is_some_and(|m| m.local);
         // Nothing of a restricted chat is started on a cloud model.
         if let Some(chat) = chat {
@@ -1121,15 +1141,26 @@ fn project_note(instructions: &str) -> Option<String> {
 
 /// The note about the always-known memories. Without it when they can't be
 /// read: the chat still starts.
-async fn known_memories(store: Store, project: ProjectId) -> Option<String> {
-    let access = Access {
-        project,
-        // Claude's and Codex's models run in the cloud, and Pi's may be on
-        // a server the user hasn't confirmed as theirs.
-        local: false,
+///
+/// Sensitive ones are among them only where the chat may have them without
+/// asking, and then the chat is restricted before the agent starts. Nobody is
+/// asked for this list.
+async fn known_memories(store: &Store, chat: &ChatLaunch, reach: Reach) -> Option<String> {
+    let (id, project) = (chat.chat, chat.project);
+    let read = async |local| {
+        let (store, access) = (store.clone(), Access { project, local });
+        let read = move || store.read(|conn| memory::always_known(conn, access));
+        tokio::task::spawn_blocking(read).await.ok()?.ok()
     };
-    let read = move || store.read(|conn| memory::always_known(conn, access));
-    let known = tokio::task::spawn_blocking(read).await.ok()?.ok()?;
+    let mut known = read(reach.local).await?;
+    if known.iter().any(|memory| memory.sensitive) {
+        let passed = store
+            .write(move |ctx| restricted::pass(ctx, true, id, reach))
+            .await;
+        if passed.is_err() {
+            known = read(false).await?;
+        }
+    }
     aitvaras_tools::memory::always_known_note(&known)
 }
 
@@ -1435,13 +1466,14 @@ mod tests {
             account: None,
             edit_hook: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
-            project: ProjectId::GENERAL,
+            project: aitvaras_model::ProjectId::GENERAL,
             state: state.1,
             title_input: None,
             hosts: vec!["files.example.org".into()],
             reviewer: None,
             model: String::new(),
             effort: String::new(),
+            stopped: tokio_util::sync::CancellationToken::new(),
         };
         let resume = || SessionStart::Resume {
             session: "00000000-0000-4000-8000-000000000001".into(),
@@ -1621,6 +1653,7 @@ mod tests {
 #[cfg(test)]
 mod mode_tests {
     use super::*;
+    use aitvaras_model::ProjectId;
 
     #[test]
     fn every_chat_is_told_what_the_chat_displays() {
@@ -1748,10 +1781,30 @@ mod mode_tests {
             reviewer: None,
             model: String::new(),
             effort: String::new(),
+            stopped: tokio_util::sync::CancellationToken::new(),
         };
         let cwd = Path::new("/home/user/project");
-        let told = launcher
-            .spec(cwd, LaunchMode::default(), Some(&chat), false)
+        let spec = async |chat: Option<&ChatLaunch>, resumed, reach: Reach| {
+            let mut spec = launcher
+                .spec(cwd, LaunchMode::default(), chat, resumed)
+                .await;
+            spec.web = reach.web;
+            spec.model_access = reach.local.then(|| launch::ModelAccess {
+                token: launch::LaunchToken::new("token"),
+                model: "small:1b".into(),
+                context_tokens: 32_768,
+                images: false,
+                tools: true,
+                local: true,
+            });
+            launcher.add_memories(&mut spec, chat, resumed).await;
+            spec
+        };
+        let cloud = Reach {
+            local: false,
+            web: true,
+        };
+        let told = spec(Some(&chat), false, cloud)
             .await
             .instructions
             .expect("instructions");
@@ -1762,9 +1815,7 @@ mod mode_tests {
         for other in ["Elsewhere", "Private", "Ordinary"] {
             assert!(!told.contains(other), "{told}");
         }
-        let resumed = launcher
-            .spec(cwd, LaunchMode::default(), Some(&chat), true)
-            .await;
+        let resumed = spec(Some(&chat), true, cloud).await;
         assert!(
             !resumed
                 .instructions
@@ -1779,6 +1830,43 @@ mod mode_tests {
         );
         for other in ["Elsewhere", "Private", "Ordinary"] {
             assert!(!refreshed.contains(other), "{refreshed}");
+        }
+        // The sensitive one only on a local model: with web access after the
+        // user's yes, never after their no. The chat is restricted first.
+        for (n, (local, web, answer, gets)) in [
+            (true, true, None, false),
+            (false, false, None, false),
+            (true, true, Some(false), false),
+            (true, false, Some(false), false),
+            (false, true, Some(true), false),
+            (true, true, Some(true), true),
+            (true, false, None, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = ChatId(uuid::Uuid::from_u128(10 + n as u128));
+            let chat = ChatLaunch {
+                chat: id,
+                ..chat.clone()
+            };
+            store
+                .write(move |ctx| {
+                    let new = aitvaras_store::chats::NewChat::by_user(id, project, "pi", "Chat");
+                    aitvaras_store::chats::create(ctx, &new)?;
+                    if let Some(yes) = answer {
+                        restricted::answer(ctx, id, yes)?;
+                    }
+                    Ok(())
+                })
+                .await
+                .expect("chat");
+            let told = spec(Some(&chat), false, Reach { local, web }).await;
+            let told = told.instructions.expect("instructions");
+            assert!(told.contains("Everywhere"), "{told}");
+            assert_eq!(told.contains("Private"), gets, "{local} {web} {answer:?}");
+            let mark = store.read(|conn| restricted::mark(conn, id)).expect("mark");
+            assert_eq!(mark.restricted, gets);
         }
         store
             .write(move |ctx| {
@@ -1799,16 +1887,15 @@ mod mode_tests {
             })
             .await
             .expect("unset always known");
-        let empty = launcher
-            .spec(cwd, LaunchMode::default(), Some(&chat), true)
+        let empty = spec(Some(&chat), true, cloud)
             .await
             .first_turn_context
             .expect("empty snapshot must replace the old one");
         assert!(empty.contains("No always-known memories are available."));
         // A launch that is no chat hears none of it.
-        let spec = launcher.spec(cwd, LaunchMode::default(), None, false).await;
+        let none = spec(None, false, cloud).await;
         assert!(
-            !spec
+            !none
                 .instructions
                 .expect("instructions")
                 .contains("Everywhere")
@@ -1836,6 +1923,7 @@ mod mode_tests {
             reviewer: None,
             model: model.into(),
             effort: effort.into(),
+            stopped: tokio_util::sync::CancellationToken::new(),
             edit_hook: None,
         };
         let cwd = Path::new("/home/user/project");
@@ -1912,7 +2000,6 @@ mod mode_tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     fn pi_chat(model: &str) -> ChatLaunch {
         ChatLaunch {
             mark: Default::default(),
@@ -1930,8 +2017,58 @@ mod mode_tests {
             reviewer: None,
             model: model.into(),
             effort: String::new(),
+            stopped: tokio_util::sync::CancellationToken::new(),
             edit_hook: None,
         }
+    }
+
+    /// A server that takes its time to load a model.
+    #[derive(Debug, Default)]
+    struct Loading(tokio::sync::Notify);
+
+    #[async_trait]
+    impl LocalModels for Loading {
+        async fn list(&self) -> Vec<ModelInfo> {
+            Vec::new()
+        }
+
+        async fn offer(&self, _model: &str) -> Offer {
+            Offer::Here
+        }
+
+        async fn counts_as_local(&self, _model: &str) -> Option<bool> {
+            Some(true)
+        }
+
+        async fn access(&self, _model: &str) -> Result<(ModelAccess, LaunchModel), String> {
+            self.0.notify_one();
+            std::future::pending().await
+        }
+    }
+
+    /// Stop ends the wait for a model that still loads.
+    #[tokio::test]
+    async fn a_stopped_launch_waits_for_no_model() {
+        let home = tempfile::tempdir().unwrap();
+        let models = Arc::new(Loading::default());
+        let mut launcher = CliLauncher::from_environment();
+        launcher.home = Some(home.path().to_owned());
+        let launcher = launcher.with_pi(std::env::current_exe().unwrap(), models.clone());
+        let chat = pi_chat("big:30b");
+        let launch = launcher.launch_chat(
+            AgentKind::Pi,
+            home.path(),
+            SessionStart::New,
+            LaunchMode::default(),
+            &chat,
+        );
+        let stop = async {
+            models.0.notified().await;
+            chat.stopped.cancel();
+        };
+        let both = async { tokio::join!(launch, stop).0 };
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(20), both);
+        assert!(ended.await.expect("it goes on waiting").is_err());
     }
 
     /// Chats on Pi: only with the program Aitvaras was given, never one
@@ -2102,6 +2239,7 @@ mod mode_tests {
             reviewer: None,
             model: String::new(),
             effort: String::new(),
+            stopped: tokio_util::sync::CancellationToken::new(),
         };
         let cwd = Path::new("/home/user/project");
         let mode = LaunchMode::default();

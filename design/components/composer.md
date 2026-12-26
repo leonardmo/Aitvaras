@@ -20,7 +20,7 @@ Carry-over: #35.
   with the minutes left or "no time limit"), **How** chip (Plan; after the first build), spacer,
   context pill, usage capsule, Send (40 pt Dusk
   capsule). While a turn runs: Stop (40 pt secondary), and Send after it once
-  there is text, which queues it. Send's room is kept free before Stop until
+  there is text (below, "Sending during a turn"). Send's room is kept free before Stop until
   then, so typing never changes the chips or the usage.
 - **Own worktree:** in a new chat of a git project, a chip that is on or off,
   gone once the chat started.
@@ -156,8 +156,12 @@ chip says what they are); arrow keys and Return work in them.
     chat's device, a line says why ("Server can't be reached now."), and
     nothing is sent.
   - Where no model is named, a remembered one that counts as cloud isn't used.
-  - Full access chosen for a new chat goes when the user changes between a
-    local model and another agent, because only there it keeps the sandbox.
+  - The mode chosen for a new chat stays with its draft while the app runs.
+    Android also brings it back after the system ended the app, except Full
+    access.
+  - Full access chosen for a new chat goes when the user changes the device, or
+    between a local model and another agent, because only there it keeps the
+    sandbox. Ask and Auto stay.
   - The model column has a heading per **model server** (`PickerTitle`, the
     server's name), in the order of the device's list. Only the servers of the
     device that runs the chat are listed.
@@ -221,12 +225,29 @@ chip says what they are); arrow keys and Return work in them.
 The **context pill** and the **usage capsule** open upward on the same surface.
 Context: the share used, what Aitvaras added, and Compact Now.
 
+## Sending during a turn
+
+`docs/features/chat.md`, "A message into the running turn".
+
+- **Return and Send** give the message to the running agent. The empty editor
+  says "Message the agent while it works".
+- **The second choice** is a small menu at Send, as long as a turn runs and
+  there is text: "Send after this turn" (Mac also ⌥Return) and "Stop and send".
+  On the Mac it opens from a chevron beside Send and with a right-click on it, on
+  the phone by holding Send.
+- **An agent that takes no message during a turn,** or a message that is for
+  the next one because another agent, model or the sandbox was picked: the empty editor says "Queue a
+  message for after this turn", Send queues, and the menu has only "Stop and
+  send".
+
 ## On top of the editor
 
 Attached to the panel's top, under the grip, so it is where the user acts next:
 
-- **Queue:** one line per waiting message with Send Now, edit and delete. After
-  a stopped turn it says it is paused.
+- **Queue:** one line per waiting message with "Stop and send" ("Send now"
+  when no turn runs), edit and delete. After a stopped turn it says it is
+  paused. A message sent into the running turn comes first, with an arrow glyph
+  instead of the clock and "Waiting for the agent's next step" after its text.
 - **Usage limit:** when it resets, Move to another device, Continue with another
   agent, a switch to continue then, a switch to keep this Mac awake.
 - **First local model:** one quiet line with **Got It**, from the first time the
@@ -239,6 +260,29 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   tokens) with your next message", and ", more than it takes at once" when
   the handover is over its budget. The choice comes as a card at Send
   (`transcript-and-cards.md`).
+
+## Subchats above the composer
+
+While a chat has subchats that run, wait for the user or have something new, one
+glass strip stands above the composer, below the queue. It comes from the app and
+costs no tokens.
+
+- **A row per subchat** (`layout.rowHeight`): glyph with its state dot, title, the
+  current step in secondary text ("Running the sync test 20 times", "Wants to run a
+  command", "Finished"), and the running time in tabular digits. A press opens the
+  chat. The step is one line, cut at the end; only its text changes, never the
+  row's height.
+- **At most three rows,** the most urgent first; then "2 more" opens the rest in
+  place. The order changes only when a status does.
+- **Folded** to one line by its chevron: "3 subchats, 2 running, 1 needs you". The
+  choice is kept per chat.
+- **Stop All** (plain, at the right of the strip's first line) while one runs. It
+  stops this chat too and cancels starts that still wait for a device. The composer's own Stop stops this chat only.
+- A finished one leaves once the user opened it, or with the ✕ on its row. When the
+  last one leaves, the strip goes.
+- A subchat whose device is away keeps its last step, dimmed, with "Home server is
+  offline".
+- A subchat has no strip.
 
 ## Instead of the composer
 

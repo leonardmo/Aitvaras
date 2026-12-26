@@ -22,8 +22,9 @@ class NewChat(private val session: Session, project: ProjectRow) {
     var device
         get() = chosenDevice
         set(to) {
+            val same = to?.id == chosenDevice?.id
             chosenDevice = to
-            own = own.on(agent)
+            own = (if (same) own else own.elsewhere(agent)).on(agent)
         }
 
     /** The session keeps it, also when the user looks at something else first. */
@@ -96,6 +97,8 @@ class NewChat(private val session: Session, project: ProjectRow) {
         touched = false
         known = false
         own = OwnMode()
+        // Not that of the project before, should this one's not be readable.
+        defaultMode = ChatMode.ASK
         // Files that stay on one device run nowhere else.
         val runsOn = (project.storage as? ProjectStorage.OneDevice)?.let { NewChatsRunOn.Device(it.device) } ?: project.runsOn
         device = preferred(session.devices, runsOn, PairedDevice::id, PairedDevice::takesChats, project.createdOn, ::hasFolder, ::lacksFolder)
@@ -191,11 +194,12 @@ class NewChat(private val session: Session, project: ProjectRow) {
     val shownModel get() = if (localOn != device?.id && LocalModels.of(device, agent, model)?.state == LocalModelState.GONE) "" else model
 
     /** Its choices, for after Android ended the app. */
-    val saved get() = SavedPick(project.id, device?.id, touched, chosenAgent.name, chosenAccount, chosenModel, effort, localOn)
+    val saved get() = SavedPick(project.id, device?.id, touched, chosenAgent.name, chosenAccount, chosenModel, effort, localOn, own.mode(agent)?.takeIf { it != ChatMode.FULL_ACCESS }?.name)
 
     /** As it was when Android ended the app. Without its device, the user has to choose one. */
     fun restore(saved: SavedPick) {
         device = session.devices.firstOrNull { it.id == saved.device }
+        own = OwnMode(ChatMode.entries.firstOrNull { it.name == saved.mode })
         if (!saved.touched) return
         touched = true
         chosenAgent = ChatAgent.entries.firstOrNull { it.name == saved.agent } ?: return
@@ -256,6 +260,9 @@ class NewChat(private val session: Session, project: ProjectRow) {
 
         /** For good: going back to the first agent doesn't bring Full access back. */
         fun on(agent: ChatAgent) = if (stays(agent)) this else OwnMode(before)
+
+        /** On another device: Full access was for the first one, a stricter mode stays. */
+        fun elsewhere(agent: ChatAgent) = if (mode(agent) == ChatMode.FULL_ACCESS) OwnMode(before) else this
 
         private fun stays(agent: ChatAgent) = chosen != ChatMode.FULL_ACCESS || onPi == (agent == ChatAgent.PI)
 

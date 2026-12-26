@@ -95,7 +95,7 @@ async fn open(dir: &Path, kind: AgentKind, model: &str) -> Live {
         engine.clone(),
         Arc::new(MemorySecrets::new()),
     ));
-    for tool in MemoryTool::all(&store) {
+    for tool in MemoryTool::all(&store, None) {
         gateway.add_tool(Arc::new(tool));
     }
     let gateway = Arc::new(ChatGateway::new(

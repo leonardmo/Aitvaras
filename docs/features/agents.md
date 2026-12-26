@@ -82,7 +82,8 @@ Every agent process starts through one place (`ProcessSpec` in
 - **What it's built from:** the chat's mode, the project's folders, the
   agent's CLI home and the host's deny list (`sandbox::for_launch`). Ask,
   Auto and Plan write in the project; Lockdown and background jobs don't;
-  Full access in a chat the user started has no sandbox. With Pi it keeps
+  Full access in a chat the user started has no sandbox, except in a subchat.
+  With Pi it keeps
   Auto's, unless the user also chose to leave it.
 - **Read-only inside the project** (D31): `PROTECTED` and git's control
   files (`sandbox::git_protected`) in each writable project folder, a
@@ -307,10 +308,14 @@ title generation, routine review, drafting a proposal, and the like.
   `aitvaras_project_chats` lists the other running chats and the files
   they changed, plus chats paused by the user or stopped at a usage limit.
   See [chat.md](chat.md#working-in-the-same-folder-304).
-- **Independent workers (D34).** `aitvaras_worker_options` lists device and
-  model choices separately from subscription observations. Explain the
-  choice, then call `aitvaras_propose_worker` with a clean brief. Only the
-  user can start it. See [Starting a worker](chat.md#starting-a-worker-307).
+- **Subchats (D34).** `aitvaras_subchat_options` lists device and
+  model choices separately from subscription observations. The agent explains its
+  choice, then calls `aitvaras_propose_subchat` with a clean brief. Only the
+  user can start it. A parent answers a subchat's question with
+  `aitvaras_answer_subchat` or hands it to the user with `aitvaras_ask_user`; it
+  has no tool for approvals. A subchat has none of these. Until #595 is built the
+  first two are called `aitvaras_worker_options` and `aitvaras_propose_worker`.
+  See [Subchats](chat.md#subchats-595).
 - **Project conversations (D34).** `aitvaras_message_chat` queues information,
   requests and replies between connected chats. Each device checks access.
   Messages arrive as quoted data. Requests and replies can start a turn.

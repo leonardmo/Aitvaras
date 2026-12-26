@@ -404,6 +404,7 @@ mod tests {
             text: text.into(),
             accepted: true,
             attachments: Vec::new(),
+            into_turn: false,
         }
     }
 
@@ -556,6 +557,7 @@ mod tests {
                     height: None,
                     sent: None,
                 }],
+                into_turn: false,
             },
             tool("Bash", json!({"command": "ls"}), ToolState::Succeeded),
         ];

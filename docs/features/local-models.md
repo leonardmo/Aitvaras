@@ -37,7 +37,7 @@ Aitvaras's own agent interface sets the features, not a harness's protocol.
 | Plan mode | native | generic | generic | core (#133) |
 | Questions | native | as text | none; a gateway tool | gateway; Codex gains it too |
 | Step list | yes | yes | none | a gateway tool, later |
-| Queue, Stop, Send now | yes | yes | yes; it also takes a message into a running turn | |
+| Message into a running turn, queue, Stop | yes | yes | yes; a message it has can't be taken back | |
 | Continue, Retry | core | core | core | |
 | Resume | native | native | native | |
 | Fork | native | native | native | |
@@ -180,7 +180,7 @@ How the list matches (`needs_allowed` in `aitvaras-commands`; #543):
   until they turn it off, as with every agent (`chat.md`, "Modes").
 - **Leaving the sandbox is a separate choice** in the same menu, with a warning
   that says what the agent can then reach. Only the user can make it, in a chat
-  they started, and the chat header says so. It is offered only
+  they started that isn't a subchat, and the chat header says so. It is offered only
   together with Full access and ends with it. When a chat in Full access changes
   between Pi and another agent, it goes back to its previous mode, so that
   nobody leaves the sandbox by picking a model.
@@ -478,7 +478,9 @@ Built in the core (#509).
   for one model only, another chat's can push it out at once, so it tries three
   times. A context that can't be read fails the request.
 - **One request per model at a time,** across all chats. Stop, or the end of
-  the launch, ends the request at the server too and frees the model. A
+  the launch, ends the request at the server too and frees the model. Stop also
+  ends the wait for a model that still loads, so the next message, another
+  agent or Delete doesn't wait for it. A
   launch can have four more requests waiting.
 - **The other ports stay closed.** The sandbox opens only the launch's own port
   now. When D31's localhost is built, the ports of the listed servers have to be
@@ -530,7 +532,12 @@ Built in the core (#509).
   - When it needs one, Aitvaras asks once per chat. Yes makes them available
     in this chat. No holds for the chat, also if web access is turned off
     later, and the agent learns only that there is no such memory.
-  - Only the user can answer, in every mode.
+  - Only the user can answer, in every mode, from any device that may use this
+    one. The question is an approval card in the chat. It goes away unanswered
+    when web access is turned off or the chat is archived or deleted, and is
+    asked again when it matters again.
+  - The list of always-known memories never asks. Until yes it leaves the
+    sensitive ones out, and so does the list of similar ones after a save.
   - Other memories aren't affected, and with web access off nothing is asked.
   - **Proposal:** when web access is turned on for a chat that is already
     restricted (below), the same question comes first. Until yes, its web tools
@@ -538,11 +545,12 @@ Built in the core (#509).
 
 ## Restricted chats
 
-The mark, and what it means for a chat's own model, its web access, other
-agents and other devices, are built in the core (#514). Still open are the
-memories themselves ("Memories keep the flag" too), the user's question, lifting
-the mark and the apps. Nothing may set the mark before the memories keep their
-flag; until then no chat is restricted.
+Built in the core (#514): the mark and what it means for a chat's own model, its
+web access, other agents and other devices; the memories; the user's question;
+and lifting the mark. The question shows as an ordinary approval card. Still
+open are the apps: showing that a chat is restricted, lifting it with the
+warning, and offering a new chat where a cloud model can't be picked. The parts
+about the Aitvaras chat wait for that chat.
 
 A chat that has received a sensitive memory may repeat it in any message, title
 or summary. Sensitive memories never reach a cloud model (D20), so neither does
@@ -564,13 +572,18 @@ whichever way it would get there:
 - **It passes on.** A chat that gets text of a restricted one is restricted too:
   Continue Here, a fork, a Move, reading it, a message or a brief from it. If
   that chat has web access and no yes yet, the user is asked the same question
-  first; without a yes it gets nothing.
+  first; without a yes it gets nothing. A message waits in the sender's chat
+  until the answer, and fails after a no.
 - **Memories keep the flag.** What a restricted chat saves or changes is
   sensitive unless the user decides otherwise, and a memory that replaces or
   merges a sensitive one is sensitive too.
 - **The mark travels** with the chat to its mirrors and copies, and a device
   that can't apply it doesn't get them.
-- **Only the user** can lift it for a chat, after a warning.
+- **Only the user** can lift it for a chat, after a warning: its text may then go
+  to cloud models, and web access comes back if it was off only because of the
+  mark. Lifting waits for the running turn's end. It is no exception for later:
+  the next sensitive memory restricts the chat again, also an always-known one
+  when its agent starts.
 - **The Aitvaras chat can start over.** There is only one, so "a new chat" is no
   way out. **Proposal:** the user can start it again with an empty context. The
   old part stays restricted, and the user can still read it.
@@ -580,10 +593,15 @@ every way out goes through it:
 
 - The model is checked again right before a turn's text goes to the agent, after
   everything for that turn has been read.
+- What an agent saves gets the flag in the same write that saves it, from the
+  chat's mark and from the memories it replaces, whatever the agent said. If the
+  chat can't be found any more, the memory is sensitive.
+- An agent gets a sensitive memory only after its chat's mark is stored.
 - Text for another chat is handed over only after that chat's mark is stored. It
   refuses if the model isn't local, or has web access without the user's yes.
 - A restricted chat runs without web access until the user says yes, also when
-  the setting is turned on later. Aitvaras's own page tool and commands with
+  the setting is turned on later. It asks when its next turn starts, and the
+  turn doesn't wait for the answer. Aitvaras's own page tool and commands with
   other hosts ask for the mark at each call.
 - A turn doesn't go to an agent that was started before the chat was restricted
   with web access, or before its model counted as local. The next message starts
@@ -601,7 +619,9 @@ every way out goes through it:
   existed isn't restricted.
   Devices get restricted chats, their messages and Moves only in requests that an
   older version doesn't know.
-- Restricted chats start no workers, because those run only on cloud agents.
+- A restricted chat can start a subchat only on a model that counts as local
+  ([chat.md](chat.md), "Subchats"). Until #595 is built it starts none, because
+  subchats run only on cloud agents so far.
 
 Not covered: what the agent writes into the project's files and commits, and
 what it sends out where the user let it: outside the sandbox, or through an MCP

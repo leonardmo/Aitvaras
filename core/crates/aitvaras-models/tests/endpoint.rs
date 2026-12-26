@@ -375,6 +375,33 @@ async fn stop_frees_the_queue() {
     assert_eq!(device.server.chatted().len(), 2);
 }
 
+/// Stop while the model loads: before the launch, and again when it was
+/// unloaded meanwhile. The server hears of it, and the next one isn't held up.
+#[tokio::test]
+async fn stop_ends_a_load() {
+    let device = Device::new().await;
+    let launch = device.launch().await;
+    device.server.answer_json("/api/ps", &json!({"models": []}));
+    device.server.loads_forever(true);
+    let mut route = Box::pin(device.route(SMALL));
+    let early = tokio::time::timeout(Duration::from_millis(300), &mut route).await;
+    assert!(early.is_err(), "it loads");
+    drop(route);
+    soon(device.server.client_left()).await;
+
+    let mut request = Box::pin(launch.post(&hello(SMALL)).send());
+    let early = tokio::time::timeout(Duration::from_millis(300), &mut request).await;
+    assert!(early.is_err(), "it loads again");
+    drop(request);
+    soon(device.server.client_left()).await;
+
+    device.server.loads_forever(false);
+    device.server.loads(&json!([running(SMALL, 40_000)]));
+    device.server.answer("/api/generate", 200, "{}");
+    assert_eq!(soon(launch.status(&hello(SMALL))).await, 200);
+    assert_eq!(device.server.chatted().len(), 1);
+}
+
 /// Attack: fill the memory with requests that wait.
 #[tokio::test]
 async fn a_launch_has_only_a_few_requests_waiting() {

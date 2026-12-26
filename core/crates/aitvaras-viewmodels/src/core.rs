@@ -13,6 +13,7 @@ pub mod workers;
 
 use crate::remote::client::run_subscription;
 use crate::remote::outbox::KeptMerge;
+use crate::turn_flow::SendTiming;
 use aitvaras_contain::{Caught, lock, supervised};
 use std::fmt;
 use std::path::PathBuf;
@@ -663,6 +664,7 @@ impl Core {
         chats.set_attachments(attachments_dir, guard);
         chats.recover().await?;
         engine.register_tool(crate::mirrors::ChatTool::delete(&chats));
+        engine.register_tool(crate::mirrors::ChatTool::lifting(&chats));
         chats.set_worktree_home(home.join("Aitvaras").join("Worktrees"));
         // Git's state wins: a worktree deleted while the app was closed
         // shows as gone. A repository that can't be read now is checked
@@ -805,7 +807,8 @@ impl Core {
             for tool in crate::links::LinkedTool::all(&core.store) {
                 gateway.add_tool(Arc::new(tool));
             }
-            for tool in MemoryTool::all(&core.store) {
+            let asks = aitvaras_chat::SensitiveQuestion(Arc::downgrade(&core.chats));
+            for tool in MemoryTool::all(&core.store, Some(Arc::new(asks))) {
                 gateway.add_tool(Arc::new(tool));
             }
         }
@@ -2484,9 +2487,9 @@ async move {
         input: serde_json::Value,
         project: Option<aitvaras_model::ProjectId>,
         requested_by: Option<&DeviceId>,
-        message: Option<(ChatId, uuid::Uuid)>,
+        chat: Option<(ChatId, Option<uuid::Uuid>)>,
     ) -> Result<(), CoreError> {
-        self.user_call_output(tool, input, project, requested_by, message)
+        self.user_call_output(tool, input, project, requested_by, chat)
             .await
             .map(drop)
     }
@@ -2497,7 +2500,7 @@ async move {
         input: serde_json::Value,
         project: Option<aitvaras_model::ProjectId>,
         requested_by: Option<&DeviceId>,
-        message: Option<(ChatId, uuid::Uuid)>,
+        chat: Option<(ChatId, Option<uuid::Uuid>)>,
     ) -> Result<ToolOutput, CoreError> {
         let id = InvocationId::new(self.store.ids().as_ref());
         let mut reference = requested_by.map(|device| {
@@ -2506,7 +2509,7 @@ async move {
                 device.to_hex().chars().take(12).collect::<String>()
             )
         });
-        if let Some((_, id)) = message {
+        if let Some((_, Some(id))) = chat {
             reference = Some(match reference {
                 Some(peer) => format!("{peer}, message {id}"),
                 None => format!("message {id}"),
@@ -2517,7 +2520,7 @@ async move {
             input,
             project,
             provenance: Provenance {
-                chat: message.map(|(chat, _)| chat),
+                chat: chat.map(|(chat, _)| chat),
                 input: reference,
                 trigger: Trigger::User,
                 ..Provenance::default()
@@ -3332,6 +3335,33 @@ async move {
         )
     }
 
+    /// Lifts a chat's restriction to local models (local-models.md,
+    /// "Restricted chats"). The app warns the user first. Agents have no way
+    /// here.
+    pub async fn lift_restriction(&self, chat: &str) -> Result<(), CoreError> {
+        self.lift_restriction_for(chat, None).await
+    }
+
+    pub(crate) async fn lift_restriction_for(
+        &self,
+        chat: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let chat = chat_id(chat)?;
+        let record = self
+            .read_blocking(move |conn| aitvaras_store::chats::get(conn, chat))
+            .await?
+            .ok_or_else(|| CoreError::not_found("chat"))?;
+        self.user_call_with_context(
+            crate::mirrors::LIFT_TOOL,
+            serde_json::json!({"chat": chat.to_string()}),
+            Some(record.project),
+            requested_by,
+            Some((chat, None)),
+        )
+        .await
+    }
+
     /// Asks to delete one of this device's chats (D11). Deleting can't be
     /// undone, so it waits on an approval card, whose ID comes back; the
     /// chat and its mirrors on every device go once it's approved.
@@ -3631,8 +3661,8 @@ async move {
         Ok(self.chats.set_archived(chat_id(chat)?, archived).await?)
     }
 
-    /// Sends a message. While a turn runs it joins the chat's queue and
-    /// goes out in order.
+    /// Sends a message. A running turn takes it without stopping, if its
+    /// agent can; otherwise it joins the chat's queue.
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
         self.chats.send(chat_id(chat)?, text).await?;
         Ok(())
@@ -3645,9 +3675,12 @@ async move {
         chat: &str,
         id: &str,
         text: &str,
+        timing: SendTiming,
     ) -> Result<(), CoreError> {
         let id = crate::turn_flow::queued_id(id)?;
-        self.chats.deliver(chat_id(chat)?, id, text).await?;
+        self.chats
+            .deliver_with(chat_id(chat)?, id, text, Vec::new(), None, timing.into())
+            .await?;
         Ok(())
     }
 
@@ -3660,8 +3693,26 @@ async move {
         text: &str,
         attachments: &[String],
     ) -> Result<(), CoreError> {
+        self.send_message_at(chat, text, attachments, SendTiming::default())
+            .await
+    }
+
+    /// [`Core::send_message_with`], with the user's choice of what it does
+    /// while a turn runs.
+    pub async fn send_message_at(
+        &self,
+        chat: &str,
+        text: &str,
+        attachments: &[String],
+        timing: SendTiming,
+    ) -> Result<(), CoreError> {
         self.chats
-            .send_with(chat_id(chat)?, text, attachment_ids(attachments)?)
+            .send_with(
+                chat_id(chat)?,
+                text,
+                attachment_ids(attachments)?,
+                timing.into(),
+            )
             .await?;
         Ok(())
     }
@@ -3885,9 +3936,14 @@ async move {
     /// A message from another device. Its chip asks for another model once
     /// it knows this one is gone (#282); a message it sent without knowing,
     /// or from a version without the chip, runs on the CLI's default.
-    pub(crate) async fn send_from_device(&self, chat: &str, text: &str) -> Result<(), CoreError> {
+    pub(crate) async fn send_from_device(
+        &self,
+        chat: &str,
+        text: &str,
+        timing: SendTiming,
+    ) -> Result<(), CoreError> {
         self.chats.replace_retired_model(chat_id(chat)?).await?;
-        self.send_message(chat, text).await
+        self.send_message_at(chat, text, &[], timing).await
     }
 
     /// Stops the running turn and pauses automation until Resume or Send.
@@ -5017,12 +5073,17 @@ impl RemoteDevice {
     /// Sends a message, or keeps it here while the device is offline
     /// ("Queued, delivers when ‹device› is online").
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
+        self.send_message_at(chat, text, &[], SendTiming::default())
+            .await
+    }
+
+    async fn send_text(&self, chat: &str, text: &str, timing: SendTiming) -> Result<(), CoreError> {
         let chat = chat_id(chat)?;
         let client = self.client.clone();
         let device = self.device;
         let text = text.to_owned();
         self.runtime
-            .spawn(async move { client.send_or_keep(device, chat, &text).await })
+            .spawn(async move { client.send_or_keep(device, chat, &text, timing).await })
             .await
             .map_err(|error| CoreError::from(Caught::from(error)))?
     }
@@ -5033,8 +5094,21 @@ impl RemoteDevice {
         text: &str,
         attachments: &[String],
     ) -> Result<(), CoreError> {
+        self.send_message_at(chat, text, attachments, SendTiming::default())
+            .await
+    }
+
+    /// [`RemoteDevice::send_message_with`], with the user's choice of what
+    /// it does while a turn runs.
+    pub async fn send_message_at(
+        &self,
+        chat: &str,
+        text: &str,
+        attachments: &[String],
+        timing: SendTiming,
+    ) -> Result<(), CoreError> {
         if attachments.is_empty() {
-            return self.send_message(chat, text).await;
+            return self.send_text(chat, text, timing).await;
         }
         let chat = chat_id(chat)?;
         let ids = attachment_ids(attachments)?;
@@ -5048,7 +5122,7 @@ impl RemoteDevice {
         self.runtime
             .spawn(async move {
                 client
-                    .send_with_attachments(&core, device, chat, text, ids)
+                    .send_with_attachments(&core, device, chat, text, ids, timing)
                     .await
             })
             .await
@@ -5257,6 +5331,13 @@ impl RemoteDevice {
             Reply::Moved { started } => Ok(started),
             _ => Err(unexpected()),
         }
+    }
+
+    pub async fn lift_restriction(&self, chat: &str) -> Result<(), CoreError> {
+        self.done(Action::LiftRestriction {
+            chat: chat.to_owned(),
+        })
+        .await
     }
 
     /// Asks the device to delete one of its chats; returns the approval

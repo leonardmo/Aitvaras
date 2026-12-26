@@ -86,14 +86,22 @@ async fn cloud_agents_never_find_a_restricted_chat_on_any_device() {
     .await;
 
     let cloud = Reach::default();
-    let waiting = Reach {
+    // A local one after the user's no.
+    let denied = Reach {
         local: true,
         web: true,
     };
     // Live, then from the copy kept here.
     for online in [true, false] {
         net.set_online(mac.mesh.local_id(), online);
-        for reach in [cloud, waiting] {
+        for reach in [cloud, denied] {
+            if reach == denied {
+                server
+                    .store()
+                    .write(move |ctx| restricted::answer(ctx, caller, false))
+                    .await
+                    .unwrap();
+            }
             let [search, read] = tools(&server, p, caller, reach);
             for query in ["blood", "clinic"] {
                 let found = history_call(&server, &search, p, caller, json!({"query":query})).await;
@@ -111,6 +119,143 @@ async fn cloud_agents_never_find_a_restricted_chat_on_any_device() {
             assert!(!is_restricted(&server, caller));
         }
     }
+}
+
+/// A local agent with web access: the user is asked once, and only when
+/// there is something, here or on another device. Nothing gets to the agent
+/// before their yes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_web_access_a_restricted_chat_waits_for_the_users_yes() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let p: ProjectId = project.parse().unwrap();
+    let far = mac
+        .chat(&project, "Clinic", vec![user("blood results")])
+        .await;
+    server.chat(&project, "Garden", vec![user("beds")]).await;
+    restrict(&mac, far).await;
+    eventually(|| server.mirror(far).is_some()).await;
+    let web = Reach {
+        local: true,
+        web: true,
+    };
+    let cards = || {
+        server
+            .store()
+            .read(aitvaras_store::approvals::pending)
+            .unwrap()
+    };
+    for yes in [false, true] {
+        for (input, tool) in [(json!({"query":"blood"}), 0), (json!({"chat":far}), 1)] {
+            let caller = server.chat(&project, "Caller", vec![user("hi")]).await;
+            server
+                .store()
+                .write(move |ctx| chats::set_status(ctx, caller, ChatStatus::Running, None))
+                .await
+                .unwrap();
+            let tools = tools(&server, p, caller, web);
+            for harmless in [json!({}), json!({"query":"beds"})] {
+                let found = history_call(&server, &tools[0], p, caller, harmless).await;
+                assert!(found.to_string().contains("Garden"));
+                assert!(!found.to_string().contains("Clinic"));
+            }
+            assert!(cards().is_empty());
+
+            let call = history_call(&server, &tools[tool], p, caller, input.clone());
+            let answer = async {
+                eventually(|| !cards().is_empty()).await;
+                let card = cards().pop().unwrap();
+                assert_eq!(card.provenance.chat, Some(caller));
+                assert!(!is_restricted(&server, caller));
+                let id = card.id.to_string();
+                if yes {
+                    server.core.approve(&id, false).await.unwrap();
+                } else {
+                    server.core.deny(&id, None).await.unwrap();
+                }
+            };
+            let (got, ()) = tokio::join!(call, answer);
+            assert_eq!(got.to_string().contains("Clinic"), yes, "{got}");
+            assert_eq!(is_restricted(&server, caller), yes);
+            // The answer holds.
+            let again = history_call(&server, &tools[tool], p, caller, input).await;
+            assert_eq!(again.to_string().contains("Clinic"), yes);
+            assert!(cards().is_empty());
+        }
+    }
+}
+
+/// The question goes away unanswered: the agent gets what it gets before a
+/// yes, and hears nothing of what was kept from it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unanswered_question_is_no_yes() {
+    let (server, _mac, _phone, _net, project) = three().await;
+    let p: ProjectId = project.parse().unwrap();
+    let chat = server
+        .chat(&project, "Clinic", vec![user("blood results")])
+        .await;
+    restrict(&server, chat).await;
+    let caller = server.chat(&project, "Caller", vec![user("hi")]).await;
+    server
+        .store()
+        .write(move |ctx| chats::set_status(ctx, caller, ChatStatus::Running, None))
+        .await
+        .unwrap();
+    let web = Reach {
+        local: true,
+        web: true,
+    };
+    let [search, _] = tools(&server, p, caller, web);
+    let call = history_call(&server, &search, p, caller, json!({"query":"blood"}));
+    let cards = || {
+        server
+            .store()
+            .read(aitvaras_store::approvals::pending)
+            .unwrap()
+    };
+    let withdraw = async {
+        eventually(|| !cards().is_empty()).await;
+        let off = aitvaras_model::settings::id::WEB_ACCESS;
+        server
+            .store()
+            .write(move |ctx| ctx.set_setting(off, None, false.into()))
+            .await
+            .unwrap();
+    };
+    let (found, ()) = tokio::join!(call, withdraw);
+    assert_eq!(found["hits"], json!([]));
+    assert!(cards().is_empty() && !is_restricted(&server, caller));
+}
+
+/// The user lifts the mark on the chat's own device, and its copies follow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lifted_mark_reaches_the_copies() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let chat = mac
+        .chat(&project, "Clinic", vec![user("blood results")])
+        .await;
+    restrict(&mac, chat).await;
+    let marked = |restricted| {
+        move |m: mirrors::Mirror| {
+            m.head
+                .mark
+                .is_some_and(|mark| mark.restricted == restricted)
+        }
+    };
+    eventually(|| server.mirror(chat).is_some_and(marked(true))).await;
+    mac.core.lift_restriction(&chat.to_string()).await.unwrap();
+    assert!(!is_restricted(&mac, chat));
+    let logged = mac
+        .store()
+        .read(|conn| {
+            let last = aitvaras_store::activity::count(conn)?;
+            aitvaras_store::activity::range(conn, last, last)
+        })
+        .unwrap();
+    assert_eq!(logged[0].provenance.chat, Some(chat));
+    assert!(!format!("{logged:?}").contains("Clinic"));
+    assert!(format!("{logged:?}").contains("chat.lift_restriction"));
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_some_and(marked(false))).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

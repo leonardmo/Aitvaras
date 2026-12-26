@@ -242,6 +242,10 @@ pub enum TranscriptItem {
         accepted: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<AttachmentView>,
+        /// Sent into a running turn, and read there ("Delivered").
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "ffi", uniffi(default))]
+        into_turn: bool,
     },
     /// The agent's answer, or a progress note between tool calls
     /// (`commentary`, shown quieter), as Markdown blocks.
@@ -457,6 +461,11 @@ pub struct TranscriptLive {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub automation_paused: bool,
+    /// The running turn takes a message without stopping. An older peer says
+    /// no: there it waits for the turn's end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub takes_messages: bool,
     /// What the stopped row offers, while there is one.
     pub stop: Option<StopActions>,
     /// When the agent's next wake-up is due (Unix ms).
@@ -781,10 +790,12 @@ impl Context<'_> {
                 text,
                 accepted,
                 attachments,
+                into_turn,
                 ..
             } => TranscriptItem::User {
                 text: text.clone(),
                 accepted: *accepted,
+                into_turn: *into_turn,
                 attachments: attachments
                     .iter()
                     .map(|attachment| {
@@ -1380,9 +1391,16 @@ impl Screen for TranscriptScreen {
             let turn_flow::Loaded {
                 queue,
                 queue_paused,
+                takes_messages,
                 stop,
                 next_wakeup_ms,
-            } = turn_flow::load(conn, record.as_ref())?;
+            } = turn_flow::load(
+                conn,
+                record.as_ref(),
+                record
+                    .as_ref()
+                    .is_some_and(|r| self.service.takes_messages(r)),
+            )?;
             let next_live = TranscriptLive {
                 state: ChatState::new(status, unseen),
                 context: ContextGauge::from_live(&live),
@@ -1402,6 +1420,7 @@ impl Screen for TranscriptScreen {
                 },
                 automation_paused: record.as_ref().is_some_and(|r| r.automation_paused),
                 queue_paused,
+                takes_messages,
                 stop,
                 next_wakeup_ms,
                 reviewing: ToolReviewView::from_live(&live),

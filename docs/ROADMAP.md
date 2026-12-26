@@ -26,7 +26,7 @@ scope:
   settings (#232) are built in the final design. Their core work doesn't wait.
 - **Chats with Claude Code and Codex:** turn flow (#202), readable answers
   and attachments (#203), git and worktrees (#204), project collaboration
-  (#205, D34) including the index from #206 and independent workers, titles and archiving (#208), context
+  (#205, D34) including the index from #206 and subchats (#595), titles and archiving (#208), context
   gauge, 5-hour and weekly usage limits in the composer, command warnings
   (#126, the fixed rules), model and effort per chat and switching the agent
   mid-chat with a catch-up handover (#282), several accounts per agent CLI

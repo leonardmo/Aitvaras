@@ -350,6 +350,24 @@ async fn long_chat_on(s: &Setup, fake: &FakeLauncher, kind: AgentKind) -> ChatId
     chat
 }
 
+/// No turn runs at the card, so the user can lift the restriction there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restriction_is_lifted_at_the_handover_card() {
+    use aitvaras_store::restricted;
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou);
+    s.store
+        .write(move |ctx| restricted::restrict(ctx, chat))
+        .await
+        .unwrap();
+    s.service.lift_restriction(chat).await.unwrap();
+    assert!(!s.chat(chat).mark.restricted);
+    assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn over_budget_waits_for_the_card_then_shortens() {
     let (s, fake) = with_models().await;

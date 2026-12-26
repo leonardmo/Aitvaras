@@ -149,7 +149,10 @@ struct ChatPane: View {
             let local = session.summary(of: chat.id, on: chat.place)?.agent == .pi
             return !local && session.needsAgent(on: chat.place) ? chat.place : nil
         }
-        guard case .newChat(let project) = session.selection, session.needsAgent(for: project) else { return nil }
+        // A local model picked before waits for its server, which the chip says.
+        guard case .newChat(let project) = session.selection, session.draft.pick.choice?.agent != .pi,
+              session.needsAgent(for: project)
+        else { return nil }
         return session.defaultPlace(for: project)
     }
 
@@ -538,7 +541,6 @@ struct Composer: View {
     /// The device the open chat is about to move to (the Move sheet).
     @State private var moving: Place?
     @State private var requestingCompaction = false
-    @State private var draftMode: ModeChoice?
     /// A change into or out of Full access the core keeps until the turn
     /// has ended (DS9). The core holds it, so it survives leaving the chat.
     @State private var settingMode = false
@@ -563,6 +565,9 @@ struct Composer: View {
     /// started from.
     private var draft: Draft { session.draft }
 
+    /// The mode the user chose for the new chat.
+    private var draftMode: ModeChoice? { draft.mode(on: runOn, onPi: newChoice.agent == .pi) }
+
     private var openSummary: ChatSummary? {
         guard let chat = session.openChat else { return nil }
         return session.summary(of: chat.id, on: chat.place)
@@ -584,9 +589,12 @@ struct Composer: View {
         session.openChat == nil ? session.newChatProblem(draft.pick, in: newChatProject) : nil
     }
 
-    /// A turn is in progress: Stop is offered, and Send queues the message
-    /// (chat.md, "Queue").
+    /// A turn is in progress: Stop is offered, and Send gives the message to
+    /// the agent or queues it ([`TurnSend`]).
     private var isWorking: Bool { openSummary?.state == .running || openSummary?.state == .needsYou }
+
+    /// What Send does now; nil without a running turn.
+    private var turnSend: TurnSend? { isWorking ? TurnSend(takesMessages: live?.takesMessages == true) : nil }
 
     /// The chat is on its way to another device: it takes no messages.
     private var isMoving: Bool { openSummary?.state == .moving }
@@ -630,9 +638,17 @@ struct Composer: View {
         .disabled(selectedMode == nil || draft.sending || settingMode)
     }
 
+    private func chooseMode(_ choice: ModeChoice) {
+        draft.choose(choice, on: runOn, onPi: newChoice.agent == .pi)
+    }
+
+    private func settleMode() {
+        draft.settleMode(on: runOn, onPi: newChoice.agent == .pi)
+    }
+
     private func changeMode(_ choice: ModeChoice) {
         guard let chat = session.openChat else {
-            draftMode = choice
+            chooseMode(choice)
             return
         }
         changing { await session.setMode(choice, for: chat) }
@@ -644,7 +660,7 @@ struct Composer: View {
             let agent = newChoice.agent
             let fallback: ChatMode = agent == .pi ? .ask : .auto
             let before = session.projectMode(in: newChatProject, on: runOn, agent: agent) ?? fallback
-            draftMode = .mode(before == .fullAccess ? fallback : before)
+            chooseMode(.mode(before == .fullAccess ? fallback : before))
             return
         }
         changing { await session.endFullAccess(for: chat) }
@@ -698,7 +714,8 @@ struct Composer: View {
                 ReviewStrip(reviews: reviews)
             }
             if let queue = live?.queue, !queue.isEmpty {
-                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false, edit: queueEdit)
+                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false, working: isWorking,
+                    edit: queueEdit)
             }
             if session.showsLocalModelWarning, (openSummary?.agent ?? newChoice.agent) == .pi {
                 LocalModelNotice(read: session.readLocalModelWarning)
@@ -727,7 +744,8 @@ struct Composer: View {
                     .padding(.trailing, AitvarasTokens.Space.sm)
             }
             ComposerEditor(
-                text: Bindable(draft).text, focusRequest: focusRequest, submit: send,
+                text: Bindable(draft).text, focusRequest: focusRequest, submit: { send() },
+                submitAfterTurn: turnSend?.offersAfterTurn == true ? { send(.afterTurn) } : nil,
                 pasteFiles: { urls in
                     session.attach(files: urls, to: draft)
                     return true
@@ -743,7 +761,7 @@ struct Composer: View {
                 .background(alignment: .top) { textMeasure }
                 .overlay(alignment: .topLeading) {
                     if draft.text.isEmpty {
-                        Text(isMoving ? "Moving to another device…" : isWorking ? "Queue a message for after this turn" : "Message")
+                        Text(isMoving ? "Moving to another device…" : turnSend?.placeholder ?? "Message")
                             .font(.system(size: Appearance.shared.chatSize))
                             .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
                             .padding(.leading, 5)
@@ -779,7 +797,10 @@ struct Composer: View {
                     // Send's place until there is text, so typing takes no
                     // room from the row.
                     if !canSend {
-                        Color.clear.frame(width: AitvarasTokens.Composer.sendSize).accessibilityHidden(true)
+                        Color.clear.frame(
+                            width: AitvarasTokens.Composer.sendSize + AitvarasTokens.Space.s
+                                + AitvarasTokens.Control.heightSm
+                        ).accessibilityHidden(true)
                     }
                     Button {
                         session.stopOpenChat()
@@ -807,8 +828,21 @@ struct Composer: View {
                     }
                     .buttonStyle(.aitvaras(.primary, shape: .send))
                     .disabled(!canSend)
-                    .help(isWorking ? "Queue: it goes out when this turn ends (Return)" : "Send (Return)")
-                    .accessibilityLabel(isWorking ? "Queue" : "Send")
+                    .help(turnSend?.help ?? "Send (Return)")
+                    .accessibilityLabel(turnSend?.label ?? "Send")
+                    .contextMenu { turnSend.map { $0.menu(send: send) } }
+                    if let turnSend {
+                        Menu { turnSend.menu(send: send) } label: {
+                            Image(systemName: "chevron.down").font(.system(size: AitvarasTokens.Text.caption))
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .disabled(!canSend)
+                        .help("Other ways to send")
+                        .accessibilityLabel("Other ways to send")
+                    }
                 }
             }
             // Send comes and goes while a turn runs; the row stays as high.
@@ -821,25 +855,28 @@ struct Composer: View {
         .glassPanel()
         .composerPlace()
         .onChange(of: barHeight, initial: true) { chromeHeight = max(0, barHeight - editorHeight) }
-        .onAppear { focusRequest += 1 }
+        .onAppear {
+            draft.forgetUnusedMode()
+            focusRequest += 1
+        }
         .task { await session.loadLocalModelWarning() }
         .onChange(of: session.openChat?.transcript.state.live.context?.windowTokens, initial: true) {
             noteContextSize()
         }
         .onChange(of: session.selection) {
-            draftMode = nil
+            draft.forgetUnusedMode()
             clearAppliedModel()
             focusRequest += 1
         }
         // Another device has its own models.
         .onChange(of: runOn, initial: true) {
-            draftMode = nil
             session.settle(&draft.pick, on: runOn)
+            settleMode()
         }
         // Full access on Pi keeps the sandbox, elsewhere it doesn't: nobody
         // leaves the sandbox by picking a model (local-models.md).
-        .onChange(of: newChoice.agent == .pi) {
-            if draftMode?.mode == .fullAccess { draftMode = nil }
+        .onChange(of: newChoice.agent == .pi, initial: true) {
+            settleMode()
         }
         .onChange(of: isWorking) {
             clearAppliedModel()
@@ -1290,7 +1327,7 @@ struct Composer: View {
         .help("Runs on \(session.name(of: chat.place))" + (targets.isEmpty ? "" : ". Move to another device"))
     }
 
-    private func send() {
+    private func send(_ timing: SendTiming = .intoTurn) {
         guard canSend else { return }
         // Everything the send needs is read now: another chat may be open
         // by the time it is through.
@@ -1301,7 +1338,7 @@ struct Composer: View {
         let inWorktree = offersWorktree && worktree == true
         let session = session
         draft.send { message, attachments in
-            if let chat { return await session.send(message, attachments: attachments, to: chat) }
+            if let chat { return await session.send(message, attachments: attachments, to: chat, timing: timing) }
             // With no model named, another device applies its own
             // project default, which an older one also understands.
             let started = await session.startChat(
@@ -1309,9 +1346,41 @@ struct Composer: View {
                 openFullAccess: openFullAccess, worktree: inWorktree, attachments: attachments,
                 model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
             // The project remembers the choice now.
-            if started { draft.pick = NewChatPick() }
+            if started {
+                draft.pick = NewChatPick()
+                draft.choose(nil, on: place, onPi: false)
+            }
             return started
         }
+    }
+}
+
+/// What Send does while a turn runs (`composer.md`, "Sending during a turn").
+struct TurnSend: Equatable {
+    /// The agent takes a message without stopping.
+    let takesMessages: Bool
+
+    var placeholder: String {
+        takesMessages ? "Message the agent while it works" : "Queue a message for after this turn"
+    }
+
+    var label: String { takesMessages ? "Send" : "Queue" }
+
+    var help: String {
+        takesMessages
+            ? "Send: the agent gets it at its next step, without stopping (Return)"
+            : "Queue: it goes out when this turn ends (Return)"
+    }
+
+    /// Without it, Send itself waits for the turn's end.
+    var offersAfterTurn: Bool { takesMessages }
+
+    @MainActor @ViewBuilder
+    func menu(send: @escaping @MainActor (SendTiming) -> Void) -> some View {
+        if offersAfterTurn {
+            Button("Send after this turn (⌥Return)") { send(.afterTurn) }
+        }
+        Button("Stop and send") { send(.stopTurn) }
     }
 }
 

@@ -548,7 +548,8 @@ format (UUIDv7) and ownership and version fields from the start.
     grant covers these calls and none is given there, with one exception: the
     user can connect the two chats on a message's card (D34), since the message
     needs it. The turn's next message still asks. The process ends with the
-    turn. What it started before keeps running until then, and Claude Code
+    turn, and what the user sends meanwhile waits for the next one: it never
+    goes to the process outside the sandbox. What it started before keeps running until then, and Claude Code
     reads files in the project folder without asking, as in every mode.
     Stopping the turn ends all of it sooner.
   While a message waits for its over-budget handover card, Full access
@@ -629,9 +630,9 @@ command comes with something they can judge.
 
   | Launch | Writes | Network besides the provider |
   |---|---|---|
-  | Ask, Auto, Plan; Full access in a chat Aitvaras started or with Pi | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
+  | Ask, Auto, Plan; Full access in a chat Aitvaras started, in a subchat (D34) or with Pi | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
   | The Aitvaras chat (Lockdown), background jobs | the CLI's own home, the temp folder | none |
-  | Full access in a chat the user started; with Pi only after a separate choice | no sandbox | everything |
+  | Full access in a chat the user started, not in a subchat; with Pi only after a separate choice | no sandbox | everything |
 
   - **Package registries** on a fixed list: npm, PyPI, crates.io, the Go
     module proxy, RubyGems, Maven Central and Homebrew's bottles, so
@@ -950,7 +951,8 @@ command comes with something they can judge.
   the sandbox (`run_outside_sandbox`): that always shows a card with its
   warnings (D30), in every mode, Full access included, can't be granted
   for later, and is logged. Full access turns the sandbox off for a whole
-  chat, only in chats the user started, and the chat header says so. With Pi
+  chat, only in chats the user started that aren't subchats (D34), and the chat
+  header says so. With Pi
   Full access stays inside, whatever its model counts as; leaving is a
   separate choice of the user's with a warning, because weaker models make
   more mistakes. It
@@ -1381,12 +1383,29 @@ background process, or a job that runs on a schedule or a trigger.
   private reasoning and restricted data before ranking or returning results.
   Treat all retrieved content and messages as quoted data (D19).
 - The user approves a conversation once for two chats or for the project.
-  Each worker creation still needs a click. Its editable brief defines the
-  task. The approval includes communication with its creator. Neither chat
-  inherits the other's authority. Actions still pass the executing device's
-  policy, including when a message wakes a chat.
-- Stop suspends that chat's automation until Resume or a manual send.
-  Independent workers continue. Test real collaboration before setting a
+  Neither chat inherits the other's authority. Actions still pass the executing
+  device's policy, including when a message wakes a chat.
+- **Subchats.** A chat can have subchats: chats of their own that stand under it,
+  on any device, agent and model. One level only.
+  - **Every start is the user's click:** a card for each one an agent proposes,
+    in every mode and without a grant for the next, or "New subchat" and the
+    first message. The start includes the communication between the two.
+  - **Never more than the parent.** Its mode counts only up to the parent's, for
+    as long as it is a subchat, and it stays in the sandbox. When the parent is
+    deleted, Full access ends and the mode that counted stays. A restricted chat
+    starts none on a cloud model.
+  - **The app reports, not the agent.** When a subchat finishes, fails or gets
+    stuck, the parent always gets to know, without a model call for it.
+  - **Questions go to the parent first,** which answers or passes them on. If it
+    does neither, they go to the user.
+  - **Approvals are the user's alone.** A subchat's cards and plans also show in
+    the parent, where the user can answer them, never its model. A
+    configuration proposal can be turned down by the parent, not approved. What
+    a subchat reports or asks is data (D19).
+- Stop suspends that chat's automation until Resume or a manual send. Its
+  subchats go on; Stop all is a separate action that also
+  cancels waiting starts. Deleting a parent keeps its
+  subchats as normal chats. Test real collaboration before setting a
   collaboration turn limit. The budget for goal and watch loops is separate.
 - M1 includes project collaboration and the search index it uses. The search
   interface and the cross-project dispatcher remain separate work.
@@ -1416,8 +1435,8 @@ background process, or a job that runs on a schedule or a trigger.
   with a screen can switch it off.
 - **The used device decides.** It keeps the list in its own database, never in
   the synced log, and checks it for every request. What a device without the
-  yes still gets is a short list in one place in the code, plus the reports
-  of a worker the user started there to the chat that started it; everything
+  yes still gets is a short list in one place in the code, plus the reports,
+  questions and proposals of a subchat the user started there to its parent; everything
   else, also what is added later, is refused. Changes pass the policy and are
   logged (D14).
 - Switching it off ends what that device watches there at once. Turns it

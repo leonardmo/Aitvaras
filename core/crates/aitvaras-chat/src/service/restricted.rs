@@ -1,10 +1,25 @@
 //! Restricted chats (local-models.md): the chat's own model, and what may
-//! come in from another restricted chat. The rule itself is in
-//! [`aitvaras_store::restricted`].
+//! come in from another restricted chat, and the user's word on both. The
+//! rule itself is in [`aitvaras_store::restricted`].
 
+use std::sync::Weak;
+
+use aitvaras_model::{Risk, ToolDefinition, ToolError, ToolOutput};
 use aitvaras_store::restricted::{self, Access, Mark, Reach};
+use aitvaras_tools::memory::AskUser;
+use async_trait::async_trait;
 
 use super::*;
+
+impl Session {
+    /// Whether the running agent was started so that it may get the text of a
+    /// chat with `mark`.
+    pub(super) fn may_get(&self, mark: Mark) -> bool {
+        let web = lock(&self.launched).is_none_or(|mode| mode.web);
+        let local = self.launched_local.load(Ordering::SeqCst);
+        (!web || restricted::may_browse(mark)) && (!mark.restricted || local)
+    }
+}
 
 impl ChatService {
     /// Refuses to give a chat's text to `backend` with `model`, if the chat
@@ -58,10 +73,7 @@ impl ChatService {
     pub(super) async fn check_turn(&self, session: &Session) -> Result<(), ChatError> {
         self.check_restricted(session.chat, &session.backend, &session.model())
             .await?;
-        let web = lock(&session.launched).is_none_or(|mode| mode.web);
-        let mark = self.record(session.chat).await?.mark;
-        let local = session.launched_local.load(Ordering::SeqCst);
-        if (web && !restricted::may_browse(mark)) || (mark.restricted && !local) {
+        if !session.may_get(self.record(session.chat).await?.mark) {
             return Err(StoreError::Refused(
                 "This chat got sensitive text while its agent was starting. Send the message \
                  again.",
@@ -153,7 +165,7 @@ impl ChatService {
         // keep the text if that changed again. Its next turn starts it anew.
         let session = lock(&self.sessions).get(&record.id).cloned();
         if local == Some(true)
-            && record.status == ChatStatus::Running
+            && record.status.is_active()
             && session.is_some_and(|session| {
                 session.agent().is_some() && !session.launched_local.load(Ordering::SeqCst)
             })
@@ -177,6 +189,123 @@ impl ChatService {
         })
     }
 
+    /// Asks the user whether the chat may use sensitive text although it has
+    /// web access, and returns whether they said yes. They are asked once per
+    /// chat; whoever needs the answer meanwhile waits for the same card.
+    pub async fn may_use_sensitive(&self, chat: ChatId) -> bool {
+        let question = Arc::clone(lock(&self.questions).entry(chat).or_default());
+        let _asking = question.lock().await;
+        self.question(chat).await
+    }
+
+    /// Puts the question to the user, if it isn't open already, and goes on.
+    pub fn ask_about_sensitive(self: &Arc<Self>, chat: ChatId) {
+        let question = Arc::clone(lock(&self.questions).entry(chat).or_default());
+        let Ok(asking) = question.try_lock_owned() else {
+            return;
+        };
+        let service = Arc::clone(self);
+        self.runtime.spawn(async move {
+            service.question(chat).await;
+            drop(asking);
+        });
+    }
+
+    async fn question(&self, chat: ChatId) -> bool {
+        // Before anything is read, so no change is missed.
+        let mut changes = self.store.subscribe();
+        if !self.still_asks(chat).await {
+            return self.said_yes(chat).await;
+        }
+        let call = ToolCall {
+            tool: SENSITIVE_TOOL.into(),
+            input: serde_json::json!({}),
+            // Without a project nobody can allow it for more than this chat.
+            project: None,
+            provenance: Provenance {
+                chat: Some(chat),
+                ..Provenance::default()
+            },
+            chat_mode: false,
+            mode: Mode::Ask,
+        };
+        let tool = Arc::new(Question {
+            store: self.store.clone(),
+            chat,
+            definition: question_definition(),
+        });
+        let id = InvocationId::new(self.store.ids().as_ref());
+        let answer = self.engine.invoke_tool(id, tool, call);
+        let moot = async {
+            loop {
+                match changes.recv().await {
+                    Ok(Change::Chats | Change::Settings)
+                    | Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if !self.still_asks(chat).await {
+                            return;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            result = answer => {
+                if matches!(result, Ok(CallResult::Denied { .. })) {
+                    let _ = self
+                        .store
+                        .write(move |ctx| restricted::answer(ctx, chat, false))
+                        .await;
+                }
+            }
+            // Dropping the call withdraws its card.
+            () = moot => {}
+            () = self.closing.cancelled() => {}
+        }
+        self.said_yes(chat).await
+    }
+
+    /// Whether the user's answer is still open and still matters.
+    async fn still_asks(&self, chat: ChatId) -> bool {
+        let Ok(record) = self.record(chat).await else {
+            return false;
+        };
+        record.mark.web.is_none()
+            && !record.archived
+            && record.status != ChatStatus::Moving
+            && self.web_setting().await.unwrap_or(true)
+    }
+
+    async fn said_yes(&self, chat: ChatId) -> bool {
+        self.record(chat)
+            .await
+            .is_ok_and(|record| record.mark.web == Some(true))
+    }
+
+    /// The user lifts the restriction, after the app warned them. Between
+    /// turns only, so nothing of a running one is half way out.
+    pub async fn lift_restriction(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
+        let (session, _sending) = self.locked_session(chat).await?;
+        let record = self.record(chat).await?;
+        if record.status == ChatStatus::Moving {
+            return Err(ChatError::Moving);
+        }
+        // At its handover card a chat waits with no turn running.
+        if record.status.is_active() && !self.waits_at_card(&session, &record).await {
+            return Err(ChatError::Busy);
+        }
+        self.store
+            .write(move |ctx| restricted::lift(ctx, chat))
+            .await?;
+        // What waited for a local model goes on.
+        if lock(&self.local_waits).remove(&chat).is_some() {
+            self.kick_queue(chat);
+        }
+        Ok(())
+    }
+
     /// Lets text of a restricted chat into the one in `record`, in the write
     /// that stores it.
     pub(super) async fn admits(
@@ -194,6 +323,69 @@ impl ChatService {
             }
             restricted::pass(ctx, true, chat, reach.unwrap_or_default())
         }
+    }
+}
+
+/// The question as the memory tools ask it.
+#[derive(Debug)]
+pub struct SensitiveQuestion(pub Weak<ChatService>);
+
+#[async_trait]
+impl AskUser for SensitiveQuestion {
+    async fn may_use_sensitive(&self, chat: ChatId) -> bool {
+        match self.0.upgrade() {
+            Some(service) => service.may_use_sensitive(chat).await,
+            None => false,
+        }
+    }
+}
+
+const SENSITIVE_TOOL: &str = "chat.sensitive_access";
+
+fn question_definition() -> ToolDefinition {
+    ToolDefinition {
+        name: SENSITIVE_TOOL.into(),
+        title: "Use sensitive memories in this chat".into(),
+        description: "Lets a chat that can search the web use sensitive memories and text of \
+                      restricted chats."
+            .into(),
+        risk: Risk::Confirmable,
+        input_schema: serde_json::json!({"type": "object"}),
+        annotations: None,
+        always_asks: true,
+    }
+}
+
+/// The user's yes on the card. It is offered to no agent.
+#[derive(Debug)]
+struct Question {
+    store: Store,
+    chat: ChatId,
+    definition: ToolDefinition,
+}
+
+#[async_trait]
+impl Tool for Question {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &serde_json::Value) -> String {
+        "This chat can search the web, so something sensitive could end up in a search or an \
+         address. Your answer holds for this chat."
+            .into()
+    }
+
+    async fn run(&self, _input: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let chat = self.chat;
+        self.store
+            .write(move |ctx| restricted::answer(ctx, chat, true))
+            .await
+            .map_err(|error| ToolError::Failed(error.to_string()))?;
+        Ok(ToolOutput {
+            summary: "Allowed for this chat".into(),
+            detail: None,
+        })
     }
 }
 
