@@ -55,7 +55,9 @@ fn unavailable() -> ToolError {
 impl SendMessage {
     fn parse(&self, input: &Value) -> Option<Draft> {
         let draft: Draft = serde_json::from_value(input.clone()).ok()?;
-        (draft.valid(self.source)
+        // Only the app writes about a subchat; an agent can't claim to.
+        (draft.topic.is_none()
+            && draft.valid(self.source)
             && self.state.has_changed().is_ok()
             && self.state.borrow().turn.is_some())
         .then_some(draft)
@@ -117,6 +119,18 @@ impl Tool for SendMessage {
             conversation::grants(project, a, b)[0].clone(),
             summary,
         )))
+    }
+    async fn stands_under(&self, input: &Value) -> bool {
+        let (Some(draft), Some(core)) = (self.parse(input), self.core.upgrade()) else {
+            return false;
+        };
+        let (a, b) = (self.source, draft.chat);
+        core.read_blocking(move |c| {
+            Ok(aitvaras_store::subchats::is_under(c, a, b)?
+                || aitvaras_store::subchats::is_under(c, b, a)?)
+        })
+        .await
+        .unwrap_or(false)
     }
     async fn run(&self, input: Value) -> Result<ToolOutput, ToolError> {
         let draft = self.parse(&input).ok_or_else(unavailable)?;
@@ -328,7 +342,12 @@ impl Core {
 
     /// A peer cannot contradict an authenticated owner already known to
     /// this device. A Move updates the signed mirror and delivery retries.
-    async fn possible_owner(&self, peer: DeviceId, project: ProjectId, chat: ChatId) -> bool {
+    pub(super) async fn possible_owner(
+        &self,
+        peer: DeviceId,
+        project: ProjectId,
+        chat: ChatId,
+    ) -> bool {
         if !self.peer_allowed(peer, project).await {
             return false;
         }
@@ -535,6 +554,8 @@ impl Core {
         };
         if Offer::from(&message) != offer
             || message.status != Status::Delivered
+            // Reports and questions have a way of their own (`subchats.rs`).
+            || message.draft.topic.is_some()
             || !message.draft.valid(offer.source)
         {
             return Err("Invalid message".into());

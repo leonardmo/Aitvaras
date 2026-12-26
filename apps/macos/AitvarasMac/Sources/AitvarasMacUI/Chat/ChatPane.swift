@@ -483,13 +483,13 @@ private struct TranscriptArea: View {
     private var cards: ChatCards? {
         guard showsCards, !chat.isMirror else { return nil }
         let live = follow.live
-        let worker = live.worker.flatMap { $0.creator == chat.id ? $0 : nil }
+        let subchats = live.workers.filter { $0.creator == chat.id }
         let approvals = session.allApprovals.filter { $0.place == chat.place && $0.card.chat == chat.id }
         let signIns = chat.place == .mac ? project.map(session.settings.endedSignIns) ?? [] : []
-        guard worker != nil || !live.proposals.isEmpty || !signIns.isEmpty || !approvals.isEmpty || !offered.isEmpty
+        guard !subchats.isEmpty || !live.proposals.isEmpty || !signIns.isEmpty || !approvals.isEmpty || !offered.isEmpty
         else { return nil }
         return ChatCards(
-            session: session, chat: chat, worker: worker, proposals: live.proposals, signIns: signIns,
+            session: session, chat: chat, subchats: subchats, proposals: live.proposals, signIns: signIns,
             approvals: approvals, offered: offered, answerOffer: answerOffer)
     }
 

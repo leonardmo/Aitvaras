@@ -31,6 +31,10 @@ pub enum AppMessage {
     ClaimWorker {
         offer: crate::core::workers::Offer,
     },
+    /// Between the devices of a chat and its subchat (#595).
+    Subchat {
+        word: crate::core::subchats::Word,
+    },
     ChatAddress {
         project: aitvaras_model::ProjectId,
         chat: aitvaras_model::ChatId,
@@ -211,6 +215,11 @@ pub struct WireHead {
     pub mark: Option<aitvaras_store::restricted::Mark>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark_sig: Option<String>,
+    /// The chat it stands under (#595). Only counts with `parent_sig`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_sig: Option<String>,
     pub chat: String,
     /// The owner's mesh ID (hex).
     pub owner: String,
@@ -387,6 +396,9 @@ pub struct MoveOffer {
     /// Whether its text may reach a cloud model.
     #[serde(default)]
     pub mark: aitvaras_store::restricted::Mark,
+    /// Its subchats with their devices (#595).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subchats: Vec<(aitvaras_model::ChatId, String)>,
 }
 
 /// A wake-up that moves with its chat.
@@ -442,6 +454,10 @@ pub enum ScreenSpec {
         window: WindowRequest,
     },
     Device,
+    /// The device's subchats of a chat, wherever that is (#595).
+    Subchats {
+        parent: String,
+    },
     /// The device's own settings (#232); the others reach it by sync.
     Settings,
 }
@@ -454,6 +470,10 @@ pub enum ScreenSpec {
     rename_all_fields = "camelCase"
 )]
 pub enum Action {
+    /// Stops the chat and all of its subchats (#595).
+    StopAll {
+        chat: String,
+    },
     DecideWorker {
         creator: String,
         id: String,
@@ -509,6 +529,9 @@ pub enum Action {
         /// Where the files can be fetched from while this call runs.
         transfer: uuid::Uuid,
         attachments: Vec<OfferedAttachment>,
+        /// The chat it stands under, for "New subchat" (#595).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
         /// The try it belongs to ([`Action::attempt_mut`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attempt: Option<uuid::Uuid>,
@@ -758,10 +781,13 @@ pub enum Reply {
         capacity: crate::core::workers::Capacity,
     },
     WorkerApproval {
-        order: Box<crate::core::workers::Approved>,
+        claimed: Box<crate::core::workers::Claimed>,
     },
     WorkerResult {
         started: bool,
+    },
+    Subchat {
+        heard: crate::core::subchats::Heard,
     },
     ChatClosed {
         chat: aitvaras_model::ChatId,
@@ -791,6 +817,10 @@ pub enum Reply {
         truncated: bool,
     },
     Done,
+    /// [`Action::StopAll`]: the devices it couldn't reach.
+    Stopped {
+        unreachable: Vec<String>,
+    },
     /// A new chat, card or login.
     Created {
         id: String,

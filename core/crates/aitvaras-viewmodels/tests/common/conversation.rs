@@ -23,6 +23,7 @@ pub async fn conversation_send(
                     kind: Kind::Info,
                     reply_to: None,
                     wake_on_receipt: false,
+                    topic: None,
                 },
                 status: Status::Queued,
                 permission: mail::permission(ctx.conn(), p, a, b, None)?.unwrap(),

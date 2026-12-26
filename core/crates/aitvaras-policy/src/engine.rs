@@ -628,10 +628,12 @@ impl Engine {
                 tool: definition.name.clone(),
                 definition_hash: hash.clone(),
             };
-            self.read(move |store| {
-                store.read(|conn| Ok(has_grant(conn, &grant)? || has_grant(conn, &all)?))
-            })
-            .await?
+            tool.stands_under(&call.input).await
+                || self
+                    .read(move |store| {
+                        store.read(|conn| Ok(has_grant(conn, &grant)? || has_grant(conn, &all)?))
+                    })
+                    .await?
         } else {
             false
         };

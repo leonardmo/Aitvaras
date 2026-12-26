@@ -100,16 +100,16 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
     val live = transcript.live
     val core = device.core
     val overBudget = live?.handover?.takeIf { it.card != null }
-    // Another chat's worker is decided there.
-    val worker = live?.worker?.takeIf { it.creator == chat }
+    // Another chat's subchat is decided there.
+    val subchats = live?.workers.orEmpty().filter { it.creator == chat }
     val waiting = Approvals.outsideTranscript(device.waitingCards, chat, transcript.rows)
     val proposals = live?.proposals.orEmpty()
-    if (worker == null && proposals.isEmpty() && waiting.isEmpty() && overBudget == null) return
+    if (subchats.isEmpty() && proposals.isEmpty() && waiting.isEmpty() && overBudget == null) return
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = T.Space.sm),
         verticalArrangement = Arrangement.spacedBy(T.Space.sm),
     ) {
-        if (worker != null) key(worker.id) { Counted(worker.id) { WorkerStart(worker) { session.act { core.decideWorker(worker.creator, worker.id, it) } } } }
+        for (card in subchats) key(card.id) { Counted(card.id) { WorkerStart(card) { session.act { core.decideWorker(card.creator, card.id, it) } } } }
         for (proposal in proposals) key(proposal.id, proposal.revision) { Counted(proposal.id) { Proposal(session, core, proposal) } }
         for (card in waiting) key(card.id) { Counted(card.id) { WaitingCardView(session, device, card, remember { CardInputs() }) } }
         if (live != null) overBudget?.let { Handover(it) { choice -> session.answerHandover(device, chat, live, choice) } }
@@ -119,17 +119,17 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
 /** The cards below the transcript that count, in their order. The catch-up belongs to the message beside it. */
 internal fun countedBelow(device: PairedDevice, chat: String, transcript: Transcript): List<String> {
     val live = transcript.live
-    return listOfNotNull(live?.worker?.takeIf { it.creator == chat && it.state == WorkerState.DRAFT }?.id) +
+    return live?.workers.orEmpty().filter { it.creator == chat && it.state == WorkerState.DRAFT }.map { it.id } +
         live?.proposals.orEmpty().filter { it.waits }.map { it.id } + Approvals.outsideTranscript(device.waitingCards, chat, transcript.rows).map { it.id }
 }
 
 object WorkerWords {
     fun title(state: WorkerState) = when (state) {
-        WorkerState.DRAFT -> "Start an independent worker?"
-        WorkerState.WAITING -> "Waiting for the worker device"
-        WorkerState.STARTING -> "Starting worker…"
-        WorkerState.STARTED -> "Worker started"
-        WorkerState.FAILED -> "Worker unavailable. Ask for a new proposal."
+        WorkerState.DRAFT -> "Start a subchat?"
+        WorkerState.WAITING -> "Waiting for its device"
+        WorkerState.STARTING -> "Starting subchat…"
+        WorkerState.STARTED -> "Subchat started"
+        WorkerState.FAILED -> "Couldn't start. Ask for a new proposal."
     }
 
     /** "Codex gpt-5 High on Server (offline)". Devices with the same name get the start of their id. */
@@ -167,7 +167,7 @@ private fun WorkerStart(card: WorkerCard, decide: (WorkerEdit?) -> Unit) {
         body = if (!draft) null else ({
             Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
                 var brief by rememberField(edit.brief)
-                WellField(brief, "Worker brief", lines = 2, maxLines = 6) {
+                WellField(brief, "Subchat brief", lines = 2, maxLines = 6) {
                     brief = it
                     edit = edit.copy(brief = it.text)
                 }
@@ -176,7 +176,7 @@ private fun WorkerStart(card: WorkerCard, decide: (WorkerEdit?) -> Unit) {
                     edit = edit.copy(mode = if (it) ChatMode.AUTO else ChatMode.ASK)
                 }
                 if (choice?.worktrees == true) WellSwitch("Own worktree", "", edit.worktree) { edit = edit.copy(worktree = it) }
-                Text("Start connects this chat and the worker for two-way messages.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                Text("Start connects this chat and the subchat for two-way messages.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
         }),
     )

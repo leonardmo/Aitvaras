@@ -1827,7 +1827,11 @@ impl ChatService {
         };
         let paused = self
             .store
-            .write(move |ctx| turns::pause_automation(ctx, chat, true))
+            .write(move |ctx| {
+                turns::pause_automation(ctx, chat, true)?;
+                // Nobody here answers its subchats until it goes on.
+                aitvaras_store::subchats::pass_on_open(ctx, chat, true)
+            })
             .await;
         self.end_cancelled(cancelled).await;
         // Its waiting calls are gone, so the turn is stopped also when the

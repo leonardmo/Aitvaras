@@ -313,8 +313,7 @@ title generation, routine review, drafting a proposal, and the like.
   choice, then calls `aitvaras_propose_subchat` with a clean brief. Only the
   user can start it. A parent answers a subchat's question with
   `aitvaras_answer_subchat` or hands it to the user with `aitvaras_ask_user`; it
-  has no tool for approvals. A subchat has none of these. Until #595 is built the
-  first two are called `aitvaras_worker_options` and `aitvaras_propose_worker`.
+  has no tool for approvals. A subchat has none of these.
   See [Subchats](chat.md#subchats-595).
 - **Project conversations (D34).** `aitvaras_message_chat` queues information,
   requests and replies between connected chats. Each device checks access.

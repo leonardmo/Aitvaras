@@ -422,6 +422,12 @@ impl Turns {
             .filter(|turn| turn.rows.last().is_some_and(|(seq, _)| *seq == total))
     }
 
+    /// What the turn at the chat's end does.
+    pub(crate) fn current(&self, now: &Now<'_>) -> Option<TurnActivity> {
+        let turn = self.newest(now.total)?;
+        turn.activity(Some(now)).map(|(activity, _)| activity)
+    }
+
     /// The part of the streaming text that shows in the chat. A sentence
     /// may still be narration, and a "Finished: …" paragraph belongs to the
     /// panel: as rows they would appear and go again.

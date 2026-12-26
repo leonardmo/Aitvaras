@@ -960,9 +960,8 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
 
 A chat can hand parts of its work to **subchats**. A subchat is a chat of its
 own, with its own agent, device and transcript, that stands under its **parent**
-and reports back by itself. What is built so far: the start card (one at a time,
-Claude Code and Codex only, #307), messages both ways and the report of a usage
-limit. The rest of this section is the plan of #595.
+and reports back by itself. The core does all of
+this section; the apps show it from #595's last part on.
 
 **Where they stand.** Subchats are indented under their parent in every chat
 list, on every device that shows the chats, copies included
@@ -981,7 +980,8 @@ entry to start another.
   allows the next one.
 - **The user starts one alone:** "New subchat" in the chat's menu opens an empty
   composer with the parent's settings. Sending the first message starts it. That
-  click is the user's, so there is no card.
+  click is the user's, so there is no card. It runs on the parent's own device;
+  another device is a choice on the agent's start card.
 - **What it knows:** its brief, the project's instructions, applicable memories
   and who its parent is. It gets no copy of the parent's transcript.
 - **Subscription limits** are listed apart from devices. Five-hour and weekly
@@ -1001,7 +1001,8 @@ entry to start another.
   to its parent's: when the parent goes back to Ask, its subchats ask too, from
   the next call on. The mode picker greys what is above and says why. The
   parent's Plan toggle (#133) holds for them as well: while the parent plans, a
-  subchat's plan can't be approved, and its card says why.
+  subchat's plan can't be approved, and its card says why. The parent then gets the
+  plan's text as a report, so its own plan can take it in.
 - **A new subchat starts in Ask or Auto.** The user can pick Full access in it
   while the parent has it, and it ends with the parent's at the latest.
 - **Always in the sandbox** (D31), also in Full access, with Pi, and when the user
@@ -1037,6 +1038,8 @@ its agent did. No model writes them.
 | Usage limit | the limit, and when it goes on by itself | no |
 | Stopped, archived or deleted by the user | that, and which of the parent's messages it didn't read | no, unless the parent waits for an answer |
 
+- Deleting a subchat takes none of its reports away: those that still wait, and the
+  one about the deletion, reach the parent.
 - Each turn has one report, also after a restart or while the other device was
   away: it is stored with the end of the turn and delivered like a message.
 - Several that wait are read in one turn. A paused or archived parent isn't woken;
@@ -1089,7 +1092,8 @@ tokens, and the agent doesn't see them.
   told. What waits for an archived parent stays until it is back.
 - **Deleting** the parent keeps them as normal chats that report to nobody. The
   deletion gives them no new rights: each keeps the mode and the Plan toggle that
-  counted at that moment, and Full access ends. From then on they follow the rules
+  counted at that moment. Full access ends, and the subchat gets the lower of two
+  modes: its own before Full access, and the one its parent would have had next. From then on they follow the rules
   of any chat. One an agent proposed still counts as started by Aitvaras, so it
   stays in the sandbox in a later Full access too (D31). The delete card says that the
   subchats stay. Deleting a subchat leaves the parent.

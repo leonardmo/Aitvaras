@@ -24,12 +24,15 @@ CREATE TABLE subchats (
     child BLOB PRIMARY KEY NOT NULL,
     parent BLOB NOT NULL,
     device TEXT,
+    -- It was started from here, not brought by a Move of its parent: its
+    -- device may report without being allowed to use this one (D35).
+    sent INTEGER NOT NULL DEFAULT 0,
     -- What that device last confirmed to know about the parent.
     told TEXT
 ) WITHOUT ROWID;
 CREATE INDEX subchats_parent ON subchats(parent);
-INSERT INTO subchats (child, parent, device)
-    SELECT worker, creator, mesh_id FROM sent_workers;
+INSERT INTO subchats (child, parent, device, sent)
+    SELECT worker, creator, mesh_id, 1 FROM sent_workers;
 INSERT OR IGNORE INTO subchats (child, parent)
     SELECT id, parent FROM chats WHERE parent IN (SELECT id FROM chats);
 DROP TABLE sent_workers;
@@ -41,6 +44,7 @@ CREATE TABLE subchat_posts (
     source BLOB NOT NULL,
     target BLOB NOT NULL,
     device TEXT,
+    project BLOB NOT NULL,
     -- Its text comes from a restricted chat.
     restricted INTEGER NOT NULL,
     post TEXT NOT NULL,

@@ -116,6 +116,36 @@ pub(crate) fn unreviewed(card: &ApprovalCard) -> Option<String> {
     card.blocked.clone().filter(|r| r == TOO_LONG_TO_REVIEW)
 }
 
+/// The open cards of one chat that aren't rows of its transcript.
+pub(crate) fn outside_transcript(
+    conn: &rusqlite::Connection,
+    chat: aitvaras_model::ChatId,
+) -> Result<Vec<ApprovalCardView>, StoreError> {
+    let mut cards = approvals::pending(conn)?;
+    cards.retain(|card| {
+        card.provenance.chat == Some(chat) && !in_transcript(&card.tool, &card.provenance)
+    });
+    views(conn, &cards)
+}
+
+fn views(
+    conn: &rusqlite::Connection,
+    cards: &[ApprovalCard],
+) -> Result<Vec<ApprovalCardView>, StoreError> {
+    let names: HashMap<ProjectId, String> = if cards.iter().any(|c| c.project.is_some()) {
+        ops::list_projects(conn)?
+            .into_iter()
+            .map(|p| (p.id, p.name))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    Ok(cards
+        .iter()
+        .map(|card| ApprovalCardView::new(card, &names))
+        .collect())
+}
+
 impl ApprovalCardView {
     fn new(card: &ApprovalCard, names: &HashMap<ProjectId, String>) -> Self {
         ApprovalCardView {
@@ -181,21 +211,7 @@ impl Screen for ApprovalsScreen {
         previous: Option<&Vec<ApprovalCardView>>,
         _changes: &[Change],
     ) -> Result<(Vec<ApprovalCardView>, Vec<ApprovalsPatch>), StoreError> {
-        let cards = store.read(|conn| {
-            let cards = approvals::pending(conn)?;
-            let names: HashMap<ProjectId, String> = if cards.iter().any(|c| c.project.is_some()) {
-                ops::list_projects(conn)?
-                    .into_iter()
-                    .map(|p| (p.id, p.name))
-                    .collect()
-            } else {
-                HashMap::new()
-            };
-            Ok(cards
-                .iter()
-                .map(|card| ApprovalCardView::new(card, &names))
-                .collect::<Vec<_>>())
-        })?;
+        let cards = store.read(|conn| views(conn, &approvals::pending(conn)?))?;
         let patches = match previous {
             None => vec![ApprovalsPatch::Reset {
                 cards: cards.clone(),

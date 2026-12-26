@@ -357,7 +357,7 @@ enum TranscriptLayouts {
             return tool(
                 name, label, summary, state, reason, output, outputCut, warnings, flagged: flagged, files: files,
                 expanded: expanded, toggle: toggle)
-        case .conversation(let id, let summary, let detail, let cancellable):
+        case .conversation(let id, let summary, let detail, let cancellable, _):
             var layout = line(QuietLine(
                 mark: .symbol("bubble.left.and.bubble.right", text.secondary),
                 text: RowStyle.caption(summary, color: text.secondary),

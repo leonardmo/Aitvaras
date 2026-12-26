@@ -11,7 +11,7 @@
 //! - **Asks** are the questions and proposals the parent has first.
 
 use aitvaras_model::conversation::{self, Draft, Kind, Message, Outcome, Status, Topic};
-use aitvaras_model::{ChatId, Mode};
+use aitvaras_model::{ChatId, Mode, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -168,7 +168,8 @@ pub fn here(conn: &Connection, parent: ChatId) -> Result<Vec<ChatId>, StoreError
     Ok(out)
 }
 
-/// Whether `parent` here has a subchat on `device`: `child`, or any.
+/// Whether `parent` here started a subchat on `device`: `child`, or any.
+/// One a Move of the parent brought along doesn't count (D35).
 pub fn runs_on(
     conn: &Connection,
     parent: ChatId,
@@ -177,7 +178,7 @@ pub fn runs_on(
 ) -> Result<bool, StoreError> {
     Ok(conn
         .prepare_cached(
-            "SELECT 1 FROM subchats WHERE parent = ?1 AND device = ?2 \
+            "SELECT 1 FROM subchats WHERE parent = ?1 AND device = ?2 AND sent \
              AND (?3 IS NULL OR child = ?3)",
         )?
         .exists(params![
@@ -185,6 +186,15 @@ pub fn runs_on(
             device.to_ascii_lowercase(),
             child.as_ref().map(key)
         ])?)
+}
+
+/// The device `child` runs on, by its parent's record here.
+pub fn device_of(conn: &Connection, child: ChatId) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .prepare_cached("SELECT device FROM subchats WHERE child = ?1")?
+        .query_row([key(&child)], |row| row.get(0))
+        .optional()?
+        .flatten())
 }
 
 /// The parent's side of a start: `child` runs on `device` (`None`: here).
@@ -195,12 +205,28 @@ pub fn record(
     device: Option<&str>,
 ) -> Result<(), StoreError> {
     ctx.conn().execute(
-        "INSERT OR IGNORE INTO subchats (child, parent, device) VALUES (?1, ?2, ?3)",
+        "INSERT OR IGNORE INTO subchats (child, parent, device, sent) \
+         VALUES (?1, ?2, ?3, ?3 IS NOT NULL)",
         params![
             key(&child),
             key(&parent),
             device.map(str::to_ascii_lowercase)
         ],
+    )?;
+    Ok(())
+}
+
+/// [`record`] for one that came along with a Move of its parent.
+pub(crate) fn record_moved(
+    ctx: &mut WriteCtx<'_>,
+    parent: ChatId,
+    child: ChatId,
+    device: Option<&str>,
+) -> Result<(), StoreError> {
+    record(ctx, parent, child, device)?;
+    ctx.conn().execute(
+        "UPDATE subchats SET sent = 0 WHERE child = ?1",
+        [key(&child)],
     )?;
     Ok(())
 }
@@ -374,6 +400,7 @@ pub enum Post {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
     pub id: Uuid,
+    pub project: ProjectId,
     pub source: ChatId,
     pub target: ChatId,
     /// The target's device as last known; `None`: here, or not known.
@@ -386,8 +413,8 @@ pub fn post(ctx: &mut WriteCtx<'_>, waiting: &Waiting) -> Result<(), StoreError>
     let now = ctx.now_ms() as i64;
     ctx.conn().execute(
         "INSERT OR IGNORE INTO subchat_posts \
-         (id, source, target, device, restricted, post, created_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+         (id, source, target, device, restricted, post, created_ms, project) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             waiting.id.as_bytes().as_slice(),
             key(&waiting.source),
@@ -395,9 +422,12 @@ pub fn post(ctx: &mut WriteCtx<'_>, waiting: &Waiting) -> Result<(), StoreError>
             waiting.device,
             waiting.restricted,
             serde_json::to_string(&waiting.post)?,
-            now
+            now,
+            waiting.project.as_bytes().as_slice()
         ],
     )?;
+    // Wakes the delivery.
+    ctx.changed(Change::Chats);
     ctx.changed(Change::Chat(waiting.target));
     Ok(())
 }
@@ -405,7 +435,7 @@ pub fn post(ctx: &mut WriteCtx<'_>, waiting: &Waiting) -> Result<(), StoreError>
 /// Everything not told yet, in the order it happened.
 pub fn posts(conn: &Connection) -> Result<Vec<Waiting>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT id, source, target, device, restricted, post FROM subchat_posts ORDER BY rowid",
+        "SELECT id, source, target, device, restricted, post, project FROM subchat_posts ORDER BY rowid",
     )?;
     let mut rows = statement.query([])?;
     let mut out = Vec::new();
@@ -421,6 +451,8 @@ pub fn posts(conn: &Connection) -> Result<Vec<Waiting>, StoreError> {
             device: row.get(3)?,
             restricted: row.get(4)?,
             post,
+            project: ProjectId::from_slice(&row.get::<_, Vec<u8>>(6)?)
+                .ok_or_else(|| StoreError::Corrupt("subchat project".into()))?,
         });
     }
     Ok(out)
@@ -434,6 +466,15 @@ pub fn posted(ctx: &mut WriteCtx<'_>, id: Uuid) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// An answer that hasn't left yet, to an ask somebody else answered.
+pub fn drop_answer(ctx: &mut WriteCtx<'_>, parent: ChatId, ask: Uuid) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "DELETE FROM subchat_posts WHERE source = ?1 AND json_extract(post, '$.ask') = ?2",
+        params![key(&parent), ask.to_string()],
+    )?;
+    Ok(())
+}
+
 /// Posts from the parent to its subchat.
 fn post_down(
     ctx: &mut WriteCtx<'_>,
@@ -441,21 +482,15 @@ fn post_down(
     child: ChatId,
     post: Post,
 ) -> Result<(), StoreError> {
-    let device: Option<String> = ctx
-        .conn()
-        .query_row(
-            "SELECT device FROM subchats WHERE child = ?1",
-            [key(&child)],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    let restricted = crate::restricted::mark(ctx.conn(), parent).is_ok_and(|mark| mark.restricted);
+    let device = device_of(ctx.conn(), child)?;
+    let record = chats::get(ctx.conn(), parent)?.ok_or(StoreError::NotFound("chat"))?;
+    let restricted = record.mark.restricted;
     let id = ctx.ids().new_uuid();
     self::post(
         ctx,
         &Waiting {
             id,
+            project: record.project,
             source: parent,
             target: child,
             device,
@@ -481,6 +516,7 @@ pub fn post_up(ctx: &mut WriteCtx<'_>, child: ChatId, post: Post) -> Result<bool
         ctx,
         &Waiting {
             id,
+            project: record.project,
             source: child,
             target: parent.chat,
             device: parent.device,
@@ -783,6 +819,17 @@ pub fn pass_on_open(ctx: &mut WriteCtx<'_>, parent: ChatId, all: bool) -> Result
     Ok(())
 }
 
+/// The parent can't take an ask of its subchat, so the user has it.
+pub fn send_on(
+    ctx: &mut WriteCtx<'_>,
+    parent: ChatId,
+    child: ChatId,
+    ask: Uuid,
+) -> Result<(), StoreError> {
+    close_ask(ctx, parent, ask)?;
+    post_down(ctx, parent, child, Post::PassOn { ask })
+}
+
 /// The parent's word on an ask of its subchat: closes it here and tells the
 /// subchat.
 pub fn settle(ctx: &mut WriteCtx<'_>, ask: &Ask, word: Post) -> Result<bool, StoreError> {
@@ -877,6 +924,14 @@ pub(crate) fn parent_leaves(
                 params![key(&child), to, json],
             )?;
         }
+        // An answer nobody can check any more: the user gets the question
+        // when its time is up.
+        ctx.conn().execute(
+            "DELETE FROM subchat_posts WHERE source = ?1",
+            [key(&parent)],
+        )?;
+        ctx.conn()
+            .execute("DELETE FROM subchat_asks WHERE chat = ?1", [key(&parent)])?;
     }
     forget_children(ctx, parent)
 }

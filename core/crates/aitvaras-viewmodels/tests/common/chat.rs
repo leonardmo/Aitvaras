@@ -11,7 +11,8 @@ use aitvaras_testkit::{FakeAgent, ManualClock, RecordingNotifier, SequentialIds}
 use aitvaras_viewmodels::markdown::{MdBlock, MdBlockKind};
 use aitvaras_viewmodels::{
     AgentSource, ChatSummary, ChatsListener, ChatsPatch, Core, CoreConfig, StreamChange, Streaming,
-    TranscriptListener, TranscriptLive, TranscriptPatch, TranscriptRow,
+    SubchatRow, SubchatsListener, SubchatsPatch, TranscriptListener, TranscriptLive,
+    TranscriptPatch, TranscriptRow,
 };
 use async_trait::async_trait;
 
@@ -362,6 +363,50 @@ impl TranscriptListener for TranscriptMirror {
             }
         }
         self.patches.lock().unwrap().extend(patches);
+        self.deliveries.bump();
+    }
+}
+
+/// The app's copy of a parent's rows of its subchats on one device.
+pub struct SubchatsMirror {
+    rows: Mutex<Vec<SubchatRow>>,
+    pub deliveries: Deliveries,
+}
+
+impl SubchatsMirror {
+    pub fn new() -> Arc<Self> {
+        Arc::new(SubchatsMirror {
+            rows: Mutex::default(),
+            deliveries: Deliveries::new(),
+        })
+    }
+
+    pub fn rows(&self) -> Vec<SubchatRow> {
+        self.rows.lock().unwrap().clone()
+    }
+
+    pub fn get(&self, id: &str) -> Option<SubchatRow> {
+        self.rows().into_iter().find(|row| row.chat.id == id)
+    }
+}
+
+impl SubchatsListener for SubchatsMirror {
+    fn on_patches(&self, patches: Vec<SubchatsPatch>) {
+        {
+            let mut rows = self.rows.lock().unwrap();
+            for patch in patches {
+                match patch {
+                    SubchatsPatch::Reset { subchats } => *rows = subchats,
+                    SubchatsPatch::Insert { index, subchat } => {
+                        rows.insert(index as usize, subchat);
+                    }
+                    SubchatsPatch::Remove { index } => {
+                        rows.remove(index as usize);
+                    }
+                    SubchatsPatch::Update { index, subchat } => rows[index as usize] = subchat,
+                }
+            }
+        }
         self.deliveries.bump();
     }
 }

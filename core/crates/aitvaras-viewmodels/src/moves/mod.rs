@@ -1102,7 +1102,15 @@ impl Mover {
         self.store
             .write(move |ctx| stored::set_handovers(ctx, id, &handovers))
             .await?;
+        let me = self.mesh.local_id().to_hex();
+        let children = self
+            .read(move |conn| aitvaras_store::subchats::children(conn, chat_id))
+            .await?
+            .into_iter()
+            .map(|(child, device)| (child, device.unwrap_or_else(|| me.clone())))
+            .collect();
         let offer = MoveOffer {
+            subchats: children,
             hops,
             continued_from: continued.as_ref().map(|(chat, _)| chat.to_string()),
             continued_owner: continued.map(|(_, owner)| owner),
@@ -1634,6 +1642,14 @@ impl Mover {
             // committed.
             handovers: "[]".into(),
             mark: offer.mark,
+            subchats: offer
+                .subchats
+                .iter()
+                .map(|(child, device)| {
+                    let here = self.mesh.local_id().to_hex() == *device;
+                    (*child, (!here).then(|| device.clone()))
+                })
+                .collect(),
             continued_from: offer
                 .continued_from
                 .as_deref()

@@ -329,6 +329,58 @@ impl AitvarasCore {
         caught_now(|| self.core.search_settings(&query)).unwrap_or_default()
     }
 
+    /// The subchats of a chat on this device, wherever that is (#595).
+    pub fn subscribe_subchats(
+        &self,
+        parent_id: String,
+        listener: Arc<dyn aitvaras_viewmodels::SubchatsListener>,
+    ) -> Result<Arc<ScreenSubscription>, CoreError> {
+        let _guard = self.runtime.enter();
+        let subscription = called(|| self.core.subscribe_subchats(&parent_id, listener))?;
+        Ok(ScreenSubscription::start(&self.runtime, || subscription))
+    }
+
+    /// "New subchat": a chat under `parent_id` on this device.
+    #[allow(clippy::too_many_arguments)]
+    #[uniffi::method(default(account = None))]
+    pub async fn start_subchat(
+        &self,
+        parent_id: String,
+        project_id: String,
+        agent: ChatAgent,
+        text: String,
+        mode: Option<ChatMode>,
+        worktree: bool,
+        attachments: Vec<String>,
+        model: Option<String>,
+        effort: Option<String>,
+        account: Option<String>,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.start_subchat(
+                &parent_id,
+                &project_id,
+                AgentPick::new(agent, account),
+                &text,
+                mode,
+                worktree,
+                &attachments,
+                model,
+                effort,
+            )
+            .await
+        })
+        .await
+    }
+
+    /// Stops the chat and all of its subchats. Returns the names of the
+    /// devices it couldn't reach.
+    pub async fn stop_all(&self, chat_id: String) -> Result<Vec<String>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.stop_all(&chat_id).await }).await
+    }
+
     pub fn subscribe_approvals(
         &self,
         listener: Arc<dyn ApprovalsListener>,
@@ -1719,6 +1771,58 @@ impl RemoteCore {
         ScreenSubscription::start(&self.runtime, || self.remote.subscribe_chats(listener))
     }
 
+    /// The device's subchats of a chat, wherever that is (#595).
+    pub fn subscribe_subchats(
+        &self,
+        parent_id: String,
+        listener: Arc<dyn aitvaras_viewmodels::SubchatsListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || {
+            self.remote.subscribe_subchats(&parent_id, listener)
+        })
+    }
+
+    /// "New subchat": a chat under `parent_id` on that device.
+    #[allow(clippy::too_many_arguments)]
+    #[uniffi::method(default(account = None))]
+    pub async fn start_subchat(
+        &self,
+        parent_id: String,
+        project_id: String,
+        agent: ChatAgent,
+        text: String,
+        mode: Option<ChatMode>,
+        worktree: bool,
+        attachments: Vec<String>,
+        model: Option<String>,
+        effort: Option<String>,
+        account: Option<String>,
+    ) -> Result<String, CoreError> {
+        let core = self.remote.clone();
+        self.run(async move {
+            core.start_subchat(
+                &parent_id,
+                &project_id,
+                AgentPick::new(agent, account),
+                &text,
+                mode,
+                worktree,
+                &attachments,
+                model,
+                effort,
+            )
+            .await
+        })
+        .await
+    }
+
+    /// Stops the chat and all of its subchats. Returns the names of the
+    /// devices it couldn't reach.
+    pub async fn stop_all(&self, chat_id: String) -> Result<Vec<String>, CoreError> {
+        let core = self.remote.clone();
+        self.run(async move { core.stop_all(&chat_id).await }).await
+    }
+
     pub fn subscribe_approvals(
         &self,
         listener: Arc<dyn ApprovalsListener>,
@@ -2327,6 +2431,18 @@ impl WindowScreenSubscription {
 #[uniffi::export]
 pub fn parse_markdown(text: String) -> aitvaras_viewmodels::markdown::Markdown {
     aitvaras_viewmodels::markdown::Markdown::parse(&text)
+}
+
+/// What a folded parent shows instead of its own status: a subchat that is
+/// more urgent, or nothing (shell-and-sidebar.md, "Subchats").
+#[uniffi::export]
+pub fn folded_status(
+    parent: aitvaras_viewmodels::ChatSignal,
+    subchats: Vec<aitvaras_viewmodels::SubchatSignal>,
+) -> Option<aitvaras_viewmodels::ProjectStatus> {
+    caught_now(|| aitvaras_viewmodels::project_status::folded_status(parent, &subchats))
+        .ok()
+        .flatten()
 }
 
 /// What a folded project shows at its icon: the most urgent status of its

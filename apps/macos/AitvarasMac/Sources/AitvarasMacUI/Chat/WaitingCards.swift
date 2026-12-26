@@ -57,7 +57,7 @@ struct WaitingCount: View {
     }
 }
 
-/// The cards below the transcript that wait for the user: a worker to
+/// The cards below the transcript that wait for the user: subchats to
 /// start, configuration proposals (settings-and-proposals.md), servers that
 /// lack a sign-in on this Mac, the offer of a project's own list, and what the
 /// policy asks about this chat's Aitvaras tools, which waited unseen when
@@ -65,7 +65,7 @@ struct WaitingCount: View {
 struct ChatCards: View {
     let session: AppSession
     let chat: OpenChat
-    let worker: WorkerCard?
+    let subchats: [WorkerCard]
     let proposals: [ProposalView]
     let signIns: [McpServerRow]
     let approvals: [PlacedCard]
@@ -73,27 +73,30 @@ struct ChatCards: View {
     let offered: [String]
     let answerOffer: @MainActor (_ review: Bool) async throws -> Void
 
-    /// A worker that started or failed only tells so.
-    private static func waits(_ worker: WorkerCard?) -> Bool { worker?.state == .draft }
+    /// A subchat that started or failed only tells so.
+    private var drafts: [String] { subchats.filter { $0.state == .draft }.map(\.id) }
 
     private var waitingProposals: [String] { proposals.filter(\.waits).map(\.id) }
 
-    var count: Int { (Self.waits(worker) ? 1 : 0) + waitingProposals.count + signIns.count + approvals.count + (offered.isEmpty ? 0 : 1) }
+    var count: Int { drafts.count + waitingProposals.count + signIns.count + approvals.count + (offered.isEmpty ? 0 : 1) }
 
     var body: some View {
         let waiting = chat.transcript.waiting
-        let first = Self.waits(worker) ? 1 : 0
+        let drafts = drafts
+        let first = drafts.count
         let asking = waitingProposals
         let device = session.name(of: chat.place)
         VStack(spacing: AitvarasTokens.Space.md) {
-            if let worker {
-                WorkerStartCard(card: worker, count: { first == 1 ? waiting.count(of: .below(0)) : nil }) { edit in
+            ForEach(subchats, id: \.id) { card in
+                WorkerStartCard(
+                    card: card, count: { drafts.firstIndex(of: card.id).flatMap { waiting.count(of: .below($0)) } }
+                ) { edit in
                     switch chat.target {
-                    case .mac(let core): try await core.decideWorker(creator: chat.id, id: worker.id, edit: edit)
-                    case .device(let core): try await core.decideWorker(creator: chat.id, id: worker.id, edit: edit)
+                    case .mac(let core): try await core.decideWorker(creator: chat.id, id: card.id, edit: edit)
+                    case .device(let core): try await core.decideWorker(creator: chat.id, id: card.id, edit: edit)
                     }
                 }
-                .id(worker.id)
+                .id(card.id)
             }
             ForEach(proposals, id: \.id) { proposal in
                 let count: @MainActor () -> String? = {

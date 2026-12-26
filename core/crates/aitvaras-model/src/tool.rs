@@ -276,6 +276,12 @@ pub trait Tool: Send + Sync + fmt::Debug {
         Ok(None)
     }
 
+    /// Whether the two chats of [`Tool::conversation_pair`] stand under each
+    /// other, so the user's start already connected them (#595).
+    async fn stands_under(&self, _input: &serde_json::Value) -> bool {
+        false
+    }
+
     /// The definitions whose grants together cover this one call, although
     /// it always asks otherwise: a compound command whose every part is on
     /// the project's list. Only a trusted tool supplies them, never from an

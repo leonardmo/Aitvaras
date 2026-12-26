@@ -43,11 +43,11 @@ struct WorkerStartCard: View {
 
     private var title: String {
         switch card.state {
-        case .draft: "Start an independent worker?"
-        case .waiting: "Waiting for the worker device"
-        case .starting: "Starting worker…"
-        case .started: "Worker started"
-        case .failed: "Worker unavailable. Ask for a new proposal."
+        case .draft: "Start a subchat?"
+        case .waiting: "Waiting for its device"
+        case .starting: "Starting subchat…"
+        case .started: "Subchat started"
+        case .failed: "Couldn't start. Ask for a new proposal."
         }
     }
 
@@ -73,7 +73,7 @@ struct WorkerStartCard: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
                         Text(verbatim: card.reason).foregroundStyle(.secondary)
-                        TextField("Worker brief", text: $edit.brief, axis: .vertical)
+                        TextField("Subchat brief", text: $edit.brief, axis: .vertical)
                             .lineLimit(2...6)
                             .textFieldStyle(.roundedBorder)
                         Picker("Run on", selection: $edit.choice) {
@@ -93,7 +93,7 @@ struct WorkerStartCard: View {
                                 Toggle("Own worktree", isOn: $edit.worktree)
                             }
                         }
-                        Label("Start connects this chat and the worker for two-way messages.",
+                        Label("Start connects this chat and the subchat for two-way messages.",
                               systemImage: "bubble.left.and.bubble.right")
                             .font(.callout)
                     }

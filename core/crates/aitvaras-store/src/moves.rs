@@ -442,7 +442,7 @@ pub fn stage(
         ],
     )?;
     for (child, device) in &chat.subchats {
-        crate::subchats::record(ctx, chat.id, *child, device.as_deref())?;
+        crate::subchats::record_moved(ctx, chat.id, *child, device.as_deref())?;
     }
     Ok(())
 }
@@ -562,6 +562,11 @@ pub fn own(
             params![key],
         )?;
     }
+    // Those on this device have their parent beside them now.
+    ctx.conn().execute(
+        "UPDATE chats SET parent_device = NULL, parent_state = NULL WHERE parent = ?1",
+        params![key],
+    )?;
     set_state(ctx, id, MoveState::Owned)?;
     // The mirror this device had of the chat is its own chat now.
     crate::mirrors::drop_mirror(ctx, record.chat)?;

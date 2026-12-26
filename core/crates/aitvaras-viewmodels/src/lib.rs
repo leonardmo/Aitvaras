@@ -51,6 +51,7 @@ pub mod remote;
 mod repo_servers;
 pub mod settings;
 pub mod streaming;
+pub mod subchats;
 mod subscription;
 pub mod transcript;
 pub mod turn_activity;
@@ -63,6 +64,7 @@ pub use crate::core::conversation::MessageTool;
 pub use crate::core::find::{ChatMatches, ChatSearch};
 pub use crate::core::history::HistoryTool;
 pub use crate::core::presence::{ActiveChat, DeviceActivity, ProjectChats};
+pub use crate::core::subchats::AskTool;
 pub use crate::core::workers::{WorkerCard, WorkerChoice, WorkerEdit, WorkerState, WorkerTool};
 pub use crate::core::{
     AgentSource, Core, CoreConfig, LoginRequest, MAX_PROJECT_NAME, MAX_SEARCH_HITS, MeshSetup,
@@ -116,7 +118,7 @@ pub use model_servers::{
 };
 pub use moves::{FolderDifferences, MoveOptions, MovePreview, MoveStarted};
 pub use network::{AddressLabel, AddressRow, NetworkView};
-pub use project_status::{ChatSignal, ProjectStatus, ProjectStatusKind};
+pub use project_status::{ChatSignal, ProjectStatus, ProjectStatusKind, SubchatSignal};
 pub use projects::{
     NewChatsRunOn, NewProject, NewProjectFolder, ProjectMirrors, ProjectRow, ProjectStorage,
     ProjectsListener, ProjectsPatch,
@@ -129,6 +131,7 @@ pub use remote::devices::{
 pub use remote::group::{GroupListener, GroupPatch, GroupView, PairingOffer};
 pub use remote::join::{GroupState, WaitingDevice};
 pub use remote::keys::{DeviceKeyStore, DeviceSecrets, KeyStoreError};
+pub use subchats::{SubchatRow, SubchatsListener, SubchatsPatch};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
     AttachmentKind, AttachmentView, BackendSessionView, ContextGauge, HandoverCardView,

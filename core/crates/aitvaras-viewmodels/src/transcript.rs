@@ -298,6 +298,10 @@ pub enum TranscriptItem {
         summary: String,
         detail: String,
         cancellable: bool,
+        /// The subchat a report or question is from, for Open (#595).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ffi", uniffi(default))]
+        subchat: Option<String>,
     },
     /// A local command and its output.
     Command { command: String, output: String },
@@ -444,9 +448,10 @@ pub struct TranscriptLive {
     /// older peer sends none.
     #[serde(default)]
     pub queue: Vec<QueuedMessage>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ffi", uniffi(default))]
-    pub worker: Option<crate::WorkerCard>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    /// Subchats to start, a card each, oldest first (#595).
+    pub workers: Vec<crate::WorkerCard>,
     /// Configuration proposals that still need the user, oldest first, and
     /// hosted servers that connected since their last message.
     /// They wait independently of the running turn.
@@ -886,6 +891,29 @@ impl Context<'_> {
                     })
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| other.to_string());
+                if let Some(topic) = m.draft.topic {
+                    use aitvaras_model::conversation::{Outcome, Topic};
+                    let what = match topic {
+                        Topic::Report { outcome } => match outcome {
+                            Outcome::Finished => "finished",
+                            Outcome::Failed => "failed",
+                            Outcome::Silent => "isn't responding",
+                            Outcome::UsageLimit => "reached a usage limit",
+                            Outcome::Stopped => "was stopped",
+                            Outcome::Archived => "was archived",
+                            Outcome::Deleted => "was deleted",
+                        },
+                        Topic::Question { .. } => "has a question",
+                        Topic::Proposal { .. } => "proposes a change",
+                    };
+                    return Ok(TranscriptItem::Conversation {
+                        id: m.id.to_string(),
+                        summary: format!("{title} {what}"),
+                        detail: m.draft.text.clone(),
+                        cancellable: false,
+                        subchat: Some(other.to_string()),
+                    });
+                }
                 let kind = match m.draft.kind {
                     Kind::Info => "Message",
                     Kind::Request => "Request",
@@ -911,6 +939,7 @@ impl Context<'_> {
                         && !m.dispatched
                         && m.status == Status::Queued
                         && !self.mirror,
+                    subchat: None,
                 }
             }
             Row::Command {
@@ -1165,6 +1194,48 @@ pub(crate) fn describe(marker: &Marker) -> (String, MarkerTone) {
     }
 }
 
+/// The rows of a chat here whose request the user can answer now, for its
+/// parent (#595): not one the reviewer or the parent has.
+pub(crate) fn waiting_rows(
+    conn: &Connection,
+    service: &ChatService,
+    chat: ChatId,
+) -> Result<Vec<TranscriptRow>, StoreError> {
+    let live = service.live(chat);
+    let context = Context {
+        conn,
+        mirror: false,
+        files_here: false,
+        chat: chat.to_string(),
+        live: &live,
+        placed: &BTreeMap::new(),
+        folder: None,
+        attachments: None,
+    };
+    let mut rows = Vec::new();
+    for open in &live.open_requests {
+        let Some(seq) = open
+            .seq
+            .filter(|_| open.reviewing.is_none() && open.with_parent.is_none())
+        else {
+            continue;
+        };
+        for stored in chats::range(conn, chat, seq, seq)? {
+            let Ok(row @ Row::Card { .. }) = serde_json::from_str::<Row>(&stored.json) else {
+                continue;
+            };
+            rows.push(TranscriptRow {
+                seq,
+                item: drawn(|| context.item(seq, &row))?,
+                grouped: false,
+                details: false,
+                activity: None,
+            });
+        }
+    }
+    Ok(rows)
+}
+
 impl TranscriptScreen {
     fn range(
         &self,
@@ -1405,8 +1476,8 @@ impl Screen for TranscriptScreen {
                 state: ChatState::new(status, unseen),
                 context: ContextGauge::from_live(&live),
                 queue,
-                worker: if self.mirror {
-                    None
+                workers: if self.mirror {
+                    Vec::new()
                 } else {
                     crate::core::workers::load(conn, chat)?
                 },

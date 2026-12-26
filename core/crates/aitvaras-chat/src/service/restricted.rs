@@ -175,6 +175,11 @@ impl ChatService {
         })
     }
 
+    /// Whether a chat on this model may have sensitive text.
+    pub async fn counts_as_local(&self, backend: &Backend, model: &str) -> bool {
+        self.launcher.counts_as_local(backend, model).await == Some(true)
+    }
+
     /// Whether text of a restricted chat may come into this one now.
     pub async fn takes_restricted(&self, chat: ChatId) -> Result<Access, ChatError> {
         let record = self.record(chat).await?;
