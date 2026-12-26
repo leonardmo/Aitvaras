@@ -29,7 +29,7 @@ use crate::secrets::McpSecrets;
 use crate::session::Session;
 use crate::socket::{self, BoundSocket};
 use crate::title::SetTitle;
-use crate::tool::{UpstreamTool, definition, exposed};
+use crate::tool::{UpstreamTool, definition, exposed, with_note};
 use crate::upstream::{self, Key, Timeouts, Upstream, UpstreamError, Upstreams};
 
 #[derive(Debug, thiserror::Error)]
@@ -73,6 +73,22 @@ pub(crate) struct Inner {
     shutdown: CancellationToken,
     /// Aitvaras's own tools, in the order they were added.
     own: Mutex<Vec<Arc<dyn AitvarasTool>>>,
+}
+
+/// Why a tool can't be called now.
+pub(crate) struct NoEntry {
+    text: String,
+    /// The server may have written it.
+    servers: bool,
+}
+
+impl NoEntry {
+    fn ours(text: String) -> Self {
+        NoEntry {
+            text,
+            servers: false,
+        }
+    }
 }
 
 /// One tool the gateway offers a launch right now.
@@ -521,12 +537,12 @@ impl Inner {
     }
 
     /// The tool `name` (`<server>__<tool>`) if this launch can call it now.
-    pub(crate) async fn entry(&self, launch: &Launch, name: &str) -> Result<Entry, String> {
+    pub(crate) async fn entry(&self, launch: &Launch, name: &str) -> Result<Entry, NoEntry> {
         let unknown = || {
-            format!(
+            NoEntry::ours(format!(
                 "No tool named {name:?}. Use {} to see the current tools.",
                 crate::FIND_TOOLS
-            )
+            ))
         };
         let (server, tool) = name.split_once("__").ok_or_else(unknown)?;
         let record = self
@@ -538,10 +554,17 @@ impl Inner {
         let upstream = self
             .upstream(&record, &launch.context)
             .await
-            .map_err(|error| format!("The server {server:?} isn't available: {error}"))?;
+            .map_err(|error| NoEntry {
+                text: format!("The server {server:?} isn't available: {error}"),
+                servers: error.is_the_servers(),
+            })?;
         self.entries(&record, upstream, launch.context.project)
             .await
-            .map_err(|_| format!("The tools of {server:?} can't be checked right now."))?
+            .map_err(|_| {
+                NoEntry::ours(format!(
+                    "The tools of {server:?} can't be checked right now."
+                ))
+            })?
             .into_iter()
             .find(|entry| entry.upstream_name == tool)
             .ok_or_else(unknown)
@@ -658,7 +681,14 @@ impl Inner {
         let calls = launch.calls();
         let entry = match self.entry(launch, name).await {
             Ok(entry) => entry,
-            Err(message) => return CallToolResult::error(vec![ContentBlock::text(message)]),
+            Err(none) => {
+                let result = CallToolResult::error(vec![ContentBlock::text(none.text)]);
+                return if none.servers {
+                    with_note(result)
+                } else {
+                    result
+                };
+            }
         };
         let mut definition = entry.definition.clone();
         if launch.context.server_changes_ask && definition.risk == Risk::ReversibleWrite {
@@ -674,13 +704,17 @@ impl Inner {
         let as_tool: Arc<dyn Tool> = tool.clone();
         let result = self.invoke(launch, calls, as_tool, input, cancelled).await;
         match result {
-            Ok(CallResult::Succeeded(output)) => tool.take_result().unwrap_or_else(|| {
-                CallToolResult::success(vec![ContentBlock::text(output.summary)])
-            }),
-            // A server's own error result goes back as the server sent it.
-            Ok(failed @ CallResult::Failed(_)) => tool.take_result().unwrap_or_else(|| {
-                CallToolResult::error(vec![ContentBlock::text(failed.message_for_agent())])
-            }),
+            // What the server wrote, its errors too, goes back as it sent it,
+            // behind the note.
+            Ok(CallResult::Succeeded(output)) => {
+                with_note(tool.take_result().unwrap_or_else(|| {
+                    CallToolResult::success(vec![ContentBlock::text(output.summary)])
+                }))
+            }
+            Ok(failed @ CallResult::Failed(_)) => match tool.take_result() {
+                Some(result) => with_note(result),
+                None => CallToolResult::error(vec![ContentBlock::text(failed.message_for_agent())]),
+            },
             Ok(other) => CallToolResult::error(vec![ContentBlock::text(other.message_for_agent())]),
             Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Aitvaras couldn't run this tool: {error}"

@@ -102,6 +102,13 @@ pub enum UpstreamError {
     Call(String),
 }
 
+impl UpstreamError {
+    /// Whether the text may be the server's own, not Aitvaras's.
+    pub(crate) fn is_the_servers(&self) -> bool {
+        matches!(self, UpstreamError::Start(_) | UpstreamError::Call(_))
+    }
+}
+
 /// One running server.
 pub(crate) struct Upstream {
     server: Uuid,
