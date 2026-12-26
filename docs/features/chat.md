@@ -922,7 +922,8 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
 - Each owner checks the synced permission. A message carries the original
   grant version, so removing access and granting it again cannot revive it.
   Archiving or deleting a chat ends pair access and fails pending messages.
-  Archiving doesn't do that between a parent and its subchats ("Subchats").
+  Between a parent and its subchats, archiving ends no access, and only messages
+  that wait for an archived subchat fail ("Subchats").
   If a pending message may already be on another device, sync a closure
   marker containing its ID so it stays failed even with mirroring off.
   Offline devices see changes when they reconnect and sync.
@@ -1004,7 +1005,7 @@ entry to start another.
   while the parent has it, and it ends with the parent's at the latest.
 - **Always in the sandbox** (D31), also in Full access, with Pi, and when the user
   started it with "New subchat". Leaving it isn't offered.
-- **On another device** the parent's last known mode counts. With Full access
+- **On another device** the parent's last known mode and Plan toggle count. With Full access
   travel its end and the mode that comes after it, and the subchat's device
   applies both itself, also while the parent's device sleeps. A mode that isn't
   known, the parent's or the one after Full access, counts as Ask.
@@ -1059,9 +1060,8 @@ its agent did. No model writes them.
 
 **Configuration proposals** (D16) of a subchat go the same way: the parent can
 turn one down with a reason or pass it on, with the same two tools. Only the user
-approves. Today a chat
-the user didn't start can't propose at all; a subchat can, because its proposals
-reach the user only this way.
+approves. Today a chat the user didn't start can't propose at all; a subchat can,
+because its proposals reach the user only this way.
 
 **Approvals and plans** go to the user at once, because an approval is never a
 model's to give (D14). The card appears in the subchat and in its parent, with
@@ -1084,11 +1084,13 @@ tokens, and the agent doesn't see them.
   stay open.
 - **Archiving** the parent doesn't archive its subchats. They stand in the list
   like normal chats until the parent is back. A subchat that is archived is never
-  woken: a message to it fails at once and says so.
+  woken: messages that wait for it fail, new ones fail at once, and the parent is
+  told. What waits for an archived parent stays until it is back.
 - **Deleting** the parent keeps them as normal chats that report to nobody. The
   deletion gives them no new rights: each keeps the mode and the Plan toggle that
-  counted at that moment, and Full access ends. From then on they follow the rules of any chat,
-  so a later Full access is the user's own pick. The delete card says that the
+  counted at that moment, and Full access ends. From then on they follow the rules
+  of any chat. One an agent proposed still counts as started by Aitvaras, so it
+  stays in the sandbox in a later Full access too (D31). The delete card says that the
   subchats stay. Deleting a subchat leaves the parent.
 - **Move.** The parent can move between turns once no start is waiting. Its
   subchats stay under it. A subchat stays on the device it was started on until
