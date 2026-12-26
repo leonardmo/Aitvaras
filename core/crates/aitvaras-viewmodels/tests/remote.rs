@@ -5254,12 +5254,20 @@ async fn a_paired_devices_search_service_is_set_up_from_here() {
     remote.remove_web_search().await.unwrap();
     wait_on(&mut rx, || service().is_none()).await;
 
+    remote.set_web_search(input()).await.unwrap();
+    wait_on(&mut rx, || service().is_some()).await;
     let asked = search.requests().len();
     server
         .core
         .set_device_access(&device(2).to_hex(), false, None)
         .await
         .unwrap();
+    // Nor does it see which service that is, or where.
+    wait_on(&mut rx, || {
+        let details = details.lock().unwrap();
+        details.as_ref().is_some_and(|d| d.web_search.is_none())
+    })
+    .await;
     assert!(remote.set_web_search(input()).await.is_err());
     assert!(remote.remove_web_search().await.is_err());
     assert_eq!(search.requests().len(), asked);

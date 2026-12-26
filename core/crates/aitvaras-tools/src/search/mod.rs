@@ -7,8 +7,10 @@
 
 mod service;
 
+pub use service::TOTAL as SEARCH_WITHIN;
+
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use aitvaras_model::search::{SearchProvider, SearchService};
 use aitvaras_model::{
@@ -40,6 +42,8 @@ pub struct WebSearch {
     secrets: Arc<dyn McpSecrets>,
     /// Tests: where the services with a fixed address are.
     at: Option<Arc<str>>,
+    /// One change at a time: each decides which key to delete.
+    changing: Arc<Mutex<()>>,
 }
 
 impl fmt::Debug for WebSearch {
@@ -75,6 +79,7 @@ impl WebSearch {
             store,
             secrets,
             at: None,
+            changing: Arc::default(),
         }
     }
 
@@ -123,6 +128,7 @@ impl WebSearch {
     ) -> Result<(), String> {
         let this = self.clone();
         tokio::task::spawn_blocking(move || {
+            let _one = this.changing.lock().unwrap_or_else(PoisonError::into_inner);
             let failed = |error: StoreError| error.to_string();
             let before = this.service().ok().flatten().map(|before| before.provider);
             if let (Some(service), Some(key)) = (&service, &key) {

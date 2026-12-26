@@ -28,6 +28,8 @@ const CHAT: ChatId = ChatId(Uuid::from_u128(7));
 struct Keys {
     values: Mutex<HashMap<String, String>>,
     refuse: Mutex<bool>,
+    /// How long saving takes.
+    slow: Mutex<std::time::Duration>,
 }
 
 impl McpSecrets for Keys {
@@ -40,6 +42,8 @@ impl McpSecrets for Keys {
         if *self.refuse.lock().unwrap() {
             return Err(SecretWriteError);
         }
+        let slow = *self.slow.lock().unwrap();
+        std::thread::sleep(slow);
         let mut values = self.values.lock().unwrap();
         values.insert(setting.to_owned(), value.to_owned());
         Ok(())
@@ -309,6 +313,25 @@ async fn a_search_needs_words_and_not_too_many() {
         assert!(tool.run(input).await.is_err());
     }
     assert!(s.server.requests().is_empty());
+}
+
+/// Two devices set it up at the same time: one of them wins, whole.
+#[tokio::test]
+async fn changes_at_the_same_time_leave_no_key_behind() {
+    let s = setup().await;
+    *s.keys.slow.lock().unwrap() = std::time::Duration::from_millis(100);
+    let (one, other) = tokio::join!(s.set(SearchProvider::Brave), s.set(SearchProvider::Exa));
+    one.unwrap();
+    other.unwrap();
+    let set = s.search.service().unwrap().unwrap().provider;
+    let values = s.keys.values.lock().unwrap();
+    let kept: Vec<_> = values.iter().filter(|(_, v)| !v.is_empty()).collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(
+        kept[0].0 == "search.brave",
+        set == SearchProvider::Brave,
+        "{kept:?}"
+    );
 }
 
 /// Changing the service leaves no key behind and never sends one service

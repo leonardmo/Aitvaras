@@ -284,6 +284,10 @@ struct Session {
     /// The hosts the user had allowed in the project when the running agent
     /// started (D31). A turn after they changed starts it again, resuming.
     launched_hosts: Mutex<Vec<String>>,
+    /// Whether the running agent was started with a search service (#515).
+    /// Pi reads its tools once, so a turn after one was set up or removed
+    /// starts it again, resuming.
+    launched_search: AtomicBool,
     /// The running agent's access to Aitvaras's tools; `None` without it.
     tools: Mutex<Option<Tools>>,
     /// The folder the running agent works in.
@@ -2813,6 +2817,7 @@ impl ChatService {
         let wanted = LaunchMode::of(record, self.web_access().await);
         let instructions = self.project_instructions(session.project).await;
         let hosts = self.project_hosts(session.project).await;
+        let search = self.has_search(&session.backend).await;
         // Removed while its agent stayed up between turns: that one ends,
         // and starting again says why it can't.
         let usable = self.check_account(&session.backend).await.is_ok();
@@ -2820,6 +2825,7 @@ impl ChatService {
             || *lock(&session.launched_model) != Some(record.running_model())
             || *lock(&session.launched_instructions) != instructions
             || *lock(&session.launched_hosts) != hosts
+            || session.launched_search.load(Ordering::SeqCst) != search
             || !usable
             || (record.mark.restricted && !session.launched_local.load(Ordering::SeqCst))
     }
@@ -2863,6 +2869,7 @@ impl ChatService {
         });
         let instructions = self.project_instructions(session.project).await;
         let hosts = self.project_hosts(session.project).await;
+        let search = self.has_search(&session.backend).await;
         let launch = ChatLaunch {
             hosts: hosts.clone(),
             instructions: instructions.clone(),
@@ -2936,6 +2943,7 @@ impl ChatService {
             .store(record.session.is_none(), Ordering::SeqCst);
         *lock(&session.launched_instructions) = instructions;
         *lock(&session.launched_hosts) = hosts;
+        session.launched_search.store(search, Ordering::SeqCst);
         *lock(&session.cwd) = Some(launch_cwd.clone());
         *lock(&session.list_folder) = list_folder;
         *lock(&session.launch_root) = Some(launch_cwd);
@@ -3008,6 +3016,16 @@ impl ChatService {
             .await
             .map(|settings| settings.instructions)
             .unwrap_or_default()
+    }
+
+    /// Whether an agent on `backend` gets the web search tool, if its chat
+    /// has web access.
+    async fn has_search(&self, backend: &Backend) -> bool {
+        backend.kind == AgentKind::Pi
+            && self
+                .read(|store| store.read(aitvaras_store::web_search::get))
+                .await
+                .is_ok_and(|service| service.is_some())
     }
 
     /// The hosts the user always allows in this project (D31). Unreadable
@@ -4484,6 +4502,7 @@ impl ChatService {
             stopping: AtomicBool::new(false),
             launched_instructions: Mutex::default(),
             launched_hosts: Mutex::default(),
+            launched_search: AtomicBool::new(false),
             tools: Mutex::new(None),
             cwd: Mutex::new(None),
             list_folder: Mutex::new(None),

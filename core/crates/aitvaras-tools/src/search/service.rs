@@ -5,8 +5,9 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use aitvaras_model::mcp::is_private;
+use aitvaras_model::model_server::ServerAddress;
 use aitvaras_model::search::{SearchProvider, SearchService};
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue, USER_AGENT};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 use url::Url;
@@ -23,7 +24,7 @@ const ADDRESS: usize = 500;
 const TEXT: usize = 1_000;
 const CONNECT: Duration = Duration::from_secs(10);
 /// For everything: a SearXNG waits for the engines behind it.
-const TOTAL: Duration = Duration::from_secs(25);
+pub const TOTAL: Duration = Duration::from_secs(25);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Found {
@@ -72,7 +73,7 @@ async fn asked(
 ) -> Result<Vec<Found>, String> {
     let provider = service.provider;
     let name = provider.name();
-    let client = client(service).await?;
+    let client = client(service, &addresses(service).await?)?;
     let request = request(&client, provider, &base(service, at), key, query)?;
     let answer = request
         .send()
@@ -115,30 +116,44 @@ async fn asked(
     Ok(found)
 }
 
+/// Where a name that is asked over plain HTTP leads; empty for the others.
+async fn addresses(service: &SearchService) -> Result<Vec<SocketAddr>, String> {
+    let unreachable = || format!("{} can't be reached.", service.provider.name());
+    let Some(address) = by_plain_name(service) else {
+        return Ok(Vec::new());
+    };
+    let found: Vec<SocketAddr> = tokio::net::lookup_host((address.host(), address.port()))
+        .await
+        .map_err(|_| unreachable())?
+        .collect();
+    if found.is_empty() {
+        return Err(unreachable());
+    }
+    Ok(found)
+}
+
+/// The address of a service that is asked over plain HTTP by its name. One
+/// written as an IP address was checked when it was entered.
+fn by_plain_name(service: &SearchService) -> Option<&ServerAddress> {
+    let address = service.address.as_ref()?;
+    (!address.encrypted() && address.ip().is_none()).then_some(address)
+}
+
 /// Without a proxy, cookies or redirects: the key and the words go only to
 /// the service. Plain HTTP is only for a server in a private network, and
-/// the connection goes to exactly the addresses that were checked.
-async fn client(service: &SearchService) -> Result<Client, String> {
+/// the connection goes to exactly the addresses that were checked: `found`,
+/// from [`addresses`].
+fn client(service: &SearchService, found: &[SocketAddr]) -> Result<Client, String> {
     let name = service.provider.name();
     let mut client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .connect_timeout(CONNECT);
-    if let Some(address) = &service.address
-        && !address.encrypted()
-        && address.ip().is_none()
-    {
-        let found: Vec<SocketAddr> = tokio::net::lookup_host((address.host(), address.port()))
-            .await
-            .map_err(|_| format!("{name} can't be reached."))?
-            .collect();
-        if found.is_empty() {
-            return Err(format!("{name} can't be reached."));
-        }
+    if let Some(address) = by_plain_name(service) {
         if !found.iter().all(|at| is_private(at.ip().to_canonical())) {
             return Err(format!("A {name} on the internet needs https://."));
         }
-        client = client.resolve_to_addrs(address.host(), &found);
+        client = client.resolve_to_addrs(address.host(), found);
     }
     client
         .build()
@@ -199,7 +214,10 @@ fn request(
                 .header(AUTHORIZATION, secret(&format!("Bearer {key}"))?)
         }
     };
-    Ok(request.header(ACCEPT, "application/json"))
+    let us = concat!("Aitvaras/", env!("CARGO_PKG_VERSION"));
+    Ok(request
+        .header(ACCEPT, "application/json")
+        .header(USER_AGENT, us))
 }
 
 fn wrong_key(provider: SearchProvider) -> String {
@@ -301,10 +319,19 @@ mod tests {
         }
     }
 
+    /// Attack: a name that leads to the internet, alone or besides a private
+    /// address, would send the words there unencrypted.
     #[tokio::test]
     async fn plain_http_stays_in_a_private_network() {
         let service = SearchService::new(SearchProvider::Searxng, "http://localhost:1").unwrap();
-        assert!(client(&service).await.is_ok());
+        let here = addresses(&service).await.unwrap();
+        assert!(client(&service, &here).is_ok());
+        let public: SocketAddr = "8.8.8.8:1".parse().unwrap();
+        let mapped: SocketAddr = "[::ffff:8.8.8.8]:1".parse().unwrap();
+        for found in [vec![public], vec![mapped], [here, vec![public]].concat()] {
+            let refused = client(&service, &found).unwrap_err();
+            assert!(refused.contains("needs https://"), "{refused}");
+        }
         // The fixed ones are encrypted.
         for provider in SearchProvider::ALL.into_iter().filter(|p| p.needs_key()) {
             let service = SearchService::new(provider, "").unwrap();

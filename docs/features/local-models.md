@@ -515,7 +515,8 @@ Built in the core (#509).
   - Brave, Exa or Tavily with their own key.
   - Exa's and Parallel's services without a key aren't built.
 - **Without a service there is no tool.** Switching web access off takes it away
-  from the next call on.
+  from the next call on. A service set up or removed while a chat is open
+  applies from its next message: Pi starts again then, in the same session.
 - **Setting one up** tries it once with a fixed harmless search, so a wrong key
   or a SearXNG without JSON answers shows right there, and nothing is kept.
 - **The key** is in that device's secret store, one per service (D13), and goes
