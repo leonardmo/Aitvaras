@@ -3,6 +3,7 @@ package app.aitvaras.android.session
 import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.android.R
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.DeviceDetails
 import uniffi.aitvaras_viewmodels.LocalModel
 import uniffi.aitvaras_viewmodels.LocalModelState
 import uniffi.aitvaras_viewmodels.ModelServerKind
@@ -33,6 +34,12 @@ object LocalModels {
 
     /** One of them can run a chat. */
     fun any(servers: List<ModelServerRow>?) = servers.orEmpty().any { server -> server.models.any { it.unusable == null } }
+
+    /** A chat may run on one of them: also while a server doesn't answer. */
+    fun mayRun(servers: List<ModelServerRow>?) = any(servers) || servers.orEmpty().any { it.checking || it.problem != null }
+
+    /** Only local models can run a chat there: Pi is there, but no agent is set up. */
+    fun only(details: DeviceDetails?) = details?.pi?.found == true && details.accounts.isEmpty()
 
     /** What a chat's model stands with on its chip. */
     fun symbol(device: PairedDevice?, model: LocalModel?): Int = when {

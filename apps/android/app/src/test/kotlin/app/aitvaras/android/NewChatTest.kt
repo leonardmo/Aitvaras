@@ -4,6 +4,8 @@ import app.aitvaras.android.session.NewChat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.NewChatsRunOn
 
 class NewChatTest {
@@ -28,5 +30,21 @@ class NewChatTest {
     fun withNothingOnlineItStillNamesADevice() {
         assertEquals(mac, pick(listOf(mac), null))
         assertNull(pick(emptyList(), null))
+    }
+
+    /** Full access on Pi keeps the sandbox: another agent never gets it by a pick of its model. */
+    @Test
+    fun fullAccessDoesntGoAlongToAnotherAgent() {
+        val full = NewChat.OwnMode().choose(ChatMode.AUTO, false, ChatAgent.PI, false).choose(ChatMode.FULL_ACCESS, true, ChatAgent.PI, false)
+        assertEquals(ChatMode.FULL_ACCESS, full.mode(ChatAgent.PI))
+        assertEquals(true, full.open(ChatAgent.PI))
+        for (agent in listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)) {
+            assertEquals(ChatMode.AUTO, full.mode(agent))
+            assertEquals(false, full.open(agent))
+        }
+        val outside = NewChat.OwnMode().choose(ChatMode.FULL_ACCESS, false, ChatAgent.CODEX, false)
+        assertEquals(ChatMode.FULL_ACCESS, outside.mode(ChatAgent.CLAUDE_CODE))
+        assertNull(outside.mode(ChatAgent.PI))
+        assertEquals(ChatMode.ASK, NewChat.OwnMode().choose(ChatMode.ASK, false, ChatAgent.PI, false).mode(ChatAgent.CODEX))
     }
 }

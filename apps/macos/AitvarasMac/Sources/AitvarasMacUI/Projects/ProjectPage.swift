@@ -451,7 +451,7 @@ private struct ProjectGroups: View {
         if !own.isEmpty {
             SettingsGroup(title: "Always allowed here") {
                 ForEach(own, id: \.id) { grant in
-                    SettingsRow(label: grant.tool) {
+                    SettingsRow(label: grant.tool, hint: grant.hint ?? "", mono: grant.folder != nil) {
                         Button("Remove") { session.settings.removeGrant(grant) }
                             .buttonStyle(.aitvaras(.secondary, size: .sm))
                     }

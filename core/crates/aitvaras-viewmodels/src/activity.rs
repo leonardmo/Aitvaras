@@ -116,7 +116,12 @@ impl ActivityRow {
         ActivityRow {
             seq: entry.seq,
             id: entry.id.to_string(),
-            tool: entry.tool.clone(),
+            tool: if aitvaras_model::AllowedCommand::from_tool(&entry.tool).is_some() {
+                // A command from the project's list (#543), as the others.
+                "pi.bash".to_owned()
+            } else {
+                entry.tool.clone()
+            },
             summary: entry.summary.clone(),
             detail: entry.detail.clone(),
             warnings: entry.warnings.clone(),

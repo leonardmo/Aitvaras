@@ -77,7 +77,7 @@ struct ChatPane: View {
     /// not in the composer, which isn't there while nothing can run.
     private var seeksLocalModels: Bool {
         guard case .newChat = session.selection else { return false }
-        return session.needsLocalModels
+        return session.onlyLocalModels(on: .mac)
     }
 
     private var chatArea: some View {
@@ -823,6 +823,11 @@ struct Composer: View {
         }
         // Another device has its own models.
         .onChange(of: runOn) { draftMode = nil; draftChoice = nil }
+        // Full access on Pi keeps the sandbox, elsewhere it doesn't: nobody
+        // leaves the sandbox by picking a model (local-models.md).
+        .onChange(of: newChoice.agent == .pi) {
+            if draftMode?.mode == .fullAccess { draftMode = nil }
+        }
         .onChange(of: newChatProject) { place = nil; agentPicked = false; draftChoice = nil }
         .onChange(of: isWorking) {
             clearAppliedModel()
@@ -999,8 +1004,12 @@ struct Composer: View {
         // The project's agent and model for new chats (settings, #232),
         // from this Mac's settings for a chat that runs here, unless the
         // user picked.
-        // Again when a model list arrives: an alias is looked up in it.
-        .task(id: AgentDefaultKey(project: newChatProject, place: runOn, models: session.agentModels)) {
+        // Again when a model list arrives: an alias is looked up in it, and a
+        // server that answers now may have the model to start on.
+        .task(id: AgentDefaultKey(
+            project: newChatProject, place: runOn, models: session.agentModels, servers: session.macModelServers,
+            accounts: session.accounts(on: .mac)?.map(\.id))
+        ) {
             guard runOn == .mac, let chosen = await session.newChatModel(in: newChatProject) else { return }
             defaultChoice = chosen
             if !agentPicked { agent = chosen.agent; account = chosen.account }
@@ -1012,13 +1021,13 @@ struct Composer: View {
 
     /// The new chat may start on a local model.
     private var showsLocalModels: Bool {
-        session.runsLocalModels(on: runOn) && newChoice.agent == .pi
+        newChoice.agent == .pi
     }
 
     /// The new chat's agent, model and effort: the user's pick, else this
     /// Mac's project default for a chat here.
     private var newChoice: ModelChoice {
-        if agent == .pi, session.runsLocalModels(on: runOn) {
+        if session.onlyLocalModels(on: runOn) || (agent == .pi && session.runsLocalModels(on: runOn)) {
             // A choice belongs to the device whose server has the model.
             let known = session.modelServers(on: runOn)
             let picked = [draftChoice, runOn == .mac ? defaultChoice : nil].compactMap { $0 }
@@ -1393,4 +1402,6 @@ private struct AgentDefaultKey: Equatable {
     let project: String?
     let place: Place
     let models: [ChatAgent: [ChatModel]]
+    let servers: [ModelServerRow]?
+    let accounts: [String]?
 }

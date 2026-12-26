@@ -122,7 +122,9 @@ const settingsPages = {
   'mcp-add': () => `<h3>MCP servers</h3>${sheet('Add a server', `<div class="s-form"><span>Name</span>${field('Issue tracker')}<span>Kind</span>${seg(['Web address', 'Command'], 0)}<span>Address</span>${field('https://mcp.example.com')}<span>Header</span><span class="row" style="gap:6px;flex-wrap:nowrap">${field('Authorization')}${field('•••••••••••')}</span><span>Projects</span>${popup('All projects')}</div><div class="label" style="margin-top:8px">Secret values go to the Keychain. Agents never see them.</div>`, btn('Cancel', 'secondary', { size: '' }).replace('<button', '<button data-ui="page:mcp"') + btn('Add Server', 'primary', { size: '' }), { width: 440 })}`,
   permissions: () => `<h3>Permissions</h3><p class="s-sub">What you allowed for good. Removing one means you’re asked again.</p>
     ${group('Website', row('Claude Code: Bash', 'Allowed 3 days ago', btn('Remove', 'plain')), row('Issue tracker: create_issue', 'Allowed 2 weeks ago', btn('Remove', 'plain')))}
-    ${group('Garden planner', row('Codex: shell', 'Allowed yesterday', btn('Remove', 'plain')))}`,
+    ${group('Garden planner', row('Codex: shell', 'Allowed yesterday', btn('Remove', 'plain')), row('<code>npm test</code>', 'For chats on Pi, in /home/user/garden', btn('Remove', 'plain')))}
+    <p class="label">An allowed command can still do anything the sandbox allows: the agent can change the files it runs.</p>
+    ${btn('Allow Command…')}`,
   mac: () => `<h3>This Mac</h3>
     ${group('', row('Aitvaras 1.4 is ready', 'You have 1.3', btn('Update', 'primary')), row('Update on its own', 'When no chat is running', sw(false)))}
     ${agents()}

@@ -234,7 +234,7 @@ class SharedSamplesTest {
         { TranscriptRowView(TranscriptRow(1u, item), { inputs }, NoActions) }
 
     private fun request(tool: String, detail: String, warnings: List<String> = emptyList(), always: Boolean = true, blocked: String? = null) =
-        card(TranscriptItem.Approval("r", "c", tool, "", detail, warnings, always, false, true, null, blocked))
+        card(TranscriptItem.Approval("r", "c", tool, "", detail, warnings, always, null, false, true, null, blocked))
 
     private fun step(number: Int, vararg spans: MdSpan) = MdBlock(0u, 1u, ListMarker("$number.", null), MdBlockKind.Paragraph(spans.toList()))
 

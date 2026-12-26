@@ -5030,7 +5030,11 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
     }));
     wait_on(&mut rx, || rows().is_some()).await;
     assert_eq!(rows(), Some(Vec::new()));
-    assert_eq!(models.asked().len(), asked);
+    // Nothing tells of a request that never comes, so it gets time to.
+    for _ in 0..50 {
+        assert_eq!(models.asked().len(), asked);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     let log = server.core.search_activity("model server".into(), 10).await;
     let hits = log.unwrap().hits;
     // The refused confirmation is in the log too.
@@ -5039,19 +5043,35 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
         4,
         "added, twice confirmed, taken back: {hits:?}"
     );
+    // Each names the device that asked.
+    let entries = server
+        .core
+        .store()
+        .read(|conn| aitvaras_store::activity::range(conn, 1, i64::MAX as u64))
+        .unwrap();
+    let asked_by = format!("from device {}", &device(2).to_hex()[..12]);
+    for hit in &hits {
+        let entry = entries.iter().find(|entry| entry.seq == hit.seq).unwrap();
+        let input = entry.provenance.input.as_deref();
+        assert!(input.is_some_and(|i| i.contains(&asked_by)), "{input:?}");
+    }
 }
 
 /// Without any account a new chat starts on a local model, but never on one
-/// that counts as cloud: nobody chose that.
+/// that counts as cloud, nor on an agent nobody set up while none answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_an_account_a_new_chat_starts_on_a_local_model() {
     #[derive(Debug)]
     struct One {
-        default: bool,
+        /// `None`: no server answers.
+        default: Option<bool>,
     }
     #[async_trait]
     impl aitvaras_chat::LocalModels for One {
         async fn list(&self) -> Vec<aitvaras_agents::ModelInfo> {
+            let Some(default) = self.default else {
+                return Vec::new();
+            };
             vec![aitvaras_agents::ModelInfo {
                 id: "s/small:4b".into(),
                 aliases: Vec::new(),
@@ -5059,7 +5079,7 @@ async fn without_an_account_a_new_chat_starts_on_a_local_model() {
                 description: String::new(),
                 efforts: Vec::new(),
                 default_effort: None,
-                default: self.default,
+                default,
                 more: false,
             }]
         }
@@ -5082,13 +5102,17 @@ async fn without_an_account_a_new_chat_starts_on_a_local_model() {
     let (server, _mac, _net) = pair(None, Duration::from_secs(60)).await;
     let project = general();
     let defaults = || server.core.new_chat_defaults(&project);
-    for default in [false, true] {
+    for default in [None, Some(false), Some(true)] {
         *server.launcher.local.lock().unwrap() = Some(Arc::new(One { default }));
         let found = defaults().await.unwrap();
-        let agent = if default { "pi" } else { "claude" };
-        assert_eq!(found.agent, agent);
-        assert_eq!(found.model == "s/small:4b", default);
+        assert_eq!(found.agent, "pi", "{default:?}");
+        let model = if default == Some(true) {
+            "s/small:4b"
+        } else {
+            ""
+        };
+        assert_eq!(found.model, model);
         // No reviewer reads along on a local model.
-        assert_eq!(found.mode == ChatMode::Ask, default);
+        assert_eq!(found.mode, ChatMode::Ask);
     }
 }

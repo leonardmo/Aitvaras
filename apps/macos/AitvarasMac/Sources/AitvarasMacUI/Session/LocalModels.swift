@@ -28,6 +28,12 @@ struct LocalModels {
         return any(in: servers) || servers.contains { $0.checking || $0.problem != nil }
     }
 
+    /// Only local models can run a chat there: Pi is there, but no agent is
+    /// set up. Not while that isn't known.
+    static func only(accounts: [AgentAccount]?, pi: BundledPi?) -> Bool {
+        pi?.found == true && accounts?.isEmpty == true
+    }
+
     /// Below the server's name when it lists no models.
     static func note(_ server: ModelServerRow) -> String? {
         if server.checking { return "Checking…" }

@@ -12,6 +12,7 @@ use std::time::Duration;
 use aitvaras_model::{
     ApprovalCard, ApprovalScope, CardState, CommandWarning, DecidedBy, Grant, IdSource,
     InvocationId, Mode, NotificationKind, Outcome, ProjectId, Provenance, Risk, Tool,
+    ToolDefinition, ToolError, ToolOutput,
 };
 use aitvaras_policy::{
     CallResult, DecisionError, Engine, FullAccess, PolicyError, ToolCall, ToolRegistry,
@@ -1359,6 +1360,162 @@ async fn a_stop_while_the_reviewer_judges_ends_the_call() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].outcome, Outcome::Cancelled);
     assert!(s.store.read(approvals::pending).unwrap().is_empty());
+}
+
+/// A tool that always asks, except where grants for other definitions cover
+/// it together.
+#[derive(Debug)]
+struct Covered {
+    definition: ToolDefinition,
+    by: Vec<ToolDefinition>,
+}
+
+#[async_trait::async_trait]
+impl Tool for Covered {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &serde_json::Value) -> String {
+        "Both parts".into()
+    }
+
+    fn covered_by(&self) -> Vec<ToolDefinition> {
+        self.by.clone()
+    }
+
+    async fn run(&self, _input: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput {
+            summary: "ran".into(),
+            detail: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_call_is_covered_only_by_every_grant_it_names() {
+    let s = setup(&[]).await;
+    fn part(name: &str) -> ToolDefinition {
+        FakeTool::new(name, Risk::Confirmable).definition().clone()
+    }
+    let both = ToolDefinition {
+        always_asks: true,
+        ..part("both")
+    };
+    let ask_as = async |project: Option<ProjectId>, definition: ToolDefinition| {
+        let call = ToolCall {
+            project,
+            ..s.call(&definition.name)
+        };
+        let tool = Arc::new(Covered {
+            definition,
+            by: vec![part("a"), part("b")],
+        });
+        let engine = s.engine.clone();
+        let id = s.invocation();
+        let before = s.entries().len();
+        let running = tokio::spawn(async move { engine.invoke_tool(id, tool, call).await });
+        let ran = s
+            .wait_until(|s| {
+                if s.entries().len() > before {
+                    return Some(true);
+                }
+                let waits = !s.store.read(approvals::pending).unwrap().is_empty();
+                waits.then_some(false)
+            })
+            .await;
+        if !ran {
+            let card = s.pending_card().await;
+            s.engine.deny(card.id, None).await.unwrap();
+        }
+        running.await.unwrap().unwrap();
+        ran
+    };
+    let ask = async |project: Option<ProjectId>| ask_as(project, both.clone()).await;
+    let grant = |name: &str, on: bool| {
+        let part = part(name);
+        let grant = Grant {
+            project: s.project,
+            tool: part.name.clone(),
+            definition_hash: part.hash(),
+        };
+        s.store.write(move |ctx| ctx.set_grant(&grant, on))
+    };
+    assert!(!ask(Some(s.project)).await);
+    grant("a", true).await.unwrap();
+    assert!(!ask(Some(s.project)).await, "one of two");
+    // Offered as one of its parts: that part's grant isn't enough.
+    assert!(!ask_as(Some(s.project), part("a")).await, "as one of two");
+    grant("b", true).await.unwrap();
+    assert!(ask(Some(s.project)).await);
+    assert!(matches!(
+        s.entries().last().unwrap().outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::Grant
+        }
+    ));
+    assert!(!ask(None).await, "no project, no grant");
+    assert!(!ask(Some(ProjectId::GENERAL)).await, "another project");
+    grant("a", false).await.unwrap();
+    assert!(!ask(Some(s.project)).await, "removed");
+}
+
+/// Entries count on the sandbox: a turn left outside it asks, however
+/// complete the list is, and so does a call made while Full access ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_covered_call_asks_once_full_access_ended_under_it() {
+    let s = setup(&[]).await;
+    let chat = a_chat();
+    let part = FakeTool::new("part", Risk::Confirmable)
+        .definition()
+        .clone();
+    let grant = Grant {
+        project: s.project,
+        tool: part.name.clone(),
+        definition_hash: part.hash(),
+    };
+    s.store
+        .write(move |ctx| ctx.set_grant(&grant, true))
+        .await
+        .unwrap();
+    // Offered as its only part, or as a whole that always asks.
+    let whole = ToolDefinition {
+        always_asks: true,
+        ..part.clone()
+    };
+    for definition in [part.clone(), whole] {
+        let call = |mode: Mode| {
+            let tool = Arc::new(Covered {
+                definition: definition.clone(),
+                by: vec![part.clone()],
+            });
+            let (engine, id) = (s.engine.clone(), s.invocation());
+            let call = s.in_chat("part", chat, mode);
+            tokio::spawn(async move { engine.invoke_tool(id, tool, call).await })
+        };
+        for (access, mode) in [
+            (Some(FullAccess::LeftOutside), Mode::Ask),
+            (Some(FullAccess::LeftOutside), Mode::Auto),
+            (Some(FullAccess::Until(0)), Mode::FullAccess),
+            (None, Mode::FullAccess),
+        ] {
+            s.engine.set_full_access(chat, access);
+            let asks = call(mode);
+            let card = s.pending_card().await;
+            assert!(card.once_only, "{access:?} {mode:?}");
+            s.engine.deny(card.id, None).await.unwrap();
+            assert!(matches!(
+                asks.await.unwrap().unwrap(),
+                CallResult::Denied { .. }
+            ));
+        }
+        // Inside again, the list counts.
+        s.engine.set_full_access(chat, None);
+        assert!(matches!(
+            call(Mode::Ask).await.unwrap().unwrap(),
+            CallResult::Succeeded(_)
+        ));
+    }
 }
 
 // MARK: Full access that changes while calls wait (D14)

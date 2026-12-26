@@ -55,6 +55,9 @@ class LocalModelsTest {
         assertEquals(false, LocalModels.any(null))
         assertEquals(false, LocalModels.any(listOf(modelServer(), modelServer(serverModel("a", unusable = "No tools")))))
         assertEquals(true, LocalModels.any(listOf(modelServer(), modelServer(serverModel("a")))))
+        // One that doesn't answer now may have one.
+        assertEquals(false, LocalModels.mayRun(listOf(modelServer(), modelServer(serverModel("a", unusable = "No tools")))))
+        assertEquals(true, LocalModels.mayRun(listOf(modelServer(problem = "Nothing answers."))))
     }
 
     @Test

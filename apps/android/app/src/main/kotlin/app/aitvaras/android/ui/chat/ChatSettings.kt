@@ -354,7 +354,9 @@ internal fun SettingsBody(settings: RunSettings) {
     SheetGroupTitle("Model", first = settings.onlyAgent)
     // Local models only show theirs: which one runs the chat is chosen there.
     var browsing by remember(settings.agent, settings.device) { mutableStateOf(settings.agent == ChatAgent.PI) }
-    val agents = listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX) + listOfNotNull(ChatAgent.PI.takeIf { browsing || LocalModels.runOn(settings.device) })
+    // An agent nobody set up there isn't offered; a chat that has one keeps it.
+    val cloud = if (LocalModels.only(settings.device?.details) && settings.agent == ChatAgent.PI) emptyList() else listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)
+    val agents = cloud + listOfNotNull(ChatAgent.PI.takeIf { browsing || LocalModels.runOn(settings.device) })
     Segments(agents.map { Option<ChatAgent?>(it, if (it == ChatAgent.PI) "Local" else it.title) }, if (browsing) ChatAgent.PI else settings.agent) {
         browsing = it == ChatAgent.PI
         if (it != null && it != ChatAgent.PI && it != settings.agent) settings.setAgent(it)

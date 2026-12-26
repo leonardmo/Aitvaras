@@ -251,7 +251,7 @@ fn codex_spec(policy: PermissionPolicy) -> LaunchSpec {
 fn pi_spec(policy: PermissionPolicy) -> LaunchSpec {
     let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
     spec.policy = policy;
-    spec.model_access = Some(aitvaras_testkit::record::pi_access(None));
+    spec.model_access = Some(aitvaras_testkit::record::pi_access());
     spec
 }
 

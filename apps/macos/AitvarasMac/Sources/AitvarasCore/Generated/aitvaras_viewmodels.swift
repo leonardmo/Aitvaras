@@ -5410,6 +5410,11 @@ public struct ApprovalCardView: Equatable, Hashable {
      * a project, and not for a call the reviewer stopped (D33).
      */
     public var canAllowForProject: Bool
+    /**
+     * The one command "Always allow" would store, exactly as it is stored
+     * (#543); `None` where it would allow the whole tool.
+     */
+    public var alwaysCommand: String?
     public var conversation: Bool
     /**
      * Why the Auto reviewer stopped this call (D33); `None` for a card
@@ -5454,7 +5459,11 @@ public struct ApprovalCardView: Equatable, Hashable {
         /**
          * Whether "Always allow in this project" can be offered: not without
          * a project, and not for a call the reviewer stopped (D33).
-         */canAllowForProject: Bool, conversation: Bool = false, 
+         */canAllowForProject: Bool, 
+        /**
+         * The one command "Always allow" would store, exactly as it is stored
+         * (#543); `None` where it would allow the whole tool.
+         */alwaysCommand: String? = nil, conversation: Bool = false, 
         /**
          * Why the Auto reviewer stopped this call (D33); `None` for a card
          * the policy asked for on its own.
@@ -5480,6 +5489,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.warnings = warnings
         self.projectName = projectName
         self.canAllowForProject = canAllowForProject
+        self.alwaysCommand = alwaysCommand
         self.conversation = conversation
         self.blocked = blocked
         self.unreviewed = unreviewed
@@ -5511,6 +5521,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 warnings: FfiConverterSequenceString.read(from: &buf), 
                 projectName: FfiConverterOptionString.read(from: &buf), 
                 canAllowForProject: FfiConverterBool.read(from: &buf), 
+                alwaysCommand: FfiConverterOptionString.read(from: &buf), 
                 conversation: FfiConverterBool.read(from: &buf), 
                 blocked: FfiConverterOptionString.read(from: &buf), 
                 unreviewed: FfiConverterOptionString.read(from: &buf), 
@@ -5528,6 +5539,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.warnings, into: &buf)
         FfiConverterOptionString.write(value.projectName, into: &buf)
         FfiConverterBool.write(value.canAllowForProject, into: &buf)
+        FfiConverterOptionString.write(value.alwaysCommand, into: &buf)
         FfiConverterBool.write(value.conversation, into: &buf)
         FfiConverterOptionString.write(value.blocked, into: &buf)
         FfiConverterOptionString.write(value.unreviewed, into: &buf)
@@ -7590,9 +7602,15 @@ public struct GrantRow: Equatable, Hashable {
     public var projectId: String
     public var projectName: String
     /**
-     * The tool as agents call it (`claude.Bash`, `notes.create`).
+     * The tool as agents call it (`claude.Bash`, `notes.create`), or the
+     * one command allowed, exactly as it is stored.
      */
     public var tool: String
+    /**
+     * For one command (#543): the project folder it is allowed in, for
+     * chats on Pi.
+     */
+    public var folder: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7601,12 +7619,18 @@ public struct GrantRow: Equatable, Hashable {
          * Pass it to Remove.
          */id: String, projectId: String, projectName: String, 
         /**
-         * The tool as agents call it (`claude.Bash`, `notes.create`).
-         */tool: String) {
+         * The tool as agents call it (`claude.Bash`, `notes.create`), or the
+         * one command allowed, exactly as it is stored.
+         */tool: String, 
+        /**
+         * For one command (#543): the project folder it is allowed in, for
+         * chats on Pi.
+         */folder: String? = nil) {
         self.id = id
         self.projectId = projectId
         self.projectName = projectName
         self.tool = tool
+        self.folder = folder
     }
 
     
@@ -7628,7 +7652,8 @@ public struct FfiConverterTypeGrantRow: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 projectId: FfiConverterString.read(from: &buf), 
                 projectName: FfiConverterString.read(from: &buf), 
-                tool: FfiConverterString.read(from: &buf)
+                tool: FfiConverterString.read(from: &buf), 
+                folder: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -7637,6 +7662,7 @@ public struct FfiConverterTypeGrantRow: FfiConverterRustBuffer {
         FfiConverterString.write(value.projectId, into: &buf)
         FfiConverterString.write(value.projectName, into: &buf)
         FfiConverterString.write(value.tool, into: &buf)
+        FfiConverterOptionString.write(value.folder, into: &buf)
     }
 }
 
@@ -20356,7 +20382,10 @@ public enum TranscriptItem: Equatable, Hashable {
          */warnings: [String], 
         /**
          * Whether "Always allow in this project" can be offered.
-         */canAllowForProject: Bool, answered: Bool, 
+         */canAllowForProject: Bool, 
+        /**
+         * The one command it would store instead, exactly as it is stored.
+         */alwaysCommand: String? = nil, answered: Bool, 
         /**
          * Whether its buttons work now.
          */actionable: Bool, 
@@ -20429,7 +20458,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 5: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
         )
         
-        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
+        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), alwaysCommand: try FfiConverterOptionString.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 7: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
@@ -20495,7 +20524,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterString.write(output, into: &buf)
             
         
-        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable,reviewing,blocked,unreviewed,label):
+        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,alwaysCommand,answered,actionable,reviewing,blocked,unreviewed,label):
             writeInt(&buf, Int32(6))
             FfiConverterString.write(request, into: &buf)
             FfiConverterOptionString.write(cardId, into: &buf)
@@ -20504,6 +20533,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterString.write(detail, into: &buf)
             FfiConverterSequenceString.write(warnings, into: &buf)
             FfiConverterBool.write(canAllowForProject, into: &buf)
+            FfiConverterOptionString.write(alwaysCommand, into: &buf)
             FfiConverterBool.write(answered, into: &buf)
             FfiConverterBool.write(actionable, into: &buf)
             FfiConverterOptionTypeReviewingView.write(reviewing, into: &buf)

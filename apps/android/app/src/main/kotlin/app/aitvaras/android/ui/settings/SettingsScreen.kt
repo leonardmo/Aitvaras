@@ -261,7 +261,13 @@ private fun Permissions(session: Session, back: () -> Unit) = SubPage("Permissio
     val grants = session.grants.rows
     if (grants.isEmpty()) item(key = "empty") { EmptyState("Nothing yet", "Always Allow on a card adds it here.") }
     for ((project, inside) in grants.groupBy { it.projectId }) group("project $project", inside.first().projectName, inside, { it.id }) { grant ->
-        ListRow(grant.tool, "Always allowed") { LineButton("Remove") { session.act { session.core.removeGrant(grant.id) } } }
+        ListRow(grant.tool, grant.folder?.let { "For chats on Pi, in $it" } ?: "Always allowed", mono = grant.folder != null) { LineButton("Remove") { session.act { session.core.removeGrant(grant.id) } } }
+    }
+    if (grants.any { it.folder != null }) item(key = "note") {
+        Text(
+            "An allowed command can still do anything the sandbox allows: the agent can change the files it runs.",
+            color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+        )
     }
 }
 

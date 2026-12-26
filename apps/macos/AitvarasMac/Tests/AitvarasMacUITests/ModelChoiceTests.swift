@@ -179,6 +179,10 @@ final class ModelChoiceTests: XCTestCase {
         XCTAssertEqual(LocalModels(servers: []).model(choice).state, .gone)
         XCTAssertFalse(LocalModels.any(in: [row([local("a", unusable: "No tools")])]))
         XCTAssertTrue(LocalModels.any(in: [row([local("a")])]))
+        let pi = BundledPi(version: "1", found: true)
+        XCTAssertTrue(LocalModels.only(accounts: [], pi: pi))
+        XCTAssertFalse(LocalModels.only(accounts: nil, pi: pi), "not known yet")
+        XCTAssertFalse(LocalModels.only(accounts: [], pi: BundledPi(version: "1", found: false)))
         // A new chat is held back only once it's sure that none can run it.
         XCTAssertTrue(LocalModels.mayRun(on: nil))
         XCTAssertTrue(LocalModels.mayRun(on: [row([local("a")])]))

@@ -44,7 +44,7 @@ struct SettingsPane: View {
         case .mcpServers:
             McpServersPage(model: model, projects: session.projects.rows)
         case .permissions:
-            PermissionsPage(model: model)
+            PermissionsPage(model: model, projects: session.projects.rows)
         case .thisMac:
             ThisMacPage(session: session)
         case .appearance:
@@ -277,6 +277,8 @@ struct SettingsRow<Control: View>: View {
     var highlighted = false
     /// A phrase in `label` drawn in bold, such as a button name to choose.
     var bold: String?
+    /// A command, which has to read exactly as it is.
+    var mono = false
     @ViewBuilder let control: Control
 
     private var labelText: Text {
@@ -291,7 +293,7 @@ struct SettingsRow<Control: View>: View {
         HStack(spacing: AitvarasTokens.Space.md) {
             VStack(alignment: .leading, spacing: 2) {
                 labelText
-                    .font(.system(size: AitvarasTokens.Text.body))
+                    .font(.system(size: AitvarasTokens.Text.body, design: mono ? .monospaced : .default))
                     .foregroundStyle(AitvarasTokens.Color.Text.primary)
                 if !hint.isEmpty {
                     Text(hint)

@@ -142,6 +142,11 @@ chip says what they are); arrow keys and Return work in them.
 - **Local models** are one row in the agent column, after the cloud agents, with
   the chip glyph instead of the cloud. It is there wherever Pi came with
   Aitvaras; the user picks a model, never "Pi".
+  - While no agent is set up on the chat's device it is the only row, and a new
+    chat starts there, also while no server answers: never on an agent nobody
+    set up. Once a server answers, the chip moves to its model.
+  - Full access chosen for a new chat goes when the user changes between a
+    local model and another agent, because only there it keeps the sandbox.
   - The model column has a heading per **model server** (`PickerTitle`, the
     server's name), in the order of the device's list. Only the servers of the
     device that runs the chat are listed.
