@@ -899,14 +899,25 @@ async fn a_waiting_message_follows_a_mark_set_during_the_turn() {
         into_turn(&s, chat, "the second page").await;
         assert!(agent.steered().is_empty());
         restrict(&s, chat).await;
-        if let Some(yes) = answer {
-            s.store
-                .write(move |ctx| restricted::answer(ctx, chat, yes))
-                .await
-                .unwrap();
-        }
         agent.steers.store(true, Ordering::SeqCst);
+        // Looked at without an answer: not yet, if it has the web.
         tool_finished(&agent);
+        if let Some(yes) = answer {
+            s.service.ask_about_sensitive(chat);
+            let card = question(&s).await;
+            if yes {
+                s.engine
+                    .approve(card.id, ApprovalScope::Once)
+                    .await
+                    .unwrap();
+            } else {
+                s.engine.deny(card.id, None).await.unwrap();
+            }
+            s.wait_until("the answer", |s| {
+                (s.chat(chat).mark.web == answer).then_some(())
+            })
+            .await;
+        }
         if goes_in {
             common::poll("the message", || agent.steered().len() == 1).await;
             continue;
