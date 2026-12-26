@@ -999,3 +999,67 @@ async fn what_a_command_plants_in_pis_folder_never_runs() {
         }
     }
 }
+
+/// A message into the running turn (chat.md, "A message into the running
+/// turn"): it never answers the open card, Pi reads it after the tool, once
+/// and in the same turn.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Pi"]
+async fn a_message_goes_into_the_running_turn() {
+    let world = World::new();
+    let script = vec![bash("sleep 2; cat notes.txt"), Reply::text("Both.")];
+    let mut pi = world.start(PermissionPolicy::Auto, script).await;
+    let (during_card, during_tool) = (steered(21), steered(22));
+    pi.send("Go on.").await;
+    let (card, ..) = pi.question().await.unwrap();
+    let input = TurnInput::text(during_card, "BLUE");
+    pi.agent.steer(input).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(pi.model.asked().len(), 1, "the card still waits");
+    pi.answer(&card, true).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let input = TurnInput::text(during_tool, "GREEN");
+    pi.agent.steer(input).await.unwrap();
+    assert!(pi.question().await.is_none());
+    assert_eq!(pi.outcome(), TurnOutcome::Completed);
+
+    let read = |id| {
+        let is = |event: &&AgentEvent| **event == AgentEvent::InputAccepted { input: id };
+        pi.events.iter().filter(is).count()
+    };
+    assert_eq!([read(during_card), read(during_tool)], [1, 1]);
+    assert_eq!(pi.finished().len(), 1);
+    let requests = pi.model.asked();
+    let last = requests.last().unwrap().to_string();
+    for word in ["BLUE", "GREEN"] {
+        assert_eq!(last.matches(word).count(), 1, "{word}");
+        assert!(last.rfind("remember the milk") < last.find(word), "{word}");
+    }
+    pi.end().await;
+}
+
+/// The same while Pi only writes: it reads the message after its answer,
+/// before the turn ends.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Pi"]
+async fn a_message_sent_while_pi_writes_is_read_in_the_turn() {
+    let world = World::new();
+    let late = Reply::Late(Duration::from_secs(2), "First.".into());
+    let script = vec![late, Reply::text("Second.")];
+    let mut pi = world.start(PermissionPolicy::Auto, script).await;
+    pi.send("Go on.").await;
+    pi.model.asked_times(1).await;
+    let input = TurnInput::text(steered(21), "BLUE");
+    pi.agent.steer(input).await.unwrap();
+    assert!(pi.question().await.is_none());
+    let accepted = AgentEvent::InputAccepted { input: steered(21) };
+    assert!(pi.events.contains(&accepted));
+    let requests = pi.model.asked();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].to_string().matches("BLUE").count(), 1);
+    pi.end().await;
+}
+
+fn steered(id: u128) -> InputId {
+    InputId(uuid::Uuid::from_u128(id))
+}
