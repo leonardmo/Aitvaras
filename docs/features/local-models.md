@@ -503,6 +503,10 @@ Built in the core (#509).
 
 ## Restricted chats
 
+The mark and every way out below are built in the core (#514). Sensitive
+memories, which set it, the user's question, lifting it and the apps follow;
+until then no chat is restricted.
+
 A chat that has received a sensitive memory may repeat it in any message, title
 or summary. Sensitive memories never reach a cloud model (D20), so neither does
 such a chat. It is **restricted**, with or without web access. So is a chat on a
@@ -533,6 +537,22 @@ whichever way it would get there:
 - **The Aitvaras chat can start over.** There is only one, so "a new chat" is no
   way out. **Proposal:** the user can start it again with an empty context. The
   old part stays restricted, and the user can still read it.
+
+**How it's kept.** One module decides (`aitvaras-store`, `restricted.rs`), and
+every way out goes through it:
+
+- The model is checked again right before a turn's text goes to the agent, after
+  everything for that turn has been read.
+- Text for another chat is handed over only after that chat's mark is stored. It
+  refuses if the model isn't local, or has web access without the user's yes.
+- A restricted chat runs without web access until the user says yes, also when
+  the setting is turned on later.
+- A keyword search restricts the local chat that gets a hit. For everyone else
+  the chat has no hits, not even by its title.
+- The owner signs the mark of a mirror. A copy without one counts as restricted.
+  Devices get restricted chats, their messages and Moves only in requests that an
+  older version doesn't know.
+- Restricted chats start no workers, because those run only on cloud agents.
 
 Not covered: what the agent writes into the project's files and commits, and
 what it sends out where the user let it: outside the sandbox, or through an MCP
