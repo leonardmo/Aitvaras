@@ -126,7 +126,13 @@ adds what it knows from the calls.
 - **Checks:** each test, lint or build command that was recognized, with
   passed or failed, failed ones first. When the result can't be told (a pipe,
   a background run), it says so instead of "passed".
-- **Warnings** of commands that ran (D30, D33).
+- **What needs a look**, in the risk color: a call that the reviewer would have
+  stopped (D33), with its reason, and how many commands with a warning failed
+  ("1 command with a warning failed: Deletes files").
+- **Other commands with a warning** (D30) in one quiet line: "2 commands deleted
+  files, 1 ran on another computer". They ran because the user allowed them, by
+  a card, an Always allow or the chat's mode, so they aren't red. No command
+  text here: each one with its warning is in the details.
 - **Not done:** steps of the plan that are still open.
 - **Memories changed**, as a count.
 

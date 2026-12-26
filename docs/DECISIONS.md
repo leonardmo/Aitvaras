@@ -566,8 +566,8 @@ format (UUIDv7) and ownership and version fields from the start.
 People who can't read shell commands still get approval cards, so each
 command comes with something they can judge.
 - **Warnings** come from fixed local rules: deletes files, runs something
-  downloaded, works outside the project folder, uses admin rights, rewrites
-  git history, sends data out. They're free and instant and show everywhere,
+  downloaded, works outside the project folder, runs on another computer, uses
+  admin rights, rewrites git history, sends data out. They're free and instant and show everywhere,
   in every mode, including Full access: on cards, on command rows and in the
   activity log.
 - **In Auto, warnings inform and the reviewer decides (D33).** A warning

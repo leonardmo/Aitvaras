@@ -189,6 +189,8 @@ The one entry for everything the user wants done.
   transcript. Their buttons share the row, the main one at the right; an
   "Always allow" is a quiet row below them. They stack when a label doesn't fit.
   For one command on Pi it names the command, with the note, as on the Mac.
+  The agent's reason and a long command look and are cut as on the Mac; **Show
+  all** is a row 48 dp high below the terminal.
   When several wait, each says "1 of 3", also those below the transcript.
   A decided card becomes one quiet line; a plan's has **Show** for its text.
 - **Activity panel, details and summary** are those of `activity-panel.md`, with

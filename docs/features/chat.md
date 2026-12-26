@@ -614,8 +614,13 @@ and the new chat's come back, the latter with what was picked for it.
   tools, and narrower grants push people to full access or to clicking
   through without reading. On Pi, which has no reviewer, it covers the one
   command shown ([local-models.md](local-models.md), "Ask and Auto").
+  Where the policy would ask again anyway, the card has no Always allow, so
+  no button stores something that does nothing (D14).
   Plain-language explanations and warnings on
   commands are what help people judge a request (D30, #126).
+- **A command's card starts with the agent's reason**, marked as the agent's own
+  words that nobody checked. A long command shows its first lines with Show all;
+  its warnings always show (`design/components/transcript-and-cards.md`).
 - **Command warnings** (D30) come from fixed rules in the core
   (`aitvaras-commands`) that parse the command as a shell would, so
   `grep rm` raises nothing and `sh -c "rm …"` does. They're found when the
@@ -624,6 +629,13 @@ and the new chat's come back, the latter with what was picked for it.
     every mode. Commands that ran without a card share one entry per turn
     ("Ran 14 commands", "1 deleted files") that unfolds to the ones with a
     warning; a command with a card has its own entry.
+  - A command that runs over `ssh` says "Runs on another computer" and the
+    name the command gives, instead of "Works outside the project folder". The
+    name is left out when it isn't a plain host name, or when options such as
+    `HostName` or `ProxyCommand` can lead somewhere else.
+  - A finished turn's summary counts them in one quiet line, without the
+    commands. Red there is only what the reviewer would have stopped, and
+    commands with a warning that failed.
   - Temporary folders don't count as outside the project. Uploads to this
     machine itself don't count as sending data out. A script's contents, or
     a command a program only builds while running, can't be seen.
