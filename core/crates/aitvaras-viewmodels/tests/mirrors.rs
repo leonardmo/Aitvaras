@@ -163,6 +163,9 @@ enum AttachmentFilter {
     Stop(Arc<Core>, ChatId),
     Legacy,
     Tamper,
+    /// Restricts the chat when its second page of rows is asked for, and
+    /// lists nothing from then on.
+    RestrictMidPull(Arc<std::sync::atomic::AtomicBool>),
 }
 
 async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
@@ -189,6 +192,7 @@ async fn peer_with_filter(
     let inbox = if let Some(filter) = filter {
         use aitvaras_viewmodels::remote::wire::{Action, AppMessage, Reply};
         let (forward, received) = tokio::sync::mpsc::channel(32);
+        let store = core.store().clone();
         tokio::spawn(async move {
             let mut inbox = inbox;
             while let Some(incoming) = inbox.recv().await {
@@ -213,6 +217,26 @@ async fn peer_with_filter(
                         }),
                     ) => Some(Response::Error {
                         message: "malformed app message".into(),
+                    }),
+                    (
+                        AttachmentFilter::RestrictMidPull(done),
+                        Some(AppMessage::MirrorRows {
+                            chat, after_seq, ..
+                        }),
+                    ) if after_seq > 0 => {
+                        let chat: ChatId = chat.parse().unwrap();
+                        store
+                            .write(move |ctx| aitvaras_store::restricted::restrict(ctx, chat))
+                            .await
+                            .unwrap();
+                        done.store(true, std::sync::atomic::Ordering::SeqCst);
+                        None
+                    }
+                    (
+                        AttachmentFilter::RestrictMidPull(done),
+                        Some(AppMessage::MirrorHeads { .. }),
+                    ) if done.load(std::sync::atomic::Ordering::SeqCst) => Some(Response::Error {
+                        message: "later".into(),
                     }),
                     (AttachmentFilter::Tamper, Some(AppMessage::StagedAttachmentChunk { .. })) => {
                         Some(Response::App {
@@ -529,6 +553,8 @@ async fn rows_out_of_order_and_twice_never_replace_newer_ones() {
     let head = move |rev: u64, rows: u64| Head {
         archived: Some(false),
         archive_sig: None,
+        mark: Some(Default::default()),
+        mark_sig: None,
         chat,
         owner: "ab".repeat(32),
         owner_name: "Laptop".into(),
@@ -634,6 +660,8 @@ async fn malformed_heads_are_skipped_and_the_rest_still_arrive() {
             let head = Head {
                 archived: Some(false),
                 archive_sig: None,
+                mark: Some(Default::default()),
+                mark_sig: None,
                 chat: own_claim,
                 owner: server_id,
                 owner_name: "Server".into(),
@@ -1527,6 +1555,8 @@ async fn a_relay_can_pass_chats_on_but_never_change_forge_or_bury_them() {
             let head = Head {
                 archived: Some(false),
                 archive_sig: None,
+                mark: Some(Default::default()),
+                mark_sig: None,
                 chat: fake,
                 owner: mac_id.clone(),
                 owner_name: "Mac".into(),
@@ -3915,3 +3945,6 @@ async fn tool_rows_name_their_files_only_where_the_files_are() {
     eventually(|| served.window().seqs() == [1, 2, 3]).await;
     assert_eq!(files(&served), (Vec::new(), Vec::new()), "served elsewhere");
 }
+
+#[path = "restricted/mirrors.rs"]
+mod restricted_chats;

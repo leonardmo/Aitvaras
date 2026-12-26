@@ -5104,6 +5104,9 @@ async fn without_an_account_a_new_chat_starts_on_a_local_model() {
         async fn offer(&self, _model: &str) -> aitvaras_chat::Offer {
             aitvaras_chat::Offer::Here
         }
+        async fn counts_as_local(&self, _model: &str) -> Option<bool> {
+            Some(true)
+        }
         async fn access(
             &self,
             _model: &str,

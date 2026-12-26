@@ -185,7 +185,7 @@ impl ChatService {
                 reply_to: None,
             },
         };
-        self.store_message(chat, message).await.map(|_| ())
+        self.store_message(chat, message, false).await.map(|_| ())
     }
 
     pub(super) async fn wake_conversations(self: &Arc<Self>) -> usize {
@@ -213,6 +213,9 @@ impl ChatService {
             .unwrap_or_default();
         let mut started = 0;
         for (record, id) in candidates {
+            if !self.wakes_now(&record).await {
+                continue;
+            }
             if self.automation(record, Action::Wake(id)).await.is_ok() {
                 started += 1;
             }

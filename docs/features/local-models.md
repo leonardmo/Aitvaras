@@ -534,6 +534,12 @@ Built in the core (#509).
 
 ## Restricted chats
 
+The mark, and what it means for a chat's own model, its web access, other
+agents and other devices, are built in the core (#514). Still open are the
+memories themselves ("Memories keep the flag" too), the user's question, lifting
+the mark and the apps. Nothing may set the mark before the memories keep their
+flag; until then no chat is restricted.
+
 A chat that has received a sensitive memory may repeat it in any message, title
 or summary. Sensitive memories never reach a cloud model (D20), so neither does
 such a chat. It is **restricted**, with or without web access. So is a chat on a
@@ -565,8 +571,38 @@ whichever way it would get there:
   way out. **Proposal:** the user can start it again with an empty context. The
   old part stays restricted, and the user can still read it.
 
+**How it's kept.** One module decides (`aitvaras-store`, `restricted.rs`), and
+every way out goes through it:
+
+- The model is checked again right before a turn's text goes to the agent, after
+  everything for that turn has been read.
+- Text for another chat is handed over only after that chat's mark is stored. It
+  refuses if the model isn't local, or has web access without the user's yes.
+- A restricted chat runs without web access until the user says yes, also when
+  the setting is turned on later. Aitvaras's own page tool and commands with
+  other hosts ask for the mark at each call.
+- A turn doesn't go to an agent that was started before the chat was restricted
+  with web access, or before its model counted as local. The next message starts
+  the agent again.
+- A new chat the agent proposes gets the mark with the message. If it would start
+  on a cloud model, the approval is refused and the card stays open.
+- While a model's server doesn't answer, nothing is sent to it. Messages from
+  restricted chats wait instead of failing, and so do queued messages and
+  wake-ups of a restricted chat. The user gets one notice.
+- A keyword search restricts the local chat that gets a hit. For everyone else
+  the chat has no hits, not even by its title.
+- The owner signs the mark of a mirror. If a copy comes without one, nobody can
+  say whether the chat is restricted: no agent gets its text, local ones too, and
+  it can't be continued until its owner has said so. A copy made before this
+  existed isn't restricted.
+  Devices get restricted chats, their messages and Moves only in requests that an
+  older version doesn't know.
+- Restricted chats start no workers, because those run only on cloud agents.
+
 Not covered: what the agent writes into the project's files and commits, and
 what it sends out where the user let it: outside the sandbox, or through an MCP
-server's tool. The warning for leaving the sandbox says so. Neither is what a
-cloud agent in Full access finds in Aitvaras's own files, because it runs
-without a sandbox.
+server's tool. The warning for leaving the sandbox says so. Commands inside it
+still reach GitHub, the package registries and the hosts the user allowed in the
+project, as in every chat without web access. Also not covered is what a cloud
+agent in Full access finds in Aitvaras's own files, because it runs without a
+sandbox.

@@ -58,14 +58,16 @@ expression: messages
   },
   {
     "type": "mirrorHeads",
-    "after": "c"
+    "after": "c",
+    "marks": true
   },
   {
     "type": "mirrorRows",
     "chat": "c",
     "hops": 1,
     "since": 4,
-    "afterSeq": 10
+    "afterSeq": 10,
+    "marks": true
   },
   {
     "type": "mirrorsChanged"

@@ -22,6 +22,7 @@ use aitvaras_policy::{
 };
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
+use aitvaras_store::restricted::Mark;
 use aitvaras_store::turns::{self, AttemptKind, TriggerKind};
 use aitvaras_store::{Change, Store, StoreError, approvals, drafts, moves, ops, usage};
 use aitvaras_tools::{CallState, LaunchConnection};
@@ -48,6 +49,7 @@ mod changes;
 mod mail;
 mod overlap;
 mod pulse;
+mod restricted;
 mod worktrees;
 pub use overlap::Sibling;
 pub use pulse::{Stuck, StuckKind};
@@ -74,6 +76,9 @@ pub struct StartOptions {
     pub model: Option<String>,
     /// The effort; `None` takes the project's last choice.
     pub effort: Option<String>,
+    /// The mark of the chat its first message comes from: this one gets it
+    /// too, and doesn't start on a model that isn't allowed that text.
+    pub mark: Mark,
 }
 
 /// A message not sent yet (chat.md, "Drafts").
@@ -267,6 +272,8 @@ struct Session {
     /// The process began a new CLI session and took no message yet. The CLI
     /// may have named the session, but has no conversation to resume.
     untouched: AtomicBool,
+    /// [`Launched::local`] of the running agent.
+    launched_local: AtomicBool,
     /// Stop and continue is at work.
     stopping: AtomicBool,
     /// The project instructions the running agent was started with. A turn
@@ -703,6 +710,8 @@ pub struct ChatService {
     forge: Arc<Mutex<crate::git::Forge>>,
     /// Due triggers that couldn't fire yet, and when to try them again.
     trigger_waits: Mutex<HashMap<uuid::Uuid, flow::TriggerWait>>,
+    /// Restricted chats that wait for a local model, and when to look again.
+    local_waits: Mutex<HashMap<ChatId, u64>>,
     /// Every chat's attachments; by default next to the workspace.
     attachments: std::sync::OnceLock<Attachments>,
     /// One model-list read at a time (#282).
@@ -751,6 +760,7 @@ impl ChatService {
             worktree_home: std::sync::OnceLock::new(),
             forge,
             trigger_waits: Mutex::new(HashMap::new()),
+            local_waits: Mutex::new(HashMap::new()),
             attachments: std::sync::OnceLock::new(),
             models_refresh: tokio::sync::Mutex::new(()),
         })
@@ -1088,6 +1098,7 @@ impl ChatService {
         let mode = options.mode;
         self.check_account(&backend).await?;
         let (model, effort) = self.new_chat_model(project, &backend, options).await?;
+        self.check_start(&backend, &model, options.mark).await?;
         if creator.is_some()
             && (mode.is_none()
                 || model.is_empty()
@@ -1123,6 +1134,7 @@ impl ChatService {
         chat.model = model;
         chat.effort = effort;
         let registered = worktree.clone();
+        let mark = options.mark;
         let brief = creator.map(|source| (source, text.clone()));
         let created = self
             .store
@@ -1131,6 +1143,7 @@ impl ChatService {
                     return Err(StoreError::NotFound("project"));
                 }
                 chats::create(ctx, &chat)?;
+                aitvaras_store::restricted::inherit(ctx, id, mark)?;
                 chats::request_initial_title(ctx, id)?;
                 let queued = if let Some((source, brief)) = brief {
                     Some(aitvaras_store::workers::record_start(
@@ -1275,6 +1288,9 @@ impl ChatService {
         }
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
+        }
+        if !record.status.is_active() {
+            self.check_next_model(&record).await?;
         }
         if record.status.is_active()
             && matches!(opening, Opening::User)
@@ -1987,7 +2003,11 @@ impl ChatService {
         answer: &str,
     ) -> Option<crate::title::ChatName> {
         use aitvaras_review::Model;
-        let launch = self.launcher.reviewer(&session.backend, &session.model())?;
+        let model = session.model();
+        self.check_restricted(session.chat, &session.backend, &model)
+            .await
+            .ok()?;
+        let launch = self.launcher.reviewer(&session.backend, &model)?;
         let project = session.project;
         let wanted = self
             .read(move |store| store.read(|conn| aitvaras_tools::glyphs::wanted(conn, project)))
@@ -2498,6 +2518,7 @@ impl ChatService {
                     || *lock(&session.launched_instructions) != instructions
                     || *lock(&session.launched_hosts) != hosts
                     || !usable
+                    || (record.mark.restricted && !session.launched_local.load(Ordering::SeqCst))
                     || new_title_grant)
             {
                 self.detach(&session).await;
@@ -2571,6 +2592,16 @@ impl ChatService {
             .catch_up
             .clone()
             .map(|note| (turn_input.id, note));
+        // Last, so nothing that came into the chat meanwhile goes out with
+        // this turn: every text for the agent has been read by now.
+        if let Err(error) = self.check_turn(&session).await {
+            if session.is_current(turn) {
+                let notice = Marker::Notice(error.to_string());
+                self.end_turn(&session, Some(notice), ChatStatus::Failed)
+                    .await;
+            }
+            return;
+        }
         let sent = agent.send(turn_input).await;
         if sent.is_ok() && session.is_current(turn) {
             lock(&session.overlaps)
@@ -2788,6 +2819,9 @@ impl ChatService {
             reviewer: self.gateway_reviewer(session, &cwd, &record.running_model().0),
             model: record.running_model().0,
             effort: record.running_model().1,
+            // As it is now: a restricted chat's agent starts only on a local
+            // model. Unreadable counts as restricted.
+            mark: current.as_ref().map_or(Mark::UNKNOWN, |now| now.mark),
         };
         // As the sandbox knows it: the hook guard and the overlap warnings
         // compare with it.
@@ -2800,6 +2834,7 @@ impl ChatService {
             agent,
             connection,
             missing_tools,
+            local,
         } = self
             .launcher
             .launch_chat(session.kind, &launch_cwd, start, mode, &launch)
@@ -2836,6 +2871,7 @@ impl ChatService {
         lock(&session.wakeup_calls).clear();
         lock(&session.own_wakeups).clear();
         *lock(&session.launched) = Some(mode);
+        session.launched_local.store(local, Ordering::SeqCst);
         *lock(&session.launched_model) = Some(record.running_model());
         session
             .untouched
@@ -2897,10 +2933,14 @@ impl ChatService {
     /// The user's "Web access" setting (D36). A change restarts the agent
     /// at the next turn, as a new mode does. Off if it can't be read.
     async fn web_access(&self) -> bool {
+        self.web_setting().await.unwrap_or(false)
+    }
+
+    async fn web_setting(&self) -> Result<bool, StoreError> {
         let id = aitvaras_model::settings::id::WEB_ACCESS;
         self.read(move |store| store.read(|conn| aitvaras_store::settings::value(conn, id, None)))
             .await
-            .is_ok_and(|on| on == true)
+            .map(|on| on == true)
     }
 
     /// What the user tells agents in this project. Unreadable counts as
@@ -4336,6 +4376,7 @@ impl ChatService {
             mode: Mutex::new(LiveMode::of(record)),
             launched_model: Mutex::new(None),
             untouched: AtomicBool::new(false),
+            launched_local: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             launched_instructions: Mutex::default(),
             launched_hosts: Mutex::default(),

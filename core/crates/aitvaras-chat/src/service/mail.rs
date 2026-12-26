@@ -6,16 +6,22 @@ use aitvaras_store::conversation;
 impl ChatService {
     /// Serialize with the reducer. Never let a cancelled RPC drop the
     /// in-memory reservation after SQLite has accepted its write.
+    /// `restricted`: the message comes from a restricted chat.
     pub async fn store_message(
         self: &Arc<Self>,
         chat: ChatId,
         message: Message,
+        restricted: bool,
     ) -> Result<Status, ChatError> {
         let service = self.clone();
         self.runtime
             .spawn(async move {
                 let record = service.record(chat).await?;
                 let session = service.session(&record, parse_agent(&record.agent)?);
+                let admits = match restricted && chat != message.source {
+                    true => Some(service.admits(&record).await),
+                    false => None,
+                };
                 let mut state = session.state.lock().await;
                 service.flush(&session, &mut state).await?;
                 let length = state.base + state.transcript.rows().len() as u64;
@@ -23,6 +29,9 @@ impl ChatService {
                 let (status, added) = service
                     .store
                     .write(move |ctx| {
+                        if let Some(admits) = admits {
+                            admits(ctx)?;
+                        }
                         let added = conversation::find(ctx.conn(), chat, stored.id)?.is_none();
                         let status = conversation::insert(ctx, chat, length, &stored)?;
                         Ok((status, added))

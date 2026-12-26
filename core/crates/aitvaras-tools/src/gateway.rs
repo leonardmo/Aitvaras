@@ -478,9 +478,9 @@ impl Inner {
             .map_err(|_| StoreError::Closed)?
     }
 
-    /// Whether web access (D36) is on now.
-    pub(crate) async fn web_access(&self) -> bool {
-        self.read(|store| Ok(crate::network::web_access(store)))
+    /// Whether the chat has web access (D36) now.
+    pub(crate) async fn web_access(&self, chat: Option<aitvaras_model::ChatId>) -> bool {
+        self.read(move |store| Ok(crate::network::web_access(store, chat)))
             .await
             .unwrap_or(false)
     }
