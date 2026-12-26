@@ -205,8 +205,8 @@ fun RequestCard(
         add(CardButton("Deny", ButtonKind.Secondary) { deny() })
         add(CardButton(if (conversation) "Allow between chats" else "Allow once", ButtonKind.Primary) { approve(false) })
     },
-    inputs, open = open,
-) { RequestBody(request) }
+    inputs, open = open, said = request.shown(inputs.showsAll).second,
+) { RequestBody(request, inputs.showsAll) { inputs.showsAll = !inputs.showsAll } }
 
 /** "Reviewing, quick check 0:03", counting up. */
 @Composable

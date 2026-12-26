@@ -258,7 +258,7 @@ class ScreensTest {
             AitvarasTheme(dark = false) {
                 Box(Modifier.fillMaxSize()) {
                     Box(Modifier.align(Alignment.BottomCenter).offset(y = -taken.value.dp).cardRoom { (header + taken.value).dp.roundToPx() }) {
-                        Column(Modifier.verticalScroll(rememberScrollState())) { RequestCard(request, "Website on Server", false, CardInputs(), deny = {}, approve = {}) }
+                        Column(Modifier.verticalScroll(rememberScrollState())) { RequestCard(request, "Website on Server", false, CardInputs().apply { showsAll = true }, deny = {}, approve = {}) }
                     }
                 }
             }

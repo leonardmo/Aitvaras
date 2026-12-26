@@ -47,7 +47,7 @@ final class SharedSamplesTests: XCTestCase {
         }
         let cards = GallerySample.cards
         for (name, index) in [
-            "command": 0, "risky": 1, "outside-sandbox": 2, "stopped-by-reviewer": 3, "question": 6, "plan": 7,
+            "command": 0, "risky": 1, "long": 2, "outside-sandbox": 3, "stopped-by-reviewer": 5, "question": 8, "plan": 9,
         ] {
             all["cards-\(name)"] = (AnyView(AskCard(content: cards[index].0, inputs: cards[index].1)), 760)
         }

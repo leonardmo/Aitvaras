@@ -10,7 +10,7 @@ const btn = (label, kind = 'secondary') => `<button class="btn ${kind}">${label}
 export const card = (iconName, title, body, actions = '', { tone = 'needs', sub = '', says = '', cls = '' } = {}) => {
   const waits = tone === 'needs' || tone === 'risk';
   return `<div class="card ask ${waits ? 'needs needs-row' : ''} ${tone === 'risk' ? 'risky' : ''} ${cls}" ${waits ? 'aria-label="Needs you"' : ''}>
-    <div class="ask-head"><span class="ask-tile ${tone}">${ic(iconName, 17)}</span><div class="ask-title">${says ? `<span class="ask-wants">${sub ? `${title}, ${sub}` : title}</span><b>“${says}”</b><span>In the agent’s words, not checked</span>` : `<b>${title}</b>${sub ? `<span>${sub}</span>` : ''}`}</div></div>
+    <div class="ask-head"><span class="ask-tile ${tone}">${ic(iconName, 17)}</span><div class="ask-title">${says ? `<span class="ask-wants">${sub ? `${title}. ${sub}` : title}</span><b>“${says}”</b><span>In the agent’s words, not checked</span>` : `<b>${title}</b>${sub ? `<span>${sub}</span>` : ''}`}</div></div>
     ${body ? `<div class="ask-body">${body}</div>` : ''}
     ${actions ? `<div class="ask-foot">${actions}</div>` : ''}</div>`;
 };

@@ -5,6 +5,7 @@ import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Placed
 import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.session.TurnFacts
+import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.session.cardCount
 import app.aitvaras.android.session.place
@@ -94,6 +95,7 @@ class SharedTurnsTest {
                 files = case.getInt("files").toUInt(), narration = if (case.has("narration")) case.getString("narration") else null,
                 startedMs = 1_000uL, stoppedMs = 1_000uL + case.getLong("worked").toULong() * 1_000uL,
                 commands = case.optInt("commands").toUInt(), memories = case.optInt("memories").toUInt(), alerts = case.optJSONArray("alerts").map { it as String },
+                warned = if (case.has("warned")) case.getString("warned") else null,
                 changes = case.optJSONArray("changes").map { change -> (change as JSONArray).let { FileChange(it.getString(0), it.number(1), it.number(2)) } },
                 checks = case.optJSONArray("checks").map { check -> (check as JSONArray).let { CheckResult(it.getString(0), if (it.isNull(1)) null else it.getBoolean(1)) } },
             )
@@ -101,6 +103,25 @@ class SharedTurnsTest {
             assertEquals(name, if (case.isNull("said")) null else case.getString("said"), TurnWords.narration(turn))
             assertEquals(name, case.getString("meta"), TurnFacts.meta(turn, 0))
             assertEquals(name, case.getJSONArray("facts").map { it as String }, TurnFacts.of(turn).map(::line))
+        }
+    }
+
+    @Test
+    fun theSameRequestReadsTheSame() {
+        val requests = cases.getJSONArray("requests").map { it as JSONObject }
+        assertTrue(requests.isNotEmpty())
+        for (case in requests) {
+            val name = case.getString("name")
+            val input = case.getJSONObject("input")
+            val warnings = case.optJSONArray("warnings").map { it as String }
+            val content = RequestContent.of(case.getString("tool"), "", input.toString(), warnings)
+            fun text(key: String) = if (case.isNull(key)) null else case.getString(key)
+            assertEquals(name, text("title"), content.title)
+            assertEquals(name, text("command") to text("reason"), content.shown(all = false))
+            assertEquals(name, text("more"), content.more)
+            assertEquals(name, warnings, content.warnings)
+            assertEquals(name, input.getString("command"), content.shown(all = true).first)
+            assertEquals(name, null, content.detail)
         }
     }
 

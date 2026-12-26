@@ -15,6 +15,9 @@ class CardInputs {
     /** The user answered; the device hasn't said so yet. The buttons rest until then. */
     var sent by mutableStateOf(false)
 
+    /** A long command and its reason show whole. */
+    var showsAll by mutableStateOf(false)
+
     fun isPicked(option: String, question: QuestionView) = option in picks[question.id].orEmpty()
 
     fun typed(question: QuestionView) = typed[question.id].orEmpty()

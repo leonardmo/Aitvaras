@@ -80,7 +80,7 @@ struct TurnSummary: View {
     // MARK: Facts
 
     struct Fact: Equatable {
-        enum Kind: Equatable { case files, file(preview: Bool), passed, failed, unknown, alert, open, memory }
+        enum Kind: Equatable { case files, file(preview: Bool), passed, failed, unknown, alert, warned, open, memory }
         var kind: Kind
         var text: String
         var added: UInt32?
@@ -88,7 +88,7 @@ struct TurnSummary: View {
     }
 
     static func facts(_ activity: TurnActivity) -> [Fact] {
-        files(activity) + checks(activity) + alerts(activity) + open(activity) + memories(activity)
+        files(activity) + checks(activity) + alerts(activity) + warned(activity) + open(activity) + memories(activity)
     }
 
     private static func files(_ activity: TurnActivity) -> [Fact] {
@@ -129,7 +129,12 @@ struct TurnSummary: View {
     }
 
     private static func alerts(_ activity: TurnActivity) -> [Fact] {
-        cut(activity.alerts.map { Fact(kind: .alert, text: $0) }, Fact(kind: .alert, text: "with a warning"))
+        cut(activity.alerts.map { Fact(kind: .alert, text: $0) }, Fact(kind: .alert, text: "need a look"))
+    }
+
+    /// Allowed by the user, so counted in one quiet line; which ones is in the details.
+    private static func warned(_ activity: TurnActivity) -> [Fact] {
+        activity.warned.map { [Fact(kind: .warned, text: $0)] } ?? []
     }
 
     private static func open(_ activity: TurnActivity) -> [Fact] {
@@ -180,7 +185,7 @@ private struct FactLine: View {
                     Text(verbatim: RequestContent.visible(fact.text))
                         .foregroundStyle(isQuiet ? Tokens.Color.Text.secondary : fact.kind == .alert ? Tokens.Color.Risk.text : Tokens.Color.Text.primary)
                         .truncationMode(.middle)
-                        .lineLimit(fact.kind == .alert ? 3 : 1)
+                        .lineLimit(fact.kind == .alert || fact.kind == .warned ? 3 : 1)
                         .fixedSize(horizontal: false, vertical: true)
                         .help(RequestContent.visible(fact.text))
                 }
@@ -197,7 +202,7 @@ private struct FactLine: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var isQuiet: Bool { fact.kind == .unknown || fact.kind == .file(preview: false) || fact.kind == .memory }
+    private var isQuiet: Bool { fact.kind == .unknown || fact.kind == .file(preview: false) || fact.kind == .warned || fact.kind == .memory }
 
     private var symbol: String? {
         switch fact.kind {
@@ -206,7 +211,7 @@ private struct FactLine: View {
         case .passed: "checkmark.circle"
         case .failed: "xmark.circle"
         case .unknown: "questionmark.circle"
-        case .alert: "exclamationmark.shield"
+        case .alert, .warned: "exclamationmark.shield"
         case .open: "circle"
         case .memory: "lightbulb"
         }

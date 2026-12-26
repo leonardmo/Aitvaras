@@ -342,11 +342,11 @@ final class TurnPanelTests: XCTestCase {
             FileChange(path: "a.rs", added: 1, removed: 1), FileChange(path: "b.rs", added: nil, removed: nil),
         ]
         activity.checks = [CheckResult(command: "make test", passed: nil), CheckResult(command: "make lint", passed: false)]
-        activity.alerts = ["rm -rf target: Deletes files"]
+        activity.alerts = ["1 command with a warning failed: Deletes files"]
         let facts = TurnSummary.facts(activity)
         XCTAssertEqual(facts.map(\.text), [
             "2 files changed", "a.rs", "b.rs", "make lint: failed", "make test: ran, result not known",
-            "rm -rf target: Deletes files", "Not done: Summarize",
+            "1 command with a warning failed: Deletes files", "Not done: Summarize",
         ])
         XCTAssertNil(facts[0].added)
         XCTAssertNil(facts[2].added)

@@ -119,7 +119,7 @@ class LayoutTest {
     }
 
     private val request = RequestContent(
-        R.drawable.sym_terminal, "Run a command", "Checks whether the tests still pass", command = "cargo nextest run --workspace --locked --no-fail-fast",
+        R.drawable.sym_terminal, "Run a command", said = "Checks whether the tests still pass", command = "cargo nextest run\n  --workspace\n  --locked\n  --no-fail-fast",
         warnings = listOf("Writes outside the project"),
     )
 

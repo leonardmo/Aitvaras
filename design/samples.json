@@ -17,6 +17,7 @@
     "states": {
       "command": "A command",
       "risky": "A risky command",
+      "long": "A long command, cut",
       "outside-sandbox": "A command outside the sandbox",
       "stopped-by-reviewer": "Stopped by the Auto reviewer",
       "question": "A question, one answer picked",

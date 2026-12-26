@@ -6,8 +6,11 @@ import Foundation
 struct RequestContent: Equatable {
     var symbol = "wrench.adjustable"
     var title: String
-    /// One secondary line: the agent's own reason, or the place.
+    /// One secondary line: what it is about, such as the file.
     var reason: String?
+    /// Why the agent wants to run a command, in its own words. A claim: the
+    /// card marks it as one (D19).
+    var said: String?
     /// The whole command, in its terminal.
     var command: String?
     /// The rest of the input, in mono.
@@ -34,6 +37,37 @@ struct RequestContent: Equatable {
 
     /// The longest command a button names itself.
     static let longestOnButton = 32
+
+    /// How much of a command and of a reason shows before Show all.
+    static let mostLines = 3
+    static let mostOfCommand = 200
+    static let mostOfReason = 160
+
+    /// The start of a longer text; nil when it shows whole.
+    static func cut(_ text: String, most: Int) -> String? {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let start = lines.prefix(mostLines).joined(separator: "\n").unicodeScalars.prefix(most)
+        guard start.count < text.unicodeScalars.count else { return nil }
+        var shown = String(String.UnicodeScalarView(start))
+        while shown.last?.isWhitespace == true { shown.removeLast() }
+        return shown + "…"
+    }
+
+    /// The command and the reason as the card shows them.
+    func shown(all: Bool) -> (command: String?, said: String?) {
+        guard !all else { return (command, said) }
+        return (
+            command.map { Self.cut($0, most: Self.mostOfCommand) ?? $0 },
+            said.map { Self.cut($0, most: Self.mostOfReason) ?? $0 })
+    }
+
+    /// What the button that shows the rest says; nil when nothing is cut.
+    var more: String? {
+        let cut = shown(all: false)
+        guard cut.command != command || cut.said != said else { return nil }
+        let lines = command.map { $0.split(separator: "\n", omittingEmptySubsequences: false).count } ?? 0
+        return lines > Self.mostLines ? "Show all \(lines) lines" : "Show all"
+    }
 
     var risky: Bool { alwaysRisky || !warnings.isEmpty || stopped != nil }
 
@@ -83,8 +117,8 @@ struct RequestContent: Equatable {
             // Both keys at once is odd: the second one stays in the detail.
             if line == Self.commandLine(input["cmd"]) { input["cmd"] = nil }
             for key in ["reason", "description"] {
-                if reason == nil, let text = input[key] as? String, !text.isEmpty, !text.contains("\n") {
-                    reason = Self.visible(text)
+                if said == nil, let text = input[key] as? String, let line = Self.oneLine(text) {
+                    said = line
                     input[key] = nil
                 }
             }
@@ -149,6 +183,13 @@ struct RequestContent: Equatable {
             let plain = !argument.isEmpty && !argument.contains { $0.isWhitespace || "'\"\\$`|&;<>()*?".contains($0) }
             return plain ? argument : "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
         }.joined(separator: " ")
+    }
+
+    /// Line breaks and other gaps become one space, so a reason can't set
+    /// itself apart from the card. Nil when nothing is left.
+    private static func oneLine(_ text: String) -> String? {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        return words.isEmpty ? nil : visible(words.joined(separator: " "))
     }
 
     private static func lines(_ input: [String: Any]) -> String {
