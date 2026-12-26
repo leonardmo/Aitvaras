@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use aitvaras_agents::{AgentEvent, AgentKind, ModelInfo, Role};
-use aitvaras_chat::ChatError;
+use aitvaras_chat::{ChatError, SendTiming, Sent};
 use aitvaras_model::conversation::{Draft, Kind, Message, Status, grants};
 use aitvaras_model::{ApprovalCard, ApprovalScope, ChatId, Mode, ProjectId};
 use aitvaras_store::chats::{self, ChatStatus, NewChat};
@@ -794,4 +794,141 @@ async fn a_moving_chat_keeps_its_mark() {
         Err(ChatError::Moving)
     ));
     assert!(s.chat(chat).mark.restricted);
+}
+
+/// A running turn on a local model whose agent takes messages. `web`: it was
+/// started with web access.
+async fn taking(web: bool) -> (Setup, Arc<FakeLauncher>, ChatId, Arc<FakeAgent>) {
+    let (s, fake, chat, _) = local_chat().await;
+    if !web {
+        restrict(&s, chat).await;
+    }
+    s.service.send(chat, "go on").await.unwrap();
+    if !web {
+        common::poll("the launch", || fake.launched() == 2).await;
+    }
+    let agent = fake.latest();
+    agent.steers.store(true, Ordering::SeqCst);
+    wait_sent(&agent, if web { 2 } else { 1 }).await;
+    (s, fake, chat, agent)
+}
+
+async fn into_turn(s: &Setup, chat: ChatId, text: &str) {
+    let sent = s
+        .service
+        .send_with(chat, text, Vec::new(), SendTiming::IntoTurn)
+        .await;
+    assert!(matches!(sent.unwrap(), Sent::Queued(_)));
+}
+
+fn tool_finished(agent: &FakeAgent) {
+    agent.emit(AgentEvent::ToolFinished {
+        call: "call".into(),
+        status: aitvaras_agents::ToolStatus::Succeeded,
+        output: serde_json::Value::Null,
+    });
+}
+
+/// The turn got sensitive text while its agent has web access: what the user
+/// sends now waits for a turn without.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waits_when_the_running_turn_has_the_web() {
+    let (s, fake, chat, agent) = taking(true).await;
+    assert!(s.service.takes_messages(&s.chat(chat)));
+    restrict(&s, chat).await;
+    assert!(!s.service.takes_messages(&s.chat(chat)));
+    into_turn(&s, chat, "the second page").await;
+    assert!(!s.queue(chat)[0].into_turn);
+    agent.end_turn();
+    common::poll("the next launch", || fake.launched() == 2).await;
+    wait_sent(&fake.latest(), 1).await;
+    assert!(agent.steered().is_empty());
+}
+
+/// The user said yes to web access with sensitive text, so the running turn
+/// still takes messages. After a no it doesn't.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_answer_about_the_web_decides_for_the_running_turn_too() {
+    for yes in [true, false] {
+        let (s, _fake, chat, agent) = taking(true).await;
+        restrict(&s, chat).await;
+        s.store
+            .write(move |ctx| restricted::answer(ctx, chat, yes))
+            .await
+            .unwrap();
+        into_turn(&s, chat, "the second page").await;
+        if yes {
+            common::poll("the message", || agent.steered().len() == 1).await;
+        } else {
+            tool_finished(&agent);
+            assert!(!s.queue(chat)[0].into_turn);
+            assert!(agent.steered().is_empty());
+        }
+    }
+}
+
+/// The running model stopped counting as local: it gets nothing more, also
+/// when the agent asks for the next step.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_never_goes_into_a_turn_on_a_model_that_became_cloud() {
+    let (s, fake, chat, agent) = taking(false).await;
+    into_turn(&s, chat, "one").await;
+    common::poll("the first message", || agent.steered().len() == 1).await;
+    agent.read_steered();
+    s.wait_until("the first message is read", |s| {
+        s.queue(chat).is_empty().then_some(())
+    })
+    .await;
+
+    fake.counts_local.store(false, Ordering::SeqCst);
+    into_turn(&s, chat, "two").await;
+    tool_finished(&agent);
+    end(&s, chat, &agent).await;
+    assert!(
+        agent.steered().is_empty(),
+        "nothing while it is a cloud model"
+    );
+    assert_eq!(s.queue(chat).len(), 1, "it waits");
+}
+
+/// A CLI that goes on with a message by itself doesn't either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_carried_message_starts_nothing_on_a_model_that_became_cloud() {
+    let (s, fake, chat, agent) = taking(false).await;
+    into_turn(&s, chat, "one").await;
+    common::poll("the message", || agent.steered().len() == 1).await;
+    fake.counts_local.store(false, Ordering::SeqCst);
+    agent.end_turn_carrying();
+    common::poll("the agent to end", || {
+        agent.shut_down.load(Ordering::SeqCst)
+    })
+    .await;
+    assert_eq!(s.queue(chat).len(), 1);
+}
+
+/// Its server went away during the turn: the message waits, and goes out
+/// once when the model is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_into_the_turn_waits_while_the_model_server_is_away() {
+    let (s, fake, chat, agent) = taking(false).await;
+    fake.silent.store(true, Ordering::SeqCst);
+    into_turn(&s, chat, "the second page").await;
+    tool_finished(&agent);
+    end(&s, chat, &agent).await;
+    s.wait_until("the note", |s| {
+        format!("{:?}", s.rows(chat))
+            .contains(restricted::NEEDS_LOCAL)
+            .then_some(())
+    })
+    .await;
+    assert!(agent.steered().is_empty());
+    assert_eq!((agent.sent().len(), s.queue(chat).len()), (1, 1));
+
+    fake.silent.store(false, Ordering::SeqCst);
+    s.clock.advance_ms(61_000);
+    s.service.fire_due_triggers().await;
+    s.wait_until("it goes out", |s| s.queue(chat).is_empty().then_some(()))
+        .await;
+    wait_sent(&agent, 2).await;
+    assert!(agent.steered().is_empty(), "once, as a turn of its own");
 }

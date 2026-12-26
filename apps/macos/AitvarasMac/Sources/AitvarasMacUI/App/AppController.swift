@@ -9,6 +9,8 @@ import SwiftUI
 public final class AppController: NSObject, NSApplicationDelegate {
     private var session: AppSession?
     private var window: NSWindow?
+    /// Opens the app again if it crashes.
+    private var watcher: Process?
     #if DEBUG
     private let gallery = GalleryWindow()
     #endif
@@ -31,27 +33,42 @@ public final class AppController: NSObject, NSApplicationDelegate {
         #endif
         let notifier = MacNotifier.fromEnvironment()
         notifier.requestPermission()
-        Task {
-            do {
-                // File system work stays off the main thread.
-                let directory = try await Task.detached(priority: .userInitiated) {
-                    try StateDirectory.resolve()
-                }.value
-                let database = directory.appendingPathComponent("core.sqlite")
-                let notice = UpdateNotice(database: database)
-                defer { notice.close() }
-                let session = try await AppSession.open(
-                    database: database, notifier: notifier, userCheck: SystemUserCheck.forApp())
-                self.session = session
-                // Screens that load later fill in when they arrive.
-                await session.firstContent(within: Self.firstContentLimit)
-                showWindow(session)
-                notice.close()
-                await connectDevices(session, directory: directory)
-            } catch {
-                fail(error)
-            }
+        Task { await start(notifier) }
+    }
+
+    /// Opens the session, however many tries it takes. Only the user ends
+    /// the app when that fails (launch-and-notices.md, "Problems").
+    private func start(_ notifier: MacNotifier) async {
+        // Off the main thread, like all file system and process work here.
+        watcher = await Task.detached(priority: .userInitiated) { CrashWatch.start() }.value
+        let launch = LaunchWindow()
+        let opened = await launch.open {
+            let directory = try await Task.detached(priority: .userInitiated) {
+                try StateDirectory.resolve()
+            }.value
+            let database = directory.appendingPathComponent("core.sqlite")
+            let notice = UpdateNotice(database: database, in: launch)
+            defer { notice.cancel() }
+            let session = try await AppSession.open(
+                database: database, notifier: notifier, userCheck: SystemUserCheck.forApp())
+            self.session = session
+            // Screens that load later fill in when they arrive.
+            await session.firstContent(within: Self.firstContentLimit)
+            return (session, directory)
         }
+        guard let (session, directory) = opened else { return NSApp.terminate(nil) }
+        showWindow(session)
+        launch.close()
+        await sayIfItCrashed(session, directory: directory)
+        await connectDevices(session, directory: directory)
+    }
+
+    /// After a crash, the error bar says so once. An error that is already
+    /// there matters more; the next start says it then.
+    private func sayIfItCrashed(_ session: AppSession, directory: URL) async {
+        guard session.lastError == nil else { return }
+        let crashed = await Task.detached { CrashRecord.take(in: directory) }.value
+        if crashed { session.lastError = CrashRecord.message }
     }
 
     /// Reaches paired devices with this Mac's key from the
@@ -74,7 +91,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
         #if DEBUG
         if GalleryWindow.only { return true }
         #endif
-        // Not for the update notice: an alert may follow it.
+        // Not for the launch window: the main one follows it.
         return window != nil
     }
 
@@ -86,6 +103,8 @@ public final class AppController: NSObject, NSApplicationDelegate {
     }
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // The user is done: a crash from here on opens nothing.
+        watcher?.terminate()
         guard let session else { return .terminateNow }
         Task {
             await session.close()
@@ -134,11 +153,6 @@ public final class AppController: NSObject, NSApplicationDelegate {
         self.window = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
-    }
-
-    private func fail(_ error: Error) {
-        LaunchProblem(error).show()
-        NSApp.terminate(nil)
     }
 }
 

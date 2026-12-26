@@ -13599,6 +13599,11 @@ data class QueuedMessage (
      * Delete works on it.
      */
     var `undelivered`: kotlin.Boolean = false 
+    , 
+    /**
+     * For the running turn: the agent gets it at its next step.
+     */
+    var `intoTurn`: kotlin.Boolean = false 
     
 ){
     
@@ -13620,6 +13625,7 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -13628,7 +13634,8 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterString.allocationSize(value.`text`) +
             FfiConverterBoolean.allocationSize(value.`held`) +
             FfiConverterOptionalString.allocationSize(value.`waitingOn`) +
-            FfiConverterBoolean.allocationSize(value.`undelivered`)
+            FfiConverterBoolean.allocationSize(value.`undelivered`) +
+            FfiConverterBoolean.allocationSize(value.`intoTurn`)
     )
 
     override fun write(value: QueuedMessage, buf: ByteBuffer) {
@@ -13637,6 +13644,7 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterBoolean.write(value.`held`, buf)
             FfiConverterOptionalString.write(value.`waitingOn`, buf)
             FfiConverterBoolean.write(value.`undelivered`, buf)
+            FfiConverterBoolean.write(value.`intoTurn`, buf)
     }
 }
 
@@ -14261,6 +14269,12 @@ data class TranscriptLive (
     var `automationPaused`: kotlin.Boolean = false 
     , 
     /**
+     * The running turn takes a message without stopping. An older peer says
+     * no: there it waits for the turn's end.
+     */
+    var `takesMessages`: kotlin.Boolean = false 
+    , 
+    /**
      * What the stopped row offers, while there is one.
      */
     var `stop`: StopActions?
@@ -14317,6 +14331,7 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterSequenceTypeProposalView.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeStopActions.read(buf),
             FfiConverterOptionalULong.read(buf),
             FfiConverterSequenceTypeToolReviewView.read(buf),
@@ -14334,6 +14349,7 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterSequenceTypeProposalView.allocationSize(value.`proposals`) +
             FfiConverterBoolean.allocationSize(value.`queuePaused`) +
             FfiConverterBoolean.allocationSize(value.`automationPaused`) +
+            FfiConverterBoolean.allocationSize(value.`takesMessages`) +
             FfiConverterOptionalTypeStopActions.allocationSize(value.`stop`) +
             FfiConverterOptionalULong.allocationSize(value.`nextWakeupMs`) +
             FfiConverterSequenceTypeToolReviewView.allocationSize(value.`reviewing`) +
@@ -14350,6 +14366,7 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterSequenceTypeProposalView.write(value.`proposals`, buf)
             FfiConverterBoolean.write(value.`queuePaused`, buf)
             FfiConverterBoolean.write(value.`automationPaused`, buf)
+            FfiConverterBoolean.write(value.`takesMessages`, buf)
             FfiConverterOptionalTypeStopActions.write(value.`stop`, buf)
             FfiConverterOptionalULong.write(value.`nextWakeupMs`, buf)
             FfiConverterSequenceTypeToolReviewView.write(value.`reviewing`, buf)
@@ -19984,6 +20001,55 @@ public object FfiConverterTypeReviewStage: FfiConverterRustBuffer<ReviewStage> {
 
 
 /**
+ * What a message does while a turn runs; without one, it starts a turn.
+ */
+
+enum class SendTiming {
+    
+    /**
+     * The agent gets it at its next step, without stopping. One that can't
+     * gets it after the turn.
+     */
+    INTO_TURN,
+    /**
+     * "Send after this turn".
+     */
+    AFTER_TURN,
+    /**
+     * "Stop and send". Kept for a device that is offline, it stops nothing
+     * once it arrives.
+     */
+    STOP_TURN;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSendTiming: FfiConverterRustBuffer<SendTiming> {
+    override fun read(buf: ByteBuffer) = try {
+        SendTiming.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: SendTiming) = 4UL
+
+    override fun write(value: SendTiming, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * The control a row shows, with what it offers.
  */
 sealed class SettingControl {
@@ -20811,7 +20877,11 @@ sealed class TranscriptItem {
     data class User(
         val `text`: kotlin.String, 
         val `accepted`: kotlin.Boolean, 
-        val `attachments`: List<uniffi.aitvaras_viewmodels.AttachmentView>) : TranscriptItem()
+        val `attachments`: List<uniffi.aitvaras_viewmodels.AttachmentView>, 
+        /**
+         * Sent into a running turn, and read there ("Delivered").
+         */
+        val `intoTurn`: kotlin.Boolean = false ) : TranscriptItem()
         
     {
         
@@ -21047,6 +21117,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterString.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterSequenceTypeAttachmentView.read(buf),
+                FfiConverterBoolean.read(buf),
                 )
             2 -> TranscriptItem.Assistant(
                 FfiConverterTypeMarkdown.read(buf),
@@ -21125,6 +21196,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterString.allocationSize(value.`text`)
                 + FfiConverterBoolean.allocationSize(value.`accepted`)
                 + FfiConverterSequenceTypeAttachmentView.allocationSize(value.`attachments`)
+                + FfiConverterBoolean.allocationSize(value.`intoTurn`)
             )
         }
         is TranscriptItem.Assistant -> {
@@ -21237,6 +21309,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterString.write(value.`text`, buf)
                 FfiConverterBoolean.write(value.`accepted`, buf)
                 FfiConverterSequenceTypeAttachmentView.write(value.`attachments`, buf)
+                FfiConverterBoolean.write(value.`intoTurn`, buf)
                 Unit
             }
             is TranscriptItem.Assistant -> {

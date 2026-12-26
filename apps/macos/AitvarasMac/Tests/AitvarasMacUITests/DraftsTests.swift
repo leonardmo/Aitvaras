@@ -23,9 +23,9 @@ final class DraftsTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func open() async throws -> AppSession {
+    private func open(in folder: URL? = nil) async throws -> AppSession {
         let session = try await AppSession.open(
-            database: directory.appendingPathComponent("core.sqlite"),
+            database: (folder ?? directory).appendingPathComponent("core.sqlite"),
             notifier: MacNotifier(enabled: false), agentsEnabled: false)
         let loaded = await session.firstContent(within: .seconds(20))
         XCTAssertTrue(loaded)
@@ -45,6 +45,39 @@ final class DraftsTests: XCTestCase {
         let started = await session.startChat(in: nil, agent: .codex, text: text)
         XCTAssertTrue(started, session.lastError ?? "")
         return try XCTUnwrap(session.openChat?.id)
+    }
+
+    /// The app was killed: nothing was closed or flushed. A copy of the files
+    /// as they are while it runs is what the next start finds then.
+    func testACrashKeepsChatsDraftsAndWhatWasPicked() async throws {
+        let running = try await open()
+        let chat = try await startChat(running, "One")
+        running.draft.text = "For the chat"
+        running.select(.newChat(project: nil))
+        running.draft.text = "For a new one"
+        running.draft.pick.pick(ModelChoice(agent: .codex, model: "example", effort: "low"), on: .mac)
+        let pick = running.draft.pick
+        for _ in 0..<1000 {
+            let stored = try await running.core.drafts()
+            if stored.count == 2, stored.contains(where: { $0.pick != nil }) { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let crashed = directory.appendingPathComponent("crashed", isDirectory: true)
+        try FileManager.default.createDirectory(at: crashed, withIntermediateDirectories: true)
+        for name in ["core.sqlite", "core.sqlite-wal"] {
+            try FileManager.default.copyItem(
+                at: directory.appendingPathComponent(name), to: crashed.appendingPathComponent(name))
+        }
+        await running.close()
+
+        let session = try await open(in: crashed)
+        XCTAssertTrue(session.chats.rows.contains { $0.id == chat })
+        session.select(.chat(chat))
+        XCTAssertEqual(session.draft.text, "For the chat")
+        session.select(.newChat(project: nil))
+        XCTAssertEqual(session.draft.text, "For a new one")
+        XCTAssertEqual(session.draft.pick, pick)
+        await session.close()
     }
 
     func testEachChatAndEachProjectHasItsOwnDraftAcrossARestart() async throws {

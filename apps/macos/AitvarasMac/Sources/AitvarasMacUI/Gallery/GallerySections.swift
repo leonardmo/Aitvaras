@@ -6,7 +6,7 @@ import SwiftUI
 /// data. The catalog (`make catalog`) has the same sections; the snapshot
 /// tests render each one in light and dark. Sample content is fictional.
 enum GallerySection: String, CaseIterable, Identifiable {
-    case sidebar, composer, attachments, changes, cards, devices, signIn, connect, activity, rows, buttons, controls, states, glyphs, colors, text, radii
+    case sidebar, composer, attachments, changes, cards, devices, signIn, connect, activity, rows, buttons, controls, states, glyphs, colors, text, radii, launch
 
     var id: Self { self }
 
@@ -29,6 +29,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .colors: "paintpalette"
         case .text: "textformat.size"
         case .radii: "square"
+        case .launch: "exclamationmark.triangle"
         }
     }
 
@@ -47,6 +48,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .colors: "Colors and gradients"
         case .text: "Text sizes"
         case .radii: "Corner radii"
+        case .launch: "Starting up"
         case .buttons: "Buttons"
         case .controls: "Chips and controls"
         case .states: "Chat states"
@@ -69,6 +71,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .colors: ColorsSection()
         case .text: TextSection()
         case .radii: RadiiSection()
+        case .launch: LaunchSection()
         case .buttons: ButtonsSection()
         case .controls: ControlsSection()
         case .states: StatesSection()
