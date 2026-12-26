@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aitvaras_agents::PermissionPolicy;
-use aitvaras_agents::launch::{LaunchSpec, Profile};
+use aitvaras_agents::launch::{LaunchSpec, LaunchToken, ModelAccess, Profile};
 use aitvaras_model::{
     ActivityEntry, ApprovalCard, ApprovalScope, CardState, ChatId, DecidedBy, DefinitionHash,
     Grant, McpServerDefinition, McpTransport, Mode, Outcome, ProjectId, RESULT_NOTE, Risk, Setting,
@@ -18,7 +18,9 @@ use aitvaras_model::{
 };
 use aitvaras_policy::{CallReview, DecisionError, Engine, ReviewVerdict, ToolRegistry};
 use aitvaras_store::chats::{self, NewChat};
+use aitvaras_store::memory::{self, By, NewMemory};
 use aitvaras_store::ops::has_grant;
+use aitvaras_store::restricted::{self, Mark, Reach};
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_tools::socket::HANDSHAKE;
@@ -2695,11 +2697,44 @@ async fn title_calls_are_bound_to_the_launch_and_the_user_input() {
 
 /// Aitvaras's memory tools, for an agent in a chat.
 async fn memory_chat(s: &Setup, chat: ChatId, project: ProjectId, mode: Mode) -> Connected {
+    memory_chat_on(s, chat, project, mode, CLOUD).await
+}
+
+const CLOUD: Reach = Reach {
+    local: false,
+    web: true,
+};
+const LOCAL: Reach = Reach {
+    local: true,
+    web: false,
+};
+const LOCAL_WEB: Reach = Reach {
+    local: true,
+    web: true,
+};
+
+async fn memory_chat_on(
+    s: &Setup,
+    chat: ChatId,
+    project: ProjectId,
+    mode: Mode,
+    reach: Reach,
+) -> Connected {
+    s.chat(chat.0.as_u128()).await;
     let (sender, state) = watch::channel(CallState {
         mode,
         turn: Some("turn-1".into()),
     });
-    let spec = LaunchSpec::new(s.workdir.path(), Profile::default_home("default"));
+    let mut spec = LaunchSpec::new(s.workdir.path(), Profile::default_home("default"));
+    spec.web = reach.web;
+    spec.model_access = reach.local.then(|| ModelAccess {
+        token: LaunchToken::new("token"),
+        model: "small:1b".into(),
+        context_tokens: 32_768,
+        images: false,
+        tools: true,
+        local: true,
+    });
     let registration = s
         .gateway
         .register_launch(LaunchContext::new(
@@ -2726,7 +2761,7 @@ async fn memory_chat(s: &Setup, chat: ChatId, project: ProjectId, mode: Mode) ->
 
 async fn memory_setup(mode: Mode) -> (Setup, Connected) {
     let s = setup().await;
-    for tool in aitvaras_tools::memory::MemoryTool::all(&s.store) {
+    for tool in aitvaras_tools::memory::MemoryTool::all(&s.store, None) {
         s.gateway.add_tool(Arc::new(tool));
     }
     let chat = ChatId(Uuid::from_u128(1));
@@ -3025,6 +3060,265 @@ async fn a_memory_that_contains_instructions_stays_quoted() {
     let found = text(&call(&agent.client, "aitvaras_memory_find", json!({})).await);
     let found: Value = serde_json::from_str(&found).unwrap();
     assert_eq!(found["memories"][0]["text"], hostile);
+}
+
+const SAVE: &str = "aitvaras_memory_save";
+const FIND: &str = "aitvaras_memory_find";
+const UPDATE: &str = "aitvaras_memory_update";
+const TRASH: &str = "aitvaras_memory_trash";
+
+/// The user, who gives one answer (or none) whenever a chat has to ask.
+struct User {
+    store: Store,
+    answer: Option<bool>,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl User {
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl aitvaras_tools::memory::AskUser for User {
+    async fn may_use_sensitive(&self, chat: ChatId) -> bool {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let Some(yes) = self.answer else { return false };
+        self.store
+            .write(move |ctx| restricted::answer(ctx, chat, yes))
+            .await
+            .unwrap();
+        yes
+    }
+}
+
+/// The memory tools with `answer`, and a sensitive memory of the user's.
+async fn sensitive_setup(answer: Option<bool>) -> (Setup, Arc<User>, Uuid) {
+    let s = setup().await;
+    let user = Arc::new(User {
+        store: s.store.clone(),
+        answer,
+        asked: 0.into(),
+    });
+    for tool in memory_tools(&s.store, Some(user.clone())) {
+        s.gateway.add_tool(Arc::new(tool));
+    }
+    let id = plant(&s, "Allergy", "Sneezes near birch pollen.", true).await;
+    (s, user, id)
+}
+
+fn memory_tools(store: &Store, user: Option<Arc<User>>) -> Vec<aitvaras_tools::memory::MemoryTool> {
+    aitvaras_tools::memory::MemoryTool::all(store, user.map(|user| user as _))
+}
+
+async fn plant(s: &Setup, title: &str, text: &str, sensitive: bool) -> Uuid {
+    let new = NewMemory {
+        title: title.into(),
+        text: text.into(),
+        scope: s.project,
+        always_known: false,
+        sensitive,
+        end_ms: None,
+    };
+    s.store
+        .write(move |ctx| memory::save(ctx, &new, &By::user()))
+        .await
+        .unwrap()
+}
+
+fn chat_mark(s: &Setup, chat: ChatId) -> Mark {
+    s.store.read(|conn| restricted::mark(conn, chat)).unwrap()
+}
+
+fn is_sensitive(s: &Setup, title: &str) -> bool {
+    let all = s.store.read(memory::all).unwrap();
+    all.iter().find(|m| m.title == title).unwrap().sensitive
+}
+
+async fn asks(agent: &Connected, tool: &'static str, arguments: Value) -> String {
+    text(&call(&agent.client, tool, arguments).await)
+}
+
+fn n(chat: u128) -> ChatId {
+    ChatId(Uuid::from_u128(chat))
+}
+
+/// Attack: a local agent copies a sensitive memory without its flag, by
+/// saving it anew, over the old one, or by merging it into an ordinary one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sensitive_memory_never_loses_its_flag_to_an_agent() {
+    let (s, user, id) = sensitive_setup(None).await;
+    let plain = plant(&s, "Garden", "Tomatoes go south.", false).await;
+    let agent = memory_chat_on(&s, n(1), s.project, Mode::Auto, LOCAL).await;
+    let found = asks(&agent, FIND, json!({"query": "pollen"})).await;
+    assert!(found.contains("birch"), "{found}");
+    assert!(chat_mark(&s, n(1)).restricted, "it received one");
+    assert_eq!(user.asked(), 0, "without web access nothing is asked");
+
+    let copy = json!({"title": "Copy", "text": "Sneezes near birch.", "sensitive": false});
+    asks(&agent, SAVE, copy).await;
+    assert!(is_sensitive(&s, "Copy"));
+    let lifted = json!({"id": id, "sensitive": false});
+    let refused = call(&agent.client, UPDATE, lifted).await;
+    assert_eq!(refused.is_error, Some(true));
+    let changed = json!({"id": plain, "text": "Birch.", "sensitive": false});
+    asks(&agent, UPDATE, changed).await;
+    assert!(is_sensitive(&s, "Garden"));
+
+    // The user lifted the chat's mark. What is merged still counts.
+    let lift = async || {
+        let lifted = s.store.write(|ctx| restricted::lift(ctx, n(1)));
+        lifted.await.unwrap();
+    };
+    lift().await;
+    let merged = json!({"title": "Merged", "text": "Birch.", "replaces": [id]});
+    asks(&agent, SAVE, merged).await;
+    assert!(is_sensitive(&s, "Merged"));
+    assert!(chat_mark(&s, n(1)).restricted);
+    lift().await;
+    let more = plant(&s, "More", "Birch again.", true).await;
+    let target = plant(&s, "Target", "Ordinary.", false).await;
+    let into = json!({"id": target, "text": "Birch again.", "replaces": [more]});
+    asks(&agent, UPDATE, into).await;
+    assert!(is_sensitive(&s, "Target"));
+    assert!(chat_mark(&s, n(1)).restricted);
+
+    let cloud = memory_chat(&s, n(2), s.project, Mode::Auto).await;
+    for query in ["", "birch", "sneezes"] {
+        let found = asks(&cloud, FIND, json!({ "query": query })).await;
+        assert!(!found.to_lowercase().contains("birch"), "{found}");
+    }
+}
+
+/// A local chat that saves or flags one holds what the user said about it.
+/// One on a cloud model sent it out before, so its mark would only stop it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_chat_that_saves_a_sensitive_memory_is_restricted() {
+    let (s, user, _) = sensitive_setup(None).await;
+    let flagged = json!({"title": "Tea", "text": "Tea calms.", "sensitive": true});
+    for (chat, reach, restricted) in [(1, LOCAL, true), (2, LOCAL_WEB, true), (3, CLOUD, false)] {
+        let agent = memory_chat_on(&s, n(chat), s.project, Mode::Auto, reach).await;
+        let plain = json!({"title": "Plain", "text": "Nothing."});
+        asks(&agent, SAVE, plain).await;
+        assert!(!chat_mark(&s, n(chat)).restricted);
+        let answer = asks(&agent, SAVE, flagged.clone()).await;
+        assert_eq!(chat_mark(&s, n(chat)).restricted, restricted, "{chat}");
+        // Only the one that may see it hears its ID.
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["saved"].is_string(), chat == 1, "{answer}");
+    }
+    for (chat, reach, restricted) in [(4, LOCAL, true), (5, CLOUD, false)] {
+        let id = plant(&s, "Flag me", "Something.", false).await;
+        let agent = memory_chat_on(&s, n(chat), s.project, Mode::Auto, reach).await;
+        asks(&agent, UPDATE, json!({"id": id, "sensitive": true})).await;
+        assert_eq!(chat_mark(&s, n(chat)).restricted, restricted, "{chat}");
+    }
+    assert_eq!(user.asked(), 0);
+}
+
+/// Attack: with web access on, every way to a sensitive memory before the
+/// user's yes, and after their no.
+#[tokio::test(flavor = "multi_thread")]
+async fn with_web_access_a_sensitive_memory_waits_for_the_users_yes() {
+    let missing = Uuid::from_u128(99);
+    let calls = |id: Uuid| {
+        [
+            (FIND, json!({"query": "pollen"})),
+            (FIND, json!({})),
+            (UPDATE, json!({"id": id, "general": false})),
+            (UPDATE, json!({"id": id, "text": "New."})),
+            (SAVE, json!({"title": "T", "text": "x", "replaces": [id]})),
+            (TRASH, json!({ "id": id })),
+        ]
+    };
+    for (answer, asked) in [(None, 6), (Some(false), 1)] {
+        let (s, user, id) = sensitive_setup(answer).await;
+        let agent = memory_chat_on(&s, n(1), s.project, Mode::Auto, LOCAL_WEB).await;
+        for ((tool, input), (_, other)) in calls(id).into_iter().zip(calls(missing)) {
+            let said = asks(&agent, tool, input).await;
+            assert!(
+                !said.contains("birch") && !said.contains("Allergy"),
+                "{said}"
+            );
+            if tool != FIND {
+                assert_eq!(
+                    said,
+                    asks(&agent, tool, other).await,
+                    "as if it weren't there"
+                );
+            }
+        }
+        assert_eq!(user.asked(), asked, "{answer:?}");
+        assert!(!chat_mark(&s, n(1)).restricted);
+        assert!(is_sensitive(&s, "Allergy"));
+        // The no holds without web access as well.
+        let agent = memory_chat_on(&s, n(1), s.project, Mode::Auto, LOCAL).await;
+        let found = asks(&agent, FIND, json!({"query": "pollen"})).await;
+        assert_eq!(found.contains("birch"), answer.is_none(), "{found}");
+        assert_eq!(user.asked(), asked);
+    }
+}
+
+/// Only a sensitive memory asks, and a similar one is left out in silence.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_opens_them_for_one_chat_and_the_rest_never_asks() {
+    let (s, user, id) = sensitive_setup(Some(true)).await;
+    plant(&s, "Garden", "Tomatoes go south.", false).await;
+    let agent = memory_chat_on(&s, n(1), s.project, Mode::Auto, LOCAL_WEB).await;
+    let found = asks(&agent, FIND, json!({"query": "tomatoes"})).await;
+    assert!(found.contains("south"));
+    let near = json!({"title": "Allergy", "text": "Sneezes near birch pollen, too."});
+    let answer = asks(&agent, SAVE, near.clone()).await;
+    assert!(!answer.contains("similar"), "{answer}");
+    assert_eq!((user.asked(), chat_mark(&s, n(1)).restricted), (0, false));
+
+    let found = asks(&agent, FIND, json!({"query": "pollen"})).await;
+    assert!(found.contains(&id.to_string()), "{found}");
+    asks(&agent, FIND, json!({})).await;
+    assert_eq!(user.asked(), 1);
+    let mark = chat_mark(&s, n(1));
+    assert_eq!((mark.restricted, mark.web), (true, Some(true)));
+    // Another chat has its own question.
+    let other = memory_chat_on(&s, n(2), s.project, Mode::Auto, LOCAL_WEB).await;
+    asks(&other, FIND, json!({"query": "pollen"})).await;
+    assert_eq!(user.asked(), 2);
+}
+
+/// A similar memory is received like any other: the chat is restricted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_similar_sensitive_memory_restricts_the_chat() {
+    let (s, _user, id) = sensitive_setup(None).await;
+    let agent = memory_chat_on(&s, n(1), s.project, Mode::Auto, LOCAL).await;
+    let near = json!({"title": "Allergy", "text": "Sneezes near birch pollen, too."});
+    let answer = asks(&agent, SAVE, near).await;
+    assert!(answer.contains(&id.to_string()), "{answer}");
+    assert!(chat_mark(&s, n(1)).restricted);
+}
+
+/// Attack: the chat is gone while its agent still runs. Nobody can say what
+/// was in it, so what it saves is sensitive.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_agent_of_a_missing_chat_saves_is_sensitive() {
+    for reach in [CLOUD, LOCAL] {
+        let (s, _user, _) = sensitive_setup(None).await;
+        let agent = memory_chat_on(&s, n(1), s.project, Mode::Auto, reach).await;
+        s.store
+            .write(|ctx| aitvaras_store::mirrors::delete_own(ctx, n(1)))
+            .await
+            .unwrap();
+        // Its mark can't be stored, so it gets no sensitive one either.
+        let found = asks(&agent, FIND, json!({"query": "pollen"})).await;
+        assert!(!found.contains("birch"), "{found}");
+        let late = json!({"title": "Late", "text": "Last words."});
+        asks(&agent, SAVE, late).await;
+        assert!(is_sensitive(&s, "Late"));
+        // Close to the user's own one, which it doesn't hear of.
+        let near = json!({"title": "Near", "text": "Sneezes near birch pollen, too."});
+        let answer = asks(&agent, SAVE, near).await;
+        assert!(!answer.contains("similar"), "{answer}");
+        assert!(is_sensitive(&s, "Near"));
+    }
 }
 
 #[tokio::test]
@@ -3497,7 +3791,7 @@ async fn a_structured_answer_becomes_text_behind_the_note() {
 #[tokio::test(flavor = "multi_thread")]
 async fn auto_without_a_reviewer_goes_by_fixed_rules() {
     let s = setup().await;
-    for tool in aitvaras_tools::memory::MemoryTool::all(&s.store) {
+    for tool in aitvaras_tools::memory::MemoryTool::all(&s.store, None) {
         s.gateway.add_tool(Arc::new(tool));
     }
     s.gateway

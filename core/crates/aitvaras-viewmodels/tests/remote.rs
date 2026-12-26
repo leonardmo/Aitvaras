@@ -5220,3 +5220,6 @@ async fn without_an_account_a_new_chat_starts_on_a_local_model() {
         assert_eq!(found.mode, ChatMode::Ask);
     }
 }
+
+#[path = "restricted/remote.rs"]
+mod restricted_chats;

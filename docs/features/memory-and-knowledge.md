@@ -75,7 +75,7 @@ searching.
 - **The user sees them;** agents on cloud models never do, in search, as a
   similar memory or in an error. They can't change or trash one either, not
   even in the chat that saved it: the tool says only that there is no such
-  memory. Agents on local models can do all of it; the first build has none.
+  memory. Agents on local models can do all of it, except take the flag off.
 - **A local chat with web access** starts without them, like a cloud one, and
   asks the user once per chat when it needs one
   ([local-models.md](local-models.md), "Web access"). A chat that has received
