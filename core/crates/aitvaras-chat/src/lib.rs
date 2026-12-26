@@ -45,6 +45,6 @@ pub use service::{
     MAX_MESSAGE_BYTES, ModelState, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL, QueueHold, Returned,
     Reviewing, RunningChat, SendTiming, Sent, Sibling, StartOptions, Stuck, StuckKind, ToolReview,
     TurnContext, WorktreeRemoval, backend_sessions, general_folder, handover_state, model_state,
-    ordered_files, parse_agent, parse_backend, pin_choice, pin_default, short_id, takes_messages,
+    ordered_files, parse_agent, parse_backend, pin_choice, pin_default, short_id,
 };
 pub use title::placeholder_title;

@@ -425,19 +425,22 @@ issues from that app that are still wanted.
     send" stops the turn first, for when the agent goes the wrong way.
   - It never answers an open approval card, question or plan. The card stays,
     and the agent reads the message after the answer.
-  - Edit and Delete take it back from the agent first. Claude Code gives it
+  - Edit, Save and Delete take it back from the agent first. Claude Code gives it
     back until it reads it. Codex and Pi don't: there the app says that the
     agent already has the message.
   - Always after the turn: a message that starts with `/` (a command needs a
-    turn of its own), any message while a switch to another agent waits, and
-    messages for an agent that takes none during a turn. For the last two the
-    composer says that it queues.
-  - What the agents do (tested live with Claude Code 2.1.358 and Codex
-    0.172.0): Claude Code reads it after the running tool call. While it only
+    turn of its own), any message once the user picked another agent or model
+    during the turn or ended a Full access that runs outside the sandbox, and
+    messages for an agent that takes none during a turn. The old model or the
+    process outside the sandbox never gets what was sent for the next one. In
+    all but the first case the composer says that it queues.
+  - What the agents do (tested live with Claude Code 2.1.358, Codex 0.172.0,
+    and Pi 1.11.0 with a scripted model): Claude Code reads it after the running tool call. While it only
     writes text, it finishes that answer and reads the message right after,
     as the next turn. Codex reads it at once: it breaks off a text it is
     writing and starts it again. Pi reads it after the running tool call or
-    before it would end the turn (from its documentation, not tested live).
+    before it would end the turn. What Codex hasn't read when its turn ends
+    it drops, so sending it again doesn't repeat it.
 - **Queue.** "Send after this turn" queues the message, pinned above the
   composer with "Stop and send".
   - "Stop and send" stops the running turn and sends that message as the next

@@ -128,12 +128,18 @@ class ScreensTest {
 
     @Test
     fun aMessageForTheRunningTurnSaysWhatItWaitsFor() {
+        val holds = mutableMapOf<String, () -> Unit>()
         val actions = mutableListOf<TurnAction>()
         val queue = listOf(QueuedMessage("a", "Also this", false, null, intoTurn = true), QueuedMessage("b", "Then that", false, null))
-        compose.setContent { AitvarasTheme(dark = false) { Column { Queue(queue, false, { actions += it }, {}, {}, working = true) { _, _, _ -> } } } }
+        compose.setContent { AitvarasTheme(dark = false) { Column { Queue(queue, false, { actions += it }, {}, { id, done -> holds[id] = done }, {}, working = true) { _, _, _ -> } } } }
         compose.onAllNodes(hasText("Waiting for the agent's next step")).assertCountEquals(1)
         compose.onAllNodes(hasContentDescription("Stop and send"))[1].performClick()
         assertEquals(listOf<TurnAction>(TurnAction.SendQueuedNow("b")), actions)
+        // No editor for a message the agent may already have.
+        compose.onAllNodes(hasContentDescription("Edit"))[0].performClick()
+        compose.onNodeWithText("Edit message").assertDoesNotExist()
+        compose.runOnIdle { holds.getValue("a")() }
+        compose.onNodeWithText("Edit message").assertExists()
     }
 
     @Test

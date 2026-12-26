@@ -318,6 +318,8 @@ impl ChatService {
         id: Uuid,
         text: &str,
     ) -> Result<(), ChatError> {
+        // The hold may have failed or run out, and the agent got it since.
+        let _steering = self.take_back(chat, id).await?;
         let text = text.to_owned();
         self.store
             .write(move |ctx| {

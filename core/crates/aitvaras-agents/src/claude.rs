@@ -471,7 +471,15 @@ impl ClaudeAdapter {
     }
 
     async fn control(&self, request: Value, timeout: Duration) -> Result<Value, AgentError> {
-        let id = self.request_id();
+        self.control_as(self.request_id(), request, timeout).await
+    }
+
+    async fn control_as(
+        &self,
+        id: String,
+        request: Value,
+        timeout: Duration,
+    ) -> Result<Value, AgentError> {
         let frame = json!({ "type": "control_request", "request_id": id, "request": request });
         match self.link.request(id, &frame, timeout).await? {
             Ok(response) => Ok(response),
@@ -668,14 +676,13 @@ impl Agent for ClaudeAdapter {
             "subtype": "cancel_async_message",
             "message_uuid": input.0.to_string(),
         });
-        let taken = self
-            .control(request, TAKE_BACK)
+        let id = self.request_id();
+        // The answer itself takes it out, also one that comes too late for
+        // this call: the CLI doesn't go on with it then.
+        self.link.with(|p| p.cancels.insert(id.clone(), input));
+        self.control_as(id, request, TAKE_BACK)
             .await
-            .is_ok_and(|answer| answer["cancelled"] == true);
-        if taken {
-            self.link.with(|p| p.forget_input(input));
-        }
-        taken
+            .is_ok_and(|answer| answer["cancelled"] == true)
     }
 
     async fn next_event(&self) -> Option<AgentEvent> {
@@ -834,6 +841,8 @@ struct ClaudeProtocol {
     pending_context_bytes: HashMap<InputId, u64>,
     /// Pending inputs that were sent into a running turn.
     steered: HashSet<InputId>,
+    /// Requests that take a message back, by request ID.
+    cancels: HashMap<String, InputId>,
     /// Pending inputs that are control commands, with their text.
     control_inputs: HashMap<InputId, String>,
     requests: HashMap<String, PendingRequest>,
@@ -1574,6 +1583,11 @@ impl Protocol for ClaudeProtocol {
             Some("control_response") => {
                 let response = &frame["response"];
                 if let Some(id) = response["request_id"].as_str() {
+                    if let Some(input) = self.cancels.remove(id)
+                        && response["response"]["cancelled"] == true
+                    {
+                        self.forget_input(input);
+                    }
                     let result = if response["subtype"] == "success" {
                         Ok(response["response"].clone())
                     } else {

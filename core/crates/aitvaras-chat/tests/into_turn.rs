@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use aitvaras_agents::transcript::Row;
-use aitvaras_agents::{AgentEvent, AgentKind, TurnOutcome};
+use aitvaras_agents::{AgentEvent, AgentKind, ModelInfo, TurnOutcome};
 use aitvaras_chat::{ChatError, SendTiming, Sent};
-use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::chats::ChatStatus;
 use aitvaras_testkit::agent::turn_ended;
 use common::{FakeAgent, FakeLauncher, Setup, poll, setup, wait_sent};
@@ -372,4 +372,164 @@ async fn a_new_message_can_stop_the_turn() {
     .await;
     assert!(given(&agent).is_empty(), "never part of the stopped turn");
     assert_eq!(queued(&s, chat), ["later"]);
+}
+
+/// Each message is sent close to the moment the agent reads another one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_being_read_is_never_given_again() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    let mut read = Vec::new();
+    for n in 0..60_u64 {
+        let (x, y) = (format!("x{n}"), format!("y{n}"));
+        send(&s, chat, &x, SendTiming::IntoTurn).await;
+        wait_given(&agent, &[&x]).await;
+        let service = Arc::clone(&s.service);
+        let text = y.clone();
+        let other = tokio::spawn(async move {
+            let sent = service.send_with(chat, &text, Vec::new(), SendTiming::IntoTurn);
+            sent.await.unwrap();
+        });
+        // The read moves through the other message's sending.
+        tokio::time::sleep(std::time::Duration::from_micros((n % 40) * 50)).await;
+        agent.read_steered();
+        read.push(x);
+        other.await.unwrap();
+        poll("the other message", || given(&agent).contains(&y)).await;
+        while let Some(text) = given(&agent).first().cloned() {
+            agent.read_steered();
+            read.push(text);
+        }
+        s.wait_until("the queue", |s| queued(s, chat).is_empty().then_some(()))
+            .await;
+    }
+    let sent: Vec<String> = (0..60)
+        .flat_map(|n| [format!("x{n}"), format!("y{n}")])
+        .collect();
+    assert_eq!(read, sent, "each once, in order");
+    let rows: Vec<String> = users(&s, chat).into_iter().map(|(text, _)| text).collect();
+    assert_eq!(rows[1..], sent);
+}
+
+/// The edit began and the agent got the message since, such as when the
+/// app's hold ran out: the edit fails instead of disappearing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_of_a_message_the_agent_has_is_refused() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    let id = send(&s, chat, "typo", SendTiming::IntoTurn).await;
+    wait_given(&agent, &["typo"]).await;
+    assert!(matches!(
+        s.service.save_queued(chat, id, "fixed").await,
+        Err(ChatError::Invalid(_))
+    ));
+    assert_eq!(queued(&s, chat), ["typo"]);
+
+    // One that gives it back gets the new text.
+    agent.gives_back.store(true, Ordering::SeqCst);
+    s.service.save_queued(chat, id, "fixed").await.unwrap();
+    wait_given(&agent, &["fixed"]).await;
+}
+
+fn model(id: &str, default: bool) -> ModelInfo {
+    ModelInfo {
+        id: id.into(),
+        aliases: Vec::new(),
+        name: id.into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default,
+        more: false,
+    }
+}
+
+/// The user picked another model during the turn: what they send next is for
+/// that one, and the running one never sees it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_for_another_model_waits_for_it() {
+    let fake = Arc::new(FakeLauncher::default());
+    *fake.models.lock().unwrap() = vec![model("big", true), model("small", false)];
+    *fake.version.lock().unwrap() = Some("1".into());
+    let s = setup(fake.clone()).await;
+    let refresh = s.service.refresh_models(AgentKind::Claude, false);
+    refresh.await.unwrap();
+    let (chat, agent) = running(&s, &fake).await;
+    assert!(s.service.takes_messages(&s.chat(chat)));
+    s.service.set_model(chat, "small", "").await.unwrap();
+    assert!(!s.service.takes_messages(&s.chat(chat)));
+    send(&s, chat, "private", SendTiming::IntoTurn).await;
+    assert!(!s.queue(chat)[0].into_turn);
+    agent.end_turn();
+    poll("the new agent", || fake.launched() == 2).await;
+    wait_sent(&fake.latest(), 1).await;
+    assert_eq!(fake.latest().sent(), ["private"]);
+    assert!(given(&agent).is_empty());
+}
+
+/// The same after Full access ended: the turn still runs outside the sandbox.
+/// The other way round the message goes in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_after_full_access_waits_for_the_sandbox() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, first) = running(&s, &fake).await;
+    s.service.set_full_access(chat, true).await.unwrap();
+    assert!(s.service.takes_messages(&s.chat(chat)), "a stricter turn");
+    first.end_turn();
+    wait_status(&s, chat, ChatStatus::Idle).await;
+
+    s.service.send(chat, "outside").await.unwrap();
+    poll("the agent", || fake.launched() == 2).await;
+    let outside = fake.latest();
+    outside.steers.store(true, Ordering::SeqCst);
+    wait_sent(&outside, 1).await;
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    send(&s, chat, "inside", SendTiming::IntoTurn).await;
+    assert!(!s.queue(chat)[0].into_turn);
+    outside.end_turn();
+    poll("the next agent", || fake.launched() == 3).await;
+    wait_sent(&fake.latest(), 1).await;
+    assert_eq!(fake.latest().sent(), ["inside"]);
+    assert!(given(&outside).is_empty());
+}
+
+/// Paused while the CLI is about to go on with a message by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_chat_starts_nothing_with_a_carried_message() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    send(&s, chat, "one", SendTiming::IntoTurn).await;
+    wait_given(&agent, &["one"]).await;
+    s.store
+        .write(move |ctx| aitvaras_store::turns::pause_automation(ctx, chat, true))
+        .await
+        .unwrap();
+    agent.end_turn_carrying();
+    poll("the agent to end", || {
+        agent.shut_down.load(Ordering::SeqCst)
+    })
+    .await;
+    assert_eq!(queued(&s, chat), ["one"]);
+    assert_eq!(users(&s, chat), [user("first", false)]);
+    assert!(s.chat(chat).automation_paused);
+}
+
+/// The app ends the turn itself: the agent still has the message and could go
+/// on with it, so it ends too.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_refuses_the_stop_ends_with_the_message_it_has() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    send(&s, chat, "now", SendTiming::IntoTurn).await;
+    wait_given(&agent, &["now"]).await;
+    agent.refuses_interrupt.store(true, Ordering::SeqCst);
+    s.service.stop(chat).await.unwrap();
+    wait_status(&s, chat, ChatStatus::Stopped).await;
+    assert!(agent.shut_down.load(Ordering::SeqCst));
+    assert_eq!(queued(&s, chat), ["now"]);
 }

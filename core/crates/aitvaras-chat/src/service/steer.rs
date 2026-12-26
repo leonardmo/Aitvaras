@@ -27,24 +27,34 @@ const TAKES: Duration = Duration::from_secs(15);
 pub(super) struct Steered {
     text: String,
     attachments: Vec<AttachmentRef>,
-}
-
-/// Whether the chat's running turn takes messages: one runs, its agent can,
-/// and the next message isn't meant for another agent.
-pub fn takes_messages(record: &ChatRecord) -> bool {
-    record.status.is_active()
-        && !record.switch_pending()
-        && parse_agent(record.running_agent())
-            .is_ok_and(|kind| kind.capabilities().is_native(Feature::Steering))
-}
-
-/// Whether the running turn takes this message. A command needs a turn of its
-/// own.
-pub(super) fn takes(record: &ChatRecord, text: &str) -> bool {
-    takes_messages(record) && !text.trim_start().starts_with('/')
+    /// The agent read it. It stays here until the write that takes it out of
+    /// the queue is done, so it is never handed over again in between.
+    pub(super) read: bool,
 }
 
 impl ChatService {
+    /// Whether the chat's running turn takes messages: one runs, its agent
+    /// can, and the next message isn't meant for another agent or model, or
+    /// for the sandbox this turn runs outside of.
+    pub fn takes_messages(&self, record: &ChatRecord) -> bool {
+        record.status.is_active()
+            && !record.switch_pending()
+            && parse_agent(record.running_agent())
+                .is_ok_and(|kind| kind.capabilities().is_native(Feature::Steering))
+            && lock(&self.sessions).get(&record.id).is_none_or(|session| {
+                let model = lock(&session.launched_model);
+                let mode = lock(&session.launched);
+                model.as_ref().is_none_or(|m| *m == record.running_model())
+                    && !(record.sandboxed() && mode.is_some_and(|mode| !mode.sandboxed()))
+            })
+    }
+
+    /// Whether the running turn takes this message. A command needs a turn of
+    /// its own.
+    pub(super) fn takes(&self, record: &ChatRecord, text: &str) -> bool {
+        self.takes_messages(record) && !text.trim_start().starts_with('/')
+    }
+
     /// Gives the running turn the messages that wait for it, in order. What
     /// the agent can't take yet is tried again as the turn goes on.
     pub(super) async fn hand_over(&self, session: &Arc<Session>) {
@@ -57,16 +67,19 @@ impl ChatService {
             let Ok(record) = self.record(chat).await else {
                 return;
             };
-            if !takes_messages(&record) || record.automation_paused {
+            if !self.takes_messages(&record) || record.automation_paused {
                 return;
             }
+            // Before the queue is read: a message the agent reads meanwhile
+            // leaves the queue first and this list after.
+            let given: Vec<InputId> = lock(&session.steered).keys().copied().collect();
             let Ok(queue) = self.queue(chat).await else {
                 return;
             };
             let next = queue
                 .into_iter()
                 .take_while(|message| message.into_turn && !message.held)
-                .find(|message| !lock(&session.steered).contains_key(&InputId(message.id)));
+                .find(|message| !given.contains(&InputId(message.id)));
             let Some(message) = next else {
                 return;
             };
@@ -84,6 +97,7 @@ impl ChatService {
                 Steered {
                     text: message.text,
                     attachments: message.attachments,
+                    read: false,
                 },
             );
             match tokio::time::timeout(TAKES, agent.steer(input)).await {
@@ -102,15 +116,20 @@ impl ChatService {
     /// queue into the transcript, in one write.
     pub(super) async fn joined(&self, session: &Session, input: InputId) {
         let mut state = session.state.lock().await;
-        let Some(message) = lock(&session.steered).remove(&input) else {
-            return;
+        let (text, attachments) = match lock(&session.steered).get_mut(&input) {
+            Some(message) if !message.read => {
+                message.read = true;
+                (message.text.clone(), message.attachments.clone())
+            }
+            _ => return,
         };
-        state
-            .transcript
-            .user_joined(input, message.text, message.attachments);
+        state.transcript.user_joined(input, text, attachments);
         state.read.push(input.0);
-        // A write that fails is done again with the next one.
-        let _ = self.flush(session, &mut state).await;
+        // A write that fails is done again with the next one. Until then the
+        // message is still in the queue, and known as read.
+        if self.flush(session, &mut state).await.is_ok() {
+            lock(&session.steered).remove(&input);
+        }
     }
 
     /// Takes a queued message back from the running agent, before the user
@@ -126,13 +145,14 @@ impl ChatService {
         };
         let steering = Arc::clone(&session.steering).lock_owned().await;
         let input = InputId(id);
-        if !lock(&session.steered).contains_key(&input) {
+        let Some(read) = lock(&session.steered).get(&input).map(|m| m.read) else {
             return Ok(Some(steering));
-        }
-        let taken = match session.agent() {
-            Some(agent) => agent.take_back(input).await,
-            None => true,
         };
+        let taken = !read
+            && match session.agent() {
+                Some(agent) => agent.take_back(input).await,
+                None => true,
+            };
         if !taken {
             return Err(ChatError::Invalid(format!(
                 "{} already has this message.",
@@ -194,6 +214,8 @@ impl ChatService {
         };
         let start = TurnStart {
             dequeue: Some(input.0),
+            // A Stop since then stays in force.
+            next_only: true,
             from_user: true,
             attachments: Attaching::Committed(message.attachments),
             carried: true,

@@ -106,7 +106,6 @@ pub use switch::{
 
 use flow::{Attaching, Opening, TurnStart};
 pub use flow::{CONTINUE_TEXT, QueueHold, SendTiming, Sent};
-pub use steer::takes_messages;
 
 /// Live tool output and other frequent changes are stored at most this
 /// often; everything else is stored at once.
@@ -1329,7 +1328,7 @@ impl ChatService {
                 let queued_text = text.clone();
                 let delivery = start.delivery;
 
-                let into_turn = start.into_turn && steer::takes(&record, &text);
+                let into_turn = start.into_turn && self.takes(&record, &text);
                 let queued_attachments = attachments.clone();
                 let project = record.project;
                 let queued = self
@@ -4058,7 +4057,7 @@ impl ChatService {
         lock(&session.live).open_requests.clear();
         // The agent didn't end this turn itself, so it may still go on with
         // what it was given. It ends, and the messages wait in the queue.
-        let given = !lock(&session.steered).is_empty();
+        let given = lock(&session.steered).values().any(|m| !m.read);
         if given {
             self.detach(session).await;
         }

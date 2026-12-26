@@ -1369,7 +1369,13 @@ impl Screen for TranscriptScreen {
                 takes_messages,
                 stop,
                 next_wakeup_ms,
-            } = turn_flow::load(conn, record.as_ref())?;
+            } = turn_flow::load(
+                conn,
+                record.as_ref(),
+                record
+                    .as_ref()
+                    .is_some_and(|r| self.service.takes_messages(r)),
+            )?;
             let next_live = TranscriptLive {
                 state: ChatState::new(status, unseen),
                 context: ContextGauge::from_live(&live),

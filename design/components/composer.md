@@ -158,7 +158,8 @@ Context: the share used, what Aitvaras added, and Compact Now.
   there is text: "Send after this turn" (Mac also ⌥Return) and "Stop and send".
   On the Mac it opens from a chevron beside Send and with a right-click on it, on
   the phone by holding Send.
-- **An agent that takes no message during a turn:** the empty editor says "Queue a
+- **An agent that takes no message during a turn,** or a message that is for
+  the next one because another agent, model or the sandbox was picked: the empty editor says "Queue a
   message for after this turn", Send queues, and the menu has only "Stop and
   send".
 

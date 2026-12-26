@@ -201,12 +201,17 @@ pub(crate) struct Loaded {
     pub(crate) next_wakeup_ms: Option<u64>,
 }
 
-pub(crate) fn load(conn: &Connection, record: Option<&ChatRecord>) -> Result<Loaded, StoreError> {
+/// `takes_messages`: whether the running turn takes one
+/// ([`aitvaras_chat::ChatService::takes_messages`]).
+pub(crate) fn load(
+    conn: &Connection,
+    record: Option<&ChatRecord>,
+    takes_messages: bool,
+) -> Result<Loaded, StoreError> {
     let Some(record) = record else {
         return Ok(Loaded::default());
     };
     let chat = record.id;
-    let takes_messages = aitvaras_chat::takes_messages(record);
     let queue = turns::queue(conn, chat)?
         .into_iter()
         .map(|q| QueuedMessage {

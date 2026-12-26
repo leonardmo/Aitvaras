@@ -548,7 +548,8 @@ format (UUIDv7) and ownership and version fields from the start.
     grant covers these calls and none is given there, with one exception: the
     user can connect the two chats on a message's card (D34), since the message
     needs it. The turn's next message still asks. The process ends with the
-    turn. What it started before keeps running until then, and Claude Code
+    turn, and what the user sends meanwhile waits for the next one: it never
+    goes to the process outside the sandbox. What it started before keeps running until then, and Claude Code
     reads files in the project folder without asking, as in every mode.
     Stopping the turn ends all of it sooner.
   While a message waits for its over-budget handover card, Full access

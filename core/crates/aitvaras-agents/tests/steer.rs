@@ -251,9 +251,9 @@ fn pi_report() -> Value {
         "statusKey": "aitvaras-gate", "statusText": text.to_string() })
 }
 
-#[tokio::test(start_paused = true)]
-async fn pi_takes_the_message_into_its_turn() {
-    let sink = Arc::new(Sink::new(|frame| {
+/// A Pi that runs "go" and queues a message with "also" in it.
+fn pi_sink() -> Arc<Sink> {
+    Arc::new(Sink::new(|frame| {
         let data = match frame["type"].as_str() {
             Some("get_state") => json!({ "sessionId": "abc-1",
                 "model": { "provider": "aitvaras", "id": "scripted:1b" } }),
@@ -282,12 +282,22 @@ async fn pi_takes_the_message_into_its_turn() {
             _ => {}
         }
         answers
-    }));
+    }))
+}
+
+async fn pi(sink: &Arc<Sink>, policy: PermissionPolicy) -> PiAdapter {
     let mut spec = LaunchSpec::new(CWD, Profile::default_home("default"));
-    spec.policy = PermissionPolicy::Auto;
+    spec.policy = policy;
     spec.model_access = Some(pi_access());
     let agent = PiAdapter::new(sink.clone(), spec);
     agent.start(SessionStart::New).await.unwrap();
+    agent
+}
+
+#[tokio::test(start_paused = true)]
+async fn pi_takes_the_message_into_its_turn() {
+    let sink = pi_sink();
+    let agent = pi(&sink, PermissionPolicy::Auto).await;
     assert!(agent.steer(text(9, "too early")).await.is_err());
     agent.send(text(1, "go")).await.unwrap();
     assert!(accepted(&events(&agent).await, 1));
@@ -303,4 +313,55 @@ async fn pi_takes_the_message_into_its_turn() {
     assert!(accepted(&events, 2), "{events:?}");
     assert_eq!(end(&events), (vec![], TurnOutcome::Completed));
     assert!(agent.steer(text(3, "too late")).await.is_err());
+}
+
+/// A message is no answer to an open plan: the card stays, and the message
+/// waits for the next turn.
+#[tokio::test(start_paused = true)]
+async fn pi_takes_no_message_at_an_open_plan() {
+    let sink = pi_sink();
+    let agent = pi(&sink, PermissionPolicy::Plan).await;
+    agent.send(text(1, "go")).await.unwrap();
+    sink.push(
+        json!({ "type": "message_end", "message": { "role": "assistant",
+        "stopReason": "stop", "content": [{ "type": "text", "text": "The plan." }] } }),
+    );
+    sink.push(json!({ "type": "agent_settled" }));
+    let before = events(&agent).await;
+    let plan = |event: &AgentEvent| matches!(event, AgentEvent::Request { .. });
+    assert!(before.iter().any(plan), "{before:?}");
+    let sent = sink.sent().len();
+    assert!(agent.steer(text(2, "also this")).await.is_err());
+    assert_eq!(sink.sent().len(), sent, "Pi got nothing");
+    assert!(events(&agent).await.is_empty(), "the card is still open");
+}
+
+/// Claude Code confirms that it gave the message back, but after the limit:
+/// it doesn't go on with it, so nothing may wait for that.
+#[tokio::test(start_paused = true)]
+async fn claude_gives_a_message_back_late() {
+    let first = AtomicBool::new(true);
+    let sink = Arc::new(Sink::new(move |frame| match frame["type"].as_str() {
+        Some("control_request") if frame["request"]["subtype"] == "cancel_async_message" => {
+            vec![]
+        }
+        Some("control_request") => vec![json!({ "type": "control_response", "response": {
+            "subtype": "success", "request_id": frame["request_id"],
+            "response": { "commands": [] }
+        }})],
+        Some("user") if first.swap(false, Ordering::SeqCst) => vec![frame.clone()],
+        _ => vec![],
+    }));
+    let agent = claude(&sink).await;
+    agent.send(text(1, "go")).await.unwrap();
+    agent.steer(text(2, "also this")).await.unwrap();
+    assert!(!agent.take_back(id(2)).await, "no answer in time");
+    let cancel = sink.sent().pop().unwrap();
+    sink.push(json!({ "type": "control_response", "response": {
+        "subtype": "success", "request_id": cancel["request_id"],
+        "response": { "cancelled": true }
+    }}));
+    sink.push(claude_result());
+    let events = events(&agent).await;
+    assert_eq!(end(&events), (vec![], TurnOutcome::Completed));
 }

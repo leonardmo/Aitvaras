@@ -227,6 +227,13 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
             live.queue, live.queuePaused, ::turn, working = chat.turnSend != null,
             // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.
             quietly = { action -> session.act(quiet = true) { device.core.turnAction(chat.id, action) } },
+            // The editor opens once the message is held: the agent may have it already, and then the error says so.
+            hold = { id, held ->
+                session.act {
+                    device.core.turnAction(chat.id, TurnAction.HoldQueued(id))
+                    held()
+                }
+            },
             keep = { text -> chat.draft = if (chat.draft.isEmpty()) text else text + "\n" + chat.draft },
         ) { message, text, finished ->
             session.act {
@@ -263,7 +270,7 @@ internal fun KeptMessages(queue: List<QueuedMessage>, turn: (TurnAction) -> Unit
     if (kept.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         // These can't be edited, so nothing is kept or saved.
-        Queue(kept, false, turn, {}, {}, archived = true) { _, _, _ -> }
+        Queue(kept, false, turn, {}, { _, _ -> }, {}, archived = true) { _, _, _ -> }
     }
 }
 
@@ -301,7 +308,7 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
 /** Messages the agent doesn't have yet (chat.md, "A message into the running turn" and "Queue"). */
 @Composable
 internal fun Queue(
-    queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, quietly: (TurnAction) -> Unit, keep: (String) -> Unit,
+    queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, quietly: (TurnAction) -> Unit, hold: (String, () -> Unit) -> Unit, keep: (String) -> Unit,
     archived: Boolean = false, working: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
@@ -318,8 +325,7 @@ internal fun Queue(
             if (message.waitingOn == null) {
                 if (!message.held) IconAction(R.drawable.sym_bolt, if (working) "Stop and send" else "Send now") { turn(TurnAction.SendQueuedNow(message.id)) }
                 IconAction(R.drawable.sym_edit, "Edit") {
-                    turn(TurnAction.HoldQueued(message.id))
-                    editing = message
+                    hold(message.id) { editing = message }
                 }
             }
             IconAction(R.drawable.sym_close, "Delete") { turn(TurnAction.DeleteQueued(message.id)) }
