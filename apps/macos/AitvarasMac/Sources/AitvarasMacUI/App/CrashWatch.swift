@@ -27,12 +27,8 @@ public enum CrashWatch {
 
     private static let watchArgument = "--watch"
     private static let openedArgument = "--opened-after-crash"
-    /// A crash sooner than this after opening again isn't followed by another.
-    static let loopLimit: Duration = .seconds(60)
-
-    static func opensAgain(after ending: Ending, lived: Duration, wasOpenedAgain: Bool) -> Bool {
-        ending.isCrash && !(wasOpenedAgain && lived < loopLimit)
-    }
+    /// An app opened again that crashes sooner than this stays closed.
+    static let loopLimit: Duration = .seconds(600)
 
     /// What the watching process is told. The app that `openArguments` opened
     /// passes on that it was, which is what ends a loop of crashes.
@@ -50,6 +46,10 @@ public enum CrashWatch {
         init?(arguments: [String]) {
             guard arguments.count > 2, arguments[1] == watchArgument, let app = pid_t(arguments[2]) else { return nil }
             self.init(app: app, startedWith: arguments)
+        }
+
+        func opensAgain(after ending: Ending, lived: Duration) -> Bool {
+            ending.isCrash && !(wasOpenedAgain && lived < loopLimit)
         }
 
         var arguments: [String] {
@@ -89,9 +89,7 @@ public enum CrashWatch {
         // Only its own parent: a number may belong to another program by now.
         guard let ending = wait(for: job.app, while: { getppid() == job.app }), ending.isCrash else { exit(0) }
         if let directory = try? StateDirectory.resolve() { CrashRecord.write(in: directory) }
-        if opensAgain(
-            after: ending, lived: SuspendingClock.now - started,
-            wasOpenedAgain: job.wasOpenedAgain) {
+        if job.opensAgain(after: ending, lived: SuspendingClock.now - started) {
             open(Bundle.main.bundleURL)
         }
         exit(0)

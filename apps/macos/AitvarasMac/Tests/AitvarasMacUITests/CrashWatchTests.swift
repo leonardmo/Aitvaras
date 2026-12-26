@@ -57,7 +57,7 @@ final class CrashWatchTests: XCTestCase {
 
     func testOnlyACrashOpensTheAppAgain() {
         func again(_ ending: CrashWatch.Ending) -> Bool {
-            CrashWatch.opensAgain(after: ending, lived: .seconds(5), wasOpenedAgain: false)
+            CrashWatch.Job(app: 42, startedWith: []).opensAgain(after: ending, lived: .seconds(5))
         }
         for signal in [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE, SIGPIPE] {
             XCTAssertTrue(again(.signal(signal)), "signal \(signal)")
@@ -73,12 +73,13 @@ final class CrashWatchTests: XCTestCase {
 
     func testACrashRightAfterOpeningAgainDoesNotLoop() {
         func again(_ lived: Duration, _ wasOpenedAgain: Bool) -> Bool {
-            CrashWatch.opensAgain(after: .signal(SIGSEGV), lived: lived, wasOpenedAgain: wasOpenedAgain)
+            CrashWatch.Job(app: 42, startedWith: wasOpenedAgain ? ["--opened-after-crash"] : [])
+                .opensAgain(after: .signal(SIGSEGV), lived: lived)
         }
         XCTAssertTrue(again(.seconds(1), false), "the first crash, however early")
         XCTAssertFalse(again(.seconds(1), true))
-        XCTAssertFalse(again(.seconds(59), true))
-        XCTAssertTrue(again(.seconds(60), true))
+        XCTAssertFalse(again(.seconds(599), true))
+        XCTAssertTrue(again(.seconds(600), true))
     }
 
     /// The whole chain: `open` starts the app, the app its watching process.

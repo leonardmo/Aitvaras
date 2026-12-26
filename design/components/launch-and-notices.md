@@ -74,8 +74,8 @@ as after any quit, and the text typed in the last second may be missing.
 
 - **Only after a crash.** Not after Quit, Force Quit, an update, logging out or
   a shutdown: the app stays closed when the user or macOS closed it.
-- **Not in a loop.** If it crashes again within a minute of opening again, it
-  stays closed. Whenever the user opens it next, the bar says the same.
+- **Not in a loop.** If it crashes again within ten minutes of opening again,
+  it stays closed. Whenever the user opens it next, the bar says the same.
 - macOS may show its own "quit unexpectedly" dialog as well. Aitvaras can't turn
   that off.
 - **The bar keeps a place** for a second button next to Dismiss, to send a
