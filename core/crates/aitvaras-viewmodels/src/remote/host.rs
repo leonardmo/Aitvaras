@@ -836,6 +836,10 @@ impl ScreenHost {
             Action::PreviewMove { chat, to, folder } => Reply::Preview {
                 preview: core.preview_move(&chat, &to, folder).await?,
             },
+            Action::LiftRestriction { chat } => {
+                core.lift_restriction_for(&chat, Some(&from)).await?;
+                Reply::Done
+            }
             Action::DeleteChat { chat } => Reply::Created {
                 id: core.delete_chat_for(&chat, from).await?,
             },

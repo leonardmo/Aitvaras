@@ -501,8 +501,12 @@ impl Core {
             match self.chats.takes_restricted(offer.target).await {
                 Ok(Access::Open) => {}
                 // It waits in the sender's chat for the user's word.
+                Ok(Access::Ask) => {
+                    self.chats.ask_about_sensitive(offer.target);
+                    return Err("Unavailable".into());
+                }
                 Ok(Access::NotAllowed) => return Err("Unavailable".into()),
-                Ok(Access::Never) => {
+                Ok(Access::Never | Access::Refused) => {
                     return Ok(Reply::MailReceipt {
                         id: offer.id,
                         status: Status::Failed,
@@ -761,7 +765,7 @@ impl Core {
             json!({"chat":chat,"message":message}),
             None,
             peer,
-            Some((chat, message)),
+            Some((chat, Some(message))),
         )
         .await
     }

@@ -89,7 +89,7 @@ impl Open {
         match restricted::access(mark, reach) {
             Access::Open if mark.restricted => Self::Yes,
             Access::Open => Self::Restricts,
-            Access::Never | Access::NotAllowed => Self::No,
+            Access::Never | Access::Refused | Access::NotAllowed | Access::Ask => Self::No,
         }
     }
 
@@ -268,26 +268,32 @@ impl Tool for Bound {
         }
         let core = self.core.upgrade().ok_or_else(unavailable)?;
         let (caller, reach) = (self.caller, self.reach);
-        let open = match (self.remote, self.open) {
-            (Some(_), false) => Open::No,
-            // The caller's device applied the difference already.
-            (Some(_), true) => Open::Yes,
-            (None, _) => core
-                .read_blocking(move |conn| Ok(Open::of(restricted::mark(conn, caller)?, reach)))
-                .await
-                .map_err(|_| unavailable())?,
-        };
-        let (answer, peers) = core
-            .history_local(self.project, caller, self.remote, request.clone(), open)
-            .await
-            .map_err(|_| unavailable())?;
         let summary = if self.remote.is_some() {
+            // The caller's device applied the difference already.
+            let open = if self.open { Open::Yes } else { Open::No };
+            let (answer, _) = core
+                .history_local(self.project, caller, self.remote, request, open)
+                .await
+                .map_err(|_| unavailable())?;
             serde_json::to_string(&answer).map_err(|_| unavailable())?
         } else {
-            let result = core
-                .merge_history(self.project, caller, request, answer, peers, open)
-                .await?;
-            let (result, restricts) = result;
+            let mark = async || {
+                core.read_blocking(move |conn| restricted::mark(conn, caller))
+                    .await
+                    .map_err(|_| unavailable())
+            };
+            let look = |open| core.history(self.project, caller, request.clone(), open);
+            let mut now = mark().await?;
+            if restricted::access(now, reach) == Access::Ask {
+                // What it finds stays here: only whether a restricted chat is
+                // in it counts, because then the user is asked.
+                let (_, restricts) = look(Open::Restricts).await?;
+                if restricts {
+                    core.chats.may_use_sensitive(caller).await;
+                    now = mark().await?;
+                }
+            }
+            let (result, restricts) = look(Open::of(now, reach)).await?;
             core.store
                 .write(move |ctx| restricted::pass(ctx, restricts, caller, reach))
                 .await
@@ -303,6 +309,23 @@ impl Tool for Bound {
 }
 
 impl Core {
+    /// What this device and its peers find, and whether any of it is text of
+    /// a restricted chat.
+    async fn history(
+        &self,
+        project: ProjectId,
+        caller: ChatId,
+        request: Request,
+        open: Open,
+    ) -> Result<(Value, bool), ToolError> {
+        let (answer, peers) = self
+            .history_local(project, caller, None, request.clone(), open)
+            .await
+            .map_err(|_| unavailable())?;
+        self.merge_history(project, caller, request, answer, peers, open)
+            .await
+    }
+
     async fn history_local(
         &self,
         project: ProjectId,

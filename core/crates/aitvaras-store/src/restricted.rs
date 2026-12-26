@@ -7,6 +7,8 @@
 //!   [`pass`], in the write that comes before the text is handed over. It
 //!   refuses, or marks the chat that gets the text.
 //! - The web: [`may_browse`], for every launch.
+//! - Memories: [`pass`] before a chat gets a sensitive one, [`restrict`] in
+//!   the write in which its agent saves one.
 //! - Lists show [`HIDDEN_TITLE`] in place of the title.
 //!
 //! The mark is part of the chat: it goes with mirrors and Moves, and a device
@@ -34,8 +36,8 @@ const HIDDEN: &str = "This chat is hidden from you.";
 pub struct Mark {
     /// No text of it reaches a cloud model.
     pub restricted: bool,
-    /// The user's word on sensitive memories here while the chat has web
-    /// access; `None` before they were asked.
+    /// The user's word on sensitive memories, and text of restricted chats,
+    /// here although the chat has web access; `None` before they were asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<bool>,
 }
@@ -57,14 +59,17 @@ pub struct Reach {
     pub web: bool,
 }
 
-/// What a chat may get of restricted text.
+/// What a chat may get of sensitive memories and restricted text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     /// Its model counts as cloud.
     Never,
-    /// Not now: it has web access and no yes from the user, or its model's
-    /// server doesn't answer.
+    /// The user said no. It holds for the chat, without web access too.
+    Refused,
+    /// Not now: its model's server doesn't answer.
     NotAllowed,
+    /// Not before the user said yes: it has web access.
+    Ask,
     Open,
 }
 
@@ -72,8 +77,9 @@ pub enum Access {
 pub fn access(mark: Mark, reach: Reach) -> Access {
     match (reach.local, reach.web, mark.web) {
         (false, _, _) => Access::Never,
-        (true, false, _) | (true, true, Some(true)) => Access::Open,
-        (true, true, _) => Access::NotAllowed,
+        (true, _, Some(false)) => Access::Refused,
+        (true, true, None) => Access::Ask,
+        (true, false, None) | (true, _, Some(true)) => Access::Open,
     }
 }
 
@@ -130,6 +136,28 @@ pub fn restrict(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> 
         chat,
         Mark {
             restricted: true,
+            web,
+        },
+    )
+}
+
+/// Stores the user's answer about sensitive text here. Only what they said on
+/// the card gets here. The first answer holds for the chat.
+pub fn answer(ctx: &mut WriteCtx<'_>, chat: ChatId, yes: bool) -> Result<(), StoreError> {
+    let own = mark(ctx.conn(), chat)?;
+    let web = own.web.or(Some(yes));
+    set(ctx, chat, Mark { web, ..own })
+}
+
+/// Lifts the restriction, on the user's word only. Their answer about the web
+/// stays, and sensitive text that comes in later restricts the chat again.
+pub fn lift(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
+    let web = mark(ctx.conn(), chat)?.web;
+    set(
+        ctx,
+        chat,
+        Mark {
+            restricted: false,
             web,
         },
     )
