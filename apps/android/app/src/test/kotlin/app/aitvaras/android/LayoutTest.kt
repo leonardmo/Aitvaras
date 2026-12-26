@@ -69,6 +69,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ContextGauge
 import uniffi.aitvaras_viewmodels.QuestionOptionView
 import uniffi.aitvaras_viewmodels.QuestionView
@@ -136,7 +138,7 @@ class LayoutTest {
         ModelChip(settings) {}
         ModeChip(settings) {}
         SettingsBody(settings)
-        SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, outside = false, turnRuns = true)))
+        SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, mayLeave = true, turnRuns = true)))
         LocalModelNotice {}
         AttachBody({}, {}, {})
         Segments(listOf(Option(1, "Claude Code"), Option(2, "Codex")), 1) {}
@@ -269,7 +271,7 @@ class LayoutTest {
     fun leavingTheSandboxAsksAndComingBackDoesNot() {
         val chosen = mutableListOf<Boolean>()
         val outside = androidx.compose.runtime.mutableStateOf(false)
-        show(1f) { Column { SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, outside = outside.value, leaveSandbox = chosen::add))) } }
+        show(1f) { Column { SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, outside = outside.value, mayLeave = true, leaveSandbox = chosen::add))) } }
         compose.onNodeWithText("Leave the sandbox…").performScrollTo().performClick()
         compose.onNodeWithText("send it anywhere, without asking", substring = true).assertExists()
         assertEquals(emptyList<Boolean>(), chosen)
@@ -281,9 +283,26 @@ class LayoutTest {
         assertEquals(listOf(true, false), chosen)
     }
 
+    /** What the menu says comes from the chat's row, also where it offers no choice: another agent's turn while a switch waits. */
+    @Test
+    fun theRowSaysWhereAFullAccessRuns() {
+        fun row(sandboxed: Boolean, next: Boolean? = null, mayLeave: Boolean = true, mode: ChatMode = ChatMode.FULL_ACCESS, state: ChatState = ChatState.SEEN) =
+            FullAccess.of(ChatSummary(
+                id = "c", projectId = "p", title = "Chat", glyph = "chat", archived = false, agentTitle = "", state = state, unseen = false, updatedMs = 0uL,
+                mode = mode, sandboxed = sandboxed, sandboxNext = next, mayLeaveSandbox = mayLeave, continuedFrom = null, continuedAs = emptyList(), worktree = null,
+            ), 60)
+        fun says(it: FullAccess) = Triple(it.outside, it.mayLeave, it.turnRuns)
+        assertEquals(Triple(false, true, false), says(row(sandboxed = true)))
+        assertEquals(Triple(true, true, false), says(row(sandboxed = false)))
+        assertEquals(Triple(true, true, true), says(row(sandboxed = false, state = ChatState.RUNNING)))
+        assertEquals(Triple(false, true, true), says(row(sandboxed = true, state = ChatState.NEEDS_YOU)))
+        assertEquals(Triple(true, false, true), says(row(sandboxed = false, mayLeave = false, state = ChatState.RUNNING)))
+        assertEquals(Triple(false, false, true), says(row(sandboxed = false, next = true, mayLeave = false, mode = ChatMode.ASK, state = ChatState.RUNNING)))
+    }
+
     @Test
     fun theSandboxStaysAsItIsDuringATurn() {
-        show(1f) { Column { SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, outside = false, turnRuns = true, leaveSandbox = { error("left") }))) } }
+        show(1f) { Column { SettingsBody(local(ChatMode.FULL_ACCESS, FullAccess(open = true, mayLeave = true, turnRuns = true, leaveSandbox = { error("left") }))) } }
         compose.onNodeWithText("Leave the sandbox…").performScrollTo().assertIsNotEnabled().performClick()
         compose.onNodeWithText("Once this turn has ended", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("Leave the Sandbox").assertDoesNotExist()

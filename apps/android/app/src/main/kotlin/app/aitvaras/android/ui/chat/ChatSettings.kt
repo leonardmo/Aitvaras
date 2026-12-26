@@ -78,6 +78,7 @@ import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.LocalModel
 import uniffi.aitvaras_viewmodels.LocalModelState
 import uniffi.aitvaras_viewmodels.ModelServerRow
@@ -137,8 +138,10 @@ class FullAccess(
     val minutes: Int = 60,
     /** Where the running turn's process is, if the next one's will differ: the sandbox can't follow it. */
     val turnSandboxed: Boolean? = null,
-    /** Whether a local model's agent leaves the sandbox; none where the chat has no such choice. */
-    val outside: Boolean? = null,
+    /** Outside the sandbox now, or from the next turn if that differs. */
+    val outside: Boolean = false,
+    /** Whether the user may let a local model's agent leave the sandbox, or bring it back. */
+    val mayLeave: Boolean = false,
     /** The sandbox changes only between turns. */
     val turnRuns: Boolean = false,
     val leaveSandbox: (Boolean) -> Unit = {},
@@ -165,6 +168,23 @@ class FullAccess(
             false -> "This turn still runs outside the sandbox, so it asks about everything."
             null -> null
         }
+
+    companion object {
+        /** As the chat's row says. */
+        fun of(
+            row: ChatSummary, minutes: Int, leaveSandbox: (Boolean) -> Unit = {}, start: (open: Boolean) -> Unit = {},
+            addHour: (() -> Unit)? = null, end: () -> Unit = {},
+        ) = FullAccess(
+            open = row.fullAccessOpen,
+            endsMs = row.fullAccessEndsMs?.toLong(),
+            minutes = minutes,
+            turnSandboxed = row.sandboxed.takeIf { row.sandboxNext != null },
+            outside = row.mode == ChatMode.FULL_ACCESS && !(row.sandboxNext ?: row.sandboxed),
+            mayLeave = row.mayLeaveSandbox,
+            turnRuns = row.state == ChatState.RUNNING || row.state == ChatState.NEEDS_YOU,
+            leaveSandbox = leaveSandbox, start = start, addHour = addHour, end = end,
+        )
+    }
 }
 
 private fun PairedDevice.fullAccessMinutes(project: String) = project(project)?.fullAccessMinutes?.toInt() ?: 60
@@ -215,13 +235,8 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
                 if (row.agent != ChatAgent.PI) session.remember(row.projectId, mode = it)
             }
         },
-        fullAccess = FullAccess(
-            open = row.fullAccessOpen,
-            endsMs = row.fullAccessEndsMs?.toLong(),
-            minutes = device.fullAccessMinutes(row.projectId),
-            turnSandboxed = row.sandboxed.takeIf { row.sandboxNext != null },
-            outside = if (row.mayLeaveSandbox) !(row.sandboxNext ?: row.sandboxed) else null,
-            turnRuns = row.state == ChatState.RUNNING || row.state == ChatState.NEEDS_YOU,
+        fullAccess = FullAccess.of(
+            row, device.fullAccessMinutes(row.projectId),
             leaveSandbox = { session.act { core.setLeavesSandbox(chat.id, it) } },
             start = { open ->
                 session.act {
@@ -390,7 +405,7 @@ internal fun SettingsBody(settings: RunSettings) {
     asking?.let { WarningQuestion(it, settings) { asking = null } }
     OptionList(
         ChatMode.entries.map {
-            val line = if (local) LocalModelWarnings.line(it, full.outside == true) else null
+            val line = if (local) LocalModelWarnings.line(it, full.outside) else null
             Option(it, it.title, line ?: it.hint, it.symbol, it == ChatMode.FULL_ACCESS)
         },
         settings.mode,
@@ -399,11 +414,11 @@ internal fun SettingsBody(settings: RunSettings) {
         if (it == ChatMode.FULL_ACCESS && local) asking = LocalModelWarnings.Question.FullAccess
         else if (it == ChatMode.FULL_ACCESS) asksLength = !asksLength else settings.setMode(it)
     }
-    full.outside?.let { outside ->
+    if (full.mayLeave) {
         OptionTile(
-            if (outside) "Back into the sandbox" else "Leave the sandbox…", if (full.turnRuns) "Once this turn has ended" else "", false,
-            Modifier.fillMaxWidth().padding(top = 6.dp), if (outside) R.drawable.sym_shield else R.drawable.sym_gpp_maybe, enabled = !full.turnRuns,
-        ) { if (outside) full.leaveSandbox(false) else asking = LocalModelWarnings.Question.LeaveSandbox }
+            if (full.outside) "Back into the sandbox" else "Leave the sandbox…", if (full.turnRuns) "Once this turn has ended" else "", false,
+            Modifier.fillMaxWidth().padding(top = 6.dp), if (full.outside) R.drawable.sym_shield else R.drawable.sym_gpp_maybe, enabled = !full.turnRuns,
+        ) { if (full.outside) full.leaveSandbox(false) else asking = LocalModelWarnings.Question.LeaveSandbox }
     }
     if (asksLength && !local && settings.mode != ChatMode.FULL_ACCESS) {
         OptionList(

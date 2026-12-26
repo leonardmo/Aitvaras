@@ -31,9 +31,14 @@ struct SandboxChoice: Equatable {
     init?(chat: ChatSummary) {
         guard chat.mayLeaveSandbox else { return nil }
         self.init(
-            outside: !(chat.sandboxNext ?? chat.sandboxed),
+            outside: chat.staysOutside,
             turnRuns: chat.state == .running || chat.state == .needsYou)
     }
+}
+
+private extension ChatSummary {
+    /// Outside the sandbox now, or from the next turn if that differs.
+    var staysOutside: Bool { !(sandboxNext ?? sandboxed) }
 }
 
 /// The mode a chat is in, as the Mode chip and its picker show it.
@@ -52,13 +57,16 @@ struct ModeState: Equatable {
     var local = false
     /// The choice to leave the sandbox, where the chat has it.
     var sandbox: SandboxChoice?
+    /// In Full access outside the sandbox, also where the chat has no such
+    /// choice: a turn another agent began there while a switch waits.
+    var outside = false
 
     init(
         mode: ChatMode, open: Bool = false, endsMs: UInt64? = nil, turnStays: Bool? = nil, minutes: Int = 60,
         local: Bool = false, sandbox: SandboxChoice? = nil
     ) {
         (self.mode, self.open, self.endsMs, self.turnStays, self.minutes) = (mode, open, endsMs, turnStays, minutes)
-        (self.local, self.sandbox) = (local, sandbox)
+        (self.local, self.sandbox, self.outside) = (local, sandbox, sandbox?.outside == true)
     }
 
     init(chat: ChatSummary, minutes: Int) {
@@ -66,9 +74,8 @@ struct ModeState: Equatable {
             mode: chat.mode, open: chat.fullAccessOpen, endsMs: chat.fullAccessEndsMs,
             turnStays: chat.sandboxNext == nil ? nil : chat.sandboxed, minutes: minutes, local: chat.agent == .pi,
             sandbox: SandboxChoice(chat: chat))
+        outside = chat.mode == .fullAccess && chat.staysOutside
     }
-
-    var outside: Bool { sandbox?.outside == true }
 
     /// What the dialog's button says: "For an Hour", "For 15 Minutes".
     var lengthTitle: String {
@@ -148,6 +155,10 @@ struct ModeChip: View {
         } message: { question in
             Text(question.message(device: device))
         }
+        // Another device can change the chat meanwhile: the question no
+        // longer says what its buttons do then.
+        .onChange(of: state.local) { asking = nil }
+        .onChange(of: state.mode) { asking = nil }
     }
 
     private var isOpen: Bool { state.mode == .fullAccess && state.open }

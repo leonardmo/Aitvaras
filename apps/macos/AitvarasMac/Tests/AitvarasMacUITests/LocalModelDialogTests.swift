@@ -39,15 +39,35 @@ final class LocalModelDialogTests: XCTestCase {
         XCTAssertEqual(picked, [])
     }
 
+    /// Another device switches the chat to an agent whose Full access leaves
+    /// the sandbox: the question said it stays on.
+    func testTheQuestionGoesWhenTheChatChanges() throws {
+        for changed in [ModeState(mode: .auto), ModeState(mode: .ask, local: true)] {
+            let window = show(ModeState(mode: .auto, local: true))
+            defer { close(window) }
+            try click(window)
+            try click(XCTUnwrap(panel(of: window)), up: 40)
+            XCTAssertNotNil(sheet(of: window))
+            try XCTUnwrap(window.contentView as? NSHostingView<AnyView>).rootView = chip(changed)
+            settle { window.attachedSheet == nil }
+            XCTAssertNil(window.attachedSheet)
+            XCTAssertEqual(picked, [])
+        }
+    }
+
+    private func chip(_ state: ModeState) -> AnyView {
+        AnyView(ModeChip(
+            state: state, pick: { self.picked.append($0) }, end: {}, leaveSandbox: { self.left.append($0) }
+        ).frame(width: 500, height: 500))
+    }
+
     private func show(_ state: ModeState) -> NSWindow {
         (picked, left) = ([], [])
         let window = KeyWindow(
             contentRect: NSRect(x: 0, y: 0, width: 500, height: 500), styleMask: [.titled], backing: .buffered,
             defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: ModeChip(
-            state: state, pick: { self.picked.append($0) }, end: {}, leaveSandbox: { self.left.append($0) }
-        ).frame(width: 500, height: 500))
+        window.contentView = NSHostingView(rootView: chip(state))
         window.orderFront(nil)
         settle()
         return window

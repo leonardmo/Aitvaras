@@ -81,6 +81,34 @@ final class ModelChoiceTests: XCTestCase {
         XCTAssertEqual(picked, 1)
     }
 
+    /// What the menu says comes from the chat's row, also where it offers no
+    /// choice: another agent's turn while a switch waits.
+    func testTheRowSaysWhereFullAccessRuns() {
+        func state(
+            _ sandboxed: Bool, next: Bool? = nil, mayLeave: Bool = true, mode: ChatMode = .fullAccess,
+            _ state: ChatState = .seen, agent: ChatAgent = .pi
+        ) -> ModeState {
+            var row = ChatSummary(
+                id: "c", projectId: "p", title: "Chat", glyph: "chat", archived: false, agentTitle: "", state: state,
+                unseen: false, updatedMs: 1, mode: mode, sandboxed: sandboxed, continuedFrom: nil, continuedAs: [],
+                worktree: nil)
+            (row.agent, row.sandboxNext, row.mayLeaveSandbox) = (agent, next, mayLeave)
+            return ModeState(chat: row, minutes: 60)
+        }
+        XCTAssertEqual(state(true).sandbox, SandboxChoice(outside: false))
+        XCTAssertFalse(state(true).outside)
+        XCTAssertEqual(state(false).sandbox, SandboxChoice(outside: true))
+        XCTAssertTrue(state(false).outside)
+        XCTAssertEqual(state(false, .running).sandbox, SandboxChoice(outside: true, turnRuns: true))
+        XCTAssertEqual(state(true, .needsYou).sandbox, SandboxChoice(outside: false, turnRuns: true))
+        let switching = state(false, mayLeave: false, .running)
+        XCTAssertNil(switching.sandbox)
+        XCTAssertTrue(switching.outside)
+        XCTAssertFalse(state(false, next: true, mayLeave: false, mode: .ask, .running).outside)
+        XCTAssertTrue(state(true).local)
+        XCTAssertFalse(state(true, agent: .claudeCode).local)
+    }
+
     /// Leaving asks, coming back doesn't, and during a turn neither goes.
     @MainActor func testTheSandboxIsAChoiceOfItsOwn() {
         var asked: [LocalModelWarnings.Question] = []
