@@ -929,6 +929,29 @@ async fn a_waiting_message_follows_a_mark_set_during_the_turn() {
     }
 }
 
+/// A message sent between the restriction and the yes is one for the next
+/// turn, and the yes doesn't change that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_sent_before_the_yes_stays_after_the_turn() {
+    let (s, _fake, chat, agent) = taking(true).await;
+    restrict(&s, chat).await;
+    into_turn(&s, chat, "the second page").await;
+    s.service.ask_about_sensitive(chat);
+    let card = question(&s).await;
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    s.wait_until("the yes", |s| {
+        (s.chat(chat).mark.web == Some(true)).then_some(())
+    })
+    .await;
+    tool_finished(&agent);
+    end(&s, chat, &agent).await;
+    wait_sent(&agent, 3).await;
+    assert!(agent.steered().is_empty());
+}
+
 /// What the user writes into the turn is never their answer to the question
 /// about web access, which stays open.
 #[tokio::test(flavor = "multi_thread")]

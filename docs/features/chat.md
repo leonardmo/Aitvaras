@@ -441,8 +441,9 @@ issues from that app that are still wanted.
     a restricted chat whose turn runs on a cloud model, or with web access and
     without the user's yes to that
     ([local-models.md](local-models.md), "Restricted chats"), and
-    messages for an agent that takes none during a turn. A yes during the turn
-    lets a message go in that waits for it. The old model or the
+    messages for an agent that takes none during a turn. A message sent into
+    the turn before the chat became restricted goes in after a yes; one sent
+    between that and the yes stays after the turn. The old model or the
     process outside the sandbox never gets what was sent for the next one. In
     all but the first case the composer says that it queues.
   - What the agents do (tested live with Claude Code 2.1.358, Codex 0.172.0,
