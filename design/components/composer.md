@@ -157,8 +157,8 @@ chip says what they are); arrow keys and Return work in them.
     nothing is sent.
   - Where no model is named, a remembered one that counts as cloud isn't used.
   - The mode chosen for a new chat stays with its draft while the app runs.
-    Android also brings it back after the system ended the app, except Full
-    access.
+    Android also brings that of the last one back after the system ended the
+    app, except Full access.
   - Full access chosen for a new chat goes when the user changes the device, or
     between a local model and another agent, because only there it keeps the
     sandbox. Ask and Auto stay.

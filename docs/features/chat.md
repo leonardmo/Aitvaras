@@ -575,11 +575,15 @@ What is written and not sent yet belongs to its chat, with its attached files.
 - **Archiving** a chat keeps its draft. **Deleting** a chat or project
   deletes its draft and the draft's files, also when another device deleted
   it, as soon as this one hears of it.
-- The sidebar shows a pencil on a chat with a draft.
+- The sidebar, on the phone the list of chats, shows a pencil on a chat with a
+  draft.
 
-The Mac app does all of this. The Android app keeps one text per chat only
-while it runs. When Android ends it in the background, the open chat's text
-and the new chat's come back, the latter with what was picked for it.
+Both apps do all of this. On the phone the project of a new chat is chosen next
+to its text, so what is written goes along to the project the user chooses, in
+front of a draft that is there already, and what was picked for that one then
+counts for both. With an empty field, the project's own draft shows. The start
+page opens with a draft if there is one: the last one, or after the app ended
+that of the project used last.
 
 ## Turns, activity and cards
 

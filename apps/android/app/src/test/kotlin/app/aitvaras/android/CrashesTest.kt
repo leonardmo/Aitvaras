@@ -2,12 +2,11 @@ package app.aitvaras.android
 
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
-import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Process
 import app.aitvaras.android.device.Crashes
 import app.aitvaras.android.device.Reopen
+import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -101,13 +100,13 @@ class CrashesTest {
         assertNull("a failing handler hides nothing", crash { error("on purpose") })
     }
 
-    private fun reopen(pid: Int) = Robolectric.buildActivity(Reopen::class.java, Reopen.intent(app).also { it.putExtra("ended", pid) }).create().get()
-
     @Test
     fun itWaitsForTheEndOfTheCrashedProcess() {
         var alive = true
         Reopen.runs = { alive && it == 7 }
-        val reopen = reopen(7)
+        assertTrue(crashes().mayReopen())
+        val reopen = Robolectric.buildActivity(Reopen::class.java, Reopen.intent(app).also { it.putExtra("ended", 7) }).create().get()
+        assertFalse("it counts from now on", Crashes(app).mayReopen())
         // Android has listed the crash, and still shows its own dialog over the process.
         ended(ApplicationExitInfo.REASON_CRASH)
         shadowOf(app.mainLooper).idleFor(1, TimeUnit.SECONDS)
@@ -124,11 +123,25 @@ class CrashesTest {
     @Test
     fun anOldProcessThatHangsIsEnded() {
         Reopen.runs = { !ShadowProcess.wasKilled(it) }
-        reopen(8)
+        Robolectric.buildActivity(Reopen::class.java, Reopen.intent(app).also { it.putExtra("ended", 8) }).create()
         shadowOf(app.mainLooper).idleFor(4, TimeUnit.SECONDS)
         assertTrue(ShadowProcess.wasKilled(8))
         assertFalse(ShadowProcess.wasKilled(Process.myPid()))
         assertEquals(MainActivity::class.java.name, shadowOf(app).nextStartedActivity?.component?.className)
+    }
+
+    /** Nothing would stop a loop then. */
+    @Test
+    fun aReopeningThatCantBeWrittenDownDoesntHappen() {
+        Reopen.runs = { false }
+        val folder = File(app.dataDir, "shared_prefs")
+        folder.deleteRecursively()
+        folder.writeText("in the way")
+        val reopen = Robolectric.buildActivity(Reopen::class.java, Reopen.intent(app)).create().get()
+        shadowOf(app.mainLooper).idleFor(10, TimeUnit.SECONDS)
+        assertTrue(reopen.isFinishing)
+        assertNull(shadowOf(app).nextStartedActivity)
+        folder.delete()
     }
 
     /** Two processes with one database: the second would find it in use, or take the lock from the app. */
@@ -136,10 +149,7 @@ class CrashesTest {
     fun theProcessThatOpensTheAppNeverOpensTheCore() {
         fun started(process: String): AitvarasApp {
             ShadowApplication.setProcessName(process)
-            return AitvarasApp().also {
-                ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java).apply { isAccessible = true }.invoke(it, app)
-                it.onCreate()
-            }
+            return attachedApp().also { it.onCreate() }
         }
         val before = Thread.getDefaultUncaughtExceptionHandler()
         started("${app.packageName}:reopen")

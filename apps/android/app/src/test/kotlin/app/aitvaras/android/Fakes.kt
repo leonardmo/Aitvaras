@@ -9,12 +9,17 @@ import uniffi.aitvaras_ffi.ScreenSubscription
 import uniffi.aitvaras_ffi.WindowScreenSubscription
 import uniffi.aitvaras_viewmodels.ActivityListener
 import uniffi.aitvaras_viewmodels.ApprovalsListener
+import uniffi.aitvaras_viewmodels.AttachmentKind
+import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatDraft
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceListener
 import uniffi.aitvaras_viewmodels.DevicesListener
+import uniffi.aitvaras_viewmodels.DraftPick
+import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.GroupListener
 import uniffi.aitvaras_viewmodels.McpServersListener
 import uniffi.aitvaras_viewmodels.MemoryFilter
@@ -39,7 +44,7 @@ internal class SilentRemote : RemoteCore(NoHandle) {
 
     /** What each chat was started with; it starts once the test says so. */
     val started = mutableListOf<Started>()
-    val starts = CompletableDeferred<String>()
+    var starts = CompletableDeferred<String>()
 
     data class Started(val agent: ChatAgent, val model: String?, val account: String?, val mode: ChatMode?)
 
@@ -73,6 +78,20 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     override suspend fun newChatDefaults(projectId: String) = defaults.also { defaultsWait?.await() }
     override suspend fun rememberChatChoice(projectId: String, settingId: String, value: String) {
         remembered += settingId to value
+    }
+
+    /** What the core keeps of messages not sent yet. */
+    val drafts = mutableMapOf<DraftPlace, ChatDraft>()
+    var draftsProblem: Exception? = null
+
+    /** A save takes this long. */
+    var draftsWait: CompletableDeferred<Unit>? = null
+    override suspend fun drafts() = draftsProblem?.let { throw it } ?: drafts.values.toList()
+    override suspend fun saveDraft(place: DraftPlace, text: String, attachments: List<String>, pick: DraftPick?) {
+        draftsWait?.await()
+        draftsProblem?.let { throw it }
+        val files = attachments.map { AttachmentView(it, it, AttachmentKind.FILE, "", 1uL, null, null, null, null, null) }
+        if (text.isBlank() && files.isEmpty()) drafts -= place else drafts[place] = ChatDraft(place, text, files, pick)
     }
     var problem: Exception? = null
     override suspend fun connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: String, appVersion: String) = problem?.let { throw it } ?: ""
