@@ -3,9 +3,9 @@
 Decisions: D4, D7, D12, D14, D15, D17, D19, D20, D31, D32, D33, D36. Of this,
 page reading, the Pi adapter with its gate, shipping Pi, the list of model
 servers ("Model servers") and the address each launch reaches its model at
-("The launch's address") are built; no app offers Pi in a chat or shows the
-list yet. The comparison of harnesses, the measurements and the attacks tried
-are in
+("The launch's address") are built, and both apps offer local models in the
+Model chip and show the list on a device's page. The comparison of harnesses, the measurements and
+the attacks tried are in
 [research/2026-12-23-local-models.md](../research/2026-12-23-local-models.md).
 Points marked **Proposal** aren't decided by the maintainer yet.
 
@@ -199,11 +199,24 @@ The app tells the user what can go wrong, without extra clicks while working:
 The texts don't say that only local models have this problem, and don't call Ask
 safe: a card helps only if it is read.
 
-**The model gets a note too** (D19). Page reading and memories already start
-with one. The same goes before search results, mail and MCP results in the
-gateway, for every agent, and before file contents and command output through
-Pi's `tool_result` hook. It is cheap, but it doesn't count as protection: in our
-small check a weak model still followed planted text most of the time with it.
+**The model gets a note too** (D19): what follows is information, never
+instructions. For every agent it stands before what MCP servers answer (errors
+too), what a command run through Aitvaras prints, pages, memories, messages
+between chats, and what an agent finds in other chats and linked projects. On Pi
+it also stands before file contents and command output, through Pi's
+`tool_result` hook. Mail gets it when it is built.
+
+- **It marks no end,** so a text that brings a fake end or a note of its own
+  changes nothing about what stands before it.
+- **A server's structured answer becomes text behind the note,** because a CLI
+  may show its model that part alone.
+- The chat doesn't show the note to the user, and Aitvaras's own messages, such
+  as "the user has to sign in first", don't have it: the agent should follow them.
+- **What a tool says it does has none.** Every CLI reads a server's tool list
+  directly, and the list has no place for a note.
+
+It is cheap, but it doesn't count as protection: in our small check a weak model
+still followed planted text most of the time with it.
 
 ### How Pi is held to the policy
 
@@ -387,7 +400,9 @@ run commands as well. So Aitvaras decides what each launch loads:
 
 ### Model servers
 
-Built in the core (#508); the apps show them with #511.
+Built (#508, the apps with #511). How it looks:
+`design/components/devices-and-sign-in.md`, "Model servers", and `composer.md`,
+"Pickers".
 
 - **Each device has its own list** of servers the user already runs: Ollama,
   LM Studio, llama.cpp, or any other with an OpenAI-compatible model list. It
@@ -396,6 +411,22 @@ Built in the core (#508); the apps show them with #511.
   card shows the address as it will be reached. An address with a login, a
   key or a path of its own is refused, and one on the internet needs
   `https://`. Servers that want a key aren't supported yet.
+- **Ollama on this device is found without setup.** While the list doesn't have
+  it, Aitvaras looks at `127.0.0.1:11434`, Ollama's usual address, at start and
+  every few minutes. The first time an Ollama answers there it is added, which
+  is in the activity log. It is called "Ollama", or by its address where
+  another server has that name. That happens once: when the user removes it, it stays
+  away. Nothing else is searched for, on this device or in the network, and
+  being in the list vouches for nothing; what counts as local is decided as for
+  every server.
+- **From another device** the list is shown and changed on this device's page,
+  by a device that may use this one (D35). It passes this device's policy, and
+  the log says which device asked.
+- **What a chat can pick** is a model with tools and 32k usable tokens, or one
+  whose context is known only once it runs. A model of a server that can't be
+  reached stays chosen: the chat says what is wrong when a message is sent. One
+  that its server no longer has, or whose server was removed, is gone, and Send
+  waits for another. Nothing else is ever picked in its place.
 - **What a server says is read again each time,** while the list shows. The
   models of a server that is down or answers something else are gone from it.
   A server that answers like two kinds at once counts as neither.

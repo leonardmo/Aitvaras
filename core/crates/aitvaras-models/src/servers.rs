@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
+use aitvaras_model::model_server::ServerAddress;
 use aitvaras_store::model_servers::{self, ModelServer};
 use aitvaras_store::{Store, StoreError};
 use tokio::sync::{Mutex, watch};
@@ -13,7 +14,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::place::{self, Network, Place, Unreachable};
-use crate::probe::{self, Found, ProbeError};
+use crate::probe::{self, Found, ProbeError, ServerKind};
 use crate::queue::Queue;
 use crate::trust::{Trust, confirmation};
 
@@ -168,6 +169,25 @@ impl ModelServers {
         });
         *round = Some((began, Instant::now()));
         Ok(())
+    }
+
+    /// Whether this device's own Ollama is still to be looked for: it is
+    /// added by itself only once.
+    pub async fn seeks_ollama(&self) -> bool {
+        let store = self.store.clone();
+        let wanted = tokio::task::spawn_blocking(move || store.read(model_servers::seeks_ollama));
+        matches!(wanted.await, Ok(Ok(true)))
+    }
+
+    /// Whether an Ollama of this device's own answers at `address`.
+    pub async fn finds_ollama(&self, address: &ServerAddress) -> bool {
+        let Ok(reached) = place::reach(self.network.as_ref(), address).await else {
+            return false;
+        };
+        reached.place == Place::Loopback
+            && probe::probe(address, &reached)
+                .await
+                .is_ok_and(|found| found.kind == ServerKind::Ollama)
     }
 
     async fn ask(&self, server: &ModelServer) -> ServerState {

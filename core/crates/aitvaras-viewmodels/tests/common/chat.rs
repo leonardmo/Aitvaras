@@ -25,6 +25,8 @@ pub struct FakeLauncher {
     pub refuse: std::sync::atomic::AtomicBool,
     /// What `models` answers; empty: the CLI can't list them.
     pub models: Mutex<Vec<aitvaras_agents::ModelInfo>>,
+    /// Where chats on Pi get their models.
+    pub local: Mutex<Option<Arc<dyn aitvaras_chat::LocalModels>>>,
 }
 
 impl FakeLauncher {
@@ -48,6 +50,10 @@ impl FakeLauncher {
 
 #[async_trait]
 impl Launcher for FakeLauncher {
+    fn local_models(&self) -> Option<Arc<dyn aitvaras_chat::LocalModels>> {
+        self.local.lock().unwrap().clone()
+    }
+
     async fn launch(
         &self,
         _kind: AgentKind,

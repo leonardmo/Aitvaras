@@ -144,7 +144,7 @@ extension ChatAgent {
         switch self {
         case .claudeCode: "Claude"
         case .codex: "Codex"
-        case .pi: "Pi"
+        case .pi: "Local"
         }
     }
 
@@ -161,6 +161,8 @@ extension ChatAgent {
     /// Its mark says where it runs, not whose it is (agent-identity.md).
     var symbol: String { "cloud" }
 
+    /// The ones with a CLI and accounts. Local models come beside them
+    /// (`LocalModels`).
     static let all: [ChatAgent] = [.claudeCode, .codex]
 }
 
@@ -174,6 +176,8 @@ struct AgentOption: Identifiable, Equatable {
     let models: [ChatModel]
 
     var id: String { account ?? agent.backend }
+
+    static let local = AgentOption(agent: .pi, title: "Local models", models: [])
 
     /// The accounts of `agents` where they are known, else one row each.
     static func all(
@@ -220,6 +224,8 @@ struct ModelChip: View {
     var leavesToDevice = false
     /// The chat's account was removed there.
     var gone = false
+    /// The local models on the chat's device; `nil` where none can run.
+    var local: LocalModels?
     /// The picker opened: time to check the agents again.
     var opened: () -> Void = {}
     let choose: (ModelChoice) -> Void
@@ -229,28 +235,41 @@ struct ModelChip: View {
         options.first { $0.id == choice.backend }?.models ?? models[choice.agent] ?? []
     }
     private var unnamed: String { leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault }
-    private var retired: Bool { choice.isRetired(in: current) }
+    /// The chosen local model, as its server stands now.
+    private var localModel: LocalModel? {
+        choice.agent == .pi && !choice.model.isEmpty ? (local ?? LocalModels()).model(choice.model) : nil
+    }
+    private var name: String { localModel?.name ?? choice.name(in: current, unnamed: unnamed) }
+    private var retired: Bool { localModel.map { $0.state == .gone } ?? choice.isRetired(in: current) }
+    private var symbol: String {
+        if gone || retired || localModel?.state == .unreachable { return "exclamationmark.triangle" }
+        if pending { return "clock" }
+        guard choice.agent == .pi else { return choice.agent.symbol }
+        return localModel?.cloud == true ? "cloud" : local?.symbol ?? "cpu"
+    }
 
     var body: some View {
         let effort = choice.shownEffort(in: current)
         ChipPicker(chip: Chip(
-            text: gone ? "Pick an agent" : retired ? "\(choice.model) is retired" : choice.name(in: current, unnamed: unnamed),
-            symbol: gone || retired ? "exclamationmark.triangle" : pending ? "clock" : choice.agent.symbol,
+            text: gone ? "Pick an agent" : retired ? "\(name) is \(localModel == nil ? "retired" : "gone")" : name,
+            symbol: symbol,
             tone: gone || retired ? .risk : .neutral, opensMenu: true,
             detail: gone || retired || effort.isEmpty ? nil : effort.capitalized,
             shortens: !gone)
         ) { close in
             ModelColumns(
                 choice: choice, options: options, switching: switching,
-                usage: usage, problems: problems, sizes: sizes, leavesToDevice: leavesToDevice
+                usage: usage, problems: problems, sizes: sizes, leavesToDevice: leavesToDevice,
+                local: local, close: close
             ) { picked, done in
                 choose(picked)
                 if done { close() }
             }
             .onAppear(perform: opened)
+            .task { await local?.watch() }
         }
         .help(help)
-        .accessibilityLabel(choice.title(in: current, unnamed: unnamed))
+        .accessibilityLabel(localModel.map { "Local, \($0.name)" } ?? choice.title(in: current, unnamed: unnamed))
     }
 
     private var help: String {
@@ -258,12 +277,29 @@ struct ModelChip: View {
         let account = accounts.first { $0.id == choice.account }?.title
         let title = [account, choice.title(in: current, unnamed: unnamed)].compactMap { $0 }.joined(separator: ", ")
         if gone { return "This chat's account was removed. Pick another agent to go on." }
+        if let localModel { return localHelp(localModel) }
         if retired {
             return "\(choice.model) is retired: "
                 + (reachable ? "pick another model" : "the next message uses the default")
         }
         if pending { return "\(title), from the next message" }
         return title
+    }
+}
+
+extension ModelChip {
+    private func localHelp(_ model: LocalModel) -> String {
+        let place = [model.name, model.server].compactMap { $0 }.joined(separator: ", ")
+        let state: String? = switch model.state {
+        case .checking, .ready: nil
+        case .notRunning: "not running, the next message loads it"
+        case .unreachable: "its server can't be reached"
+        case .gone: "it can't run here any more: pick another model"
+        }
+        return [
+            place, model.cloud ? "counts as cloud" : nil, state,
+            pending && model.state != .gone ? "from the next message" : nil,
+        ].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
@@ -279,18 +315,23 @@ struct ModelColumns: View {
     var problems: [String: String] = [:]
     var sizes: [ChatAgent: [String: UInt64]] = [:]
     var leavesToDevice = false
+    var local: LocalModels?
+    var close: () -> Void = {}
     /// The new choice, and whether the picker is done.
     let choose: (ModelChoice, Bool) -> Void
 
     /// The agent whose models are shown, before one is picked.
     @State private var browsing: String?
 
+    /// The agents with their accounts, then the local models.
+    private var rows: [AgentOption] { options.filter { $0.agent != .pi } + (local == nil ? [] : [.local]) }
     private var shown: AgentOption {
-        options.first { $0.id == browsing ?? choice.backend }
+        rows.first { $0.id == browsing ?? choice.backend }
             ?? AgentOption(agent: choice.agent, account: choice.account, title: choice.agent.title, models: [])
     }
     private var list: [ChatModel] { shown.models }
     private var isChosen: Bool { shown.id == choice.backend }
+    private var localExtra: CGFloat { shown.agent == .pi ? Self.localExtra : 0 }
     /// The chosen model, when it's of the agent shown.
     private var picked: ChatModel? {
         isChosen ? list.first { $0.id == choice.model } : nil
@@ -299,6 +340,9 @@ struct ModelColumns: View {
     static let agentWidth: CGFloat = 256
     static let modelWidth: CGFloat = 184
     static let effortWidth: CGFloat = 132
+    /// Local models have no effort levels, but names as long as
+    /// "qwen3:30b" next to "Not running".
+    static let localExtra: CGFloat = 48
     /// Rows in view before a column scrolls.
     static let rows: CGFloat = 5
     static let usageWidth: CGFloat = 36
@@ -308,12 +352,12 @@ struct ModelColumns: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             column("Agent", width: Self.agentWidth) {
-                ForEach(options, content: agentRow)
+                ForEach(rows, content: agentRow)
             }
             line
             // Named after the agent on its left, whose models these are.
-            column("\(shown.title) models", width: Self.modelWidth) {
-                if leavesToDevice || list.isEmpty {
+            column(shown.agent == .pi ? shown.title : "\(shown.title) models", width: Self.modelWidth + localExtra) {
+                if leavesToDevice || (list.isEmpty && shown.agent != .pi) {
                     PickerRow(
                         title: leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault,
                         selected: isChosen && choice.model.isEmpty
@@ -321,6 +365,7 @@ struct ModelColumns: View {
                         choose(ModelChoice(agent: shown.agent, model: "", effort: "", account: shown.account), true)
                     } icon: { EmptyView() }
                 }
+                if shown.agent == .pi { localRows }
                 ForEach(list.filter { !$0.more }, id: \.id, content: modelRow)
                 let more = list.filter(\.more)
                 if !more.isEmpty {
@@ -329,7 +374,7 @@ struct ModelColumns: View {
                 }
             }
             line
-            column("Effort", width: Self.effortWidth) {
+            column("Effort", width: Self.effortWidth - localExtra) {
                 if let picked, !picked.efforts.isEmpty {
                     let current = choice.shownEffort(in: list)
                     ForEach(Array(picked.efforts.enumerated()), id: \.element) { index, effort in
@@ -345,12 +390,63 @@ struct ModelColumns: View {
                         }
                     }
                 } else {
-                    note(picked == nil && isChosen && !choice.model.isEmpty ? "" : "No levels")
+                    note(picked == nil && isChosen && !choice.model.isEmpty && shown.agent != .pi ? "" : "No levels")
                         .padding(.horizontal, AitvarasTokens.Space.sm)
                         .frame(minHeight: AitvarasTokens.Control.heightMd)
                 }
             }
         }
+    }
+
+    /// The models under the names of their servers.
+    @ViewBuilder private var localRows: some View {
+        ForEach(local?.servers ?? []) { server in
+            PickerTitle(text: server.name)
+            if let line = LocalModels.note(server) {
+                quiet(line).help(server.problem ?? "")
+            }
+            ForEach(server.models, content: localRow)
+        }
+        if local?.servers?.isEmpty != false {
+            quiet(local?.servers == nil ? "Checking…" : "No local models found")
+        }
+        if local?.servers?.isEmpty == true {
+            Button("Add Server…") {
+                close()
+                local?.addServer()
+            }
+            .buttonStyle(.aitvaras(.secondary, size: .sm))
+            .padding(.horizontal, AitvarasTokens.Space.sm)
+        }
+    }
+
+    private func quiet(_ text: String) -> some View {
+        note(text)
+            .padding(.horizontal, AitvarasTokens.Space.sm)
+            .frame(minHeight: AitvarasTokens.Control.heightMd)
+    }
+
+    private func localRow(_ model: ServerModel) -> some View {
+        let ending = LocalModels.ending(model)
+        return PickerRow(
+            title: model.id,
+            detail: [model.id, ending, model.local ? nil : "Counts as cloud"]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". "),
+            selected: isChosen && choice.model == model.choice,
+            trailing: ending.isEmpty ? nil : AnyView(note(ending).monospacedDigit().fixedSize())
+        ) {
+            choose(ModelChoice(agent: .pi, model: model.choice, effort: ""), true)
+            browsing = nil
+        } icon: {
+            EmptyView()
+        } extra: {
+            if !model.local {
+                Image(systemName: "cloud")
+                    .font(.aitvaras(.caption))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            }
+        }
+        .disabled(model.unusable != nil)
     }
 
     private func note(_ text: String) -> some View {
@@ -388,7 +484,7 @@ struct ModelColumns: View {
         ) {
             browsing = item.id
         } icon: {
-            PickerMark(symbol: item.agent.symbol, selected: item == shown)
+            PickerMark(symbol: item.agent == .pi ? local?.symbol ?? "cpu" : item.agent.symbol, selected: item == shown)
         } extra: {
             // What switching to it does: "12 new", "Up to date", "Fresh".
             if let session { note(session.short) }

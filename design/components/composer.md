@@ -44,8 +44,14 @@ A limit the CLI doesn't report has no segment.
 
 It shows the limits of the account the Model chip would use, from the last
 numbers that CLI reported. A limit whose reset time has passed since shows "–"
-until new numbers arrive. With no numbers yet, or a local model, there is no
-capsule.
+until new numbers arrive. With no numbers yet there is no capsule.
+
+**A local model has no limits.** In the capsule's place stands how fast it
+answered last, in a pill of the same height: "42 tok/s", tabular digits, no
+gauge. It comes with the end of the first answer; before that there is nothing.
+Where the row folds, the mini capsule shows the context alone, and the speed is
+in its tooltip and in the details ("42 tokens per second"). An answer too short
+to measure keeps the last figure.
 
 Pressing it opens **usage details**: per window the share used, a bar in its
 gauge gradient and when it resets. The mini capsule opens the same with the
@@ -133,6 +139,46 @@ chip says what they are); arrow keys and Return work in them.
   included, reports it through the core's one check. A model's context size ("200k", "1M")
   stands at the end of its row once a turn on it reported one; the CLIs don't
   list it.
+- **Local models** are one row in the agent column, after the cloud agents, with
+  the chip glyph instead of the cloud. It is there wherever Pi came with
+  Aitvaras; the user picks a model, never "Pi".
+  - While no agent is set up on the chat's device it is the only row, and a new
+    chat starts there, also while no server answers: never on an agent nobody
+    set up. Once a server answers, the chip moves to its model.
+  - A local model as the default for new chats is one of the device it was used
+    on. On another device that has an agent but no local model, the new chat
+    starts on that device's agent.
+  - What the user picked for a new chat (device, agent, model) is kept with its
+    draft, also when the app is closed, and changes only by what they do. A
+    local model never becomes a cloud agent, or another model, by itself: when
+    the device no longer has it, the chip says that it is gone, and the message
+    isn't sent. While the picked device can't take the chat, it stays the
+    chat's device, a line says why ("Server can't be reached now."), and
+    nothing is sent.
+  - Where no model is named, a remembered one that counts as cloud isn't used.
+  - Full access chosen for a new chat goes when the user changes between a
+    local model and another agent, because only there it keeps the sandbox.
+  - The model column has a heading per **model server** (`PickerTitle`, the
+    server's name), in the order of the device's list. Only the servers of the
+    device that runs the chat are listed.
+  - A row ends in the context the model runs with now ("32k"). A model that
+    isn't loaded says "Not running" there; it can be picked and is loaded with
+    the next message. Never its maximum.
+  - A model that counts as cloud (`local-models.md`, "Model access") has a small
+    cloud glyph after its name, and the tooltip says "Counts as cloud".
+  - One that can't run a chat is greyed and says why at its end: "Context too
+    small", "No tools", "Context unknown", "Name not supported".
+  - A server without an answer keeps its heading, with one quiet line below:
+    "Checking…", "Can't be reached", or "No models". The reason is the tooltip.
+  - No server at all: "No local models found" and **Add Server…**, which opens
+    the device's page.
+  - The effort column says "No levels". It gives the model column
+    48 pt, so that names such as "qwen3:30b" fit next to "Not running".
+  - The chip shows the model's name with the glyph of `agent-identity.md`. While
+    its server can't be reached it has the warning glyph and says so in the
+    tooltip; Send isn't held, because the server may be back, and the chat says
+    "The model server can't be used right now". When the server answers without the model, or was removed,
+    it is "gone" like a retired model: Send waits for another one.
 - **Mode:** Ask, Auto, Full access in the risk color. Choosing Full access
   opens its two lengths under it in the same panel, "For an hour" (the time
   from Settings, chosen when Return is pressed) and "Until I turn it off";

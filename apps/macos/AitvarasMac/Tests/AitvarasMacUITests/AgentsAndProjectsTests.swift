@@ -81,6 +81,25 @@ final class AgentsAndProjectsTests: XCTestCase {
         try await until("no agent again") { session.needsAgent(for: nil) }
     }
 
+    /// The pick is with the draft, so leaving the new chat or losing the
+    /// composer doesn't hand what was written to another agent.
+    func testANewChatsPickStaysWithItsDraft() async throws {
+        try await session.core.addAgent(agent: .claudeCode, name: "")
+        try await until("the agent") { session.accounts(on: .mac)?.count == 1 }
+        let cloud = ModelChoice(agent: .claudeCode, model: "", effort: "")
+        let local = ModelChoice(agent: .pi, model: "s/a", effort: "")
+        session.select(.newChat(project: nil))
+        XCTAssertEqual(session.newChoice(session.draft.pick, standard: cloud, on: .mac).agent, .claudeCode)
+        session.draft.text = "for the local model"
+        session.draft.pick.pick(local, on: .device("gone"))
+        session.select(.settings)
+        session.select(.newChat(project: nil))
+        XCTAssertEqual(session.draft.text, "for the local model")
+        XCTAssertEqual(session.newChoice(session.draft.pick, standard: cloud, on: .mac), local)
+        session.settle(&session.draft.pick, on: .mac)
+        XCTAssertEqual(session.newChoice(session.draft.pick, standard: cloud, on: .mac), local)
+    }
+
     /// A check that can't tell ends with its reason, not in "Checking…", and
     /// Try Again asks the CLI again.
     func testACheckThatCantTellSaysWhyAndIsRetried() async throws {

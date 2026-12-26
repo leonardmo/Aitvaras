@@ -7,6 +7,7 @@
 //! store when the screen updates, so once a memory is erased its text is
 //! gone from here as well, and a chat's line says "Erased".
 
+use aitvaras_contain::lock;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -53,11 +54,8 @@ impl<T: Send + 'static> aitvaras_model::Tool for UserMemoryWrite<T> {
 
     async fn run(&self, _: Value) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
         use aitvaras_model::{ToolError, ToolOutput};
-        let operation = self
-            .operation
-            .lock()
-            .ok()
-            .and_then(|mut slot| slot.take())
+        let operation = lock(&self.operation)
+            .take()
             .ok_or_else(|| ToolError::Failed("The memory action was already run.".into()))?;
         let result = self.store.write(operation).await;
         let outcome = if result.is_ok() {
@@ -71,7 +69,8 @@ impl<T: Send + 'static> aitvaras_model::Tool for UserMemoryWrite<T> {
                 "The memory action could not be completed.".into(),
             ))
         };
-        if let Ok(mut slot) = self.result.lock() {
+        {
+            let mut slot = lock(&self.result);
             *slot = Some(result);
         }
         outcome
@@ -132,7 +131,7 @@ pub(crate) async fn user_write<T: Send + 'static>(
             confirmation,
         )
         .await?;
-    if let Some(result) = tool.result.lock().ok().and_then(|mut slot| slot.take()) {
+    if let Some(result) = lock(&tool.result).take() {
         return result.map(Some).map_err(Into::into);
     }
     match outcome {

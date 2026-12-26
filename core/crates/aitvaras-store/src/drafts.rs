@@ -33,6 +33,8 @@ pub struct Draft {
     pub text: String,
     /// Staged attachments.
     pub attachments: Vec<Uuid>,
+    /// Where and on what a new chat should run, as the user picked it (JSON).
+    pub pick: Option<String>,
 }
 
 /// Without the text: it's the user's, and never belongs in a log.
@@ -47,8 +49,8 @@ impl std::fmt::Debug for Draft {
 
 /// Every draft of this device.
 pub fn list(conn: &Connection) -> Result<Vec<Draft>, StoreError> {
-    let mut statement =
-        conn.prepare_cached("SELECT kind, id, text, attachments FROM drafts ORDER BY kind, id")?;
+    let mut statement = conn
+        .prepare_cached("SELECT kind, id, text, attachments, pick FROM drafts ORDER BY kind, id")?;
     let mut rows = statement.query([])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
@@ -64,6 +66,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Draft>, StoreError> {
             },
             text: row.get(2)?,
             attachments: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
+            pick: row.get(4)?,
         });
     }
     Ok(out)
@@ -81,15 +84,18 @@ pub fn save(ctx: &mut WriteCtx<'_>, draft: &Draft) -> Result<bool, StoreError> {
     let (kind, id) = draft.place.key();
     let now = ctx.now_ms() as i64;
     ctx.conn().execute(
-        "INSERT INTO drafts (kind, id, text, attachments, updated_ms) VALUES (?1, ?2, ?3, ?4, ?5) \
+        "INSERT INTO drafts (kind, id, text, attachments, updated_ms, pick) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
          ON CONFLICT (kind, id) DO UPDATE SET text = excluded.text, \
-         attachments = excluded.attachments, updated_ms = excluded.updated_ms",
+         attachments = excluded.attachments, updated_ms = excluded.updated_ms, \
+         pick = excluded.pick",
         params![
             kind,
             id.as_bytes().as_slice(),
             draft.text,
             serde_json::to_string(&draft.attachments)?,
-            now
+            now,
+            draft.pick
         ],
     )?;
     Ok(true)

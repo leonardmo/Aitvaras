@@ -10,6 +10,7 @@
 //!   accepts git's state ([`ChatService::accept_git_state`]); the tool
 //!   checks the branch once more when it runs, after the card.
 
+use aitvaras_contain::Caught;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -75,7 +76,7 @@ async fn target(store: &Store, chat: ChatId) -> Result<Target, String> {
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| Caught::from(e).to_string())?
     .map_err(|e| e.to_string())?;
     let Some((project, worktree, folder, storage)) = found else {
         return Err("There's no such chat.".into());

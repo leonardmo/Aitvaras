@@ -360,7 +360,7 @@ impl Tool for Bound {
             .await
             .map_err(|_| unavailable())?;
         Ok(ToolOutput {
-            summary: json!({"source":"live project activity","untrustedData":rows}).to_string(),
+            summary: json!({"note":aitvaras_model::RESULT_NOTE,"source":"live project activity","untrustedData":rows}).to_string(),
             detail: None,
         })
     }

@@ -75,3 +75,65 @@ fn the_same_server_or_name_twice_and_too_many_are_refused() {
     }
     assert!(add(&store, "more", "http://localhost:99").is_err());
 }
+
+#[tokio::test]
+async fn this_devices_ollama_is_added_by_itself_only_once() {
+    for own in ["http://127.0.0.1:11434", "http://localhost:11434"] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = common::open(dir.path(), 1).store;
+        let address = ServerAddress::parse("http://127.0.0.1:11434").unwrap();
+        let find = || {
+            let address = address.clone();
+            store.write(move |ctx| model_servers::add_found(ctx, "Ollama", &address))
+        };
+        // A server somewhere else changes nothing.
+        let other = ServerAddress::parse("https://192.0.2.7:11434").unwrap();
+        store
+            .write(move |ctx| model_servers::add(ctx, "Other", &other))
+            .await
+            .unwrap();
+        assert!(store.read(model_servers::seeks_ollama).unwrap());
+        // Added by the user first, or found.
+        let id = if own.contains("localhost") {
+            let own = ServerAddress::parse(own).unwrap();
+            let added = store.write(move |ctx| model_servers::add(ctx, "Mine", &own));
+            added.await.unwrap().id
+        } else {
+            find().await.unwrap().unwrap().id
+        };
+        assert!(!store.read(model_servers::seeks_ollama).unwrap());
+        assert!(find().await.unwrap().is_none());
+        store
+            .write(move |ctx| model_servers::remove(ctx, id))
+            .await
+            .unwrap();
+        assert!(!store.read(model_servers::seeks_ollama).unwrap());
+        assert!(find().await.unwrap().is_none(), "removed is removed");
+        assert_eq!(store.read(model_servers::list).unwrap().len(), 1);
+    }
+}
+
+/// Another server that has the name, or a full list, doesn't make it look
+/// and log again at every start.
+#[test]
+fn a_found_ollama_gets_past_a_taken_name_but_not_a_full_list() {
+    let address = ServerAddress::parse("http://127.0.0.1:11434").unwrap();
+    let find = |store: &Store| {
+        let at = address.clone();
+        store.write_blocking(move |ctx| model_servers::add_found(ctx, "Ollama", &at))
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = common::open(dir.path(), 1).store;
+    add(&store, "Ollama", "https://192.0.2.7:11434").unwrap();
+    let found = find(&store).unwrap().unwrap();
+    assert_eq!(found.name, "127.0.0.1:11434");
+    assert!(!store.read(model_servers::seeks_ollama).unwrap());
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = common::open(dir.path(), 1).store;
+    for port in 1..=MAX_SERVERS {
+        add(&store, "", &format!("https://192.0.2.7:{port}")).unwrap();
+    }
+    assert!(!store.read(model_servers::seeks_ollama).unwrap());
+    assert!(find(&store).unwrap().is_none());
+}

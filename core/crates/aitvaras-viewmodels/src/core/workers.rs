@@ -6,6 +6,7 @@ use crate::{
     remote::wire::{AppMessage, Reply},
 };
 use aitvaras_chat::{StartOptions, pin_choice};
+use aitvaras_contain::supervised;
 use aitvaras_mesh::DeviceId;
 use aitvaras_model::{
     ChatId, InvocationId, Mode, ProjectId, Provenance, Risk, StorageMode, Tool, ToolDefinition,
@@ -665,17 +666,20 @@ impl Core {
     pub(super) fn start_workers(self: &Arc<Self>) {
         let core = Arc::downgrade(self);
         let ready = self.worker_ready.clone();
-        self.runtime.spawn(async move {
-            loop {
-                let Some(c) = core.upgrade() else { break };
-                c.dispatch_workers().await;
-                drop(c);
-                tokio::select! {
-                    _=tokio::time::sleep(std::time::Duration::from_secs(3))=>{},
-                    _=ready.notified()=>{},
+        self.runtime.spawn(supervised(move || {
+            let (core, ready) = (core.clone(), ready.clone());
+            async move {
+                loop {
+                    let Some(c) = core.upgrade() else { break };
+                    c.dispatch_workers().await;
+                    drop(c);
+                    tokio::select! {
+                        _=tokio::time::sleep(std::time::Duration::from_secs(3))=>{},
+                        _=ready.notified()=>{},
+                    }
                 }
             }
-        });
+        }));
     }
 
     async fn dispatch_workers(self: &Arc<Self>) {

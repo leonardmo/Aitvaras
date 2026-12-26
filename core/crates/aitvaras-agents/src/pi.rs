@@ -17,7 +17,7 @@ use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aitvaras_sandbox::{Missing, Policy};
 use async_trait::async_trait;
@@ -436,6 +436,7 @@ impl PiAdapter {
             pending: Vec::new(),
             user_messages: 0,
             messages: 0,
+            answering: None,
             requests: HashMap::new(),
             calls: HashMap::new(),
             launch: uuid::Uuid::new_v4().simple().to_string()[..8].to_owned(),
@@ -978,6 +979,8 @@ struct PiProtocol {
     user_messages: usize,
     /// Assistant messages so far, for their item IDs.
     messages: u64,
+    /// When the first piece of the running answer came.
+    answering: Option<Instant>,
     /// Open requests and their call; `None` for a plan.
     requests: HashMap<String, Option<String>>,
     /// By Pi's call ID, from its start to its end.
@@ -1348,6 +1351,10 @@ impl PiProtocol {
                 context_tokens: usage["totalTokens"].as_u64(),
                 context_window: self.window,
                 cost_usd: None,
+                tokens_per_second: self
+                    .answering
+                    .take()
+                    .and_then(|since| speed(usage["output"].as_u64()?, since.elapsed())),
             }));
         }
     }
@@ -1499,10 +1506,16 @@ impl PiProtocol {
             }
             "message_start" => match frame["message"]["role"].as_str() {
                 Some("user") => self.user_message(&frame["message"], out),
-                Some("assistant") => self.messages += 1,
+                Some("assistant") => {
+                    self.messages += 1;
+                    self.answering = None;
+                }
                 _ => {}
             },
             "message_update" => {
+                if frame["assistantMessageEvent"]["delta"].is_string() {
+                    self.answering.get_or_insert_with(Instant::now);
+                }
                 let update = &frame["assistantMessageEvent"];
                 let Some(text) = update["delta"].as_str().map(String::from) else {
                     return;
@@ -1620,6 +1633,13 @@ fn text_of(content: &Value) -> String {
     parts.join("\n")
 }
 
+/// Tokens per second of an answer that took `time` after its first piece.
+/// `None` where that says more about the measurement than the model.
+fn speed(tokens: u64, time: Duration) -> Option<u32> {
+    let long_enough = tokens >= 10 && time >= Duration::from_millis(500);
+    long_enough.then(|| (tokens as f64 / time.as_secs_f64()).round() as u32)
+}
+
 /// What `now` has after `before`. Pi repeats a command's whole output with
 /// every update, and only the end of a long one.
 fn added_output<'a>(before: &str, now: &'a str) -> &'a str {
@@ -1646,6 +1666,10 @@ fn failure_kind(message: &Value) -> FailureKind {
     let message = message.as_str().unwrap_or_default().to_lowercase();
     if LOST.iter().any(|lost| message.contains(lost)) {
         FailureKind::Offline
+    } else if message.starts_with("502") {
+        // How the launch's own model address refuses when the server or the
+        // model behind it can't be used.
+        FailureKind::ModelServer
     } else {
         FailureKind::Provider
     }
@@ -1656,6 +1680,19 @@ fn failure_kind(message: &Value) -> FailureKind {
 mod tests {
     use super::*;
     use crate::launch::{LaunchToken, Profile};
+
+    /// What the launch's own model address refuses with is the server's
+    /// absence; an error of a server that answers is not.
+    #[test]
+    fn a_model_server_that_is_away_is_told_from_one_that_fails() {
+        let of = |text: &str| failure_kind(&Value::from(text));
+        let away =
+            r#"502: {"message":"Nothing answers at this address.","type":"invalid_request_error"}"#;
+        assert_eq!(of(away), FailureKind::ModelServer);
+        assert_eq!(of("500: out of memory at 502 MB"), FailureKind::Provider);
+        assert_eq!(of("Connection error."), FailureKind::Offline);
+        assert_eq!(failure_kind(&Value::Null), FailureKind::Provider);
+    }
 
     fn spec(sessions: &Path) -> LaunchSpec {
         let mut spec = LaunchSpec::new(sessions, Profile::default_home("default"));
@@ -1668,6 +1705,15 @@ mod tests {
             tools: true,
         });
         spec
+    }
+
+    #[test]
+    fn a_speed_needs_an_answer_long_enough_to_measure() {
+        let ms = Duration::from_millis;
+        assert_eq!(speed(100, ms(2_000)), Some(50));
+        assert_eq!(speed(9, ms(2_000)), None);
+        assert_eq!(speed(100, ms(0)), None);
+        assert_eq!(speed(u64::MAX, ms(500)), Some(u32::MAX));
     }
 
     /// What keeps Pi from loading anything else, in every kind of launch.

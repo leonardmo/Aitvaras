@@ -11,6 +11,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.fragment.app.FragmentActivity
 import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.session.SavedPick
 import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.Root
@@ -49,10 +50,11 @@ class MainActivity : FragmentActivity() {
         // Android refuses a saved state of about 1 MB, for the whole app.
         outState.putString(DRAFT, chat?.draft?.take(MAX_SAVED))
         outState.putString(NEW_DRAFT, session.newDraft.take(MAX_SAVED))
+        outState.putStringArray(NEW_PICK, session.newPick?.values())
     }
 
     private fun Bundle.place() =
-        SavedPlace(getString(PhoneNotifier.DEVICE), getString(PhoneNotifier.CHAT), getString(DRAFT).orEmpty(), getString(NEW_DRAFT).orEmpty())
+        SavedPlace(getString(PhoneNotifier.DEVICE), getString(PhoneNotifier.CHAT), getString(DRAFT).orEmpty(), getString(NEW_DRAFT).orEmpty(), SavedPick.of(getStringArray(NEW_PICK)))
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -68,6 +70,7 @@ class MainActivity : FragmentActivity() {
     private companion object {
         const val DRAFT = "draft"
         const val NEW_DRAFT = "newDraft"
+        const val NEW_PICK = "newPick"
         const val MAX_SAVED = 100_000
     }
 }

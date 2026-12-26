@@ -3625,7 +3625,10 @@ async fn overlap_matches_linked_folders_and_ignores_independent_clones() {
     assert_eq!(tool.definition().risk, aitvaras_model::Risk::Read);
     assert!(tool.run(json!({"project":general()})).await.is_err());
     let read = async || {
-        serde_json::from_str::<Value>(&tool.run(json!({})).await.unwrap().summary).unwrap()["untrustedData"].clone()
+        let answer = tool.run(json!({})).await.unwrap().summary;
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["note"], aitvaras_model::RESULT_NOTE);
+        answer["untrustedData"].clone()
     };
     let data = read().await;
     assert_eq!(data.as_array().unwrap().len(), 1);
@@ -5049,4 +5052,168 @@ async fn a_message_from_another_device_goes_into_the_running_turn() {
         [("kept now", true), ("later", false), ("kept later", false)]
     );
     assert_eq!(agent.sent(), ["Hello"], "no turn of its own");
+}
+
+/// The model servers of a paired device show on its page and change from
+/// here, its own user's word for one included (#511). A device that may not
+/// use it sees and changes none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paired_devices_model_servers_show_and_change_from_here() {
+    let models = aitvaras_testkit::model_server::FakeModelServer::start().await;
+    models.plain(&["x"]);
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let page = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    let rows = || {
+        let details = details.lock().unwrap();
+        details.as_ref().map(|d| d.model_servers.clone())
+    };
+    remote
+        .add_model_server("Mine", &models.address())
+        .await
+        .unwrap();
+    wait_on(&mut rx, || {
+        rows().is_some_and(|rows| rows.first().is_some_and(|row| !row.models.is_empty()))
+    })
+    .await;
+    let row = rows().unwrap().remove(0);
+    assert!(!row.models[0].local);
+    let shown = row.confirmable.unwrap();
+    assert!(remote.confirm_model_server(&row.id, "other").await.is_err());
+    remote.confirm_model_server(&row.id, &shown).await.unwrap();
+    let local = |local| rows().is_some_and(|rows| rows[0].models.iter().any(|m| m.local == local));
+    wait_on(&mut rx, || local(true)).await;
+    remote.unconfirm_model_server(&row.id).await.unwrap();
+    wait_on(&mut rx, || local(false)).await;
+
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    assert!(remote.confirm_model_server(&row.id, &shown).await.is_err());
+    assert!(remote.remove_model_server(&row.id).await.is_err());
+    assert!(
+        remote
+            .add_model_server("Two", "http://192.0.2.7:1")
+            .await
+            .is_err()
+    );
+    // The open page was cut off with the access; a new one has no servers,
+    // and none is asked for it.
+    drop(page);
+    let asked = models.asked().len();
+    *details.lock().unwrap() = None;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    wait_on(&mut rx, || rows().is_some()).await;
+    assert_eq!(rows(), Some(Vec::new()));
+    // Nothing tells of a request that never comes, so it gets time to.
+    for _ in 0..50 {
+        assert_eq!(models.asked().len(), asked);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Let in again with the page open, they are asked at once.
+    let me = device(2).to_hex();
+    server
+        .core
+        .set_device_access(&me, true, None)
+        .await
+        .unwrap();
+    wait_on(&mut rx, || rows().is_some_and(|rows| !rows.is_empty())).await;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while models.asked().len() == asked {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("asked long before the page's next round");
+    let log = server.core.search_activity("model server".into(), 10).await;
+    let hits = log.unwrap().hits;
+    // The refused confirmation is in the log too.
+    assert_eq!(
+        hits.len(),
+        4,
+        "added, twice confirmed, taken back: {hits:?}"
+    );
+    // Each names the device that asked.
+    let entries = server
+        .core
+        .store()
+        .read(|conn| aitvaras_store::activity::range(conn, 1, i64::MAX as u64))
+        .unwrap();
+    let asked_by = format!("from device {}", &device(2).to_hex()[..12]);
+    for hit in &hits {
+        let entry = entries.iter().find(|entry| entry.seq == hit.seq).unwrap();
+        let input = entry.provenance.input.as_deref();
+        assert!(input.is_some_and(|i| i.contains(&asked_by)), "{input:?}");
+    }
+}
+
+/// Without any account a new chat starts on a local model, but never on one
+/// that counts as cloud, nor on an agent nobody set up while none answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_an_account_a_new_chat_starts_on_a_local_model() {
+    #[derive(Debug)]
+    struct One {
+        /// `None`: no server answers.
+        default: Option<bool>,
+    }
+    #[async_trait]
+    impl aitvaras_chat::LocalModels for One {
+        async fn list(&self) -> Vec<aitvaras_agents::ModelInfo> {
+            let Some(default) = self.default else {
+                return Vec::new();
+            };
+            vec![aitvaras_agents::ModelInfo {
+                id: "s/small:4b".into(),
+                aliases: Vec::new(),
+                name: "small:4b".into(),
+                description: String::new(),
+                efforts: Vec::new(),
+                default_effort: None,
+                default,
+                more: false,
+            }]
+        }
+        async fn offer(&self, _model: &str) -> aitvaras_chat::Offer {
+            aitvaras_chat::Offer::Here
+        }
+        async fn access(
+            &self,
+            _model: &str,
+        ) -> Result<
+            (
+                aitvaras_agents::launch::ModelAccess,
+                aitvaras_agents::LaunchModel,
+            ),
+            String,
+        > {
+            Err("no".into())
+        }
+    }
+    let (server, _mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let project = general();
+    let defaults = || server.core.new_chat_defaults(&project);
+    for default in [None, Some(false), Some(true)] {
+        *server.launcher.local.lock().unwrap() = Some(Arc::new(One { default }));
+        let found = defaults().await.unwrap();
+        assert_eq!(found.agent, "pi", "{default:?}");
+        let model = if default == Some(true) {
+            "s/small:4b"
+        } else {
+            ""
+        };
+        assert_eq!(found.model, model);
+        // No reviewer reads along on a local model.
+        assert_eq!(found.mode, ChatMode::Ask);
+    }
 }

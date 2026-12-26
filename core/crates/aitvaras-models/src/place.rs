@@ -87,10 +87,17 @@ pub enum Unreachable {
     Down,
     #[error("A server on the internet needs https://.")]
     Unencrypted,
+    #[error("This device doesn't ask model servers itself.")]
+    NotHere,
 }
 
 /// Looks a server up and connects to it once.
 pub async fn reach(network: &dyn Network, address: &ServerAddress) -> Result<Reached, Unreachable> {
+    // The TLS library panics on Android until the app has handed it its
+    // context. Nothing runs models there (#110), so nothing needs it to.
+    if cfg!(target_os = "android") && address.encrypted() {
+        return Err(Unreachable::NotHere);
+    }
     let port = address.port();
     let found = match address.ip() {
         Some(ip) => vec![ip],

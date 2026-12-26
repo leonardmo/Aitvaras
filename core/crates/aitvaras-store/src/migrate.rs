@@ -152,8 +152,12 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0038_full_access_open.sql"),
     ),
     (
-        "0039_into_turn",
-        include_str!("../migrations/0039_into_turn.sql"),
+        "0039_draft_picks",
+        include_str!("../migrations/0039_draft_picks.sql"),
+    ),
+    (
+        "0040_into_turn",
+        include_str!("../migrations/0040_into_turn.sql"),
     ),
 ];
 

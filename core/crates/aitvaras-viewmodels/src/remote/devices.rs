@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::access::AccessRow;
 use crate::accounts::{AgentAccount, BundledPi};
 use crate::logins::{CliRow, LoginRow};
+use crate::model_servers::ModelServerRow;
 use crate::usage::AgentUsage;
 
 /// How this device reaches a paired one.
@@ -180,6 +181,10 @@ pub struct DeviceDetails {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub pi: Option<BundledPi>,
+    /// Its model servers with their models. An older peer sends none.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub model_servers: Vec<ModelServerRow>,
 }
 
 impl DeviceDetails {
@@ -212,6 +217,7 @@ impl DeviceDetails {
             access: Vec::new(),
             network: None,
             pi: None,
+            model_servers: Vec::new(),
         }
     }
 }

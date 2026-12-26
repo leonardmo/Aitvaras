@@ -1595,6 +1595,7 @@ impl CodexProtocol {
                     context_tokens: last["totalTokens"].as_u64(),
                     context_window: usage["modelContextWindow"].as_u64(),
                     cost_usd: None,
+                    tokens_per_second: None,
                 };
                 if let Some((_, after_compaction)) = self
                     .turn

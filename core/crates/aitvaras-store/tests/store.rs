@@ -345,7 +345,9 @@ async fn one_entry_per_invocation_and_a_failing_write_leaves_the_others_alone() 
     );
     assert!(a.is_ok());
     assert!(matches!(b, Err(StoreError::Sqlite(_))));
-    assert!(matches!(c, Err(StoreError::WritePanicked(ref m)) if m == "boom"));
+    assert!(
+        matches!(c, Err(StoreError::WritePanicked(ref caught)) if !caught.to_string().contains("boom"))
+    );
     assert!(d.is_ok());
 
     let summaries: Vec<_> = peer

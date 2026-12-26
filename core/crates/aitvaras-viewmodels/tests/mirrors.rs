@@ -1194,7 +1194,7 @@ async fn a_delete_from_another_device_asks_on_the_owner() {
         id: chat.to_string(),
     };
     mac.core
-        .save_draft(place.clone(), "Half a thought".into(), vec![file.id])
+        .save_draft(place.clone(), "Half a thought".into(), vec![file.id], None)
         .await
         .unwrap();
     assert_eq!(mac.core.drafts().await.unwrap()[0].place, place);
@@ -1329,7 +1329,7 @@ async fn a_project_deleted_elsewhere_takes_its_draft_along() {
         project: Some(project.to_string()),
     };
     mac.core
-        .save_draft(place, "Half a thought".into(), vec![file.id])
+        .save_draft(place, "Half a thought".into(), vec![file.id], None)
         .await
         .unwrap();
     let id: ProjectId = project.parse().unwrap();
@@ -3257,6 +3257,7 @@ async fn history_call(
     };
     let data: serde_json::Value = serde_json::from_str(&answer.summary).unwrap();
     assert_eq!(data["project"], project.to_string());
+    assert_eq!(data["note"], aitvaras_model::RESULT_NOTE);
     data["untrustedData"].clone()
 }
 

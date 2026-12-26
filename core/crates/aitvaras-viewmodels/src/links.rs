@@ -402,7 +402,9 @@ impl Bound {
             None | Some("") => listing(&root),
             Some(path) => read_file(&root, path, input.offset)?,
         };
-        Ok(json!({"source": "linked project files", "project": other, "untrustedData": found}))
+        Ok(
+            json!({"note": aitvaras_model::RESULT_NOTE, "source": "linked project files", "project": other, "untrustedData": found}),
+        )
     }
 }
 

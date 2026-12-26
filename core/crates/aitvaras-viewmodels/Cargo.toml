@@ -16,6 +16,7 @@ workspace = true
 ffi = ["dep:uniffi"]
 
 [dependencies]
+aitvaras-contain.workspace = true
 aitvaras-agents.workspace = true
 aitvaras-chat.workspace = true
 aitvaras-commands.workspace = true

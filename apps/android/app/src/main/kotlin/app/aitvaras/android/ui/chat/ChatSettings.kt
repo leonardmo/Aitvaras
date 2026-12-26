@@ -35,6 +35,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.AgentChoice
+import app.aitvaras.android.session.LocalModels
 import app.aitvaras.android.session.MoveRequest
 import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.OpenChat
@@ -70,6 +73,9 @@ import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
+import uniffi.aitvaras_viewmodels.LocalModel
+import uniffi.aitvaras_viewmodels.LocalModelState
+import uniffi.aitvaras_viewmodels.ModelServerRow
 
 val ChatMode.title: String
     get() = when (this) {
@@ -109,6 +115,12 @@ class RunSettings(
     val fullAccess: FullAccess = FullAccess(),
     /** Only the agent and its model, for a project's default. */
     val onlyAgent: Boolean = false,
+    /** A model of one of the device's model servers, by its choice; it brings its agent along. */
+    val setLocal: (String) -> Unit = {},
+    /** The chosen one of those, as its server stands now. */
+    val local: LocalModel? = null,
+    /** Opens the page where the device's model servers are added, where the sheet can go there. */
+    val addServer: (() -> Unit)? = null,
 )
 
 /** How long Full access lasts, and what changes that. */
@@ -145,7 +157,7 @@ class FullAccess(
 private fun PairedDevice.fullAccessMinutes(project: String) = project(project)?.fullAccessMinutes?.toInt() ?: 60
 
 fun runSettings(session: Session, chat: NewChat) = RunSettings(
-    chat.device, session.devices, chat.agent, chat.model, chat.effort, chat.mode,
+    chat.device, session.devices, chat.agent, chat.shownModel, chat.effort, chat.mode,
     { chat.device = it }, { chat.choose(it) }, { chat.choose(it) }, { chat.effort = it }, { chat.choose(it) },
     fullAccess = FullAccess(
         open = chat.fullAccessOpen,
@@ -153,6 +165,8 @@ fun runSettings(session: Session, chat: NewChat) = RunSettings(
         start = { chat.choose(ChatMode.FULL_ACCESS, open = it) },
         end = chat::endFullAccess,
     ),
+    setLocal = { chat.chooseLocal(it) }, local = LocalModels.of(chat.device, chat.agent, chat.shownModel),
+    addServer = chat.device?.let { { session.showDevice(it) } },
 )
 
 /** `null` until the chat's row has arrived. */
@@ -185,7 +199,7 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
         {
             session.act {
                 core.setChatMode(chat.id, it)
-                session.remember(row.projectId, mode = it)
+                if (row.agent != ChatAgent.PI) session.remember(row.projectId, mode = it)
             }
         },
         fullAccess = FullAccess(
@@ -197,12 +211,21 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
                 session.act {
                     core.setFullAccess(chat.id, open)
                     // Without a limit it is for this chat alone.
+                    if (row.agent == ChatAgent.PI) return@act
                     if (open) session.forgetFullAccess(row.projectId) else session.remember(row.projectId, mode = ChatMode.FULL_ACCESS)
                 }
             },
             addHour = { session.act { core.addFullAccessHour(chat.id) } },
             end = { session.act { core.endFullAccess(chat.id) } },
         ),
+        setLocal = {
+            session.act {
+                core.setChatAgent(chat.id, ChatAgent.PI, it, "")
+                session.remember(row.projectId, ChatAgent.PI, it, "")
+            }
+        },
+        local = LocalModels.of(device, row.agent, row.model),
+        addServer = { session.showDevice(device) },
     )
 }
 
@@ -228,7 +251,7 @@ private fun minutesLeft(settings: RunSettings): Int? {
 private fun rememberModels(settings: RunSettings): Result<List<ChatModel>> = remember(settings.device, settings.agent) {
     val device = settings.device
     val agent = settings.agent
-    if (device == null || agent == null) Result.success(emptyList()) else runCatching { device.core.agentModels(agent) }
+    if (device == null || agent == null || agent == ChatAgent.PI) Result.success(emptyList()) else runCatching { device.core.agentModels(agent) }
 }
 
 private fun RunSettings.chosen(models: List<ChatModel>) = models.firstOrNull { it.id == model } ?: models.firstOrNull { it.isDefault }.takeIf { model.isEmpty() }
@@ -237,6 +260,7 @@ private fun RunSettings.chosen(models: List<ChatModel>) = models.firstOrNull { i
 @Composable
 fun modelTitle(settings: RunSettings, effort: Boolean = true): String {
     val model = settings.chosen(rememberModels(settings).getOrDefault(emptyList()))
+    if (settings.agent == ChatAgent.PI) return settings.local?.let { if (it.state == LocalModelState.GONE) "${it.name} is gone" else it.name } ?: "Local models"
     val name = model?.name ?: settings.model.ifEmpty { settings.agent?.title ?: "None" }
     val level = settings.effort.ifEmpty { model?.defaultEffort.orEmpty() }
     return if (effort && level.isNotEmpty()) "$name, ${effortTitle(level)}" else name
@@ -245,19 +269,20 @@ fun modelTitle(settings: RunSettings, effort: Boolean = true): String {
 /** The same for a choice that belongs to no chat, by the list of [device]. */
 @Composable
 fun agentTitle(device: PairedDevice?, choice: AgentChoice): String =
-    modelTitle(RunSettings(device, emptyList(), choice.agent, choice.model, choice.effort, ChatMode.ASK, {}, {}, {}, {}, {}, onlyAgent = true))
+    modelTitle(RunSettings(device, emptyList(), choice.agent, choice.model, choice.effort, ChatMode.ASK, {}, {}, {}, {}, {}, onlyAgent = true, local = LocalModels.of(device, choice.agent, choice.model)))
 
 /** What answers, beside the text while the user writes. */
 @Composable
 fun ModelChip(settings: RunSettings, open: () -> Unit) = Box(
-    Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch),
+    Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch)
+        .semantics { settings.local?.let { stateDescription = LocalModels.stands(it) } },
     contentAlignment = Alignment.Center,
 ) {
     Row(
         Modifier.background(T.Color.Fill.secondary(), CircleShape).heightIn(min = T.Control.heightLg).padding(horizontal = T.Space.md),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Symbol(R.drawable.sym_cloud, size = 14.dp)
+        Symbol(if (settings.agent == ChatAgent.PI) LocalModels.symbol(settings.device, settings.local) else R.drawable.sym_cloud, size = 14.dp)
         Text(
             // Next to the minutes there is no room for both.
             modelTitle(settings, effort = settings.mode != ChatMode.FULL_ACCESS), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -301,6 +326,7 @@ fun AgentSheet(device: PairedDevice?, chosen: AgentChoice?, close: () -> Unit, s
             device, emptyList(), chosen?.agent, choice.model, choice.effort, ChatMode.ASK, {},
             { set(AgentChoice(it)) }, { set(choice.copy(model = it.id, effort = if (choice.effort in it.efforts) choice.effort else "")) },
             { set(choice.copy(effort = it)) }, {}, onlyAgent = true,
+            setLocal = { set(AgentChoice(ChatAgent.PI, it)) }, local = LocalModels.of(device, chosen?.agent, choice.model),
         ),
         close, below,
     )
@@ -326,8 +352,17 @@ internal fun SettingsBody(settings: RunSettings) {
         }
     }
     SheetGroupTitle("Model", first = settings.onlyAgent)
-    Segments(ChatAgent.entries.map { Option<ChatAgent?>(it, it.title) }, settings.agent) { if (it != null && it != settings.agent) settings.setAgent(it) }
-    Models(settings, models)
+    // Local models only show theirs: which one runs the chat is chosen there.
+    var browsing by remember(settings.agent, settings.device) { mutableStateOf(settings.agent == ChatAgent.PI) }
+    // An agent nobody set up there isn't offered; a chat that has one keeps it.
+    val cloud = if (LocalModels.only(settings.device?.details) && settings.agent == ChatAgent.PI) emptyList() else listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)
+    val agents = cloud + listOfNotNull(ChatAgent.PI.takeIf { browsing || LocalModels.runOn(settings.device) })
+    Segments(agents.map { Option<ChatAgent?>(it, if (it == ChatAgent.PI) "Local" else it.title) }, if (browsing) ChatAgent.PI else settings.agent) {
+        browsing = it == ChatAgent.PI
+        if (it != null && it != ChatAgent.PI && it != settings.agent) settings.setAgent(it)
+    }
+    if (browsing) LocalTiles(settings.device?.details?.modelServers, settings.model.takeIf { settings.agent == ChatAgent.PI }, settings.addServer, settings.setLocal)
+    else Models(settings, models)
     if (settings.onlyAgent) return
     SheetGroupTitle("Permissions")
     val full = settings.fullAccess
@@ -374,13 +409,39 @@ internal fun SettingsBody(settings: RunSettings) {
 private fun <Value> Choice(options: List<Option<Value>>, chosen: Value, pick: (Value) -> Unit) =
     if (options.size <= 3 && options.all { it.hint.isEmpty() }) Segments(options, chosen, pick = pick) else OptionList(options, chosen, pick)
 
+/** The models under the names of their servers. */
+@Composable
+internal fun LocalTiles(servers: List<ModelServerRow>?, chosen: String?, addServer: (() -> Unit)?, pick: (String) -> Unit) = Column(
+    Modifier.padding(top = T.Space.sm).selectableGroup(), verticalArrangement = Arrangement.spacedBy(T.Space.sm),
+) {
+    if (servers.isNullOrEmpty()) LocalNote(if (servers == null) "Checking…" else "No local models found.")
+    if (servers?.isEmpty() == true && addServer != null) Box(Modifier.padding(start = 6.dp)) { LineButton("Add server") { addServer() } }
+    val columns = if (LocalDensity.current.fontScale > 1.3f) 1 else 2
+    for (server in servers.orEmpty()) {
+        SheetGroupTitle(server.name)
+        LocalModels.note(server)?.let { LocalNote(it) }
+        for (line in server.models.chunked(columns)) Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+            for (one in line) OptionTile(
+                one.id, LocalModels.hint(one), one.choice == chosen, Modifier.weight(1f).fillMaxHeight(), compact = true, enabled = one.unusable == null,
+            ) { pick(one.choice) }
+            repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+/** Text between the tiles starts where theirs does. */
+private val TILE_TEXT = 14.dp
+
+@Composable
+private fun LocalNote(text: String) = Text(text, Modifier.padding(horizontal = TILE_TEXT, vertical = T.Space.xs), color = T.Color.Text.secondary(), style = TypeRole.Body.style())
+
 @Composable
 private fun Models(settings: RunSettings, result: Result<List<ChatModel>>) {
     val models = result.getOrDefault(emptyList())
     val model = settings.chosen(models)
     var all by remember(settings.agent) { mutableStateOf(false) }
     if (models.isEmpty()) return Text(
-        (result.exceptionOrNull() as? Exception)?.words() ?: "This device hasn't sent its models yet.", Modifier.padding(horizontal = 14.dp, vertical = T.Space.md),
+        (result.exceptionOrNull() as? Exception)?.words() ?: "This device hasn't sent its models yet.", Modifier.padding(horizontal = TILE_TEXT, vertical = T.Space.md),
         color = T.Color.Text.secondary(), style = TypeRole.Body.style(),
     )
     val first = models.filterNot { it.more }.ifEmpty { models }
@@ -402,7 +463,7 @@ private fun Models(settings: RunSettings, result: Result<List<ChatModel>>) {
         SheetGroupTitle("Effort")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) { for (one in options) Chip(one.title, on = one.value == chosen, height = 40.dp) { settings.setEffort(one.value) } }
     } else Row(
-        Modifier.padding(start = 14.dp, top = T.Space.sm), horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
+        Modifier.padding(start = TILE_TEXT, top = T.Space.sm), horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Effort", color = T.Color.Text.primary(), style = TypeRole.Body.style())
         Segments(options, chosen, Modifier.weight(1f), small = true, pick = settings.setEffort)
@@ -412,7 +473,7 @@ private fun Models(settings: RunSettings, result: Result<List<ChatModel>>) {
 /** A line of a sheet that says something and may have a button. */
 @Composable
 fun SheetLine(content: @Composable RowScope.() -> Unit) = Row(
-    Modifier.fillMaxWidth().padding(start = 14.dp, top = T.Space.sm).heightIn(min = T.Control.touch), horizontalArrangement = Arrangement.spacedBy(T.Space.md),
+    Modifier.fillMaxWidth().padding(start = TILE_TEXT, top = T.Space.sm).heightIn(min = T.Control.touch), horizontalArrangement = Arrangement.spacedBy(T.Space.md),
     verticalAlignment = Alignment.CenterVertically, content = content,
 )
 

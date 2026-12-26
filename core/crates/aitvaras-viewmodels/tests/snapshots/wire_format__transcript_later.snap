@@ -203,7 +203,8 @@ expression: later
         "windowTokens": 100000,
         "addedBytes": 52,
         "canCompact": true,
-        "compactQueued": true
+        "compactQueued": true,
+        "tokensPerSecond": 42
       },
       "queue": [
         {

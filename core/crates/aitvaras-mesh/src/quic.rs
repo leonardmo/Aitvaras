@@ -5,6 +5,7 @@
 //! the same connection. Each request is one bidirectional stream: a kind
 //! byte and the body, then the reply, delimited by the stream's end.
 
+use aitvaras_contain::lock;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
@@ -607,7 +608,8 @@ impl QuicMesh {
 
     /// Where to reach a pinned device. Replaces earlier addresses.
     pub fn set_peer_addrs(&self, id: DeviceId, addrs: Vec<SocketAddr>) {
-        if let Ok(mut peers) = self.inner.peers.lock() {
+        {
+            let mut peers = lock(&self.inner.peers);
             peers.insert(id, addrs);
         }
     }
@@ -615,7 +617,8 @@ impl QuicMesh {
     /// Unpins a device and drops its connections.
     pub fn revoke(&self, id: &DeviceId) {
         self.inner.trust.revoke(id);
-        if let Ok(mut conns) = self.inner.conns.lock() {
+        {
+            let mut conns = lock(&self.inner.conns);
             conns.remove(id);
         }
         self.inner.end_open(Some(id), CLOSE_REVOKED);
@@ -670,11 +673,13 @@ impl QuicMesh {
             }
         }
         drop(listening);
-        if let Ok(mut conns) = inner.conns.lock() {
+        {
+            let mut conns = lock(&inner.conns);
             conns.clear();
         }
         inner.end_open(None, CLOSE_SHUTDOWN);
-        if let Ok(mut peers) = inner.peers.lock() {
+        {
+            let mut peers = lock(&inner.peers);
             peers.clear();
         }
         Ok(())
@@ -699,7 +704,8 @@ impl QuicMesh {
         for endpoint in &endpoints {
             endpoint.close(VarInt::from_u32(CLOSE_SHUTDOWN), b"");
         }
-        if let Ok(mut conns) = self.inner.conns.lock() {
+        {
+            let mut conns = lock(&self.inner.conns);
             conns.clear();
         }
         let _ = timeout(Duration::from_secs(1), async {
@@ -903,10 +909,10 @@ impl Mesh for QuicMesh {
 
     async fn check_connections(&self) {
         self.inner.offline.clear_all();
-        let open: Vec<Connection> = match self.inner.open.lock() {
-            Ok(open) => open.iter().map(|(_, conn)| conn.clone()).collect(),
-            Err(_) => return,
-        };
+        let open: Vec<Connection> = lock(&self.inner.open)
+            .iter()
+            .map(|(_, conn)| conn.clone())
+            .collect();
         let mut asked = tokio::task::JoinSet::new();
         for conn in open {
             asked.spawn(async move { ask(&conn, CHECK_WITHIN).await });
@@ -982,7 +988,7 @@ async fn accept_loop(endpoint: Endpoint, weak: std::sync::Weak<Inner>) {
 
 impl Inner {
     fn added(&self) -> std::sync::MutexGuard<'_, Vec<Endpoint>> {
-        self.added.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.added)
     }
 
     fn endpoints(&self) -> Vec<Endpoint> {
@@ -1003,7 +1009,7 @@ impl Inner {
     }
 
     fn listening(&self) -> std::sync::MutexGuard<'_, bool> {
-        self.listen.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.listen)
     }
 
     fn identity(&self) -> Arc<DeviceIdentity> {
@@ -1091,7 +1097,7 @@ impl Inner {
     }
 
     fn cached(&self, to: &DeviceId) -> Option<Link> {
-        let conns = self.conns.lock().ok()?;
+        let conns = lock(&self.conns);
         conns
             .get(to)
             .map(|used| used.link.clone())
@@ -1100,7 +1106,7 @@ impl Inner {
 
     /// Closes every open connection with `peer`, or with all devices.
     fn end_open(&self, peer: Option<&DeviceId>, code: u32) {
-        let Ok(open) = self.open.lock() else { return };
+        let open = lock(&self.open);
         for (id, conn) in open.iter() {
             if peer.is_none_or(|peer| peer == id) {
                 conn.close(VarInt::from_u32(code), b"");
@@ -1115,7 +1121,7 @@ impl Inner {
     async fn settled(&self, to: &DeviceId) -> Option<Link> {
         let link = self.cached(to)?;
         let asking = {
-            let conns = self.conns.lock().ok()?;
+            let conns = lock(&self.conns);
             conns.get(to).and_then(|used| used.asking.clone())
         };
         let Some((mut done, until)) = asking else {
@@ -1133,10 +1139,7 @@ impl Inner {
             return Ok(link);
         }
         let lock = {
-            let mut dials = self
-                .dials
-                .lock()
-                .map_err(|_| MeshError::Setup("poisoned".into()))?;
+            let mut dials = lock(&self.dials);
             dials.entry(to).or_default().clone()
         };
         let _dialing = lock.lock().await;
@@ -1147,11 +1150,9 @@ impl Inner {
         self.offline.check(&to)?;
         let look = self.offline.look();
         let me = self.identity().id();
-        let addrs = self
-            .peers
-            .lock()
-            .ok()
-            .and_then(|p| p.get(&to).cloned())
+        let addrs = aitvaras_contain::lock(&self.peers)
+            .get(&to)
+            .cloned()
             .unwrap_or_default();
         match self.connect_any(to, &addrs).await {
             // Any other connection came in during this dial. `None` if it
@@ -1219,17 +1220,15 @@ impl Inner {
         other_is_new: bool,
     ) -> Option<Link> {
         let revoked = VarInt::from_u32(CLOSE_REVOKED);
-        let Ok(mut conns) = self.conns.lock() else {
-            conn.close(revoked, b"");
-            return None;
-        };
+        let mut conns = lock(&self.conns);
         if !self.trust.may_connect(&peer) || self.identity().id() != me {
             conn.close(revoked, b"");
             return None;
         }
         bump(&self.counters.connections);
         self.offline.clear(&peer);
-        if let Ok(mut open) = self.open.lock() {
+        {
+            let mut open = lock(&self.open);
             open.push((peer, conn.clone()));
         }
         let link = Link::new(conn);
@@ -1298,15 +1297,12 @@ impl Inner {
             old.link.conn.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
             return;
         }
-        let extra = match self.conns.lock() {
-            Ok(mut conns) => match conns.get_mut(&peer) {
-                Some(used) if used.link.conn.stable_id() == new.conn.stable_id() => {
-                    *used = old;
-                    new
-                }
-                _ => old.link,
-            },
-            Err(_) => return,
+        let extra = match lock(&self.conns).get_mut(&peer) {
+            Some(used) if used.link.conn.stable_id() == new.conn.stable_id() => {
+                *used = old;
+                new
+            }
+            _ => old.link,
         };
         drop(settled);
         self.close_duplicate(peer, extra, DUPLICATE_LIMIT).await;
@@ -1327,10 +1323,11 @@ impl Inner {
                 _ = conn.closed() => {}
                 () = tokio::time::sleep(limit) => {}
             }
-            if let Ok(mut waiting) = self.waiting.lock()
-                && waiting.get(&peer).map(Connection::stable_id) == Some(conn.stable_id())
             {
-                waiting.remove(&peer);
+                let mut waiting = lock(&self.waiting);
+                if waiting.get(&peer).map(Connection::stable_id) == Some(conn.stable_id()) {
+                    waiting.remove(&peer);
+                }
             }
         }
         conn.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
@@ -1344,8 +1341,8 @@ impl Inner {
         let mut requests = link.requests.0.subscribe();
         loop {
             if *requests.borrow_and_update() > 0 {
-                let earlier = self.waiting.lock().ok();
-                if let Some(earlier) = earlier.and_then(|mut w| w.insert(peer, link.conn.clone()))
+                let earlier = lock(&self.waiting).insert(peer, link.conn.clone());
+                if let Some(earlier) = earlier
                     && earlier.stable_id() != link.conn.stable_id()
                 {
                     earlier.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
@@ -1427,12 +1424,14 @@ impl Inner {
                 by,
             }));
         }
-        if let Ok(mut conns) = self.conns.lock()
-            && conns.get(&peer).map(|used| used.link.conn.stable_id()) == Some(conn.stable_id())
         {
-            conns.remove(&peer);
+            let mut conns = lock(&self.conns);
+            if conns.get(&peer).map(|used| used.link.conn.stable_id()) == Some(conn.stable_id()) {
+                conns.remove(&peer);
+            }
         }
-        if let Ok(mut open) = self.open.lock() {
+        {
+            let mut open = lock(&self.open);
             open.retain(|(_, c)| c.stable_id() != conn.stable_id());
             if !open.iter().any(|(id, _)| *id == peer) {
                 self.note_rest(peer, false);
@@ -1443,7 +1442,7 @@ impl Inner {
     /// What `peer` said over `conn`. It says so on each of its connections,
     /// so the latest word counts, until its last connection ends.
     fn said_rest(&self, conn: &Connection, peer: DeviceId, rests: bool) {
-        let Ok(open) = self.open.lock() else { return };
+        let open = lock(&self.open);
         if open.iter().any(|(_, c)| c.stable_id() == conn.stable_id()) {
             self.note_rest(peer, rests);
         }
@@ -1679,7 +1678,7 @@ struct IpSlot {
 impl IpSlot {
     fn take(map: &Arc<Mutex<HashMap<IpAddr, usize>>>, ip: IpAddr) -> Option<Self> {
         let ip = host_key(ip);
-        let mut m = map.lock().ok()?;
+        let mut m = lock(map);
         let n = m.entry(ip).or_insert(0);
         if *n >= MAX_HANDSHAKES_PER_IP {
             return None;
@@ -1694,12 +1693,13 @@ impl IpSlot {
 
 impl Drop for IpSlot {
     fn drop(&mut self) {
-        if let Ok(mut m) = self.map.lock()
-            && let Some(n) = m.get_mut(&self.ip)
         {
-            *n -= 1;
-            if *n == 0 {
-                m.remove(&self.ip);
+            let mut m = lock(&self.map);
+            if let Some(n) = m.get_mut(&self.ip) {
+                *n -= 1;
+                if *n == 0 {
+                    m.remove(&self.ip);
+                }
             }
         }
     }
@@ -1717,6 +1717,41 @@ async fn send_reply(send: &mut quinn::SendStream, reply: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panic while the connections are looked at must not keep a revoked
+    /// device connected (#576).
+    #[tokio::test]
+    async fn a_revoked_device_is_cut_off_after_a_panic_with_the_connections_locked() {
+        let any: SocketAddr = ([127, 0, 0, 1], 0).into();
+        let start = |config| {
+            let id = DeviceIdentity::generate().expect("identity");
+            QuicMesh::start(id, TrustStore::new(), config)
+        };
+        let (server, _rx) = start(QuicConfig::listener(any)).await.expect("server");
+        let (phone, _rx_p) = start(QuicConfig::outgoing_only(any)).await.expect("phone");
+        let link = server.open_pairing(vec![server.local_addr().expect("addr")]);
+        phone.pair(&link).await.expect("pair");
+        let conn = phone
+            .inner
+            .cached(&server.local_id())
+            .expect("connected")
+            .conn;
+
+        let inner = server.inner.clone();
+        std::thread::spawn(move || {
+            let _held = (inner.conns.lock(), inner.open.lock(), inner.peers.lock());
+            panic!("with the locks held");
+        })
+        .join()
+        .expect_err("panicked");
+        assert!(server.inner.conns.is_poisoned() && server.inner.open.is_poisoned());
+
+        server.revoke(&phone.local_id());
+        tokio::time::timeout(Duration::from_secs(10), conn.closed())
+            .await
+            .expect("cut off");
+        assert!(server.inner.cached(&phone.local_id()).is_none());
+    }
 
     /// A claim to rest that isn't exactly one is refused and changes
     /// nothing, and a claim over a connection that ended isn't kept.

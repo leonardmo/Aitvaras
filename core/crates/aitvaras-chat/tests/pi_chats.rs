@@ -535,6 +535,37 @@ async fn an_entry_holds_in_worktrees_of_its_folder() {
     assert!(!runs(&s, &again, "npm test").await);
 }
 
+/// Full access on Pi asks nothing and has no reviewer: what is left are the
+/// fixed warnings (D30), in the activity log.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_leaves_only_the_fixed_warnings() {
+    let (s, fake, _) = start(PI, Some(Mode::FullAccess)).await;
+    let pi = fake.latest();
+    for command in ["npm run lint", "rm -rf build"] {
+        assert!(runs(&s, &pi, command).await, "{command}");
+    }
+    let entries = s
+        .wait_until("both entries", |s| {
+            let entries = s
+                .store
+                .read(|c| aitvaras_store::activity::range(c, 1, u64::MAX >> 2))
+                .unwrap();
+            (entries.len() == 2).then_some(entries)
+        })
+        .await;
+    for entry in entries {
+        let deletes = entry.summary.contains("rm -rf");
+        assert_eq!(entry.warnings.is_empty(), !deletes, "{entry:?}");
+        assert!(matches!(
+            entry.outcome,
+            Outcome::Succeeded {
+                decided_by: DecidedBy::FullAccess
+            }
+        ));
+    }
+    assert!(fake.prompts().is_empty(), "nothing reviewed it");
+}
+
 /// Full access on Pi starts in the sandbox. Leaving it is a choice of its
 /// own, ends the idle process and goes when Full access ends.
 #[tokio::test(flavor = "multi_thread")]
@@ -705,4 +736,135 @@ async fn only_a_deleted_chats_sessions_are_removed_at_the_next_start() {
     fake.forgotten.lock().unwrap().clear();
     s.service.recover().await.unwrap();
     assert_eq!(*fake.forgotten.lock().unwrap(), [chat]);
+}
+
+/// A chat on a model of the user's own server: the server can go away and
+/// come back in the middle of it. Only a model that is really gone stops
+/// Send, and nothing takes its place by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_keeps_its_model_while_the_server_is_away_and_stops_once_it_is_gone() {
+    use aitvaras_chat::{ModelState, ServerModels, model_choice};
+    use aitvaras_testkit::model_server::{FakeModelServer, ollama_model};
+
+    let fake = Arc::new(FakeLauncher::default());
+    *fake.version.lock().unwrap() = Some("1.0.0".into());
+    let s = setup(fake.clone()).await;
+    let server = FakeModelServer::start().await;
+    let running = json!([{"name": "small:4b", "context_length": 32_768}]);
+    let small = ollama_model("small:4b", 262_144);
+    let other = ollama_model("other:4b", 262_144);
+    server.ollama(&json!([other, small]), &running);
+    let address = aitvaras_model::model_server::ServerAddress::parse(&server.address()).unwrap();
+    let added = s
+        .store
+        .write(move |ctx| aitvaras_store::model_servers::add(ctx, "Mine", &address))
+        .await
+        .unwrap();
+    let network = Arc::new(aitvaras_models::SystemNetwork);
+    let servers = aitvaras_models::ModelServers::new(s.store.clone(), network);
+    *fake.local.lock().unwrap() = Some(Arc::new(ServerModels(servers.clone())));
+    servers.refresh(true).await.unwrap();
+
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, PI, "plan the garden", None)
+        .await
+        .unwrap();
+    let mut pi = agent(&s, &fake, 1).await;
+    let choice = model_choice(added.id, "small:4b");
+    assert_eq!(s.chat(chat).model, choice, "the one that runs");
+    let state = || s.service.model_state(chat);
+
+    // Away in the middle of the turn, and for the next message too.
+    server.answer("/api/tags", 500, "");
+    server.answer("/v1/models", 500, "");
+    servers.refresh(true).await.unwrap();
+    pi.end_turn();
+    s.wait_until("the end", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    assert_eq!(state().await.unwrap(), ModelState::Ok);
+    s.service.send(chat, "and now?").await.unwrap();
+    pi = has(&fake, "and now?").await;
+    pi.end_turn();
+
+    // Back, without the model.
+    server.ollama(&json!([other]), &json!([]));
+    servers.refresh(true).await.unwrap();
+    let gone = state().await.unwrap();
+    assert!(
+        matches!(&gone, ModelState::Gone { why } if why.contains("Mine doesn't have small:4b")),
+        "{gone:?}"
+    );
+    let refused = s.service.send(chat, "still?").await.unwrap_err();
+    assert!(refused.to_string().contains("Pick another model"));
+    // Nor for a message from a device that can't pick one.
+    assert!(s.service.replace_retired_model(chat).await.is_err());
+    assert_eq!(s.chat(chat).model, choice, "nothing took its place");
+    let set = s.service.set_model(chat, "no/such model", "").await;
+    assert!(set.is_err());
+
+    // Another one goes on, until its server is removed.
+    let next = model_choice(added.id, "other:4b");
+    s.service.set_model(chat, &next, "").await.unwrap();
+    s.service.send(chat, "with the other").await.unwrap();
+    has(&fake, "with the other").await.end_turn();
+    let id = added.id;
+    s.store
+        .write(move |ctx| aitvaras_store::model_servers::remove(ctx, id))
+        .await
+        .unwrap();
+    let gone = state().await.unwrap();
+    assert!(matches!(&gone, ModelState::Gone { why } if why.contains("was removed")));
+}
+
+/// With no model named, a chat starts on one that is here, also when nobody
+/// asked the servers yet, and never on one in the cloud that nobody picked.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unnamed_model_is_asked_for_and_never_in_the_cloud() {
+    use aitvaras_chat::{ServerModels, model_choice};
+    use aitvaras_testkit::model_server::{FakeModelServer, ollama_model};
+
+    for (name, starts) in [("small:4b", true), ("big:cloud", false)] {
+        let fake = Arc::new(FakeLauncher::default());
+        *fake.version.lock().unwrap() = Some("1.0.0".into());
+        let s = setup(fake.clone()).await;
+        let server = FakeModelServer::start().await;
+        server.ollama(&json!([ollama_model(name, 262_144)]), &json!([]));
+        let address =
+            aitvaras_model::model_server::ServerAddress::parse(&server.address()).unwrap();
+        let added = s
+            .store
+            .write(move |ctx| aitvaras_store::model_servers::add(ctx, "Mine", &address))
+            .await
+            .unwrap();
+        let network = Arc::new(aitvaras_models::SystemNetwork);
+        let servers = aitvaras_models::ModelServers::new(s.store.clone(), network);
+        *fake.local.lock().unwrap() = Some(Arc::new(ServerModels(servers)));
+
+        let (model, _) = s.service.pin(&PI.into(), "", "").await.unwrap();
+        assert!(server.asked().iter().any(|path| path.contains("/api/tags")));
+        let expected = if starts {
+            model_choice(added.id, name)
+        } else {
+            String::new()
+        };
+        assert_eq!(model, expected);
+
+        // Nor on the last one used, unless the user names it again.
+        let last = model_choice(added.id, name);
+        let start = |model: Option<String>| {
+            let options = aitvaras_chat::StartOptions {
+                model,
+                ..aitvaras_chat::StartOptions::default()
+            };
+            s.service
+                .start_chat_with(ProjectId::GENERAL, PI, "plan the garden", options)
+        };
+        let named = start(Some(last.clone())).await.unwrap();
+        assert_eq!(s.chat(named).model, last);
+        let unnamed = start(None).await.unwrap();
+        assert_eq!(s.chat(unnamed).model, expected);
+    }
 }

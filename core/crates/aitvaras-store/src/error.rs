@@ -19,8 +19,9 @@ pub enum StoreError {
     /// Input that fails validation, with the reason for the user.
     #[error("{0}")]
     Invalid(String),
-    #[error("a write panicked: {0}")]
-    WritePanicked(String),
+    /// A mistake in the code of a write: rolled back, nothing of it stays.
+    #[error("{0}")]
+    WritePanicked(aitvaras_contain::Caught),
 }
 
 impl From<serde_json::Error> for StoreError {

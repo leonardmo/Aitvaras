@@ -73,6 +73,13 @@ struct ChatPane: View {
         return session.projects.rows.first { $0.id == summary.projectId }?.storage == .git
     }
 
+    /// A new chat may need a local model to start at all. Looked for here and
+    /// not in the composer, which isn't there while nothing can run.
+    private var seeksLocalModels: Bool {
+        guard case .newChat = session.selection else { return false }
+        return session.onlyLocalModels(on: .mac)
+    }
+
     private var chatArea: some View {
         ZStack(alignment: .bottom) {
                 if let chat = session.openChat {
@@ -99,6 +106,9 @@ struct ChatPane: View {
             }
             .frame(maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
+            .task(id: seeksLocalModels) {
+                if seeksLocalModels { await session.watchModelServers(on: .mac) }
+            }
             .overlay { if dropping { DropToAttach() } }
             .onDrop(of: [.fileURL, .image], isTargeted: Binding(
                 get: { dropping }, set: { dropping = $0 && takesFiles })
@@ -136,7 +146,8 @@ struct ChatPane: View {
     /// The device that needs an agent before this chat can go on (P2).
     private var missingAgent: Place? {
         if let chat = session.openChat {
-            return session.accounts(on: chat.place)?.isEmpty == true ? chat.place : nil
+            let local = session.summary(of: chat.id, on: chat.place)?.agent == .pi
+            return !local && session.needsAgent(on: chat.place) ? chat.place : nil
         }
         guard case .newChat(let project) = session.selection, session.needsAgent(for: project) else { return nil }
         return session.defaultPlace(for: project)
@@ -524,14 +535,6 @@ struct Composer: View {
     /// part of it.
     let paneHeight: CGFloat
     let barHeight: CGFloat
-    @State private var agent: ChatAgent = .claudeCode
-    /// Its account, when it isn't the first one (#344).
-    @State private var account: String?
-    /// The user picked the agent; the project's default no longer applies.
-    @State private var agentPicked = false
-    /// The device the user picked for a new chat; `nil` follows the
-    /// project's "New chats run on".
-    @State private var place: Place?
     /// The device the open chat is about to move to (the Move sheet).
     @State private var moving: Place?
     @State private var requestingCompaction = false
@@ -539,10 +542,6 @@ struct Composer: View {
     /// A change into or out of Full access the core keeps until the turn
     /// has ended (DS9). The core holds it, so it survives leaving the chat.
     @State private var settingMode = false
-    /// The model the user picked for a new chat (#282).
-    @State private var draftChoice: ModelChoice?
-    /// The project's model for new chats on this Mac.
-    @State private var defaultChoice: ModelChoice?
     /// The open chat whose model changed during a turn: it applies next.
     @State private var pendingModel: String?
     @State private var showingUsage = false
@@ -577,10 +576,12 @@ struct Composer: View {
     /// project has a folder on more than one device.
     private var places: [Place] { session.places(for: newChatProject) }
 
-    /// The chosen place if still offered, else the project's default.
-    private var runOn: Place {
-        if let place, places.contains(place) { return place }
-        return session.defaultPlace(for: newChatProject)
+    /// The chosen place, else the project's default.
+    private var runOn: Place { session.newChatPlace(draft.pick, in: newChatProject) }
+
+    /// Why the new chat can't start where the user wants it.
+    private var placeProblem: String? {
+        session.openChat == nil ? session.newChatProblem(draft.pick, in: newChatProject) : nil
     }
 
     /// A turn is in progress: Stop is offered, and Send gives the message to
@@ -595,7 +596,7 @@ struct Composer: View {
 
     private var selectedMode: ChatMode? {
         if session.openChat != nil { return openSummary?.mode }
-        return draftMode?.mode ?? session.projectMode(in: newChatProject, on: runOn)
+        return draftMode?.mode ?? session.projectMode(in: newChatProject, on: runOn, agent: newChoice.agent)
     }
 
     private var canChooseMode: Bool {
@@ -633,8 +634,11 @@ struct Composer: View {
 
     private func endFullAccess() {
         guard let chat = session.openChat else {
-            let before = session.projectMode(in: newChatProject, on: runOn) ?? .auto
-            draftMode = .mode(before == .fullAccess ? .auto : before)
+            // No reviewer reads along on a local model.
+            let agent = newChoice.agent
+            let fallback: ChatMode = agent == .pi ? .ask : .auto
+            let before = session.projectMode(in: newChatProject, on: runOn, agent: agent) ?? fallback
+            draftMode = .mode(before == .fullAccess ? fallback : before)
             return
         }
         changing { await session.endFullAccess(for: chat) }
@@ -653,7 +657,9 @@ struct Composer: View {
         let staged = draft.staged
         let ready = staged.contains { $0.core != nil }
         let adding = staged.contains { $0.state == .staging }
-        return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired && (draft.hasText || ready)
+        return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired
+            && (session.openChat != nil || session.canStartNewChat(draft.pick, in: newChatProject))
+            && (draft.hasText || ready)
     }
 
     /// The system's file picker; what's chosen is attached.
@@ -698,6 +704,11 @@ struct Composer: View {
                 } else {
                     CatchUpLine(handover: handover)
                 }
+            }
+            if let placeProblem {
+                Text("\(placeProblem) The message waits; you can also choose another device.")
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !draft.staged.isEmpty {
                 AttachmentTiles(
@@ -829,8 +840,15 @@ struct Composer: View {
             focusRequest += 1
         }
         // Another device has its own models.
-        .onChange(of: runOn) { draftMode = nil; draftChoice = nil }
-        .onChange(of: newChatProject) { place = nil; agentPicked = false; draftChoice = nil }
+        .onChange(of: runOn, initial: true) {
+            draftMode = nil
+            session.settle(&draft.pick, on: runOn)
+        }
+        // Full access on Pi keeps the sandbox, elsewhere it doesn't: nobody
+        // leaves the sandbox by picking a model (local-models.md).
+        .onChange(of: newChoice.agent == .pi) {
+            if draftMode?.mode == .fullAccess { draftMode = nil }
+        }
         .onChange(of: isWorking) {
             clearAppliedModel()
         }
@@ -885,12 +903,15 @@ struct Composer: View {
         let gauge = session.openChat?.transcript.state.live.context
         let usage = usageSource.flatMap { session.usage(of: $0.agent, account: $0.account, on: $0.place) }
         let readings = usage.map { UsageReading.readings($0, now: now) } ?? []
+        // A local model has no limits; how fast it is stands in their place.
+        let speed = usageSource?.agent == .pi ? gauge?.tokensPerSecond : nil
         HStack(spacing: AitvarasTokens.Space.s) {
             if fold == .full {
                 if let chat = session.openChat, let gauge { contextControls(gauge, for: chat) }
                 if let usage, !readings.isEmpty {
                     usageButton(usage, readings, now: now) { UsageCapsule(readings: readings) }
                 }
+                if let speed { SpeedPill(tokensPerSecond: speed) }
             } else if gauge != nil || !readings.isEmpty {
                 usageButton(usage, readings, now: now, context: gauge) {
                     MiniUsageCapsule(readings: readings, context: gauge.map { Self.share($0) ?? 0 })
@@ -937,6 +958,11 @@ struct Composer: View {
         share(gauge).map { "Context: \(percent($0)) used" } ?? "Context: not reported"
     }
 
+    /// "42 tokens per second", for a local model.
+    private static func speed(_ gauge: ContextGauge) -> String? {
+        gauge.tokensPerSecond.map { SpeedPill.spoken($0) }
+    }
+
     private func compactButton(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
         Button(gauge.compactQueued ? "Compact Queued" : "Compact Now") {
             requestingCompaction = true
@@ -958,7 +984,7 @@ struct Composer: View {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 PickerList(title: "Runs on", options: places.map { choice in
                     deviceOption(choice, selected: choice == runOn) {
-                        place = choice
+                        choose(choice)
                         close()
                     }
                 })
@@ -983,39 +1009,46 @@ struct Composer: View {
             choice: newChoice, models: session.agentModels(on: runOn), agents: session.agents(on: runOn),
             accounts: session.accounts(on: runOn) ?? [], usage: usageReadings(on: runOn),
             problems: agentProblems(on: runOn), sizes: contextSizes(on: runOn), leavesToDevice: runOn != .mac,
-            opened: { checkAgents(on: runOn) }
+            local: session.localModels(on: runOn), opened: { checkAgents(on: runOn) }
         ) { choice in
-            agent = choice.agent
-            account = choice.account
-            agentPicked = true
-            draftChoice = choice
+            draft.pick.pick(choice, on: runOn)
         }
         .task(id: runOn) { refreshModels(on: runOn) }
+        // Its state on the chip.
+        .task(id: LocalModelsKey(place: runOn, shown: showsLocalModels)) {
+            if showsLocalModels { await session.watchModelServers(on: runOn) }
+        }
         // The project's agent and model for new chats (settings, #232),
-        // from this Mac's settings for a chat that runs here, unless the
-        // user picked.
-        // Again when a model list arrives: an alias is looked up in it.
-        .task(id: AgentDefaultKey(project: newChatProject, place: runOn, models: session.agentModels)) {
-            guard runOn == .mac, let chosen = await session.newChatModel(in: newChatProject) else { return }
-            defaultChoice = chosen
-            if !agentPicked { agent = chosen.agent; account = chosen.account }
+        // from this Mac's settings, unless the user picked. Another device
+        // takes only the agent from it.
+        // Again when a model list arrives: an alias is looked up in it, and a
+        // server that answers now may have the model to start on.
+        .task(id: AgentDefaultKey(
+            project: newChatProject ?? session.generalProjectId, models: session.agentModels, servers: session.macModelServers,
+            accounts: session.accounts(on: .mac)?.map(\.id))
+        ) {
+            await session.loadNewChatDefault(for: newChatProject)
         }
         if offersWorktree {
             WorktreeChip(on: worktree == true) { worktree = !(worktree ?? false) }
         }
     }
 
+    /// The new chat may start on a local model.
+    private var showsLocalModels: Bool {
+        newChoice.agent == .pi
+    }
+
     /// The new chat's agent, model and effort: the user's pick, else this
     /// Mac's project default for a chat here.
     private var newChoice: ModelChoice {
-        // Only what the device that runs it has.
-        let options = AgentOption.all(
-            session.agents(on: runOn), accounts: session.accounts(on: runOn) ?? [],
-            models: session.agentModels(on: runOn))
-        let option = options.first { $0.id == account ?? agent.backend } ?? options.first
-        return .forNewChat(
-            agent: option?.agent ?? agent, account: option?.account, picked: draftChoice,
-            projectDefault: defaultChoice, here: runOn == .mac, in: option?.models ?? [])
+        session.newChoice(draft.pick, in: newChatProject, on: runOn)
+    }
+
+    /// The user wants the new chat on `place`.
+    private func choose(_ place: Place) {
+        draft.pick.choose(place)
+        session.settle(&draft.pick, on: runOn)
     }
 
     /// The open chat's model, where its CLI's list on the device that runs
@@ -1028,7 +1061,7 @@ struct Composer: View {
             ?? session.agentModels(on: chat.place)[agent] ?? []
         let choice = ModelChoice(
             agent: agent, model: summary.model, effort: summary.effort, account: summary.account)
-        if accountGone(chat) { return (choice, models) }
+        if accountGone(chat) || agent == .pi || session.runsLocalModels(on: chat.place) { return (choice, models) }
         let offersChoice = models.count > 1 || models.contains { $0.efforts.count > 1 }
             || openAgents(chat).count > 1 || (session.accounts(on: chat.place)?.count ?? 0) > 1
         return offersChoice || choice.isRetired(in: models) ? (choice, models) : nil
@@ -1045,7 +1078,7 @@ struct Composer: View {
     /// The chat's account was removed on its device: another has to be
     /// picked before it goes on (#344).
     private func accountGone(_ chat: OpenChat) -> Bool {
-        guard isReachable(chat.place), let summary = openSummary, let agent = summary.agent,
+        guard isReachable(chat.place), let summary = openSummary, let agent = summary.agent, agent != .pi,
               let accounts = session.accounts(on: chat.place), !accounts.isEmpty
         else { return false }
         return !accounts.contains { $0.id == summary.account ?? agent.backend }
@@ -1055,6 +1088,11 @@ struct Composer: View {
     /// picked: Send waits.
     private var modelRetired: Bool {
         guard let chat = session.openChat, let open = openChoice(chat) else { return false }
+        if open.choice.agent == .pi {
+            // Not while its server is only away: the message says so then.
+            return isReachable(chat.place) && !open.choice.model.isEmpty
+                && localModel(choice: open.choice.model, servers: session.modelServers(on: chat.place)).state == .gone
+        }
         return accountGone(chat) || open.choice.holdsSend(in: open.models, reachable: isReachable(chat.place))
     }
 
@@ -1100,7 +1138,7 @@ struct Composer: View {
     /// The open chat's turn said how large its model's context is.
     private func noteContextSize() {
         guard let window = session.openChat?.transcript.state.live.context?.windowTokens,
-              let summary = openSummary, let agent = summary.agent else { return }
+              let summary = openSummary, let agent = summary.agent, agent != .pi else { return }
         session.contextSizes.note(window, model: summary.model, agent: agent)
     }
 
@@ -1108,15 +1146,16 @@ struct Composer: View {
         Group {
             if let open = openChoice(chat) {
                 let agents = openAgents(chat)
+                let local = session.localModels(on: chat.place)
                 ModelChip(
                     choice: open.choice, models: session.agentModels(on: chat.place), agents: agents,
                     accounts: session.accounts(on: chat.place) ?? [], switching: AgentSwitch.of(
-                        agents, running: live?.handover?.from ?? open.choice.agent,
+                        agents + (local == nil ? [] : [.pi]), running: live?.handover?.from ?? open.choice.agent,
                         sessions: live?.sessions ?? [], handover: live?.handover),
                     usage: usageReadings(on: chat.place), problems: agentProblems(on: chat.place),
                     sizes: contextSizes(on: chat.place),
                     pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place),
-                    gone: accountGone(chat), opened: { checkAgents(on: chat.place) }
+                    gone: accountGone(chat), local: local, opened: { checkAgents(on: chat.place) }
                 ) { choice in
                     if isWorking { pendingModel = chat.id }
                     Task { await session.setModel(choice, for: chat) }
@@ -1125,6 +1164,9 @@ struct Composer: View {
             }
         }
         .task(id: chat.place) { refreshModels(on: chat.place) }
+        .task(id: LocalModelsKey(place: chat.place, shown: openSummary?.agent == .pi)) {
+            if openSummary?.agent == .pi { await session.watchModelServers(on: chat.place) }
+        }
     }
 
     /// The model picker opened. Only then, not when the composer appears:
@@ -1152,7 +1194,7 @@ struct Composer: View {
         ForEach(session.placesWithoutFolder(for: newChatProject), id: \.self) { choice in
             PickerRow(title: session.name(of: choice), detail: "Choose the project's folder there") {
                 close()
-                place = choice
+                choose(choice)
                 if let project = newChatProject { session.chooseFolder(for: project, on: choice) }
             } icon: {
                 PickerMark(symbol: deviceSymbol(choice))
@@ -1193,8 +1235,9 @@ struct Composer: View {
     /// A device in the picker, with the agents that answered on it.
     private func deviceOption(_ place: Place, selected: Bool, action: @escaping () -> Void) -> PickerOption {
         let lists = session.agentModels(on: place)
-        let agents = session.accounts(on: place).map { $0.map(\.title) }
-            ?? ChatAgent.all.filter { lists[$0]?.isEmpty == false }.map(\.title)
+        let agents = (session.accounts(on: place).map { $0.map(\.title) }
+            ?? ChatAgent.all.filter { lists[$0]?.isEmpty == false }.map(\.title))
+            + (LocalModels.any(in: session.modelServers(on: place)) ? [AgentOption.local.title] : [])
         let listed = agents.joined(separator: ", ")
         let reachable = isReachable(place)
         let status = place.deviceId.flatMap { session.device($0)?.row.status } ?? ""
@@ -1206,7 +1249,7 @@ struct Composer: View {
 
     /// The context pill; it opens how much is used and Compact Now.
     private func contextControls(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
-        let summary = Self.summary(gauge)
+        let summary = Self.summary(gauge) + (Self.speed(gauge).map { ", \($0)" } ?? "")
         return Button { showingContext.toggle() } label: { ContextPill(used: Self.share(gauge) ?? 0) }
             .buttonStyle(.plain)
             .help(summary)
@@ -1223,6 +1266,11 @@ struct Composer: View {
             name: "Context", value: Self.share(gauge).map(Self.percent) ?? "–",
             fraction: Self.share(gauge) ?? 0, gradient: AitvarasTokens.Gradient.dusk,
             note: "Aitvaras added \(gauge.addedBytes.formatted(.byteCount(style: .file))) since the last reset")
+        if let speed = Self.speed(gauge) {
+            Text("Last answer: \(speed)")
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+        }
         if gauge.canCompact || gauge.compactQueued {
             compactButton(gauge, for: chat).buttonStyle(.aitvaras(.secondary))
         }
@@ -1268,12 +1316,8 @@ struct Composer: View {
                 from: draft, in: project, on: place, agent: choice.agent, text: message, mode: mode,
                 openFullAccess: openFullAccess, worktree: inWorktree, attachments: attachments,
                 model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
-            // The project remembers the choice now. One made meanwhile for
-            // another project's new chat stays.
-            if started, session.openChat != nil || newChatProject == project {
-                draftChoice = nil
-                agentPicked = false
-            }
+            // The project remembers the choice now.
+            if started { draft.pick = NewChatPick() }
             return started
         }
     }
@@ -1306,6 +1350,12 @@ struct TurnSend: Equatable {
         }
         Button("Stop and send") { send(.stopTurn) }
     }
+}
+
+/// When to ask the model servers again.
+private struct LocalModelsKey: Equatable {
+    let place: Place
+    let shown: Bool
 }
 
 /// "Own worktree" for a new chat in a git project; in the compact pill it
@@ -1382,6 +1432,7 @@ extension ChatMode {
 /// What the new chat's default agent depends on.
 private struct AgentDefaultKey: Equatable {
     let project: String?
-    let place: Place
     let models: [ChatAgent: [ChatModel]]
+    let servers: [ModelServerRow]?
+    let accounts: [String]?
 }

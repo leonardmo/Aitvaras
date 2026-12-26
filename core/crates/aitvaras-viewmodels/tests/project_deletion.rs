@@ -4,7 +4,10 @@ mod common;
 
 use aitvaras_model::{ChatId, ProjectId, Risk, Trigger};
 use aitvaras_store::{activity, chats, memory, ops};
-use aitvaras_viewmodels::{CoreError, DraftPlace, MemoryScopeInput, NewMemoryInput};
+use aitvaras_viewmodels::{
+    ChatAgent, CoreError, DraftChoice, DraftDevice, DraftPick, DraftPlace, MemoryScopeInput,
+    NewMemoryInput,
+};
 
 use common::open;
 
@@ -46,7 +49,17 @@ async fn project_deletion_lists_affected_memories_and_asks_once() {
         .await
         .unwrap();
 
-    // A message for a new chat there, not sent yet.
+    // A message for a new chat there, not sent yet, and what it should run on.
+    let pick = DraftPick {
+        device: Some(DraftDevice::Paired { id: "a1".into() }),
+        choice: Some(DraftChoice {
+            agent: ChatAgent::Pi,
+            account: None,
+            model: "server/model".into(),
+            effort: String::new(),
+            made_for: DraftDevice::ThisDevice,
+        }),
+    };
     let place = DraftPlace::NewChat {
         project: Some(project.id.clone()),
     };
@@ -57,12 +70,18 @@ async fn project_deletion_lists_affected_memories_and_asks_once() {
         .unwrap();
     let staged = std::path::PathBuf::from(file.path.unwrap());
     h.core
-        .save_draft(place.clone(), "Order seeds".into(), vec![file.id])
+        .save_draft(
+            place.clone(),
+            "Order seeds".into(),
+            vec![file.id],
+            Some(pick.clone()),
+        )
         .await
         .unwrap();
 
     for approve in [false, true] {
-        assert_eq!(h.core.drafts().await.unwrap()[0].place, place);
+        let draft = &h.core.drafts().await.unwrap()[0];
+        assert_eq!((&draft.place, &draft.pick), (&place, &Some(pick.clone())));
         assert!(staged.exists());
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let deletion = h
@@ -95,7 +114,7 @@ async fn project_deletion_lists_affected_memories_and_asks_once() {
         .await
         .unwrap();
     h.core
-        .save_draft(place, "Order seeds".into(), vec![late.id])
+        .save_draft(place, "Order seeds".into(), vec![late.id], None)
         .await
         .unwrap();
     assert!(h.core.drafts().await.unwrap().is_empty());

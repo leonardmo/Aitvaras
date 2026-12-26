@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aitvaras_agents::transcript::{Marker, Row, RowTimes, Transcript};
@@ -11,6 +11,7 @@ use aitvaras_agents::{
     Agent, AgentEvent, AgentKind, Answer, AttachmentRef, FailureKind, InputId, RequestId,
     RequestKind, SessionStart, ToolStatus, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
 };
+use aitvaras_contain::{caught, lock, supervised};
 use aitvaras_model::{
     AllowedCommand, ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance,
     Tool, Trigger,
@@ -83,6 +84,8 @@ pub struct Draft {
     pub text: String,
     /// Staged, so they can be sent.
     pub attachments: Vec<AttachmentRef>,
+    /// What the user picked for a new chat, as it was saved.
+    pub pick: Option<String>,
 }
 
 /// Without what was typed: it never belongs in a log.
@@ -156,6 +159,8 @@ pub struct Live {
     pub reviewing_tools: Vec<ToolReview>,
     /// Last completed turn's usable CLI report (tokens used, context window).
     pub context: Option<(u64, u64)>,
+    /// Tokens per second of the last answer on a local model.
+    pub speed: Option<u32>,
     /// Prompt text sent by Aitvaras since the last compaction, in UTF-8 bytes.
     pub added_context_bytes: u64,
     pub compact_queued: bool,
@@ -482,6 +487,7 @@ struct SessionState {
     /// Finished rollups are retried with any pending transcript writes.
     unsaved_activity: Option<PendingEditLog>,
     pending_context: Option<(u64, u64)>,
+    pending_speed: Option<u32>,
 }
 
 impl SessionState {
@@ -530,10 +536,6 @@ impl SessionState {
 struct PendingEditLog {
     entries: Vec<NewActivity>,
     status: Option<ChatStatus>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Session {
@@ -841,6 +843,7 @@ impl ChatService {
                         .into_iter()
                         .filter_map(|id| attachments.restage(id).ok())
                         .collect(),
+                    pick: draft.pick,
                 })
                 .filter(|draft| !draft.text.trim().is_empty() || !draft.attachments.is_empty())
                 .collect())
@@ -855,12 +858,14 @@ impl ChatService {
         place: drafts::Place,
         text: String,
         attachments: Vec<uuid::Uuid>,
+        pick: Option<String>,
     ) -> Result<(), ChatError> {
         let files = attachments.clone();
         let draft = drafts::Draft {
             place,
             text,
             attachments,
+            pick,
         };
         let kept = self
             .store
@@ -1626,15 +1631,63 @@ impl ChatService {
     ) {
         let service = Arc::clone(self);
         self.runtime.spawn(async move {
-            service.run_turn(session, record, turn_input, turn).await;
+            let run = Arc::clone(&service).run_turn(session.clone(), record, turn_input, turn);
+            if caught(run).await.is_err() {
+                service
+                    .turn_broke(&session, || session.is_current(turn))
+                    .await;
+            }
         });
+    }
+
+    /// Something in Aitvaras itself failed during a turn (#576). Nobody
+    /// knows what its agent waits for now, so the agent ends, and the turn
+    /// with it, like one whose process crashed: with Retry and Continue.
+    /// Cards still open are cancelled, never approved.
+    ///
+    /// The session goes too, since what it held may be half changed. The
+    /// next message starts from the rows that were stored. Both locks are
+    /// held to the end, so no message starts an agent on it meanwhile, which
+    /// nothing could stop later. `still` says, once they are, whether what
+    /// broke still runs: a Stop or a next turn may have come first.
+    async fn turn_broke(self: &Arc<Self>, session: &Arc<Session>, still: impl Fn() -> bool) {
+        let _sending = session.sending.lock().await;
+        let _launching = session.launching.lock().await;
+        if !self.is_current(session) || !still() {
+            return;
+        }
+        session.cancel_turn();
+        let chat = session.chat;
+        let ended = caught(async {
+            self.detach(session).await;
+            let runs = self.record(chat).await.map(|chat| chat.status.is_active());
+            if runs.unwrap_or(true) {
+                self.end_turn(
+                    session,
+                    Some(Marker::Stopped(TurnOutcome::Failed(FailureKind::Crashed))),
+                    ChatStatus::Failed,
+                )
+                .await;
+            }
+        })
+        .await;
+        if ended.is_err() {
+            // What the session holds is what's broken: only the status.
+            self.stop_approvals(session, None).await;
+            let _ = self.set_status(chat, ChatStatus::Failed, None).await;
+        }
+        let mut sessions = lock(&self.sessions);
+        if sessions
+            .get(&chat)
+            .is_some_and(|current| Arc::ptr_eq(current, session))
+        {
+            sessions.remove(&chat);
+        }
     }
 
     /// Resume pending work without manufacturing a user message.
     async fn resume_automation(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
-        let _sending = session.sending.lock().await;
+        let (_session, _sending) = self.locked_session(chat).await?;
         self.store
             .write(move |ctx| {
                 let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
@@ -1706,21 +1759,23 @@ impl ChatService {
         if self.stop_compaction(session) && !self.record(chat).await?.status.is_active() {
             return Ok(());
         }
-        let stopped = {
-            let _sending = session.sending.lock().await;
-            self.stop_compaction(session);
+        let (session, stopped) = {
+            // The session may have been replaced while this waited; what
+            // runs now is what stops.
+            let (session, _sending) = self.locked_session(chat).await?;
+            self.stop_compaction(&session);
             if !self.record(chat).await?.status.is_active() {
                 return Ok(());
             }
             let stopped = session.cancel_turn();
             // What came since, or in a turn that was only starting.
             session.stop_tool_calls();
-            self.stop_approvals(session, None).await;
+            self.stop_approvals(&session, None).await;
             let _ = self
                 .store
                 .write(move |ctx| chats::revoke_title(ctx, chat))
                 .await;
-            stopped
+            (session, stopped)
         };
         // Let completion events proceed while the CLI acknowledges Stop.
         if !session.is_current(stopped) {
@@ -1732,9 +1787,12 @@ impl ChatService {
         };
         if !interrupted {
             let _sending = session.sending.lock().await;
-            if session.is_current(stopped) && self.record(chat).await?.status.is_active() {
+            if self.is_current(&session)
+                && session.is_current(stopped)
+                && self.record(chat).await?.status.is_active()
+            {
                 self.end_turn(
-                    session,
+                    &session,
                     Some(Marker::Stopped(TurnOutcome::Interrupted)),
                     ChatStatus::Stopped,
                 )
@@ -1835,9 +1893,7 @@ impl ChatService {
         chat: ChatId,
         archived: bool,
     ) -> Result<(), ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
-        let _sending = session.sending.lock().await;
+        let (session, _sending) = self.locked_session(chat).await?;
         if archived && self.record(chat).await?.status.is_active() {
             return Err(ChatError::Busy);
         }
@@ -2035,11 +2091,9 @@ impl ChatService {
     }
 
     async fn choose_mode(&self, chat: ChatId, choice: ModeChoice) -> Result<(), ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
         // Serialize mode changes with Send and with each other, even when
         // another device has this chat open.
-        let _sending = session.sending.lock().await;
+        let (session, _sending) = self.locked_session(chat).await?;
         let record = self.record(chat).await?;
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
@@ -2116,7 +2170,12 @@ impl ChatService {
 
     /// Tells the gateway and the policy what the chat's calls run under:
     /// again with every new process, and once one has ended.
+    /// Not from a session the chat has no more: its mode is an old one, and
+    /// would replace what the agent that runs now was given.
     fn apply_mode(&self, session: &Session) {
+        if self.replaced(session) {
+            return;
+        }
         // Held to the end, so two of these can't finish in each other's
         // place.
         let live = lock(&session.mode);
@@ -2153,9 +2212,7 @@ impl ChatService {
     /// that back (local-models.md, "Full access"). Only between turns: the
     /// running agent can't move.
     pub async fn set_leaves_sandbox(&self, chat: ChatId, leaves: bool) -> Result<(), ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
-        let _sending = session.sending.lock().await;
+        let (session, _sending) = self.locked_session(chat).await?;
         let record = self.record(chat).await?;
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
@@ -2238,6 +2295,10 @@ impl ChatService {
                 // A turn is starting; it ends Full access itself.
                 continue;
             };
+            if !self.is_current(&session) {
+                // Replaced just now; the next look comes at once.
+                continue;
+            }
             let Ok(record) = self.record(chat).await else {
                 continue;
             };
@@ -2270,8 +2331,7 @@ impl ChatService {
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
         }
-        let session = self.session(&record, parse_agent(&record.agent)?);
-        let _sending = session.sending.lock().await;
+        let (session, _sending) = self.locked_session(chat).await?;
         let ends = self
             .store
             .write(move |ctx| chats::extend_full_access(ctx, chat))
@@ -2291,10 +2351,8 @@ impl ChatService {
         move_id: uuid::Uuid,
         peer: &str,
     ) -> Result<ChatRecord, ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
         // Serialized with Send, so no turn starts while the chat freezes.
-        let _sending = session.sending.lock().await;
+        let (session, _sending) = self.locked_session(chat).await?;
         let peer = peer.to_owned();
         let frozen = self
             .store
@@ -2355,10 +2413,8 @@ impl ChatService {
     /// mirrors go too (D11). Refused while a turn runs, a card waits or
     /// the chat moves.
     pub async fn delete(&self, chat: ChatId) -> Result<(), ChatError> {
-        let record = self.record(chat).await?;
-        let session = self.session(&record, parse_agent(&record.agent)?);
         // Serialized with Send, so no turn starts while the chat goes.
-        let _sending = session.sending.lock().await;
+        let (_session, _sending) = self.locked_session(chat).await?;
         let drafted = self
             .store
             .write(move |ctx| {
@@ -2546,6 +2602,7 @@ impl ChatService {
         }
         if let Err(error) = sent
             && session.is_current(turn)
+            && self.is_current(&session)
         {
             self.end_turn(
                 &session,
@@ -2788,7 +2845,13 @@ impl ChatService {
         if let Some(connection) = connection {
             let cards = self
                 .runtime
-                .spawn(Arc::clone(self).watch_cards(Arc::clone(session), self.store.subscribe()))
+                .spawn(supervised({
+                    let (service, session) = (Arc::clone(self), Arc::clone(session));
+                    move || {
+                        let changes = service.store.subscribe();
+                        Arc::clone(&service).watch_cards(Arc::clone(&session), changes)
+                    }
+                }))
                 .abort_handle();
             let state = session.state.lock().await;
             *lock(&session.tools) = Some(Tools {
@@ -2833,7 +2896,17 @@ impl ChatService {
         let events_session = Arc::clone(session);
         let events_agent = agent.clone();
         let handle = self.runtime.spawn(async move {
-            service.events(events_session, events_agent).await;
+            let events = Arc::clone(&service).events(events_session.clone(), events_agent.clone());
+            if caught(events).await.is_err() {
+                // Or none any more: the agent had ended, and what follows
+                // its end broke.
+                let still = || {
+                    events_session
+                        .agent()
+                        .is_none_or(|current| Arc::ptr_eq(&current, &events_agent))
+                };
+                service.turn_broke(&events_session, still).await;
+            }
         });
         *lock(&session.events) = Some(handle);
         Ok(agent)
@@ -3130,7 +3203,9 @@ impl ChatService {
                 return false;
             }
             AgentEvent::Usage(usage) => {
-                session.state.lock().await.pending_context = usage.context();
+                let mut state = session.state.lock().await;
+                state.pending_context = usage.context();
+                state.pending_speed = usage.tokens_per_second.or(state.pending_speed);
                 return false;
             }
             AgentEvent::ContextAdded { bytes } => {
@@ -3381,9 +3456,22 @@ impl ChatService {
                     let agent = Arc::clone(agent);
                     let request = id.clone();
                     self.runtime.spawn(async move {
-                        service
-                            .approval(session, agent, request, pending, policy)
-                            .await;
+                        let invocation = pending.invocation;
+                        let asked = Arc::clone(&service).approval(
+                            session.clone(),
+                            agent.clone(),
+                            request.clone(),
+                            pending,
+                            policy,
+                        );
+                        if let Err(caught) = caught(asked).await {
+                            // No answer is never a yes, and the agent must
+                            // not wait for one that can't come (#576).
+                            service.stop_approvals(&session, Some(&request)).await;
+                            let _ = service.engine.stop(invocation).await;
+                            let reason = caught.to_string();
+                            let _ = agent.answer(&request, Answer::Deny { reason }).await;
+                        }
                     });
                 }
                 return true;
@@ -3436,6 +3524,7 @@ impl ChatService {
                     let queued = {
                         let mut live = lock(&session.live);
                         live.context = state.pending_context.take();
+                        live.speed = state.pending_speed.take().or(live.speed);
                         reported = live.context.map(|(_, window)| window);
                         live.compacting = false;
                         live.compact_queued &= status == ChatStatus::Idle;
@@ -4283,6 +4372,13 @@ impl ChatService {
             .clone()
     }
 
+    /// Whether the chat runs on another session than `session` now.
+    fn replaced(&self, session: &Session) -> bool {
+        lock(&self.sessions)
+            .get(&session.chat)
+            .is_some_and(|current| !std::ptr::eq(Arc::as_ptr(current), session))
+    }
+
     /// Whether `session` is still the chat's: a switch replaces it.
     fn is_current(&self, session: &Arc<Session>) -> bool {
         lock(&self.sessions)
@@ -4307,6 +4403,7 @@ impl ChatService {
                 edit_turn: None,
                 unsaved_activity: None,
                 pending_context: None,
+                pending_speed: None,
             }),
             pulse: Mutex::default(),
             began: tokio::sync::Notify::new(),

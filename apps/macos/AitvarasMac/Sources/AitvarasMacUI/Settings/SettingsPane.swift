@@ -454,6 +454,7 @@ enum SettingChoices {
         switch value {
         case "claude": "Claude Code"
         case "codex": "Codex"
+        case "pi": "Local models"
         case "ask": "Ask"
         case "auto": "Auto"
         case "fullAccess": "Full access"

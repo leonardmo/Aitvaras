@@ -21,6 +21,10 @@ use uuid::Uuid;
 /// The policy tool that changes the list.
 pub const MODEL_SERVERS_TOOL: &str = "model.servers";
 
+const OLLAMA: &str = "Ollama";
+/// Where this device's own Ollama is looked for.
+pub const OLLAMA_ADDRESS: &str = "http://127.0.0.1:11434";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +85,80 @@ pub struct ServerModel {
     /// Counts as local (D4, D20). Everything else counts as cloud.
     pub local: bool,
     pub coding: ModelFit,
+    /// What a chat with this model has as its model
+    /// ([`crate::ChatSummary::model`]).
+    #[serde(default)]
+    pub choice: String,
+    /// Why no chat can run on it, in a few words; `None` when one can.
+    #[serde(default)]
+    pub unusable: Option<String>,
+}
+
+/// How the model of a chat on Pi stands with its server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum LocalModelState {
+    /// Its server hasn't answered yet.
+    Checking,
+    Ready,
+    /// The next message loads it.
+    NotRunning,
+    Unreachable,
+    /// Its server doesn't have it any more or was removed, or it can't run
+    /// a chat: Send waits for another one.
+    Gone,
+}
+
+/// The model of a chat on Pi, for its chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct LocalModel {
+    pub name: String,
+    /// Its server's name, while it is in the list.
+    pub server: Option<String>,
+    pub state: LocalModelState,
+    /// It counts as cloud, as far as its server says now.
+    pub cloud: bool,
+}
+
+/// Looks up a chat's model in the servers of the device that runs it;
+/// `None` for servers while they aren't known. Empty names no model yet.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn local_model(choice: String, servers: Option<Vec<ModelServerRow>>) -> LocalModel {
+    let chosen = aitvaras_chat::chosen_model(&choice);
+    let mut found = LocalModel {
+        name: chosen.map_or(choice.clone(), |(_, name)| name.to_owned()),
+        server: None,
+        state: LocalModelState::Checking,
+        cloud: false,
+    };
+    let Some(servers) = servers.filter(|_| !choice.is_empty()) else {
+        return found;
+    };
+    let id = chosen.map(|(id, _)| id.to_string());
+    let Some(server) = servers.into_iter().find(|row| Some(&row.id) == id.as_ref()) else {
+        found.state = LocalModelState::Gone;
+        return found;
+    };
+    found.server = Some(server.name);
+    if server.checking {
+        return found;
+    }
+    if server.problem.is_some() {
+        found.state = LocalModelState::Unreachable;
+        return found;
+    }
+    let model = server.models.into_iter().find(|m| m.choice == choice);
+    found.cloud = model.as_ref().is_some_and(|model| !model.local);
+    found.state = match model {
+        Some(model) if model.unusable.is_none() => match model.running {
+            Some(false) => LocalModelState::NotRunning,
+            _ => LocalModelState::Ready,
+        },
+        _ => LocalModelState::Gone,
+    };
+    found
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,8 +199,10 @@ impl From<ServerKind> for ModelServerKind {
     }
 }
 
-fn model(model: &Model, kind: ServerKind, trust: Option<Trust>) -> ServerModel {
+fn model(server: Uuid, model: &Model, kind: ServerKind, trust: Option<Trust>) -> ServerModel {
     ServerModel {
+        choice: aitvaras_chat::model_choice(server, &model.id),
+        unusable: aitvaras_chat::unusable(server, model).map(str::to_owned),
         id: model.id.clone(),
         context_tokens: model.context_tokens,
         max_context_tokens: model.max_context_tokens,
@@ -163,8 +243,9 @@ pub(crate) fn row(listed: Listed) -> ModelServerRow {
         }),
         models: answered
             .map(|found| {
-                let kind = found.kind;
-                found.models.iter().map(|m| model(m, kind, trust)).collect()
+                let (id, kind) = (listed.server.id, found.kind);
+                let models = found.models.iter();
+                models.map(|m| model(id, m, kind, trust)).collect()
             })
             .unwrap_or_default(),
         name: listed.server.name,
@@ -178,6 +259,11 @@ pub(crate) fn row(listed: Listed) -> ModelServerRow {
 pub(crate) enum Change {
     Add {
         name: String,
+        address: String,
+    },
+    /// This device's own Ollama answered: [`CoreConfig::ollama`]
+    /// (crate::CoreConfig::ollama). Nobody asked, so it happens only once.
+    Found {
         address: String,
     },
     Remove {
@@ -220,7 +306,7 @@ impl ModelServersTool {
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
-                        "do": {"enum": ["add", "remove", "confirm", "takeBack"]},
+                        "do": {"enum": ["add", "found", "remove", "confirm", "takeBack"]},
                         "name": {"type": "string"},
                         "address": {"type": "string"},
                         "server": {"type": "string"},
@@ -252,6 +338,9 @@ impl Tool for ModelServersTool {
     fn describe(&self, input: &serde_json::Value) -> String {
         match serde_json::from_value::<Change>(input.clone()) {
             Ok(Change::Add { address, .. }) => format!("Add the model server {address}"),
+            Ok(Change::Found { address }) => {
+                format!("Add the model server {address}, found on this device")
+            }
             Ok(Change::Remove { name, .. }) => format!("Remove the model server {name}"),
             Ok(Change::Confirm { name, .. }) => {
                 format!("Confirm that the model server {name} is your own machine")
@@ -276,6 +365,17 @@ impl Tool for ModelServersTool {
                     .await
                     .map_err(failed)?;
                 format!("Added the model server {}", added.name)
+            }
+            Change::Found { address } => {
+                let address = ServerAddress::parse(&address)
+                    .map_err(|error| ToolError::Failed(error.to_string()))?;
+                self.store
+                    .write(move |ctx| model_servers::add_found(ctx, OLLAMA, &address))
+                    .await
+                    .map_err(failed)?
+                    .map_or("It is known already".to_owned(), |added| {
+                        format!("Added the model server {}", added.name)
+                    })
             }
             Change::Remove { server, name } => {
                 self.store

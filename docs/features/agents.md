@@ -27,7 +27,8 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
 - **No agent is preset.** Each device's page has an Agents group: **Add
   Agent…**, the version, sign-in, and per account Rename and Remove. A fresh
   install has none, and the new chat says "Add an agent to start chatting" with
-  the button. An update from a version without the list keeps every installed
+  the button, unless a local model can run it or a model server just doesn't
+  answer. An update from a version without the list keeps every installed
   CLI. The model picker lists only what is set up on the chat's device.
 - **Account profiles.** Users add named accounts per agent, for example two
   Claude accounts and one Codex account. From the second one on, an account

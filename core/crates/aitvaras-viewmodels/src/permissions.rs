@@ -2,6 +2,7 @@
 //! project, each with Remove. Removing passes the policy like any change,
 //! so it is in the activity log; it syncs, so every device stops using it.
 
+use aitvaras_contain::Caught;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -228,7 +229,7 @@ impl Tool for RemoveGrantTool {
             };
             tokio::task::spawn_blocking(move || tool.find(&id))
                 .await
-                .map_err(|e| ToolError::Failed(e.to_string()))??
+                .map_err(|e| ToolError::Failed(Caught::from(e).to_string()))??
         };
         let summary = format!("Stopped always allowing {}", name(&grant.tool));
         store
@@ -286,7 +287,7 @@ pub(crate) async fn entry(
         })
     })
     .await
-    .map_err(|e| ToolError::Failed(e.to_string()))?
+    .map_err(|e| ToolError::Failed(Caught::from(e).to_string()))?
 }
 
 /// `permissions.allow_command`: puts one command on a project's list, as

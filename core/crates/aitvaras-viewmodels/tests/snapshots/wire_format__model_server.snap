@@ -20,7 +20,9 @@ expression: row
       "tools": true,
       "running": true,
       "local": true,
-      "coding": "yes"
+      "coding": "yes",
+      "choice": "s/x:4b",
+      "unusable": null
     }
   ]
 }

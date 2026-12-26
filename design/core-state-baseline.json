@@ -32,6 +32,8 @@
     "ContextGauge.compactQueued": "#534",
     "DeviceDetails.network": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
     "DeviceDetails.update": "What only a Mac or a server does, such as its updates, is left out on the phone (android.md, \"Settings\")",
+    "DraftChoice": "#532",
+    "DraftPick": "#532",
     "FileChange.added": "#503",
     "FileChange.removed": "#503",
     "McpServerRow.allProjects": "#534",

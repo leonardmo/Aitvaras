@@ -5,9 +5,11 @@ mod common;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use aitvaras_model::{IdSource, InvocationId};
+use aitvaras_model::{ChatId, IdSource, InvocationId, ProjectId};
 use aitvaras_store::activity;
-use aitvaras_store::{SCHEMA_VERSION, StoreError, migrate_to};
+use aitvaras_store::chats::{self, NewChat};
+use aitvaras_store::drafts::{self, Draft, Place};
+use aitvaras_store::{SCHEMA_VERSION, StoreError, WriteCtx, migrate_to};
 use common::{entry, open, open_with};
 
 #[test]
@@ -113,6 +115,38 @@ fn a_database_from_a_newer_app_is_refused_untouched() {
 
 const CHILD_ENV: &str = "AITVARAS_STORE_CRASH_CHILD";
 const BATCH: u64 = 100;
+const CRASH_CHAT: ChatId = ChatId(uuid::Uuid::from_u128(1 << 100));
+
+/// What a turn and the message fields write: rows, one of them growing, the
+/// chat's draft, and a new chat's draft with what was picked for it, all of
+/// the same round.
+fn write_chat(ctx: &mut WriteCtx<'_>, chat: ChatId, round: u64) -> Result<(), StoreError> {
+    let rows = [
+        (2 * round - 1, format!("\"question {round}\"")),
+        (2 * round, format!("\"answer {round}\"")),
+    ];
+    chats::write_rows(ctx, chat, &rows)?;
+    for draft in crash_drafts(round) {
+        drafts::save(ctx, &draft)?;
+    }
+    Ok(())
+}
+
+fn crash_drafts(round: u64) -> [Draft; 2] {
+    let draft = |place, pick| Draft {
+        place,
+        text: format!("draft {round}"),
+        attachments: Vec::new(),
+        pick,
+    };
+    [
+        draft(Place::Chat(CRASH_CHAT), None),
+        draft(
+            Place::NewChat(ProjectId::GENERAL),
+            Some(format!("{{\"model\":\"m{round}\"}}")),
+        ),
+    ]
+}
 
 /// Runs as the child process of `a_crash_mid_write_loses_only_whole_writes`:
 /// writes batches of entries, each batch in one write, until killed.
@@ -127,12 +161,22 @@ fn crash_child() {
         aitvaras_testkit::ManualClock::new(),
         ids.clone(),
     );
+    let chat = CRASH_CHAT;
+    store
+        .write_blocking(move |ctx| {
+            let new = NewChat::by_user(chat, ProjectId::GENERAL, "claude", "Crash");
+            chats::create(ctx, &new).map(drop)
+        })
+        .unwrap();
+    let mut round = 0;
     loop {
         let invocations: Vec<InvocationId> = (0..BATCH)
             .map(|_| InvocationId::new(ids.as_ref()))
             .collect();
+        round += 1;
         store
             .write_blocking(move |ctx| {
+                write_chat(ctx, chat, round)?;
                 for invocation in invocations {
                     activity::append(ctx, entry(invocation, "crash test"))?;
                 }
@@ -181,6 +225,26 @@ fn a_crash_mid_write_loses_only_whole_writes() {
     assert_eq!(integrity, "ok");
     assert_eq!(count % BATCH, 0, "a write was half committed: {count}");
     assert_eq!(fts as u64, count, "search index out of step");
+
+    // The chat and both drafts are whole, and of the same moment.
+    let rounds = count / BATCH;
+    let (record, rows, drafts) = peer
+        .store
+        .read(|c| {
+            Ok((
+                chats::get(c, CRASH_CHAT)?.unwrap(),
+                chats::range(c, CRASH_CHAT, 1, 2 * rounds + 2)?,
+                drafts::list(c)?,
+            ))
+        })
+        .unwrap();
+    assert_eq!(record.rows, 2 * rounds);
+    assert_eq!(rows.len() as u64, 2 * rounds);
+    assert_eq!(rows.last().unwrap().json, format!("\"answer {rounds}\""));
+    assert_eq!(drafts.len(), 2);
+    for draft in crash_drafts(rounds) {
+        assert!(drafts.contains(&draft), "{draft:?} is not in {drafts:?}");
+    }
 
     // The store keeps working, and numbering continues without a gap.
     let invocation = InvocationId::new(peer.ids.as_ref() as &dyn IdSource);

@@ -567,7 +567,7 @@ pub fn set_archived(ctx: &mut WriteCtx<'_>, id: ChatId, archived: bool) -> Resul
 /// else the last one chosen there, else the all-devices setting
 /// ([`crate::settings::new_chat_defaults`]).
 pub fn project_mode(conn: &Connection, project: ProjectId) -> Result<Mode, StoreError> {
-    Ok(crate::settings::new_chat_defaults(conn, project)?.mode)
+    crate::settings::usual_mode(conn, project)
 }
 
 /// [`project_mode`] for a chat on `agent`. Pi has no reviewer, so Ask is

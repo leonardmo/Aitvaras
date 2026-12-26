@@ -7,6 +7,7 @@
 //! as they do for this device's own app: side effects pass this device's
 //! policy (D14), and the authenticated sender is the only identity used.
 
+use aitvaras_contain::{lock, supervised};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -18,7 +19,7 @@ use aitvaras_peer::{PeerClient, PeerHost};
 use aitvaras_store::{Change, Store, StoreError, approvals, chats, mirrors, moves, turns};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::accounts::{AgentPick, BundledPi};
@@ -299,8 +300,12 @@ impl ScreenHost {
             notifier: Mutex::new(None),
             starting: Mutex::default(),
         });
-        let task = tokio::spawn(notify_ops(Arc::downgrade(&host), core.store().subscribe()));
-        if let Ok(mut slot) = host.notifier.lock() {
+        let task = tokio::spawn(supervised({
+            let (host, store) = (Arc::downgrade(&host), core.store().clone());
+            move || notify_ops(host.clone(), store.subscribe())
+        }));
+        {
+            let mut slot = lock(&host.notifier);
             *slot = Some(task);
         }
         host
@@ -430,15 +435,22 @@ impl ScreenHost {
                 }
             }
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
-            ScreenSpec::Device => Handle::Task(tokio::spawn(device_screen(
-                Arc::downgrade(&core),
-                self.info.clone(),
-                self.logins.clone(),
-                core.store().clone(),
-                self.mesh.local_id().to_hex(),
-                from.to_hex(),
-                forward,
-            ))),
+            ScreenSpec::Device => Handle::Task(tokio::spawn(supervised({
+                let (logins, store) = (self.logins.clone(), core.store().clone());
+                let (core, info) = (Arc::downgrade(&core), self.info.clone());
+                let (me, from) = (self.mesh.local_id().to_hex(), from.to_hex());
+                move || {
+                    device_screen(
+                        core.clone(),
+                        info.clone(),
+                        logins.clone(),
+                        store.clone(),
+                        me.clone(),
+                        from.clone(),
+                        forward.clone(),
+                    )
+                }
+            }))),
         };
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let task = tokio::spawn(forward_batches(
@@ -804,6 +816,23 @@ impl ScreenHost {
                 core.remove_agent(&account, Some(&from)).await?;
                 Reply::Done
             }
+            Action::AddModelServer { name, address } => {
+                core.add_model_server(&name, &address, Some(&from)).await?;
+                Reply::Done
+            }
+            Action::RemoveModelServer { server } => {
+                core.remove_model_server(&server, Some(&from)).await?;
+                Reply::Done
+            }
+            Action::ConfirmModelServer { server, shown } => {
+                core.confirm_model_server(&server, &shown, Some(&from))
+                    .await?;
+                Reply::Done
+            }
+            Action::UnconfirmModelServer { server } => {
+                core.unconfirm_model_server(&server, Some(&from)).await?;
+                Reply::Done
+            }
             Action::PreviewMove { chat, to, folder } => Reply::Preview {
                 preview: core.preview_move(&chat, &to, folder).await?,
             },
@@ -858,9 +887,7 @@ impl ScreenHost {
 
 impl Drop for ScreenHost {
     fn drop(&mut self) {
-        if let Ok(mut slot) = self.notifier.lock()
-            && let Some(task) = slot.take()
-        {
+        if let Some(task) = lock(&self.notifier).take() {
             task.abort();
         }
     }
@@ -979,8 +1006,38 @@ async fn device_screen(
             }
         }
     }));
+    let Some(servers) = here.upgrade().map(|core| core.model_servers().clone()) else {
+        return;
+    };
+    let mut answers = servers.watch();
+    let ask_again = Arc::new(Notify::new());
+    let _asking = AbortOnDrop(tokio::spawn({
+        let (servers, again) = (servers.clone(), ask_again.clone());
+        let (store, viewer) = (store.clone(), viewer.clone());
+        async move {
+            loop {
+                // Nothing goes out for a device that would see none of it.
+                let may_use = store.clone();
+                let who = viewer.clone();
+                let may_use = tokio::task::spawn_blocking(move || {
+                    may_use.read(|conn| aitvaras_store::access::may_use(conn, &who))
+                })
+                .await;
+                if matches!(may_use, Ok(Ok(true))) {
+                    let _ = servers.refresh(true).await;
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(DEVICE_REFRESH) => {}
+                    () = again.notified() => {}
+                }
+            }
+        }
+    }));
+    let mut listed = store.subscribe();
     let mut last: Option<DeviceDetails> = None;
+    let mut could_use = true;
     loop {
+        answers.mark_unchanged();
         let (mut report, usage, accounts, may_use, access) = {
             let (info, store, logins) = (info.clone(), store.clone(), logins.clone());
             let (me, viewer) = (me.clone(), viewer.clone());
@@ -1015,10 +1072,17 @@ async fn device_screen(
             DeviceDetails::new(&report, Vec::new(), Vec::new(), Vec::new(), Vec::new())
         };
         details.may_use = may_use;
+        if may_use && !could_use {
+            // Let in just now: its servers weren't asked before.
+            ask_again.notify_one();
+        }
+        could_use = may_use;
         details.pi = may_use.then(BundledPi::here);
         details.access = access;
         if may_use && let Some(core) = here.upgrade() {
             details.network = core.network().await.unwrap_or_default();
+            let servers = servers.list().await.unwrap_or_default();
+            details.model_servers = servers.into_iter().map(crate::model_servers::row).collect();
         }
         if last.as_ref() != Some(&details) {
             forward.push(vec![DevicePatch::Reset {
@@ -1029,6 +1093,8 @@ async fn device_screen(
         tokio::select! {
             r = changed.changed() => if r.is_err() { break },
             () = usage_changed(&mut stored) => {}
+            r = answers.changed() => if r.is_err() { break },
+            () = crate::core::model_servers_changed(&mut listed) => ask_again.notify_one(),
             () = tokio::time::sleep(DEVICE_REFRESH) => {}
         }
     }
