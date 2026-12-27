@@ -69,6 +69,10 @@ fn answer(mut stream: TcpStream, key: &str, args: &[String], does: &str) -> std:
             eprintln!("ggml: out of luck");
             std::process::exit(134);
         }
+        ("/refuse", _) => {
+            eprintln!("srv: error: the request is too long");
+            (400, "no".to_owned())
+        }
         ("/args", _) => (200, args.join("\n")),
         ("/pid", _) => (200, std::process::id().to_string()),
         ("/read", file) => (

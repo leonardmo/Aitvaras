@@ -10,13 +10,14 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError, Weak};
 use std::time::Duration;
 
 use aitvaras_sandbox::spawn::{Child, ChildOutput, ChildStdin, Command, spawn};
 use aitvaras_sandbox::{Network, Policy, wrap};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::sync::{Mutex, OwnedRwLockReadGuard, RwLock, watch};
+use tokio::sync::{Mutex, OwnedMutexGuard, OwnedRwLockReadGuard, RwLock, watch};
 use tokio::time::Instant;
 
 use super::download::{DownloadError, Downloader, Remote};
@@ -170,8 +171,11 @@ pub struct Engine {
     /// Held only for moments, never while a request or a start is waited
     /// for, so that the user can always stop it.
     running: Mutex<Option<Running>>,
-    /// Who holds it may start the engine or change its model.
-    turn: Mutex<()>,
+    /// Who holds it may start the engine or change its model. A start's
+    /// work on the disk holds it to its end, also when the start is given up.
+    turn: Arc<Mutex<()>>,
+    /// Nothing is started meanwhile, however often it is asked for.
+    removing: AtomicBool,
     /// The model a start is for, from the moment it waits.
     wanted: StdMutex<Option<String>>,
     /// Counts the stops. A start that began before one gives up.
@@ -205,6 +209,7 @@ impl Engine {
             library,
             running: Default::default(),
             turn: Default::default(),
+            removing: Default::default(),
             wanted: Default::default(),
             stops: watch::Sender::new(0),
             installing: Default::default(),
@@ -315,10 +320,10 @@ impl Engine {
     /// Stops the engine and deletes it. The models stay.
     pub async fn remove(&self) -> Result<(), EngineError> {
         let _one = self.installing.lock().await;
+        let _removing = Removing::new(&self.removing);
         self.stop().await;
-        // A start that was on its way has given up by then.
+        // What a start was doing on the disk has ended by then.
         let _turn = self.turn.lock().await;
-        self.stop().await;
         let folder = self.folder.clone();
         blocking(move || remove_folder(&folder)).await??;
         Ok(())
@@ -360,9 +365,13 @@ impl Engine {
     pub async fn lease(self: &Arc<Self>, id: &str) -> Result<Lease, EngineError> {
         let mut stops = self.stops.subscribe();
         let before = *stops.borrow_and_update();
+        // Asked after the stops: a removal sets this first, then stops.
+        if self.removing.load(Ordering::SeqCst) {
+            return Err(EngineError::Ended);
+        }
         let lease = async {
-            let _turn = self.turn.lock().await;
-            self.lease_in_turn(id, before).await
+            let turn = self.turn.clone().lock_owned().await;
+            self.lease_in_turn(id, before, turn).await
         };
         tokio::select! {
             biased;
@@ -372,12 +381,17 @@ impl Engine {
     }
 
     /// Dropping it at any point leaves no start behind.
-    async fn lease_in_turn(self: &Arc<Self>, id: &str, before: u64) -> Result<Lease, EngineError> {
+    async fn lease_in_turn(
+        self: &Arc<Self>,
+        id: &str,
+        before: u64,
+        turn: OwnedMutexGuard<()>,
+    ) -> Result<Lease, EngineError> {
         let mut running = self.running.lock().await;
         if let Some(now) = running.as_mut()
             && let Some(status) = now.child.try_wait()?
         {
-            self.crashed(&now.model.id, last_words(status, &now.said));
+            self.crashed(&now.model.id, last_words(status, &now.said, false));
             end(&mut running).await;
         }
         if let Some(now) = running.as_ref()
@@ -398,7 +412,7 @@ impl Engine {
             let _free = used.write().await;
             end(&mut *self.running.lock().await).await;
         }
-        let started = match self.start(model).await {
+        let (started, _turn) = match self.start(model, turn).await {
             Ok(started) => started,
             Err(error) => {
                 if let EngineError::Stopped(why) = &error {
@@ -443,32 +457,32 @@ impl Engine {
         }
     }
 
-    async fn start(&self, model: ModelFile) -> Result<Running, EngineError> {
+    async fn start(
+        &self,
+        model: ModelFile,
+        turn: OwnedMutexGuard<()>,
+    ) -> Result<(Running, OwnedMutexGuard<()>), EngineError> {
         let (release, file) = self.pinned()?;
         let archive = self.archives().join(&file.name);
         let (wanted, folder) = (file.sha256.clone(), format!("llama-{}", release.version));
-        let runs = self.folder.join("run");
+        let run = self.folder.join("run");
         let key: Arc<str> = random::<32>()?.into();
-        // A start that was given up may still be unpacking, so each has a
-        // folder of its own. The older ones are nobody's.
-        let run = runs.join(random::<8>()?);
+
         // Checked and unpacked for every start, so nothing that changed on
         // the disk since the download is ever run.
-        let (program, temp) = blocking(move || {
+        let (program, temp, turn) = blocking(move || {
             if !archive.is_file() {
                 return Err(EngineError::NotInstalled);
             }
             if Sha256Hex::of_file(&archive)? != wanted {
                 return Err(EngineError::WrongFile);
             }
-            for old in std::fs::read_dir(&runs).into_iter().flatten().flatten() {
-                let _ = remove_folder(&old.path());
-            }
+            remove_folder(&run)?;
             create_private(&run)?;
             let program = unpack(&archive, &folder, &run.join("engine"))?;
             let temp = run.join("temp");
             create_private(&temp)?;
-            Ok((program, temp))
+            Ok((program, temp, turn))
         })
         .await??;
 
@@ -503,11 +517,11 @@ impl Engine {
             status = running.child.wait() => {
                 // Its last lines may still be on their way.
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                Err(EngineError::Stopped(last_words(status?, &running.said)))
+                Err(EngineError::Stopped(last_words(status?, &running.said, true)))
             }
         };
         match ready {
-            Ok(()) => Ok(running),
+            Ok(()) => Ok((running, turn)),
             Err(error) => {
                 let _ = running.child.kill().await;
                 Err(error)
@@ -589,6 +603,22 @@ fn arguments(model: &ModelFile, file: &Path, port: u16) -> Vec<String> {
     ]
     .map(str::to_owned)
     .to_vec()
+}
+
+/// Set for as long as the engine is being removed.
+struct Removing<'a>(&'a AtomicBool);
+
+impl<'a> Removing<'a> {
+    fn new(removing: &'a AtomicBool) -> Self {
+        removing.store(true, Ordering::SeqCst);
+        Self(removing)
+    }
+}
+
+impl Drop for Removing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Names the model a start is for as long as it is on its way.
@@ -734,16 +764,17 @@ fn random<const BYTES: usize>() -> Result<String, EngineError> {
     Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Why it ended, in its own words where it had any: the first error, because
-/// the lines after it only say that nothing goes on.
-fn last_words(status: ExitStatus, said: &StdMutex<VecDeque<String>>) -> String {
+/// Why it ended, in its own words where it had any. While it loads that is
+/// the first error: the lines after it only say that nothing goes on. Later
+/// it is the last line, since a request it refused is an error as well.
+fn last_words(status: ExitStatus, said: &StdMutex<VecDeque<String>>, loading: bool) -> String {
     // The shell around it passes a signal on as 128 and its number.
     const KILLED: i32 = 128 + 9;
     if status.code() == Some(KILLED) {
         return "the system ended it, most likely because the memory was full".into();
     }
     let said = lock(said);
-    let error = |line: &&String| line.to_lowercase().contains("error");
+    let error = |line: &&String| loading && line.to_lowercase().contains("error");
     match said.iter().find(error).or(said.back()) {
         Some(line) => line.trim().to_owned(),
         None => status.to_string(),

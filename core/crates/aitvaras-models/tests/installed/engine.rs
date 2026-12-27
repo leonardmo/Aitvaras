@@ -16,7 +16,12 @@ const LONG: Duration = Duration::from_secs(60);
 
 /// A release whose `llama-server` is the stub.
 fn archive(version: &str) -> Vec<u8> {
-    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    archive_with(version, 0)
+}
+
+/// With a further file of so many bytes, so that unpacking takes a while.
+fn archive_with(version: &str, filler: usize) -> Vec<u8> {
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::none());
     let mut tar = tar::Builder::new(gz);
     let stub = std::fs::read(STUB).unwrap();
     let mut header = tar::Header::new_gnu();
@@ -24,6 +29,10 @@ fn archive(version: &str) -> Vec<u8> {
     header.set_mode(0o755);
     let name = format!("llama-{version}/llama-server");
     tar.append_data(&mut header, name, stub.as_slice()).unwrap();
+    header.set_size(filler as u64);
+    let name = format!("llama-{version}/filler");
+    tar.append_data(&mut header, name, vec![7u8; filler].as_slice())
+        .unwrap();
     tar.into_inner().unwrap().finish().unwrap()
 }
 
@@ -56,10 +65,13 @@ impl Setup {
         aitvaras_sandbox::set_test_helper(Path::new(env!(
             "CARGO_BIN_EXE_aitvaras-models-sandbox-helper"
         )));
+        Self::of(archive("b1"), loading, idle, memory).await
+    }
+
+    async fn of(archive: Vec<u8>, loading: Duration, idle: Duration, memory: u64) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("user")).unwrap();
         std::fs::write(dir.path().join("user/secret"), "secret").unwrap();
-        let archive = archive("b1");
         let release = release("b1", &archive);
         let server = FakeFileServer::start(archive).await;
         let engine = make(dir.path(), &server, release, memory).with_limits(loading, idle);
@@ -279,7 +291,9 @@ async fn a_download_that_isnt_the_release_installs_nothing() {
     let (stop, stopping) = watch::channel(false);
     let progress = watch::channel(0).0;
     let (result, ()) = tokio::join!(setup.engine.install(&progress, stopping), async {
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        while setup.server.requests().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         stop.send_replace(true);
     });
     assert!(matches!(
@@ -317,12 +331,14 @@ async fn after_a_crash_it_starts_again_but_not_forever() {
     setup.model("small", "good").await;
     for _ in 0..3 {
         let lease = setup.engine.lease("small").await.unwrap();
+        said(&lease, "/refuse").await;
         assert!(ask(&lease, "/crash", Some(&lease.key)).await.is_err());
         setup.gone("small").await;
         // Its last words arrive right after.
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     match setup.engine.lease("small").await {
+        // Not the refused request before it.
         Err(EngineError::KeepsCrashing(why)) => assert_eq!(why, "ggml: out of luck"),
         other => panic!("{other:?}"),
     }
@@ -543,18 +559,38 @@ async fn stopping_ends_a_start() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_after_one_that_was_given_up_works() {
-    let setup = Setup::new().await;
+    let setup = Setup::of(archive_with("b1", 40_000_000), LONG, LONG, 32 * GB).await;
     setup.install().await.unwrap();
     setup.model("small", "good").await;
-    for ms in [0, 1, 3, 6, 10, 20] {
-        let _ = tokio::time::timeout(Duration::from_millis(ms), setup.engine.lease("small")).await;
-        setup.engine.stop().await;
+    for ms in [1, 20, 60, 120, 200, 300] {
+        let limit = Duration::from_millis(ms);
+        let _ = tokio::time::timeout(limit, setup.engine.lease("small")).await;
         setup.engine.lease("small").await.unwrap();
         setup.engine.stop().await;
     }
-    // And the unpacked engines don't pile up.
-    let run = setup.dir.path().join("engine/run");
-    assert!(std::fs::read_dir(run).unwrap().count() <= 2);
+}
+
+/// Also when the chat tries again at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_during_a_start_leaves_nothing() {
+    let setup = Setup::of(archive_with("b1", 40_000_000), LONG, LONG, 32 * GB).await;
+    setup.model("stuck", "never").await;
+    let folder = setup.dir.path().join("engine");
+    for ms in [1, 30, 100, 200] {
+        setup.server.serve(archive_with("b1", 40_000_000));
+        setup.install().await.unwrap();
+        let engine = setup.engine.clone();
+        let retries = tokio::spawn(async move {
+            while !matches!(engine.lease("stuck").await, Err(EngineError::NotInstalled)) {
+                tokio::task::yield_now().await;
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        at_once(setup.engine.remove()).await.unwrap();
+        at_once(retries).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!folder.exists(), "after {ms} ms");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

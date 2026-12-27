@@ -111,7 +111,8 @@ impl EngineRelease {
 /// downloaded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelFile {
-    /// What the engine and chats call it.
+    /// What the engine and chats call it. It names one file for good: a newer
+    /// file of the same model gets another.
     pub id: String,
     /// What the user reads.
     pub name: String,

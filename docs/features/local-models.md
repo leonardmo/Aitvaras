@@ -539,7 +539,8 @@ tested with a stub, not yet with the real llama.cpp.
 - **It ends with Aitvaras,** also when Aitvaras crashes.
 - **What this doesn't cover:** the check is made once per start, so an engine
   that a hostile model file has taken over could later answer other devices
-  too. It could tell them only what it was sent. And another user's
+  too. It could tell them what it was sent and what it can read: files outside the
+  home folder and Aitvaras's state. And another user's
   program on the same device that takes the port in the moment before the engine
   does could pose as it.
 - **Stop is immediate,** also while it answers or loads a model.
