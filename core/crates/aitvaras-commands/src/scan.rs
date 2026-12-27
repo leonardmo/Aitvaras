@@ -31,6 +31,8 @@ pub(crate) struct Scan<'a> {
     /// Lines the grammar glued to another command, to read by themselves
     /// afterwards, with the folder and `elsewhere` there.
     glued: Vec<(String, Option<PathBuf>, bool)>,
+    /// How much text that was so far, in bytes.
+    glued_bytes: usize,
     in_glued: bool,
     /// The computer the whole command goes to, if that is certain.
     host: Option<String>,
@@ -75,6 +77,7 @@ impl<'a> Scan<'a> {
             downloads: BTreeSet::new(),
             found: BTreeSet::new(),
             glued: Vec::new(),
+            glued_bytes: 0,
             in_glued: false,
             host,
             on_other: None,
@@ -112,10 +115,8 @@ impl<'a> Scan<'a> {
     fn glued_lines(&mut self) {
         self.in_glued = true;
         self.programs = 0;
-        let mut read = 0;
         while let Some((line, cwd, elsewhere)) = self.glued.pop() {
-            read += line.len();
-            if read > MAX_GLUED || self.programs > MAX_PROGRAMS {
+            if self.programs > MAX_PROGRAMS {
                 self.unclear();
                 return;
             }
@@ -123,6 +124,18 @@ impl<'a> Scan<'a> {
             self.elsewhere = elsewhere;
             self.script(&line);
         }
+    }
+
+    /// Keeps a glued line for [`Self::glued_lines`]. Bounded here, since the
+    /// same text can come up again and again.
+    fn read_later(&mut self, line: &str) {
+        self.glued_bytes = self.glued_bytes.saturating_add(line.len());
+        if self.glued_bytes > MAX_GLUED {
+            self.unclear();
+            return;
+        }
+        self.glued
+            .push((line.to_owned(), self.cwd.clone(), self.elsewhere));
     }
 
     fn unclear(&mut self) {
@@ -183,10 +196,7 @@ impl<'a> Scan<'a> {
         if unclear::is_unclear(tree.root_node(), source, self.in_glued) {
             self.unclear();
         }
-        for line in unclear::glued_lines(tree.root_node(), source) {
-            self.glued
-                .push((line.to_owned(), self.cwd.clone(), self.elsewhere));
-        }
+        let mut glued = unclear::glued_lines(tree.root_node(), source);
         self.depth += 1;
         // An explicit stack: a chain of commands nests one level per link,
         // and deep nesting must not exhaust the thread's stack.
@@ -205,6 +215,9 @@ impl<'a> Scan<'a> {
                         steps.push(Step::Return(self.cwd.clone()));
                     }
                     self.visit(node, source);
+                    if let Some(line) = glued.remove(&node.id()) {
+                        self.read_later(line);
+                    }
                     steps.extend(children(node).into_iter().rev().map(Step::Visit));
                 }
             }
@@ -481,4 +494,22 @@ pub(crate) fn code<'w>(name: &str, args: &'w [Word]) -> Option<Code<'w>> {
 /// `set -o`-style flags whose value is the next argument (`-eo pipefail`).
 fn takes_option_name(flags: &str) -> bool {
     flags.ends_with(['o', 'O'])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Attack: glued lines in one statement, each kept with all the later ones.
+    #[test]
+    fn glued_lines_stay_bounded() {
+        let command = format!("a|b|c\nx {} && ", "w".repeat(6000)).repeat(10) + "y >z";
+        let place = Place::new(std::path::Path::new("/work/site"));
+        let mut scan = Scan::new(&place, None);
+        scan.script(&command);
+        let kept: usize = scan.glued.iter().map(|(line, ..)| line.len()).sum();
+        assert!(kept <= MAX_GLUED, "{kept} bytes kept");
+        assert!(scan.found.contains(&CommandWarning::Unclear));
+        assert!(scan.always_asks);
+    }
 }

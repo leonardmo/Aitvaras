@@ -4,6 +4,8 @@
 //! else is on the line where a here-document starts, so a warning could be
 //! missing. Such a command isn't read more cleverly: it warns and asks.
 
+use std::collections::HashMap;
+
 use tree_sitter::Node;
 
 use crate::scan::is_shell;
@@ -88,33 +90,42 @@ fn is_split(parts: &[Node<'_>], source: &str) -> bool {
     })
 }
 
+/// Whether a new line parts the two.
+fn is_next_line(pair: &[Node<'_>], source: &str) -> bool {
+    between(pair, source).is_some_and(|gap| gap.replace("\\\n", "").contains('\n'))
+}
+
 fn between<'s>(pair: &[Node<'_>], source: &'s str) -> Option<&'s str> {
     source.get(pair[0].end_byte()..pair[1].start_byte())
 }
 
 /// Lines the grammar glued to the command before them, as after a pipeline of
 /// three programs: each with the rest of the statement it is in.
-pub(crate) fn glued_lines<'s>(root: Node<'_>, source: &'s str) -> Vec<&'s str> {
-    let mut found = Vec::new();
+/// By the node they are glued to.
+pub(crate) fn glued_lines<'s>(root: Node<'_>, source: &'s str) -> HashMap<usize, &'s str> {
+    let mut found = HashMap::new();
     // With where the statement around it ends.
     let mut open = vec![(root, None)];
     while let Some((node, around)) = open.pop() {
         let is_statement = matches!(
             node.kind(),
-            "command" | "pipeline" | "list" | "negated_command" | "redirected_statement"
+            "command"
+                | "pipeline"
+                | "list"
+                | "negated_command"
+                | "redirected_statement"
+                | "file_redirect"
         );
         let end = around.unwrap_or(node.end_byte());
         let below = children(node);
-        if node.kind() == "command" {
+        if matches!(node.kind(), "command" | "file_redirect") {
             found.extend(
                 below
                     .windows(2)
                     // `\` and a new line go on with the same command.
-                    .find(|pair| {
-                        between(pair, source)
-                            .is_some_and(|gap| gap.replace("\\\n", "").contains('\n'))
-                    })
-                    .and_then(|pair| source.get(pair[1].start_byte()..end)),
+                    .find(|pair| is_next_line(pair, source))
+                    .and_then(|pair| source.get(pair[1].start_byte()..end))
+                    .map(|line| (node.id(), line)),
             );
         }
         let around = is_statement.then_some(end);
@@ -173,7 +184,10 @@ fn feeds_shell(document: Node<'_>, source: &str) -> bool {
 /// what the grammar gave up on.
 fn has_more(redirect: Node<'_>, source: &str) -> bool {
     let mut end = None;
-    for child in children(redirect) {
+    let parts = children(redirect);
+    // From a new line on, it is another command (`glued_lines`).
+    let next = parts.windows(2).position(|pair| is_next_line(pair, source));
+    for child in parts.iter().take(next.map_or(parts.len(), |at| at + 1)) {
         match child.kind() {
             "file_descriptor" => {}
             // `>$dir/a$i` comes in several parts, all of one word.

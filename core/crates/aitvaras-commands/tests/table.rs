@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use aitvaras_commands::{Place, always_asks, needs_allowed, warnings};
+use aitvaras_commands::{Place, always_asks, ends_in_project, needs_allowed, warnings};
 use aitvaras_model::CommandWarning;
 
 fn place() -> Place {
@@ -1076,6 +1076,23 @@ fn an_ordinary_redirect_is_clear() {
 #[test]
 fn a_line_after_a_long_pipeline_is_read() {
     for (expected, asks, command) in [
+        ("", false, "a | b | c \\\n rm > log"),
+        ("D", false, "a | b | xargs \\\n rm > log"),
+        (
+            "",
+            false,
+            "ls -la | sort | head -3\ncat x | tail -2 > y\nls | wc -l > z",
+        ),
+        (
+            "GS",
+            true,
+            "ls | sort | head\ncat x | tail > y\ngit push -f | cat > z",
+        ),
+        (
+            "",
+            false,
+            "cd sub\nnpm test 2>&1 | grep x | tail -3\ncat ../package.json > copy",
+        ),
         (
             "GS",
             true,
@@ -1104,4 +1121,14 @@ fn a_line_after_a_long_pipeline_is_read() {
         assert_eq!(letters(&warnings(command, &place())), expected, "{command}");
         assert_eq!(always_asks(command, &place()), asks, "{command}");
     }
+}
+
+/// Reading a glued line leaves the folder the shell ends in as it was.
+#[test]
+fn a_glued_line_moves_no_folder() {
+    assert!(!ends_in_project("cd ..\na | b | c\nls > x", &place()));
+    assert!(ends_in_project(
+        "cd sub && cd ..\na | b | c\nls > x",
+        &place()
+    ));
 }
