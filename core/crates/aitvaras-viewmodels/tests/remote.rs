@@ -3118,6 +3118,7 @@ async fn access_withdrawn_while_a_second_try_waits_starts_nothing() {
         effort: None,
         account: None,
         worktree: false,
+        parent: None,
         transfer: uuid::Uuid::from_u128(8),
         attachments: vec![OfferedAttachment {
             id: uuid::Uuid::from_u128(9),
@@ -3737,6 +3738,7 @@ async fn overlap_matches_linked_folders_and_ignores_independent_clones() {
 }
 
 mod conversations {
+    mod subchats;
     mod workers;
     use super::*;
     use aitvaras_agents::{

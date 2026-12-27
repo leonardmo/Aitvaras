@@ -1,5 +1,6 @@
 package app.aitvaras.android.ui.chat
 
+import app.aitvaras.android.session.PairedDevice
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -95,7 +96,7 @@ fun ChatScreen(session: Session, chat: OpenChat) {
     LaunchedEffect(chat, summary?.unseen) {
         if (summary?.unseen == true) chat.device?.let { session.act(quiet = true) { it.core.markChatSeen(chat.id) } }
     }
-    val actions = remember(chat) { Actions(session, chat) }
+    val actions = remember(chat) { Actions(session, chat.id, chat.device) }
     val dock = LocalDock.current
     // Before they are laid out for the first time: what they usually take.
     val density = LocalDensity.current
@@ -107,13 +108,13 @@ fun ChatScreen(session: Session, chat: OpenChat) {
         Rows(
             chat.transcript, chat.jump, chat::inputs, actions, room,
             DockRoom(room, density, with(density) { header.toDp() } + 10.dp - GAP / 2, 20.dp, 42.dp - GAP / 2),
-            cardsBelow = chat.device?.let { countedBelow(it, chat.id, chat.transcript).size } ?: 0,
+            cardsBelow = chat.device?.let { countedBelow(it, chat.id, chat.transcript, chat.subchats.rows).size } ?: 0,
         )
         chat.device?.let { device ->
             Box(
                 Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -dock.room - T.Space.sm.roundToPx()) }.onSizeChanged { cards = it.height }
                     .cardRoom { header + dock.room + T.Space.sm.roundToPx() },
-            ) { DecisionCards(session, device, chat.id, chat.transcript) }
+            ) { DecisionCards(session, device, chat.id, chat.transcript, chat.subchats.rows) }
         }
         Header(session, chat, Modifier.onSizeChanged { header = it.height })
     }
@@ -181,12 +182,15 @@ internal fun UnsandboxedChip(modifier: Modifier = Modifier) = Chip("Outside the 
 /** A chip under the chat's name. */
 internal val HEADER_CHIP = 28.dp
 
-/** The chat this one continues, and the ones that continue it. Tap opens them, when this phone has them. */
+/** The parent of a subchat, the chat this one continues, and the ones that continue it. Tap opens them, when this phone has them. */
 @Composable
 private fun LinkedChats(session: Session, chat: OpenChat) {
     val summary = chat.summary ?: return
     val links = listOfNotNull(summary.continuedFrom?.let { it to true }) + summary.continuedAs.map { it to false }
     val all = session.allChats
+    summary.parent?.let { id -> all.firstOrNull { it.chat.id == id } }?.let { parent ->
+        LineButton("in ${parent.chat.title}", Modifier.offset(x = -T.Space.sm)) { session.open(parent) }
+    }
     for ((link, from) in links) {
         // Without a device it is on the one that has this chat.
         val target = all.firstOrNull { it.chat.id == link.chat && (link.device == null || it.device == link.device) } ?: all.firstOrNull { it.chat.id == link.chat }
@@ -350,23 +354,25 @@ private fun FillsScreen(list: LazyListState, transcript: Transcript, follows: Bo
     }
 }
 
-private class Actions(private val session: Session, private val chat: OpenChat) : RowActions {
-    override val panels = session.panelMemory(chat.id)
+/** For the rows of one chat, also where its cards show in its parent. */
+internal class Actions(private val session: Session, private val chat: String, private val device: PairedDevice?) : RowActions {
+    override val panels = session.panelMemory(chat)
 
     /** Nothing in a copy can be answered. */
     private fun ask(work: suspend (RemoteCore) -> Unit) {
-        val core = chat.device?.core ?: return
+        val core = device?.core ?: return
         session.act { work(core) }
     }
 
     override fun approve(card: String, forProject: Boolean) = ask { it.approve(card, forProject) }
     override fun deny(card: String) = ask { it.deny(card, null) }
-    override fun answerPlan(request: String, approve: Boolean) = ask { it.answerPlan(chat.id, request, approve, null) }
-    override fun answerQuestions(request: String, answers: List<QuestionAnswer>) = ask { it.answerQuestions(chat.id, request, answers) }
-    override fun cancelMessage(id: String) = ask { it.cancelMessage(chat.id, id) }
+    override fun answerPlan(request: String, approve: Boolean) = ask { it.answerPlan(chat, request, approve, null) }
+    override fun answerQuestions(request: String, answers: List<QuestionAnswer>) = ask { it.answerQuestions(chat, request, answers) }
+    override fun cancelMessage(id: String) = ask { it.cancelMessage(chat, id) }
 
     // Memories are synced, so this phone takes the change back itself.
     override fun undoMemory(change: MemoryUndoView) = session.act { session.core.undoMemoryChange(change.memoryId, change.changeId) }
+    override val openChat: (String) -> Unit = session::openChat
     override fun openMemory() = session.show(Place.Memory)
 
     // The phone has the memories too, so it changes them itself.
@@ -377,14 +383,14 @@ private class Actions(private val session: Session, private val chat: OpenChat) 
     }
 
     override val allowProposalAgain: ((String, UInt) -> Unit)?
-        get() = if (chat.device == null) null else { id, revision -> ask { it.allowProposalAgain(id, revision) } }
+        get() = if (device == null) null else { id, revision -> ask { it.allowProposalAgain(id, revision) } }
     override val stopAndContinue: (() -> Unit)?
-        get() = if (chat.device == null) null else ({ ask { it.turnAction(chat.id, TurnAction.StopAndContinue) } })
+        get() = if (device == null) null else ({ ask { it.turnAction(chat, TurnAction.StopAndContinue) } })
 
-    override val filesStayOn get() = if (chat.device == null) session.copy(chat.id)?.ownerName?.ifEmpty { null } ?: "another device" else null
+    override val filesStayOn get() = if (device == null) session.copy(chat)?.ownerName?.ifEmpty { null } ?: "another device" else null
 
     override fun openFile(seq: ULong, file: AttachmentView) = ask {
-        val path = it.openAttachment(chat.id, seq, file.id)
+        val path = it.openAttachment(chat, seq, file.id)
         if (!session.files.open(path, file.name, file.mediaType)) session.lastError = "No app on this phone opens ${file.name}."
     }
 }

@@ -128,6 +128,14 @@ fn mark_message(head: &Head, mark: Mark) -> Vec<u8> {
     )
 }
 
+// Bound to the head too. Without it a copy just stands on its own.
+fn parent_message(head: &Head, parent: Option<ChatId>) -> Vec<u8> {
+    message(
+        "parent",
+        serde_json::json!([b64(&head.proof.sig), parent.map(|chat| chat.to_string())]),
+    )
+}
+
 /// Signs a head of this device's own chat; its handovers are already in
 /// the proof. `None` when this mesh can't sign.
 pub(crate) fn sign_head(mesh: &dyn Mesh, head: &mut Head) -> Option<()> {
@@ -136,6 +144,7 @@ pub(crate) fn sign_head(mesh: &dyn Mesh, head: &mut Head) -> Option<()> {
     head.proof.sig = signed.signature;
     head.archive_sig = Some(mesh.sign(&archive_message(head, head.archived?))?.signature);
     head.mark_sig = Some(mesh.sign(&mark_message(head, head.mark?))?.signature);
+    head.parent_sig = Some(mesh.sign(&parent_message(head, head.parent?))?.signature);
     Some(())
 }
 
@@ -267,6 +276,17 @@ pub(crate) fn checked_head(head: &Head) -> Option<Vec<String>> {
                 &head.owner,
                 &head.proof.cert,
                 &mark_message(head, mark),
+                sig,
+            ) => {}
+        _ => return None,
+    }
+    match (head.parent, &head.parent_sig) {
+        (None, None) => {}
+        (Some(parent), Some(sig))
+            if verify(
+                &head.owner,
+                &head.proof.cert,
+                &parent_message(head, parent),
                 sig,
             ) => {}
         _ => return None,

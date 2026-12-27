@@ -33,6 +33,9 @@ pub(crate) struct EditAudit {
     pub(crate) mode: Mode,
     pub(crate) input: String,
     pub(crate) trigger: Trigger,
+    /// It goes on with the turn before it, or repeats it.
+    #[serde(default)]
+    pub(crate) goes_on: bool,
 }
 
 impl EditAudit {

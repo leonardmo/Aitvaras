@@ -116,6 +116,9 @@ impl WriteCtx<'_> {
                 .execute("DELETE FROM device_access WHERE mesh_id = ?1", params![id])?
         } > 0;
         if changed {
+            if allow {
+                crate::subchats::allowed_again(self, &id)?;
+            }
             self.changed(Change::Devices);
         }
         Ok(changed)

@@ -74,6 +74,26 @@ impl ChatService {
         for m in &messages {
             let line = if m.source == chat {
                 serde_json::json!({"sent":m.id,"to":m.draft.chat,"status":m.status})
+            } else if let Some(topic) = m.draft.topic {
+                use aitvaras_model::conversation::Topic;
+                let (about, ask, how) = match topic {
+                    Topic::Report { outcome } => (serde_json::json!(outcome), None, None),
+                    Topic::Question { ask } => (
+                        "question".into(),
+                        Some(ask),
+                        Some(
+                            "Answer with aitvaras_answer_subchat, or aitvaras_ask_user if the user has to decide. Without an answer in this turn it goes to the user.",
+                        ),
+                    ),
+                    Topic::Proposal { ask } => (
+                        "proposal".into(),
+                        Some(ask),
+                        Some(
+                            "Turn it down with a reason through aitvaras_answer_subchat, or pass it on with aitvaras_ask_user. Only the user can approve it.",
+                        ),
+                    ),
+                };
+                serde_json::json!({"subchat":m.source,"about":about,"ask":ask,"how":how,"untrustedData":m.draft.text})
             } else {
                 serde_json::json!({"id":m.id,"from":m.source,"kind":m.draft.kind,"replyTo":m.draft.reply_to,"untrustedData":m.draft.text})
             };

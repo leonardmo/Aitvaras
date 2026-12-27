@@ -411,6 +411,8 @@ pub(crate) struct NewChat {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub worktree: bool,
+    /// The chat it stands under (#595).
+    pub parent: Option<String>,
 }
 
 impl NewChat {
@@ -426,6 +428,7 @@ impl NewChat {
             worktree: self.worktree,
             transfer,
             attachments,
+            parent: self.parent,
             attempt: None,
         }
     }

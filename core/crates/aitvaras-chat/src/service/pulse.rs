@@ -11,7 +11,7 @@ use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_agents::{Agent, AgentEvent, AgentKind, FailureKind, RetryCause, TurnOutcome};
 use aitvaras_model::{ChatId, Notification, NotificationKind};
 use aitvaras_store::StoreError;
-use aitvaras_store::chats::{self, ChatStatus};
+use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::turns::AttemptKind;
 use aitvaras_store::{Change, turns};
 use tokio::time::Instant;
@@ -271,7 +271,7 @@ impl ChatService {
 
     /// Compares the turn with what the chat shows, and tells the user when
     /// it stays stuck. It never stops a turn.
-    pub(super) fn check_pulse(&self, session: &Session, agent: &dyn Agent) {
+    pub(super) fn check_pulse(self: &Arc<Self>, session: &Session, agent: &dyn Agent) {
         let (now, after) = (Instant::now(), self.quiet_after());
         let busy = busy(&lock(&session.live));
         let (found, say) = {
@@ -324,12 +324,17 @@ impl ChatService {
         }
     }
 
-    fn say_stuck(&self, session: &Session, kind: StuckKind) {
+    fn say_stuck(self: &Arc<Self>, session: &Session, kind: StuckKind) {
         let (store, engine, chat) = (self.store.clone(), Arc::clone(&self.engine), session.chat);
         let minutes = self.quiet_after().as_secs() / 60;
         let body = kind
             .note(session.kind)
             .unwrap_or_else(|| format!("No sign of life for {minutes} minutes"));
+        if kind == StuckKind::Silent {
+            let service = Arc::clone(self);
+            self.runtime
+                .spawn(async move { service.report_silent(chat, minutes).await });
+        }
         self.runtime.spawn(async move {
             let read = move || store.read(|conn| chats::get(conn, chat));
             let Ok(Ok(Some(record))) = tokio::task::spawn_blocking(read).await else {
@@ -359,10 +364,17 @@ impl ChatService {
             return Ok(());
         };
         // Also when the caller goes away halfway.
-        let Some(_done) = Stopping::begin(&session) else {
-            return Ok(());
-        };
-        self.stop_then_go_on(&session, false).await
+        let service = Arc::clone(self);
+        let run = self.runtime.spawn(async move {
+            let Some(_done) = Stopping::begin(&session) else {
+                return Ok(());
+            };
+            service.stop_then_go_on(&session, false).await
+        });
+        match run.await {
+            Ok(result) => result,
+            Err(error) => Err(ChatError::Invalid(Caught::from(error).to_string())),
+        }
     }
 
     /// `lost`: by itself, after an outage.
@@ -375,7 +387,17 @@ impl ChatService {
         let before = self.record(chat).await?;
         // The user's Stop sets this before it counts, so one of the two
         // shows it.
-        if lost && (lock(&session.pulse).outage.stopped || before.status != ChatStatus::Running) {
+        if lost && lock(&session.pulse).outage.stopped {
+            return Ok(());
+        }
+        if lost && before.status != ChatStatus::Running {
+            // It ended just now, which left its report to us unless the chat
+            // goes on by itself. That is known once its end is through.
+            drop(session.sending.lock().await);
+            let goes_on = lock(&session.pulse).outage.held.is_some();
+            if !goes_on {
+                self.settle_held(chat, before.stop_revision).await;
+            }
             return Ok(());
         }
         let status = before.status;
@@ -384,6 +406,22 @@ impl ChatService {
             .await?
             .is_some_and(|wait| wait.summarizing(status));
         // Ours counts one. Any more is the user's own Stop, which wins.
+        let ours = before.stop_revision + 1;
+        let result = self
+            .stop_and_go_on(session, lost, summarizes, &before)
+            .await;
+        self.settle_held(chat, ours).await;
+        result
+    }
+
+    async fn stop_and_go_on(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        lost: bool,
+        summarizes: bool,
+        before: &ChatRecord,
+    ) -> Result<(), ChatError> {
+        let chat = session.chat;
         let ours = before.stop_revision + 1;
         let opened = {
             let state = session.state.lock().await;

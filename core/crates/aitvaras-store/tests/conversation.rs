@@ -32,6 +32,7 @@ fn setup(store: &Store) -> Message {
                     kind: Kind::Info,
                     reply_to: None,
                     wake_on_receipt: false,
+                    topic: None,
                 },
                 status: Status::Queued,
                 permission: mail::permission(ctx.conn(), PROJECT, a, b, None)?.unwrap(),
@@ -87,6 +88,7 @@ fn conversation_restart_move_replay_and_reapproval() {
                 continued_from: None,
                 handovers: "[]".into(),
                 mark: Default::default(),
+                subchats: Vec::new(),
             };
             moves::stage(ctx, back, &arriving, "peer")?;
             moves::write_arriving_rows(ctx, back, b, &rows)?;

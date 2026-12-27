@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::error::StoreError;
 use crate::restricted::Mark;
 use crate::store::{Change, WriteCtx};
+use crate::subchats::{self, Parent, ParentState};
 
 /// Where a chat stands, for the sidebar's one color and shape per state
 /// (chat.md).
@@ -85,7 +86,13 @@ pub struct ChatRecord {
     /// Grows with every transcript write.
     pub rev: u64,
     /// Ask, Auto or Full access (D14); counts from the agent's next call.
+    /// In a subchat never more than its parent has.
     pub mode: Mode,
+    /// The mode chosen for the chat itself. Differs from `mode` only in a
+    /// subchat whose parent has less.
+    pub own_mode: Mode,
+    /// The chat it stands under (#595).
+    pub parent: Option<Parent>,
     /// The user started this chat. Only then may Full access run without
     /// Aitvaras's sandbox (D31).
     pub user_started: bool,
@@ -205,9 +212,26 @@ impl ChatRecord {
         }
     }
 
-    /// Whether the chat's agent runs inside Aitvaras's sandbox (D31): not
-    /// in Full access in a chat the user started, if it was chosen for this
-    /// agent, and on Pi only with the user's choice to leave it.
+    /// The chat as it counts at `now_ms`: the Full access of a subchat's
+    /// parent may have ended without a write here.
+    pub fn at(mut self, now_ms: u64) -> Self {
+        if let Some(parent) = &mut self.parent {
+            let limit = parent.state.mode_at(now_ms);
+            if limit != parent.state.mode {
+                parent.state.mode = limit;
+                (parent.state.until_ms, parent.state.open) = (None, false);
+            }
+            if self.mode != Mode::FullAccess {
+                self.mode = subchats::lower(self.mode, limit);
+            }
+        }
+        self
+    }
+
+    /// Whether the chat's agent runs inside Aitvaras's sandbox (D31): always
+    /// in a subchat. Elsewhere not in Full access in a chat the user started,
+    /// if it was chosen for this agent, and on Pi only with the user's choice
+    /// to leave it.
     pub fn sandboxed(&self) -> bool {
         let agent = self.running_agent();
         let leaves = match self.full_access_for {
@@ -215,7 +239,7 @@ impl ChatRecord {
             Some(FullAccessFor::PiOutside) => is_pi(agent),
             Some(FullAccessFor::Pi) | None => false,
         };
-        !(self.mode == Mode::FullAccess && self.user_started && leaves)
+        self.parent.is_some() || !(self.mode == Mode::FullAccess && self.user_started && leaves)
     }
 
     /// [`ChatRecord::sandboxed`] once the user has chosen `mode`.
@@ -229,10 +253,11 @@ impl ChatRecord {
     }
 
     /// Whether the user may choose where Pi runs: only in Full access chosen
-    /// for it, and in a chat they started (D31).
+    /// for it, and in a chat they started that is no subchat (D31).
     pub fn may_leave_sandbox(&self) -> bool {
         self.mode == Mode::FullAccess
             && self.user_started
+            && self.parent.is_none()
             && is_pi(&self.agent)
             && !self.switch_pending()
             && FullAccessFor::fits(self.full_access_for, &self.agent)
@@ -292,12 +317,59 @@ pub struct StoredRow {
 pub(crate) const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
      mode, user_started, glyph, archived, title_pending, title_rev, automation_paused, stop_revision, \
      model, effort, ran, ran_model, ran_effort, full_access_until_ms, mode_before, full_access_open, full_access_for, \
-     restricted, web_answer";
+     restricted, web_answer, parent, parent_device, parent_state, \
+     (SELECT json_array(p.mode, p.full_access_until_ms, p.full_access_open, p.mode_before, \
+     p.archived, p.restricted) FROM chats p WHERE p.id = chats.parent AND p.arriving IS NULL)";
+
+/// The parent in a chat's row: from its own row where it is on this device,
+/// else as its device last described it.
+fn parent_of(row: &rusqlite::Row<'_>) -> Result<Option<Parent>, StoreError> {
+    let Some(chat) = row.get::<_, Option<Vec<u8>>>(30)? else {
+        return Ok(None);
+    };
+    type Own = (String, Option<u64>, i64, Option<String>, i64, i64);
+    let own: Option<Own> = row
+        .get::<_, Option<String>>(33)?
+        .map(|json| serde_json::from_str(&json))
+        .transpose()?;
+    let state = if let Some((mode, until_ms, open, before, archived, restricted)) = own {
+        let mode =
+            Mode::parse(&mode).ok_or_else(|| StoreError::Corrupt(format!("chat mode {mode:?}")))?;
+        let full = mode == Mode::FullAccess;
+        ParentState {
+            mode,
+            until_ms: until_ms.filter(|_| full && open == 0),
+            open: full && open != 0,
+            after: match (full, before.as_deref()) {
+                (false, _) => mode,
+                (true, Some("auto")) => Mode::Auto,
+                // Not known: the strictest.
+                (true, _) => Mode::Ask,
+            },
+            archived: archived != 0,
+            restricted: restricted != 0,
+        }
+    } else {
+        row.get::<_, Option<String>>(32)?
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or(ParentState::UNKNOWN)
+    };
+    Ok(Some(Parent {
+        chat: ChatId::from_slice(&chat).ok_or_else(|| StoreError::Corrupt("parent id".into()))?,
+        device: row.get(31)?,
+        state,
+    }))
+}
 
 pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
     let id: Vec<u8> = row.get(0)?;
     let project: Vec<u8> = row.get(1)?;
     let status: String = row.get(5)?;
+    let own_mode = {
+        let text: String = row.get(11)?;
+        Mode::parse(&text).ok_or_else(|| StoreError::Corrupt(format!("chat mode {text:?}")))?
+    };
+    let parent = parent_of(row)?;
     Ok(ChatRecord {
         id: ChatId::from_slice(&id).ok_or_else(|| StoreError::Corrupt("chat id".into()))?,
         project: ProjectId::from_slice(&project)
@@ -311,10 +383,11 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
         updated_ms: row.get::<_, i64>(8)? as u64,
         rows: row.get::<_, i64>(9)? as u64,
         rev: row.get::<_, i64>(10)? as u64,
-        mode: {
-            let text: String = row.get(11)?;
-            Mode::parse(&text).ok_or_else(|| StoreError::Corrupt(format!("chat mode {text:?}")))?
-        },
+        mode: parent
+            .as_ref()
+            .map_or(own_mode, |p| subchats::lower(own_mode, p.state.mode)),
+        own_mode,
+        parent,
         user_started: row.get::<_, i64>(12)? != 0,
         glyph: row.get(13)?,
         archived: row.get(14)?,
@@ -572,7 +645,10 @@ pub fn set_archived(ctx: &mut WriteCtx<'_>, id: ChatId, archived: bool) -> Resul
         return Err(StoreError::NotFound("editable chat"));
     }
     if archived {
-        crate::conversation::close(ctx, id)?;
+        subchats::report_end(ctx, id, aitvaras_model::conversation::Outcome::Archived)?;
+        subchats::close_asks(ctx, id, None)?;
+        subchats::pass_on_open(ctx, id, true)?;
+        crate::conversation::close(ctx, id, crate::conversation::End::Archived)?;
         crate::turns::clear_triggers(ctx, id)?;
         crate::turns::set_queue_paused(ctx, id, true)?;
     }
@@ -685,6 +761,11 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
     remember_mode(ctx, chat.project, &chat.agent, mode)
 }
 
+/// [`set_mode`] for this chat alone: the project doesn't remember it.
+pub fn set_own_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), StoreError> {
+    apply_mode(ctx, id, mode).map(drop)
+}
+
 /// The user chose Full access with its usual end, or (`open`) until they
 /// turn it off. In a chat already in Full access only its end changes:
 /// what it was chosen for, and whether Pi left the sandbox, stay.
@@ -718,6 +799,8 @@ pub fn set_full_access(ctx: &mut WriteCtx<'_>, id: ChatId, open: bool) -> Result
             params![key, until as i64],
         )?;
     }
+    subchats::follow(ctx, id)?;
+    subchats::follow_all(ctx, id)?;
     ctx.changed(Change::Chats);
     Ok(())
 }
@@ -726,6 +809,13 @@ pub fn set_full_access(ctx: &mut WriteCtx<'_>, id: ChatId, open: bool) -> Result
 /// as it was.
 fn apply_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<ChatRecord, StoreError> {
     let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    if let Some(parent) = &chat.parent
+        && subchats::lower(mode, parent.state.mode_at(ctx.now_ms())) != mode
+    {
+        return Err(StoreError::Refused(
+            "A subchat can't have more permissions than the chat it belongs to.",
+        ));
+    }
     ctx.conn().execute(
         "UPDATE chats SET mode = ?2 WHERE id = ?1",
         params![id.as_bytes().as_slice(), mode.as_str()],
@@ -750,6 +840,8 @@ fn apply_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<ChatReco
         // For the agent picked now, and always without leaving Pi's sandbox.
         full_access_for(ctx, id, FullAccessFor::of(&chat.agent))?;
     }
+    subchats::follow(ctx, id)?;
+    subchats::follow_all(ctx, id)?;
     ctx.changed(Change::Chats);
     Ok(chat)
 }
@@ -831,6 +923,9 @@ pub fn set_leaves_sandbox(
     if !chat.user_started {
         return Err(StoreError::Refused("the user didn't start this chat"));
     }
+    if chat.parent.is_some() {
+        return Err(StoreError::Refused("A subchat stays in the sandbox."));
+    }
     let chosen = if leaves {
         FullAccessFor::PiOutside
     } else {
@@ -865,6 +960,7 @@ fn leave_full_access(ctx: &mut WriteCtx<'_>, chat: &ChatRecord) -> Result<Mode, 
          full_access_open = 0, full_access_for = NULL WHERE id = ?1",
         params![chat.id.as_bytes().as_slice(), back.as_str()],
     )?;
+    subchats::follow_all(ctx, chat.id)?;
     ctx.changed(Change::Chats);
     Ok(back)
 }
@@ -886,6 +982,7 @@ pub fn extend_full_access(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<u64, Sto
         "UPDATE chats SET full_access_until_ms = ?2 WHERE id = ?1",
         params![id.as_bytes().as_slice(), until as i64],
     )?;
+    subchats::follow(ctx, id)?;
     ctx.changed(Change::Chats);
     Ok(until)
 }

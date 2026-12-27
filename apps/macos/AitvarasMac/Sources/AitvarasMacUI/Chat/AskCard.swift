@@ -92,6 +92,7 @@ struct CardContent {
 struct AskCard: View {
     let content: CardContent
     let inputs: CardInputs
+    @Environment(\.cardSource) private var source
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -109,7 +110,7 @@ struct AskCard: View {
         }
         .background { CardSurface(tone: content.tone) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(waits ? "Needs you: \(content.title)" : content.title)
+        .accessibilityLabel(CardSource.label(waits: waits, from: source, content.title))
     }
 
     private var waits: Bool { content.tone != .quiet }
@@ -191,6 +192,7 @@ struct CardHead: View {
     var said: String?
     let tone: CardContent.Tone
     var count: String?
+    @Environment(\.cardSource) private var source
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.md) {
@@ -202,10 +204,12 @@ struct CardHead: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 if let said {
-                    Text([title, subtitle].compactMap(\.self).joined(separator: ". "))
-                        .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
-                        .foregroundStyle(tone == .risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.secondary)
-                        .accessibilityAddTraits(.isHeader)
+                    fromSubchat {
+                        Text([title, subtitle].compactMap(\.self).joined(separator: ". "))
+                            .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
+                            .foregroundStyle(tone == .risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.secondary)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                     Text(verbatim: "“\(said)”")
                         .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
                     Text(Self.unchecked)
@@ -216,10 +220,14 @@ struct CardHead: View {
                         .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
                         .accessibilityAddTraits(.isHeader)
                 }
-                if said == nil, let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: AitvarasTokens.Text.footnote))
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                if said == nil, subtitle != nil || source != nil {
+                    fromSubchat {
+                        if let subtitle {
+                            Text(subtitle)
+                                .font(.system(size: AitvarasTokens.Text.footnote))
+                                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        }
+                    }
                 }
             }
             .foregroundStyle(AitvarasTokens.Color.Text.primary)
@@ -229,6 +237,18 @@ struct CardHead: View {
         }
         .padding(.horizontal, AitvarasTokens.Space.lg)
         .padding(.vertical, 14)
+    }
+
+    /// The quiet line, which in a parent starts with the subchat's name.
+    @ViewBuilder private func fromSubchat(@ViewBuilder _ line: () -> some View) -> some View {
+        if let source {
+            HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
+                CardSourceLink(source: source)
+                line()
+            }
+        } else {
+            line()
+        }
     }
 
     /// Under the agent's reason: nobody has checked it (D19).

@@ -1,0 +1,373 @@
+package app.aitvaras.android
+
+import app.aitvaras.android.ui.chats.chatFolders
+import app.aitvaras.android.ui.chats.ChatsScreen
+import app.aitvaras.android.ui.LocalDock
+import app.aitvaras.android.ui.DockState
+import app.aitvaras.android.session.NewChat
+import uniffi.aitvaras_viewmodels.ProposalServerView
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.ChatSet
+import app.aitvaras.android.session.ModeLimit
+import app.aitvaras.android.session.OpenChat
+import app.aitvaras.android.session.PlacedSubchat
+import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.StartPicks
+import app.aitvaras.android.session.SubchatCard
+import app.aitvaras.android.session.Subchats
+import app.aitvaras.android.ui.chat.CardSource
+import app.aitvaras.android.ui.chat.LocalCardSource
+import app.aitvaras.android.ui.chat.TranscriptRowView
+import app.aitvaras.android.ui.chat.WorkerStart
+import app.aitvaras.android.ui.chat.cardLabel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.ChatsPatch
+import uniffi.aitvaras_viewmodels.DeviceLink
+import uniffi.aitvaras_viewmodels.DeviceRow
+import uniffi.aitvaras_viewmodels.DevicesPatch
+import uniffi.aitvaras_viewmodels.DraftPlace
+import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectsPatch
+import uniffi.aitvaras_viewmodels.ProposalView
+import uniffi.aitvaras_viewmodels.SubchatRow
+import uniffi.aitvaras_viewmodels.SubchatsPatch
+import uniffi.aitvaras_viewmodels.TranscriptItem
+import uniffi.aitvaras_viewmodels.TranscriptRow
+import uniffi.aitvaras_viewmodels.WorkerCard
+import uniffi.aitvaras_viewmodels.WorkerChoice
+import uniffi.aitvaras_viewmodels.WorkerEdit
+import uniffi.aitvaras_viewmodels.WorkerState
+
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w412dp-h1000dp-xhdpi")
+class SubchatTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val phone = SilentCore()
+
+    private fun chat(id: String, state: ChatState = ChatState.SEEN, parent: String? = null, mode: ChatMode = ChatMode.AUTO, agent: ChatAgent = ChatAgent.CODEX) = ChatSummary(
+        id, "p", "Chat $id", "bug", false, "Codex", agent, null, state, false, 1uL, mode, true, null, null, emptyList(), null, parent = parent, model = "m", effort = "high",
+    )
+
+    private fun row(chat: ChatSummary, urgency: UInt = 3u, cards: List<TranscriptRow> = emptyList(), proposals: List<ProposalView> = emptyList()) =
+        SubchatRow(chat, "Run 12 of 20", urgency, null, cards, emptyList(), proposals)
+
+    /** "mac" and "server", both online, with [chats] on the first. */
+    private fun session(vararg chats: ChatSummary): Session {
+        val context = RuntimeEnvironment.getApplication()
+        shadowOf(context).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES")
+        for (id in listOf("mac", "server")) phone.remotes[id] = SilentRemote()
+        val session = Session(phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null })
+        runBlocking { session.connect(NoKeys, java.io.File("peers"), "Phone", "0") }
+        devices(DeviceLink.ONLINE)
+        phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(ProjectRow("p", "P", true, null, null, null, null, null)))))
+        phone.remotes["mac"]!!.chats!!.onPatches(listOf(ChatsPatch.Reset(chats.toList())))
+        phone.remotes["server"]!!.chats!!.onPatches(listOf(ChatsPatch.Reset(emptyList())))
+        return session
+    }
+
+    private fun chats(device: String, vararg rows: ChatSummary) = phone.remotes[device]!!.chats!!.onPatches(listOf(ChatsPatch.Reset(rows.toList())))
+
+    private fun Session.newSubchat(): NewChat {
+        val mac = devices.first()
+        startNewSubchat(mac, mac.chat("a")!!)
+        return newChat!!
+    }
+
+    private fun devices(server: DeviceLink?) = phone.devices.onPatches(listOf(DevicesPatch.Reset(
+        listOfNotNull("mac" to DeviceLink.ONLINE, server?.let { "server" to it }).map { (id, link) -> DeviceRow(id, id, true, link, null, false, null, true) },
+    )))
+
+    private fun Session.opened(id: String): OpenChat {
+        open(devices.first(), id)
+        return chat!!
+    }
+
+    @Test
+    fun theOpenChatFollowsItsSubchatsOnEveryDevice() {
+        val session = session(chat("a"))
+        val open = session.opened("a")
+        phone.remotes["mac"]!!.subchats["a"]!!.onPatches(listOf(SubchatsPatch.Reset(listOf(row(chat("b1", ChatState.RUNNING))))))
+        phone.remotes["server"]!!.subchats["a"]!!.onPatches(listOf(SubchatsPatch.Reset(listOf(row(chat("b2", ChatState.NEEDS_YOU), 0u)))))
+        assertEquals(listOf("b2", "b1"), open.subchats.rows.map { it.id })
+        devices(DeviceLink.OFFLINE)
+        assertEquals("Run 12 of 20, server is offline", open.subchats.rows.first().step)
+        // No longer paired: nothing of it stays.
+        devices(null)
+        assertEquals(listOf("b1"), open.subchats.rows.map { it.id })
+    }
+
+    @Test
+    fun aSubchatThatMovesShowsOnceFromTheDeviceInReach() {
+        val rows = Subchats.merged(listOf(PlacedSubchat(null, row(chat("b")), "Laptop is offline"), PlacedSubchat(null, row(chat("b")))))
+        assertEquals(listOf<String?>(null), rows.map { it.away })
+    }
+
+    @Test
+    fun onlyWhatWaitsInASubchatShowsInItsParent() {
+        fun question(seq: ULong, waits: Boolean) = TranscriptRow(seq, TranscriptItem.Questions("q$seq", emptyList(), !waits, waits))
+        fun proposal(status: String, vararg servers: String) = ProposalView(
+            status, 1u, status, false, emptyList(), emptyList(), servers.map { ProposalServerView("s", "s", it, emptyList(), false, false, emptyList(), emptyList(), false, null) },
+        )
+        val subchat = PlacedSubchat(null, row(chat("b"), 0u, listOf(question(1u, true), question(2u, false)), listOf(proposal("pending"), proposal("approved", "enabled"))))
+        assertEquals(listOf("b row 1", "b proposal pending 1"), SubchatCard.waiting(listOf(subchat)).map { it.id })
+    }
+
+    @Test
+    fun theCardSaysWhoseItIs() {
+        assertEquals("Needs you, from the subchat Check the migration: Plan", cardLabel("Plan", true, CardSource(0, "Check the migration") {}))
+        assertEquals("Needs you: Plan", cardLabel("Plan", true, null))
+        assertEquals("Plan", cardLabel("Plan", false, null))
+    }
+
+    @Test
+    fun aCardInTheParentAnswersTheSubchatsRequest() {
+        val answered = mutableListOf<String>()
+        val actions = object : app.aitvaras.android.ui.chat.RowActions by FollowTest.None {
+            override fun approve(card: String, forProject: Boolean) {
+                answered += "$card $forProject"
+            }
+        }
+        val item = TranscriptItem.Approval("r", "c", "Bash", "", """{"command":"ls"}""", emptyList(), false, null, false, true, null, null)
+        compose.setContent {
+            CompositionLocalProvider(LocalCardSource provides CardSource(R.drawable.sym_group, "Check the migration") { answered += "opened" }) {
+                TranscriptRowView(TranscriptRow(1u, item), { CardInputs() }, actions)
+            }
+        }
+        compose.onNodeWithText("Check the migration").performClick()
+        compose.onNodeWithText("Allow once").performClick()
+        assertEquals(listOf("opened", "c false"), answered)
+    }
+
+    @Test
+    fun aNoteAboutASubchatOpensIt() {
+        val opened = mutableListOf<String>()
+        val actions = object : app.aitvaras.android.ui.chat.RowActions by FollowTest.None {
+            override val openChat: (String) -> Unit = { opened += it }
+        }
+        compose.setContent { TranscriptRowView(TranscriptRow(1u, TranscriptItem.Conversation("m", "Check the migration finished", "Done", false, "b")), { CardInputs() }, actions) }
+        compose.onNodeWithText("Open").performClick()
+        assertEquals(listOf("b"), opened)
+    }
+
+    // Starting.
+
+    private fun choice(device: String, agent: ChatAgent, model: String, effort: String) = WorkerChoice(device, device, agent, model, effort, worktrees = false, online = true)
+
+    @Test
+    fun anotherDeviceKeepsTheModelWhereItHasIt() {
+        val choices = listOf(
+            choice("a", ChatAgent.CLAUDE_CODE, "big", "low"), choice("a", ChatAgent.CLAUDE_CODE, "big", "high"), choice("a", ChatAgent.CODEX, "c", "low"),
+            choice("b", ChatAgent.CODEX, "c", "low"), choice("b", ChatAgent.CLAUDE_CODE, "small", "low"), choice("b", ChatAgent.CLAUDE_CODE, "big", "high"),
+            choice("c", ChatAgent.CODEX, "c", "high"),
+        )
+        val picks = StartPicks(choices)
+        assertEquals(listOf(0, 3, 6), picks.devices)
+        assertEquals(listOf(0, 2), picks.models("a"))
+        assertEquals(listOf(0, 1), picks.efforts(choices[0]))
+        assertEquals(listOf(5, 5, 6, 6, 0, 0), listOf(picks.move(1, "b"), picks.move(0, "b"), picks.move(2, "c"), picks.move(0, "c"), picks.move(0, "gone"), picks.move(99, "b")))
+    }
+
+    @Test
+    fun theCardStartsExactlyWhatTheUserLeftInIt() {
+        val decided = mutableListOf<WorkerEdit?>()
+        val card = WorkerCard(
+            "s", "a", "p", "Because", listOf(choice("a", ChatAgent.CODEX, "c", "low"), choice("a", ChatAgent.CODEX, "c", "high")), WorkerEdit("Check it", 0u, ChatMode.ASK, false), WorkerState.DRAFT, false,
+        )
+        compose.setContent { WorkerStart(card, null, { null }, {}) { decided += it } }
+        val brief = compose.onNodeWithContentDescription("What the subchat should do")
+        brief.performTextReplacement(" ")
+        compose.onNodeWithText("Start").assertIsNotEnabled()
+        // More than the core takes, in bytes.
+        brief.performTextReplacement("ä".repeat(4097))
+        compose.onNodeWithText("Start").assertIsNotEnabled()
+        brief.performTextReplacement("Check both")
+        compose.onNodeWithContentDescription("Effort: Low").performClick()
+        compose.onNodeWithText("High").performClick()
+        assertTrue(decided.isEmpty())
+        compose.onNodeWithText("Start").assertIsEnabled().performClick()
+        assertEquals(listOf<WorkerEdit?>(WorkerEdit("Check both", 1u, ChatMode.ASK, false)), decided)
+    }
+
+    @Test
+    fun aNewSubchatRunsAsItsParentButNeverInFullAccess() {
+        val session = session(chat("a", mode = ChatMode.FULL_ACCESS))
+        val mac = session.devices.first()
+        session.opened("a")
+        session.startNewSubchat(mac, mac.chat("a")!!)
+        assertNull(session.chat)
+        val new = session.newChat!!
+        new.draft = "Check the migration"
+        new.choose(ChatMode.FULL_ACCESS)
+        assertEquals(ChatMode.AUTO, new.mode)
+        // Kept as its own draft, not as the project's.
+        assertEquals("Check the migration", session.drafts[DraftPlace.NewSubchat("a")].text)
+        // Its parent goes back to Ask meanwhile.
+        phone.remotes["mac"]!!.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(chat("a", mode = ChatMode.ASK)))))
+        assertEquals(ChatMode.ASK, new.mode)
+        new.start()
+        val remote = phone.remotes["mac"]!!
+        assertEquals(listOf("a"), remote.parents)
+        assertEquals("m" to ChatMode.ASK, remote.started.single().let { it.model to it.mode })
+        remote.starts.complete("b")
+        assertEquals("b", session.chat?.id)
+        assertEquals("", session.drafts[DraftPlace.NewSubchat("a")].text)
+        assertTrue("its settings are for its own task", phone.remembered.isEmpty())
+    }
+
+    @Test
+    fun backFromANewSubchatLeadsToItsParent() {
+        val session = session(chat("a"))
+        val mac = session.devices.first()
+        session.opened("a")
+        session.startNewSubchat(mac, mac.chat("a")!!)
+        session.backFromNewChat()
+        assertEquals("a", session.chat?.id)
+        assertNull(session.newChat)
+        // From the list, back is the list.
+        session.closeChat()
+        session.startNewSubchat(mac, mac.chat("a")!!)
+        session.backFromNewChat()
+        assertNull(session.chat)
+    }
+
+    @Test
+    fun modesAboveTheParentsSayWhy() {
+        val limit = ModeLimit.of(chat("b", parent = "a").copy(modeLimit = ChatMode.ASK))!!
+        assertEquals(listOf(true, false, false), ChatMode.entries.map(limit::allows))
+        assertEquals("The parent chat is in Ask", limit.reason)
+        assertNull(ModeLimit.of(chat("a")))
+    }
+
+    @Test
+    fun stopAllNamesTheDevicesItMissed() {
+        val session = session(chat("a"))
+        session.stopAll(session.devices.first(), "a")
+        assertNull(session.lastError)
+        phone.remotes["mac"]!!.unreached = listOf("Home server", "Laptop")
+        session.stopAll(session.devices.first(), "a")
+        assertEquals("Couldn't reach Home server and Laptop. Subchats there may still run.", session.lastError)
+    }
+
+    @Test
+    fun aChatThatIsNowhereSaysSo() {
+        val session = session(chat("a"))
+        session.openChat("gone")
+        assertNull(session.chat)
+        assertEquals("That chat isn't on this phone, and its device can't be reached.", session.lastError)
+    }
+
+    @Test
+    fun foldedChatsAreKeptOnThisPhone() {
+        val kept = RuntimeEnvironment.getApplication().getSharedPreferences("test", 0)
+        ChatSet(kept, "k").toggle("a")
+        assertTrue("a" in ChatSet(kept, "k"))
+        val set = ChatSet(kept, "k").apply { toggle("a") }
+        assertTrue("a" !in ChatSet(kept, "k"))
+        for (n in 0 until ChatSet.KEPT + 5) set.toggle("c$n")
+        assertEquals(ChatSet.KEPT, set.ids.size)
+        assertTrue("c0" !in set)
+    }
+
+    /** While a parent moves, both devices list it: its subchats show once, and the list doesn't crash. */
+    @Test
+    fun aParentOnTwoDevicesShowsItsSubchatsOnce() {
+        val session = session(chat("a"), chat("b", parent = "a"))
+        compose.setContent { CompositionLocalProvider(LocalDock provides DockState()) { ChatsScreen(session) } }
+        compose.waitForIdle()
+        chats("server", chat("a"))
+        compose.waitForIdle()
+        val rows = chatFolders(session.projects.rows, session.allChats).flatMap { it.all }.flatMap { listOf(it.row) + it.subchats }
+        assertEquals(1, rows.count { it.chat.id == "b" })
+        assertEquals(rows.distinctBy { it.device to it.chat.id }, rows)
+    }
+
+    /** Android ends the app: text for a local model must not go to the parent's cloud agent. */
+    @Test
+    fun whatWasPickedForASubchatSurvivesTheEndOfTheApp() {
+        val before = session(chat("a", agent = ChatAgent.CLAUDE_CODE))
+        before.newSubchat().run {
+            chooseLocal("server/a")
+            choose(ChatMode.ASK)
+            draft = "Private notes"
+        }
+        before.leaveNewChat()
+        before.drafts.flush()
+        val after = session(chat("a", agent = ChatAgent.CLAUDE_CODE))
+        runBlocking { after.drafts.load() }
+        val new = after.newSubchat()
+        assertEquals("Private notes", new.draft)
+        new.start()
+        val started = phone.remotes["mac"]!!.started.single()
+        assertEquals(Triple(ChatAgent.PI, "server/a", ChatMode.ASK), Triple(started.agent, started.model, started.mode))
+    }
+
+    /** The same where the local model was the parent's and nothing was picked. */
+    @Test
+    fun textUnderALocalParentStaysOnItsModel() {
+        val local = chat("a", agent = ChatAgent.PI).copy(model = "server/a")
+        val before = session(local)
+        before.newSubchat().draft = "Private notes"
+        before.leaveNewChat()
+        before.drafts.flush()
+        val after = session(chat("a", agent = ChatAgent.CLAUDE_CODE))
+        runBlocking { after.drafts.load() }
+        assertEquals(ChatAgent.PI to "server/a", after.newSubchat().let { it.agent to it.model })
+    }
+
+    @Test
+    fun theNextSubchatStartsAsItsParentAgain() {
+        val session = session(chat("a", agent = ChatAgent.CLAUDE_CODE))
+        session.newSubchat().run {
+            choose(ChatAgent.CODEX)
+            choose(ChatMode.ASK)
+            draft = "One"
+            start()
+        }
+        phone.remotes["mac"]!!.starts.complete("b")
+        val next = session.newSubchat()
+        assertEquals("", next.draft)
+        assertEquals(ChatAgent.CLAUDE_CODE to ChatMode.AUTO, next.agent to next.mode)
+        // Nothing was written, so it follows its parent.
+        session.backFromNewChat()
+        chats("mac", chat("a", agent = ChatAgent.PI).copy(model = "server/a"))
+        assertEquals(ChatAgent.PI, session.newSubchat().agent)
+    }
+
+    @Test
+    fun aDeviceThatDoesntLetThisPhoneInShowsNoCards() {
+        val session = session(chat("a"))
+        val question = TranscriptRow(1uL, TranscriptItem.Questions("q", emptyList(), false, true))
+        fun cards() = SubchatCard.waiting(listOf(PlacedSubchat(session.devices.first(), row(chat("b", ChatState.NEEDS_YOU), 0u, listOf(question)))))
+        assertEquals(1, cards().size)
+        phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "mac", true, DeviceLink.ONLINE, null, false, null, false)))))
+        assertEquals(0, cards().size)
+    }
+}

@@ -287,6 +287,14 @@ impl AppHandler for AppRouter {
                     .serve_workers(from, m)
                     .await?
             }
+            AppMessage::Subchat { word } => {
+                self.client
+                    .core
+                    .upgrade()
+                    .ok_or("closing")?
+                    .serve_subchat(from, word)
+                    .await
+            }
             AppMessage::ChatAddress { project, chat } => {
                 self.client
                     .core

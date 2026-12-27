@@ -83,6 +83,9 @@ interface RowActions {
     fun cancelMessage(id: String)
     fun undoMemory(change: MemoryUndoView)
     fun openMemory()
+
+    /** Opens a chat by its id. */
+    val openChat: (String) -> Unit
     fun forgetMemory(memory: MemoryRow)
     fun editMemory(memory: MemoryRow)
     fun openFile(seq: ULong, file: AttachmentView)
@@ -113,7 +116,7 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
             val (proposal, memory) = item.proposal to item.memory
             if (proposal != null) ProposalLine(proposal, actions, found) else if (memory != null) MemoryLine(memory, actions) else ToolRow(item, found)
         }
-        is TranscriptItem.Conversation -> Opens(R.drawable.sym_chat_bubble, item.summary, found) {
+        is TranscriptItem.Conversation -> Opens(R.drawable.sym_chat_bubble, item.summary, found, also = { item.subchat?.let { id -> LineButton("Open") { actions.openChat(id) } } }) {
             Text(item.detail, color = T.Color.Text.primary(), style = chatText())
             if (item.cancellable) LineButton("Cancel message") { actions.cancelMessage(item.id) }
         }
@@ -128,7 +131,7 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
                     CardButton("Approve plan", ButtonKind.Primary) { actions.answerPlan(item.request, true) },
                 ),
                 inputs(item.request),
-            ) { plan() } else Opens(resolvedGlyph(item.answered), resolvedLine(item.answered, "plan"), found, plan)
+            ) { plan() } else Opens(resolvedGlyph(item.answered), resolvedLine(item.answered, "plan"), found, content = plan)
         }
         is TranscriptItem.Questions -> Questions(item, inputs(item.request), actions)
         is TranscriptItem.Marker -> when (item.tone) {
@@ -260,14 +263,17 @@ fun QuietLine(
 }
 
 /** Where a quiet line's text starts. */
-private val INDENT = 15.dp + T.Space.sm
+internal val INDENT = 15.dp + T.Space.sm
 
 /** A quiet line whose content shows on Show. */
 @Composable
-private fun Opens(@DrawableRes symbol: Int, text: String, found: Boolean, content: @Composable () -> Unit) {
+private fun Opens(@DrawableRes symbol: Int, text: String, found: Boolean, also: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
     var open by rememberOpen(found)
     Column {
-        QuietLine(symbol, text) { LineButton(if (open) "Hide" else "Show") { open = !open } }
+        QuietLine(symbol, text) {
+            LineButton(if (open) "Hide" else "Show") { open = !open }
+            also()
+        }
         if (open) Column(Modifier.padding(start = INDENT)) { content() }
     }
 }

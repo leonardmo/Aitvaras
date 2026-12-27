@@ -553,9 +553,11 @@ impl Mirrorer {
     /// A head of this device's own chat as it goes out: in the shape a
     /// receiver reads it back in, then signed.
     fn signed(&self, head: Head) -> Option<Head> {
-        let proof = head.proof.clone();
+        let (proof, parent) = (head.proof.clone(), head.parent);
         let mut head = from_wire(&to_wire(&head)).ok()?;
         head.proof = proof;
+        // Read back it doesn't count without its signature.
+        head.parent = parent;
         proof::sign_head(self.mesh.as_ref(), &mut head)?;
         Some(head)
     }
@@ -1406,6 +1408,8 @@ fn to_wire(head: &Head) -> WireHead {
         archive_sig: head.archive_sig.as_deref().map(proof::encode),
         mark: head.mark,
         mark_sig: head.mark_sig.as_deref().map(proof::encode),
+        parent: head.parent.flatten().map(|chat| chat.to_string()),
+        parent_sig: head.parent_sig.as_deref().map(proof::encode),
         chat: head.chat.to_string(),
         owner: head.owner.clone(),
         owner_name: head.owner_name.clone(),
@@ -1503,6 +1507,21 @@ fn from_wire(wire: &WireHead) -> Result<Head, CoreError> {
             .mark_sig
             .as_deref()
             .map(|s| proof::unb64(s).ok_or_else(|| bad("mark signature")))
+            .transpose()?,
+        // Without a signature the owner didn't say.
+        parent: wire
+            .parent_sig
+            .as_ref()
+            .map(|_| {
+                let parent = wire.parent.as_deref();
+                parent.map(|chat| chat.parse().map_err(|_| bad("parent")))
+            })
+            .map(Option::transpose)
+            .transpose()?,
+        parent_sig: wire
+            .parent_sig
+            .as_deref()
+            .map(|s| proof::unb64(s).ok_or_else(|| bad("parent signature")))
             .transpose()?,
         chat: wire.chat.parse().map_err(|_| bad("chat"))?,
         owner: wire.owner.to_ascii_lowercase(),

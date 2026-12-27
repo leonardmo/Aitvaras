@@ -306,6 +306,8 @@ struct TranscriptActions {
     var stopAndContinue: (@MainActor () async -> Void)?
     /// Lets the agent make a declined proposal once more; `nil` in a copy.
     var allowProposalAgain: ((_ id: String, _ revision: UInt32) -> Void)?
+    /// Opens another chat, such as the subchat a note is about.
+    var openChat: ((String) -> Void)?
 }
 
 @MainActor
@@ -357,11 +359,14 @@ enum TranscriptLayouts {
             return tool(
                 name, label, summary, state, reason, output, outputCut, warnings, flagged: flagged, files: files,
                 expanded: expanded, toggle: toggle)
-        case .conversation(let id, let summary, let detail, let cancellable):
+        case .conversation(let id, let summary, let detail, let cancellable, let subchat):
             var layout = line(QuietLine(
                 mark: .symbol("bubble.left.and.bubble.right", text.secondary),
                 text: RowStyle.caption(summary, color: text.secondary),
-                button: RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle)))
+                button: RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle),
+                second: subchat.flatMap { chat in
+                    actions.openChat.map { open in RowButton(title: "Open", kind: .plain) { open(chat) } }
+                }))
             if expanded {
                 layout.parts.append(.text(RowStyle.body(detail)))
                 if cancellable {
@@ -651,6 +656,18 @@ enum TranscriptLayouts {
             text: RowStyle.caption(
                 (answered ? "Answered: " : "No longer waiting: ") + what, color: AitvarasTokens.Color.Text.secondary),
             wraps: true))
+    }
+
+    /// The card of a row that waits, to show it outside its own transcript.
+    static func card(
+        _ item: TranscriptItem, actions: TranscriptActions, inputs: CardInputs, count: @escaping @MainActor () -> String?
+    ) -> CardContent? {
+        guard waits(item), case .card(var content, _)? = layout(item, actions: actions, inputs: inputs).parts.first
+        else { return nil }
+        // Not a row, so the card itself keeps whether it shows everything.
+        content.toggleAll = nil
+        content.count = count
+        return content
     }
 
     private static func card(_ content: CardContent, _ inputs: CardInputs) -> RowLayout {

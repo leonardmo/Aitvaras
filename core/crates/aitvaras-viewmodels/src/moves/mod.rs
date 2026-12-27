@@ -1102,7 +1102,15 @@ impl Mover {
         self.store
             .write(move |ctx| stored::set_handovers(ctx, id, &handovers))
             .await?;
+        let me = self.mesh.local_id().to_hex();
+        let children = self
+            .read(move |conn| aitvaras_store::subchats::children(conn, chat_id))
+            .await?
+            .into_iter()
+            .map(|(child, device)| (child, device.unwrap_or_else(|| me.clone())))
+            .collect();
         let offer = MoveOffer {
+            subchats: children,
             hops,
             continued_from: continued.as_ref().map(|(chat, _)| chat.to_string()),
             continued_owner: continued.map(|(_, owner)| owner),
@@ -1634,6 +1642,14 @@ impl Mover {
             // committed.
             handovers: "[]".into(),
             mark: offer.mark,
+            subchats: offer
+                .subchats
+                .iter()
+                .map(|(child, device)| {
+                    let here = self.mesh.local_id().to_hex() == *device;
+                    (*child, (!here).then(|| device.clone()))
+                })
+                .collect(),
             continued_from: offer
                 .continued_from
                 .as_deref()
@@ -2089,6 +2105,16 @@ impl Mover {
         let Ok(row) = serde_json::to_string(&Row::Marker(Marker::Notice(row_text))) else {
             return false;
         };
+        // A Move ends the chat's Full access, also for its subchats here.
+        let store = self.store.clone();
+        let moved = tokio::task::spawn_blocking(move || store.read(|c| stored::get(c, id)));
+        let arrives = match moved.await {
+            Ok(Ok(Some(record))) => Some(recovered_as.unwrap_or(record.chat)),
+            _ => None,
+        };
+        if let (Some(chat), Ok(core)) = (arrives, self.core()) {
+            core.chats().end_childrens_full_access(chat).await;
+        }
         let owned = self
             .store
             .write(move |ctx| {
@@ -2112,6 +2138,10 @@ impl Mover {
             })
             .await
             .unwrap_or(false);
+        // They go by the chat beside them now, or as before.
+        if let (Some(chat), Ok(core)) = (arrives, self.core()) {
+            core.chats().follow_children(chat).await;
+        }
         if owned {
             self.store.announce(Change::Chats);
         }

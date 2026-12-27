@@ -87,20 +87,23 @@ A **well** is `surface.cardWell`, `radius.sm`.
 | Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
 | Memory: one quiet line in the turn's details (Saved, Changed, Moved to trash) with Undo; in Ask an approval card first; the full card shows the fact and where it came from | Forget (plain), Edit (secondary) |
 | Result: what changed, then file chips | none |
-| Start a subchat: the reason as the secondary line, then the brief as the well itself, editable, and chips for device, agent and model, permissions and Own worktree | Don't start (secondary), Start (primary) |
+| Start a subchat: the reason as the secondary line, then the brief as the well itself, editable, and chips for device, agent and model, effort, permissions and Own worktree | Don't start (secondary), Start (primary) |
 | Catch-up over budget, below the waiting message: "Codex hasn't seen 212 messages (about 80k tokens), more than the 50k it takes at once." | Cancel (plain; the message goes back into the editor), Shorten (secondary), Send everything (secondary; only when it fits), Summarize with Claude Code (primary; greyed with its reason when that agent can't run) |
 
 **Subchats.** Each proposed subchat is a card of its own ("Start a subchat?");
 several say "1 of 3". Started, it becomes the resolved line "Started: Check the
-migration" with Open. If the device can't start it: "Couldn't start. The model is
-no longer available there", with Dismiss. While the other device is away: "Waiting
-for Home server", with Cancel.
+migration" with Open, which stays until the chat proposes another one. If the device can't start it: "Couldn't start. Its device,
+agent or model may no longer be available", with Dismiss. While the other device is
+away: "Waiting for Home server", with Cancel. The line below says on what it was to
+run.
 
 **A subchat's card in its parent** is the same card, with the same buttons and
 tone. Its secondary line starts with the subchat's glyph and name as a link,
 "Check the migration", then the reason. That holds for approvals, plans, and
 questions and configuration proposals the parent passed on. They stand below the
-parent's own cards. Answered anywhere, the card collapses in both. VoiceOver reads
+parent's own cards. Answered anywhere, the card collapses in both. While the
+parent plans, Approve plan is greyed on a subchat's plan with the reason: "Fix flaky
+sync test is still planning. It has this plan now." VoiceOver reads
 "Needs you, from the subchat Check the migration".
 
 Once decided, a card collapses into a quiet **resolved line**: a check glyph and
@@ -185,7 +188,7 @@ Everything that isn't an answer or a card stays on one line in secondary text:
   own; another chat edits the same file; new git hooks appeared; a message from
   a newer version can't be shown.
 - **Subchats:** in the parent, "Check the migration finished" (or failed, isn't
-  responding, reached a usage limit) with Show for the report and Open for the
+  responding, reached a usage limit, was stopped, archived or deleted) with Show for the report and Open for the
   chat. In the subchat, a question its parent answered: "Answered by Fix flaky
   sync test: 30 seconds".
 - **Progress text** of the agent is quieter than its answer.

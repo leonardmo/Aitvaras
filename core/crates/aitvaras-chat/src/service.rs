@@ -23,6 +23,7 @@ use aitvaras_policy::{
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
 use aitvaras_store::restricted::Mark;
+use aitvaras_store::subchats::{ParentState, lower};
 use aitvaras_store::turns::{self, AttemptKind, TriggerKind};
 use aitvaras_store::{Change, Store, StoreError, approvals, drafts, moves, ops, usage};
 use aitvaras_tools::{CallState, LaunchConnection};
@@ -90,6 +91,16 @@ pub struct StartOptions {
     /// The mark of the chat its first message comes from: this one gets it
     /// too, and doesn't start on a model that isn't allowed that text.
     pub mark: Mark,
+    /// The user starts it as a subchat of this chat, which is on this device.
+    pub parent: Option<ChatId>,
+}
+
+/// The chat a new subchat stands under.
+#[derive(Clone, Debug)]
+pub struct Under {
+    pub parent: ChatId,
+    /// Its device and what counts of it there; `None`: it is here.
+    pub at: Option<(String, ParentState)>,
 }
 
 /// A message not sent yet (chat.md, "Drafts").
@@ -115,6 +126,7 @@ impl std::fmt::Debug for Draft {
 
 mod flow;
 mod models;
+mod subchats;
 mod switch;
 pub use models::{ModelState, model_state, pin_choice, pin_default};
 pub use switch::{
@@ -202,6 +214,9 @@ pub struct OpenRequest {
     /// with the stage and the time so far, and the chat doesn't wait for
     /// the user until a card appears.
     pub reviewing: Option<Reviewing>,
+    /// While a subchat's parent has this question (#595): the user can
+    /// answer it, but the chat doesn't wait for them yet.
+    pub with_parent: Option<Uuid>,
 }
 
 /// The Auto reviewer at work on one call through Aitvaras's gateway (D33).
@@ -228,11 +243,21 @@ pub struct Reviewing {
 
 impl Live {
     /// Whether an open request waits for the user: any but one the Auto
-    /// reviewer is still judging (D33).
+    /// reviewer is still judging (D33) or a parent chat has (#595).
     pub fn asks_the_user(&self) -> bool {
         self.open_requests
             .iter()
-            .any(|open| open.reviewing.is_none())
+            .any(|open| open.reviewing.is_none() && open.with_parent.is_none())
+    }
+
+    /// The parent doesn't have the question any more. False when it isn't
+    /// open.
+    fn leave_to_user(&mut self, ask: Uuid) -> bool {
+        let open = self
+            .open_requests
+            .iter_mut()
+            .find(|open| open.with_parent == Some(ask));
+        open.map(|open| open.with_parent = None).is_some()
     }
 
     /// The open request a transcript row shows, if it is still open.
@@ -383,7 +408,7 @@ enum ModeChoice {
 }
 
 /// A chat's mode as its calls see it, with the end of its Full access.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct LiveMode {
     mode: Mode,
     /// Full access counts only before this time.
@@ -391,6 +416,8 @@ struct LiveMode {
     after: Mode,
     /// The chat's next process runs inside the sandbox.
     sandboxed: bool,
+    /// A subchat never has more than its parent, whatever the time.
+    parent: Option<ParentState>,
 }
 
 impl LiveMode {
@@ -401,14 +428,47 @@ impl LiveMode {
                 .then(|| record.full_access_until_ms.unwrap_or(0)),
             after: record.mode_after_full_access(),
             sandboxed: record.sandboxed(),
+            parent: record.parent.as_ref().map(|parent| parent.state),
         }
     }
 
     fn at(self, now_ms: u64) -> Mode {
-        match self.until {
+        let own = match self.until {
             Some(until) if now_ms >= until => self.after,
             _ => self.mode,
+        };
+        self.capped(own, now_ms)
+    }
+
+    fn capped(self, mode: Mode, now_ms: u64) -> Mode {
+        match self.parent {
+            Some(parent) => lower(mode, parent.mode_at(now_ms)),
+            None => mode,
         }
+    }
+
+    /// The same once Full access, its own and its parent's, is over.
+    fn without_full_access(mut self) -> Self {
+        if self.mode == Mode::FullAccess {
+            (self.mode, self.until) = (self.after, None);
+        }
+        if let Some(parent) = &mut self.parent
+            && parent.mode == Mode::FullAccess
+        {
+            (parent.until_ms, parent.open) = (None, false);
+            parent.mode = parent.mode_at(u64::MAX);
+        }
+        self
+    }
+
+    /// When a parent's Full access ends, and what its subchats have at most
+    /// then.
+    fn limit(self) -> Option<(u64, Mode)> {
+        let parent = self.parent?;
+        let until = parent
+            .until_ms
+            .filter(|_| parent.mode == Mode::FullAccess)?;
+        Some((until, parent.mode_at(u64::MAX)))
     }
 }
 
@@ -562,6 +622,8 @@ impl SessionState {
 struct PendingEditLog {
     entries: Vec<NewActivity>,
     status: Option<ChatStatus>,
+    /// For the chat's parent, if it has one.
+    report: Option<subchats::TurnReport>,
 }
 
 impl Session {
@@ -594,7 +656,7 @@ impl Session {
     fn call_mode(&self, now_ms: u64) -> Mode {
         let live = *lock(&self.mode);
         if live.mode == Mode::FullAccess && live.sandboxed && self.runs_outside() {
-            return live.after;
+            return live.capped(live.after, now_ms);
         }
         live.at(now_ms)
     }
@@ -1023,16 +1085,26 @@ impl ChatService {
                 // Nor does an edit of a queued message (#463): its app is
                 // gone or opens the editor again.
                 turns::release_all_held(ctx)?;
+                // Nor does a chat that waited for the network go on.
+                aitvaras_store::subchats::send_all_held(ctx)?;
                 for chat in chats::stop_all_active(ctx)? {
                     let record =
                         chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
                     turns::leave_turn(ctx, chat)?;
+                    let mut by_user = false;
+                    // Without the turn's record the app quit in order, and
+                    // stored whose turn it was.
+                    let mut goes_on = true;
+                    let mut opening = false;
                     if let Some(json) = chats::edit_audit(ctx.conn(), chat)? {
                         let audit: EditAudit = serde_json::from_str(&json)?;
                         let rows = chats::range(ctx.conn(), chat, audit.first_seq, record.rows)?
                             .into_iter()
                             .map(|row| serde_json::from_str(&row.json))
                             .collect::<Result<Vec<Row>, _>>()?;
+                        by_user = subchats::opened_by_user(&rows);
+                        goes_on = audit.goes_on;
+                        opening = audit.first_seq == 1;
                         // The agent the turn ran on, also with a switch pending.
                         let kind = parse_agent(record.running_agent())
                             .map_err(|error| StoreError::Corrupt(error.to_string()))?;
@@ -1043,6 +1115,15 @@ impl ChatService {
                         )?;
                     }
                     chats::write_rows(ctx, chat, &[(record.rows + 1, marker.clone())])?;
+                    let report = subchats::TurnReport {
+                        outcome: aitvaras_model::conversation::Outcome::Failed,
+                        text: "Aitvaras was restarted while its turn ran.".into(),
+                        by_user,
+                        opening,
+                        goes_on,
+                        held: false,
+                    };
+                    subchats::store_turn_end(ctx, chat, ChatStatus::Stopped, Some(&report))?;
                 }
                 Ok(())
             })
@@ -1115,12 +1196,13 @@ impl ChatService {
         result.map(|()| id)
     }
 
-    /// Only the approved worker path supplies an identity. Never inherit
-    /// the last model, effort or permissions from the project.
+    /// Starts a subchat the user approved on its card. Only that path
+    /// supplies an identity. Never inherit the last model, effort or
+    /// permissions from the project.
     pub async fn start_worker(
         self: &Arc<Self>,
         id: ChatId,
-        creator: ChatId,
+        under: Under,
         project: ProjectId,
         backend: impl Into<Backend> + Send,
         brief: &str,
@@ -1134,7 +1216,7 @@ impl ChatService {
             backend.into(),
             text,
             &options,
-            (&[], Some(creator)),
+            (&[], Some(under)),
         )
         .await
     }
@@ -1146,13 +1228,18 @@ impl ChatService {
         backend: Backend,
         text: String,
         options: &StartOptions,
-        input: (&[AttachmentRef], Option<ChatId>),
+        input: (&[AttachmentRef], Option<Under>),
     ) -> Result<(), ChatError> {
         let (attachments, creator) = input;
         let mode = options.mode;
         self.check_account(&backend).await?;
         let (model, effort) = self.new_chat_model(project, &backend, options).await?;
         self.check_start(&backend, &model, options.mark).await?;
+        if let Some(parent) = options.parent {
+            // Before anything is stored, so a refused start leaves no chat.
+            let mark = self.record(parent).await?.mark.for_subchat();
+            self.check_start(&backend, &model, mark).await?;
+        }
         if creator.is_some()
             && (mode.is_none()
                 || model.is_empty()
@@ -1160,7 +1247,7 @@ impl ChatService {
                 || options.effort.as_ref() != Some(&effort))
         {
             return Err(ChatError::Invalid(
-                "Worker choices changed. Review the start again.".into(),
+                "The choices for this subchat changed. Review its start again.".into(),
             ));
         }
         let worktree = if options.worktree {
@@ -1175,9 +1262,12 @@ impl ChatService {
         } else {
             "New chat".to_owned()
         };
-        let text = if let Some(creator) = creator {
+        let text = if let Some(Under { parent, .. }) = &creator {
+            // First, so a brief that starts with a slash is no command.
             format!(
-                "Worker brief:\n{text}\n\nCreator chat: {creator}. Use project messaging for requests and replies."
+                "[Aitvaras] You are a subchat of the chat {parent}, which gave you the task \
+                 below. It gets your final answer by itself, so end with the result. Use \
+                 aitvaras_message_chat only for what it needs sooner.\n\n{text}"
             )
         } else {
             text
@@ -1188,8 +1278,12 @@ impl ChatService {
         chat.model = model;
         chat.effort = effort;
         let registered = worktree.clone();
-        let mark = options.mark;
-        let brief = creator.map(|source| (source, text.clone()));
+        let mark = match creator.is_some() {
+            true => options.mark.for_subchat(),
+            false => options.mark,
+        };
+        let brief = creator.map(|under| (under, text.clone()));
+        let under = options.parent;
         let created = self
             .store
             .write(move |ctx| {
@@ -1199,10 +1293,30 @@ impl ChatService {
                 chats::create(ctx, &chat)?;
                 aitvaras_store::restricted::inherit(ctx, id, mark)?;
                 chats::request_initial_title(ctx, id)?;
-                let queued = if let Some((source, brief)) = brief {
+                let queued = if let Some((Under { parent, at }, brief)) = brief {
+                    let (device, state) = at.as_ref().map_or((None, None), |(device, state)| {
+                        (Some(device.as_str()), Some(state))
+                    });
                     Some(aitvaras_store::workers::record_start(
-                        ctx, project, source, id, &brief,
+                        ctx, parent, id, &brief, device, state,
                     )?)
+                } else if let Some(parent) = under {
+                    // Sending the first message was the user's word, so no
+                    // card. It starts below Full access, as any subchat.
+                    let owner = chats::get(ctx.conn(), parent)?
+                        .filter(|owner| {
+                            owner.project == project
+                                && !owner.archived
+                                && owner.status != ChatStatus::Moving
+                        })
+                        .ok_or(StoreError::NotFound("chat"))?
+                        .at(ctx.now_ms());
+                    let most = lower(owner.mode, Mode::Auto);
+                    let mode = lower(mode.unwrap_or(owner.mode), most);
+                    aitvaras_store::restricted::inherit(ctx, id, owner.mark.for_subchat())?;
+                    aitvaras_store::subchats::attach(ctx, id, parent, None, None)?;
+                    chats::set_own_mode(ctx, id, mode)?;
+                    None
                 } else {
                     if let Some(mode) = mode {
                         chats::set_mode(ctx, id, mode)?;
@@ -1798,7 +1912,8 @@ impl ChatService {
     }
 
     /// Pause future automation even when there is no turn to interrupt.
-    async fn pause_automation(&self, chat: ChatId) -> Result<(), ChatError> {
+    /// `ours`: to go on after an outage, not by the user.
+    async fn pause_automation(&self, chat: ChatId, ours: bool) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         let session = self.session(&record, parse_agent(&record.agent)?);
         // Before any write, which can take a while: an approval that comes
@@ -1813,7 +1928,16 @@ impl ChatService {
         };
         let paused = self
             .store
-            .write(move |ctx| turns::pause_automation(ctx, chat, true))
+            .write(move |ctx| {
+                turns::pause_automation(ctx, chat, true)?;
+                // One that waited for the network stays stopped. For ours
+                // `settle_held` decides, once it went on or didn't.
+                if !ours {
+                    aitvaras_store::subchats::send_held(ctx, chat, true)?;
+                }
+                // Nobody here answers its subchats until it goes on.
+                aitvaras_store::subchats::pass_on_open(ctx, chat, true)
+            })
             .await;
         self.end_cancelled(cancelled).await;
         // Its waiting calls are gone, so the turn is stopped also when the
@@ -2227,6 +2351,7 @@ impl ChatService {
             .await;
         let record = self.record(chat).await?;
         self.follow_mode(&session, &record);
+        self.follow_children(chat).await;
         if !record.status.is_active() {
             // The turn ended meanwhile, still in the old mode.
             self.settle_sandbox(&session, &record).await;
@@ -2255,7 +2380,9 @@ impl ChatService {
         let live = lock(&session.mode);
         let full = live.mode == Mode::FullAccess;
         let left = live.sandboxed && session.runs_outside();
-        session.set_tool_mode(if left && full { live.after } else { live.mode });
+        let mode = if left && full { live.after } else { live.mode };
+        session.set_tool_mode(live.capped(mode, self.store.now_ms()));
+        self.engine.set_limit(session.chat, live.limit());
         let access = match live.until {
             _ if left => Some(FullAccess::LeftOutside),
             _ if !full => None,
@@ -2343,6 +2470,7 @@ impl ChatService {
             .await?;
         let record = self.record(chat).await?;
         self.follow_mode(session, &record);
+        self.follow_children(chat).await;
         Ok(record)
     }
 
@@ -2411,6 +2539,7 @@ impl ChatService {
             .write(move |ctx| chats::extend_full_access(ctx, chat))
             .await?;
         self.follow_mode(&session, &self.record(chat).await?);
+        self.follow_children(chat).await;
         Ok(ends)
     }
 
@@ -2468,6 +2597,7 @@ impl ChatService {
             })
             .await?;
         if let Some(chat) = chat {
+            self.follow_children(chat).await;
             let session = lock(&self.sessions).remove(&chat);
             if let Some(session) = session {
                 session.flag_reviews.close();
@@ -2489,7 +2619,7 @@ impl ChatService {
     pub async fn delete(&self, chat: ChatId) -> Result<(), ChatError> {
         // Serialized with Send, so no turn starts while the chat goes.
         let (_session, _sending) = self.locked_session(chat).await?;
-        let drafted = self
+        let (drafted, children) = self
             .store
             .write(move |ctx| {
                 let Some(record) = chats::get(ctx.conn(), chat)? else {
@@ -2501,9 +2631,10 @@ impl ChatService {
                 if record.status == ChatStatus::Moving {
                     return Err(StoreError::Refused("the chat is already moving"));
                 }
-                let drafted = drafts::forget(ctx, drafts::Place::Chat(chat))?;
+                let drafted = drafts::forget_chat(ctx, chat)?;
+                let children = aitvaras_store::subchats::here(ctx.conn(), chat)?;
                 aitvaras_store::mirrors::delete_own(ctx, chat)?;
-                Ok(drafted)
+                Ok((drafted, children))
             })
             .await
             .map_err(|error| match error {
@@ -2511,6 +2642,9 @@ impl ChatService {
                 StoreError::Refused("the chat is already moving") => ChatError::Moving,
                 other => other.into(),
             })?;
+        for child in children {
+            self.follow_parent(child).await;
+        }
         let session = lock(&self.sessions).remove(&chat);
         if let Some(session) = session {
             session.flag_reviews.close();
@@ -2566,7 +2700,7 @@ impl ChatService {
                 agent.shutdown().await;
             }
             let mut state = session.state.lock().await;
-            self.finish_edits(&session, &mut state, None);
+            self.finish_edits(&session, &mut state, None, false);
             let _ = self.flush(&session, &mut state).await;
         }
     }
@@ -2925,6 +3059,7 @@ impl ChatService {
             // As it is now: a restricted chat's agent starts only on a local
             // model. Unreadable counts as restricted.
             mark: current.as_ref().map_or(Mark::UNKNOWN, |now| now.mark),
+            subchat: record.parent.is_some(),
         };
         // As the sandbox knows it: the hook guard and the overlap warnings
         // compare with it.
@@ -3552,6 +3687,12 @@ impl ChatService {
                     }
                     _ => None,
                 };
+                let with_parent = match kind {
+                    RequestKind::Questions { .. } if self.asks_parent(session).await => {
+                        Some(self.store.ids().new_uuid())
+                    }
+                    _ => None,
+                };
                 let reviewing = prepared
                     .as_ref()
                     .is_some_and(|policy| policy.review.is_some())
@@ -3564,12 +3705,21 @@ impl ChatService {
                     seq,
                     invocation: pending.as_ref().map(|pending| pending.invocation),
                     reviewing,
+                    with_parent,
                 });
+                // Only now: its answer may come at once, and has to find the
+                // question here.
+                let with_parent = match (with_parent, kind) {
+                    (Some(ask), RequestKind::Questions { questions }) => {
+                        self.ask_parent(session, ask, questions).await
+                    }
+                    _ => false,
+                };
                 // A call the reviewer judges waits for it, not for the
                 // user: a block's card makes the chat wait (`watch_cards`).
                 // One that just runs waits for nobody.
                 let runs = prepared.as_ref().is_some_and(|policy| policy.runs);
-                if reviewing.is_none() && !runs {
+                if reviewing.is_none() && !with_parent && !runs {
                     let _ = self.set_status(chat, ChatStatus::NeedsYou, None).await;
                 } else {
                     self.store.announce(Change::Chat(chat));
@@ -3604,12 +3754,21 @@ impl ChatService {
                 // The agent settled it (answered, or gave up on it): a card
                 // still waiting for it goes.
                 self.stop_approvals(session, Some(id)).await;
-                let none_left = {
+                let (none_left, asked) = {
                     let mut live = lock(&session.live);
+                    let asked = live
+                        .open_requests
+                        .iter()
+                        .find(|r| r.id == id.0)
+                        .and_then(|r| r.with_parent);
                     live.open_requests.retain(|r| r.id != id.0);
                     // One the reviewer still judges doesn't wait for the user.
-                    !live.asks_the_user()
+                    (!live.asks_the_user(), asked)
                 };
+                if let Some(ask) = asked {
+                    // Answered by the user, or given up: the parent hears it.
+                    let _ = self.ask_user(chat, ask).await;
+                }
                 if none_left
                     && self
                         .record(chat)
@@ -3627,9 +3786,6 @@ impl ChatService {
                     let mut live = lock(&session.live);
                     live.open_requests.clear();
                     live.reviewing_tools.clear();
-                }
-                if matches!(outcome, TurnOutcome::UsageLimit { .. }) {
-                    self.worker_limit(chat).await;
                 }
                 let status = match outcome {
                     TurnOutcome::Completed => ChatStatus::Idle,
@@ -3661,7 +3817,7 @@ impl ChatService {
                     for hooks in hooks {
                         state.transcript.add_marker(hooks);
                     }
-                    self.finish_edits(session, &mut state, Some(status));
+                    self.finish_edits(session, &mut state, Some(status), lost);
                     let _ = self.flush(session, &mut state).await;
                     (queued, state.base + state.transcript.rows().len() as u64)
                 };
@@ -4298,7 +4454,7 @@ impl ChatService {
             for hooks in hooks {
                 state.transcript.add_marker(hooks);
             }
-            self.finish_edits(session, &mut state, Some(status));
+            self.finish_edits(session, &mut state, Some(status), false);
             let _ = self.flush(session, &mut state).await;
         }
         self.update_live(session).await;
@@ -4311,22 +4467,45 @@ impl ChatService {
         session: &Session,
         state: &mut SessionState,
         status: Option<ChatStatus>,
+        lost: bool,
     ) {
         self.end_pulse(session);
         if state.edit_turn.is_none() && (state.unsaved_activity.is_some() || status.is_none()) {
             return;
         }
+        let mut report = None;
         let entries = state.edit_turn.take().map_or_else(Vec::new, |audit| {
             let first = (audit.first_seq - state.base - 1) as usize;
+            let rows = &state.transcript.rows()[first..];
+            let began = state.started.get(&first).copied();
+            let mut turn = subchats::turn_report(
+                rows,
+                session.kind,
+                status.unwrap_or(ChatStatus::Stopped),
+                audit.first_seq == 1,
+                began.map(|began| self.store.now_ms().saturating_sub(began)),
+            );
+            turn.goes_on = audit.goes_on;
+            turn.held = lost
+                || (session.stopping.load(Ordering::SeqCst)
+                    && matches!(
+                        status,
+                        Some(ChatStatus::Stopped | ChatStatus::Failed) | None
+                    ));
+            report = Some(turn);
             audit.entries(
-                &state.transcript.rows()[first..],
+                rows,
                 session.chat,
                 session.project,
                 session.kind,
                 self.store.device_hex(),
             )
         });
-        state.unsaved_activity = Some(PendingEditLog { entries, status });
+        state.unsaved_activity = Some(PendingEditLog {
+            entries,
+            status,
+            report,
+        });
     }
 
     async fn begin_edits(
@@ -4346,6 +4525,8 @@ impl ChatService {
             mode,
             input: input.map_or_else(|| invocation.to_string(), |input| input.0.to_string()),
             trigger,
+            goes_on: start.is_some_and(|(start, _)| start.attempt.is_some())
+                || session.stopping.load(Ordering::SeqCst),
         };
         lock(&session.approvals).accepting = true;
         session.steer_waits.store(true, Ordering::SeqCst);
@@ -4387,6 +4568,7 @@ impl ChatService {
         let turn_start = start
             .and_then(|(_, extra)| extra)
             .map(|(start, text)| (start.clone(), text.to_owned()));
+        let goes_on = start.is_some_and(|(audit, _)| audit.goes_on);
         let start = start
             .map(|(audit, _)| serde_json::to_string(audit))
             .transpose()
@@ -4430,18 +4612,18 @@ impl ChatService {
                     turns::dequeue(ctx, chat, id)?;
                 }
                 if let Some(log) = activity {
-                    edit_audit::finish(ctx, chat, log.entries)?;
-                    if let Some(status) = log.status {
-                        chats::set_status(ctx, chat, status, Some(true))?;
-                        if status != ChatStatus::Idle {
-                            turns::leave_turn(ctx, chat)?;
-                        }
-                    }
+                    subchats::store_log(ctx, chat, log)?;
                 }
                 if let Some((start, text)) = &turn_start {
                     start.store(ctx, chat, text)?;
                 }
                 if let Some(json) = start {
+                    // Its turn reports for the one it goes on with.
+                    if goes_on {
+                        aitvaras_store::subchats::drop_held(ctx, chat)?;
+                    } else {
+                        aitvaras_store::subchats::send_held(ctx, chat, false)?;
+                    }
                     chats::set_edit_audit(ctx, chat, Some(&json))?;
                     chats::set_status(ctx, chat, ChatStatus::Running, Some(false))?;
                 }
@@ -4590,6 +4772,7 @@ impl ChatService {
         self.read(move |store| store.read(|conn| chats::get(conn, chat)))
             .await?
             .ok_or(ChatError::NotFound("chat"))
+            .map(|record| record.at(self.store.now_ms()))
     }
 
     async fn read<T: Send + 'static>(

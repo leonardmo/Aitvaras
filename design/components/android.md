@@ -150,7 +150,9 @@ The one entry for everything the user wants done.
   lock before the age, as in the sidebar.
 - A project's "+" opens the start page on that project.
 - **Subchats** are indented below their parent as in the sidebar. The chevron is a
-  48 dp target at the end of the row; folded, the number stands beside it.
+  48 dp target at the end of the row; folded, the number stands beside it, and the
+  row's line says whose status it shows ("Subchat needs you: Check the migration"),
+  because a phone has no tooltip.
 - **Long press** opens the row's menu as a sheet, with the same entries as on
   the Mac: Rename, Choose glyph, Move to…, Allow cloud models… (restricted
   chats), Archive, Delete…. On a project it
@@ -215,6 +217,9 @@ The one entry for everything the user wants done.
   with two differences for the small screen: it starts folded to its one line, and
   its rows are `layout.rowHeightTouch` high with the step below the title. **Stop
   All** is in the open strip and in the chat's menu.
+- **A subchat's card in its parent** has the subchat's glyph and name on a line of
+  its own, 48 dp high, above the card's title: a link inside a line of text would be
+  too small to press.
 - **New subchat** in the chat's menu opens the start page's composer with the
   parent's name above it; Send starts the subchat and opens it.
 - **Device away:** after four seconds the chat shows its copy, and goes back to

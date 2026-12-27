@@ -222,7 +222,7 @@ const inventory = [
     ['Sidebar with projects and chats', C, 'shell', 'in the app'],
     ['Row marks: copy, other device, offline, moving, kept awake', N, 'rows', 'in the app'],
     ['Archived chats, project menu, chat menu, rename, new project', N, 'rows', 'in the app'],
-    ['Subchats: sidebar, strip above the composer, cards in the parent', N, 'subchats', 'planned'],
+    ['Subchats: sidebar, strip above the composer, cards in the parent', N, 'subchats', 'in the app'],
     ['Chat header: agent, device, branch, “Outside the sandbox”, “Local models only”', N, 'header', 'in the app'],
     ['Error bar, notifications, “needs an update”, sign-in finished page', N, 'notices', 'in the app'],
   ]],
@@ -292,7 +292,7 @@ export function addSurfaces(helpers) {
       <div class="show-more">Show more (4)</div><div class="show-more">${icon('chevronRight', { size: 11 })}Archived (12)</div></div>
       <div class="folder-head">${icon('folderPlus', { size: 15 })}${field('', 'Project name', 'grow focus')}</div>`)}
       ${lbl('From the top: hover on a project; a chat on another device; a copy whose device is offline; moving; keeping the Mac awake; renaming; a new project.')}</div>
-    <div class="s-menus">${lbl('A chat')}${menu([{ label: 'New Subchat', icon: 'compose' }, { label: 'Rename', icon: 'pencil' }, { label: 'Choose Glyph…', icon: 'sparkle' }, { label: 'Move to', icon: 'moveTo', end: '›' }, { label: 'Archive', icon: 'archive' }, '-', { label: 'Delete…', icon: 'trash', danger: true }], { width: 190 })}
+    <div class="s-menus">${lbl('A chat')}${menu([{ label: 'New Subchat', icon: 'compose' }, { label: 'Stop All', icon: 'stop' }, '-', { label: 'Rename', icon: 'pencil' }, { label: 'Choose Glyph…', icon: 'sparkle' }, { label: 'Move to', icon: 'moveTo', end: '›' }, { label: 'Archive', icon: 'archive' }, '-', { label: 'Delete…', icon: 'trash', danger: true }], { width: 190 })}
       ${lbl('A project')}${menu([{ label: 'New Chat', icon: 'compose' }, { label: 'Rename', icon: 'pencil' }, { label: 'Choose Icon…', icon: 'sparkle' }, { label: 'Project Settings…', icon: 'settings' }, { label: 'Show in Finder', icon: 'folder' }], { width: 190 })}
       ${lbl('A copy of a chat')}${menu([{ label: 'Continue Here', icon: 'arrowRight' }], { width: 190 })}</div>
   </div>`));

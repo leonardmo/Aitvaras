@@ -79,3 +79,7 @@ extension PatchFeed: McpServersListener where Patch == McpServersPatch {
 extension PatchFeed: MemoryListener where Patch == MemoryPatch {
     public func onPatches(patches: [MemoryPatch]) { forward(patches) }
 }
+
+extension PatchFeed: SubchatsListener where Patch == SubchatsPatch {
+    public func onPatches(patches: [SubchatsPatch]) { forward(patches) }
+}

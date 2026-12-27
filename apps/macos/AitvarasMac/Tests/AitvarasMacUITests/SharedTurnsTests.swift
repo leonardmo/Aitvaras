@@ -16,6 +16,48 @@ final class SharedTurnsTests: XCTestCase {
         let stuck: [Stuck]
         let requests: [Request]
         let proposals: [Proposal]
+        let subchatList: [SubchatList]
+        let strip: [Strip]
+        let starts: [Start]
+    }
+
+    private struct SubchatList: Decodable {
+        struct Chat: Decodable {
+            let id: String
+            let parent: String?
+            let state: String
+            let archived: Bool?
+        }
+        let name: String
+        let chats: [Chat]
+        let folded: [String]?
+        let rows: [String]
+        let status: String?
+    }
+
+    private struct Strip: Decodable {
+        struct Subchat: Decodable {
+            let id: String
+            let state: String
+            let stuck: Bool?
+            let proposalWaits: Bool?
+            let urgency: UInt32
+        }
+        let name: String
+        let subchats: [Subchat]
+        let title: String
+        let shown: [String]
+        let more: String?
+        let stopAll: Bool
+    }
+
+    private struct Start: Decodable {
+        let name: String
+        let state: String
+        let subchat: String?
+        let title: String
+        let button: String?
+        let waits: Bool
     }
 
     private struct Stuck: Decodable {
@@ -222,6 +264,73 @@ final class SharedTurnsTests: XCTestCase {
             let view = ProposalView(
                 id: "p", revision: 1, status: proposal.status, mayRepeat: false, changes: [], fields: [], servers: servers)
             XCTAssertEqual(view.waits, proposal.waits, proposal.name)
+        }
+    }
+
+    private func chat(
+        _ id: String, _ state: String, parent: String? = nil, archived: Bool = false, stuck: Bool = false
+    ) throws -> PlacedChat {
+        let states: [String: ChatState] = [
+            "running": .running, "needsYou": .needsYou, "finished": .finished, "failed": .failed, "seen": .seen,
+        ]
+        var chat = GallerySample.chat(id, id, "bug", try XCTUnwrap(states[state]), parent: parent).chat
+        chat.archived = archived
+        chat.stuck = stuck ? .silent : nil
+        return PlacedChat(place: .mac, chat: chat)
+    }
+
+    func testSubchatsStandUnderTheirParent() throws {
+        let lists = try cases().subchatList
+        XCTAssertFalse(lists.isEmpty)
+        for list in lists {
+            let chats = try list.chats.map { try chat($0.id, $0.state, parent: $0.parent, archived: $0.archived ?? false) }
+            let nodes = ChatNode.visible(
+                ChatNode.tree(chats.filter { !$0.chat.archived }), showAll: false, selected: nil)
+            var status: String?
+            let rows = nodes.flatMap { node -> [String] in
+                let id = node.chat.chat.id
+                guard list.folded?.contains(id) == true else { return [id] + node.subchats.map { "> \($0.chat.id)" } }
+                status = node.status()?.text
+                return ["\(id) (\(node.subchats.count))"]
+            }
+            XCTAssertEqual(rows, list.rows, list.name)
+            XCTAssertEqual(status, list.status, list.name)
+        }
+    }
+
+    func testTheStripSaysTheSame() throws {
+        let strips = try cases().strip
+        XCTAssertFalse(strips.isEmpty)
+        for strip in strips {
+            let rows = try strip.subchats.map {
+                var chat = try chat($0.id, $0.state, stuck: $0.stuck ?? false).chat
+                chat.proposalWaits = $0.proposalWaits ?? false
+                return PlacedSubchat(
+                    place: .mac,
+                    row: SubchatRow(
+                        chat: chat, step: "", urgency: $0.urgency,
+                        sinceMs: nil, cards: [], approvals: [], proposals: []))
+            }
+            let model = SubchatStripModel(subchats: Subchats.merged(rows))
+            XCTAssertEqual(model.title, strip.title, strip.name)
+            XCTAssertEqual(model.shown.map(\.id), strip.shown, strip.name)
+            XCTAssertEqual(model.more, strip.more, strip.name)
+            XCTAssertEqual(model.canStop, strip.stopAll, strip.name)
+        }
+    }
+
+    func testAStartSaysTheSame() throws {
+        let states: [String: WorkerState] = [
+            "draft": .draft, "waiting": .waiting, "starting": .starting, "started": .started, "failed": .failed,
+        ]
+        let starts = try cases().starts
+        XCTAssertFalse(starts.isEmpty)
+        for start in starts {
+            let card = SubchatStart(
+                card: GallerySample.start(try XCTUnwrap(states[start.state])), subchat: start.subchat)
+            XCTAssertEqual(card.title, start.title, start.name)
+            XCTAssertEqual(card.action?.rawValue, start.button, start.name)
+            XCTAssertEqual(card.waits, start.waits, start.name)
         }
     }
 

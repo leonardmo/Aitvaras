@@ -33,7 +33,7 @@ enum GallerySample {
             marks: { RowMarks(draft: $0.chat.id == "c5") }, now: now)
     }
 
-    private static func project(_ id: String, _ name: String, _ glyph: String, _ chats: [PlacedChat]) -> SidebarModel.Project {
+    static func project(_ id: String, _ name: String, _ glyph: String, _ chats: [PlacedChat]) -> SidebarModel.Project {
         SidebarModel.Project(
             row: ProjectRow(
                 id: id, name: name, isGeneral: false, folder: nil, mode: nil, storage: nil, runsOn: nil,
@@ -41,8 +41,8 @@ enum GallerySample {
             chats: chats)
     }
 
-    private static func chat(
-        _ id: String, _ title: String, _ glyph: String, _ state: ChatState, days: Double = 0
+    static func chat(
+        _ id: String, _ title: String, _ glyph: String, _ state: ChatState, days: Double = 0, parent: String? = nil
     ) -> PlacedChat {
         PlacedChat(
             place: .mac,
@@ -50,6 +50,6 @@ enum GallerySample {
                 id: id, projectId: "", title: title, glyph: glyph, archived: false, agentTitle: "Claude Code",
                 state: state, unseen: false,
                 updatedMs: UInt64((now.timeIntervalSince1970 - days * 86_400 - 60) * 1000), mode: .auto,
-                sandboxed: true, continuedFrom: nil, continuedAs: [], worktree: nil, keepAwake: false))
+                sandboxed: true, continuedFrom: nil, continuedAs: [], worktree: nil, keepAwake: false, parent: parent))
     }
 }

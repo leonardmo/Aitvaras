@@ -1443,8 +1443,8 @@ background process, or a job that runs on a schedule or a trigger.
   with a screen can switch it off.
 - **The used device decides.** It keeps the list in its own database, never in
   the synced log, and checks it for every request. What a device without the
-  yes still gets is a short list in one place in the code, plus the reports,
-  questions and proposals of a subchat the user started there to its parent; everything
+  yes still gets is a short list in one place in the code, plus what a subchat the user started
+  there tells its parent: reports, questions, proposals and ordinary messages; everything
   else, also what is added later, is refused. Changes pass the policy and are
   logged (D14).
 - Switching it off ends what that device watches there at once. Turns it

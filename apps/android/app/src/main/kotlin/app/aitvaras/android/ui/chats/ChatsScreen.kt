@@ -1,5 +1,11 @@
 package app.aitvaras.android.ui.chats
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.sizeIn
+import uniffi.aitvaras_viewmodels.ProjectStatus
+import app.aitvaras.android.session.ChatSet
+import androidx.compose.ui.platform.LocalContext
+import android.content.Context
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -66,6 +72,7 @@ import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.chat.RestrictedChat
+import app.aitvaras.android.ui.chat.steady
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.dot
 import app.aitvaras.android.ui.drawable
@@ -81,6 +88,7 @@ import uniffi.aitvaras_viewmodels.DeviceLink
 @Composable
 fun ChatsScreen(session: Session) {
     val folders = chatFolders(session.projects.rows, session.allChats.filterNot { it.chat.archived })
+    val folded = rememberChatSet(ChatSet.FOLDED)
     var closed by rememberSaveable { mutableStateOf(listOf<String>()) }
     var everything by rememberSaveable { mutableStateOf(listOf<String>()) }
     var menu by remember { mutableStateOf<ChatOnDevice?>(null) }
@@ -94,26 +102,30 @@ fun ChatsScreen(session: Session) {
             EmptyState("No chats yet", "Press the dragon to start one, or start it on your Mac. It shows up on both.", Modifier.animateItem())
         } else for (folder in folders) {
             val open = folder.id !in closed
-            val rows = if (!open) emptyList() else if (folder.id in everything) folder.chats else folder.recent
-            val more = open && folder.recent.size < folder.chats.size
+            val (all, recent) = folder.all to folder.recent
+            val rows = if (!open) emptyList() else (if (folder.id in everything) all else recent).flatMap { node ->
+                val fold = if (node.subchats.isEmpty()) null else SubchatFold(node.subchats.size, node.row.chat.id in folded, node.status(session.foldedStatus))
+                listOf(ListedChat(node.row, fold)) + if (fold?.closed == true) emptyList() else node.subchats.map { ListedChat(it, below = true) }
+            }
+            val more = open && recent.size < all.size
             item(key = "project ${folder.id}") {
                 FolderRow(folder, open, Modifier.animateItem().boxSlice(first = true, last = rows.isEmpty()), { session.startNewChat(folder.id) }, { projectMenu = folder.id }) {
                     closed = toggled(closed, folder.id)
                 }
             }
-            itemsIndexed(rows, key = { _, it -> "chat ${it.device} ${it.chat.id}" }) { index, row ->
+            itemsIndexed(rows, key = { _, it -> "chat ${it.row.device} ${it.row.chat.id}" }) { index, (row, fold, below) ->
                 ChatRow(
-                    row, Modifier.animateItem().boxSlice(last = index == rows.lastIndex && !more), start = CHAT_INDENT, menu = if (row.copy) null else ({ menu = row }),
-                    draft = row.chat.id in session.drafts.chats,
+                    row, Modifier.animateItem().boxSlice(last = index == rows.lastIndex && !more), start = if (below) SUBCHAT_INDENT else CHAT_INDENT, menu = if (row.copy) null else ({ menu = row }),
+                    draft = row.chat.id in session.drafts.chats, fold = fold, toggleFold = { folded.toggle(row.chat.id) },
                 ) { session.open(row) }
             }
             if (more) item(key = "more ${folder.id}") {
-                val all = folder.id in everything
+                val everyOne = folder.id in everything
                 Box(
                     Modifier.animateItem().boxSlice(last = true).fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg)).clickable(role = Role.Button) { everything = toggled(everything, folder.id) }
                         .heightIn(min = T.Control.touch).padding(start = NAME_INDENT, end = T.Space.md),
                     contentAlignment = Alignment.CenterStart,
-                ) { Text(if (all) "Show less" else "Show more", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
+                ) { Text(if (everyOne) "Show less" else "Show more", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
             }
             item(key = "end ${folder.id}") { Spacer(Modifier.height(T.Space.sm)) }
         }
@@ -136,6 +148,20 @@ fun ChatsScreen(session: Session) {
 /** Where a project's name starts, and below it its chats' glyphs, which stand in a wider frame than its icon. */
 private val NAME_INDENT = T.Space.sm + 20.dp + T.Space.sm
 private val CHAT_INDENT = NAME_INDENT - 4.dp
+
+/** A subchat's glyph starts where its parent's title does. */
+private val SUBCHAT_INDENT = CHAT_INDENT + 28.dp + T.Space.md
+
+/** A parent's chevron: how many subchats it has, and what it shows for them while they are folded. */
+class SubchatFold(val count: Int, val closed: Boolean, val status: ProjectStatus?)
+
+private data class ListedChat(val row: ChatOnDevice, val fold: SubchatFold? = null, val below: Boolean = false)
+
+@Composable
+internal fun rememberChatSet(key: String): ChatSet {
+    val context = LocalContext.current
+    return remember(key) { ChatSet(context.getSharedPreferences("subchats", Context.MODE_PRIVATE), key) }
+}
 
 /** A row's part of its project's box (shell-and-sidebar.md, "Projects as boxes"). The corners follow those of the rows inside. */
 @Composable
@@ -195,32 +221,54 @@ val ChatOnDevice.line: String
 @Composable
 fun ChatRow(
     row: ChatOnDevice, modifier: Modifier = Modifier, line: AnnotatedString = AnnotatedString(row.line), plain: Boolean = false, start: Dp = T.Space.md,
-    menu: (() -> Unit)? = null, draft: Boolean = false, onClick: () -> Unit,
+    menu: (() -> Unit)? = null, draft: Boolean = false, fold: SubchatFold? = null, toggleFold: () -> Unit = {}, onClick: () -> Unit,
 ) {
     // Large text needs the room; nothing is cut then.
     val lines = if (LocalDensity.current.fontScale > 1.3f) 3 else 1
     val away = !row.isLive
-    val needs = row.chat.dot == DotState.NeedsYou && !away && !plain
+    // A parent whose device is away still shows for its subchats elsewhere.
+    val folded = fold?.takeIf { it.closed }?.status
+    val dot = folded?.kind?.dot ?: row.chat.dot
+    val dim = away && folded == null
+    val needs = dot == DotState.NeedsYou && !dim && !plain
     val radius = T.Radius.lg
     val quiet = if (needs) T.Color.Text.onNeedsYou() else T.Color.Text.secondary()
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(radius)).then(if (needs) Modifier.needsYouRow(radius) else Modifier)
             .combinedClickable(role = Role.Button, onLongClickLabel = if (menu == null) null else "Chat menu", onLongClick = menu, onClick = onClick)
-            .heightIn(min = T.Layout.rowHeightTouch).padding(start = start, end = T.Space.md, top = T.Space.sm, bottom = T.Space.sm),
+            .heightIn(min = T.Layout.rowHeightTouch).padding(start = start, end = if (fold == null) T.Space.md else 0.dp, top = T.Space.sm, bottom = T.Space.sm),
         horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChatGlyph(AitvarasGlyph.of(row.chat.glyph).drawable, if (plain) DotState.Seen else row.chat.dot, dim = away)
+        ChatGlyph(AitvarasGlyph.of(row.chat.glyph).drawable, if (plain) DotState.Seen else dot, dim = dim)
         Column(Modifier.weight(1f)) {
             Text(
                 row.chat.title, color = T.Color.Text.primary(), maxLines = lines, overflow = TextOverflow.Ellipsis,
                 style = TypeRole.Row.style(if (row.chat.unseen && !plain) T.FontWeight.semibold else T.FontWeight.medium),
             )
-            Text(line, color = quiet, maxLines = lines, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
+            // What a tooltip says on the Mac.
+            Text(folded?.let { AnnotatedString(it.text) } ?: line, color = quiet, maxLines = lines, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
         }
         if (draft) Symbol(R.drawable.sym_edit, label = "Unsent draft", tint = quiet, size = 14.dp)
         if (row.chat.restricted) Symbol(R.drawable.sym_lock, Modifier.semantics { contentDescription = RestrictedChat.LABEL }, tint = quiet, size = 14.dp)
         if (row.copy) Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 14.dp)
         Text(shortAge(row.chat.updatedMs), color = quiet, style = TypeRole.Footnote.style())
+        if (fold != null) FoldButton(fold.closed, if (fold.closed) "${fold.count}" else null, "Subchats of ${row.chat.title}", quiet, toggleFold)
+    }
+}
+
+/** A chevron that opens what stands below it; closed, with how much that is. */
+@Composable
+internal fun FoldButton(closed: Boolean, count: String?, label: String, tint: Color, toggle: () -> Unit) {
+    val turn by animateFloatAsState(if (closed) 0f else 90f, Motion.snappy(), label = "chevron")
+    Row(
+        Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = toggle).sizeIn(minWidth = T.Control.touch, minHeight = T.Control.touch).semantics(mergeDescendants = true) {
+            contentDescription = label
+            stateDescription = if (closed) "Folded" else "Open"
+        },
+        horizontalArrangement = Arrangement.spacedBy(T.Space.xxs, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (count != null) Text(count, color = tint, style = TypeRole.Footnote.style().steady())
+        Symbol(R.drawable.sym_chevron_right, Modifier.rotate(turn), tint = tint, size = T.Icon.frameSm)
     }
 }
 

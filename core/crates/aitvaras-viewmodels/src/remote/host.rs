@@ -172,6 +172,11 @@ impl ApprovalsListener for Forward {
         self.push(patches);
     }
 }
+impl crate::SubchatsListener for Forward {
+    fn on_patches(&self, patches: Vec<crate::SubchatsPatch>) {
+        self.push(patches);
+    }
+}
 impl crate::settings::SettingsListener for Forward {
     fn on_patches(&self, patches: Vec<crate::settings::SettingsPatch>) {
         self.push(patches);
@@ -222,6 +227,7 @@ fn new_chat(project: String, agent: AgentPick, text: String, mode: Option<ChatMo
         model: None,
         effort: None,
         worktree: false,
+        parent: None,
     }
 }
 
@@ -434,6 +440,10 @@ impl ScreenHost {
                     Err(error) => return failed(error),
                 }
             }
+            ScreenSpec::Subchats { parent } => match core.subscribe_subchats(&parent, forward) {
+                Ok(screen) => Handle::Plain(screen),
+                Err(error) => return failed(error),
+            },
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
             ScreenSpec::Device => Handle::Task(tokio::spawn(supervised({
                 let (logins, store) = (self.logins.clone(), core.store().clone());
@@ -593,12 +603,14 @@ impl ScreenHost {
                 worktree,
                 transfer,
                 attachments,
+                parent,
                 attempt,
             } => {
                 let chat = NewChat {
                     model,
                     effort,
                     worktree,
+                    parent,
                     ..new_chat(project, AgentPick::new(agent, account), text, mode)
                 };
                 let files = Some((transfer, attachments));
@@ -762,6 +774,9 @@ impl ScreenHost {
                     .await?;
                 Reply::Done
             }
+            Action::StopAll { chat } => Reply::Stopped {
+                unreachable: core.stop_all(&chat).await?,
+            },
             Action::DecideWorker { creator, id, edit } => {
                 core.worker_decision(&creator, &id, edit, Some(from))
                     .await?;
@@ -1203,6 +1218,7 @@ mod conversation_tests {
                 summary: "Delivered".into(),
                 detail: "Body".into(),
                 cancellable: false,
+                subchat: None,
             },
         };
         TranscriptListener::on_patches(&forward, vec![TranscriptPatch::Append { rows: vec![row] }]);

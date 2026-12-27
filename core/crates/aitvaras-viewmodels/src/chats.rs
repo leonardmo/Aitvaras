@@ -120,6 +120,10 @@ pub enum DraftPlace {
     NewChat {
         project: Option<String>,
     },
+    /// A subchat of `parent` not started yet.
+    NewSubchat {
+        parent: String,
+    },
 }
 
 impl From<drafts::Place> for DraftPlace {
@@ -130,6 +134,9 @@ impl From<drafts::Place> for DraftPlace {
             },
             drafts::Place::NewChat(project) => DraftPlace::NewChat {
                 project: (project != ProjectId::GENERAL).then(|| project.to_string()),
+            },
+            drafts::Place::NewSubchat(parent) => DraftPlace::NewSubchat {
+                parent: parent.to_string(),
             },
         }
     }
@@ -285,6 +292,15 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub stuck: Option<crate::StuckKind>,
+    /// The chat this one is a subchat of (#595). An older peer sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub parent: Option<String>,
+    /// The highest mode a subchat can have now: its parent's. `None` in any
+    /// other chat and in a copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub mode_limit: Option<ChatMode>,
 }
 
 /// One model an agent CLI offers on this device (#282), for the Model chip.
@@ -432,6 +448,8 @@ impl From<&ChatRecord> for ChatSummary {
             restricted: record.mark.restricted,
             proposal_waits: false,
             stuck: None,
+            parent: record.parent.as_ref().map(|parent| parent.chat.to_string()),
+            mode_limit: None,
         }
     }
 }
@@ -485,6 +503,23 @@ fn patches(previous: Option<&Vec<ChatSummary>>, rows: &[ChatSummary]) -> Vec<Cha
     }
 }
 
+/// One of this device's own chats as the list shows it. `record`: as it
+/// counts now ([`ChatRecord::at`]).
+pub(crate) fn summary(
+    conn: &rusqlite::Connection,
+    service: &aitvaras_chat::ChatService,
+    record: &ChatRecord,
+) -> Result<ChatSummary, StoreError> {
+    let mut row = ChatSummary::from(record).with_links(conn)?;
+    (row.sandboxed, row.sandbox_next) = service.sandbox(record);
+    row.proposal_waits = aitvaras_store::proposals::needs_user(conn, record.id)?;
+    row.mode_limit = record.parent.as_ref().map(|p| p.state.mode.into());
+    if record.status == ChatStatus::Running {
+        row.stuck = service.live(record.id).stuck.map(|stuck| stuck.kind.into());
+    }
+    Ok(row)
+}
+
 impl Screen for ChatsScreen {
     type Request = ();
     type State = Vec<ChatSummary>;
@@ -502,6 +537,7 @@ impl Screen for ChatsScreen {
         previous: Option<&Vec<ChatSummary>>,
         _changes: &[Change],
     ) -> Result<(Vec<ChatSummary>, Vec<ChatsPatch>), StoreError> {
+        let now = store.now_ms();
         let rows: Vec<ChatSummary> = store.read(|conn| {
             let worktrees: std::collections::HashMap<_, _> = worktrees::list(conn)?
                 .into_iter()
@@ -509,21 +545,12 @@ impl Screen for ChatsScreen {
                 .collect();
             let awake = turns::keep_awake_chats(conn)?;
             chats::list(conn)?
-                .iter()
+                .into_iter()
                 .map(|record| {
-                    let mut row = ChatSummary {
-                        worktree: worktrees.get(&record.id).map(ChatWorktree::from),
-                        ..ChatSummary::from(record)
-                    }
-                    .with_links(conn)?;
-                    (row.sandboxed, row.sandbox_next) = self.service.sandbox(record);
+                    let record = record.at(now);
+                    let mut row = summary(conn, &self.service, &record)?;
+                    row.worktree = worktrees.get(&record.id).map(ChatWorktree::from);
                     row.keep_awake = awake.contains(&record.id);
-                    row.proposal_waits =
-                        aitvaras_store::proposals::has_unresolved(conn, record.id)?;
-                    if record.status == ChatStatus::Running {
-                        let stuck = self.service.live(record.id).stuck;
-                        row.stuck = stuck.map(|stuck| stuck.kind.into());
-                    }
                     Ok(row)
                 })
                 .collect()

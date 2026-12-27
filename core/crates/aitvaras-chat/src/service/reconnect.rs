@@ -270,20 +270,25 @@ impl ChatService {
         let Ok(record) = self.record(session.chat).await else {
             return;
         };
-        if record.status != ChatStatus::Failed {
-            return;
-        }
-        {
+        let holds = record.status == ChatStatus::Failed && {
             let mut pulse = lock(&session.pulse);
-            if pulse.outage.stopped {
-                return;
+            let holds = !pulse.outage.stopped;
+            if holds {
+                pulse.outage.held = Some(Held {
+                    opened,
+                    revision: record.stop_revision,
+                    since: Instant::now(),
+                });
+                lock(&session.live).continues = true;
             }
-            pulse.outage.held = Some(Held {
-                opened,
-                revision: record.stop_revision,
-                since: Instant::now(),
-            });
-            lock(&session.live).continues = true;
+            holds
+        };
+        if !holds {
+            // Our own stop, to go on: what follows it decides.
+            if !lock(&session.pulse).outage.ours {
+                self.settle_held(session.chat, record.stop_revision).await;
+            }
+            return;
         }
         self.network_wanted.notify_one();
         self.store.announce(Change::Chat(session.chat));
@@ -300,7 +305,7 @@ impl ChatService {
     /// What "Stop and continue" does, for an agent that lost its connection
     /// without noticing.
     async fn restart(self: &Arc<Self>, session: &Arc<Session>) {
-        let Some(_done) = Stopping::begin(session) else {
+        let Some(done) = Stopping::begin(session) else {
             return;
         };
         let background = session.agent().is_some_and(|a| a.works_in_background());
@@ -317,6 +322,12 @@ impl ChatService {
         }
         let _ = self.stop_then_go_on(session, true).await;
         lock(&session.pulse).outage.ours = false;
+        drop(done);
+        // The user's Stop came first, and the turn that ended in between left
+        // its report to us. Nothing waits after a stop of ours.
+        if lock(&session.pulse).outage.stopped {
+            self.settle_held(session.chat, -1).await;
+        }
     }
 
     async fn go_on_after(self: &Arc<Self>, session: &Arc<Session>) {
@@ -346,17 +357,28 @@ impl ChatService {
                 lock(&session.pulse).outage.ours = false;
                 drop(_sending);
                 self.release_held(session);
+                self.settle_held(session.chat, held.revision).await;
                 return;
             }
         }
         if let Ok(Some(stop)) = self.go_on(session, held.opened, held.revision, true).await {
             self.restate_stop(session, stop, true).await;
+            // Its message waits at a handover card, so nothing goes on yet.
+            let record = self.record(session.chat).await;
+            if let Ok(record) = record
+                && self.held_for_handover(&record).await.unwrap_or(false)
+            {
+                self.settle_held(session.chat, held.revision).await;
+            }
+        } else {
+            self.settle_held(session.chat, held.revision).await;
         }
         lock(&session.pulse).outage.ours = false;
         self.release_held(session);
     }
 
     async fn say_gave_up(&self, session: &Session, body: &str) {
+        self.report_gave_up(session.chat).await;
         let Ok(record) = self.record(session.chat).await else {
             return;
         };

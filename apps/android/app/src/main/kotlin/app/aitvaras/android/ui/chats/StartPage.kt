@@ -82,8 +82,8 @@ fun StartPage(session: Session, chat: NewChat) {
             layout(placeable.width, constraints.constrainHeight(placeable.height + low)) { placeable.place(0, 0) }
         },
     ) {
-        GlassAction(R.drawable.sym_close, "Close", null, Modifier.padding(start = 10.dp), session::leaveNewChat)
-        val hits = QuickHits.of(session, chat)
+        GlassAction(R.drawable.sym_close, "Close", null, Modifier.padding(start = 10.dp), session::backFromNewChat)
+        val hits = if (chat.parent == null) QuickHits.of(session, chat) else emptyList()
         BoxWithConstraints(Modifier.weight(1f)) {
             Column(Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = Dock.edge)) {
                 if (hits.isEmpty()) Options(session, chat) else {
@@ -92,7 +92,7 @@ fun StartPage(session: Session, chat: NewChat) {
                 }
             }
         }
-        Destinations(session, chat)
+        if (chat.parent == null) Destinations(session, chat)
     }
 }
 
@@ -118,7 +118,10 @@ private fun ColumnScope.Options(session: Session, chat: NewChat) {
         Modifier.weight(1f).fillMaxWidth().padding(horizontal = T.Space.md, vertical = T.Space.lg), Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
         Alignment.CenterHorizontally,
     ) {
-        Text("What should happen in ${chat.project.name}?", color = T.Color.Text.primary(), textAlign = TextAlign.Center, style = TypeRole.Title2.style(T.FontWeight.bold))
+        chat.parent?.let {
+            Text("Subchat of ${it.chat.title}", color = T.Color.Text.secondary(), textAlign = TextAlign.Center, style = TypeRole.Body.style(T.FontWeight.medium))
+        }
+        Text(if (chat.parent == null) "What should happen in ${chat.project.name}?" else "What should the subchat do?", color = T.Color.Text.primary(), textAlign = TextAlign.Center, style = TypeRole.Title2.style(T.FontWeight.bold))
         chat.problem?.let { Text(it, color = T.Color.Text.secondary(), textAlign = TextAlign.Center, style = TypeRole.Body.style()) }
         if (device != null && device.takesChats && !chat.hasFolder(device)) AitvarasButton("Choose Folder…", small = true) { picking = device }
         else if (device != null && device.isOnline && device.isBlocked) AitvarasButton("Allow…", small = true) { session.showDevice(device) }

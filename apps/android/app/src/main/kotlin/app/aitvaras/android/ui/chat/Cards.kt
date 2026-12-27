@@ -1,5 +1,7 @@
 package app.aitvaras.android.ui.chat
 
+import app.aitvaras.android.ui.DotState
+import app.aitvaras.android.ui.ChatGlyph
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,6 +71,15 @@ import uniffi.aitvaras_viewmodels.QuestionView
 /** "1 of 3" in the head of a card, where several wait in one chat. */
 val LocalCardCount = compositionLocalOf<String?> { null }
 
+/** Whose card it is, where a subchat's card shows in its parent (transcript-and-cards.md, "Subchats"). */
+class CardSource(@param:DrawableRes val glyph: Int, val title: String, val open: () -> Unit)
+
+val LocalCardSource = compositionLocalOf<CardSource?> { null }
+
+/** "Needs you, from the subchat Check the migration: Run a command". */
+internal fun cardLabel(title: String, waits: Boolean, source: CardSource?) =
+    if (!waits) title else if (source == null) "Needs you: $title" else "Needs you, from the subchat ${source.title}: $title"
+
 enum class CardTone { NeedsYou, Risk, Quiet }
 
 /** [needsReady]: only once the card is filled in. A no never is. */
@@ -102,10 +113,11 @@ fun AskCard(
         }
     }
     val waits = tone != CardTone.Quiet
+    val source = LocalCardSource.current
     val shape = RoundedCornerShape(CARD)
     Column(
         modifier.fillMaxWidth().surface(Surfaces.card(), CARD).then(if (waits) Modifier.needsYouCard(tone == CardTone.Risk, CARD) else Modifier).clip(shape)
-            .semantics { contentDescription = if (waits) "Needs you: $title" else title },
+            .semantics { contentDescription = cardLabel(title, waits, source) },
     ) {
         Row(
             Modifier.fillMaxWidth().then(if (open == null) Modifier else Modifier.clickable(onClickLabel = "Open the chat", role = Role.Button, onClick = open))
@@ -115,6 +127,7 @@ fun AskCard(
             CardTile(symbol, tone)
             val count = LocalCardCount.current
             Column(Modifier.weight(1f)) {
+                source?.let { SourceLink(it) }
                 if (said != null) {
                     Text(
                         listOf(title, subtitle.orEmpty()).filter { it.isNotEmpty() }.joinToString(". "), Modifier.semantics { heading() },
@@ -133,6 +146,16 @@ fun AskCard(
 }
 
 private val CARD = T.Radius.lgTouch
+
+/** The subchat's glyph and name; a press opens it. */
+@Composable
+private fun SourceLink(source: CardSource) = Row(
+    Modifier.clip(RoundedCornerShape(T.Radius.smTouch)).clickable(onClickLabel = "Open the subchat", role = Role.Button, onClick = source.open).heightIn(min = T.Control.touch),
+    horizontalArrangement = Arrangement.spacedBy(T.Space.xs), verticalAlignment = Alignment.CenterVertically,
+) {
+    ChatGlyph(source.glyph, DotState.NeedsYou)
+    Text(source.title, color = T.Color.Text.link(), style = TypeRole.Footnote.style(T.FontWeight.semibold))
+}
 
 @Composable
 private fun CardTile(@DrawableRes symbol: Int, tone: CardTone) {

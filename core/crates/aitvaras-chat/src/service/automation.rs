@@ -13,7 +13,6 @@ enum Action {
     Reconnect,
     Resume,
     Wake(Uuid),
-    Limit(ChatId),
 }
 
 #[derive(Debug)]
@@ -38,8 +37,8 @@ impl Tool for Automation {
             .upgrade()
             .ok_or_else(|| ToolError::Failed("Chat unavailable".into()))?;
         let result = match self.action {
-            Action::Limit(creator) => service.send_worker_limit(self.chat, creator).await,
-            Action::Pause | Action::Reconnect => service.pause_automation(self.chat).await,
+            Action::Pause => service.pause_automation(self.chat, false).await,
+            Action::Reconnect => service.pause_automation(self.chat, true).await,
             Action::Resume => service.resume_automation(self.chat).await,
             Action::Wake(id) => {
                 let start = TurnStart {
@@ -109,12 +108,6 @@ impl ChatService {
                 Trigger::User,
                 "Resume".to_string(),
             ),
-            Action::Limit(creator) => (
-                "worker.usage_limit",
-                "Report a worker usage limit",
-                Trigger::Event,
-                creator.to_string(),
-            ),
             Action::Wake(id) => (
                 "chat.wake",
                 "Wake for a project message",
@@ -160,46 +153,6 @@ impl ChatService {
             Ok(other) => Err(ChatError::Invalid(other.message_for_agent())),
             Err(error) => Err(ChatError::Invalid(error.to_string())),
         }
-    }
-
-    pub(super) async fn worker_limit(self: &Arc<Self>, chat: ChatId) {
-        if let Ok(Some(creator)) = self
-            .read(move |s| s.read(|c| aitvaras_store::workers::creator(c, chat)))
-            .await
-            && let Ok(record) = self.record(chat).await
-        {
-            let _ = self.automation(record, Action::Limit(creator)).await;
-        }
-    }
-
-    async fn send_worker_limit(
-        self: &Arc<Self>,
-        chat: ChatId,
-        creator: ChatId,
-    ) -> Result<(), ChatError> {
-        use aitvaras_model::conversation::{Draft, Kind, Message, Status};
-        let project = self.record(chat).await?.project;
-        let permission = self
-            .read(move |s| s.read(|c| conversation::permission(c, project, chat, creator, None)))
-            .await?
-            .ok_or(StoreError::Refused("Worker connection closed"))?;
-        let message = Message {
-            id: self.store.ids().new_uuid(),
-            source: chat,
-            project,
-            permission,
-            status: Status::Queued,
-            reported: false,
-            dispatched: false,
-            draft: Draft {
-                chat: creator,
-                kind: Kind::Info,
-                text: "Worker stopped at a usage limit.".into(),
-                wake_on_receipt: false,
-                reply_to: None,
-            },
-        };
-        self.store_message(chat, message, false).await.map(|_| ())
     }
 
     pub(super) async fn wake_conversations(self: &Arc<Self>) -> usize {

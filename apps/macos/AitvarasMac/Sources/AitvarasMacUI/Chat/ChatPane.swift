@@ -149,6 +149,10 @@ struct ChatPane: View {
             let local = session.summary(of: chat.id, on: chat.place)?.agent == .pi
             return !local && session.needsAgent(on: chat.place) ? chat.place : nil
         }
+        // A subchat starts where its parent runs.
+        if case .newSubchat(_, let place) = session.selection {
+            return session.draft.pick.choice?.agent != .pi && session.needsAgent(on: place) ? place : nil
+        }
         // A local model picked before waits for its server, which the chip says.
         guard case .newChat(let project) = session.selection, session.draft.pick.choice?.agent != .pi,
               session.needsAgent(for: project)
@@ -203,6 +207,7 @@ struct ChatPane: View {
         let id: String? = switch session.selection {
         case .newChat(let project): project ?? session.generalProjectId
         case .chat, .mirror: summary?.projectId
+        case .newSubchat: session.newSubchatParent?.chat.projectId
         case .activity, .memory, .devices, .settings, .project, .newProject: nil
         }
         return session.projects.rows.first { $0.id == id }?.name ?? (projectUnavailable ? "Unavailable project" : "General")
@@ -231,6 +236,7 @@ struct ChatPane: View {
                     Chip(text: worktree.branch, symbol: "arrow.triangle.branch", small: true)
                         .help("Own worktree: \(worktree.path)")
                 }
+                if let parent = summary.parent { ParentLink(session: session, parent: parent) }
                 ChatLinks(session: session, summary: summary, place: summaryPlace)
                 Spacer()
                 if summary.restricted {
@@ -261,6 +267,10 @@ struct ChatPane: View {
                                 .hidden()
                         }
                 }
+            } else if case .newSubchat(let parent, _) = session.selection {
+                PaneTitle(title: "New subchat", detail: projectName)
+                ParentLink(session: session, parent: parent)
+                Spacer()
             } else {
                 PaneTitle(title: "New chat", detail: projectName)
                 Spacer()
@@ -282,9 +292,27 @@ struct ChatPane: View {
                 EmptyState(title: "No messages", look: .gray)
             } else if missingAgent != nil {
                 EmptyState(title: "Add an agent to start chatting.")
+            } else if case .newSubchat = session.selection {
+                EmptyState(title: "What should the subchat do?")
             } else {
                 EmptyState(title: "What should happen in \(projectName)?")
             }
+        }
+    }
+}
+
+/// "in Fix flaky sync test": the way from a subchat to its parent.
+struct ParentLink: View {
+    let session: AppSession
+    let parent: String
+
+    var body: some View {
+        if let found = session.find(chat: parent) {
+            Button { session.select(found.selection) } label: { Text("in \(found.chat.title)") }
+                .buttonStyle(.aitvaras(.plain, size: .sm))
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .lineLimit(1)
+                .help("Open the parent chat")
         }
     }
 }
@@ -490,14 +518,16 @@ private struct TranscriptArea: View {
     private var cards: ChatCards? {
         guard showsCards, !chat.isMirror else { return nil }
         let live = follow.live
-        let worker = live.worker.flatMap { $0.creator == chat.id ? $0 : nil }
+        let subchats = live.workers.filter { $0.creator == chat.id }
         let approvals = session.allApprovals.filter { $0.place == chat.place && $0.card.chat == chat.id }
         let signIns = chat.place == .mac ? project.map(session.settings.endedSignIns) ?? [] : []
-        guard worker != nil || !live.proposals.isEmpty || !signIns.isEmpty || !approvals.isEmpty || !offered.isEmpty
+        let passedOn = SubchatCard.waiting(in: session.openSubchats.filter { session.mayAnswer(on: $0.place) })
+        guard !subchats.isEmpty || !live.proposals.isEmpty || !signIns.isEmpty || !approvals.isEmpty || !offered.isEmpty
+            || !passedOn.isEmpty
         else { return nil }
         return ChatCards(
-            session: session, chat: chat, worker: worker, proposals: live.proposals, signIns: signIns,
-            approvals: approvals, offered: offered, answerOffer: answerOffer)
+            session: session, chat: chat, subchats: subchats, proposals: live.proposals, signIns: signIns,
+            approvals: approvals, offered: offered, answerOffer: answerOffer, fromSubchats: passedOn)
     }
 
     private func answerOffer(_ review: Bool) async throws {
@@ -581,19 +611,34 @@ struct Composer: View {
     }
 
     private var newChatProject: String? {
-        if case .newChat(let project) = session.selection { project } else { nil }
+        switch session.selection {
+        case .newChat(let project): project
+        case .newSubchat: session.newSubchatParent?.chat.projectId
+        default: nil
+        }
     }
+
+    /// The chat a new subchat is written for.
+    private var parent: ChatSummary? { session.newSubchatParent?.chat }
 
     /// Where a new chat can run (this Mac first); a choice only when the
     /// project has a folder on more than one device.
-    private var places: [Place] { session.places(for: newChatProject) }
+    private var places: [Place] { parent == nil ? session.places(for: newChatProject) : [runOn] }
 
     /// The chosen place, else the project's default.
-    private var runOn: Place { session.newChatPlace(draft.pick, in: newChatProject) }
+    private var runOn: Place {
+        session.newSubchatParent?.place ?? session.newChatPlace(draft.pick, in: newChatProject)
+    }
 
     /// Why the new chat can't start where the user wants it.
     private var placeProblem: String? {
-        session.openChat == nil ? session.newChatNotice(draft.pick, in: newChatProject) : nil
+        if parent != nil { return subchatProblem }
+        return session.openChat == nil ? session.newChatNotice(draft.pick, in: newChatProject) : nil
+    }
+
+    /// A subchat runs where its parent does, so it waits for that device.
+    private var subchatProblem: String? {
+        session.isAway(runOn) ? "\(session.name(of: runOn)) can't be reached now. The message waits." : nil
     }
 
     /// A turn is in progress: Stop is offered, and Send gives the message to
@@ -608,6 +653,7 @@ struct Composer: View {
 
     private var selectedMode: ChatMode? {
         if session.openChat != nil { return openSummary?.mode }
+        if let parent { return AppSession.subchatMode(of: parent, agent: newChoice.agent, picked: draftMode?.mode) }
         return draftMode?.mode ?? session.projectMode(in: newChatProject, on: runOn, agent: newChoice.agent)
     }
 
@@ -623,9 +669,16 @@ struct Composer: View {
         let project = openSummary?.projectId ?? newChatProject
         let minutes = session.fullAccessMinutes(in: project, on: session.openChat?.place ?? runOn)
         if session.openChat != nil, let openSummary { return ModeState(chat: openSummary, minutes: minutes) }
-        return ModeState(
+        var state = ModeState(
             mode: selectedMode ?? .auto, open: draftMode?.isOpen == true, minutes: minutes,
             local: newChoice.agent == .pi)
+        if let parent {
+            // It starts in Ask or Auto (chat.md, "Subchats").
+            let full = parent.mode == .fullAccess
+            state.limit = full ? .auto : parent.mode
+            state.limitReason = full ? "Once the subchat runs" : ModeState.aboveParent(parent.mode)
+        }
+        return state
     }
 
     private var modePicker: some View {
@@ -687,8 +740,13 @@ struct Composer: View {
         let ready = staged.contains { $0.core != nil }
         let adding = staged.contains { $0.state == .staging }
         return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired
-            && (session.openChat != nil || session.canStartNewChat(draft.pick, in: newChatProject))
+            && (session.openChat != nil || canStart)
             && (draft.hasText || ready)
+    }
+
+    private var canStart: Bool {
+        if case .newSubchat = session.selection { return parent != nil && subchatProblem == nil }
+        return session.canStartNewChat(draft.pick, in: newChatProject)
     }
 
     /// The system's file picker; what's chosen is attached.
@@ -723,6 +781,17 @@ struct Composer: View {
             if let queue = live?.queue, !queue.isEmpty {
                 QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false, working: isWorking,
                     edit: queueEdit)
+            }
+            if let chat = session.openChat {
+                let subchats = session.openSubchats
+                if !subchats.isEmpty {
+                    SubchatStrip(
+                        subchats: subchats, folded: session.foldedStrips.contains(chat.id),
+                        fold: { session.foldedStrips.toggle(chat.id) },
+                        open: { session.select($0.placed.selection) }, dismiss: session.markSeen,
+                        stopAll: { session.stopAll(chat.id, on: chat.place) })
+                        .id(chat.id)
+                }
             }
             if session.showsLocalModelWarning, (openSummary?.agent ?? newChoice.agent) == .pi {
                 LocalModelNotice(read: session.readLocalModelWarning)
@@ -1024,7 +1093,7 @@ struct Composer: View {
                         close()
                     }
                 })
-                otherDevices(close)
+                if parent == nil { otherDevices(close) }
                 if offersWorktree {
                     Toggle(isOn: Binding(get: { worktree == true }, set: { worktree = $0 })) {
                         HStack(spacing: AitvarasTokens.Space.s) {
@@ -1038,14 +1107,18 @@ struct Composer: View {
                 }
             }
         }
-        .help("Runs on \(session.name(of: runOn))")
+        .help(parent == nil ? "Runs on \(session.name(of: runOn))" : "A subchat you start runs where its parent does")
         // The lists of the device that runs the chat; another device's
         // come from its last status report.
         ModelChip(
             choice: newChoice, models: session.agentModels(on: runOn), agents: session.agents(on: runOn),
             accounts: session.accounts(on: runOn) ?? [], usage: usageReadings(on: runOn),
             problems: agentProblems(on: runOn), sizes: contextSizes(on: runOn), leavesToDevice: runOn != .mac,
-            local: session.localModels(on: runOn), opened: { checkAgents(on: runOn) }
+            local: session.localModels(on: runOn),
+            newChat: parent.flatMap { parent in
+                parent.restricted ? { session.select(.newChat(project: parent.projectId)) } : nil
+            },
+            opened: { checkAgents(on: runOn) }
         ) { choice in
             draft.pick.pick(choice, on: runOn)
         }
@@ -1078,7 +1151,8 @@ struct Composer: View {
     /// The new chat's agent, model and effort: the user's pick, else this
     /// Mac's project default for a chat here.
     private var newChoice: ModelChoice {
-        session.newChoice(draft.pick, in: newChatProject, on: runOn)
+        if let parent { return draft.pick.choice ?? AppSession.subchatChoice(of: parent) }
+        return session.newChoice(draft.pick, in: newChatProject, on: runOn)
     }
 
     /// The user wants the new chat on `place`.
@@ -1348,6 +1422,7 @@ struct Composer: View {
         let openFullAccess = draftMode?.isOpen == true
         let inWorktree = offersWorktree && worktree == true
         let session = session
+        let parent = parent?.id
         draft.send { message, attachments in
             if let chat { return await session.send(message, attachments: attachments, to: chat, timing: timing) }
             // With no model named, another device applies its own
@@ -1355,7 +1430,7 @@ struct Composer: View {
             let started = await session.startChat(
                 from: draft, in: project, on: place, agent: choice.agent, text: message, mode: mode,
                 openFullAccess: openFullAccess, worktree: inWorktree, attachments: attachments,
-                model: choice.sentModel, effort: choice.sentEffort, account: choice.account)
+                model: choice.sentModel, effort: choice.sentEffort, account: choice.account, parent: parent)
             // The project remembers the choice now.
             if started {
                 draft.pick = NewChatPick()
@@ -1447,6 +1522,15 @@ struct UnsandboxedBadge: View {
 }
 
 extension ChatMode {
+    /// Ask allows least.
+    var rank: Int {
+        switch self {
+        case .ask: 0
+        case .auto: 1
+        case .fullAccess: 2
+        }
+    }
+
     var title: String {
         switch self {
         case .ask: "Ask"

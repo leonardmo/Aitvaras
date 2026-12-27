@@ -57,7 +57,7 @@ struct WaitingCount: View {
     }
 }
 
-/// The cards below the transcript that wait for the user: a worker to
+/// The cards below the transcript that wait for the user: subchats to
 /// start, configuration proposals (settings-and-proposals.md), servers that
 /// lack a sign-in on this Mac, the offer of a project's own list, and what the
 /// policy asks about this chat's Aitvaras tools, which waited unseen when
@@ -65,35 +65,41 @@ struct WaitingCount: View {
 struct ChatCards: View {
     let session: AppSession
     let chat: OpenChat
-    let worker: WorkerCard?
+    let subchats: [WorkerCard]
     let proposals: [ProposalView]
     let signIns: [McpServerRow]
     let approvals: [PlacedCard]
     /// Servers the project's own list offers, and what answers that.
     let offered: [String]
     let answerOffer: @MainActor (_ review: Bool) async throws -> Void
+    /// What waits in its subchats, below its own cards.
+    var fromSubchats: [SubchatCard] = []
 
-    /// A worker that started or failed only tells so.
-    private static func waits(_ worker: WorkerCard?) -> Bool { worker?.state == .draft }
+    /// A subchat that started or failed only tells so.
+    private var drafts: [String] { subchats.filter { $0.state == .draft }.map(\.id) }
 
     private var waitingProposals: [String] { proposals.filter(\.waits).map(\.id) }
 
-    var count: Int { (Self.waits(worker) ? 1 : 0) + waitingProposals.count + signIns.count + approvals.count + (offered.isEmpty ? 0 : 1) }
+    private var own: Int {
+        drafts.count + waitingProposals.count + signIns.count + approvals.count + (offered.isEmpty ? 0 : 1)
+    }
+
+    var count: Int { own + fromSubchats.count }
 
     var body: some View {
         let waiting = chat.transcript.waiting
-        let first = Self.waits(worker) ? 1 : 0
+        let drafts = drafts
+        let first = drafts.count
         let asking = waitingProposals
         let device = session.name(of: chat.place)
         VStack(spacing: AitvarasTokens.Space.md) {
-            if let worker {
-                WorkerStartCard(card: worker, count: { first == 1 ? waiting.count(of: .below(0)) : nil }) { edit in
-                    switch chat.target {
-                    case .mac(let core): try await core.decideWorker(creator: chat.id, id: worker.id, edit: edit)
-                    case .device(let core): try await core.decideWorker(creator: chat.id, id: worker.id, edit: edit)
-                    }
-                }
-                .id(worker.id)
+            ForEach(subchats, id: \.id) { card in
+                WorkerStartCard(
+                    card: card, count: { drafts.firstIndex(of: card.id).flatMap { waiting.count(of: .below($0)) } },
+                    subchat: session.find(chat: card.id)?.chat.title,
+                    modelName: { session.modelName(of: $0) }, open: { session.openChat(id: card.id) }
+                ) { try await chat.target.decideStart(of: card, $0) }
+                .id(card.id)
             }
             ForEach(proposals, id: \.id) { proposal in
                 let count: @MainActor () -> String? = {
@@ -123,9 +129,12 @@ struct ChatCards: View {
                 }
             }
             if !offered.isEmpty {
-                let place = count - 1
+                let place = own - 1
                 ListedServersOffer(
                     servers: offered, count: { waiting.count(of: .below(place)) }, decide: answerOffer)
+            }
+            ForEach(Array(fromSubchats.enumerated()), id: \.element.id) { index, card in
+                SubchatCardBox(card: card, session: session) { waiting.count(of: .below(own + index)) }
             }
         }
         .frame(maxWidth: RowLayout.columnMax)

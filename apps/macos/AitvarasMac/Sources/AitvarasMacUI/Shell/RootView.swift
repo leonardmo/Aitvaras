@@ -35,7 +35,7 @@ public struct RootView: View {
                 if let project = session.projects.rows.first(where: { $0.id == id }) {
                     ProjectPage(session: session, content: .existing(project))
                 }
-            case .chat, .mirror, .newChat:
+            case .chat, .mirror, .newChat, .newSubchat:
                 ChatPane(session: session)
             }
         }

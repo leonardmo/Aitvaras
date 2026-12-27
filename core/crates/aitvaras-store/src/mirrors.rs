@@ -50,6 +50,9 @@ pub struct Head {
     /// `None`: the owner didn't say ([`Mark::UNKNOWN`]).
     pub mark: Option<Mark>,
     pub mark_sig: Option<Vec<u8>>,
+    /// The chat it stands under; the outer `None`: the owner didn't say.
+    pub parent: Option<Option<ChatId>>,
+    pub parent_sig: Option<Vec<u8>>,
     pub status: ChatStatus,
     pub mode: Mode,
     pub created_ms: u64,
@@ -151,6 +154,13 @@ impl Mirror {
             rows: head.rows,
             rev: self.local_rev,
             mode: head.mode,
+            own_mode: head.mode,
+            // Only what counts here: that it is a subchat, and whose.
+            parent: head.parent.flatten().map(|chat| crate::subchats::Parent {
+                chat,
+                device: None,
+                state: crate::subchats::ParentState::UNKNOWN,
+            }),
             user_started: true,
             // A mirror is read-only here; its model stays with its owner.
             model: String::new(),
@@ -194,7 +204,7 @@ pub struct MirrorRow {
 
 const MIRROR_COLUMNS: &str = "id, owner, owner_name, hops, project, agent, title, status, mode, \
      created_ms, updated_ms, owner_rev, rows, rev, branch, continued_from, continued_owner, \
-     cert, sig, handovers, archived, archive_sig, restricted, web_answer, mark_sig";
+     cert, sig, handovers, archived, archive_sig, restricted, web_answer, mark_sig, parent, parent_sig";
 
 fn chat_id(bytes: &[u8]) -> Result<ChatId, StoreError> {
     ChatId::from_slice(bytes).ok_or_else(|| StoreError::Corrupt("chat id".into()))
@@ -229,6 +239,16 @@ fn mirror(row: &rusqlite::Row<'_>) -> Result<Mirror, StoreError> {
                 None => None,
             },
             mark_sig: row.get(24)?,
+            parent: match row.get::<_, Option<Vec<u8>>>(26)? {
+                None => None,
+                Some(_) => Some(
+                    row.get::<_, Option<Vec<u8>>>(25)?
+                        .as_deref()
+                        .map(chat_id)
+                        .transpose()?,
+                ),
+            },
+            parent_sig: row.get(26)?,
             status: ChatStatus::parse(&status)?,
             mode: Mode::parse(&mode)
                 .ok_or_else(|| StoreError::Corrupt(format!("mirror mode {mode:?}")))?,
@@ -245,7 +265,7 @@ fn mirror(row: &rusqlite::Row<'_>) -> Result<Mirror, StoreError> {
             },
         },
         local_rev: row.get::<_, i64>(13)? as u64,
-        before_marks: row.get(25)?,
+        before_marks: row.get(27)?,
     })
 }
 
@@ -303,6 +323,8 @@ pub fn own_heads(
             archive_sig: None,
             mark: Some(record.mark),
             mark_sig: None,
+            parent: Some(record.parent.map(|parent| parent.chat)),
+            parent_sig: None,
             status: record.status,
             mode: record.mode,
             created_ms: record.created_ms,
@@ -500,7 +522,7 @@ pub fn apply(
             &format!(
                 "INSERT OR REPLACE INTO mirrors ({MIRROR_COLUMNS}) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
             ),
             params![
                 key,
@@ -528,6 +550,8 @@ pub fn apply(
                 head.mark.map(|mark| mark.restricted),
                 head.mark.and_then(|mark| mark.web),
                 head.mark_sig,
+                head.parent.flatten().map(|chat| chat.as_bytes().to_vec()),
+                head.parent_sig,
             ],
         )?;
         changed = true;
@@ -704,7 +728,10 @@ pub fn drop_mirror(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<bool, StoreEr
 /// Deletes this device's own chat and leaves a tombstone. The caller
 /// checks that no turn runs.
 pub fn delete_own(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
-    crate::conversation::close(ctx, chat)?;
+    crate::subchats::report_end(ctx, chat, aitvaras_model::conversation::Outcome::Deleted)?;
+    crate::subchats::close_asks(ctx, chat, None)?;
+    crate::conversation::close(ctx, chat, crate::conversation::End::Deleted)?;
+    crate::subchats::orphan_all(ctx, chat)?;
     let Some((hops, _)) = own_links(ctx.conn(), chat)? else {
         return Err(StoreError::NotFound("chat"));
     };
@@ -716,7 +743,7 @@ pub fn delete_own(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError
     ctx.conn()
         .execute("DELETE FROM chats WHERE id = ?1", [&key])?;
     crate::turns::discard(ctx, &key)?;
-    crate::drafts::forget(ctx, crate::drafts::Place::Chat(chat))?;
+    crate::drafts::forget_chat(ctx, chat)?;
     ctx.conn().execute(
         "INSERT OR IGNORE INTO chat_tombstones (id, owner, hops, deleted_ms, handovers) \
          VALUES (?1, '', ?2, ?3, ?4)",

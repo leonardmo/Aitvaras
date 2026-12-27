@@ -4130,6 +4130,206 @@ public func FfiConverterTypeSettingsListener_lift(_ handle: UInt64) throws -> Se
 
 
 
+public protocol SubchatsListener: AnyObject, Sendable {
+    
+    func onPatches(patches: [SubchatsPatch]) 
+    
+}
+open class SubchatsListenerImpl: SubchatsListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_subchatslistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_subchatslistener(handle, $0) }
+    }
+
+    
+
+    
+open func onPatches(patches: [SubchatsPatch])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_subchatslistener_on_patches(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeSubchatsPatch.lower(patches),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceSubchatsListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceSubchatsListener = UniffiVTableCallbackInterfaceSubchatsListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeSubchatsListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface SubchatsListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeSubchatsListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface SubchatsListener: handle missing in uniffiClone")
+            }
+        },
+        onPatches: { (
+            uniffiHandle: UInt64,
+            patches: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let patches = patches
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeSubchatsListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onPatches(
+                     patches: try FfiConverterSequenceTypeSubchatsPatch.lift(patches)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceSubchatsListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceSubchatsListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitSubchatsListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_subchatslistener(UniffiCallbackInterfaceSubchatsListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSubchatsListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<SubchatsListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = SubchatsListener
+
+    public static func lift(_ handle: UInt64) throws -> SubchatsListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return SubchatsListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: SubchatsListener) -> UInt64 {
+         if let rustImpl = value as? SubchatsListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SubchatsListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SubchatsListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSubchatsListener_lift(_ handle: UInt64) throws -> SubchatsListener {
+    return try FfiConverterTypeSubchatsListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSubchatsListener_lower(_ value: SubchatsListener) -> UInt64 {
+    return FfiConverterTypeSubchatsListener.lower(value)
+}
+
+
+
+
+
+
 public protocol TranscriptListener: AnyObject, Sendable {
     
     func onPatches(patches: [TranscriptPatch]) 
@@ -6773,6 +6973,15 @@ public struct ChatSummary: Equatable, Hashable {
      * An older peer sends none.
      */
     public var stuck: StuckKind?
+    /**
+     * The chat this one is a subchat of (#595). An older peer sends none.
+     */
+    public var parent: String?
+    /**
+     * The highest mode a subchat can have now: its parent's. `None` in any
+     * other chat and in a copy.
+     */
+    public var modeLimit: ChatMode?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6842,7 +7051,14 @@ public struct ChatSummary: Equatable, Hashable {
         /**
          * The running turn doesn't get on (chat.md, "Is it really working?").
          * An older peer sends none.
-         */stuck: StuckKind? = nil) {
+         */stuck: StuckKind? = nil, 
+        /**
+         * The chat this one is a subchat of (#595). An older peer sends none.
+         */parent: String? = nil, 
+        /**
+         * The highest mode a subchat can have now: its parent's. `None` in any
+         * other chat and in a copy.
+         */modeLimit: ChatMode? = nil) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -6869,6 +7085,8 @@ public struct ChatSummary: Equatable, Hashable {
         self.restricted = restricted
         self.proposalWaits = proposalWaits
         self.stuck = stuck
+        self.parent = parent
+        self.modeLimit = modeLimit
     }
 
     
@@ -6912,7 +7130,9 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 mayLeaveSandbox: FfiConverterBool.read(from: &buf), 
                 restricted: FfiConverterBool.read(from: &buf), 
                 proposalWaits: FfiConverterBool.read(from: &buf), 
-                stuck: FfiConverterOptionTypeStuckKind.read(from: &buf)
+                stuck: FfiConverterOptionTypeStuckKind.read(from: &buf), 
+                parent: FfiConverterOptionString.read(from: &buf), 
+                modeLimit: FfiConverterOptionTypeChatMode.read(from: &buf)
         )
     }
 
@@ -6943,6 +7163,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterBool.write(value.restricted, into: &buf)
         FfiConverterBool.write(value.proposalWaits, into: &buf)
         FfiConverterOptionTypeStuckKind.write(value.stuck, into: &buf)
+        FfiConverterOptionString.write(value.parent, into: &buf)
+        FfiConverterOptionTypeChatMode.write(value.modeLimit, into: &buf)
     }
 }
 
@@ -12923,6 +13145,178 @@ public func FfiConverterTypeStreaming_lift(_ buf: RustBuffer) throws -> Streamin
 }
 
 
+/**
+ * One subchat that runs, waits or has something new.
+ */
+public struct SubchatRow: Equatable, Hashable {
+    public var chat: ChatSummary
+    /**
+     * What it does or waits for, in one line.
+     */
+    public var step: String
+    /**
+     * The order of the rows, the most urgent first; also between devices.
+     */
+    public var urgency: UInt32
+    /**
+     * When its turn began (Unix ms), while it runs or waits.
+     */
+    public var sinceMs: UInt64?
+    /**
+     * Its open approvals, plans and questions, as its own transcript shows
+     * them. The user answers them with the subchat's ID.
+     */
+    public var cards: [TranscriptRow]
+    /**
+     * Open approvals of Aitvaras's own tools, which have no row.
+     */
+    public var approvals: [ApprovalCardView]
+    /**
+     * Configuration proposals the user has to decide.
+     */
+    public var proposals: [ProposalView]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(chat: ChatSummary, 
+        /**
+         * What it does or waits for, in one line.
+         */step: String, 
+        /**
+         * The order of the rows, the most urgent first; also between devices.
+         */urgency: UInt32, 
+        /**
+         * When its turn began (Unix ms), while it runs or waits.
+         */sinceMs: UInt64? = nil, 
+        /**
+         * Its open approvals, plans and questions, as its own transcript shows
+         * them. The user answers them with the subchat's ID.
+         */cards: [TranscriptRow], 
+        /**
+         * Open approvals of Aitvaras's own tools, which have no row.
+         */approvals: [ApprovalCardView], 
+        /**
+         * Configuration proposals the user has to decide.
+         */proposals: [ProposalView]) {
+        self.chat = chat
+        self.step = step
+        self.urgency = urgency
+        self.sinceMs = sinceMs
+        self.cards = cards
+        self.approvals = approvals
+        self.proposals = proposals
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SubchatRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSubchatRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SubchatRow {
+        return
+            try SubchatRow(
+                chat: FfiConverterTypeChatSummary.read(from: &buf), 
+                step: FfiConverterString.read(from: &buf), 
+                urgency: FfiConverterUInt32.read(from: &buf), 
+                sinceMs: FfiConverterOptionUInt64.read(from: &buf), 
+                cards: FfiConverterSequenceTypeTranscriptRow.read(from: &buf), 
+                approvals: FfiConverterSequenceTypeApprovalCardView.read(from: &buf), 
+                proposals: FfiConverterSequenceTypeProposalView.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SubchatRow, into buf: inout [UInt8]) {
+        FfiConverterTypeChatSummary.write(value.chat, into: &buf)
+        FfiConverterString.write(value.step, into: &buf)
+        FfiConverterUInt32.write(value.urgency, into: &buf)
+        FfiConverterOptionUInt64.write(value.sinceMs, into: &buf)
+        FfiConverterSequenceTypeTranscriptRow.write(value.cards, into: &buf)
+        FfiConverterSequenceTypeApprovalCardView.write(value.approvals, into: &buf)
+        FfiConverterSequenceTypeProposalView.write(value.proposals, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSubchatRow_lift(_ buf: RustBuffer) throws -> SubchatRow {
+    return try FfiConverterTypeSubchatRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSubchatRow_lower(_ value: SubchatRow) -> RustBuffer {
+    return FfiConverterTypeSubchatRow.lower(value)
+}
+
+
+/**
+ * A subchat, for the dot of its folded parent.
+ */
+public struct SubchatSignal: Equatable, Hashable {
+    public var title: String
+    public var signal: ChatSignal
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, signal: ChatSignal) {
+        self.title = title
+        self.signal = signal
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SubchatSignal: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSubchatSignal: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SubchatSignal {
+        return
+            try SubchatSignal(
+                title: FfiConverterString.read(from: &buf), 
+                signal: FfiConverterTypeChatSignal.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SubchatSignal, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterTypeChatSignal.write(value.signal, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSubchatSignal_lift(_ buf: RustBuffer) throws -> SubchatSignal {
+    return try FfiConverterTypeSubchatSignal.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSubchatSignal_lower(_ value: SubchatSignal) -> RustBuffer {
+    return FfiConverterTypeSubchatSignal.lower(value)
+}
+
+
 public struct ToolMarkView: Equatable, Hashable {
     public var tool: String
     public var mark: ToolMarkKind
@@ -13122,7 +13516,10 @@ public struct TranscriptLive: Equatable, Hashable {
      * older peer sends none.
      */
     public var queue: [QueuedMessage]
-    public var worker: WorkerCard?
+    /**
+     * Subchats to start, a card each, oldest first (#595).
+     */
+    public var workers: [WorkerCard]
     /**
      * Configuration proposals that still need the user, oldest first, and
      * hosted servers that connected since their last message.
@@ -13176,7 +13573,10 @@ public struct TranscriptLive: Equatable, Hashable {
         /**
          * Messages waiting for their turn, pinned above the composer. An
          * older peer sends none.
-         */queue: [QueuedMessage], worker: WorkerCard? = nil, 
+         */queue: [QueuedMessage], 
+        /**
+         * Subchats to start, a card each, oldest first (#595).
+         */workers: [WorkerCard] = [], 
         /**
          * Configuration proposals that still need the user, oldest first, and
          * hosted servers that connected since their last message.
@@ -13216,7 +13616,7 @@ public struct TranscriptLive: Equatable, Hashable {
         self.state = state
         self.context = context
         self.queue = queue
-        self.worker = worker
+        self.workers = workers
         self.proposals = proposals
         self.queuePaused = queuePaused
         self.automationPaused = automationPaused
@@ -13248,7 +13648,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
                 state: FfiConverterTypeChatState.read(from: &buf), 
                 context: FfiConverterOptionTypeContextGauge.read(from: &buf), 
                 queue: FfiConverterSequenceTypeQueuedMessage.read(from: &buf), 
-                worker: FfiConverterOptionTypeWorkerCard.read(from: &buf), 
+                workers: FfiConverterSequenceTypeWorkerCard.read(from: &buf), 
                 proposals: FfiConverterSequenceTypeProposalView.read(from: &buf), 
                 queuePaused: FfiConverterBool.read(from: &buf), 
                 automationPaused: FfiConverterBool.read(from: &buf), 
@@ -13266,7 +13666,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         FfiConverterTypeChatState.write(value.state, into: &buf)
         FfiConverterOptionTypeContextGauge.write(value.context, into: &buf)
         FfiConverterSequenceTypeQueuedMessage.write(value.queue, into: &buf)
-        FfiConverterOptionTypeWorkerCard.write(value.worker, into: &buf)
+        FfiConverterSequenceTypeWorkerCard.write(value.workers, into: &buf)
         FfiConverterSequenceTypeProposalView.write(value.proposals, into: &buf)
         FfiConverterBool.write(value.queuePaused, into: &buf)
         FfiConverterBool.write(value.automationPaused, into: &buf)
@@ -14289,10 +14689,19 @@ public struct WorkerChoice: Equatable, Hashable {
     public var effort: String
     public var worktrees: Bool
     public var online: Bool
+    /**
+     * The model counts as local: the only kind for a chat with sensitive
+     * text (#580).
+     */
+    public var local: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(device: String, name: String, agent: ChatAgent, model: String, effort: String, worktrees: Bool, online: Bool) {
+    public init(device: String, name: String, agent: ChatAgent, model: String, effort: String, worktrees: Bool, online: Bool, 
+        /**
+         * The model counts as local: the only kind for a chat with sensitive
+         * text (#580).
+         */local: Bool = false) {
         self.device = device
         self.name = name
         self.agent = agent
@@ -14300,6 +14709,7 @@ public struct WorkerChoice: Equatable, Hashable {
         self.effort = effort
         self.worktrees = worktrees
         self.online = online
+        self.local = local
     }
 
     
@@ -14324,7 +14734,8 @@ public struct FfiConverterTypeWorkerChoice: FfiConverterRustBuffer {
                 model: FfiConverterString.read(from: &buf), 
                 effort: FfiConverterString.read(from: &buf), 
                 worktrees: FfiConverterBool.read(from: &buf), 
-                online: FfiConverterBool.read(from: &buf)
+                online: FfiConverterBool.read(from: &buf), 
+                local: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -14336,6 +14747,7 @@ public struct FfiConverterTypeWorkerChoice: FfiConverterRustBuffer {
         FfiConverterString.write(value.effort, into: &buf)
         FfiConverterBool.write(value.worktrees, into: &buf)
         FfiConverterBool.write(value.online, into: &buf)
+        FfiConverterBool.write(value.local, into: &buf)
     }
 }
 
@@ -16175,6 +16587,11 @@ public enum DraftPlace: Equatable, Hashable {
      */
     case newChat(project: String?
     )
+    /**
+     * A subchat of `parent` not started yet.
+     */
+    case newSubchat(parent: String
+    )
 
 
 
@@ -16202,6 +16619,9 @@ public struct FfiConverterTypeDraftPlace: FfiConverterRustBuffer {
         case 2: return .newChat(project: try FfiConverterOptionString.read(from: &buf)
         )
         
+        case 3: return .newSubchat(parent: try FfiConverterString.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -16218,6 +16638,11 @@ public struct FfiConverterTypeDraftPlace: FfiConverterRustBuffer {
         case let .newChat(project):
             writeInt(&buf, Int32(2))
             FfiConverterOptionString.write(project, into: &buf)
+            
+        
+        case let .newSubchat(parent):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(parent, into: &buf)
             
         }
     }
@@ -21175,6 +21600,103 @@ public func FfiConverterTypeStuckKind_lift(_ buf: RustBuffer) throws -> StuckKin
 
 
 /**
+ * Applied in order, like [`crate::ProjectsPatch`].
+ */
+
+public enum SubchatsPatch: Equatable, Hashable {
+    
+    case reset(subchats: [SubchatRow]
+    )
+    case insert(index: UInt32, subchat: SubchatRow
+    )
+    case remove(index: UInt32
+    )
+    case update(index: UInt32, subchat: SubchatRow
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SubchatsPatch: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSubchatsPatch: FfiConverterRustBuffer {
+    typealias SwiftType = SubchatsPatch
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SubchatsPatch {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .reset(subchats: try FfiConverterSequenceTypeSubchatRow.read(from: &buf)
+        )
+        
+        case 2: return .insert(index: try FfiConverterUInt32.read(from: &buf), subchat: try FfiConverterTypeSubchatRow.read(from: &buf)
+        )
+        
+        case 3: return .remove(index: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 4: return .update(index: try FfiConverterUInt32.read(from: &buf), subchat: try FfiConverterTypeSubchatRow.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SubchatsPatch, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .reset(subchats):
+            writeInt(&buf, Int32(1))
+            FfiConverterSequenceTypeSubchatRow.write(subchats, into: &buf)
+            
+        
+        case let .insert(index,subchat):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeSubchatRow.write(subchat, into: &buf)
+            
+        
+        case let .remove(index):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt32.write(index, into: &buf)
+            
+        
+        case let .update(index,subchat):
+            writeInt(&buf, Int32(4))
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeSubchatRow.write(subchat, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSubchatsPatch_lift(_ buf: RustBuffer) throws -> SubchatsPatch {
+    return try FfiConverterTypeSubchatsPatch.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSubchatsPatch_lower(_ value: SubchatsPatch) -> RustBuffer {
+    return FfiConverterTypeSubchatsPatch.lower(value)
+}
+
+
+
+/**
  * A tool's mark, as the settings screen offers it.
  */
 
@@ -21416,7 +21938,10 @@ public enum TranscriptItem: Equatable, Hashable {
          * answer.
          */proposal: ProposalLineView? = nil
     )
-    case conversation(id: String, summary: String, detail: String, cancellable: Bool
+    case conversation(id: String, summary: String, detail: String, cancellable: Bool, 
+        /**
+         * The subchat a report or question is from, for Open (#595).
+         */subchat: String? = nil
     )
     /**
      * A local command and its output.
@@ -21507,7 +22032,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf), files: try FfiConverterSequenceString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf), proposal: try FfiConverterOptionTypeProposalLineView.read(from: &buf)
         )
         
-        case 4: return .conversation(id: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), cancellable: try FfiConverterBool.read(from: &buf)
+        case 4: return .conversation(id: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), cancellable: try FfiConverterBool.read(from: &buf), subchat: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 5: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
@@ -21566,12 +22091,13 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterOptionTypeProposalLineView.write(proposal, into: &buf)
             
         
-        case let .conversation(id,summary,detail,cancellable):
+        case let .conversation(id,summary,detail,cancellable,subchat):
             writeInt(&buf, Int32(4))
             FfiConverterString.write(id, into: &buf)
             FfiConverterString.write(summary, into: &buf)
             FfiConverterString.write(detail, into: &buf)
             FfiConverterBool.write(cancellable, into: &buf)
+            FfiConverterOptionString.write(subchat, into: &buf)
             
         
         case let .command(command,output):
@@ -23181,30 +23707,6 @@ fileprivate struct FfiConverterOptionTypeWebSearchView: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeWorkerCard: FfiConverterRustBuffer {
-    typealias SwiftType = WorkerCard?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeWorkerCard.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeWorkerCard.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionTypeChatAgent: FfiConverterRustBuffer {
     typealias SwiftType = ChatAgent?
 
@@ -24692,6 +25194,31 @@ fileprivate struct FfiConverterSequenceTypeSettingRow: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeSubchatRow: FfiConverterRustBuffer {
+    typealias SwiftType = [SubchatRow]
+
+    public static func write(_ value: [SubchatRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSubchatRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SubchatRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SubchatRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSubchatRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeToolMarkView: FfiConverterRustBuffer {
     typealias SwiftType = [ToolMarkView]
 
@@ -24809,6 +25336,31 @@ fileprivate struct FfiConverterSequenceTypeWaitingDevice: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeWaitingDevice.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeWorkerCard: FfiConverterRustBuffer {
+    typealias SwiftType = [WorkerCard]
+
+    public static func write(_ value: [WorkerCard], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeWorkerCard.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [WorkerCard] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [WorkerCard]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeWorkerCard.read(from: &buf))
         }
         return seq
     }
@@ -25217,6 +25769,31 @@ fileprivate struct FfiConverterSequenceTypeSettingsPatch: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeSubchatsPatch: FfiConverterRustBuffer {
+    typealias SwiftType = [SubchatsPatch]
+
+    public static func write(_ value: [SubchatsPatch], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSubchatsPatch.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SubchatsPatch] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SubchatsPatch]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSubchatsPatch.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeTranscriptPatch: FfiConverterRustBuffer {
     typealias SwiftType = [TranscriptPatch]
 
@@ -25422,6 +25999,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_method_settingslistener_on_patches() != 27811) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_subchatslistener_on_patches() != 18923) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_method_transcriptlistener_on_patches() != 44610) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -25449,6 +26029,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitPermissionsListener()
     uniffiCallbackInitProjectsListener()
     uniffiCallbackInitSettingsListener()
+    uniffiCallbackInitSubchatsListener()
     uniffiCallbackInitTranscriptListener()
     uniffiCallbackInitUsageListener()
     uniffiCallbackInitWebSearchListener()

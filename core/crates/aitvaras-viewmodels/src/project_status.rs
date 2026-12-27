@@ -44,7 +44,7 @@ pub struct ProjectStatus {
 
 /// `None` when nothing goes on in the project.
 pub fn project_status(chats: &[ChatSignal]) -> Option<ProjectStatus> {
-    let kinds = || chats.iter().filter_map(|chat| kind(*chat));
+    let kinds = || chats.iter().filter_map(|chat| status_of(*chat));
     let kind = kinds().min()?;
     let count = kinds().filter(|other| *other == kind).count();
     let one = count == 1;
@@ -65,7 +65,40 @@ pub fn project_status(chats: &[ChatSignal]) -> Option<ProjectStatus> {
     })
 }
 
-fn kind(chat: ChatSignal) -> Option<ProjectStatusKind> {
+/// A subchat, for the dot of its folded parent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct SubchatSignal {
+    pub title: String,
+    pub signal: ChatSignal,
+}
+
+/// What a folded parent shows (shell-and-sidebar.md, "Subchats"): the most
+/// urgent status of itself and its subchats. `None`: its own row's status,
+/// because no subchat is more urgent.
+pub fn folded_status(parent: ChatSignal, subchats: &[SubchatSignal]) -> Option<ProjectStatus> {
+    let (kind, subchat) = subchats
+        .iter()
+        .filter_map(|subchat| Some((status_of(subchat.signal)?, subchat)))
+        .min_by_key(|(kind, _)| *kind)?;
+    if status_of(parent).is_some_and(|own| own <= kind) {
+        return None;
+    }
+    let says = match kind {
+        ProjectStatusKind::NeedsYou => "needs you",
+        ProjectStatusKind::Failed => "failed",
+        ProjectStatusKind::Stuck => "is not responding",
+        ProjectStatusKind::Running => "is running",
+        ProjectStatusKind::Finished => "finished",
+    };
+    Some(ProjectStatus {
+        kind,
+        text: format!("Subchat {says}: {}", subchat.title),
+    })
+}
+
+pub(crate) fn status_of(chat: ChatSignal) -> Option<ProjectStatusKind> {
     // A proposal waits for the user whatever the turn does.
     if chat.proposal_waits {
         return Some(ProjectStatusKind::NeedsYou);
@@ -94,6 +127,23 @@ mod tests {
 
     fn text(chats: &[ChatSignal]) -> Option<String> {
         project_status(chats).map(|status| status.text)
+    }
+
+    #[test]
+    fn a_folded_parent_shows_a_subchat_only_when_it_is_more_urgent() {
+        let sub = |title: &str, state| SubchatSignal {
+            title: title.into(),
+            signal: chat(state),
+        };
+        let subchats = [
+            sub("Docs", ChatState::Running),
+            sub("Migration", ChatState::NeedsYou),
+        ];
+        let shown = folded_status(chat(ChatState::Running), &subchats).unwrap();
+        assert_eq!(shown.kind, ProjectStatusKind::NeedsYou);
+        assert_eq!(shown.text, "Subchat needs you: Migration");
+        assert_eq!(folded_status(chat(ChatState::NeedsYou), &subchats), None);
+        assert_eq!(folded_status(chat(ChatState::Seen), &[]), None);
     }
 
     #[test]
