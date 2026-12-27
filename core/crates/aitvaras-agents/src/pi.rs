@@ -684,6 +684,10 @@ impl Agent for PiAdapter {
         self.link.last_sign()
     }
 
+    fn last_answer(&self) -> Option<tokio::time::Instant> {
+        self.link.last_answer()
+    }
+
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
         let call = self
             .link
@@ -1599,6 +1603,10 @@ impl Protocol for PiProtocol {
     fn is_sign(&self, frame: &Value) -> bool {
         let kind = frame["type"].as_str().unwrap_or_default();
         !kind.is_empty() && kind != "response" && !kind.starts_with("auto_retry")
+    }
+
+    fn is_answer(&self, frame: &Value) -> bool {
+        self.is_sign(frame)
     }
 
     fn on_frame(&mut self, frame: Value, out: &mut Out) {

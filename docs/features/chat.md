@@ -740,7 +740,37 @@ that of the project used last.
     with `willRetry`) and go on by themselves, so there is no button. A retry
     is no sign of life. An agent process that ends is "Stopped unexpectedly",
     with Retry.
-  - **Aitvaras never stops a silent turn by itself.**
+  - **Silence alone never stops a turn:** the agent may be thinking. Only a lost
+    or changed network does (next point).
+- **After a network outage** a chat with Claude Code or Codex goes on by itself.
+  The device that runs it watches its own network while a turn runs: whether it
+  has a way to the internet, and which one. It sends nothing to find out. A chat
+  on a local model isn't affected, and neither is one whose screen is on another
+  device: the chat keeps running, and the screen reconnects.
+  - **Offline**, a running turn that got silent says "No network. Continues when
+    you're back online". A running command or an open card keeps its own look.
+  - **Back online, or in another network** (Wi-Fi, a VPN): the model has 20
+    seconds to say something. What the agent's process says by itself, such as a
+    retry, doesn't count. If nothing comes, Aitvaras does what **Stop and
+    continue** does: text that arrived stays, and only a message the agent never
+    took is sent again.
+  - **Never** while a tool call runs (a subagent is one), a card waits, the Auto
+    reviewer decides or the context is summarized. The 20 seconds begin again
+    after it.
+  - **An agent that gave up** during the outage ended its turn with "Connection
+    lost". It goes on in the same way, and until then its row says "Connection
+    lost. Continues automatically". The user can go on earlier.
+  - **Three tries**, each with 20 seconds more than the one before. After the
+    third the panel shows "No sign of life" with **Stop and continue** (or the
+    stopped row its buttons), and one notification says so. An answer from the
+    model or a new message starts the count again.
+  - **The user's Stop always wins**, also while Aitvaras is at it.
+  - The stopped turn ends with a quiet note instead of "Stopped by you":
+    "Connection was lost, continued automatically".
+  - The new turn has the chat's limits as they are then: its mode (Full access
+    only as long as it lasts), "local models only", and what its project allows.
+  - Not noticed: a router that lost its own connection. The device still has a
+    way out, so the agent's own retries or "No sign of life" show it.
 - **Stopped turns** leave a compact row with the reason: Stopped by you,
   Connection lost, Usage limit reached, or "Aitvaras error: category" (Copy details
   copies only the category). An agent process that ends without a word is

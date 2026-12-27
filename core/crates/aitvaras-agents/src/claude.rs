@@ -693,6 +693,10 @@ impl Agent for ClaudeAdapter {
         self.link.last_sign()
     }
 
+    fn last_answer(&self) -> Option<tokio::time::Instant> {
+        self.link.last_answer()
+    }
+
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
         let pending = self
             .link
@@ -1570,6 +1574,14 @@ impl Protocol for ClaudeProtocol {
         ) && frame["subtype"] != "api_retry"
     }
 
+    fn is_answer(&self, frame: &Value) -> bool {
+        // An error the CLI words as a message has one.
+        matches!(
+            frame["type"].as_str(),
+            Some("stream_event" | "assistant" | "rate_limit_event")
+        ) && !frame["error"].is_string()
+    }
+
     fn on_frame(&mut self, frame: Value, out: &mut Out) {
         if self.refused {
             return;
@@ -2011,6 +2023,16 @@ mod edit_checks {
             assert!(!is_sign(quiet.clone()), "{quiet}");
         }
         assert!(is_sign(json!({ "type": "stream_event" })));
+        let is_answer = |frame: Value| ClaudeProtocol::default().is_answer(&frame);
+        assert!(is_answer(json!({ "type": "stream_event" })));
+        for own in [
+            json!({ "type": "system", "subtype": "status", "status": "requesting" }),
+            json!({ "type": "system", "subtype": "init" }),
+            json!({ "type": "user", "message": {} }),
+            json!({ "type": "assistant", "error": "unknown", "message": {} }),
+        ] {
+            assert!(!is_answer(own.clone()), "{own}");
+        }
         // A subagent's step has no event.
         assert!(is_sign(
             json!({ "type": "assistant", "parent_tool_use_id": "t" })

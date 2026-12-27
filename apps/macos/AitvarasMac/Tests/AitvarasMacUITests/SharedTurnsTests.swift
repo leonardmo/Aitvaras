@@ -13,7 +13,17 @@ final class SharedTurnsTests: XCTestCase {
     private struct Cases: Decodable {
         let place: [Place]
         let summary: [Summary]
+        let stuck: [Stuck]
         let proposals: [Proposal]
+    }
+
+    private struct Stuck: Decodable {
+        let name: String
+        let kind: String
+        let seconds: UInt64
+        let note: String?
+        let title: String
+        let button: Bool
     }
 
     private struct Proposal: Decodable {
@@ -96,6 +106,7 @@ final class SharedTurnsTests: XCTestCase {
         case "approval": return approval(waits: true)
         case "answered": return approval(waits: false)
         case "plan": return .plan(request: "p", plan: parseMarkdown(text: "Plan"), answered: false, actionable: true)
+        case "reconnected": return .marker(text: "Connection was lost, continued automatically", tone: .info)
         case "question": return .questions(request: "q", questions: [], answered: false, actionable: true)
         default: throw XCTSkip("unknown item \(kind)")
         }
@@ -152,6 +163,20 @@ final class SharedTurnsTests: XCTestCase {
             XCTAssertEqual(model.narration, summary.said, summary.name)
             XCTAssertEqual(TurnSummary(model: model).meta, summary.meta, summary.name)
             XCTAssertEqual(TurnSummary.facts(turn).map(line), summary.facts, summary.name)
+        }
+    }
+
+    func testATurnThatDoesntGetOnSaysTheSame() throws {
+        let kinds: [String: StuckKind] = ["silent": .silent, "network": .network, "provider": .provider]
+        let cases = try cases().stuck
+        XCTAssertFalse(cases.isEmpty)
+        for stuck in cases {
+            var turn = activity()
+            turn.stuck = TurnStuck(kind: try XCTUnwrap(kinds[stuck.kind]), sinceMs: 1_000, note: stuck.note)
+            let model = TurnPanelModel(turn, automatic: false)
+            model.stopAndContinue = {}
+            XCTAssertEqual(model.title(at: Date(timeIntervalSince1970: Double(1 + stuck.seconds))), stuck.title, stuck.name)
+            XCTAssertEqual(model.offersStop, stuck.button, stuck.name)
         }
     }
 

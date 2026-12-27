@@ -9,6 +9,8 @@ use std::sync::Weak;
 #[derive(Debug, Clone, Copy)]
 enum Action {
     Pause,
+    /// Stops a turn whose connection is lost.
+    Reconnect,
     Resume,
     Wake(Uuid),
     Limit(ChatId),
@@ -37,7 +39,7 @@ impl Tool for Automation {
             .ok_or_else(|| ToolError::Failed("Chat unavailable".into()))?;
         let result = match self.action {
             Action::Limit(creator) => service.send_worker_limit(self.chat, creator).await,
-            Action::Pause => service.pause_automation(self.chat).await,
+            Action::Pause | Action::Reconnect => service.pause_automation(self.chat).await,
             Action::Resume => service.resume_automation(self.chat).await,
             Action::Wake(id) => {
                 let start = TurnStart {
@@ -72,6 +74,12 @@ impl ChatService {
             .await
     }
 
+    /// Stops a turn whose connection is lost, to go on with it.
+    pub(super) async fn stop_to_reconnect(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
+        self.automation(self.record(chat).await?, Action::Reconnect)
+            .await
+    }
+
     pub async fn resume(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
         self.automation(self.record(chat).await?, Action::Resume)
             .await
@@ -88,6 +96,12 @@ impl ChatService {
                 "Pause chat automation",
                 Trigger::User,
                 "Stop".to_string(),
+            ),
+            Action::Reconnect => (
+                "chat.pause",
+                "Pause chat automation",
+                Trigger::Event,
+                "Connection lost".to_string(),
             ),
             Action::Resume => (
                 "chat.resume",

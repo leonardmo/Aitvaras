@@ -730,6 +730,10 @@ impl Agent for CodexAdapter {
         self.link.last_sign()
     }
 
+    fn last_answer(&self) -> Option<tokio::time::Instant> {
+        self.link.last_answer()
+    }
+
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
         let pending = self
             .link
@@ -1437,6 +1441,20 @@ impl Protocol for CodexProtocol {
             && !(frame["method"] == "error" && frame["params"]["willRetry"] == true)
     }
 
+    fn is_answer(&self, frame: &Value) -> bool {
+        let item = frame["params"]["item"]["type"].as_str();
+        match frame["method"].as_str().unwrap_or_default() {
+            // The model decided on every item but the user's message.
+            "item/started" => item != Some("userMessage"),
+            // A command's end is the CLI's own news.
+            "item/completed" => matches!(item, Some("agentMessage" | "reasoning" | "plan")),
+            "account/rateLimits/updated" | "thread/tokenUsage/updated" => true,
+            method => {
+                method.starts_with("item/agentMessage/") || method.starts_with("item/reasoning/")
+            }
+        }
+    }
+
     fn on_frame(&mut self, frame: Value, out: &mut Out) {
         let method = frame["method"].as_str().map(String::from);
         let params = &frame["params"];
@@ -1777,7 +1795,7 @@ fn failure_kind(error: &Value) -> FailureKind {
     let info = &error["codexErrorInfo"];
     if info == "unauthorized" {
         FailureKind::SignedOut
-    } else if info == "httpConnectionFailed" || info.get("httpConnectionFailed").is_some() {
+    } else if retry_cause(error) == RetryCause::Network {
         FailureKind::Offline
     } else {
         FailureKind::Provider
@@ -1864,5 +1882,16 @@ mod tests {
         assert!(!is_sign(error(true)));
         assert!(is_sign(error(false)));
         assert!(is_sign(json!({ "method": "item/started", "params": {} })));
+        let is_answer = |method: &str, item: &str| {
+            let params = json!({ "item": { "type": item } });
+            CodexProtocol::default().is_answer(&json!({ "method": method, "params": params }))
+        };
+        assert!(is_answer("item/started", "reasoning"));
+        assert!(is_answer("item/started", "commandExecution"));
+        assert!(is_answer("item/agentMessage/delta", ""));
+        assert!(!is_answer("item/started", "userMessage"));
+        assert!(!is_answer("item/completed", "commandExecution"));
+        assert!(!is_answer("turn/started", ""));
+        assert!(!is_answer("error", ""));
     }
 }

@@ -12,7 +12,7 @@ use aitvaras_agents::{AgentEvent, AgentKind, Answer, RequestId, RequestKind};
 use aitvaras_model::{ApprovalCard, ApprovalScope, ChatId, DecidedBy, Mode, Outcome, ProjectId};
 use aitvaras_store::approvals;
 use aitvaras_store::chats::{self, ChatStatus};
-use common::{FakeAgent, FakeLauncher, Says, Setup, poll, setup};
+use common::{FakeAgent, FakeLauncher, Says, Setup, WINDOW, poll, setup, watched};
 use serde_json::{Value, json};
 
 const MINUTE: u64 = 60_000;
@@ -592,4 +592,48 @@ async fn stop_and_continue_keeps_the_session_of_an_agent_that_came_after_a_panic
         return;
     }
     panic!("the click always ended early");
+}
+
+/// After an outage the chat has the limits it has then: Full access that
+/// lasts stays, one that ended meanwhile doesn't come back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_goes_on_after_an_outage_keeps_its_limits() {
+    for ends in [false, true] {
+        let mut w = outside(Mode::Ask, Says::NoReviewer).await;
+        let network = watched(&w.s);
+        poll("the message", || !w.agent.sent().is_empty()).await;
+        tokio::time::sleep(WINDOW / 4).await;
+        network.set(0);
+        tokio::time::sleep(WINDOW).await;
+        if ends {
+            w.s.service.set_mode(w.chat, Mode::Ask).await.unwrap();
+        }
+        network.set(1);
+        poll("the new agent", || {
+            w.fake.launched() == 3 && !w.fake.latest().sent().is_empty()
+        })
+        .await;
+        assert_eq!(w.fake.modes.lock().unwrap()[2].sandboxed(), ends);
+        w.agent = w.fake.latest();
+        if ends {
+            w.is_asked("a", "Bash", shell("make test")).await;
+        } else {
+            w.ask("a", "Bash", shell("make test"));
+            w.runs("a").await;
+        }
+    }
+}
+
+/// What the user allows in the project reaches the new agent as it is then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_goes_on_after_an_outage_has_its_projects_hosts() {
+    let w = running(AgentKind::Codex, Mode::Ask, Says::NoReviewer).await;
+    let network = watched(&w.s);
+    tokio::time::sleep(WINDOW / 4).await;
+    network.outage().await;
+    poll("the new agent", || w.fake.launched() == 2).await;
+    let hosts = w.fake.hosts.lock().unwrap();
+    assert_eq!(hosts[0], hosts[1]);
+    let modes = w.fake.modes.lock().unwrap();
+    assert_eq!(modes[0], modes[1]);
 }

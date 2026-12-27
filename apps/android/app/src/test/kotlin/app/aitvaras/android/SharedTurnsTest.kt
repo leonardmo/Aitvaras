@@ -7,6 +7,7 @@ import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.session.TurnFacts
 import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.session.cardCount
+import app.aitvaras.android.session.offersStop
 import app.aitvaras.android.session.place
 import app.aitvaras.android.session.waits
 import app.aitvaras.android.ui.chat.countedBelow
@@ -28,8 +29,10 @@ import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.FileChange
 import uniffi.aitvaras_viewmodels.Markdown
+import uniffi.aitvaras_viewmodels.MarkerTone
 import uniffi.aitvaras_viewmodels.ProposalServerView
 import uniffi.aitvaras_viewmodels.ProposalView
+import uniffi.aitvaras_viewmodels.StuckKind
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TranscriptItem
 import uniffi.aitvaras_viewmodels.TranscriptLive
@@ -37,6 +40,7 @@ import uniffi.aitvaras_viewmodels.TranscriptPatch
 import uniffi.aitvaras_viewmodels.TranscriptRow
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
+import uniffi.aitvaras_viewmodels.TurnStuck
 
 /** design/turns.json: the Mac app tests the same cases (`SharedTurnsTests.swift`), so a chat reads the same on both. */
 @RunWith(RobolectricTestRunner::class)
@@ -58,6 +62,7 @@ class SharedTurnsTest {
             "approval" -> approval(true)
             "answered" -> approval(false)
             "plan" -> TranscriptItem.Plan("p", text, false, true)
+            "reconnected" -> TranscriptItem.Marker("Connection was lost, continued automatically", MarkerTone.INFO)
             "question" -> TranscriptItem.Questions("q", emptyList(), false, true)
             else -> error(kind)
         }
@@ -101,6 +106,19 @@ class SharedTurnsTest {
             assertEquals(name, if (case.isNull("said")) null else case.getString("said"), TurnWords.narration(turn))
             assertEquals(name, case.getString("meta"), TurnFacts.meta(turn, 0))
             assertEquals(name, case.getJSONArray("facts").map { it as String }, TurnFacts.of(turn).map(::line))
+        }
+    }
+
+    @Test
+    fun aTurnThatDoesntGetOnSaysTheSame() {
+        val stuck = cases.getJSONArray("stuck").map { it as JSONObject }
+        assertTrue(stuck.isNotEmpty())
+        for (case in stuck) {
+            val name = case.getString("name")
+            val note = if (case.has("note")) case.getString("note") else null
+            val turn = activity().copy(stuck = TurnStuck(StuckKind.valueOf(case.getString("kind").uppercase()), 1_000uL, note))
+            assertEquals(name, case.getString("title"), TurnWords.title(turn, 1_000 + case.getLong("seconds") * 1_000))
+            assertEquals(name, case.getBoolean("button"), turn.offersStop)
         }
     }
 

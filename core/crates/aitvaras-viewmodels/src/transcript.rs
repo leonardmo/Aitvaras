@@ -1159,6 +1159,10 @@ pub(crate) fn describe(marker: &Marker) -> (String, MarkerTone) {
                 MarkerTone::Error,
             ),
         },
+        Marker::Reconnected => (
+            "Connection was lost, continued automatically".into(),
+            MarkerTone::Info,
+        ),
         Marker::StoppedWithoutAnswer => ("Ended without an answer".into(), MarkerTone::Warning),
         Marker::Overlap(text) => (text.clone(), MarkerTone::Info),
         Marker::Notice(text) => (text.clone(), MarkerTone::Warning),
@@ -1432,6 +1436,11 @@ impl Screen for TranscriptScreen {
                     .map(|stuck| stuck.since_ms),
             };
             let mut next_live = next_live;
+            if live.continues
+                && let Some(stop) = &mut next_live.stop
+            {
+                stop.reason = "Connection lost. Continues automatically".into();
+            }
             if let Some(record) = record.as_ref().filter(|_| !self.mirror) {
                 let key = (
                     record.rev,
