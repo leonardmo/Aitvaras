@@ -1388,9 +1388,9 @@ background process, or a job that runs on a schedule or a trigger.
   code. A server build that isn't a release says 0.1.0+7 (or 0.1.0+dev
   without the tags): its update check compares Semantic Versions, which
   have no fourth number, and sorts that the same way.
-- **Upgrades from v0.1.0 on:** until v0.1.0 was installed nothing needed an
-  upgrade path. From then on every release updates cleanly from every
-  release since v0.1.0, since a pinned device can skip several: database
+- **Upgrades:** every release updates cleanly from every release since v0.1.0,
+  on the Mac since it became `app.aitvaras.mac` (D3),
+  since a pinned device can skip several: database
   and file format changes migrate the existing data step by step, and
   nothing a user has is dropped or made unreadable by an update.
 - Release signing is security-relevant (AGENTS.md).

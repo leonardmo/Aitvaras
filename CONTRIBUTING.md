@@ -59,7 +59,7 @@ platform, taken from the tag. Below 1.0.0, raise the minor version
 use the app. Tags are release versions only (`vX.Y.Z`): there are no alpha
 or beta tags until there is a beta channel. Which devices work together
 depends on the protocol version (D9), not on these numbers. Every release
-must update cleanly from every release since the Mac app became
+must update cleanly from every release since v0.1.0, on the Mac since it became
 `app.aitvaras.mac` (D3): a pinned device can skip several.
 
 A tag runs the `Mac release` and `Server release` workflows below. The
@@ -213,8 +213,7 @@ origin as it is here. A build older than the installed copy is refused
 unless `ALLOW_OLDER=1`. The app's data is never touched; the app backs its
 database up before a new version migrates it. The installed copy is quit
 with SIGTERM, which the app answers like ⌘Q (`QuitSignal`), since an
-Apple event would need the Automation permission; a copy without that
-(v0.1.0) is quit by hand when the script asks.
+Apple event would need the Automation permission.
 `make test-install-mac` tests all of it with throwaway certificates,
 keychains and install folders.
 

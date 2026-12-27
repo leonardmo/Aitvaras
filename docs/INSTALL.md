@@ -85,8 +85,7 @@ keychain again however the run ends. Your data in
 backs it up itself before a new version updates it. Run it again in the
 same checkout, or any other, to update: it builds incrementally in
 `~/Library/Caches/Aitvaras/install-mac`, so after a small change it takes
-a few minutes. The first time, quit the app yourself when it asks (v0.1.0
-can't be quit from a script); later builds quit like ⌘Q on their own.
+a few minutes. The running copy quits like ⌘Q on its own.
 
 The version is the last release tag's plus the commits since (0.1.0.7
 seven commits after v0.1.0), so the Update button takes the next release

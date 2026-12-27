@@ -64,6 +64,12 @@ Notable changes per release. The format follows
 
 ### Changed
 
+- **The Mac app is called Aitvaras everywhere** (`app.aitvaras.mac`), no longer
+  "Aitvaras Next" anywhere. A copy of 0.1.0 or 0.2.0 can't update itself to this
+  version. To keep its data, quit it, delete the app and, before the new one starts
+  for the first time, rename `~/Library/Application Support/Aitvaras Next` to
+  `Aitvaras`. Otherwise delete that folder: only the folder in use is closed to
+  agents. The Mac gets a new device key and is paired again with your other devices.
 - Mac: chats are easier to read. One panel at the end of the chat shows what
   the agent does, and commands and in-between messages are in its details.
 - Mac: what needs you, configuration proposals included, is right below that

@@ -9,6 +9,10 @@ xcuserdata/
 __pycache__/
 .build-xcode/
 .build-release/
+# Left in older worktrees by the first Swift app
+.build-e2e/
+/Aitvaras.xcodeproj/
+/Models/
 
 CLAUDE.local.md
 AGENTS.local.md
