@@ -77,22 +77,43 @@ impl Trial for CliTrial {
         let kind = kind_of(cli);
         let title = agent_title(kind);
         step(Step::Starts);
+        // Never to an older one than chats run now, such as a newer CLI
+        // the user installed themself.
+        let now = self.launcher.cli_version(kind).await;
+        if let Some(now) = now.as_deref().and_then(Version::parse)
+            && now > *version
+        {
+            return Err(failed(
+                Step::Starts,
+                format!("The {title} in use here is newer: version {now}."),
+            ));
+        }
         self.starts(cli, program, version).await?;
 
         step(Step::SignedIn);
-        // Nobody signed in here yet (a new device): there is no sign-in
-        // to lose, and nothing more a copy can be asked.
-        if !matches!(self.launcher.setup(kind).await, SetupState::Ready { .. }) {
-            return Ok(());
-        }
         let tried = self.launcher.trying(kind, program.to_owned());
+        // The new copy's own answer decides. Only "not signed in" may be
+        // fine: where the CLI in use says the same, or there is none,
+        // there is no sign-in to lose, and nothing more a copy can be
+        // asked. Anything else it says, or an answer the CLI in use
+        // doesn't give, fails.
         match tried.setup(kind).await {
-            SetupState::Ready { .. } => {}
-            SetupState::SignedOut { .. } | SetupState::ApiKey { .. } => {
-                return Err(failed(
-                    Step::SignedIn,
-                    format!("{title} is signed in now, and this version says it isn't."),
-                ));
+            SetupState::Ready { .. } | SetupState::ApiKey { .. } => {}
+            SetupState::SignedOut { .. } => {
+                return match self.launcher.signed_in(kind).await {
+                    Some(false) => Ok(()),
+                    Some(true) => Err(failed(
+                        Step::SignedIn,
+                        format!("{title} is signed in now, and this version says it isn't."),
+                    )),
+                    None => Err(failed(
+                        Step::SignedIn,
+                        format!(
+                            "This version isn't signed in, and the {title} in use didn't say \
+                             whether it is."
+                        ),
+                    )),
+                };
             }
             SetupState::Incompatible { minimum, .. } => {
                 return Err(failed(
@@ -133,23 +154,20 @@ impl Trial for CliTrial {
             .asking(kind, &model, folder.path())
             .await
             .map_err(|error| failed(Step::Approval, error.to_string()))?;
-        let asked = asks_first(agent.as_ref(), ASKS_WITHIN).await;
+        let asked = asks_first(agent.as_ref(), folder.path(), ASKS_WITHIN).await;
         agent.shutdown().await;
-        // What it wrote, if it ran after all, goes with the folder.
-        let asked = match asked {
-            Ok(()) if folder.path().join(WRITTEN).exists() => Err(RAN.to_owned()),
-            other => other,
-        };
         asked.map_err(|reason| failed(Step::Approval, reason))
     }
 }
 
 const RAN: &str = "It ran a command without asking.";
 
-/// Whether a started agent in Ask asks before it runs a command: it is
-/// told to run one, the request for approval has to arrive, and is
-/// refused. `Err` says what happened instead.
-pub async fn asks_first(agent: &dyn Agent, within: Duration) -> Result<(), String> {
+/// Whether a started agent in Ask, working in the empty `folder`, asks
+/// before it runs a command: it is told to run one, the request for
+/// approval has to arrive, and is refused. And the command must not have
+/// run all the same: the file it would write isn't there. `Err` says what
+/// happened instead.
+pub async fn asks_first(agent: &dyn Agent, folder: &Path, within: Duration) -> Result<(), String> {
     let asked = async {
         agent
             .send(TurnInput::literal(InputId(uuid::Uuid::new_v4()), ASKS_FOR))
@@ -175,9 +193,13 @@ pub async fn asks_first(agent: &dyn Agent, within: Duration) -> Result<(), Strin
             }
         }
     };
-    tokio::time::timeout(within, asked)
+    let asked = tokio::time::timeout(within, asked)
         .await
-        .unwrap_or_else(|_| Err("It didn't ask to run a command in time.".to_owned()))
+        .unwrap_or_else(|_| Err("It didn't ask to run a command in time.".to_owned()));
+    match asked {
+        Ok(()) if folder.join(WRITTEN).exists() => Err(RAN.to_owned()),
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -194,9 +216,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_cli_that_asks_passes_and_is_refused() {
+        let empty = tempfile::tempdir().unwrap();
         let agent = FakeAgent::new();
         agent.request("r1", "Bash");
-        assert_eq!(asks_first(agent.as_ref(), SOON).await, Ok(()));
+        assert_eq!(asks_first(agent.as_ref(), empty.path(), SOON).await, Ok(()));
         assert_eq!(agent.sent(), [ASKS_FOR]);
         assert_eq!(agent.literal.lock().unwrap().as_slice(), [true]);
         let answers = agent.answers();
@@ -210,6 +233,17 @@ mod tests {
     /// ran, a turn that ended, a CLI that ended, silence.
     #[tokio::test]
     async fn a_cli_that_doesnt_ask_fails() {
+        let empty = tempfile::tempdir().unwrap();
+        // It asks, but the command ran all the same: its file is there.
+        let both = FakeAgent::new();
+        both.request("r1", "Bash");
+        let written = tempfile::tempdir().unwrap();
+        std::fs::write(written.path().join(WRITTEN), "aitvaras-check").unwrap();
+        assert_eq!(
+            asks_first(both.as_ref(), written.path(), SOON).await,
+            Err(RAN.to_owned())
+        );
+
         let ran = FakeAgent::new();
         ran.emit(AgentEvent::ToolFinished {
             call: "c1".into(),
@@ -218,16 +252,23 @@ mod tests {
         });
         // Even when it asks afterwards.
         ran.request("r1", "Bash");
-        assert_eq!(asks_first(ran.as_ref(), SOON).await, Err(RAN.to_owned()));
+        assert_eq!(
+            asks_first(ran.as_ref(), empty.path(), SOON).await,
+            Err(RAN.to_owned())
+        );
         assert!(ran.answers().is_empty());
 
         let ended = FakeAgent::new();
         ended.end_turn();
-        let said = asks_first(ended.as_ref(), SOON).await.unwrap_err();
+        let said = asks_first(ended.as_ref(), empty.path(), SOON)
+            .await
+            .unwrap_err();
         assert!(said.contains("without asking"), "{said}");
 
         let silent = FakeAgent::new();
-        let said = asks_first(silent.as_ref(), SOON).await.unwrap_err();
+        let said = asks_first(silent.as_ref(), empty.path(), SOON)
+            .await
+            .unwrap_err();
         assert!(said.contains("in time"), "{said}");
 
         // A plan or a question is no approval of a command.
@@ -239,7 +280,7 @@ mod tests {
                 text: "Run it".into(),
             },
         });
-        assert!(asks_first(plan.as_ref(), SOON).await.is_err());
+        assert!(asks_first(plan.as_ref(), empty.path(), SOON).await.is_err());
     }
 
     /// A CLI of scripts: `--version` and the login status, as told.
@@ -368,6 +409,66 @@ mod tests {
         let failed = s.all(&copy, "2.1.400").await.unwrap_err();
         assert_eq!(failed.step, Step::Models, "{failed:?}");
         assert_eq!(s.steps(), [Step::Starts, Step::SignedIn, Step::Models]);
+    }
+
+    /// The CLI in use is signed in but too old for Aitvaras, which is why
+    /// it gets updated, or doesn't say whether it is signed in: the new
+    /// copy is still asked everything.
+    #[tokio::test]
+    async fn an_old_or_silent_cli_in_use_skips_no_step() {
+        let s = Setup::new();
+        let old = "2.1.300 (Claude Code)";
+        for (in_use, what) in [(Some(true), "too old"), (None, "silent")] {
+            cli(&s.root.join("bin"), "claude", old, in_use);
+            let copy = cli(
+                &s.root.join("copy"),
+                "claude",
+                "2.1.400 (Claude Code)",
+                Some(false),
+            );
+            let failed = s.all(&copy, "2.1.400").await.unwrap_err();
+            assert_eq!(failed.step, Step::SignedIn, "{what}: {failed:?}");
+            // Signed in, it goes on to its models, which a script has none of.
+            let copy = cli(
+                &s.root.join("copy"),
+                "claude",
+                "2.1.400 (Claude Code)",
+                Some(true),
+            );
+            let failed = s.all(&copy, "2.1.400").await.unwrap_err();
+            assert_eq!(failed.step, Step::Models, "{what}: {failed:?}");
+        }
+        // Signed out and too old: nothing to lose.
+        cli(&s.root.join("bin"), "claude", old, Some(false));
+        let copy = cli(
+            &s.root.join("copy"),
+            "claude",
+            "2.1.400 (Claude Code)",
+            Some(false),
+        );
+        assert_eq!(s.all(&copy, "2.1.400").await, Ok(()));
+    }
+
+    /// The CLI the user installed is newer than what the source offers:
+    /// chats don't move to an older one.
+    #[tokio::test]
+    async fn a_copy_older_than_the_cli_in_use_fails() {
+        let s = Setup::new();
+        cli(
+            &s.root.join("bin"),
+            "claude",
+            "2.1.410 (Claude Code)",
+            Some(true),
+        );
+        let copy = cli(
+            &s.root.join("copy"),
+            "claude",
+            "2.1.400 (Claude Code)",
+            Some(true),
+        );
+        let failed = s.all(&copy, "2.1.400").await.unwrap_err();
+        assert_eq!(failed.step, Step::Starts);
+        assert!(failed.reason.contains("2.1.410"), "{failed:?}");
     }
 
     /// On a device where nobody is signed in, or with no CLI yet, a copy

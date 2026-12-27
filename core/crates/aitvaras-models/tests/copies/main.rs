@@ -528,3 +528,136 @@ async fn only_an_ordinary_program_of_a_real_version_is_used() {
         assert_eq!(s.copies.program(Cli::Claude), None, "not runnable");
     }
 }
+
+/// A test that, like a real one, runs the copy and so holds and releases
+/// a lease on its folder: at once, or a moment after the test is over.
+struct Leasing {
+    copies: Arc<Copies>,
+    late: bool,
+}
+
+#[async_trait::async_trait]
+impl Trial for Leasing {
+    async fn starts(
+        &self,
+        _cli: Cli,
+        _program: &Path,
+        _version: &Version,
+    ) -> Result<(), TrialFailed> {
+        Ok(())
+    }
+
+    async fn all(
+        &self,
+        _cli: Cli,
+        program: &Path,
+        _version: &Version,
+        _step: &(dyn Fn(Step) + Send + Sync),
+    ) -> Result<(), TrialFailed> {
+        let lease = self.copies.lease(program);
+        if self.late {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_micros(300));
+                drop(lease);
+            });
+        }
+        Ok(())
+    }
+}
+
+/// A CLI that ends while an update runs (the update's own test, or any
+/// chat) never takes the update's folders with it: not the one being
+/// tested, and not the new one in the moment before it is recorded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_that_ends_during_an_update_deletes_nothing_of_it() {
+    let s = Setup::new().await;
+    let leasing = Leasing {
+        copies: s.copies.clone(),
+        late: false,
+    };
+    s.release("1.0.0", b"one");
+    s.copies.update(Cli::Claude, &leasing).await.unwrap();
+    s.release("1.1.0", b"two");
+    s.copies.update(Cli::Claude, &leasing).await.unwrap();
+    // Back, and forward again while 1.1.0 is "the one before".
+    s.copies.go_back(Cli::Claude, &leasing).await.unwrap();
+    let running = s.copies.lease(&s.home.join("claude/1.1.0/claude")).unwrap();
+    let before = s.server.requests().len();
+    assert_eq!(s.copies.update(Cli::Claude, &leasing).await, Ok(v("1.1.0")));
+    assert_eq!(s.server.requests().len(), before + 1, "it is there already");
+    assert_eq!(
+        std::fs::read(s.home.join("claude/1.1.0/claude")).unwrap(),
+        b"two"
+    );
+    let state = s.copies.state(Cli::Claude);
+    assert_eq!(
+        (state.current, state.previous),
+        (Some(v("1.1.0")), Some(v("1.0.0")))
+    );
+    drop(running);
+
+    // Many updates, each with a CLI that ends just after its test.
+    let late = Leasing {
+        copies: s.copies.clone(),
+        late: true,
+    };
+    for n in 2..150 {
+        let version = format!("1.{n}.0");
+        s.release(&version, version.as_bytes());
+        assert_eq!(s.copies.update(Cli::Claude, &late).await, Ok(v(&version)));
+        let (program, _) = s.copies.program(Cli::Claude).expect("the new one is there");
+        assert_eq!(std::fs::read(program).unwrap(), version.as_bytes());
+    }
+}
+
+/// An interrupted download keeps its part, also when a chat ends before
+/// the next try.
+#[tokio::test]
+async fn an_interrupted_download_goes_on_after_a_chat_ended() {
+    let s = Setup::new().await;
+    s.release("1.0.0", b"one");
+    s.update().await.unwrap();
+    let (running, _) = s.copies.program(Cli::Claude).unwrap();
+    let lease = s.copies.lease(&running).unwrap();
+    let program = vec![7u8; 300_000];
+    s.release("1.1.0", &program);
+    s.server.next([
+        Answer::Whole,
+        Answer::Whole,
+        Answer::Whole,
+        Answer::Cut(100_000),
+        // And then every new try breaks at once.
+        Answer::Cut(0),
+        Answer::Cut(0),
+        Answer::Cut(0),
+    ]);
+    let cut = s.update().await;
+    assert!(matches!(cut, Err(UpdateError::Download(_))), "{cut:?}");
+    assert_eq!(s.folders(), ["1.0.0", "1.1.0.new", "copies.json"]);
+    drop(lease);
+    assert_eq!(s.folders(), ["1.0.0", "1.1.0.new", "copies.json"]);
+    assert_eq!(s.update().await, Ok(v("1.1.0")));
+    assert_eq!(s.folders(), ["1.0.0", "1.1.0", "copies.json"]);
+    assert_eq!(
+        std::fs::read(s.copies.program(Cli::Claude).unwrap().0).unwrap(),
+        program
+    );
+}
+
+/// Looking for a newer version asks the source once a day, and one that
+/// didn't answer not again right away; the user's own update always asks.
+#[tokio::test]
+async fn looking_for_a_newer_version_asks_the_source_rarely() {
+    let s = Setup::new().await;
+    // Nothing there yet.
+    assert!(s.copies.newest(Cli::Claude, false).await.is_err());
+    assert!(s.copies.newest(Cli::Claude, false).await.is_err());
+    assert_eq!(s.server.requests().len(), 1, "not asked again");
+    s.release("1.0.0", b"one");
+    assert_eq!(s.copies.newest(Cli::Claude, true).await, Ok(v("1.0.0")));
+    s.release("1.1.0", b"two");
+    assert_eq!(s.copies.newest(Cli::Claude, false).await, Ok(v("1.0.0")));
+    assert_eq!(s.server.requests().len(), 2, "known for today");
+    assert_eq!(s.copies.state(Cli::Claude).newest, Some(v("1.0.0")));
+    assert_eq!(s.update().await, Ok(v("1.1.0")));
+}

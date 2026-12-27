@@ -178,14 +178,16 @@ middle of a turn.
 
   | CLI | From | Genuine when |
   |---|---|---|
-  | Claude Code, Mac and Linux | Anthropic's release folder (`downloads.claude.ai`) | the release's manifest carries a valid signature of Anthropic's release key, which ships in Aitvaras by its fingerprint, and the program has the SHA-256 the manifest names. On a Mac the program's code signature also has to be Anthropic's. |
-  | Codex, Mac | the release on GitHub (`openai/codex`), in a later part of #637 | the program's code signature is OpenAI's Developer ID and Apple notarized it. Until that part, a Mac keeps the Codex installed there, like a server. |
+  | Claude Code, Mac and Linux | Anthropic's release folder (`downloads.claude.ai`) | the release's manifest carries a valid signature of Anthropic's release key, which ships in Aitvaras by its fingerprint, and the program has the SHA-256 the manifest names. On a Mac the program's code signature also has to be Anthropic's Developer ID, checked without the network. |
+  | Codex, Mac | the release on GitHub (`openai/codex`), in a later part of #637 | the program's code signature is OpenAI's Developer ID. Until that part, a Mac keeps the Codex installed there, like a server. |
   | Codex, Linux | not downloaded | OpenAI documents no check; its releases carry Sigstore bundles, which Aitvaras can't verify yet. A server keeps the Codex installed there, and its page says "Update Codex on this server yourself". |
 
   A newer version never comes from a file that fails a check, is larger than
   the limit, or is older than the one in use.
 - **Tested before it is used.** In this order, each step with a time limit:
-  1. It starts and says it is the version that was downloaded.
+  1. It starts and says it is the version that was downloaded, and that is
+     not older than the CLI chats use now (such as a newer one the user
+     installed themself).
   2. It is signed in: the CLI's first account, which is signed in with the
      version in use, is still signed in with the new one.
   3. It lists its models.
@@ -194,13 +196,17 @@ middle of a turn.
      request for approval, and refuses it.
 
   A device where the CLI isn't signed in yet runs only step 1: there is no
-  sign-in to lose, and the others run with the next update.
+  sign-in to lose, and the others run with the next update. That is only
+  when the new copy says it isn't signed in and the CLI in use says the same
+  or isn't there. A CLI in use that is too old or gives no answer skips
+  nothing.
 - **Then new chats use it.** A chat with a turn in progress finishes it on the
   version it started with, and takes the new one with its next message: its
   CLI process ends then and resumes the session on the new version.
 - **Go back.** The version before stays on the disk, and "Go back" makes it
-  the one in use again, after step 1. Older versions are deleted once no chat
-  runs on them.
+  the one in use again, after step 1. Update then switches forward again
+  without a new download, after all four steps. Older versions are deleted
+  once no chat runs on them.
 - **If a download or a test fails, nothing changes.** The files are deleted,
   the version in use stays, and the page says which step failed and why. Only
   a download that was interrupted keeps its part and goes on from there.
@@ -219,8 +225,9 @@ middle of a turn.
   can ask for it: the card then waits on the device that runs the update, and
   the user approves it from any device that shows its cards.
 - **Looking for a newer version** asks the official source for its newest
-  version number when the device's page opens, at most once a day. It sends
-  nothing but the request.
+  version number when the device's page opens, at most once a day, and a
+  source that didn't answer not again for ten minutes. The page doesn't wait
+  for it longer than a few seconds. It sends nothing but the request.
 - **What the apps get** (the page and the cards are #637's third part): per
   CLI the version in use, where it comes from (own copy or the user's
   install), the newest version, the version to go back to, and a running

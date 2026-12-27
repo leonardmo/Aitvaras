@@ -362,16 +362,32 @@ impl CliLauncher {
         launcher
     }
 
-    /// Whether `kind`'s CLI is there and signed in, as its first account.
-    pub async fn setup(&self, kind: AgentKind) -> aitvaras_agents::probe::SetupState {
-        let program = self.program(kind).ok();
+    /// The environment of a short question to `kind`'s CLI at `program`.
+    fn asking_env(&self, kind: AgentKind, program: Option<&Path>) -> Vec<(String, String)> {
         let spec = LaunchSpec::new(self.home.clone().unwrap_or_default(), self.profile.clone());
         let mut env = launch::child_env(kind, &self.parent_env, &spec);
-        if let Some(program) = &program {
+        if let Some(program) = program {
             env.retain(|(key, _)| key != "PATH");
             env.push(("PATH".to_owned(), self.child_path(program)));
         }
+        env
+    }
+
+    /// Whether `kind`'s CLI is there and signed in, as its first account.
+    pub async fn setup(&self, kind: AgentKind) -> aitvaras_agents::probe::SetupState {
+        let program = self.program(kind).ok();
+        let env = self.asking_env(kind, program.as_deref());
         aitvaras_agents::probe::probe(kind, program.as_deref(), &env).await
+    }
+
+    /// Whether `kind`'s CLI says its first account is signed in, also one
+    /// too old for Aitvaras. No CLI: not signed in. `None`: it can't tell.
+    pub async fn signed_in(&self, kind: AgentKind) -> Option<bool> {
+        let Ok(program) = self.program(kind) else {
+            return Some(false);
+        };
+        let env = self.asking_env(kind, Some(&program));
+        aitvaras_agents::probe::signed_in(kind, &program, &env).await
     }
 
     /// A launch for [`crate::copies::asks_first`]: on `model` (empty: the

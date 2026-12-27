@@ -17,8 +17,14 @@ pub trait CodeCheck: Send + Sync {
 pub struct SystemCodeCheck;
 
 /// What a program's signature has to be: issued by Apple to this team as a
-/// Developer ID, and notarized. The teams are the ones the makers name
-/// (Anthropic's setup documentation; Codex's own source).
+/// Developer ID. The teams are the ones the makers name (Anthropic's setup
+/// documentation; Codex's own source).
+///
+/// Not "and notarized": a bare program can't carry its ticket, so
+/// `codesign` would have to ask Apple about every new release, and
+/// without the network a genuine one would count as false. The signed
+/// manifest and the hash already say that the file is the release; this
+/// says, offline, that the maker also signed it as a Mac program.
 pub fn requirement(cli: Cli) -> String {
     let team = match cli {
         Cli::Claude => "Q6L2SF6YDW",
@@ -27,7 +33,7 @@ pub fn requirement(cli: Cli) -> String {
     format!(
         "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
          and certificate leaf[field.1.2.840.113635.100.6.1.13] exists \
-         and certificate leaf[subject.OU] = \"{team}\" and notarized"
+         and certificate leaf[subject.OU] = \"{team}\""
     )
 }
 
@@ -57,8 +63,22 @@ impl CodeCheck for SystemCodeCheck {
 mod tests {
     use super::*;
 
-    /// Nothing but the maker's own signed program passes: not an unsigned
-    /// file, and not a program Apple signed for somebody else.
+    /// The requirement names the maker's team, and nothing the Mac would
+    /// have to ask Apple about.
+    #[test]
+    fn the_requirement_names_the_makers_team_and_needs_no_network() {
+        let claude = requirement(Cli::Claude);
+        assert!(claude.contains("certificate leaf[subject.OU] = \"Q6L2SF6YDW\""));
+        assert!(claude.starts_with("anchor apple generic and "));
+        assert!(requirement(Cli::Codex).contains("subject.OU] = \"2DC432GLL2\""));
+        for cli in Cli::ALL {
+            assert!(!requirement(cli).contains("notarized"));
+            assert_ne!(requirement(cli), requirement(Cli::ALL[1 - cli as usize]));
+        }
+    }
+
+    /// An unsigned file doesn't pass, nor a program with Apple's own
+    /// signature, which is no Developer ID, nor a missing one.
     #[test]
     fn only_the_makers_signature_passes() {
         let folder = tempfile::tempdir().unwrap();

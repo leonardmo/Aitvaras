@@ -37,6 +37,9 @@ const MAX_MANIFEST: usize = 64 * 1024;
 const MAX_SIGNATURE: usize = 16 * 1024;
 /// How often the source is asked for its newest version by itself.
 const LOOK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a source that didn't answer is left alone, unless the user
+/// asks.
+const LOOK_AGAIN: Duration = Duration::from_secs(10 * 60);
 const RECORD: &str = "copies.json";
 /// A version's folder until it passed every check.
 const STAGED: &str = ".new";
@@ -259,6 +262,8 @@ struct Live {
     running: Option<Step>,
     failed: Option<String>,
     newest: Option<(Instant, Version)>,
+    /// When the source was last asked and didn't answer.
+    unanswered: Option<Instant>,
 }
 
 /// The copies of every CLI on this device.
@@ -270,7 +275,11 @@ pub struct Copies {
     key: ReleaseKey,
     code: Arc<dyn CodeCheck>,
     platform: Option<&'static str>,
+    /// Held by a CLI's update for as long as it runs, and for a moment by
+    /// a prune, which never runs during an update.
     busy: [tokio::sync::Mutex<()>; 2],
+    /// A CLI's update is running: a second one is refused.
+    updating: [std::sync::atomic::AtomicBool; 2],
     live: Mutex<HashMap<Cli, Live>>,
     /// Running CLIs per version folder: such a folder is never deleted.
     used: Mutex<HashMap<PathBuf, usize>>,
@@ -333,6 +342,7 @@ impl Copies {
             code,
             platform: this_platform(),
             busy: Default::default(),
+            updating: Default::default(),
             live: Mutex::default(),
             used: Mutex::default(),
             changed: watch::channel(0).0,
@@ -439,28 +449,43 @@ impl Copies {
         {
             return Ok(version);
         }
-        let text = self
-            .downloader
-            .small(&format!("{}/latest", self.releases), MAX_VERSION)
-            .await
-            .map_err(|error| UpdateError::Source(error.to_string()))?;
-        let version = std::str::from_utf8(&text)
-            .ok()
-            .and_then(|text| Version::parse(text.trim()))
-            .ok_or_else(|| UpdateError::Source("its newest version isn't a version".into()))?;
-        self.set(cli, |live| {
-            live.newest = Some((Instant::now(), version.clone()));
+        // A source that didn't answer isn't asked again right away: a
+        // page that opens doesn't wait for it every time.
+        let unanswered = lock(&self.live).get(&cli).and_then(|live| live.unanswered);
+        if !now && unanswered.is_some_and(|at| at.elapsed() < LOOK_AGAIN) {
+            return Err(UpdateError::Source("It didn't answer a moment ago.".into()));
+        }
+        let asked = async {
+            let text = self
+                .downloader
+                .small(&format!("{}/latest", self.releases), MAX_VERSION)
+                .await
+                .map_err(|error| UpdateError::Source(error.to_string()))?;
+            std::str::from_utf8(&text)
+                .ok()
+                .and_then(|text| Version::parse(text.trim()))
+                .ok_or_else(|| UpdateError::Source("its newest version isn't a version".into()))
+        };
+        let answer = asked.await;
+        self.set(cli, |live| match &answer {
+            Ok(version) => {
+                live.newest = Some((Instant::now(), version.clone()));
+                live.unanswered = None;
+            }
+            Err(_) => live.unanswered = Some(Instant::now()),
         });
-        Ok(version)
+        answer
     }
 
     /// Downloads the newest version next to the one in use, checks that it
     /// is genuine, runs `trial` on it, and only then makes it the one new
     /// launches get. Any failure leaves everything as it was.
     pub async fn update(&self, cli: Cli, trial: &dyn Trial) -> Result<Version, UpdateError> {
-        let Ok(_busy) = self.busy[cli as usize].try_lock() else {
+        let Some(_only) = Updating::begin(&self.updating[cli as usize]) else {
             return Err(UpdateError::Busy);
         };
+        // A prune that runs right now is over in a moment.
+        let _busy = self.busy[cli as usize].lock().await;
         self.set(cli, |live| {
             live.running = Some(Step::Download);
             live.failed = None;
@@ -493,6 +518,28 @@ impl Copies {
         }
         let home = self.home(cli);
         create_private(&home)?;
+        let folder = home.join(newest.as_str());
+        if record.previous.as_ref() == Some(&newest) && runnable(&self.program_in(cli, &newest)) {
+            // After "Go back": it is on the disk as it was downloaded and
+            // checked, and a chat may still run from it. Tested again, it
+            // is the one in use again.
+            let program = self.program_in(cli, &newest);
+            self.set(cli, |live| live.running = Some(Step::Starts));
+            let step = |step: Step| self.set(cli, |live| live.running = Some(step));
+            trial.all(cli, &program, &newest, &step).await?;
+            self.save(
+                cli,
+                &Record {
+                    previous: record.current,
+                    current: Some(newest.clone()),
+                },
+            )?;
+            return Ok(newest);
+        }
+        if lock(&self.used).contains_key(&folder) {
+            // A chat still runs from a folder of that name.
+            return Err(UpdateError::Busy);
+        }
         let staged = home.join(format!("{newest}{STAGED}"));
         let program = staged.join(cli.name());
         if let Err(error) = self.staged(cli, &newest, &staged, &program, trial).await {
@@ -505,8 +552,8 @@ impl Copies {
             }
             return Err(error);
         }
-        // Passed: it gets its name, and the record points to it.
-        let folder = home.join(newest.as_str());
+        // Passed: it gets its name, and the record points to it. Nothing
+        // is pruned meanwhile: this update holds the lock a prune needs.
         if folder.exists() {
             std::fs::remove_dir_all(&folder)?;
         }
@@ -518,7 +565,7 @@ impl Copies {
                 current: Some(newest.clone()),
             },
         )?;
-        self.prune(cli);
+        self.prune(cli, true);
         Ok(newest)
     }
 
@@ -587,9 +634,11 @@ impl Copies {
 
     /// Makes the version before the one in use again, after it started.
     pub async fn go_back(&self, cli: Cli, trial: &dyn Trial) -> Result<Version, UpdateError> {
-        let Ok(_busy) = self.busy[cli as usize].try_lock() else {
+        let Some(_only) = Updating::begin(&self.updating[cli as usize]) else {
             return Err(UpdateError::Busy);
         };
+        // A prune that runs right now is over in a moment.
+        let _busy = self.busy[cli as usize].lock().await;
         let record = self.record(cli);
         let previous = record
             .previous
@@ -637,9 +686,11 @@ impl Copies {
     }
 
     /// Deletes what nothing needs: versions other than the one in use and
-    /// the one before, unless a CLI still runs from them, and what an
-    /// earlier update left half done.
-    fn prune(&self, cli: Cli) {
+    /// the one before, unless a CLI still runs from them. Only the caller
+    /// that holds the update's lock runs it. With `staged`, after an
+    /// update that passed, also what earlier ones left half done; an
+    /// interrupted download's part stays until then.
+    fn prune(&self, cli: Cli, staged: bool) {
         let record = self.record(cli);
         let keep: Vec<&str> = [&record.current, &record.previous]
             .into_iter()
@@ -649,24 +700,39 @@ impl Copies {
         let Ok(entries) = std::fs::read_dir(self.home(cli)) else {
             return;
         };
-        let busy = self.busy[cli as usize].try_lock().is_err();
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
             let path = entry.path();
+            let half_done = name.ends_with(STAGED);
             let version = name.strip_suffix(STAGED).unwrap_or(name);
-            let staged = name.ends_with(STAGED);
             if Version::parse(version).is_none()
-                || (!staged && keep.contains(&name))
-                // A running update's own folder; this one is ours when we
-                // hold the lock, and then it is already renamed.
-                || (staged && busy && !keep.contains(&version))
+                || (half_done && !staged)
+                || (!half_done && keep.contains(&name))
                 || lock(&self.used).get(&path).is_some_and(|count| *count > 0)
             {
                 continue;
             }
             let _ = std::fs::remove_dir_all(path);
         }
+    }
+}
+
+/// Marks a CLI's update as running until it is dropped.
+struct Updating<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl<'a> Updating<'a> {
+    fn begin(flag: &'a std::sync::atomic::AtomicBool) -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| Updating(flag))
+    }
+}
+
+impl Drop for Updating<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -689,7 +755,11 @@ impl Drop for Lease {
                 }
             }
         }
-        self.copies.prune(self.cli);
+        // Not during an update: its folders aren't recorded yet, and it
+        // prunes when it is done.
+        if let Ok(_idle) = self.copies.busy[self.cli as usize].try_lock() {
+            self.copies.prune(self.cli, false);
+        }
     }
 }
 

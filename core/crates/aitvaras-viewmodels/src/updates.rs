@@ -17,6 +17,9 @@ use crate::ChatAgent;
 /// The policy tool that updates a CLI's own copy.
 pub const UPDATE_TOOL: &str = "agent.update";
 
+/// How long a page waits for the source's newest version.
+const LOOK_WITHIN: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// Which version of a CLI's own copy to make the one in use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
@@ -132,8 +135,10 @@ impl Updates {
         let mut list = Vec::new();
         for cli in Cli::ALL {
             if look {
-                // What it can't tell stays as it was.
-                let _ = self.copies.newest(cli, false).await;
+                // What it can't tell, or not soon, stays as it was: the
+                // page shows what is known, and a paired device's request
+                // is answered in time.
+                let _ = tokio::time::timeout(LOOK_WITHIN, self.copies.newest(cli, false)).await;
             }
             let state = self.copies.state(cli);
             list.push(AgentCopy {
