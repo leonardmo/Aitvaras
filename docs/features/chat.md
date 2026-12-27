@@ -638,14 +638,12 @@ that of the project used last.
     every mode. Commands that ran without a card share one entry per turn
     ("Ran 14 commands", "1 deleted files") that unfolds to the ones with a
     warning; a command with a card has its own entry.
-  - A command that runs over `ssh` says "Runs on another computer" and the
-    name the command gives, instead of "Works outside the project folder". The
-    name shows only when it is certain: a plain host name, options that are known
-    to lead to that same computer, no variables, here-documents or written files
-    anywhere in the command, and beside `ssh` only a few programs that can't
-    change it, such as `cd`, `echo` and `grep`. Otherwise it says "Runs on another
-    computer" without a name. `ssh` to this
-    machine itself, on the usual port, "Works outside the project folder".
+  - A command that runs over `ssh` says "Runs on another computer" instead of
+    "Works outside the project folder". It names the computer only when the whole
+    command is one plain `ssh [user@]host …`: no options, nothing before or
+    beside it, no variables. In any other form the name could be wrong, and the
+    agent writes the command. A plain `ssh localhost …` "Works outside the
+    project folder".
   - A finished turn's summary counts them in one quiet line, without the
     commands. Red there is only what the reviewer would have stopped, and
     commands with a warning that failed. A command the reviewer would have

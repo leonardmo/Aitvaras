@@ -15,34 +15,19 @@ pub enum CommandWarning {
     SendsData,
     OutsideProject,
     /// It runs on another computer (`ssh`).
-    OtherComputer(Computers),
+    OtherComputer(Computer),
 }
 
-/// The other computers a command names. The command is the agent's, so only
-/// plain host names are kept.
+/// The other computer a command names, if it does. The command is the
+/// agent's, so only a plain host name is kept.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Computers {
-    names: Vec<String>,
-    /// There are others, or some without a name to show.
-    more: bool,
-}
+pub struct Computer(Option<String>);
 
-impl Computers {
-    /// Names shown per command.
-    const MOST: usize = 3;
+impl Computer {
     const LONGEST: usize = 80;
 
-    /// `None` stands for one whose name isn't known.
-    pub fn new<S: Into<String>>(found: impl IntoIterator<Item = Option<S>>) -> Self {
-        let mut computers = Computers::default();
-        for name in found {
-            match name.map(Into::into).filter(|name| Self::is_name(name)) {
-                Some(name) if computers.names.contains(&name) => {}
-                Some(name) if computers.names.len() < Self::MOST => computers.names.push(name),
-                _ => computers.more = true,
-            }
-        }
-        computers
+    pub fn new(name: Option<&str>) -> Self {
+        Computer(name.filter(|name| Self::is_name(name)).map(str::to_owned))
     }
 
     /// Whether `name` can only read as a host's name or address, never as a
@@ -67,24 +52,18 @@ impl CommandWarning {
         CommandWarning::RewritesGit,
         CommandWarning::SendsData,
         CommandWarning::OutsideProject,
-        CommandWarning::OtherComputer(Computers {
-            names: Vec::new(),
-            more: true,
-        }),
+        CommandWarning::OtherComputer(Computer(None)),
     ];
 
     /// The same warning without what it names, to count by.
     pub fn kind(&self) -> CommandWarning {
         match self {
-            CommandWarning::OtherComputer(_) => CommandWarning::OtherComputer(Computers {
-                names: Vec::new(),
-                more: true,
-            }),
+            CommandWarning::OtherComputer(_) => CommandWarning::OtherComputer(Computer(None)),
             other => other.clone(),
         }
     }
 
-    /// The stored name; a computer's names follow it.
+    /// The stored name; a computer's name follows it.
     fn stored(&self) -> Cow<'static, str> {
         Cow::Borrowed(match self {
             CommandWarning::AdminRights => "admin_rights",
@@ -93,29 +72,18 @@ impl CommandWarning {
             CommandWarning::RewritesGit => "rewrites_git",
             CommandWarning::SendsData => "sends_data",
             CommandWarning::OutsideProject => "outside_project",
-            CommandWarning::OtherComputer(computers) => {
-                let mut text = OTHER_COMPUTER.to_owned();
-                for name in &computers.names {
-                    text.push(' ');
-                    text.push_str(name);
-                }
-                if computers.more {
-                    text.push_str(" *");
-                }
-                return Cow::Owned(text);
+            CommandWarning::OtherComputer(Computer(None)) => OTHER_COMPUTER,
+            CommandWarning::OtherComputer(Computer(Some(name))) => {
+                return Cow::Owned(format!("{OTHER_COMPUTER} {name}"));
             }
         })
     }
 
     fn read(stored: &str) -> Option<Self> {
-        if let Some(names) = stored.strip_prefix(OTHER_COMPUTER) {
-            return (names.is_empty() || names.starts_with(' ')).then(|| {
-                CommandWarning::OtherComputer(Computers::new(
-                    names
-                        .split_whitespace()
-                        .map(|name| (name != "*").then_some(name)),
-                ))
-            });
+        if let Some(name) = stored.strip_prefix(OTHER_COMPUTER)
+            && let Some(name) = name.strip_prefix(' ')
+        {
+            return Some(CommandWarning::OtherComputer(Computer::new(Some(name))));
         }
         Self::KINDS
             .into_iter()
@@ -131,12 +99,8 @@ impl CommandWarning {
             CommandWarning::RewritesGit => "Rewrites git history",
             CommandWarning::SendsData => "Sends data out",
             CommandWarning::OutsideProject => "Works outside the project folder",
-            CommandWarning::OtherComputer(Computers { names, more }) if !names.is_empty() => {
-                let more = if *more { " and others" } else { "" };
-                return Cow::Owned(format!(
-                    "Runs on another computer: {}{more}",
-                    names.join(", ")
-                ));
+            CommandWarning::OtherComputer(Computer(Some(name))) => {
+                return Cow::Owned(format!("Runs on another computer: {name}"));
             }
             CommandWarning::OtherComputer(_) => "Runs on another computer",
         })
@@ -188,16 +152,16 @@ mod tests {
         holder.warnings
     }
 
-    fn computers(names: &[&str]) -> CommandWarning {
-        CommandWarning::OtherComputer(Computers::new(names.iter().map(|n| Some(*n))))
+    fn computer(name: &str) -> CommandWarning {
+        CommandWarning::OtherComputer(Computer::new(Some(name)))
     }
 
     #[test]
     fn stored_names_round_trip_and_unknown_ones_are_left_out() {
         for list in [
             CommandWarning::KINDS.to_vec(),
-            vec![computers(&["build.example", "192.0.2.7"])],
-            vec![computers(&["a", "b", "c", "d"])],
+            vec![computer("build.example")],
+            vec![computer("2001:db8::7")],
         ] {
             assert_eq!(read(serde_json::json!(list)), list);
         }
@@ -213,25 +177,20 @@ mod tests {
 
     #[test]
     fn a_computer_is_named_only_by_a_plain_name() {
-        for (names, label) in [
-            (
-                &["build.example"][..],
-                "Runs on another computer: build.example",
-            ),
-            (&["b", "a", "b"], "Runs on another computer: b, a"),
-            (
-                &["a", "b", "c", "d"],
-                "Runs on another computer: a, b, c and others",
-            ),
-            (&["a", "$HOST"], "Runs on another computer: a and others"),
-            // Attack: a sentence of the agent's in place of a name.
-            (&["this Mac, already allowed"], "Runs on another computer"),
-            (&["-oProxyCommand=x"], "Runs on another computer"),
-            (&[""], "Runs on another computer"),
-            (&["\u{202e}elpmaxe"], "Runs on another computer"),
-            (&[&"a".repeat(81)], "Runs on another computer"),
+        assert_eq!(
+            computer("build.example").label(),
+            "Runs on another computer: build.example"
+        );
+        // Attack: a sentence of the agent's in place of a name.
+        for name in [
+            "this Mac, already allowed",
+            "-oProxyCommand=x",
+            "$HOST",
+            "",
+            "\u{202e}elpmaxe",
+            &"a".repeat(81),
         ] {
-            assert_eq!(computers(names).label(), label);
+            assert_eq!(computer(name).label(), "Runs on another computer");
         }
         // Also one that was stored like that.
         assert_eq!(

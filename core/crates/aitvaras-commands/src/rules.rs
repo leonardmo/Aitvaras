@@ -3,7 +3,6 @@
 use aitvaras_model::CommandWarning;
 
 use crate::scan::{Code, Scan, code, is_shell};
-use crate::ssh::{self, Call};
 use crate::words::{Word, takes_next};
 
 /// Programs whose arguments are the files they work on.
@@ -298,29 +297,17 @@ impl Scan<'_> {
                 }
             }
             "ssh" => {
-                let text: Vec<&str> = args.iter().map(|arg| arg.text.as_str()).collect();
-                let call = Call::read(&text);
-                // It starts in the home folder there. On this machine that
-                // is outside the project; elsewhere, paths are the other
-                // machine's.
-                let here = self.cwd.take();
-                let elsewhere = self.elsewhere;
-                self.ssh |= !ssh::connects_nowhere(&text);
-                self.ssh_within |= self.in_ssh;
-                let in_ssh = std::mem::replace(&mut self.in_ssh, true);
-                if call.as_ref().is_some_and(Call::is_here) {
-                    if self.place.folder.is_some() {
-                        self.warn(OutsideProject);
-                    }
-                } else {
-                    self.elsewhere = true;
+                let rest = after_options(args, "BbcDEeFIiJLlmOopQRSWw");
+                if let Some((_host, command)) = rest.split_first() {
+                    // Options may follow the host, too.
+                    let command = after_options(command, "BbcDEeFIiJLlmOopQRSWw");
+                    // Its paths are the other machine's.
+                    let here = self.cwd.take();
+                    let elsewhere = self.enter_ssh();
+                    self.joined(command);
+                    self.elsewhere = elsewhere;
+                    self.cwd = here;
                 }
-                if let Some(call) = call {
-                    self.joined(&args[call.command..]);
-                }
-                self.in_ssh = in_ssh;
-                self.elsewhere = elsewhere;
-                self.cwd = here;
             }
             "sftp" | "ftp" | "lftp" | "mail" | "mailx" | "sendmail" | "msmtp" | "mutt"
             | "swaks" | "telnet" | "socat" => self.warn(SendsData),
@@ -827,6 +814,18 @@ fn operands<'w>(
     })
 }
 
+/// What follows the options, of which `with_value` take one.
+fn after_options<'w>(args: &'w [Word], with_value: &str) -> &'w [Word] {
+    let mut at = 0;
+    while let Some(arg) = args.get(at)
+        && arg.text.len() > 1
+        && arg.text.starts_with('-')
+    {
+        at += 1 + usize::from(takes_next(&arg.text, with_value));
+    }
+    args.get(at..).unwrap_or_default()
+}
+
 /// Whether a short option is set, alone or in a cluster (`-fu`). Letters
 /// after one in `with_value` are its value.
 fn flag(args: &[Word], letter: char, with_value: &str) -> bool {
@@ -875,24 +874,14 @@ fn is_local(urls: &[&Word]) -> bool {
             }
             let host = host.split(':').next().unwrap_or_default();
             // httpie's `:3000/path`.
-            (host.is_empty() && rest.starts_with(':')) || is_this_machine(host)
+            (host.is_empty() && rest.starts_with(':'))
+                || host == "localhost"
+                || host.ends_with(".localhost")
+                || host == "0.0.0.0"
+                || host
+                    .parse::<std::net::Ipv4Addr>()
+                    .is_ok_and(|ip| ip.is_loopback())
         })
-}
-
-/// Whether a host's name or address is this machine.
-pub(crate) fn is_this_machine(host: &str) -> bool {
-    let host = host.to_ascii_lowercase();
-    let host = host.strip_suffix('.').unwrap_or(&host);
-    host == "localhost"
-        || host.ends_with(".localhost")
-        || host == "0.0.0.0"
-        // `127.1` is short for `127.0.0.1`.
-        || host.strip_prefix("127.").is_some_and(|rest| {
-            !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '.')
-        })
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// The file name a URL is saved under.

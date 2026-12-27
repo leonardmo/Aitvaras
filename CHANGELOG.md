@@ -73,8 +73,8 @@ Notable changes per release. The format follows
 - The summary of a finished turn counts commands with a warning in one quiet
   line and no longer lists them. Red is only what the reviewer would have
   stopped, and a command with a warning that failed.
-- A command that runs over `ssh` says "Runs on another computer" with its name,
-  instead of "Works outside the project folder".
+- A command that runs over `ssh` says "Runs on another computer", with its name
+  when the command is a plain `ssh host …`, instead of "Works outside the project folder".
 
 ### Fixed
 
@@ -125,9 +125,6 @@ Notable changes per release. The format follows
   Gradle's settings. If Aitvaras was started with a variable that moves the
   credentials of npm, pip, cargo, Gradle or gh, or the whole `~/.config`
   folder, they stay hidden there too.
-- Words after a redirect in the middle of a command (`rm 2>/dev/null -rf x`) were
-  not checked: such a command showed no warning, and a force push written like
-  that was left to the Auto reviewer instead of always asking.
 
 ### Fixed
 

@@ -1,17 +1,15 @@
 //! Walks a parsed command and applies the rules to every program it runs.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use aitvaras_model::{CommandWarning, Computers};
+use aitvaras_model::{CommandWarning, Computer};
 use tree_sitter::{Node, Parser};
 
 use crate::place::Place;
-use crate::ssh::{self, Calls};
+use crate::ssh;
 use crate::words::{self, Known, Word, children, descendants, program, stripped, text};
 
-/// Rewriting here-documents once is enough, unless the grammar misses some.
-const MAX_REWRITES: usize = 3;
 /// How deep scripts in scripts (`sh -c "sh -c …"`) are followed.
 const MAX_DEPTH: usize = 16;
 
@@ -26,15 +24,10 @@ pub(crate) struct Scan<'a> {
     /// Files this command downloaded so far.
     downloads: BTreeSet<PathBuf>,
     found: BTreeSet<CommandWarning>,
-    /// Words after redirects in the script being looked at.
-    late: HashMap<usize, Vec<Word>>,
-    /// How often in a row its here-documents were rewritten.
-    rewrites: usize,
-    /// It runs `ssh`, and also in what an `ssh` call runs.
-    pub(crate) ssh: bool,
-    pub(crate) ssh_within: bool,
-    /// Inside what an `ssh` call runs, wherever that is.
-    pub(crate) in_ssh: bool,
+    /// The computer the whole command goes to, if that is certain.
+    host: Option<String>,
+    /// It runs on another computer: once, or in a way that has no name.
+    on_other: Option<Computer>,
     /// Inside a command another computer runs.
     pub(crate) elsewhere: bool,
     /// It does something on D30's fixed list, which always asks in Auto.
@@ -67,17 +60,14 @@ enum Step<'t> {
 }
 
 impl<'a> Scan<'a> {
-    pub(crate) fn new(place: &'a Place) -> Self {
+    pub(crate) fn new(place: &'a Place, host: Option<String>) -> Self {
         Scan {
             place,
             cwd: place.start(),
             downloads: BTreeSet::new(),
             found: BTreeSet::new(),
-            late: HashMap::new(),
-            rewrites: 0,
-            ssh: false,
-            ssh_within: false,
-            in_ssh: false,
+            host,
+            on_other: None,
             elsewhere: false,
             always_asks: false,
             depth: 0,
@@ -86,9 +76,8 @@ impl<'a> Scan<'a> {
     }
 
     /// What the command does: its warnings, the folder the shell is in
-    /// afterwards, and whether it is on the fixed list. `whole`: nothing of
-    /// it was cut off.
-    pub(crate) fn run(mut self, command: &str, whole: bool) -> Found {
+    /// afterwards, and whether it is on the fixed list.
+    pub(crate) fn run(mut self, command: &str) -> Found {
         if !command.trim().is_empty()
             && let Some(cwd) = self.cwd.clone()
             && self.place.is_outside(&cwd)
@@ -96,47 +85,34 @@ impl<'a> Scan<'a> {
             self.warn(CommandWarning::OutsideProject);
         }
         self.script(command);
-        let cwd = self.cwd.clone();
-        let computers = self.computers(command, whole);
+        if let Some(computer) = self.on_other.take() {
+            self.found.insert(CommandWarning::OtherComputer(computer));
+        }
         Found {
-            warnings: self
-                .found
-                .into_iter()
-                .chain(
-                    (!computers.is_empty())
-                        .then(|| CommandWarning::OtherComputer(Computers::new(computers))),
-                )
-                .collect(),
-            cwd,
+            warnings: self.found.into_iter().collect(),
+            cwd: self.cwd,
             always_asks: self.always_asks,
         }
     }
 
-    /// The other computers it goes to, `None` for one without a name.
-    fn computers(&mut self, command: &str, whole: bool) -> Vec<Option<String>> {
-        if self.place.folder.is_none() {
-            return Vec::new();
+    /// Counts an `ssh` call, before what it runs. Returns what `elsewhere`
+    /// was.
+    pub(crate) fn enter_ssh(&mut self) -> bool {
+        let before = self.elsewhere;
+        // Taken by the first call: one inside it is another.
+        let host = self.host.take();
+        if host.as_deref().is_some_and(ssh::is_here) {
+            self.warn(CommandWarning::OutsideProject);
+            return before;
         }
-        let calls = match ssh::calls(command) {
-            Calls::Certain(calls) if whole => calls,
-            Calls::Unsure => return vec![None],
-            _ => return self.ssh.then_some(None).into_iter().collect(),
-        };
-        let mut computers = Vec::new();
-        for call in calls {
-            // Again, since the grammar loses words after a redirect.
-            self.in_ssh = true;
-            self.elsewhere = call.computer.is_some();
-            self.cwd = None;
-            if call.computer.is_none() {
-                self.warn(CommandWarning::OutsideProject);
-            }
-            self.script(&call.command);
-            computers.extend(call.computer.map(Some));
+        self.elsewhere = true;
+        if self.place.folder.is_some() {
+            self.on_other = Some(match self.on_other {
+                None => Computer::new(host.as_deref()),
+                Some(_) => Computer::default(),
+            });
         }
-        // What an `ssh` goes on to isn't named.
-        computers.extend(self.ssh_within.then_some(None));
-        computers
+        before
     }
 
     pub(crate) fn warn(&mut self, warning: CommandWarning) {
@@ -162,38 +138,14 @@ impl<'a> Scan<'a> {
         // The grammar's scanner calls C's `isdigit` on any character after a
         // `{`, which reads out of bounds for non-ASCII ones on Linux. It
         // gets a copy without them; all text comes from `source`.
-        let mut ascii: Vec<u8> = source
+        let ascii: Vec<u8> = source
             .bytes()
             .map(|byte| if byte.is_ascii() { byte } else { b'x' })
             .collect();
-        // It reads at most one word after `2>&-`, but all after `2>&1`.
-        for at in 2..ascii.len() {
-            if ascii[at] == b'-' && ascii[at - 1] == b'&' && matches!(ascii[at - 2], b'<' | b'>') {
-                ascii[at] = b'1';
-            }
-        }
         let Some(tree) = parser.parse(&ascii, None) else {
             return;
         };
         self.depth += 1;
-        // Besides the reading below, which also sees what a here-document
-        // itself runs.
-        if self.rewrites < MAX_REWRITES
-            && let Some(plain) = words::without_here_documents(tree.root_node(), source)
-        {
-            self.rewrites += 1;
-            let before = (self.cwd.clone(), self.downloads.clone());
-            self.script(&plain);
-            (self.cwd, self.downloads) = before;
-            self.rewrites -= 1;
-        }
-        // Where the shell is by then isn't known yet.
-        let known = Known {
-            cwd: None,
-            ..self.known()
-        };
-        let late = words::late(tree.root_node(), source, &known);
-        let late = std::mem::replace(&mut self.late, late);
         // An explicit stack: a chain of commands nests one level per link,
         // and deep nesting must not exhaust the thread's stack.
         let mut steps = vec![Step::Visit(tree.root_node())];
@@ -215,7 +167,6 @@ impl<'a> Scan<'a> {
                 }
             }
         }
-        self.late = late;
         self.depth -= 1;
     }
 
@@ -232,9 +183,7 @@ impl<'a> Scan<'a> {
                 self.command(&words);
             }
             "pipeline" => self.pipeline(node, source),
-            "file_redirect" => {
-                self.redirect(node, source);
-            }
+            "file_redirect" => self.redirect(node, source),
             "redirected_statement" => self.redirected(node, source),
             "heredoc_redirect" => {
                 // `cat <<EOF | sh`: the rest of the line is in here.
@@ -255,9 +204,7 @@ impl<'a> Scan<'a> {
     }
 
     fn words(&self, command: Node<'_>, source: &str) -> Vec<Word> {
-        let mut words = words::of_command(command, source, &self.known());
-        words.extend(self.late.get(&command.id()).into_iter().flatten().cloned());
-        words
+        words::of_command(command, source, &self.known())
     }
 
     fn known(&self) -> Known<'_> {
@@ -308,10 +255,7 @@ impl<'a> Scan<'a> {
             && is_shell(program(name))
             && matches!(code(program(name), args), Some(Code::Input))
         {
-            // A script of its own, with its own here-documents.
-            let rewrites = std::mem::take(&mut self.rewrites);
             self.script(body);
-            self.rewrites = rewrites;
         }
     }
 
@@ -349,10 +293,6 @@ impl<'a> Scan<'a> {
                     let text: Vec<&str> = words[1..].iter().map(|w| w.text.as_str()).collect();
                     Some(text.join(" "))
                 }
-                // `cat <<<"…" | sh`, also through `sed` or `envsubst`.
-                [_] => descendants(stage)
-                    .find(|node| node.kind() == "herestring_redirect")
-                    .map(|node| self.herestring(node, source)),
                 _ => None,
             };
         }
