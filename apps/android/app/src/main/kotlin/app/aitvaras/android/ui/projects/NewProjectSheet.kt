@@ -1,7 +1,6 @@
 package app.aitvaras.android.ui.projects
 
 import app.aitvaras.android.ui.settings.symbol
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -61,7 +60,7 @@ fun NewProjectSheet(session: Session, draft: ProjectDraft) {
                     draft.leaveOut(device.id)
                     back()
                 }
-                StepButton("Back", back)
+                StepButton("Back", ButtonKind.Plain, back)
             }
             open is Step.Files -> {
                 FilesOptions(
@@ -76,7 +75,7 @@ fun NewProjectSheet(session: Session, draft: ProjectDraft) {
                     },
                     setMirrors = { draft.mirrors = it },
                 )
-                StepButton("Back", back)
+                StepButton("Back", ButtonKind.Plain, back)
             }
             else -> Form(session, draft, devices) { step = it }
         }
@@ -84,7 +83,8 @@ fun NewProjectSheet(session: Session, draft: ProjectDraft) {
 }
 
 @Composable
-private fun StepButton(text: String, press: () -> Unit) = AitvarasButton(text, Modifier.fillMaxWidth().padding(top = T.Space.sm), onClick = press)
+private fun StepButton(text: String, kind: ButtonKind = ButtonKind.Secondary, press: () -> Unit) =
+    AitvarasButton(text, Modifier.fillMaxWidth().padding(top = T.Space.sm), kind, onClick = press)
 
 @Composable
 private fun Form(session: Session, draft: ProjectDraft, devices: List<PairedDevice>, open: (Step) -> Unit) {
@@ -105,7 +105,7 @@ private fun Form(session: Session, draft: ProjectDraft, devices: List<PairedDevi
                 ListRow(device.row.name, hint, symbol = device.row.symbol, online = device.isOnline, onClick = { open(Step.Folder(device.id)) }) { Next() }
             }
         }
-        Box(Modifier.padding(top = T.Space.xl)) { FilesGroup(session, FilesValues(draft.files, draft.runsOn, draft.mirrors)) { open(Step.Files(it)) } }
+        FilesGroup(session, FilesValues(draft.files, draft.runsOn, draft.mirrors)) { open(Step.Files(it)) }
     }
     AitvarasButton(
         if (draft.creating) "Creating…" else "Create", Modifier.fillMaxWidth().padding(top = 14.dp), ButtonKind.Primary,

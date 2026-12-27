@@ -191,6 +191,88 @@ final class ServerPairingTests: XCTestCase {
         try await until("the server gone") { again.devices.isEmpty }
     }
 
+    /// A repository without a remote, put on the server with New Project:
+    /// the server gets the code from this Mac by itself, and the page says
+    /// how each folder stands. With `AITVARAS_SNAPSHOT_DIR` it draws the page.
+    func testANewGitProjectGetsItsCodeOnTheServer() async throws {
+        let session = try await open()
+        self.session = session
+        await connect(session, MemoryKeyStore())
+        let paired = await session.pair(link: try await pairingLink())
+        XCTAssertEqual(paired, .paired, session.lastError ?? "")
+        try await until("the switch") { session.devices.first?.details?.access.isEmpty == false }
+        let server = try XCTUnwrap(session.devices.first)
+        let place = Place.device(server.id)
+        let row = try XCTUnwrap(server.details?.access.first { $0.device == session.deviceId })
+        await session.setAccess(row, allowed: true, on: place)
+        try await until("the server allowed") { server.takesChats }
+
+        let repository = directory.appendingPathComponent("website")
+        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
+        try Data("Hello\n".utf8).write(to: repository.appendingPathComponent("index.txt"))
+        for arguments in [
+            ["init", "-q", "-b", "main"], ["add", "-A"],
+            ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "First"],
+        ] {
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = arguments
+            git.currentDirectoryURL = repository
+            try git.run()
+            git.waitUntilExit()
+            XCTAssertEqual(git.terminationStatus, 0)
+        }
+
+        session.startNewProject()
+        let draft = try XCTUnwrap(session.projectDraft)
+        draft.name = "Website"
+        draft.macFolder = .existing(repository.path)
+        draft.setFolder(nil, isGit: false, on: server.id)
+        XCTAssertEqual(draft.files, .git, "its folder is a repository")
+        try picture(session, .new(draft), "project-new")
+        await session.create(draft)
+        XCTAssertNil(session.lastError)
+        let id = try XCTUnwrap(session.projects.rows.first { $0.name == "Website" }).id
+        func onServer() -> ProjectRow? { server.projects.rows.first { $0.id == id } }
+        func onMac() -> ProjectRow? { session.projects.rows.first { $0.id == id } }
+
+        try await until("the code on the server", timeout: .seconds(60)) {
+            onServer()?.setup?.state == .ready
+                && server.folder(for: id).map { FileManager.default.fileExists(atPath: $0 + "/index.txt") } == true
+        }
+        try await until("this Mac ready") { onMac()?.setup?.state == .ready }
+        XCTAssertNil(session.lastError)
+        try picture(session, .existing(try XCTUnwrap(onMac())), "project-ready")
+
+        // A folder with other files says so and stays as it is.
+        let other = directory.appendingPathComponent("home/other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data("Mine\n".utf8).write(to: other.appendingPathComponent("mine.txt"))
+        session.setFolder(other.path, for: id, on: place)
+        try await until("other files") { onServer()?.setup?.state == .otherFiles }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: other.path), ["mine.txt"])
+        try picture(session, .existing(try XCTUnwrap(onMac())), "project-other-files")
+
+        // Once they are gone, looking again gets the code.
+        try FileManager.default.removeItem(at: other.appendingPathComponent("mine.txt"))
+        session.setUp(id, on: place)
+        try await until("the code in the emptied folder", timeout: .seconds(60)) {
+            FileManager.default.fileExists(atPath: other.appendingPathComponent("index.txt").path)
+                && onServer()?.setup?.state == .ready
+        }
+        XCTAssertNil(session.lastError)
+    }
+
+    private func picture(_ session: AppSession, _ content: ProjectPage.Content, _ name: String) throws {
+        guard let folder = ProcessInfo.processInfo.environment["AITVARAS_SNAPSHOT_DIR"] else { return }
+        for dark in [false, true] {
+            let image = try Snapshots.render(
+                ProjectPage(session: session, content: content).frame(height: 1100), width: 820, dark: dark)
+            try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+        }
+    }
+
     /// Two Macs that never meet: the second reads the first's chats from
     /// copies the server passes on, sees a deletion take a copy away, and
     /// continues a chat here once the first Mac is gone.
