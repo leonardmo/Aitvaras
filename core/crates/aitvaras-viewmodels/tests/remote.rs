@@ -5262,10 +5262,15 @@ async fn a_withdrawn_permission_ends_the_pages_round_of_model_servers() {
     let (open, mut asking) = tokio::sync::watch::channel(0usize);
     let serving = tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
-            open.send_modify(|open| *open += 1);
             let open = open.clone();
             tokio::spawn(async move {
                 let mut request = [0; 1024];
+                // A connection that only finds out where the server is
+                // sends nothing.
+                if stream.read(&mut request).await.is_ok_and(|read| read == 0) {
+                    return;
+                }
+                open.send_modify(|open| *open += 1);
                 while stream.read(&mut request).await.is_ok_and(|read| read > 0) {}
                 open.send_modify(|open| *open -= 1);
             });
