@@ -76,6 +76,35 @@ impl StateDir {
     }
 }
 
+/// Held by the running service ([`StateDir::lock_file`]).
+#[derive(Debug)]
+pub struct Lock(fs::File);
+
+impl Lock {
+    /// `None` while another service has it.
+    pub fn take(path: &Path) -> std::io::Result<Option<Self>> {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Lock(file))),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(e)) => Err(e),
+        }
+    }
+}
+
+impl Drop for Lock {
+    /// Unlocks instead of only closing the file: a program that starts at
+    /// this moment holds a copy of the open file until its own code runs, and
+    /// the lock with it. A quick restart would find it taken (#572).
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -83,6 +112,27 @@ mod tests {
     use aitvaras_mesh::{DeviceId, TrustStore};
 
     use super::*;
+
+    /// Such as an agent started while the service stops. Here one keeps it.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_inherited_the_lock_does_not_keep_it() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("lock");
+        let first = Lock::take(&path).expect("open").expect("free");
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .stdin(first.0.try_clone().expect("clone"))
+            .spawn()
+            .expect("sleep");
+        let while_held = Lock::take(&path).expect("open");
+        drop(first);
+        let after = Lock::take(&path).expect("open");
+        child.kill().expect("kill");
+        child.wait().expect("wait");
+        assert!(while_held.is_none());
+        assert!(after.is_some());
+    }
 
     #[test]
     fn peers_and_port_round_trip_and_the_dir_is_private() {
