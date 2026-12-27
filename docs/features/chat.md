@@ -791,6 +791,10 @@ that of the project used last.
     "Connection was lost, continued automatically".
   - The new turn has the chat's limits as they are then: its mode (Full access
     only as long as it lasts), "local models only", and what its project allows.
+  - **Parents and subchats** (#595) go on each for itself. A chat between its
+    turns has nothing to go on with, so a parent that only waits for its
+    subchats isn't restarted, nor is a subchat that waits for its parent's
+    answer. A subchat's limits are its parent's as they are then.
   - Not noticed: a router that lost its own connection. The device still has a
     way out, so the agent's own retries or "No sign of life" show it.
 - **Stopped turns** leave a compact row with the reason: Stopped by you,
@@ -1106,6 +1110,13 @@ its agent did. No model writes them.
 
 - Deleting a subchat takes none of its reports away: those that still wait, and
   the one about the deletion, reach the parent.
+- **A turn that goes on by itself after a network outage** ("After a network
+  outage"), or with "Stop and continue", isn't reported: the turn that follows
+  reports for both. The parent hears of the first one only if that comes to
+  nothing: the user stops the subchat, Aitvaras quits, or the third try fails.
+- **A turn that continues or repeats another** counts like that one: the result
+  of the parent's brief wakes the parent also after a usage limit, an outage, or
+  the user's Continue or Retry.
 - Each turn has one report, also after a restart or while the other device was
   away: it is stored with the end of the turn and delivered like a message.
 - Several that wait are read in one turn. A paused or archived parent isn't woken;

@@ -1075,6 +1075,8 @@ impl ChatService {
                 // Nor does an edit of a queued message (#463): its app is
                 // gone or opens the editor again.
                 turns::release_all_held(ctx)?;
+                // Nor does a chat that waited for the network go on.
+                aitvaras_store::subchats::send_all_held(ctx)?;
                 for chat in chats::stop_all_active(ctx)? {
                     let record =
                         chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
@@ -1100,6 +1102,8 @@ impl ChatService {
                         text: "Aitvaras was restarted while its turn ran.".into(),
                         by_user: false,
                         opening: false,
+                        goes_on: false,
+                        held: false,
                     };
                     subchats::store_turn_end(ctx, chat, ChatStatus::Stopped, Some(&report))?;
                 }
@@ -1907,6 +1911,8 @@ impl ChatService {
             .store
             .write(move |ctx| {
                 turns::pause_automation(ctx, chat, true)?;
+                // One that waited for the network stays stopped.
+                aitvaras_store::subchats::send_held(ctx, chat, true)?;
                 // Nobody here answers its subchats until it goes on.
                 aitvaras_store::subchats::pass_on_open(ctx, chat, true)
             })
@@ -2672,7 +2678,7 @@ impl ChatService {
                 agent.shutdown().await;
             }
             let mut state = session.state.lock().await;
-            self.finish_edits(&session, &mut state, None);
+            self.finish_edits(&session, &mut state, None, false);
             let _ = self.flush(&session, &mut state).await;
         }
     }
@@ -3781,7 +3787,7 @@ impl ChatService {
                     for hooks in hooks {
                         state.transcript.add_marker(hooks);
                     }
-                    self.finish_edits(session, &mut state, Some(status));
+                    self.finish_edits(session, &mut state, Some(status), lost);
                     let _ = self.flush(session, &mut state).await;
                     (queued, state.base + state.transcript.rows().len() as u64)
                 };
@@ -4418,7 +4424,7 @@ impl ChatService {
             for hooks in hooks {
                 state.transcript.add_marker(hooks);
             }
-            self.finish_edits(session, &mut state, Some(status));
+            self.finish_edits(session, &mut state, Some(status), false);
             let _ = self.flush(session, &mut state).await;
         }
         self.update_live(session).await;
@@ -4431,6 +4437,7 @@ impl ChatService {
         session: &Session,
         state: &mut SessionState,
         status: Option<ChatStatus>,
+        lost: bool,
     ) {
         self.end_pulse(session);
         if state.edit_turn.is_none() && (state.unsaved_activity.is_some() || status.is_none()) {
@@ -4442,13 +4449,18 @@ impl ChatService {
             let rows = &state.transcript.rows()[first..];
             if let Some(status) = status {
                 let began = state.started.get(&first).copied();
-                report = Some(subchats::turn_report(
+                let mut turn = subchats::turn_report(
                     rows,
                     session.kind,
                     status,
                     audit.first_seq == 1,
                     began.map(|began| self.store.now_ms().saturating_sub(began)),
-                ));
+                );
+                turn.goes_on = audit.goes_on;
+                turn.held = lost
+                    || (session.stopping.load(Ordering::SeqCst)
+                        && turn.outcome == aitvaras_model::conversation::Outcome::Stopped);
+                report = Some(turn);
             }
             audit.entries(
                 rows,
@@ -4482,6 +4494,8 @@ impl ChatService {
             mode,
             input: input.map_or_else(|| invocation.to_string(), |input| input.0.to_string()),
             trigger,
+            goes_on: start.is_some_and(|(start, _)| start.attempt.is_some())
+                || session.stopping.load(Ordering::SeqCst),
         };
         lock(&session.approvals).accepting = true;
         session.steer_waits.store(true, Ordering::SeqCst);
@@ -4523,6 +4537,7 @@ impl ChatService {
         let turn_start = start
             .and_then(|(_, extra)| extra)
             .map(|(start, text)| (start.clone(), text.to_owned()));
+        let goes_on = start.is_some_and(|(audit, _)| audit.goes_on);
         let start = start
             .map(|(audit, _)| serde_json::to_string(audit))
             .transpose()
@@ -4584,6 +4599,12 @@ impl ChatService {
                     start.store(ctx, chat, text)?;
                 }
                 if let Some(json) = start {
+                    // Its turn reports for the one it goes on with.
+                    if goes_on {
+                        aitvaras_store::subchats::drop_held(ctx, chat)?;
+                    } else {
+                        aitvaras_store::subchats::send_held(ctx, chat, false)?;
+                    }
                     chats::set_edit_audit(ctx, chat, Some(&json))?;
                     chats::set_status(ctx, chat, ChatStatus::Running, Some(false))?;
                 }

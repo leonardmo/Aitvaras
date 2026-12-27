@@ -11,7 +11,7 @@ use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_agents::{Agent, AgentEvent, AgentKind, FailureKind, RetryCause, TurnOutcome};
 use aitvaras_model::{ChatId, Notification, NotificationKind};
 use aitvaras_store::StoreError;
-use aitvaras_store::chats::{self, ChatStatus};
+use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::turns::AttemptKind;
 use aitvaras_store::{Change, turns};
 use tokio::time::Instant;
@@ -364,10 +364,17 @@ impl ChatService {
             return Ok(());
         };
         // Also when the caller goes away halfway.
-        let Some(_done) = Stopping::begin(&session) else {
-            return Ok(());
-        };
-        self.stop_then_go_on(&session, false).await
+        let service = Arc::clone(self);
+        let run = self.runtime.spawn(async move {
+            let Some(_done) = Stopping::begin(&session) else {
+                return Ok(());
+            };
+            service.stop_then_go_on(&session, false).await
+        });
+        match run.await {
+            Ok(result) => result,
+            Err(error) => Err(ChatError::Invalid(Caught::from(error).to_string())),
+        }
     }
 
     /// `lost`: by itself, after an outage.
@@ -389,6 +396,22 @@ impl ChatService {
             .await?
             .is_some_and(|wait| wait.summarizing(status));
         // Ours counts one. Any more is the user's own Stop, which wins.
+        let ours = before.stop_revision + 1;
+        let result = self
+            .stop_and_go_on(session, lost, summarizes, &before)
+            .await;
+        self.settle_held(chat, ours).await;
+        result
+    }
+
+    async fn stop_and_go_on(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        lost: bool,
+        summarizes: bool,
+        before: &ChatRecord,
+    ) -> Result<(), ChatError> {
+        let chat = session.chat;
         let ours = before.stop_revision + 1;
         let opened = {
             let state = session.state.lock().await;

@@ -1154,6 +1154,7 @@ async fn a_restricted_parents_answer_marks_its_subchat_or_doesnt_arrive() {
             assert_eq!(s.chat(child).status, ChatStatus::NeedsYou);
         }
     }
+}
 
 /// A local model needs no internet, so an outage changes nothing for it.
 #[tokio::test(flavor = "multi_thread")]

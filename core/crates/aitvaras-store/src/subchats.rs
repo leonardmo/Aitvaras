@@ -581,6 +581,106 @@ pub fn report(
     tell(ctx, child, Topic::Report { outcome }, text, wakes)
 }
 
+/// A report that waits until it is known whether its turn goes on.
+#[derive(Debug, Deserialize, Serialize)]
+struct Held {
+    outcome: Outcome,
+    text: String,
+    wakes: bool,
+}
+
+/// Whether the turn of `child` that ends is the parent's, so the parent waits
+/// for it. `own`: by the turn itself. `None`: it goes on with the one before
+/// and counts like that one.
+pub fn parents_turn(
+    ctx: &mut WriteCtx<'_>,
+    child: ChatId,
+    own: Option<bool>,
+) -> Result<bool, StoreError> {
+    let theirs = ctx.conn().query_row(
+        "UPDATE chats SET parents_turn = coalesce(?2, parents_turn) WHERE id = ?1 \
+         RETURNING parents_turn",
+        params![key(&child), own],
+        |row| row.get(0),
+    );
+    Ok(theirs.optional()?.unwrap_or(false))
+}
+
+/// [`report`] for a turn that is about to go on by itself. Until then the
+/// parent hears nothing: the turn that follows reports for both.
+pub fn hold_report(
+    ctx: &mut WriteCtx<'_>,
+    child: ChatId,
+    outcome: Outcome,
+    text: String,
+    wakes: bool,
+) -> Result<(), StoreError> {
+    if parent(ctx.conn(), child)?.is_none() {
+        return Ok(());
+    }
+    let held = Held {
+        outcome,
+        text,
+        wakes,
+    };
+    set_held(ctx, child, Some(&serde_json::to_string(&held)?))
+}
+
+/// The held report's turn goes on.
+pub fn drop_held(ctx: &mut WriteCtx<'_>, child: ChatId) -> Result<(), StoreError> {
+    set_held(ctx, child, None)
+}
+
+fn set_held(ctx: &mut WriteCtx<'_>, child: ChatId, held: Option<&str>) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET held_report = ?2 WHERE id = ?1",
+        params![key(&child), held],
+    )?;
+    Ok(())
+}
+
+/// The turn doesn't go on by itself after all: the parent gets the report.
+/// `stopped`: because the user stopped the chat. Nothing without one.
+pub fn send_held(ctx: &mut WriteCtx<'_>, child: ChatId, stopped: bool) -> Result<(), StoreError> {
+    let held: Option<String> = ctx
+        .conn()
+        .query_row(
+            "SELECT held_report FROM chats WHERE id = ?1",
+            [key(&child)],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(held) = held else {
+        return Ok(());
+    };
+    drop_held(ctx, child)?;
+    if stopped {
+        report_end(ctx, child, Outcome::Stopped)?;
+        return answered(ctx, child);
+    }
+    let held: Held = serde_json::from_str(&held)?;
+    report(ctx, child, held.outcome, held.text, held.wakes)?;
+    if held.wakes {
+        answered(ctx, child)?;
+    }
+    Ok(())
+}
+
+/// [`send_held`] for every chat, when the app starts: nothing goes on by
+/// itself any more.
+pub fn send_all_held(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
+    let chats: Vec<Vec<u8>> = ctx
+        .conn()
+        .prepare("SELECT id FROM chats WHERE held_report IS NOT NULL")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for chat in chats {
+        send_held(ctx, chat_id(&chat)?, false)?;
+    }
+    Ok(())
+}
+
 /// Asks the parent first: a question or proposal of a subchat, until
 /// [`ASK_MS`] from now. False for any other chat.
 pub fn ask(
@@ -760,6 +860,8 @@ pub fn report_end(
             list.join(", ")
         ));
     }
+    // This is the later word.
+    drop_held(ctx, child)?;
     let waits = owes_answer(ctx.conn(), child)?;
     report(ctx, child, outcome, text, waits)?;
     Ok(())

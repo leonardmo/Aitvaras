@@ -15,12 +15,13 @@ use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::chats::ChatStatus;
 use aitvaras_store::subchats::{self, ParentState, Post};
 use aitvaras_testkit::agent::turn_ended;
-use common::{FakeAgent, FakeLauncher, Setup, poll, setup};
+use common::{FakeAgent, FakeLauncher, FakeNetwork, Setup, WINDOW, poll, setup, watched};
 use serde_json::json;
 use uuid::Uuid;
 
 struct Pair {
     s: Setup,
+    fake: Arc<FakeLauncher>,
     parent: ChatId,
     child: ChatId,
     agent: Arc<FakeAgent>,
@@ -56,6 +57,7 @@ async fn pair(mode: Mode) -> Pair {
     let agent = fake.latest();
     Pair {
         s,
+        fake,
         parent,
         child,
         agent,
@@ -423,4 +425,204 @@ async fn an_hour_more_in_the_parent_reaches_a_running_subchat() {
     p.s.clock.advance_ms(first - p.s.store.now_ms() + 1);
     p.ask("late");
     poll("an answer", || p.allowed("late") == Some(true)).await;
+}
+
+// MARK: After a network outage (chat.md)
+
+/// The turn that goes on by itself, in the agent's new process.
+async fn went_on(p: &mut Pair, launches: usize) {
+    let fake = p.fake.clone();
+    p.s.wait_until("the turn that goes on", |s| {
+        (fake.launched() == launches
+            && !fake.latest().sent().is_empty()
+            && s.chat(p.child).status == ChatStatus::Running)
+            .then_some(())
+    })
+    .await;
+    p.agent = fake.latest();
+}
+
+/// A subchat at work on a device with a network. Its parent has no turn.
+async fn outage_pair(mode: Mode) -> (Pair, Arc<FakeNetwork>) {
+    let p = pair(mode).await;
+    p.fake.agents.lock().unwrap()[0].emit(turn_ended(TurnOutcome::Completed));
+    p.s.wait_until("the parent's end", |s| {
+        (!s.chat(p.parent).status.is_active()).then_some(())
+    })
+    .await;
+    let network = watched(&p.s);
+    (p, network)
+}
+
+fn offline() -> TurnOutcome {
+    TurnOutcome::Failed(FailureKind::Offline)
+}
+
+/// Neither the silent turn nor the one that failed says anything to the
+/// parent; the one that goes on wakes it, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subchat_that_goes_on_after_an_outage_reports_once() {
+    for fails in [false, true] {
+        let (mut p, network) = outage_pair(Mode::Ask).await;
+        network.set(0);
+        tokio::time::sleep(WINDOW).await;
+        if fails {
+            p.ends(offline()).await;
+        }
+        network.set(1);
+        went_on(&mut p, 3).await;
+        assert_eq!(p.reports(), [], "{fails}");
+        p.says("Three tables.");
+        p.ends(TurnOutcome::Completed).await;
+        let reports = p.reports();
+        assert_eq!(reports.len(), 1, "{fails}: {reports:?}");
+        assert_eq!(outcome(&reports[0]), Some(Outcome::Finished));
+        assert_eq!(reports[0].draft.kind, Kind::Request, "it wakes the parent");
+        // The parent has no turn, so nothing restarted it.
+        let texts = p.fake.agents.lock().unwrap()[0].sent();
+        assert_eq!(texts.len(), 1, "{texts:?}");
+    }
+}
+
+/// The parent's limits hold for the turn that goes on, also what changed
+/// while the subchat was offline.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subchat_goes_on_with_what_its_parent_allows_then() {
+    let (mut p, network) = outage_pair(Mode::FullAccess).await;
+    network.set(0);
+    tokio::time::sleep(WINDOW).await;
+    p.s.service.set_mode(p.parent, Mode::Ask).await.unwrap();
+    network.set(1);
+    went_on(&mut p, 3).await;
+    assert_eq!(p.s.chat(p.child).mode, Mode::Ask);
+    p.ask("late");
+    p.s.pending_card().await;
+    assert_eq!(p.allowed("late"), None);
+}
+
+/// It waits for the network and doesn't go on after all: the parent hears
+/// why, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subchat_that_stays_offline_is_reported_at_the_end() {
+    // The user stops it.
+    let (p, network) = outage_pair(Mode::Ask).await;
+    network.set(0);
+    tokio::time::sleep(WINDOW).await;
+    p.ends(offline()).await;
+    assert_eq!(p.reports(), []);
+    p.s.service.stop(p.child).await.unwrap();
+    let ends: Vec<_> = p.reports().iter().map(outcome).collect();
+    assert_eq!(ends, [Some(Outcome::Stopped)]);
+
+    // The app quits.
+    let (p, network) = outage_pair(Mode::Ask).await;
+    network.set(0);
+    tokio::time::sleep(WINDOW).await;
+    p.ends(offline()).await;
+    let s = p.s.restart(Arc::new(FakeLauncher::default())).await;
+    let after = reports(&s);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(outcome(&after[0]), Some(Outcome::Failed));
+    assert_eq!(after[0].draft.kind, Kind::Request);
+    let s = s.restart(Arc::new(FakeLauncher::default())).await;
+    assert_eq!(reports(&s), after);
+}
+
+/// After the last try only the user goes on, so the parent has to know.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subchat_that_gives_up_after_an_outage_is_reported() {
+    for fails in [false, true] {
+        let (mut p, network) = outage_pair(Mode::Ask).await;
+        network.outage().await;
+        for launches in 3..6 {
+            if fails && launches > 3 {
+                p.ends(offline()).await;
+            }
+            went_on(&mut p, launches).await;
+            assert_eq!(p.reports(), [], "{fails} {launches}");
+        }
+        if fails {
+            p.ends(offline()).await;
+        }
+        p.s.wait_until("the report", |s| (!reports(s).is_empty()).then_some(()))
+            .await;
+        tokio::time::sleep(WINDOW).await;
+        let ends: Vec<_> = p.reports().iter().map(outcome).collect();
+        let expected = if fails {
+            Outcome::Failed
+        } else {
+            Outcome::Silent
+        };
+        assert_eq!(ends, [Some(expected)]);
+        assert_eq!(p.reports()[0].draft.kind, Kind::Request);
+    }
+}
+
+/// A subchat that waits for its parent's answer isn't silent, and a parent
+/// between its turns isn't either.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outage_restarts_nobody_who_waits_for_the_other() {
+    let (p, network) = outage_pair(Mode::Ask).await;
+    p.agent.emit(AgentEvent::Request {
+        id: RequestId("q".into()),
+        call: None,
+        kind: RequestKind::Questions {
+            questions: vec![aitvaras_agents::Question {
+                id: "one".into(),
+                prompt: "Which one?".into(),
+                options: Vec::new(),
+                multiple: false,
+                free_text: true,
+            }],
+        },
+    });
+    let service = p.s.service.clone();
+    poll("the question", || {
+        !service.live(p.child).open_requests.is_empty()
+    })
+    .await;
+    network.outage().await;
+    tokio::time::sleep(WINDOW * 4).await;
+    assert_eq!(p.fake.launched(), 2);
+    assert!(p.s.service.live(p.child).stuck.is_none());
+    assert!(p.s.service.live(p.parent).stuck.is_none());
+    assert_eq!(
+        p.s.store
+            .read(|c| subchats::asks(c, p.child))
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+/// "Continue" goes on with the parent's turn, so its result wakes the parent;
+/// a turn of the user's own stays the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_goes_on_counts_like_the_one_before() {
+    let mut p = pair(Mode::Ask).await;
+    let sent = async |p: &mut Pair, text: &str| {
+        let fake = p.fake.clone();
+        p.s.wait_until("the message", |s| {
+            let sent = fake.latest().sent();
+            (sent.last().is_some_and(|last| last.contains(text))
+                && s.chat(p.child).status == ChatStatus::Running)
+                .then_some(())
+        })
+        .await;
+        p.agent = fake.latest();
+    };
+    p.ends(TurnOutcome::UsageLimit { resets_at: None }).await;
+    let last = p.s.chat(p.child).rows;
+    p.s.service.continue_turn(p.child, last).await.unwrap();
+    sent(&mut p, aitvaras_chat::CONTINUE_TEXT).await;
+    p.ends(TurnOutcome::Completed).await;
+    p.s.service.send(p.child, "And now?").await.unwrap();
+    sent(&mut p, "And now?").await;
+    p.ends(offline()).await;
+    let last = p.s.chat(p.child).rows;
+    p.s.service.continue_turn(p.child, last).await.unwrap();
+    sent(&mut p, aitvaras_chat::CONTINUE_TEXT).await;
+    p.ends(TurnOutcome::Completed).await;
+    let kinds: Vec<_> = p.reports().iter().map(|m| m.draft.kind).collect();
+    assert_eq!(kinds, [Kind::Info, Kind::Request, Kind::Info, Kind::Info]);
 }

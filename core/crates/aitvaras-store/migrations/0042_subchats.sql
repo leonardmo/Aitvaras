@@ -13,6 +13,11 @@ ALTER TABLE chats ADD COLUMN parent_said TEXT;
 -- Up to which row, and except for which unread messages, the parent's
 -- requests are answered by a report (JSON).
 ALTER TABLE chats ADD COLUMN parent_answered TEXT;
+-- Whether the last turn was the parent's: one that goes on with it is, too.
+ALTER TABLE chats ADD COLUMN parents_turn INTEGER NOT NULL DEFAULT 0;
+-- The report of a turn that goes on by itself (JSON): the parent only gets
+-- it when that comes to nothing.
+ALTER TABLE chats ADD COLUMN held_report TEXT;
 -- Only where both are here. Nothing stored says which device the parent of
 -- another one is on, so nobody could check its words: it stays a chat of its
 -- own, and still counts as started by Aitvaras.

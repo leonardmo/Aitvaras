@@ -28,6 +28,10 @@ pub(super) struct TurnReport {
     /// The chat's first turn: it is the parent's unless the user started the
     /// subchat.
     pub(super) opening: bool,
+    /// It went on with the turn before: it is whose that one was.
+    pub(super) goes_on: bool,
+    /// The turn is about to go on by itself, so the report waits.
+    pub(super) held: bool,
 }
 
 /// The report of a turn from its rows, however it ended.
@@ -134,6 +138,8 @@ pub(super) fn turn_report(
         text,
         by_user: opened_by_user,
         opening,
+        goes_on: false,
+        held: false,
     }
 }
 
@@ -161,14 +167,26 @@ pub(super) fn store_turn_end(
     // What its agent asked ends with the turn.
     subchats::close_asks(ctx, chat, Some(AskKind::Question))?;
     if let Some(report) = report {
-        if report.outcome == Outcome::Stopped {
+        // The brief is the parent's, although it is stored as a message.
+        let brief = report.opening
+            && chats::get(ctx.conn(), chat)?.is_some_and(|record| !record.user_started);
+        let own = (!report.goes_on).then_some(brief || !report.by_user);
+        let theirs = subchats::parents_turn(ctx, chat, own)?;
+        if report.held {
+            let (outcome, text) = match report.outcome {
+                // To go on with it, not by the user.
+                Outcome::Stopped => (
+                    Outcome::Failed,
+                    "The turn was stopped to go on with it, and that didn't work.".to_owned(),
+                ),
+                outcome => (outcome, report.text.clone()),
+            };
+            subchats::hold_report(ctx, chat, outcome, text, theirs)?;
+        } else if report.outcome == Outcome::Stopped {
             subchats::report_end(ctx, chat, Outcome::Stopped)?;
             subchats::answered(ctx, chat)?;
         } else {
-            // The brief is the parent's, although it is stored as a message.
-            let brief = report.opening
-                && chats::get(ctx.conn(), chat)?.is_some_and(|record| !record.user_started);
-            let wakes = (brief || !report.by_user) && report.outcome != Outcome::UsageLimit;
+            let wakes = theirs && report.outcome != Outcome::UsageLimit;
             subchats::report(ctx, chat, report.outcome, report.text.clone(), wakes)?;
             if wakes {
                 subchats::answered(ctx, chat)?;
@@ -433,11 +451,38 @@ impl ChatService {
 
     /// The agent has been silent for long: its parent hears it once.
     pub(super) async fn report_silent(&self, chat: ChatId, minutes: u64) {
+        let text = format!("Its agent gave no sign of life for {minutes} minutes.");
+        let _ = self
+            .store
+            .write(move |ctx| subchats::report(ctx, chat, Outcome::Silent, text, true))
+            .await;
+    }
+
+    /// The chat doesn't go on by itself after an outage: its parent hears
+    /// that the turn failed, or that the one that still runs is stuck.
+    pub(super) async fn report_gave_up(&self, chat: ChatId) {
         let _ = self
             .store
             .write(move |ctx| {
-                let text = format!("Its agent gave no sign of life for {minutes} minutes.");
-                subchats::report(ctx, chat, Outcome::Silent, text, true)
+                subchats::send_held(ctx, chat, false)?;
+                if chats::get(ctx.conn(), chat)?.is_some_and(|r| r.status.is_active()) {
+                    let text = "Its agent lost the connection and doesn't go on by itself.";
+                    subchats::report(ctx, chat, Outcome::Silent, text.into(), true)?;
+                }
+                Ok(())
+            })
+            .await;
+    }
+
+    /// Whatever the try to go on came to: a report that still waits is due.
+    /// Any Stop after `revision` was the user's.
+    pub(super) async fn settle_held(&self, chat: ChatId, revision: i64) {
+        let _ = self
+            .store
+            .write(move |ctx| {
+                let stopped = chats::get(ctx.conn(), chat)?
+                    .is_some_and(|record| record.stop_revision > revision);
+                subchats::send_held(ctx, chat, stopped)
             })
             .await;
     }
