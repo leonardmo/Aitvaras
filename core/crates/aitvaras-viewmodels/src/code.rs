@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
@@ -239,6 +239,13 @@ impl Keeper {
         }
     }
 
+    async fn git_fills(&self, project: ProjectId, folder: &Path) -> Result<bool, CoreError> {
+        match self.mover.get().and_then(Weak::upgrade) {
+            Some(mover) => mover.git_fills(project, folder).await,
+            None => self.git_arriving(project).await,
+        }
+    }
+
     /// Keeps the folders' states current from now on, and goes on with
     /// downloads the app's end interrupted.
     pub(crate) fn start(self: &Arc<Self>, core: &Arc<Core>) {
@@ -387,19 +394,16 @@ impl Keeper {
                 (contents, found)
             }
         };
-        let settled = row
-            .as_ref()
-            .is_some_and(|row| matches!(row.state, CodeState::Ready | CodeState::InsideRepository));
-        let found = if git
-            && !settled
-            && found == Found::Ready
-            && contents == Contents::Checkout
-            && self.git_arriving(project).await?
-        {
-            Found::Arriving
-        } else {
-            found
+        // An empty folder may not be a new project's: which device has the
+        // code may not have synced yet. How it stood before says nothing.
+        let arriving = match (&found, &folder) {
+            (Found::New, _) if git => self.git_arriving(project).await?,
+            (Found::Ready, Some(folder)) if git && contents == Contents::Checkout => {
+                self.git_fills(project, folder).await?
+            }
+            _ => false,
         };
+        let found = if arriving { Found::Arriving } else { found };
         Ok(Some(Look {
             git,
             code: settings.code,
@@ -502,6 +506,10 @@ impl Keeper {
             }
             Found::Arriving => {
                 self.soon(project);
+                if wanted {
+                    self.progress(project, CodeState::Downloading, MOVING.into(), true)
+                        .await?;
+                }
                 return Ok(Some(look));
             }
             Found::Broken(why) => Some((CodeState::Failed, *why, false)),
@@ -522,9 +530,12 @@ impl Keeper {
             .await?;
         if settled {
             lock(&self.due).remove(&project);
-            if was.is_none_or(|was| was != CodeState::Ready && was != CodeState::InsideRepository) {
-                self.core()?.chats().code_arrived(project).await;
-            }
+        }
+        // A chat can start in a new project's empty folder, too.
+        if (settled || look.found == Found::New)
+            && was.is_none_or(|was| was != CodeState::Ready && was != CodeState::InsideRepository)
+        {
+            self.core()?.chats().code_arrived(project).await;
         }
         Ok(Some(look))
     }
@@ -587,15 +598,8 @@ impl Keeper {
         let Ok(Some(look)) = self.look_after(project).await else {
             return CodeHere::Yes;
         };
-        // An empty folder may not be a new project's: a Move is about to
-        // fill it, and which device has the code may not have synced yet.
-        let arriving = match look.found {
-            Found::Arriving => true,
-            Found::New if look.git => self.git_arriving(project).await.unwrap_or(true),
-            _ => false,
-        };
         match look.found {
-            _ if arriving => {
+            Found::Arriving => {
                 // If the Move fails, the chat still waits for the code.
                 let kept = match self.core() {
                     Ok(core) => core
@@ -950,7 +954,12 @@ impl Keeper {
         let mut lost = false;
         if let (true, Some(mover)) = (another, mover) {
             for device in core.online_devices() {
-                let offer = match mover.ask_for_code(device, project).await {
+                let asked = tokio::select! {
+                    biased;
+                    () = asker.lost() => break,
+                    asked = mover.ask_for_code(device, project) => asked,
+                };
+                let offer = match asked {
                     Asked::Offer(offer) => offer,
                     Asked::Nothing => {
                         if look.code.on.as_deref() == Some(&*device.to_hex()) {

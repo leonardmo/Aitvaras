@@ -84,9 +84,21 @@ struct Faulty {
     seen: Arc<Mutex<Vec<String>>>,
     /// Breaks the signatures in answers this device gets.
     forge: Arc<std::sync::atomic::AtomicBool>,
+    /// Requests of this kind wait as long as it's set.
+    held: Arc<Mutex<Option<String>>>,
 }
 
 impl Faulty {
+    fn hold(&self, kind: Option<&str>) {
+        *self.held.lock().unwrap() = kind.map(|kind| format!("\"type\":\"{kind}\""));
+    }
+
+    fn holds(&self, body: &[u8]) -> bool {
+        let text = String::from_utf8_lossy(body);
+        let held = self.held.lock().unwrap();
+        held.as_ref().is_some_and(|kind| text.contains(kind))
+    }
+
     /// The next `times` requests whose body names `kind` (an app message
     /// type such as `moveReady`) fail.
     fn fail(&self, kind: &str, lose_reply: bool, times: usize) {
@@ -145,6 +157,9 @@ impl Mesh for Faulty {
             .lock()
             .unwrap()
             .push(String::from_utf8_lossy(&body).into_owned());
+        while self.holds(&body) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         match self.hit(&body) {
             None => {
                 let mut reply = self.inner.request_with_check(to, body, deadline).await;
@@ -326,6 +341,7 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str, timeout: Duration)
         moves_dir: dir.path().join("moves"),
         seen: Arc::default(),
         forge: Arc::default(),
+        held: Arc::default(),
     };
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
@@ -3548,6 +3564,105 @@ async fn a_chat_moved_in_open_full_access_arrives_without_it() {
     assert_eq!(record.mode, aitvaras_model::Mode::Ask);
     assert!(!record.full_access_open);
     assert_eq!(record.full_access_until_ms, None);
+}
+
+/// Both folders are empty, then the Mac's first chat makes the repository.
+async fn new_git_project() -> (Peer, Peer, MemoryNetwork, String, String, PathBuf) {
+    let (server, mac, net, project) = pair_with(Duration::from_secs(60)).await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = folder(&mac, "repo");
+    let target = folder(&server, "target");
+    for (peer, at) in [(&mac, &repo), (&server, &target)] {
+        peer.core
+            .set_project_folder(&project, Some(at.to_string_lossy().into()))
+            .await
+            .unwrap();
+    }
+    let p: aitvaras_model::ProjectId = project.parse().unwrap();
+    for peer in [&mac, &server] {
+        eventually(|| {
+            let row = peer
+                .store()
+                .read(|conn| aitvaras_store::project_code::get(conn, p));
+            row.unwrap()
+                .is_some_and(|row| row.state == aitvaras_store::project_code::CodeState::Ready)
+        })
+        .await;
+    }
+    let chat = chat_on(&mac, &project).await;
+    assert_eq!(mac_repo(&mac), repo);
+    (server, mac, net, project, chat, target)
+}
+
+fn queued_in(server: &Peer, chat: &str) -> usize {
+    let id: ChatId = chat.parse().unwrap();
+    let read = server
+        .store()
+        .read(|conn| aitvaras_store::turns::queue(conn, id));
+    read.unwrap().len()
+}
+
+/// Whether something waits for the project's code because of a Move.
+fn waits_for_move(server: &Peer, project: &str) -> bool {
+    let p: aitvaras_model::ProjectId = project.parse().unwrap();
+    let row = server
+        .store()
+        .read(|conn| aitvaras_store::project_code::get(conn, p));
+    row.unwrap()
+        .is_some_and(|row| row.wanted && row.problem.contains("arriving"))
+}
+
+/// Also when the project counted as ready before, with an empty folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_that_waits_for_a_move_starts_once_it_is_done() {
+    let (server, mac, _net, project, chat, target) = new_git_project().await;
+    server.mesh.hold(Some("moveFetch"));
+    let moving = {
+        let (core, chat, to) = (mac.core.clone(), chat.clone(), server.id());
+        tokio::spawn(async move { core.move_chat(&chat, &to, MoveOptions::default()).await })
+    };
+    eventually(|| server.arriving(&chat)).await;
+    let early = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Begin")
+        .await
+        .unwrap();
+    assert_eq!(queued_in(&server, &early), 1);
+    eventually(|| waits_for_move(&server, &project)).await;
+    server.mesh.hold(None);
+    moving.await.unwrap().unwrap();
+    eventually(|| queued_in(&server, &early) == 0).await;
+    assert!(target.join(".git").exists());
+}
+
+/// The attack on the user's work: a failed Move empties the folder it made
+/// the repository in, so nobody works there before it's through.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_chat_starts_in_a_folder_that_a_move_may_empty_again() {
+    let (server, mac, _net, project, chat, target) = new_git_project().await;
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, 100_000);
+    let moving = {
+        let (core, chat, to) = (mac.core.clone(), chat.clone(), server.id());
+        tokio::spawn(async move { core.move_chat(&chat, &to, MoveOptions::default()).await })
+    };
+    eventually(|| target.join(".git").exists() && server.moves(Role::Target) == [MoveState::Ready])
+        .await;
+    let launched = server.launcher.launched();
+    let other = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Look around")
+        .await
+        .unwrap();
+    eventually(|| waits_for_move(&server, &project)).await;
+    assert_eq!(queued_in(&server, &other), 1);
+    assert_eq!(server.launcher.launched(), launched);
+
+    // The Mac calls it off: the folder is empty again, and the chat starts.
+    moving.abort();
+    server.mesh.rules.lock().unwrap().clear();
+    eventually(|| !server.arriving(&chat)).await;
+    eventually(|| queued_in(&server, &other) == 0).await;
 }
 
 #[path = "restricted/moves.rs"]

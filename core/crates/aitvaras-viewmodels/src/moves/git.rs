@@ -117,7 +117,7 @@ async fn top(folder: &Path) -> Option<PathBuf> {
     run(command, "rev-parse").await.ok().map(PathBuf::from)
 }
 
-fn same(a: &Path, b: &Path) -> bool {
+pub(super) fn same(a: &Path, b: &Path) -> bool {
     let real = aitvaras_sandbox::real_path;
     real(a).is_some_and(|a| real(b) == Some(a))
 }

@@ -152,7 +152,7 @@ pub(crate) struct Mover {
     source_commit: tokio::sync::Mutex<()>,
     /// Moves arriving here: who sends them, their project, and whether
     /// they bring a git repository.
-    incoming: Mutex<HashMap<Uuid, (DeviceId, ProjectId, bool)>>,
+    incoming: Mutex<HashMap<Uuid, Arriving>>,
     /// Chats whose Move waits for a turn (the running one or the agent's
     /// preparation).
     waiting: Mutex<std::collections::HashSet<ChatId>>,
@@ -302,6 +302,15 @@ fn invalid(message: impl Into<String>) -> CoreError {
 
 fn short(id: &DeviceId) -> String {
     id.to_hex().chars().take(12).collect()
+}
+
+/// A Move that arrives here now.
+#[derive(Debug)]
+struct Arriving {
+    project: ProjectId,
+    git: bool,
+    /// The empty folder it makes the repository in.
+    fills: Option<PathBuf>,
 }
 
 /// What the target keeps on disk while a Move arrives, so a restart can
@@ -1360,11 +1369,52 @@ impl Mover {
     pub(crate) async fn git_arriving(&self, project: ProjectId) -> Result<bool, CoreError> {
         let in_progress = lock(&self.incoming)
             .values()
-            .any(|(_, other, git)| *other == project && *git);
+            .any(|other| other.project == project && other.git);
         Ok(in_progress
             || self
                 .read(move |conn| stored::arriving_in(conn, project))
                 .await?)
+    }
+
+    /// Whether a git Move that isn't through made the repository in
+    /// `folder`, or is about to: it empties the folder again if it fails.
+    pub(crate) async fn git_fills(
+        &self,
+        project: ProjectId,
+        folder: &Path,
+    ) -> Result<bool, CoreError> {
+        let in_progress = lock(&self.incoming)
+            .values()
+            .filter(|other| other.project == project)
+            .filter_map(|other| other.fills.clone())
+            .any(|fills| git::same(&fills, folder));
+        if in_progress {
+            return Ok(true);
+        }
+        let stored = self
+            .read(move |conn| {
+                let states = [MoveState::Staged, MoveState::Ready];
+                let mut ids = Vec::new();
+                for record in stored::in_states(conn, Role::Target, &states)? {
+                    let chat = stored::arriving(conn, record.chat)?;
+                    if chat.is_some_and(|chat| chat.project == project) {
+                        ids.push(record.id);
+                    }
+                }
+                Ok(ids)
+            })
+            .await?;
+        for id in stored {
+            if let Some(arrival) = self.load(id).await
+                && arrival.created_repo
+                && arrival
+                    .folder
+                    .is_some_and(|fills| git::same(Path::new(&fills), folder))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Why a git Move into `project` has to wait here.
@@ -1620,11 +1670,19 @@ impl Mover {
                 || git
                     && incoming
                         .values()
-                        .any(|(_, other, other_git)| *other == project && *other_git)
+                        .any(|other| other.project == project && other.git)
             {
                 return Err(invalid(ARRIVING));
             }
-            incoming.insert(id, (from, project, git));
+            let fills = folder.clone().filter(|folder| {
+                git && aitvaras_chat::git::contents(folder) == aitvaras_chat::git::Contents::Empty
+            });
+            let now = Arriving {
+                project,
+                git,
+                fills,
+            };
+            incoming.insert(id, now);
         }
         let guard = scopeguard(Arc::clone(self), id);
         // This device's policy decides too, and logs it with the source.
