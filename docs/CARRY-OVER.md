@@ -11,8 +11,8 @@ its source.
   - moved to its own issue: replace the box with the issue number;
   - dropped: move it to "Dropped" with a reason. Only the maintainer drops
     entries.
-- **Nothing is deleted from this file** until the new app has replaced the
-  Swift app.
+- **Nothing is deleted from this file** until its entry is built, moved or
+  dropped. The Swift app itself is only in git history (at `f7ab356b`).
 - **Regression checks** (bottom) are bugs the Swift app had. The new app gets
   a test for each one in the matching feature's PR.
 

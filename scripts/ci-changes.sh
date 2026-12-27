@@ -4,13 +4,13 @@
 #
 #   git diff --name-only <range> | scripts/ci-changes.sh
 #
-# Prints code=, core=, design=, mac= and android= with true or false. `code` is
-# the frozen Swift app or its build inputs, `core` the Rust workspace, `design`
-# the design system and the apps' UI code its checks read, `mac` and `android`
-# the new apps with what they are built from. Tests: scripts/test-ci-changes.sh.
+# Prints core=, design=, mac= and android= with true or false. `core` is the
+# Rust workspace, `design` the design system and the apps' UI code its checks
+# read, `mac` and `android` the apps with what they are built from. A file
+# nothing here knows counts as all of them. Tests: scripts/test-ci-changes.sh.
 set -euo pipefail
 
-code=false core=false design=false mac=false android=false
+core=false design=false mac=false android=false
 while IFS= read -r file; do
     case "$file" in
         # Read by aitvaras-agents' tests (scripts/ci-core-select.py, EXTRA_INPUTS).
@@ -21,8 +21,14 @@ while IFS= read -r file; do
         design/samples.json | design/turns.json) design=true; mac=true; android=true ;;
         design/*) design=true ;;
         "" | docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/*) ;;
-        .github/workflows/ci.yml | scripts/ci-changes.sh) code=true; core=true; design=true; mac=true; android=true ;;
-        scripts/ci-core-select.py | scripts/ci-sandbox-profile.sh) code=true; core=true ;;
+        .github/workflows/ci.yml | scripts/ci-changes.sh) core=true; design=true; mac=true; android=true ;;
+        # Rules, hooks and tools for agents. No build reads them, and the
+        # "Privacy & commit hygiene" job always tests the scripts it runs.
+        .githooks/* | .claude/* | .agents | .github/* | CODEOWNERS) ;;
+        scripts/check-*.sh | scripts/check-both-apps.py | scripts/test-both-apps.py | scripts/rules-regression.sh | scripts/security-paths.sh) ;;
+        scripts/test-privacy.sh | scripts/test-workflows.sh | scripts/test-reviewed.sh | scripts/test-core-select.py | scripts/test-ci-changes.sh) ;;
+        scripts/install-hooks.sh | scripts/clean-worktrees.sh | scripts/configure-github.sh | scripts/sweep-test-leftovers.sh | scripts/live-gateway.sh) ;;
+        scripts/ci-core-select.py | scripts/ci-sandbox-profile.sh) core=true ;;
         # Pi for the Mac app and the server; the core's job tests the script.
         scripts/pi-bundle.sh | scripts/test-pi-bundle.sh) core=true; mac=true ;;
         scripts/mac-pi-check.sh) mac=true ;;
@@ -33,8 +39,7 @@ while IFS= read -r file; do
         apps/android/*) android=true; design=true ;;
         scripts/core-bindings.sh | scripts/test-mac-update.sh | scripts/sparkle-tools.sh | scripts/mac-appcast.sh | scripts/update-key.sh | scripts/mac-sign.sh | scripts/mac-sign-check.sh | scripts/test-mac-sign-check.sh | scripts/install-mac.sh | scripts/mac-version.sh | scripts/test-install-mac.sh) mac=true ;;
         apps/macos/*) mac=true; design=true ;;
-        Makefile) code=true; mac=true; android=true ;;
-        *) code=true ;;
+        *) core=true; design=true; mac=true; android=true ;;
     esac
 done
-printf '%s\n' "code=$code" "core=$core" "design=$design" "mac=$mac" "android=$android"
+printf '%s\n' "core=$core" "design=$design" "mac=$mac" "android=$android"

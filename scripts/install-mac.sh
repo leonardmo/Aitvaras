@@ -50,15 +50,12 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 app_name="Aitvaras"
-# Before 0.2.0 the app was called "Aitvaras Next"; an install replaces that copy.
-old_name="Aitvaras Next"
-bundle_id=app.aitvaras.next
+bundle_id=app.aitvaras.mac
 keychain=${AITVARAS_SIGNING_KEYCHAIN:-$HOME/Library/Keychains/aitvaras-signing.keychain-db}
 install_dir=${AITVARAS_INSTALL_DIR:-/Applications}
 build_dir=${AITVARAS_INSTALL_BUILD_DIR:-$HOME/Library/Caches/Aitvaras/install-mac}
 entitlements="$root/apps/macos/App/SelfSigned.entitlements"
 installed="$install_dir/$app_name.app"
-old_installed="$install_dir/$old_name.app"
 
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "✗ $*" >&2; exit 1; }
@@ -207,20 +204,15 @@ install() {
     keychain_apart
 
     say "What to build"
-    # The copy this install replaces: the app under its name, else under its
-    # earlier one. Its version, certificate and update key are what the new
-    # copy is checked against. Another app of the same name (the earlier
-    # Swift Aitvaras installs as Aitvaras.app too) is never replaced.
-    local existing= copy
-    for copy in "$old_installed" "$installed"; do
-        [ -d "$copy" ] || continue
-        [ "$(plist_get "$copy" CFBundleIdentifier)" = "$bundle_id" ] \
-            || die "$copy is another app, not this one ($bundle_id). Move it away first; nothing was installed."
-        # Both would be replaced, and only one can be checked against.
-        [ -z "$existing" ] \
-            || die "Both $old_installed and $installed are installed. Remove the one you don't use, then run this again; nothing was installed."
-        existing=$copy
-    done
+    # The copy this install replaces. Its version, certificate and update key
+    # are what the new copy is checked against. Another app of the same name
+    # is never replaced.
+    local existing=
+    if [ -d "$installed" ]; then
+        [ "$(plist_get "$installed" CFBundleIdentifier)" = "$bundle_id" ] \
+            || die "$installed is another app, not this one ($bundle_id). Move it away first; nothing was installed."
+        existing=$installed
+    fi
     local current=
     [ -n "$existing" ] && current=$(plist_get "$existing" CFBundleVersion)
     # The certificate every installed copy trusts: the installed one's.
@@ -286,7 +278,7 @@ install() {
         rm -rf "$build_dir/xcode/Build/Products/Release/$app_name.app"
         # Signed ad-hoc here, with the self-signed entitlements; the release
         # certificate signs it all below. No get-task-allow.
-        if ! xcodebuild -project "$root/apps/macos/AitvarasNext.xcodeproj" -scheme AitvarasNext \
+        if ! xcodebuild -project "$root/apps/macos/Aitvaras.xcodeproj" -scheme Aitvaras \
             -destination 'platform=macOS,arch=arm64' -configuration Release \
             -derivedDataPath "$build_dir/xcode" -skipMacroValidation -skipPackagePluginValidation \
             AITVARAS_SIGN_IDENTITY=- AITVARAS_SIGN_FLAGS= \
@@ -307,7 +299,7 @@ install() {
     ditto "$built" "$stage"
 
     # What the build says it is, before anything is signed.
-    [ "$(plist_get "$stage" CFBundleIdentifier)" = app.aitvaras.next ] || die "not $app_name: $built"
+    [ "$(plist_get "$stage" CFBundleIdentifier)" = "$bundle_id" ] || die "not $app_name: $built"
     [ "$(plist_get "$stage" CFBundleShortVersionString)" = "$marketing" ] \
         || die "the build's version is $(plist_get "$stage" CFBundleShortVersionString), not $marketing"
     [ "$(plist_get "$stage" CFBundleVersion)" = "$build" ] \
@@ -340,7 +332,6 @@ install() {
 
     say "Installing into $install_dir"
     quit_installed "$installed"
-    quit_installed "$old_installed"
     local fresh="$install_dir/.$app_name.app.installing"
     rm -rf "$fresh"
     ditto "$stage" "$fresh"
@@ -348,10 +339,6 @@ install() {
     case $installed in (*"/$app_name.app") ;; (*) die "refusing to remove $installed" ;; esac
     rm -rf "$installed"
     mv "$fresh" "$installed"
-    if [ -d "$old_installed" ]; then
-        rm -rf "$old_installed"
-        echo "Removed the old $old_name.app; your data stays where it was."
-    fi
     echo "✓ Installed $marketing ($build) in $((SECONDS - started)) s: $installed"
     if [ "${AITVARAS_INSTALL_OPEN:-1}" != 0 ]; then
         open "$installed"
@@ -365,8 +352,6 @@ install() {
 quit_installed() {
     local app=$1 name binary pids
     [ -d "$app" ] || return 0
-    # The program's own name: a copy updated in place keeps its folder's
-    # earlier name around a program with the new one.
     name=$(plist_get "$app" CFBundleExecutable)
     [ -n "$name" ] || die "$app names no program; nothing was installed."
     binary="$app/Contents/MacOS/$name"

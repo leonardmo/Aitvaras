@@ -2,12 +2,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-# Apple Silicon only (target hardware). On the command line so Swift package
-# targets follow too; a project.yml setting would only cover the app's targets.
-XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
-	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
-
-.PHONY: bindings-android test-android app-android samples sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-signing pi test-pi-bundle test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
+.PHONY: bindings-android test-android app-android samples sweep disk disk-clean help setup core bindings bindings-check test-mac test-mac-signing pi test-pi-bundle test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog e2e-mesh e2e-mac-server live-gateway record-agents privacy rules commits check clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -16,39 +11,9 @@ setup: ## Install the git hooks and the private denylist template (once per clon
 	scripts/install-hooks.sh
 	@echo "Hooks enabled. Commit author: $$(git config user.email)"
 
-test: ## Package tests, serial like CI (the suite has timing tests that fail in parallel)
-	swift test --no-parallel; s=$$?; scripts/sweep-test-leftovers.sh; exit $$s
-
-sweep: ## Stop processes that test runs left behind (runs after every test target)
+sweep: ## Stop processes that test runs left behind (the live checks run it)
 	scripts/sweep-test-leftovers.sh
 
-project: ## Generate Aitvaras.xcodeproj from project.yml
-	xcodegen generate --quiet
-
-# Full logs go to <derived data>/build.log; failures print the errors.
-define xcodebuild_logged
-	@mkdir -p $(2); xcodebuild $(XCODE_FLAGS) -configuration $(1) -derivedDataPath $(2) build \
-		> $(2)/build.log 2>&1 \
-		&& tail -1 $(2)/build.log \
-		|| { grep -E ' error: |error: |BUILD FAILED' $(2)/build.log | sort -u | head -40; \
-		     echo "Full log: $(2)/build.log"; exit 1; }
-endef
-
-app: project ## Debug app build into .build-xcode
-	$(call xcodebuild_logged,Debug,.build-xcode)
-
-# Real clicks and real window screenshots. A separate bundle id keeps XCUITest
-# away from a running installed app. Screenshots land in .build-e2e/screenshots.
-e2e: project ## Real-app UI tests with an isolated profile and bundle id
-	scripts/run-e2e.sh $(E2E_FILTER); s=$$?; scripts/sweep-test-leftovers.sh; exit $$s
-
-# The same real app and real CLIs, driven from inside its own process: no permission,
-# no password, and the mouse and keyboard stay yours.
-ui: ## Real-app chat scenario with no system permission
-	scripts/run-self-drive.sh $(UI_SCENARIO)
-
-# Real CLIs on the real login. Runs from a launchd-style environment on purpose,
-# because a GUI app gets none of the shell's variables. Spends a little usage.
 # Re-records the agent fixtures from the installed CLIs in the recording profile
 # (docs/TESTING.md, "Re-recording agent fixtures"). Spends a little usage on the
 # cheapest models. AGENT=claude|codex|all, SCENARIO=<name> for one.
@@ -65,31 +30,21 @@ e2e-mac-server: bindings ## The Mac app's session paired with a real aitvarasd p
 	cd core && cargo build -p aitvarasd --locked
 	cd $(MAC_DIR)/AitvarasMac && AITVARASD_BIN=$(CURDIR)/core/target/debug/aitvarasd swift test --filter ServerPairingTests
 
-live: ## Live provider checks against the installed CLIs
-	swift build --build-tests -q
-	env -i HOME="$$HOME" USER="$$USER" LOGNAME="$$USER" SHELL="$$SHELL" TMPDIR="$$TMPDIR" LANG=en_US.UTF-8 \
-		PATH=/usr/bin:/bin:/usr/sbin:/sbin AITVARAS_LIVE_AGENTS=1 \
-		"$$(xcrun -f swift)" test --skip-build --no-parallel --filter AgentLiveTests; \
-		s=$$?; scripts/sweep-test-leftovers.sh; exit $$s
-
 # How agents find the gateway's tools changes with their versions. AGENT=claude|codex|all,
 # RUNS=<n>. After a CLI update and before a release.
 live-gateway: ## Real Claude Code and Codex chats use Aitvaras's tools (cheapest models)
 	scripts/live-gateway.sh $(or $(AGENT),all) $(or $(RUNS),1) $(or $(PART),tools)
 
-release: project ## Release app build into .build/DerivedData
-	$(call xcodebuild_logged,Release,.build/DerivedData)
-
 privacy: ## Privacy and secret sweep over tracked files
 	scripts/check-privacy.sh
 
-rules: ## Hard rules a script can check (cloud endpoints, mail sending, edited migrations, tests near the Keychain)
+rules: ## Hard rules a script can check (provider addresses, mail sending, edited migrations, tests near the Keychain)
 	scripts/check-rules.sh
 
 commits: ## Check commit metadata on this branch against origin/main
 	scripts/check-commits.sh origin/main..HEAD
 
-# The Rust workspace of the rewrite, as the CI "Core (Rust)" job runs it.
+# The Rust workspace, as the CI "Core (Rust)" job runs it.
 # cargo-nextest and cargo-deny are used when installed (cargo install
 # cargo-nextest cargo-deny); otherwise plain cargo test runs and deny is skipped.
 core: ## Rust core: format, lint, tests, licenses/advisories
@@ -98,10 +53,10 @@ core: ## Rust core: format, lint, tests, licenses/advisories
 	cd core && if command -v cargo-nextest >/dev/null; then cargo nextest run --workspace --locked; else cargo test --workspace --locked; fi
 	cd core && if command -v cargo-deny >/dev/null; then cargo deny --locked check; else echo "cargo-deny not installed; skipped (CI runs it)"; fi
 
-# The new Mac app (apps/macos). The core is linked as an arm64 static
+# The Mac app (apps/macos). The core is linked as an arm64 static
 # library; its Swift bindings are checked in and must match the core.
 MAC_DIR := apps/macos
-MAC_FLAGS := -project $(MAC_DIR)/AitvarasNext.xcodeproj -scheme AitvarasNext \
+MAC_FLAGS := -project $(MAC_DIR)/Aitvaras.xcodeproj -scheme Aitvaras \
 	-destination 'platform=macOS,arch=arm64' -skipMacroValidation -skipPackagePluginValidation
 
 bindings: ## Build the core library for the Mac app and regenerate its Swift bindings
@@ -143,7 +98,7 @@ test-pi-bundle: ## Tests scripts/pi-bundle.sh: a wrong hash, a wrong version and
 
 # Puts in the Pi this Mac already has; without it (exit 3) the app is built
 # without, and says so.
-app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode (Developer ID if in the Keychain, else ad-hoc)
+app-mac: bindings ## Debug build of the Mac app into apps/macos/.build-xcode (Developer ID if in the Keychain, else ad-hoc)
 	@scripts/pi-bundle.sh --cached macos-aarch64 $(MAC_DIR)/.build-rust/pi || [ $$? -eq 3 ]
 	cd $(MAC_DIR) && xcodegen generate --quiet
 	@mkdir -p $(MAC_DIR)/.build-xcode; xcodebuild $(MAC_FLAGS) -configuration Debug \
@@ -165,7 +120,7 @@ app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode
 # could look newer. MAC_VERSION is read once, only by targets that use it,
 # and can't be set from outside.
 override MAC_VERSION = $(eval override MAC_VERSION := $(shell scripts/mac-version.sh $(if $(AITVARAS_UPDATE_PUBLIC_KEY),--check-origin) 2>/dev/null))$(MAC_VERSION)
-release-mac: ## Release build of the new Mac app into apps/macos/.build-release (to install, docs/INSTALL.md)
+release-mac: ## Release build of the Mac app into apps/macos/.build-release (to install, docs/INSTALL.md)
 	@test -n "$(filter-out -,$(MAC_SIGN))" || { echo 'A Release build needs a signing identity: an ad-hoc one fails library validation for its own framework and does not start.'; \
 		echo 'make release-mac MAC_SIGN="Aitvaras Release" (docs/INSTALL.md)'; exit 1; }
 	@test -z "$(AITVARAS_UPDATE_PUBLIC_KEY)" || printf '%s' '$(MAC_VERSION)' | grep -Eq '^[0-9]{1,9}(\.[0-9]{1,9}){2} [0-9]{1,9}(\.[0-9]{1,9}){2,3}$$' || \
@@ -244,14 +199,9 @@ samples: bindings ## Draw the same sample states with both apps, to see them sid
 	cd $(MAC_DIR)/AitvarasMac && AITVARAS_SAMPLES_DIR="$(CURDIR)/design/.samples/mac" swift test --filter SharedSamplesTests
 	cd apps/android && AITVARAS_SAMPLES_DIR="$(CURDIR)/design/.samples/android" ./gradlew -q :app:testDebugUnitTest --tests '*SharedSamplesTest' --rerun
 
-check: privacy rules test-pi-bundle core bindings-check design test ## Everything except the app builds (before every commit)
+check: privacy rules test-pi-bundle core bindings-check design ## Everything except the app tests and builds (before every commit)
 
-smoke: check app ## check + app build (before PRs touching App/ or project.yml)
-
-install: ## Release build installed to /Applications
-	scripts/build-release.sh
-
-# Updates the installed new Mac app from this checkout in a few minutes,
+# Updates the installed Mac app from this checkout in a few minutes,
 # signed and checked as a release (scripts/install-mac.sh, CONTRIBUTING.md
 # "Mac updates"). Asks once for the signing keychain's password.
 install-mac: ## Build, sign as a release, check and install Aitvaras from this checkout (incremental)

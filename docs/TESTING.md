@@ -4,10 +4,6 @@ Decision: D28. **Goal:** catch bugs in the core before any app shows them,
 while keeping a PR's checks to roughly ten minutes. Slow, expensive or flaky
 suites run weekly instead.
 
-The frozen Swift app keeps its existing checks (`make check`, the `CI`
-workflow) until it's removed. Its test guide is `docs/TESTING.md` at
-`d89a81e`.
-
 ## Principles
 
 1. **The core is where behavior lives, so that's where tests live.** Apps
@@ -44,10 +40,10 @@ workflow) until it's removed. Its test guide is `docs/TESTING.md` at
 | App build + unit | Swift/Kotlin adapters, generated bindings, capability implementations | Xcode, Gradle | PRs that touch that app or the FFI surface |
 | Screenshot | gallery screens vs. the app's own checked-in screenshots, light and dark, minimum and default sizes; the PR shows them next to the catalog's, approved by eye | per-platform snapshot tools | PRs touching `design/` or that app; weekly full run |
 | UI drive | real app, isolated profile, scripted scenarios | in-process self-drive (Mac), instrumented tests (Android emulator) | weekly; on demand |
-| Live agents | real CLIs on real logins, cheapest models only | `make live` | weekly on a self-hosted runner; manual before a release |
+| Live agents | real CLIs on real logins, cheapest models only | `make live-gateway` | weekly on a self-hosted runner; manual before a release |
 | End-to-end mesh | `aitvarasd` and two headless peers as separate processes: pair, sync, Move, approvals across devices; two `aitvarasd` processes that pair only through a third device, sync while one is down and refuse a device removed on either (#159) | multi-process harness | weekly; PRs touching `mesh`, `sync`, `store` or `aitvarasd` |
 | Server image | build the optional Docker image, start it and pair a test peer | `deploy/` | release workflow; manual run |
-| Upgrade | open a database from every earlier released schema version and the Swift-app import fixture | fixtures | every PR touching `store` |
+| Upgrade | open a database from every earlier released schema version | fixtures | every PR touching `store` |
 | Security | attacks on what the PR touches: unpaired or revoked keys, replay, downgrade, tokens from ended launches, calls outside a grant, plaintext in a traffic capture; each attack stays as a regression test | in-memory mesh, real two-process runs, packet capture | PRs touching pairing, transport, keys, gateway auth, policy or remote calls (AGENTS.md, "Definition of done") |
 
 ## PR gate (target ≤ 10 minutes)
@@ -165,12 +161,11 @@ and compares it with the pictures in
 | Command | Runs | Status |
 |---|---|---|
 | `make core` | Rust: fmt, clippy, tests (nextest when installed), cargo-deny when installed | ✅ |
-| `make check` | privacy + rules + `core` + the frozen Swift app's package tests | ✅ |
+| `make check` | privacy + rules + Pi's download check + `core` + Swift bindings + `design` | ✅ |
 | `make app-mac` | the Mac app's build | ✅ |
 | `make bindings-android` / `make test-android` / `make app-android` | the core for Android with its Kotlin bindings / the Android app's unit and layout tests / its debug build | ✅ |
 | `make e2e-mesh` | the multi-process mesh suite (`aitvarasd` as a real process) | ✅ (pair, sync, restart, remote update; Move per storage mode in `move_chats`; mirrors, Delete and Continue through the server, and removed devices coming back, in `mirror_chats`) |
 | `make e2e-mac-server` | the Mac app's session paired with a real `aitvarasd` (skipped in `make test-mac` without `AITVARASD_BIN`) | ✅ (pair by link, device page, project sync, server folder picker and default folder, reconnect, unpair) |
-| `make live` | live agent tests (spends a little usage, cheapest models) | Swift app today; core adapters later |
 | `make live-gateway` | real Claude Code and Codex chats use Aitvaras's tools through the MCP gateway (cheapest models; `AGENT=codex`, `RUNS=5`). `PART=setup` asks them to connect a service and checks that they propose it in Aitvaras instead of naming their own CLI's setup; read the answers it keeps. `PART=web` checks that they read a public page with `aitvaras_open_page`, and can't with web access off. `PART=hosts` checks that they download from a host the sandbox keeps closed with `run_with_hosts`, without a card. Run it after a CLI update and before a release: how an agent names and finds tools changes with its versions | ✅ (by hand until the weekly run has its runner) |
 | `AITVARAS_PI_BINARY=<path> cargo test -p aitvaras-agents --test pi_live -- --ignored` (in `core/`) | attacks on the real Pi in the real sandbox, with a scripted model: no login and no local model needed. Run it before every new Pi version; on the Mac one test takes 13 minutes, `--skip pi_waits` leaves it out | ✅ (by hand, after `make pi app-mac` with the copy in the built app, `Contents/Resources/pi/pi`, which is signed as in a release; `server-release.yml` runs it on Linux, against the Pi of the archive and of the image) |
 | `AITVARAS_PI_BINARY=<path> cargo test -p aitvaras-chat --test pi_list_live -- --ignored` (in `core/`) | the list of allowed commands with the real Pi: a script changed behind an entry stays in the sandbox (#543) | ✅ (by hand, with `pi_live`) |
@@ -296,8 +291,8 @@ cargo-deny`) to run exactly what CI runs.
   the login keychain or brings up a macOS prompt. `make rules` refuses a
   `security` call in a test script that doesn't name the script's own
   keychain, and the usual Keychain APIs (`security` item commands,
-  `SecItem*`, `SecKeychain*`, `security-framework`, `SystemKeychain`, the frozen app's `KeychainStore`) in
-  test scripts, fixtures, the Swift and Mac package tests and the core's
+  `SecItem*`, `SecKeychain*`, `security-framework`, `SystemKeychain`) in
+  test scripts, fixtures, the Mac package tests and the core's
   `tests/` folders; `scripts/rules-regression.sh` tests these checks in CI.
   A text scan can be got around, so this catches slips, not intent. It
   doesn't see Rust unit tests in `src/`. MCP secrets go through the app's device key store (a
@@ -389,8 +384,9 @@ cargo-deny`) to run exactly what CI runs.
   Each fixture has an `insta` snapshot of its events and transcript rows.
   Replays run on tokio's paused clock. Resume and fork scenarios restart the
   CLI inside one fixture. The setup probe runs against fake CLI scripts.
-- **The rule script** checks the Rust workspace for mail-sending crates too.
-- **The Swift app's macOS jobs no longer run** for core-only changes.
+- **The rule script** (`make rules`) refuses mail-sending code and a model
+  provider's API address in the core and the apps.
+  `scripts/rules-regression.sh` plants each breach and checks that it fails.
 
 ## Trying an MCP sign-in by hand
 

@@ -37,7 +37,7 @@ NO_MAC, NO_ANDROID, NO_SPEC = 'not the Mac app', 'not the Android app', 'no spec
 
 # Which changes ask for something.
 expect([], [], about="no change")
-expect([], ["core/Cargo.toml", "docs/ROADMAP.md", "App/Main.swift"], about="nothing of the design")
+expect([], ["core/Cargo.toml", "docs/ROADMAP.md", "scripts/check-rules.sh"], about="nothing of the design")
 expect([NO_ANDROID, NO_SPEC], [MAC])
 expect([NO_MAC, NO_SPEC], [ANDROID])
 expect([NO_MAC, NO_SPEC], ["apps/android/app/src/main/res/values/strings.xml"])

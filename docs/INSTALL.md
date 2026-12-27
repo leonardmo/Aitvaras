@@ -1,18 +1,14 @@
 # Installing Aitvaras (M1: Mac + server)
 
-The first complete build is the new Mac app ("Aitvaras") and
-`aitvarasd` on an always-on Linux server. It shares nothing with the
-frozen Swift app: its own bundle id (`app.aitvaras.next`), its own data in
-`~/Library/Application Support/Aitvaras Next`, its own device key. Both
-are called `Aitvaras.app`, so only one of them can be in `/Applications`:
-neither installer replaces the other app, it stops and asks you to move
-it away first (rename it, or keep it in another folder).
+The first complete build is the Mac app and `aitvarasd` on an always-on Linux
+server. The Mac app keeps its data in `~/Library/Application Support/Aitvaras`.
+Another app of the same name in `/Applications` is never replaced: the installer
+stops and asks you to move it away first.
 
 The Mac app is always a signed Release build: either a published release,
 or one you build yourself and sign with your own self-signed certificate,
 the same one the releases use. The server is built from source until its
-releases are published. Nothing is imported from the old app; the new one
-starts empty.
+releases are published.
 
 ## What you need
 
@@ -37,11 +33,6 @@ Settings, Privacy & Security, Open Anyway. Updates then come through its
 Update button; after each one, macOS asks once for your Mac password so
 the new version can open the keys the old one saved. Choose **Always
 Allow**.
-
-If you still have the app under its earlier name, `Aitvaras Next.app`
-(0.1.0), quit it and move it to the Trash before you open the new one. Keep
-only one copy: both are the same app to macOS and use the same data. Your
-data isn't in the app, so the new one goes on with it.
 
 ### Built yourself
 
@@ -90,12 +81,8 @@ checked, and only then quits the running app, replaces
 `/Applications/Aitvaras.app` and opens it. It asks once, when the
 build is done, for the signing keychain's password, and locks the
 keychain again however the run ends. Your data in
-`~/Library/Application Support/Aitvaras Next` is never touched; the app
-backs it up itself before a new version updates it. A copy from before
-the rename (`Aitvaras Next.app`) is replaced the same way: its version,
-certificate and update key are checked like the installed copy's, and its
-folder is removed after the new one is in place. With copies under both
-names installed, it stops and asks you to remove the one you don't use. Run it again in the
+`~/Library/Application Support/Aitvaras` is never touched; the app
+backs it up itself before a new version updates it. Run it again in the
 same checkout, or any other, to update: it builds incrementally in
 `~/Library/Caches/Aitvaras/install-mac`, so after a small change it takes
 a few minutes. The first time, quit the app yourself when it asks (v0.1.0
@@ -135,8 +122,7 @@ has, and macOS would refuse the app's signature.
 fails library validation for its own framework and doesn't start.
 
 **First start.** The Mac is your first device and starts your group of
-devices; there is nothing to set up. Close the old Swift app or keep it
-running: the two don't touch each other.
+devices; there is nothing to set up.
 
 **After each new build or update.** At its first launch, Aitvaras
 asks macOS for its own Keychain item, "Aitvaras keys", and macOS asks

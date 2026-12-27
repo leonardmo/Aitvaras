@@ -6,16 +6,17 @@ agents alike, are in [AGENTS.md](AGENTS.md). This page is the short version.
 
 ## Setup
 
-Requirements: Apple Silicon Mac, macOS 26+ (27+ for the new Mac app), Xcode 27 (full Xcode, not just
-the command line tools, with the Metal Toolchain component installed), [XcodeGen](https://github.com/yonaskolb/XcodeGen),
-and Node 22+ for the sidecar helper tests.
+Requirements: Apple Silicon Mac, macOS 27+, Xcode 27 (full Xcode, not just
+the command line tools), Rust 1.92+ (`rustup`), [XcodeGen](https://github.com/yonaskolb/XcodeGen),
+and Node 24 for the design checks. The Android app also needs a JDK 21 and the
+Android SDK and NDK.
 
 ```sh
 git clone https://github.com/leonardmo/Aitvaras.git && cd Aitvaras
 git config user.email "<id>+<user>@users.noreply.github.com"   # public repo
 make setup     # install git hooks (all worktrees) and the private denylist template
-make check     # privacy sweep, Node helper tests, swift test
-make app       # Debug app build
+make check     # privacy and rule checks, core, design
+make app-mac   # Debug build of the Mac app
 ```
 
 Run the app against a throwaway profile, never your real one; see
@@ -25,9 +26,10 @@ Run the app against a throwaway profile, never your real one; see
 
 - Branch from `main` (`feat/…`, `fix/…`, `docs/…`, `claude/…`, `codex/…`),
   ideally in its own `git worktree`.
-- Keep commits focused. `make check` must pass, plus `make app` for UI work.
-- Open a PR against `main`. CI (privacy and commit hygiene, package and Node
-  tests, core, app build, a recorded `review-pr` run) must be green; PRs are
+- Keep commits focused. `make check` must pass, plus the app's
+  tests and build when you touch one (AGENTS.md, "Commands").
+- Open a PR against `main`. CI (privacy and commit hygiene, core, design,
+  both apps, a recorded `review-pr` run) must be green; PRs are
   squash-merged.
 - Product and architecture changes start with
   [docs/DECISIONS.md](docs/DECISIONS.md).
@@ -56,9 +58,9 @@ platform, taken from the tag. Below 1.0.0, raise the minor version
 (`v0.1.1`) for one with fixes only. 1.0.0 comes when other people should
 use the app. Tags are release versions only (`vX.Y.Z`): there are no alpha
 or beta tags until there is a beta channel. Which devices work together
-depends on the protocol version (D9), not on these numbers. From v0.1.0 on,
-every release must update cleanly from every release since v0.1.0: a
-pinned device can skip several.
+depends on the protocol version (D9), not on these numbers. Every release
+must update cleanly from every release since the Mac app became
+`app.aitvaras.mac` (D3): a pinned device can skip several.
 
 A tag runs the `Mac release` and `Server release` workflows below. The
 first one to upload creates a **draft** release, and the last one publishes
@@ -80,11 +82,11 @@ never mixes two builds of one platform.
 Don't publish it by hand. A draft for the tag that the workflows didn't make
 is refused: delete it and rerun. The container image is pushed before the
 server's files, so it can be out while the release is still a draft;
-`:latest` moves only to the highest version tagged. The frozen Swift app is no longer released.
+`:latest` moves only to the highest version tagged.
 
 ### Mac updates
 
-The new Mac app ("Aitvaras") updates itself from GitHub Releases
+The Mac app updates itself from GitHub Releases
 through Sparkle (D32). The `Mac release` workflow builds it on the same tag,
 signs it and everything in it, checks every nested piece
 (`scripts/mac-sign-check.sh`), and uploads

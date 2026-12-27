@@ -1,6 +1,6 @@
 name: Mac release
 
-# Builds the new Mac app ("Aitvaras", apps/macos) for one-button
+# Builds the Mac app (apps/macos) for one-button
 # updates (D32, #148), signs it, zips it, and publishes it with a signed
 # Sparkle feed on the tag's release.
 #
@@ -233,7 +233,7 @@ jobs:
           # library validation off, and only that (SelfSigned.entitlements).
           entitlements=
           [ "$MODE" = self-signed ] && entitlements=App/SelfSigned.entitlements
-          xcodebuild -project AitvarasNext.xcodeproj -scheme AitvarasNext \
+          xcodebuild -project Aitvaras.xcodeproj -scheme Aitvaras \
             -destination 'platform=macOS,arch=arm64' -configuration Release \
             -derivedDataPath .build-release -skipMacroValidation -skipPackagePluginValidation \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION" \
@@ -342,7 +342,7 @@ jobs:
           SPARKLE_ED_KEY=$(printf '%s\n' "$UPDATE_SIGNING_KEY" | scripts/update-key.sh seed) \
             scripts/mac-appcast.sh "$VERSION" "dist/$archive" \
             "https://github.com/$REPOSITORY/releases/download/v$VERSION/$archive" \
-            app.aitvaras.next dist/aitvaras-mac-appcast.xml
+            app.aitvaras.mac dist/aitvaras-mac-appcast.xml
 
       - name: Remove the keychain
         if: always() && steps.certificate.outputs.keychain != ''

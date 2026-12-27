@@ -173,8 +173,7 @@ The [roadmap](docs/ROADMAP.md) has the details, and the
 
 > [!NOTE]
 > This is a rewrite. The first version, a local-first Mac assistant in Swift, is
-> still in `App/`, `Sources/` and `Tests/`. It only gets bug fixes until the new
-> app replaces it.
+> in git history at `f7ab356b`.
 
 ## Try it
 

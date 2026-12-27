@@ -6,13 +6,14 @@
 #   scripts/check-rules.sh --base <rev>    # compare migrations with <rev>
 #
 # Checks:
-# - no cloud LLM API endpoints in the frozen Swift app (its local-only rule);
-# - no way to send email (D18), in the Swift app and the rewrite: compose
-#   APIs, AppleScript outgoing messages, SMTP clients and crates;
+# - no model provider's API address in the core or an app (D13): cloud models
+#   are reached through the providers' own CLIs. Only the sandbox's list of
+#   hosts those CLIs may reach names them, and tests of it;
+# - no way to send email (D18): compose APIs, AppleScript outgoing messages,
+#   SMTP clients and crates;
 # - migrations that already exist on the base are unchanged and keep their
-#   order (new migrations are appended), in the Swift app's Database.swift
-#   and in the Rust store's migration files;
-# - the new Mac app turns off no protection against code injection (D32):
+#   order (new migrations are appended), in the store's migration files;
+# - the Mac app turns off no protection against code injection (D32):
 #   no entitlement for library validation, DYLD_ variables or unprotected
 #   executable memory in apps/ (mac-release.yml checks the signed build too,
 #   scripts/mac-sign-check.sh);
@@ -23,7 +24,7 @@
 #   keychain file, app tests use a stub (scripts/rules-regression.sh
 #   tests this).
 #
-# The other hard rules (autonomy policy, memory discipline, GRDB UUIDs) need
+# The other hard rules (policy, memory discipline) need
 # judgment and stay with the reviewer agent. If a check is wrong, fix the
 # pattern here with a test case in mind; don't rename things to dodge it.
 set -euo pipefail
@@ -38,11 +39,7 @@ esac
 
 # Word boundaries are spelled as character classes: BSD git grep (macOS)
 # doesn't support \b.
-# The frozen Swift app (local-only rule) and every code path of the rewrite
-# (no-send rule). The rewrite allows cloud models (D4), so the endpoint scan
-# covers only the Swift app.
-SWIFT_PATHS=(Sources App helper voice)
-ALL_CODE_PATHS=("${SWIFT_PATHS[@]}" core apps)
+CODE_PATHS=(core apps scripts deploy)
 FAILED=0
 
 # Tracked and new (not ignored) files, so uncommitted work is checked too.
@@ -61,13 +58,22 @@ scan() {
     fi
 }
 
-scan "cloud LLM endpoint (frozen Swift app: local only)" \
+# An address the user types in for a provider they add themselves (D13) is
+# data, never in the code. A new file here needs a reason in its review.
+ENDPOINT_EXCEPTIONS=(
+    ':(exclude)core/crates/aitvaras-agents/src/sandbox.rs'
+    ':(exclude)core/crates/aitvaras-agents/tests/sandbox.rs'
+    ':(exclude)core/crates/aitvaras-sandbox/src/proxy.rs'
+    ':(exclude)core/crates/aitvaras-agents/pi/NOTICES.txt'
+    ':(exclude)scripts/check-rules.sh' ':(exclude)scripts/rules-regression.sh'
+)
+scan "a model provider's API address in the code (D13: only through the provider's own CLI)" \
     'api\.anthropic\.com|api\.openai\.com|openai\.azure\.com|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com|bedrock-runtime|api\.mistral\.ai|api\.groq\.com|api\.cohere\.(ai|com)|openrouter\.ai|api\.together\.(ai|xyz)|api\.deepseek\.com|api\.x\.ai' \
-    "${SWIFT_PATHS[@]}"
+    "${CODE_PATHS[@]}" "${ENDPOINT_EXCEPTIONS[@]}"
 
 scan "email sending capability (D18: no mail sending)" \
     'MFMailComposeViewController|\.composeEmail([^a-z0-9_]|$)|outgoing message|smtplib|nodemailer|SwiftSMTP|smtps?://|(^|[^a-z0-9_])lettre([^a-z0-9_]|$)|async-smtp|mail-send' \
-    "${ALL_CODE_PATHS[@]}"
+    "${CODE_PATHS[@]}" ':(exclude)scripts/check-rules.sh' ':(exclude)scripts/rules-regression.sh'
 
 scan "entitlement that allows code injection (D32)" \
     'com\.apple\.security\.cs\.(allow-dyld-environment-variables|allow-unsigned-executable-memory|disable-executable-page-protection)' \
@@ -90,7 +96,7 @@ fi
 # src/ are not. MCP secrets go through the app's device key store.
 # scripts/rules-regression.sh tests these checks.
 KEYCHAIN_TEST_PATHS=(
-    'scripts/test-*.sh' 'scripts/fixtures/**' Tests apps/macos/AitvarasMac/Tests
+    'scripts/test-*.sh' 'scripts/fixtures/**' apps/macos/AitvarasMac/Tests
     'core/crates/*/tests/**' 'core/bins/*/tests/**'
 )
 scan "a test reaching the user's Keychain items (use a test keychain file or a stub)" \
@@ -115,12 +121,6 @@ refuse() {
     sed 's/^/    /' <<< "$2" >&2
     FAILED=1
 }
-
-# The frozen app's KeychainStore reads the user's Keychain directly, so tests
-# pass a stub closure. Only checking the service name it computed is safe.
-matching 'KeychainStore([[:space:]]*=[[:space:]]*)?(\.init)?\(|keychain:[[:space:]]*\.init\(' Tests
-HITS=$(awk '!/KeychainStore\(service: [A-Za-z]+\)\.service == /' <<< "$HITS")
-refuse "a test building the real KeychainStore (use a stub)" "$HITS"
 
 # In test scripts each line holds at most one security call, called by
 # name, and that command names the script's own "$keychain" outside a
@@ -156,40 +156,7 @@ CALLS=$(awk '
 refuse "a security or sign_update call in a test script that may reach the user's Keychain" "$CALLS"
 refuse "security run through a variable in a test script (call it by name)" "$HITS_VAR"
 
-# Migrations: every block registered on the base must be byte-identical
-# (ignoring trailing whitespace) and in the same order on this side.
-MIGRATIONS=Sources/AitvarasStore/Database.swift
-blocks() {
-    awk '
-        /^[[:space:]]*return m[[:space:]]*$/ { inside = 0 }
-        match($0, /registerMigration\("[^"]+"\)/) {
-            inside = 1
-            print "@@ " substr($0, RSTART + 19, RLENGTH - 21)
-            next
-        }
-        inside { sub(/[[:space:]]+$/, ""); print }
-    '
-}
-
-if ! git rev-parse --verify -q "$BASE^{commit}" > /dev/null; then
-    echo "• migrations: base $BASE not available, skipped (git fetch origin)"
-elif ! FORK=$(git merge-base "$BASE" HEAD) || ! git cat-file -e "$FORK:$MIGRATIONS" 2> /dev/null; then
-    echo "• migrations: no $MIGRATIONS on the base, skipped"
-else
-    OLD=$(git show "$FORK:$MIGRATIONS" | blocks)
-    COUNT=$(grep -c '^@@ ' <<< "$OLD" || true)
-    # This side up to the first migration the base doesn't have. Read to the end
-    # instead of exiting early: an early exit kills the writer with SIGPIPE, and
-    # pipefail turns that into a silent exit 141.
-    NEW=$(blocks < "$MIGRATIONS" | awk -v n="$COUNT" '/^@@ / && ++seen > n { done = 1 } !done { print }')
-    if [[ "$OLD" != "$NEW" ]]; then
-        echo "✗ existing migrations changed, reordered or removed (append a new vN-topic migration instead):" >&2
-        diff -u <(echo "$OLD") <(echo "$NEW") | tail -n +3 | grep -E '^[-+@]' | head -40 | sed 's/^/    /' >&2 || true
-        FAILED=1
-    fi
-fi
-
-# Rust store migrations (core): they run in the order of the MIGRATIONS
+# Store migrations (core): they run in the order of the MIGRATIONS
 # list in migrate.rs, and a database records how many it has applied. So
 # the base's list must stay an unchanged prefix of this side's list, and
 # every migration file on the base must stay byte-identical. New migrations
@@ -200,7 +167,9 @@ RUST_MIGRATION_LIST=core/crates/aitvaras-store/src/migrate.rs
 migration_names() {
     sed -n '/MIGRATIONS: &\[/,/^\];/p' | grep -oE '"[0-9]{4}_[A-Za-z0-9_]+"' || true
 }
-if git rev-parse --verify -q "$BASE^{commit}" > /dev/null && FORK=$(git merge-base "$BASE" HEAD) \
+if ! git rev-parse --verify -q "$BASE^{commit}" > /dev/null; then
+    echo "• migrations: base $BASE not available, skipped (git fetch origin)"
+elif FORK=$(git merge-base "$BASE" HEAD) \
     && git cat-file -e "$FORK:$RUST_MIGRATION_LIST" 2> /dev/null; then
     OLD_LIST=$(git show "$FORK:$RUST_MIGRATION_LIST" | migration_names)
     NEW_LIST=$(migration_names < "$RUST_MIGRATION_LIST" | head -n "$(grep -c . <<< "$OLD_LIST")")
