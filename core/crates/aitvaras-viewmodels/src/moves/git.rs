@@ -718,6 +718,19 @@ pub(crate) async fn apply(
     branch: &str,
     wip: bool,
 ) -> Result<String, GitError> {
+    apply_as(folder, id, branch, wip, true).await
+}
+
+/// The same; without `worktree` the branch becomes the current one and its
+/// files are in the index only, so nothing of the repository (a filter such
+/// as LFS, a link) touches the folder.
+pub(crate) async fn apply_as(
+    folder: &Path,
+    id: &uuid::Uuid,
+    branch: &str,
+    wip: bool,
+    worktree: bool,
+) -> Result<String, GitError> {
     if inspect(folder).await != (Folder::Repo { clean: true }) {
         return Err(GitError::Refused(
             "The project's folder here changed during the Move.".into(),
@@ -747,9 +760,22 @@ pub(crate) async fn apply(
         }
         name = format!("{branch}-moved-{n}");
     }
-    let mut command = git(folder);
-    command.args(["checkout", "-q", "-B", &name, &incoming, "--"]);
-    run(command, "checkout").await?;
+    if worktree {
+        let mut command = git(folder);
+        command.args(["checkout", "-q", "-B", &name, &incoming, "--"]);
+        run(command, "checkout").await?;
+    } else {
+        let head = format!("refs/heads/{name}");
+        let mut command = git(folder);
+        command.args(["update-ref", &head, &incoming]);
+        run(command, "update-ref").await?;
+        let mut command = git(folder);
+        command.args(["symbolic-ref", "HEAD", &head]);
+        run(command, "symbolic-ref").await?;
+        let mut command = git(folder);
+        command.args(["read-tree", "HEAD"]);
+        run(command, "read-tree").await?;
+    }
     if wip {
         let mut command = git(folder);
         command.args(["reset", "-q", "--mixed", "HEAD~1", "--"]);

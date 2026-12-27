@@ -45,9 +45,21 @@ struct Peer {
     launcher: Arc<FakeLauncher>,
     clock: Arc<ManualClock>,
     dir: tempfile::TempDir,
+    key: MemorySecretStore,
+    n: u8,
+    name: &'static str,
 }
 
 impl Peer {
+    /// Quits and starts again, with what it stored.
+    async fn restart(self, net: &MemoryNetwork) -> Peer {
+        self.core.shutdown().await;
+        let Peer {
+            dir, key, n, name, ..
+        } = self;
+        start(net, n + 50, name, dir, key).await
+    }
+
     fn id(&self) -> String {
         self.mesh.local_id().to_hex()
     }
@@ -128,6 +140,16 @@ impl Peer {
 
 async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
     let dir = tempfile::tempdir().unwrap();
+    start(net, n, name, dir, MemorySecretStore::default()).await
+}
+
+async fn start(
+    net: &MemoryNetwork,
+    n: u8,
+    name: &'static str,
+    dir: tempfile::TempDir,
+    key: MemorySecretStore,
+) -> Peer {
     let launcher = Arc::new(FakeLauncher::default());
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.frame = Duration::from_millis(1);
@@ -140,12 +162,16 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
     };
     config.home = Some(dir.path().join("home"));
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
-    let key = MemorySecretStore::default();
     let (mesh, inbox) = net.join_identity(DeviceIdentity::load_or_create(&key).unwrap());
+    let peers_file = dir.path().join("peers.json");
+    for id in aitvaras_peer::Peers::load(&peers_file).pinned {
+        mesh.trust()
+            .pin(aitvaras_mesh::DeviceId::from_hex(&id).unwrap());
+    }
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
         inbox,
-        peers_file: dir.path().join("peers.json"),
+        peers_file,
         info: Arc::new(Info(name)),
         role: if name == "Server" {
             DeviceRole::Server
@@ -161,6 +187,9 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
         launcher,
         clock,
         dir,
+        key,
+        n,
+        name,
     }
 }
 
@@ -1730,6 +1759,101 @@ async fn a_copy_waits_for_the_device_with_the_files_and_never_becomes_a_download
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(untouched(&folder));
     assert!(server.log().is_empty(), "{:?}", server.log());
+}
+
+/// A copy that was asked for goes on after the device started again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_that_waits_goes_on_after_a_restart() {
+    let net = MemoryNetwork::new();
+    let mut peers = group(&net, &["Server", "Mac"]).await;
+    let (project, _, folder) = project_for_server(&peers[1], &peers[0]).await;
+    net.set_online(peers[1].mesh.local_id(), false);
+    peers[0].core.set_up_project(&project).await.unwrap();
+    peers[0]
+        .reaches(&project, SetupState::WaitingForDevice)
+        .await;
+
+    let server = peers.remove(0).restart(&net).await;
+    let mac = &peers[0];
+    back_online(&net, mac, &[&server]).await;
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(has_code(&folder));
+}
+
+/// What the Mac's user said about who gets every file ends when the setting
+/// changes on any device, also when both changes arrive together.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_yes_to_every_file_ends_when_another_device_changes_the_setting() {
+    let net = MemoryNetwork::new();
+    let peers = mac_shut_to_server(&net).await;
+    let [server, mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let project = project(mac, &[server, phone]).await;
+    mac.use_folder(&project, &checkout(mac)).await;
+    let only = ProjectStorage::OneDevice {
+        device: server.id(),
+    };
+    let its = || StorageMode::OneDevice {
+        device: server.id(),
+    };
+    mac.core.set_project_storage(&project, only).await.unwrap();
+    let answer = send_as(&server.mesh, mac, files_wanted(&project)).await;
+    assert!(!answer.to_string().contains("notAllowed"), "{answer}");
+    eventually(|| phone.settings(&project).unwrap().storage == its()).await;
+    eventually(|| server.settings(&project).unwrap().storage == its()).await;
+
+    // While the Mac is away, the phone takes it back and the server writes
+    // itself in again.
+    net.set_online(mac.mesh.local_id(), false);
+    phone
+        .core
+        .set_project_storage(&project, ProjectStorage::LinkedFolder)
+        .await
+        .unwrap();
+    eventually(|| server.settings(&project).unwrap().storage == StorageMode::LinkedFolder).await;
+    later(&peers);
+    let id: ProjectId = project.parse().unwrap();
+    let theirs = its();
+    server
+        .core
+        .store()
+        .write(move |ctx| ctx.set_project_storage(id, &theirs))
+        .await
+        .unwrap();
+    // Written last, so the Mac has both changes once it has this.
+    server
+        .core
+        .set_project_instructions(&project, "after")
+        .await
+        .unwrap();
+    back_online(&net, mac, &[server, phone]).await;
+    eventually(|| mac.settings(&project).unwrap().instructions == "after").await;
+    assert_eq!(mac.settings(&project).unwrap().storage, its());
+    let answer = send_as(&server.mesh, mac, files_wanted(&project)).await;
+    assert!(answer.to_string().contains("notAllowed"), "{answer}");
+}
+
+/// A folder with other files, chosen by mistake, doesn't make the device
+/// the one that has the project's files.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_wrong_folder_chosen_first_keeps_the_copy_on_offer() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, folder) = project_for_server(mac, server).await;
+    let wrong = server.folder("wrong");
+    std::fs::write(wrong.join("other.txt"), "something else").unwrap();
+    server.use_folder(&project, &wrong).await;
+    server.reaches(&project, SetupState::Ready).await;
+    server.use_folder(&project, &folder).await;
+    let problem = server.reaches(&project, SetupState::FolderEmpty).await;
+    assert!(problem.contains("Mac"), "{problem}");
+    server.core.set_up_project(&project).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(has_code(&folder));
 }
 
 /// A device that was only given a project's code writes into the synced

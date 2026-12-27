@@ -159,8 +159,6 @@ struct Look {
     /// The project is to live only here, its folder is empty, and this
     /// other device has the files.
     copy_from: Option<DeviceId>,
-    /// The project is to live on this device alone.
-    only_here: bool,
 }
 
 impl Look {
@@ -380,23 +378,21 @@ impl Keeper {
                     ops::project_settings(conn, project)?,
                     chats::folder(conn, project)?,
                     project_code::get(conn, project)?,
-                    project_code::files_go_to(conn, project)?,
                 )))
             })
             .await?;
-        let Some((settings, folder, row, files_go_to)) = found else {
+        let Some((settings, folder, row)) = found else {
             return Ok(None);
         };
-        // What this device's user said about who gets every file ends when
-        // the project is to live elsewhere, whoever says so.
-        if let Some(device) = files_go_to
-            && settings.storage != (StorageMode::OneDevice { device })
-        {
-            core.store()
-                .write(move |ctx| project_code::give_files(ctx, project, None))
-                .await?;
-        }
         let me = core.device_id();
+        if me.is_none() && matches!(settings.storage, StorageMode::OneDevice { .. }) {
+            // Before the mesh is attached this device doesn't know which one
+            // it is, and so not whether the project lives here: what was
+            // asked for stays as it is until it does.
+            return Err(CoreError::Invalid {
+                message: "This device isn't ready yet.".into(),
+            });
+        }
         let elsewhere = settings
             .code
             .on
@@ -473,7 +469,6 @@ impl Keeper {
             contents,
             found,
             copy_from,
-            only_here,
         }))
     }
 
@@ -487,13 +482,9 @@ impl Keeper {
             return Ok(());
         }
         let core = self.core()?;
-        let me = core.device_id();
         let on = match &look.code.on {
-            // The device a project lives on is where its files are now,
-            // whichever had them first.
-            Some(on) if look.only_here && Some(on) != me.as_ref() => me,
             Some(on) if core.may_exist(on) => None,
-            _ => me,
+            _ => core.device_id(),
         };
         let address = match (&look.folder, &look.contents) {
             (Some(folder), Contents::Checkout) if look.git && look.address.is_none() => {
@@ -1188,6 +1179,16 @@ impl Keeper {
                     .map(|by| format!("request from device {}", by.get(..12).unwrap_or(by)));
                 match core.run_code_tool(tool, input, project, reference).await {
                     Ok(()) => {
+                        // The files are here now: a device the project moves
+                        // to later takes them from this one.
+                        let me = core.device_id();
+                        core.store()
+                            .write(move |ctx| {
+                                let was = ops::project_settings(ctx.conn(), project)?.code;
+                                let code = ProjectCode { on: me, ..was };
+                                ctx.set_project_code(project, &code)
+                            })
+                            .await?;
                         core.chats().folder_replaced(project).await;
                         return Ok(());
                     }

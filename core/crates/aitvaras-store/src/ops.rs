@@ -196,6 +196,15 @@ pub fn apply_op(conn: &Connection, op: &Op) -> Result<bool, StoreError> {
     if inserted == 0 {
         return Ok(false);
     }
+    if op.kind == EntityKind::Project && op.field == field::STORAGE {
+        // What this device's user said about who gets every file of the
+        // project ends with any word about where it lives, from any device
+        // and in whatever order they arrive. Saying it here writes it anew.
+        conn.execute(
+            "DELETE FROM project_files_shares WHERE project = ?1",
+            [op.entity.as_bytes().as_slice()],
+        )?;
+    }
     // Row-value comparison orders by (wall, counter, device), the same
     // order as `Timestamp`; the device blob is big-endian so memcmp agrees.
     let updated = conn.execute(

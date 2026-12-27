@@ -206,11 +206,15 @@ impl Mover {
         if again {
             // Never both locks at once.
             let listed = match lock(&self.lent).get(&key) {
-                Some(Lending::Ready { id, .. }) => Some(*id),
+                Some(Lending::Ready { id, .. }) => Some(Some(*id)),
+                // What went wrong before may be mended.
+                Some(Lending::Failed(_)) => Some(None),
                 _ => None,
             };
             if let Some(id) = listed {
-                lock(&self.outgoing).remove(&id);
+                if let Some(id) = id {
+                    lock(&self.outgoing).remove(&id);
+                }
                 lock(&self.lent).remove(&key);
             }
         }
@@ -284,10 +288,10 @@ impl Mover {
         let work = async move {
             let folder = Path::new(&folder);
             let other = |error: CoreError| CloneError::Other(super::one_line(&error.to_string()));
+            tokio::fs::create_dir_all(&scratch)
+                .await
+                .map_err(|error| CloneError::Other(error.to_string()))?;
             let code = if super::files::has_history(folder).await {
-                tokio::fs::create_dir_all(&scratch)
-                    .await
-                    .map_err(|error| CloneError::Other(error.to_string()))?;
                 let _locked = git.open(folder).await.map_err(CloneError::from)?;
                 let (branch, tip) = git::pack_head(folder, &id, &at).await.map_err(failed)?;
                 let bundle = file_info(&at, MAX_BUNDLE).await.map_err(other)?;
@@ -296,7 +300,7 @@ impl Mover {
             } else {
                 None
             };
-            let (list, parts) = super::files::pack(folder.to_path_buf())
+            let (list, parts) = super::files::pack(folder.to_path_buf(), &scratch)
                 .await
                 .map_err(other)?;
             Ok((list, parts, code))
@@ -476,6 +480,20 @@ impl Mover {
         staging: &Staging,
         address: Option<&RepoAddress>,
     ) -> Result<(), CloneError> {
+        self.fetch_branch(device, offer, staging, address, true)
+            .await
+    }
+
+    /// The same; without `worktree` only the repository arrives, with the
+    /// branch as the current one and no file checked out.
+    pub(super) async fn fetch_branch(
+        &self,
+        device: DeviceId,
+        offer: &CodeOffer,
+        staging: &Staging,
+        address: Option<&RepoAddress>,
+        worktree: bool,
+    ) -> Result<(), CloneError> {
         let id: Uuid = offer
             .id
             .parse()
@@ -507,7 +525,7 @@ impl Mover {
         git::receive_into(staging.path(), &id, &bundle, &offer.tip)
             .await
             .map_err(failed)?;
-        git::apply(staging.path(), &id, &offer.branch, false)
+        git::apply_as(staging.path(), &id, &offer.branch, false, worktree)
             .await
             .map_err(failed)?;
         if let Some(address) = address {

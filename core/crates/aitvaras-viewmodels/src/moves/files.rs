@@ -115,6 +115,7 @@ fn target(folder: &Path, path: &str) -> Option<PathBuf> {
 /// Lists and hashes what is in `folder` now.
 pub(super) async fn pack(
     folder: PathBuf,
+    scratch: &Path,
 ) -> Result<(PartInfo, HashMap<MovePart, Part>), CoreError> {
     let found = on_disk(move || walk(&folder)).await?;
     if found.is_empty() {
@@ -146,7 +147,11 @@ pub(super) async fn pack(
     if info.bytes > MAX_LIST {
         return Err(invalid("The folder has too many files to copy."));
     }
-    parts.insert(MovePart::Attachments, Part::Bytes(Arc::new(data)));
+    // As a file, which goes in pieces: a long list is more than one message
+    // may hold.
+    let at = scratch.join("files.json");
+    tokio::fs::write(&at, &data).await.map_err(file_error)?;
+    parts.insert(MovePart::Attachments, Part::File(at, info.bytes));
     Ok((info, parts))
 }
 
@@ -182,7 +187,7 @@ impl Mover {
         let root = staging.path().to_path_buf();
         if let Some(code) = &offer.code {
             let address = offer.address.as_deref().and_then(RepoAddress::parse);
-            self.fetch_code(device, code, staging, address.as_ref())
+            self.fetch_branch(device, code, staging, address.as_ref(), false)
                 .await?;
             let root = root.clone();
             on_disk(move || only_repository(&root).map_err(file_error))

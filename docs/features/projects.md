@@ -80,21 +80,23 @@ Decisions: D2, D11, D22.
   not a folder that was just chosen, not a chat, not a synced change. Once
   asked for, it goes on like a download, also after a restart and when the
   device with the files comes back.
-  - **From:** the device the project lives on now, else the one that had the
-    files first, and only that one. It lists the folder anew for each try.
+  - **From:** the device the files were copied to last, else the one that had
+    them first, and only that one. It lists the folder anew for each try.
   - **Who gets them:** only the device the project is set to live on, and
     only if the device with the files agrees: that device may use it (D35),
     or its own user said there that the project is to live on the other one
     (by choosing "Only on" there, or by asking for the copy from there). That
     the synced settings say so is not enough, since any device can write
     them, and a yes to a git project's code is no yes to every file. It ends
-    when the setting changes, whoever changes it, and when the permission to
-    use the device is taken away.
+    with every change of where the project lives, from any device, and when
+    the permission to use the device is taken away.
   - **What comes:** every file, hidden and ignored ones such as `.env`
     included, with its time, whether it can be run, and whether only its owner
     may read it. Of a git repository the branch that is checked out comes with
     its history and address, and work that isn't committed stays uncommitted.
-    Links that are part of that commit come back from the history. Other
+    Links that are part of that commit come back from the history, and
+    nothing else is checked out from it, so no filter of the repository (such
+    as Git LFS) runs. Other
     branches, hooks, git settings, other links and empty folders don't come
     along, and a repository inside the folder comes as plain files without
     its own history. The files on the first device stay.
