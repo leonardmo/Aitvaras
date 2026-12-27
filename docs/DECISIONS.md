@@ -54,7 +54,7 @@ written in Swift now would have to be carried over again later.
   installed copies are changed by hand, so D32's "updates cleanly" starts anew
   with the first release under this id.
 - No data moves over from the Swift app: there is no import, and no
-  migration framework. The new app starts empty next to it.
+  migration framework. The new app starts empty.
 - The old docs are replaced. Old decisions survive only where an entry here
   carries them over.
 
