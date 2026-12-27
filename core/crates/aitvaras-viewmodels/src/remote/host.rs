@@ -55,7 +55,18 @@ enum Handle {
     Window(WindowSubscription),
     /// This device's page, and what tells it that its viewer's permission
     /// was withdrawn.
-    Page(JoinHandle<()>, Arc<Notify>),
+    Page(JoinHandle<()>, Arc<Withdrawn>),
+}
+
+/// Ends what a page asks for its viewer once that one may no longer use
+/// this device.
+#[derive(Default)]
+struct Withdrawn {
+    /// Stops the round that runs.
+    told: Notify,
+    /// Held while the page's model servers are asked. Once it's free after
+    /// `told`, nothing more is sent.
+    round: Arc<tokio::sync::Mutex<()>>,
 }
 
 struct Hosted {
@@ -357,17 +368,24 @@ impl ScreenHost {
     }
 
     /// Drops what `device` may no longer see: all but this device's page,
-    /// which says so at once and asks nothing more for it. Called once the
-    /// permission is gone from the store.
-    pub(crate) fn forget_use(&self, device: &DeviceId) {
+    /// which says so at once. Called once the permission is gone from the
+    /// store; when it returns, nothing more is asked for the device.
+    pub(crate) async fn forget_use(&self, device: &DeviceId) {
+        let mut pages = Vec::new();
         self.lock().retain(|(d, _), held| match &held.handle {
             _ if d != device => true,
             Handle::Page(_, withdrawn) => {
-                withdrawn.notify_waiters();
+                pages.push(withdrawn.clone());
                 true
             }
             _ => false,
         });
+        for page in &pages {
+            page.told.notify_waiters();
+        }
+        for page in &pages {
+            drop(page.round.lock().await);
+        }
     }
 
     /// Drops every subscription: this device has a new key.
@@ -470,6 +488,9 @@ impl ScreenHost {
             asks: Mutex::default(),
             told: Mutex::default(),
         });
+        // A page asks nothing before it's in the list, where a permission
+        // that is withdrawn finds it.
+        let mut opening = None;
         let handle = match screen {
             ScreenSpec::Projects => Handle::Plain(core.subscribe_projects(forward)),
             ScreenSpec::Chats => Handle::Plain(core.subscribe_chats(forward)),
@@ -486,7 +507,8 @@ impl ScreenHost {
             },
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
             ScreenSpec::Device => {
-                let withdrawn = Arc::new(Notify::new());
+                let withdrawn = Arc::new(Withdrawn::default());
+                opening = withdrawn.round.clone().try_lock_owned().ok();
                 let told = withdrawn.clone();
                 let page = tokio::spawn(supervised({
                     let (logins, store) = (self.logins.clone(), core.store().clone());
@@ -525,6 +547,7 @@ impl ScreenHost {
                 forward: task,
             },
         );
+        drop(opening);
         Reply::Done
     }
 
@@ -858,8 +881,12 @@ impl ScreenHost {
                 core.set_project_folder_for(&project, folder, &from).await?;
                 Reply::Done
             }
-            Action::SetUpProject { project } => {
-                core.project_became_git(&project, &from).await?;
+            Action::SetUpProject { project, asked } => {
+                if asked {
+                    core.set_up_project_for(&project, Some(&from)).await?;
+                } else {
+                    core.project_became_git(&project, &from).await?;
+                }
                 Reply::Done
             }
             Action::ShareProject {
@@ -870,6 +897,19 @@ impl ScreenHost {
             } => {
                 core.share_project(&project, &device, put, now).await?;
                 Reply::Done
+            }
+            Action::ListProjectFiles {
+                project,
+                path,
+                hidden,
+            } => Reply::ProjectFiles {
+                files: core.list_project_files(&project, path, hidden).await?,
+            },
+            Action::OpenProjectFile { project, path } => {
+                core.share_project_file(&project, path, from).await?
+            }
+            Action::ProjectFileChunk { lease, offset } => {
+                core.project_file_chunk(lease, offset, from).await?
             }
             Action::ListFolder { path, hidden } => Reply::Folder {
                 listing: core.list_folder(path, hidden).await?,
@@ -1107,7 +1147,11 @@ async fn device_screen(
     logins: Arc<Logins>,
     store: Store,
     me: String,
-    (viewer, resting, withdrawn): (DeviceId, watch::Receiver<BTreeSet<DeviceId>>, Arc<Notify>),
+    (viewer, resting, withdrawn): (
+        DeviceId,
+        watch::Receiver<BTreeSet<DeviceId>>,
+        Arc<Withdrawn>,
+    ),
     forward: Arc<Forward>,
 ) {
     // Nobody looks at the page while the device rests.
@@ -1140,8 +1184,9 @@ async fn device_screen(
         async move {
             loop {
                 in_use(resting.clone()).await;
-                // Made before the permission is read, so none is missed.
-                let withdrawn = withdrawn.notified();
+                // Both before the permission is read, so none is missed.
+                let round = withdrawn.round.lock().await;
+                let told = withdrawn.told.notified();
                 // Nothing goes out for a device that would see none of it.
                 let may_use = store.clone();
                 let who = viewer.clone();
@@ -1153,9 +1198,10 @@ async fn device_screen(
                     // Nor does the rest of a round once it's one of those.
                     tokio::select! {
                         _ = servers.refresh(true) => {}
-                        () = withdrawn => {}
+                        () = told => {}
                     }
                 }
+                drop(round);
                 tokio::select! {
                     () = tokio::time::sleep(DEVICE_REFRESH) => {}
                     () = again.notified() => {}

@@ -56,3 +56,61 @@ Decisions: D5, D15, D25.
 A small floating panel for quick voice or text interaction and status. Its
 shortcut opens a quick input to the Aitvaras chat ([dispatcher.md](dispatcher.md)). The
 companion character is a later idea ([../IDEAS.md](../IDEAS.md)).
+It opens without activating Aitvaras, shows on every Space and over full-screen
+apps, and hiding it keeps the draft. In the Swift app one key did three things
+well: tap to open, hold to talk, double tap to type.
+
+## Lessons from the Swift app
+
+What was learned by using it. The numbers are its values on a Mac: starting
+points, not requirements.
+
+**Voice**
+- **Speakers and barge-in.** With the system's echo cancellation on, the
+  microphone went silent after audio sessions restarted, without an error. So on speakers it listened only while
+  silent, and interrupting worked with headphones only. This needs a real test
+  before barge-in is promised on speakers.
+- **Turns:** 1.2 s of silence ended a turn; shorter cut into natural pauses. An
+  interruption counted from about 10 recognized characters. A final result that
+  arrives after its turn was sent is ignored, or the turn runs twice.
+- **A microphone can start and deliver nothing.** After 2 s without sound data,
+  restart once, then say so. The same after a change of the audio device.
+- **What is spoken:** very short pieces such as "z. B." don't end a sentence.
+  Markdown is removed and an address is read as "link", also when the model was
+  told not to write them. Small models follow rules for spoken answers best at
+  the end of the instructions.
+- **Stop means stop:** queued sentences never go on afterwards. Something she
+  says unasked waits until the user's turn is over.
+- **Loading:** a neural voice took 30 to 90 s, so the platform's voice spoke
+  until then.
+- **Open:** a neural German voice was too slow (about 8 s for a sentence), and
+  only English ones were in use at the end.
+- **Privacy, each with a test:** live recognition never writes audio to disk,
+  and logs hold counts and levels, never words or device names.
+
+**Meetings**
+- **A recording is never lost and never hangs.** The text is saved every 10 s
+  and before any model runs. Each step of stopping has a time limit. When saving
+  fails, the text stays and can be saved again. Quitting saves and leaves
+  the summary for later.
+- **Gaps are shown.** Lost sound, a changed format, an error of the recognizer
+  or a source the system ended mark the recording as incomplete. A broken audio
+  file doesn't stop the transcript.
+- **Sleep:** the device doesn't fall asleep while recording. A closed lid can't be
+  prevented, so save first and mark the gap.
+- **It doesn't record itself:** its own voice and windows are left out. Voice
+  mode and a recording don't use the microphone at the same time.
+- **Language:** Apple's recognizer takes one language per session, so detecting
+  it per segment needs a way of its own.
+- **Precise pass:** a second version next to the live text, never over it. Mix the
+  channels of one source, or speech on the second is lost, but keep microphone and
+  system audio apart. Skip silence, where models
+  invent text. Don't run it next to a chat or voice model.
+- **Kept audio:** off, 7 days, or until deleted; about 0.35 GB per hour for
+  a mono source, twice that for stereo. Keeping it longer asks for consent again. What a crash left behind stays
+  listed and can be deleted.
+- **Screen text:** at most every 5 s, without very short text and near-repeats.
+- **Labels** say "microphone" and "system audio". They are sources, not speakers,
+  and the model that writes the summary is told so.
+- **Summary:** long transcripts are summarized in parts. If one part fails, the
+  summary is never shown as complete.

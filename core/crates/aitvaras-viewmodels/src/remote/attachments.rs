@@ -127,7 +127,7 @@ pub(crate) async fn on_disk<T: Send + 'static>(
         .map_err(|e| CoreError::from(Caught::from(e)))?
 }
 
-fn hash_hex(hash: &[u8]) -> String {
+pub(crate) fn hash_hex(hash: &[u8]) -> String {
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -977,13 +977,47 @@ async fn audit<T: Send + 'static>(
     } else {
         "Receive a chat attachment from a paired device"
     };
+    let what = Audited {
+        name,
+        title: title.into(),
+        input: serde_json::Value::Null,
+        chat,
+        project,
+        reference: format!("attachment transfer with device {}", peer.to_hex()),
+    };
+    audited(core, what, operation).await
+}
+
+/// What the policy and the activity log hear about one transfer.
+pub(crate) struct Audited<'a> {
+    pub name: &'a str,
+    pub title: String,
+    pub input: serde_json::Value,
+    pub chat: Option<ChatId>,
+    pub project: Option<ProjectId>,
+    pub reference: String,
+}
+
+pub(crate) async fn audited<T: Send + 'static>(
+    core: &Core,
+    what: Audited<'_>,
+    operation: impl Future<Output = Result<T, CoreError>> + Send + 'static,
+) -> Result<T, CoreError> {
+    let Audited {
+        name,
+        title,
+        input,
+        chat,
+        project,
+        reference,
+    } = what;
     let output = Arc::new(Mutex::new(None));
     let finished = output.clone();
     let tool = Arc::new(AttachmentTool {
         definition: ToolDefinition {
             name: name.into(),
-            title: title.into(),
-            description: title.into(),
+            title: title.clone(),
+            description: title,
             risk: Risk::ReversibleWrite,
             input_schema: serde_json::json!({"type": "object"}),
             annotations: None,
@@ -1006,11 +1040,11 @@ async fn audit<T: Send + 'static>(
             tool,
             ToolCall {
                 tool: name.into(),
-                input: serde_json::Value::Null,
+                input,
                 project,
                 provenance: Provenance {
                     chat,
-                    input: Some(format!("attachment transfer with device {}", peer.to_hex())),
+                    input: Some(reference),
                     trigger: Trigger::User,
                     ..Provenance::default()
                 },

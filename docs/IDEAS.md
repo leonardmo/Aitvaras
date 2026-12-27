@@ -23,6 +23,14 @@ becomes a milestone. Nothing here may be specific to one user's setup (D17).
   from travel time and weather at departure. Providers are configured by the
   user; none are shipped.
 
+## Notifications of other apps
+
+On a Mac, reading what other apps post (chat apps, for example) needs Full Disk
+Access. The Swift app gave it only to a tiny helper that could read that one
+database, without network and without writing, and each app and sender had to be
+approved. Not decided for this app: it needs an entry in
+[DECISIONS.md](DECISIONS.md) first.
+
 ## Android assistant experiments
 
 - **Meeting assistant.** Start a room-mic session, transcribe on the phone,
@@ -52,6 +60,9 @@ appear, and what accuracy and battery use are acceptable on a handset.
   short command with the same reversible tool path, it runs without a model,
   shown as "Shortcut · no AI". Time patterns only ever create suggestions, and
   confirmable steps are never automated.
+  A phrase that fits two shortcuts goes to the model. A shortcut that fails is
+  never handed on to it, or the action could run twice. A planned run that is
+  more than a few minutes late is skipped.
 - **Procedural memory.** "How to" notes grown from repeated corrections,
   loaded by name and description and read on demand.
 - **Prompt learning.** The big model periodically distills corrections into
@@ -63,8 +74,14 @@ appear, and what accuracy and battery use are acceptable on a handset.
 - **Companion character.** An optional 3D companion, serious and not a mascot.
   It looks good in screenshots and docs; whether it earns a place in daily use
   is open.
+  The Swift app had one: idle, hidden or asleep it drew no frames, speaking
+  at most 30 a second. Its dragon models are in git history
+  (`d89a81e`, `App/Resources`, `docs/character`).
 - **Focus coach.** Daily goals, gentle drift checks from the foreground app
   (on desktop), break reminders. Off by default.
+  Which apps were used stays in memory and never reaches the database or the
+  log. The Swift app checked every 4 minutes, spoke up after 5 minutes of drift and at
+  most every 15, and offered a break after 50.
 - **Minigame while waiting.** An optional, original small game during long
   agent turns. It pauses the moment the chat needs the user and is never
   offered then.

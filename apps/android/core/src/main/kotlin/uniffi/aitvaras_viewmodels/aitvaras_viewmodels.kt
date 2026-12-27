@@ -13932,6 +13932,112 @@ public object FfiConverterTypePairingOffer: FfiConverterRustBuffer<PairingOffer>
 
 
 
+data class ProjectFile (
+    var `name`: kotlin.String
+    , 
+    /**
+     * Relative to the project's folder, `/`-separated.
+     */
+    var `path`: kotlin.String
+    , 
+    var `isFolder`: kotlin.Boolean
+    , 
+    /**
+     * 0 for a folder.
+     */
+    var `bytes`: kotlin.ULong
+    , 
+    /**
+     * Milliseconds since the Unix epoch.
+     */
+    var `modifiedMs`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProjectFile: FfiConverterRustBuffer<ProjectFile> {
+    override fun read(buf: ByteBuffer): ProjectFile {
+        return ProjectFile(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProjectFile) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterBoolean.allocationSize(value.`isFolder`) +
+            FfiConverterULong.allocationSize(value.`bytes`) +
+            FfiConverterULong.allocationSize(value.`modifiedMs`)
+    )
+
+    override fun write(value: ProjectFile, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterBoolean.write(value.`isFolder`, buf)
+            FfiConverterULong.write(value.`bytes`, buf)
+            FfiConverterULong.write(value.`modifiedMs`, buf)
+    }
+}
+
+
+
+/**
+ * One folder of a project, folders first.
+ */
+data class ProjectFiles (
+    var `entries`: List<ProjectFile>
+    , 
+    /**
+     * More than [`MAX_ENTRIES`] were there.
+     */
+    var `truncated`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProjectFiles: FfiConverterRustBuffer<ProjectFiles> {
+    override fun read(buf: ByteBuffer): ProjectFiles {
+        return ProjectFiles(
+            FfiConverterSequenceTypeProjectFile.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProjectFiles) = (
+            FfiConverterSequenceTypeProjectFile.allocationSize(value.`entries`) +
+            FfiConverterBoolean.allocationSize(value.`truncated`)
+    )
+
+    override fun write(value: ProjectFiles, buf: ByteBuffer) {
+            FfiConverterSequenceTypeProjectFile.write(value.`entries`, buf)
+            FfiConverterBoolean.write(value.`truncated`, buf)
+    }
+}
+
+
+
 /**
  * A project another one's chats may read.
  */
@@ -27135,6 +27241,34 @@ public object FfiConverterSequenceTypeModelServerRow: FfiConverterRustBuffer<Lis
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeModelServerRow.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeProjectFile: FfiConverterRustBuffer<List<ProjectFile>> {
+    override fun read(buf: ByteBuffer): List<ProjectFile> {
+        val len = buf.getInt()
+        return List<ProjectFile>(len) {
+            FfiConverterTypeProjectFile.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ProjectFile>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeProjectFile.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ProjectFile>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeProjectFile.write(it, buf)
         }
     }
 }

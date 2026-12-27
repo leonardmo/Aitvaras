@@ -41,7 +41,7 @@ the files reach other devices, where new chats run, and copies of chats.
 |---|---|
 | Git | Each device downloads the code by itself. Unpushed work and ignored files such as .env don't come along. |
 | I sync it myself | A folder per device. Aitvaras copies nothing. |
-| Only on *device* | Chats run only there. |
+| Only on *device* | The files and chats stay there. Other devices can view the files. |
 
 A new project starts with Git when a chosen folder is a repository, else with
 "I sync it myself". What the user picks stays, whichever folder comes after.
@@ -56,11 +56,30 @@ and never cut ("Folder empty. The project's code isn't on this device yet.").
 | Ready | Ready (only in a git project) | none |
 | Downloading | Downloading, with the small spinner | none |
 | Needs sign-in | Needs sign-in | Try Again |
-| Folder empty | Folder empty | Get the Code; without Git, Check Again |
+| Folder empty | Folder empty | Get the Code; "I sync it myself": Check Again; "Only on": Copy Files |
 | Waiting for another device | Waiting for another device | Try Again |
 | Other files | Other files in the folder | Choose… |
 | Inside another repository | Inside another repository | none, chats can start |
 | Failed | Didn't work | Try Again |
+
+**Copy Files** copies the files from the device that still has them; the
+sentence names it. Try Again repeats what was asked for: the code, or the copy.
+
+**A device that goes away** while a new project is written keeps its row, says
+that it can't be reached, and can still be removed. The project is created on
+a device that can be reached, else on the first one with a folder. One that is
+no longer paired leaves the draft.
+
+**View Files.** With "Only on" another device that can be used now, the group
+has a row **Files on *device*** below Files, with the hint "Look through them
+and open a copy." and the button **View Files…** (on the phone the row itself
+is the button). It opens that project's folder there in a sheet: a list
+of folders first, then files with size and date, a way up that ends at the
+project's folder, and **Show Hidden Files**. A file opens in the system's
+viewer (Quick Look on the Mac) as a copy; nothing here changes a file. While a
+file loads, its row has the small spinner. An empty folder says "No files here",
+a long one "Only the first files are shown.", and an error stands in the list's
+place in the core's words.
 
 Where a device says no state, the row shows the path alone. A device that can't
 be reached or used shows that instead.

@@ -232,14 +232,21 @@ private struct NewProjectGroups: View {
             }
             ForEach(session.devices.filter { draft.deviceFolders.keys.contains($0.id) }) { device in
                 let path = draft.deviceFolders[device.id] ?? nil
-                FolderRow(name: device.name, path: path ?? "~/Aitvaras/Projects/\(draft.trimmedName)") {
-                    Button("Choose…") { choose(device) }
-                    if path != nil {
-                        Button("Use Default") { draft.setFolder(nil, isGit: false, on: device.id) }
+                // One that went away keeps its row, to be removed.
+                FolderRow(
+                    name: device.name, path: path ?? "~/Aitvaras/Projects/\(draft.trimmedName)",
+                    state: device.takesChats ? nil : device.isOnline ? "Not allowed" : device.row.status
+                ) {
+                    if device.takesChats {
+                        Button("Choose…") { choose(device) }
+                        if path != nil {
+                            Button("Use Default") { draft.setFolder(nil, isGit: false, on: device.id) }
+                        }
                     }
                     Button("Remove") { draft.leaveOut(device.id) }
                 }
             }
+            .onChange(of: session.devices.map(\.id), initial: true) { _, paired in draft.keepOnly(paired: paired) }
             let others = session.devices.filter { $0.takesChats && !draft.deviceFolders.keys.contains($0.id) }
             if !others.isEmpty {
                 SettingsRow(label: "Another device", hint: "Chats can run on every device with a folder.") {
@@ -262,7 +269,8 @@ private struct NewProjectGroups: View {
         }
         FilesGroup(
             storage: draft.files, runsOn: draft.runsOn, mirrors: draft.mirrors, session: session, devices: chosen,
-            setStorage: { draft.storage = $0 }, setRunsOn: { draft.runsOn = $0 }, setMirrors: { draft.mirrors = $0 }) {}
+            setStorage: { draft.storage = $0 }, setRunsOn: { draft.runsOn = $0 }, setMirrors: { draft.mirrors = $0 },
+            viewFiles: nil) {}
         let servers = session.settings.mcpServers.rows
         if !servers.isEmpty {
             SettingsGroup(title: "MCP servers") {
@@ -396,7 +404,7 @@ private struct ProjectGroups: View {
                 name: "This Mac", path: project.folder, note: project.isGeneral ? "Aitvaras's own" : "No folder",
                 state: project.setup?.line(git: git), downloading: project.setup?.state == .downloading
             ) {
-                if let again = project.setup?.state.again(git: git) {
+                if let again = project.setup?.state.again(git: git, copies: copies(to: session.deviceId(of: .mac))) {
                     Button(again) { session.setUp(project.id, on: .mac) }
                 }
                 Button("Choose…") { session.chooseFolder(for: project.id, on: .mac) }
@@ -422,7 +430,7 @@ private struct ProjectGroups: View {
                     if blocked {
                         Button("Allow…") { session.showDevice(.device(device.id)) }
                     } else if device.isOnline {
-                        if let again = setup?.state.again(git: git) {
+                        if let again = setup?.state.again(git: git, copies: copies(to: device.id)) {
                             Button(again) { session.setUp(project.id, on: .device(device.id)) }
                         }
                         Button("Choose…") { session.chooseFolder(for: project.id, on: .device(device.id)) }
@@ -435,6 +443,12 @@ private struct ProjectGroups: View {
                 }
             }
         }
+    }
+
+    /// The project is to live only on `device`, which copies the files there
+    /// when asked.
+    private func copies(to device: String?) -> Bool {
+        if case .oneDevice(let only) = project.storage { only == device } else { false }
     }
 
     @ViewBuilder private var servers: some View {
@@ -536,10 +550,10 @@ extension SetupState {
 
     /// The button that gets the code or looks again; with other files, the
     /// row's Choose… is the one that helps.
-    func again(git: Bool) -> String? {
+    func again(git: Bool, copies: Bool = false) -> String? {
         switch self {
         case .needsSignIn, .waitingForDevice, .failed: "Try Again"
-        case .folderEmpty: git ? "Get the Code" : "Check Again"
+        case .folderEmpty: copies ? "Copy Files" : git ? "Get the Code" : "Check Again"
         case .ready, .downloading, .otherFiles, .insideRepository: nil
         }
     }
@@ -557,11 +571,20 @@ private struct ProjectFilesGroup: View {
             session: session, devices: NamedDevice.all(session),
             setStorage: { session.setStorage($0, for: project.id) },
             setRunsOn: { session.setRunsOn($0, for: project.id) },
-            setMirrors: { session.setMirrors($0, for: project.id) }
+            setMirrors: { session.setMirrors($0, for: project.id) }, viewFiles: viewFiles
         ) {
             if storage == .git { WorktreesRow(session: session, project: project) }
         }
         .task(id: storage) { if storage == .git { session.refreshUnownedWorktrees() } }
+    }
+
+    /// Opens the folder on the other device the project lives on, while
+    /// that one can be used.
+    private var viewFiles: (name: String, open: () -> Void)? {
+        guard case .oneDevice(let id) = project.storage,
+              let device = session.devices.first(where: { $0.id == id }), device.takesChats
+        else { return nil }
+        return (device.name, { session.viewingFiles = FilesRequest(project: project.id, name: project.name, device: device) })
     }
 }
 
@@ -610,6 +633,8 @@ private struct FilesGroup<Worktrees: View>: View {
     let setStorage: (ProjectStorage) -> Void
     let setRunsOn: (NewChatsRunOn) -> Void
     let setMirrors: (ProjectMirrors) -> Void
+    /// "Files on *device*": the device's name and what opens its folder.
+    let viewFiles: (name: String, open: () -> Void)?
     @ViewBuilder let worktrees: Worktrees
 
     /// Copies can be on every device, with or without a folder.
@@ -625,6 +650,12 @@ private struct FilesGroup<Worktrees: View>: View {
                 }
                 .labelsHidden()
                 .fixedSize()
+            }
+            if let viewFiles {
+                SettingsRow(label: "Files on \(viewFiles.name)", hint: "Look through them and open a copy.") {
+                    Button("View Files…", action: viewFiles.open)
+                        .buttonStyle(.aitvaras(.secondary, size: .sm))
+                }
             }
             SettingsRow(label: "New chats run on") {
                 Picker("New chats run on", selection: Binding(get: { runsOn }, set: setRunsOn)) {
@@ -645,7 +676,7 @@ private struct FilesGroup<Worktrees: View>: View {
         switch storage {
         case .linkedFolder: "A folder per device. Aitvaras copies nothing."
         case .git: "Each device downloads the code by itself. Unpushed work and ignored files such as .env don't come along."
-        case .oneDevice: "Chats run only there."
+        case .oneDevice: "The files and chats stay there. Other devices can view the files."
         }
     }
 

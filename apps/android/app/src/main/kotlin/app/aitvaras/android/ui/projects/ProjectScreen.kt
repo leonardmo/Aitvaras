@@ -143,7 +143,7 @@ private fun Folders(session: Session, project: ProjectRow) {
             val folder = row?.folder
             val setup = row?.setup?.takeIf { device.takesChats }
             val git = project.storage == ProjectStorage.Git
-            val again = setup?.let { SetupWords.again(it.state, git) }
+            val again = setup?.let { SetupWords.again(it.state, git, copies = project.storage == ProjectStorage.OneDevice(device.id)) }
             ListRow(
                 device.row.name, if (device.takesChats) folder ?: if (project.isGeneral) "Aitvaras's own" else "No folder yet" else device.reachText, symbol = device.row.symbol,
                 online = device.isOnline, onClick = if (device.takesChats) ({ picking = device }) else null, below = { SetupLine(setup, git) },
@@ -267,9 +267,9 @@ object SetupWords {
     }
 
     /** The button that gets the code or looks again; with other files, another folder is what helps. */
-    fun again(state: SetupState, git: Boolean): String? = when (state) {
+    fun again(state: SetupState, git: Boolean, copies: Boolean = false): String? = when (state) {
         SetupState.NEEDS_SIGN_IN, SetupState.WAITING_FOR_DEVICE, SetupState.FAILED -> "Try Again"
-        SetupState.FOLDER_EMPTY -> if (git) "Get the Code" else "Check Again"
+        SetupState.FOLDER_EMPTY -> if (copies) "Copy Files" else if (git) "Get the Code" else "Check Again"
         SetupState.READY, SetupState.DOWNLOADING, SetupState.OTHER_FILES, SetupState.INSIDE_REPOSITORY -> null
     }
 }
@@ -280,7 +280,11 @@ private fun Files(session: Session, project: ProjectRow) {
     val core = session.core
     var choosing by remember { mutableStateOf<FilesChoice?>(null) }
     val values = FilesValues(project.storage ?: ProjectStorage.LinkedFolder, project.runsOn ?: NewChatsRunOn.ThisDevice, project.mirrors ?: ProjectMirrors.AllDevices)
-    FilesGroup(session, values) { choosing = it }
+    var viewing by remember { mutableStateOf(false) }
+    // The device the project lives on, while it can be used.
+    val home = (values.storage as? ProjectStorage.OneDevice)?.let { only -> session.devices.firstOrNull { it.id == only.device && it.takesChats } }
+    FilesGroup(session, values, home?.let { it.row.name to { viewing = true } }) { choosing = it }
+    if (viewing && home != null) ProjectFilesSheet(session, home, project.id, project.name) { viewing = false }
     choosing?.let { open ->
         Sheet(open.title, { choosing = null }) {
             FilesOptions(
@@ -307,9 +311,10 @@ private fun Session.deviceName(id: String) = devices.firstOrNull { it.id == id }
 
 /** How the files reach other devices, where new chats start, and copies of chats (projects.md, "Storage modes"). */
 @Composable
-fun FilesGroup(session: Session, values: FilesValues, choose: (FilesChoice) -> Unit) = Group(title = "Files and devices") {
+fun FilesGroup(session: Session, values: FilesValues, viewFiles: Pair<String, () -> Unit>? = null, choose: (FilesChoice) -> Unit) = Group(title = "Files and devices") {
     val runsOn = values.runsOn
     ListRow("Files", ProjectWords.files(values.storage, session::deviceName), onClick = { choose(FilesChoice.Storage) }) { Next() }
+    viewFiles?.let { (name, open) -> ListRow("Files on $name", "Look through them and open a copy.", onClick = open) { Next() } }
     ListRow("New chats run on", if (runsOn is NewChatsRunOn.Device) session.deviceName(runsOn.device) else "The device you start them on", onClick = { choose(FilesChoice.RunsOn) }) { Next() }
     ListRow("Copies of chats", ProjectWords.mirrors(values.mirrors), onClick = { choose(FilesChoice.Copies) }) { Next() }
 }
@@ -349,7 +354,7 @@ fun FilesOptions(
 object ProjectWords {
     const val GIT = "Each device downloads the code by itself. Unpushed work and ignored files such as .env don't come along."
     const val LINKED = "A folder per device. Aitvaras copies nothing."
-    const val ONE_DEVICE = "Chats run only there."
+    const val ONE_DEVICE = "The files and chats stay there. Other devices can view the files."
 
     fun files(storage: ProjectStorage, name: (String) -> String) = when (storage) {
         is ProjectStorage.Git -> "Git"

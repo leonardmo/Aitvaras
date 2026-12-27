@@ -122,6 +122,13 @@ pub enum AppMessage {
         project: aitvaras_model::ProjectId,
     },
     /// Target → source: a piece of one of the Move's parts.
+    /// Asks for all files of a project that is to live only on the asking
+    /// device. Answered like [`AppMessage::CodeWanted`].
+    FilesWanted {
+        project: aitvaras_model::ProjectId,
+        /// List the folder anew: what was listed before may have changed.
+        again: bool,
+    },
     MoveFetch {
         id: String,
         part: MovePart,
@@ -305,6 +312,37 @@ pub enum CodeAnswer {
     Ready {
         offer: CodeOffer,
     },
+}
+
+/// What a device says that was asked for a project's files.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "files", rename_all = "camelCase")]
+pub enum FilesAnswer {
+    /// It has none.
+    None,
+    Packing,
+    Ready {
+        offer: FilesOffer,
+    },
+    /// They couldn't all be listed; the sentence names the file.
+    Failed {
+        problem: String,
+    },
+}
+
+/// A project's folder as one device has it now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesOffer {
+    /// Names it in [`AppMessage::MoveFetch`].
+    pub id: String,
+    /// The list of files: [`MovePart::Attachments`]. Each file is a
+    /// [`MovePart::AttachmentFile`] by its place in the list.
+    pub list: PartInfo,
+    /// The checked-out branch of a repository, under the same ID.
+    pub code: Option<CodeOffer>,
+    /// That repository's address. Data: the receiver checks it again.
+    pub address: Option<String>,
 }
 
 /// A project's branch as one device has it committed.
@@ -695,9 +733,15 @@ pub enum Action {
         project: String,
         folder: Option<String>,
     },
-    /// Gets a git project's code into its folder there.
+    /// Gets a project's code or files into its folder there, or looks at
+    /// the folder again.
     SetUpProject {
         project: String,
+        /// The user asked for it there in so many words. Without it this is
+        /// a device that says a project became a git one, which copies no
+        /// files of a project that is to live on one device.
+        #[serde(default)]
+        asked: bool,
     },
     /// The user put the project on `device`, so it may get the code there,
     /// or took it away again. `now`: the user just did, so it undoes that
@@ -707,6 +751,21 @@ pub enum Action {
         device: String,
         put: bool,
         now: bool,
+    },
+    /// One folder of the project's files there.
+    ListProjectFiles {
+        project: String,
+        path: String,
+        hidden: bool,
+    },
+    /// Lets the asking device read one file; answered with its lease.
+    OpenProjectFile {
+        project: String,
+        path: String,
+    },
+    ProjectFileChunk {
+        lease: uuid::Uuid,
+        offset: u64,
     },
     ListFolder {
         path: Option<String>,
@@ -943,6 +1002,16 @@ pub enum Reply {
     },
     Code {
         answer: CodeAnswer,
+    },
+    Files {
+        answer: FilesAnswer,
+    },
+    ProjectFiles {
+        files: crate::files::ProjectFiles,
+    },
+    ProjectFile {
+        lease: uuid::Uuid,
+        info: PartInfo,
     },
     MoveState {
         state: MoveAnswer,

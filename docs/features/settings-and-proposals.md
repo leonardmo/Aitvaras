@@ -174,6 +174,16 @@ is tracked in #123.
 - **On this device** (its own page only, never another device's): notifications
   on or off, and their sound. Nothing is posted for the chat the user is
   looking at. Agents can't propose turning them off.
+- **For held and urgent notifications** (from the Swift app, each a test when
+  built):
+  - A system alert about mail or another outside message holds no content, only
+    that there is something to look at. Lock screens are visible to others.
+  - If holding a notification fails, it is delivered at once instead of lost.
+    A held one expires, and a briefing clears only what it showed.
+  - Dismiss acts on what was on screen at the click, so a newer failure of the
+    same job stays. Undo never brings back what expired or changed since.
+  - An urgent one for another device is queued, tried again, and dropped once
+    it is stale. It is never sent twice because saving the delivery failed.
 
 ### Connecting a hosted MCP server
 
