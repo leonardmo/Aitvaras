@@ -489,7 +489,9 @@ class Session(
         val gone = known.keys - rows.map { it.id }.toSet()
         devices = rows.mapNotNull { row ->
             known[row.id]?.also { it.row = row }
-                ?: runCatching { PairedDevice(core.device(row.id), row, main, { ended -> for (asker in ended) notifier.withdrawAsk(row.id, asker) }, ::tell) }
+                ?: runCatching { PairedDevice(core.device(row.id), row, main, { before, now ->
+                    if (before == null) notifier.withdrawEndedAsks(row.id, now) else for (asker in before - now) notifier.withdrawAsk(row.id, asker)
+                }, ::tell) }
                     .onFailure { lastError = (it as? Exception)?.words() }
                     .getOrNull()
         }
@@ -592,7 +594,8 @@ data class AccessRequest(val device: PairedDevice, val row: AccessRow, val asked
 /** A paired device and the screens it serves over the mesh. */
 class PairedDevice(
     val core: RemoteCore, row: DeviceRow, private val main: CoroutineScope,
-    private val asksEnded: (Set<String>) -> Unit = {}, private val tell: (PairedDevice, ChatNews) -> Unit,
+    /** Who asked before, null for the device's first page, and who asks now. */
+    private val asksChanged: (Set<String>?, Set<String>) -> Unit = { _, _ -> }, private val tell: (PairedDevice, ChatNews) -> Unit,
 ) {
     var row by mutableStateOf(row)
     val id get() = row.id
@@ -635,10 +638,11 @@ class PairedDevice(
         core.subscribeDevice(object : DeviceListener {
             override fun onPatches(patches: List<DevicePatch>) {
                 main.launch {
-                    val before = asks.map { it.first.device }.toSet()
+                    val before = details?.let { asks.map { it.first.device }.toSet() }
                     for (patch in patches) if (patch is DevicePatch.Reset) details = patch.details
                     // Answered, here or on another device, or it ended.
-                    (before - asks.map { it.first.device }.toSet()).takeIf { it.isNotEmpty() }?.let(asksEnded)
+                    val now = asks.map { it.first.device }.toSet()
+                    if (details != null && before != now) asksChanged(before, now)
                 }
             }
         }),

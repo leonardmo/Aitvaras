@@ -237,6 +237,12 @@ public final class AppSession {
     private func followAsks() {
         let waits = Set(accessAsks.compactMap { $0.notification(me: deviceId) })
         let offline = devices.filter { !$0.isOnline }.map { "device-asks-\($0.id)-" }
+        // The first page of a device after the start: an earlier run of the
+        // app may have left a notification.
+        let known = devices.filter { $0.isOnline && $0.details != nil }.map(\.id) + [groupRead ? deviceId : nil].compactMap { $0 }
+        for id in known where askedOnce.insert(id).inserted {
+            notifier.withdrawOthers(prefix: "device-asks-\(id)-", keeping: waits)
+        }
         let ended = shownAsks.filter { id in !waits.contains(id) && !offline.contains { id.hasPrefix($0) } }
         notifier.withdraw(Array(ended))
         shownAsks = shownAsks.subtracting(ended).union(waits)
@@ -1407,6 +1413,7 @@ public final class AppSession {
     private func show(_ group: GroupView) {
         let before = Set(self.group.waiting.map(\.id))
         self.group = group
+        groupRead = true
         if !group.pairingOpen { pairingOffer = nil }
         // Answered, here or on another device: its notification is stale.
         let answered = before.subtracting(group.waiting.map(\.id))
@@ -1416,6 +1423,9 @@ public final class AppSession {
 
     /// The notifications of the requests in `accessAsks`.
     @ObservationIgnored private var shownAsks: Set<String> = []
+    /// The devices whose requests were read since the start.
+    @ObservationIgnored private var askedOnce: Set<String> = []
+    @ObservationIgnored private var groupRead = false
 
     /// The waiting devices the user can let in on this Mac.
     public var devicesToLetIn: [WaitingDevice] { group.waiting.filter(\.canApprove) }

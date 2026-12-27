@@ -40,6 +40,15 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     /** A device that asked to join doesn't wait any more. The core names the notification this way. */
     fun withdrawWaiting(device: String) = manager.cancel("device-waiting-$device", 0)
 
+    /** After a start: what was shown before for [device] goes, unless the device still [asks]. */
+    fun withdrawEndedAsks(device: String, asks: Set<String>) {
+        val prefix = "device-asks-$device-"
+        for (shown in manager.activeNotifications) {
+            val asker = shown.tag?.takeIf { it.startsWith(prefix) }?.removePrefix(prefix) ?: continue
+            if (asker !in asks) withdrawAsk(device, asker)
+        }
+    }
+
     /** [asker]'s request to use [device] was answered or ended. The core names the notification this way. */
     fun withdrawAsk(device: String, asker: String) = manager.cancel("device-asks-$device-$asker", 0)
 

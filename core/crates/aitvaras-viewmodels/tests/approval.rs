@@ -2615,8 +2615,8 @@ async fn an_answer_to_an_old_request_counts_for_nothing() {
     assert!(!may(&new, &server).await);
 }
 
-/// The phone in a pocket: a request reaches it while it rests, and nothing
-/// else of the page does.
+/// The phone in a pocket: a request reaches it while it rests, and so does
+/// its end, also when that came while the phone had no connection.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_request_reaches_a_resting_phone() {
     let net = MemoryNetwork::new();
@@ -2632,13 +2632,23 @@ async fn a_request_reaches_a_resting_phone() {
     user.says("\u{201c}Phone\u{201d} wants to use Server").await;
     let asked = on_user.waits(&new).await;
     assert!(rests(), "still in the pocket");
+    net.set_online(user.mesh.local_id(), false);
     // Answered elsewhere: the phone takes its notification back.
     server
         .core
         .change_access(&new.id(), false, Some(asked), None)
         .await
         .unwrap();
-    on_user.shows(&new, |ask| ask.is_none()).await;
+    // Until the phone's screen there was dropped, so that it starts over.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(on_user.ask(&new).is_some());
+    net.set_online(user.mesh.local_id(), true);
+    eventually(async || {
+        user.core.look_for_devices().await;
+        on_user.row(&new).is_some_and(|row| row.ask.is_none())
+    })
+    .await;
+    assert!(rests());
 }
 
 /// A no is on the page of the device that asked at once, and so is the end

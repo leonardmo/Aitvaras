@@ -94,8 +94,9 @@ impl std::fmt::Debug for ScreenHost {
 /// Forwards a screen's batches to the forwarding task.
 struct Forward {
     conversations: bool,
-    /// The requests the device could answer (D35), as last sent on.
-    asks: Mutex<Vec<(String, u64)>>,
+    /// The requests the device could answer (D35), as last sent on. `None`
+    /// before the first page.
+    asks: Mutex<Option<Vec<(String, u64)>>>,
     tx: mpsc::Sender<Batch>,
     overflow: Arc<AtomicBool>,
     /// The list as it was last sent on, for [`Forward::is_news`].
@@ -150,7 +151,8 @@ impl Forward {
     }
 
     /// The device's page. Only who asks to use this device is news: the
-    /// rest changes all the time.
+    /// rest changes all the time. The first page always is, since a request
+    /// the device still shows may have ended before it connected again.
     fn push_page(&self, details: DeviceDetails) {
         let asks: Vec<_> = details
             .access
@@ -162,7 +164,8 @@ impl Forward {
             })
             .collect();
         let mut told = self.asks.lock().unwrap_or_else(|e| e.into_inner());
-        let news = std::mem::replace(&mut *told, asks) != *told;
+        let news = told.as_ref() != Some(&asks);
+        *told = Some(asks);
         self.push_as(vec![DevicePatch::Reset { details }], news);
     }
 
@@ -1307,11 +1310,36 @@ mod conversation_tests {
             forward.push_page(details);
             rx.try_recv().unwrap().news
         };
+        assert!(news(page(None, true)), "the first page");
         assert!(!news(page(None, true)), "nobody asks");
         assert!(!news(page(Some(1), false)), "not for this device");
         assert!(news(page(Some(1), true)));
         assert!(!news(page(Some(1), true)), "said already");
         assert!(news(page(Some(2), true)), "asked anew");
         assert!(news(page(None, true)), "it ended");
+    }
+
+    /// A page from before a permission was withdrawn is never sent after it:
+    /// the newest one replaces what was held back.
+    #[tokio::test]
+    async fn a_resting_device_gets_only_the_newest_page() {
+        let to = DeviceId::from_hex(&"ab".repeat(32)).unwrap();
+        let page = |may_use: bool| Batch {
+            patches: serde_json::json!([{"type": "reset", "details": {"mayUse": may_use}}]),
+            news: false,
+        };
+        let (rests, mut resting) = watch::channel(BTreeSet::from([to]));
+        let (tx, mut rx) = mpsc::channel(8);
+        tx.try_send(page(true)).ok().unwrap();
+        tx.try_send(page(false)).ok().unwrap();
+        let wake = async {
+            // Once both were taken in.
+            while tx.capacity() < tx.max_capacity() {
+                tokio::task::yield_now().await;
+            }
+            rests.send_replace(BTreeSet::new());
+        };
+        let (sent, ()) = tokio::join!(until_news(page(true), &mut rx, &mut resting, &to), wake);
+        assert_eq!(sent, Some(page(false).patches));
     }
 }

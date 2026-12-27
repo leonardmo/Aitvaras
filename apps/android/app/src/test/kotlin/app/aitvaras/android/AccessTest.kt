@@ -72,6 +72,14 @@ class AccessTest {
         assertEquals(emptyList<String>(), titles())
     }
 
+    /** Android ended the app while a notification stood, and the request ended meanwhile. */
+    @Test
+    fun theFirstPageAfterAStartTakesOldNotificationsAlong() {
+        for (id in listOf("server-laptop", "server-tablet", "other-laptop")) notifier.post(NotificationRequest("device-asks-$id", id, "", true, null, false))
+        access(row("laptop", null), row("tablet", AccessAsk.Waits(6uL)))
+        assertEquals(setOf("server-tablet", "other-laptop"), titles().toSet())
+    }
+
     @Test
     fun aPhoneIsCalledWhatItsUserCallsIt() {
         assertEquals("Alex's phone", systemName(" Alex's phone ", "maker", "X-100"))

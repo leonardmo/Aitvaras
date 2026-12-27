@@ -4627,6 +4627,12 @@ async fn a_resting_device_hears_only_what_a_chat_needs_and_catches_up_later() {
     .await;
 }
 
+struct NoPage;
+
+impl aitvaras_viewmodels::DeviceListener for NoPage {
+    fn on_patches(&self, _: Vec<aitvaras_viewmodels::DevicePatch>) {}
+}
+
 /// The server's own rounds and hints pass a resting device by, whatever
 /// changes. That a device was removed it still hears at once (D9).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -4656,6 +4662,7 @@ async fn a_resting_device_is_left_alone_except_when_a_device_is_removed() {
     let remote = phone.core.on(&device(1).to_hex()).unwrap();
     let chats = ChatsMirror::new();
     let _chats = remote.subscribe_chats(chats.clone());
+    let _page = remote.subscribe_device(Arc::new(NoPage));
     let chat = server
         .core
         .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
@@ -4679,6 +4686,9 @@ async fn a_resting_device_is_left_alone_except_when_a_device_is_removed() {
     server.core.create_project("Garden").await.unwrap();
     server.core.rename_chat(&chat, "New name").await.unwrap();
     mac.core.create_project("Kitchen").await.unwrap();
+    // And this changes the server's page.
+    let agent = server.core.add_agent(ChatAgent::ClaudeCode, "Work", None);
+    agent.await.unwrap();
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let sent: Vec<String> = requests
         .lock()
