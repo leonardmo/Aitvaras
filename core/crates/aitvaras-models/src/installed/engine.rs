@@ -62,6 +62,8 @@ pub enum EngineError {
     InUse,
     #[error("The engine stopped while it loaded the model: {0}")]
     Stopped(String),
+    #[error("The engine was stopped.")]
+    Ended,
     #[error("The engine didn't get ready in time.")]
     Slow,
     #[error("The engine crashed several times. Last message: {0}")]
@@ -149,6 +151,13 @@ impl Drop for Lease {
 }
 
 #[derive(Debug)]
+struct Crash {
+    at: Instant,
+    model: String,
+    why: String,
+}
+
+#[derive(Debug)]
 pub struct Engine {
     /// `archives` has the downloaded release, `run` what is unpacked from it.
     folder: PathBuf,
@@ -158,9 +167,17 @@ pub struct Engine {
     downloader: Downloader,
     system: Arc<dyn System>,
     library: Arc<Library>,
+    /// Held only for moments, never while a request or a start is waited
+    /// for, so that the user can always stop it.
     running: Mutex<Option<Running>>,
+    /// Who holds it may start the engine or change its model.
+    turn: Mutex<()>,
+    /// The model a start is for, from the moment it waits.
+    wanted: StdMutex<Option<String>>,
+    /// Counts the stops. A start that began before one gives up.
+    stops: watch::Sender<u64>,
     installing: Mutex<()>,
-    crashes: StdMutex<Vec<(Instant, String)>>,
+    crashes: StdMutex<Vec<Crash>>,
     limits: Limits,
 }
 
@@ -187,6 +204,9 @@ impl Engine {
             system,
             library,
             running: Default::default(),
+            turn: Default::default(),
+            wanted: Default::default(),
+            stops: watch::Sender::new(0),
             installing: Default::default(),
             crashes: Default::default(),
             limits: Limits {
@@ -295,29 +315,39 @@ impl Engine {
     /// Stops the engine and deletes it. The models stay.
     pub async fn remove(&self) -> Result<(), EngineError> {
         let _one = self.installing.lock().await;
-        let mut running = self.running.lock().await;
-        end(&mut running).await;
+        self.stop().await;
+        // A start that was on its way has given up by then.
+        let _turn = self.turn.lock().await;
+        self.stop().await;
         let folder = self.folder.clone();
         blocking(move || remove_folder(&folder)).await??;
         Ok(())
     }
 
-    /// Stops the engine, a request it is answering included. While a model
-    /// loads, that comes first; dropping its [`Engine::lease`] ends it.
+    /// Stops the engine at once, with the request it is answering or the
+    /// model it is loading.
     pub async fn stop(&self) {
-        end(&mut *self.running.lock().await).await;
+        let mut running = self.running.lock().await;
+        self.stops.send_modify(|stops| *stops += 1);
+        end(&mut running).await;
     }
 
-    /// Deletes a model that no request is using.
-    pub async fn delete_model(&self, model: &Sha256Hex) -> Result<(), EngineError> {
+    /// Deletes a model that no request is using or waiting for.
+    pub async fn delete_model(&self, model: &ModelFile) -> Result<(), EngineError> {
         // Held to the end, so it isn't started meanwhile.
         let mut running = self.running.lock().await;
-        if let Some(now) = running.as_ref().filter(|now| now.model.sha256 == *model) {
+        if lock(&self.wanted).as_ref() == Some(&model.id) {
+            return Err(EngineError::InUse);
+        }
+        if let Some(now) = running
+            .as_ref()
+            .filter(|now| now.model.sha256 == model.sha256)
+        {
             let used = now.used.clone();
             let _free = used.try_write().map_err(|_| EngineError::InUse)?;
             end(&mut running).await;
         }
-        Ok(self.library.delete(model).await?)
+        Ok(self.library.delete(&model.sha256).await?)
     }
 
     /// The user wants another try after [`EngineError::KeepsCrashing`].
@@ -328,12 +358,26 @@ impl Engine {
     /// The engine with the model `id`, for one request. Starts it if needed;
     /// a request to another model is waited for first.
     pub async fn lease(self: &Arc<Self>, id: &str) -> Result<Lease, EngineError> {
+        let mut stops = self.stops.subscribe();
+        let before = *stops.borrow_and_update();
+        let lease = async {
+            let _turn = self.turn.lock().await;
+            self.lease_in_turn(id, before).await
+        };
+        tokio::select! {
+            biased;
+            _ = stops.wait_for(|stops| *stops != before) => Err(EngineError::Ended),
+            lease = lease => lease,
+        }
+    }
+
+    /// Dropping it at any point leaves no start behind.
+    async fn lease_in_turn(self: &Arc<Self>, id: &str, before: u64) -> Result<Lease, EngineError> {
         let mut running = self.running.lock().await;
         if let Some(now) = running.as_mut()
             && let Some(status) = now.child.try_wait()?
         {
-            let why = last_words(status, &now.said);
-            self.crashed(why);
+            self.crashed(&now.model.id, last_words(status, &now.said));
             end(&mut running).await;
         }
         if let Some(now) = running.as_ref()
@@ -341,24 +385,34 @@ impl Engine {
         {
             return now.lease();
         }
+        let _wanted = Wanted::new(&self.wanted, id);
+        let other = running.as_ref().map(|now| now.used.clone());
+        drop(running);
+
         let model = self.library.ready(id).await?.ok_or(EngineError::NoModel)?;
         self.library.fits(&model).await?;
-        self.may_start()?;
-        if let Some(now) = running.as_ref() {
-            let used = now.used.clone();
+        self.may_start(id)?;
+        if let Some(used) = other {
+            // Only who has the turn starts one, so this is still the same or
+            // none. It stays unused, because leases need the turn too.
             let _free = used.write().await;
-            end(&mut running).await;
+            end(&mut *self.running.lock().await).await;
         }
         let started = match self.start(model).await {
             Ok(started) => started,
             Err(error) => {
                 if let EngineError::Stopped(why) = &error {
-                    self.crashed(why.clone());
+                    self.crashed(id, why.clone());
                 }
                 return Err(error);
             }
         };
         let lease = started.lease()?;
+        let mut running = self.running.lock().await;
+        // Stops change this only with the lock.
+        if *self.stops.borrow() != before {
+            return Err(EngineError::Ended);
+        }
         tokio::spawn(stop_when_idle(
             Arc::downgrade(self),
             started.used.clone(),
@@ -369,16 +423,21 @@ impl Engine {
         Ok(lease)
     }
 
-    fn crashed(&self, why: String) {
-        lock(&self.crashes).push((Instant::now(), why));
+    fn crashed(&self, model: &str, why: String) {
+        lock(&self.crashes).push(Crash {
+            at: Instant::now(),
+            model: model.to_owned(),
+            why,
+        });
     }
 
-    fn may_start(&self) -> Result<(), EngineError> {
+    fn may_start(&self, model: &str) -> Result<(), EngineError> {
         let mut crashes = lock(&self.crashes);
-        crashes.retain(|(at, _)| at.elapsed() < CRASH_WINDOW);
-        match crashes.last() {
-            Some((_, why)) if crashes.len() >= MAX_CRASHES => {
-                Err(EngineError::KeepsCrashing(why.clone()))
+        crashes.retain(|crash| crash.at.elapsed() < CRASH_WINDOW);
+        let own: Vec<&Crash> = crashes.iter().filter(|c| c.model == model).collect();
+        match own.last() {
+            Some(last) if own.len() >= MAX_CRASHES => {
+                Err(EngineError::KeepsCrashing(last.why.clone()))
             }
             _ => Ok(()),
         }
@@ -388,7 +447,11 @@ impl Engine {
         let (release, file) = self.pinned()?;
         let archive = self.archives().join(&file.name);
         let (wanted, folder) = (file.sha256.clone(), format!("llama-{}", release.version));
-        let run = self.folder.join("run");
+        let runs = self.folder.join("run");
+        let key: Arc<str> = random::<32>()?.into();
+        // A start that was given up may still be unpacking, so each has a
+        // folder of its own. The older ones are nobody's.
+        let run = runs.join(random::<8>()?);
         // Checked and unpacked for every start, so nothing that changed on
         // the disk since the download is ever run.
         let (program, temp) = blocking(move || {
@@ -398,7 +461,9 @@ impl Engine {
             if Sha256Hex::of_file(&archive)? != wanted {
                 return Err(EngineError::WrongFile);
             }
-            remove_folder(&run)?;
+            for old in std::fs::read_dir(&runs).into_iter().flatten().flatten() {
+                let _ = remove_folder(&old.path());
+            }
             create_private(&run)?;
             let program = unpack(&archive, &folder, &run.join("engine"))?;
             let temp = run.join("temp");
@@ -411,13 +476,6 @@ impl Engine {
             .local_addr()?
             .port();
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let mut random = [0u8; 32];
-        getrandom::fill(&mut random).map_err(|error| EngineError::Start(error.to_string()))?;
-        let key: Arc<str> = random
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-            .into();
 
         let command = self.command(&model, &program, &temp, port, &key)?;
         let mut child = spawn(&command)?;
@@ -533,8 +591,24 @@ fn arguments(model: &ModelFile, file: &Path, port: u16) -> Vec<String> {
     .to_vec()
 }
 
+/// Names the model a start is for as long as it is on its way.
+struct Wanted<'a>(&'a StdMutex<Option<String>>);
+
+impl<'a> Wanted<'a> {
+    fn new(wanted: &'a StdMutex<Option<String>>, id: &str) -> Self {
+        *lock(wanted) = Some(id.to_owned());
+        Self(wanted)
+    }
+}
+
+impl Drop for Wanted<'_> {
+    fn drop(&mut self) {
+        *lock(self.0) = None;
+    }
+}
+
 impl Running {
-    /// The caller has the engine's lock, and only who has it stops one.
+    /// The caller has the engine's lock or has just started it.
     fn lease(&self) -> Result<Lease, EngineError> {
         let used = self.used.clone().try_read_owned();
         Ok(Lease {
@@ -654,14 +728,23 @@ async fn keep_last(errors: ChildOutput, said: Arc<StdMutex<VecDeque<String>>>) {
     }
 }
 
-/// Why it ended, in its own words where it had any.
+fn random<const BYTES: usize>() -> Result<String, EngineError> {
+    let mut random = [0u8; BYTES];
+    getrandom::fill(&mut random).map_err(|error| EngineError::Start(error.to_string()))?;
+    Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Why it ended, in its own words where it had any: the first error, because
+/// the lines after it only say that nothing goes on.
 fn last_words(status: ExitStatus, said: &StdMutex<VecDeque<String>>) -> String {
     // The shell around it passes a signal on as 128 and its number.
     const KILLED: i32 = 128 + 9;
     if status.code() == Some(KILLED) {
         return "the system ended it, most likely because the memory was full".into();
     }
-    match lock(said).back() {
+    let said = lock(said);
+    let error = |line: &&String| line.to_lowercase().contains("error");
+    match said.iter().find(error).or(said.back()) {
         Some(line) => line.trim().to_owned(),
         None => status.to_string(),
     }

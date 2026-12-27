@@ -337,3 +337,41 @@ async fn a_description_that_leads_elsewhere_is_refused() {
     std::fs::write(models.join("broken.json"), "{").unwrap();
     assert_eq!(library.list().await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn resuming_right_after_pausing_goes_on() {
+    let (dir, file) = (tempfile::tempdir().unwrap(), file());
+    let server = FakeFileServer::start(file.clone()).await;
+    server.next([Answer::Hang(1_200_000)]);
+    let library = library(dir.path(), &server, plenty());
+    let model = model("small", &file);
+    library.download(model.clone()).await.unwrap();
+    let some = |state: &ModelState| matches!(state, ModelState::Downloading { done } if *done > 0);
+    state(&library, some).await;
+    let (_, resumed) = tokio::join!(
+        library.pause(&model.sha256),
+        library.download(model.clone())
+    );
+    resumed.unwrap();
+    assert_eq!(state(&library, ended).await, ModelState::Ready);
+}
+
+#[tokio::test]
+async fn a_whole_file_without_its_record_gets_one_again() {
+    let (dir, file) = (tempfile::tempdir().unwrap(), file());
+    let server = FakeFileServer::start(file.clone()).await;
+    let library = library(dir.path(), &server, plenty());
+    let mut model = model("small", &file);
+    library.download(model.clone()).await.unwrap();
+    state(&library, ended).await;
+    let record = format!("models/{}.json", model.sha256.as_str());
+    std::fs::write(dir.path().join(record), "{").unwrap();
+    assert_eq!(library.ready("small").await.unwrap(), None);
+    // Also under a new name.
+    for id in ["small", "renamed"] {
+        model.id = id.into();
+        library.download(model.clone()).await.unwrap();
+        assert_eq!(library.ready(id).await.unwrap(), Some(model.clone()));
+    }
+    assert_eq!(server.requests().len(), 1);
+}

@@ -24,7 +24,11 @@ fn main() {
     };
     match does {
         "no-load" => {
-            eprintln!("error: unknown model architecture: 'fake'");
+            // As the real one: the reason, then what follows from it.
+            eprintln!("load: warning: an old file");
+            eprintln!("load: error loading model: unknown model architecture: 'fake'");
+            eprintln!("load: failed to load model");
+            eprintln!("main: exiting due to model loading error");
             std::process::exit(1);
         }
         "never" => std::thread::sleep(Duration::from_secs(60)),

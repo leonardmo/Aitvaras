@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::watch;
@@ -58,7 +59,15 @@ pub struct Installed {
 struct Job {
     stop: watch::Sender<bool>,
     done: watch::Receiver<u64>,
+    /// It touches no file any more, and its result is known.
+    over: Arc<AtomicBool>,
     task: JoinHandle<()>,
+}
+
+impl Job {
+    fn runs(&self) -> bool {
+        !self.over.load(Ordering::Acquire)
+    }
 }
 
 #[derive(Debug)]
@@ -130,10 +139,7 @@ impl Library {
             return Err(LibraryError::Invalid);
         }
         let mut jobs = self.jobs.lock().await;
-        if jobs
-            .get(&model.sha256)
-            .is_some_and(|job| !job.task.is_finished())
-        {
+        if jobs.get(&model.sha256).is_some_and(Job::runs) {
             return Ok(());
         }
         self.fits(&model).await?;
@@ -146,6 +152,8 @@ impl Library {
         let (progress, done) = watch::channel(length(&part_of(&self.path(&model))));
         let library = self.clone();
         let hash = model.sha256.clone();
+        let over = Arc::new(AtomicBool::new(false));
+        let now_over = over.clone();
         let task = tokio::spawn(async move {
             let result = library.run(&model, &progress, stopping).await;
             if let Err(error) = result
@@ -153,11 +161,17 @@ impl Library {
             {
                 library.failed().insert(model.sha256.clone(), error);
             }
-            // Gone before the news, so whoever hears it sees the new state.
-            library.jobs.lock().await.remove(&model.sha256);
+            // Before the news, so whoever hears it sees the new state.
+            now_over.store(true, Ordering::Release);
             library.changed.send_replace(());
         });
-        jobs.insert(hash, Job { stop, done, task });
+        let job = Job {
+            stop,
+            done,
+            over,
+            task,
+        };
+        jobs.insert(hash, job);
         drop(jobs);
         self.changed.send_replace(());
         Ok(())
@@ -168,6 +182,8 @@ impl Library {
         create_private(&self.folder)?;
         let whole = self.path(model);
         if length(&whole) == model.size {
+            // Its record may be broken, or have another name for it.
+            self.record(model)?;
             return Ok(true);
         }
         let _ = std::fs::remove_file(&whole);
@@ -177,12 +193,17 @@ impl Library {
         if free < needs {
             return Err(LibraryError::DiskFull { needs, free });
         }
+        self.record(model)?;
+        Ok(false)
+    }
+
+    fn record(&self, model: &ModelFile) -> Result<(), LibraryError> {
         let record = self.named(&model.sha256, "json");
         let new = part_of(&record);
         let text = serde_json::to_vec_pretty(model).map_err(|_| LibraryError::Invalid)?;
         std::fs::write(&new, text)?;
         std::fs::rename(&new, &record)?;
-        Ok(false)
+        Ok(())
     }
 
     async fn run(
@@ -209,19 +230,15 @@ impl Library {
 
     /// Stops the download; what is there stays.
     pub async fn pause(&self, model: &Sha256Hex) {
-        let job = self.jobs.lock().await.remove(model);
-        if let Some(job) = job {
-            job.stop.send_replace(true);
-            let _ = job.task.await;
-        }
+        pause(&mut *self.jobs.lock().await, model).await;
     }
 
     /// Deletes the model and whatever a download left. The caller knows that
     /// the engine isn't running it.
     pub async fn delete(&self, model: &Sha256Hex) -> Result<(), LibraryError> {
-        self.pause(model).await;
-        // No download starts before the files are gone.
-        let _jobs = self.jobs.lock().await;
+        // Held, so no download starts before the files are gone.
+        let mut jobs = self.jobs.lock().await;
+        pause(&mut jobs, model).await;
         let whole = self.named(model, "gguf");
         let files = [part_of(&whole), whole, self.named(model, "json")];
         blocking(move || {
@@ -251,7 +268,7 @@ impl Library {
                 let job = jobs.get(&model.sha256);
                 let state = if length(&whole) == model.size {
                     ModelState::Ready
-                } else if let Some(job) = job.filter(|job| !job.task.is_finished()) {
+                } else if let Some(job) = job.filter(|job| job.runs()) {
                     let done = *job.done.borrow();
                     ModelState::Downloading { done }
                 } else {
@@ -274,6 +291,16 @@ impl Library {
             .filter(|one| one.state == ModelState::Ready)
             .map(|one| one.model)
             .find(|model| model.id == id))
+    }
+}
+
+/// The caller has the jobs' lock until the task has let go of its file, so
+/// that the next download doesn't write to it too.
+async fn pause(jobs: &mut HashMap<Sha256Hex, Job>, model: &Sha256Hex) {
+    if let Some(job) = jobs.get_mut(model) {
+        job.stop.send_replace(true);
+        let _ = (&mut job.task).await;
+        jobs.remove(model);
     }
 }
 

@@ -537,8 +537,15 @@ tested with a stub, not yet with the real llama.cpp.
   key and can't be reached at the device's other addresses. If it can, it is stopped.
   Its tools, MCP servers, web page and own downloads are off.
 - **It ends with Aitvaras,** also when Aitvaras crashes.
-- **After a crash** the next request starts it again. After three within ten
-  minutes it stays off, with its last message, until the user tries again.
+- **What this doesn't cover:** the check is made once per start, so an engine
+  that a hostile model file has taken over could later answer other devices
+  too. It could tell them only what it was sent. And another user's
+  program on the same device that takes the port in the moment before the engine
+  does could pose as it.
+- **Stop is immediate,** also while it answers or loads a model.
+- **After a crash** the next request starts it again. After three with the same
+  model within ten minutes it stays off for that model, with its message,
+  until the user tries again.
 - **Downloads** can be paused and go on where they stopped, also after a
   restart. A file gets its name only once its size and hash are right; one with
   another hash is deleted. They come one at a time, over HTTPS only.

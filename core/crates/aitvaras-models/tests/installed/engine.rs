@@ -94,11 +94,11 @@ impl Setup {
             .args(["-A", "-ww", "-o", "command="])
             .output()
             .unwrap();
-        let program = self.dir.path().join("engine/run/engine/llama-server");
-        let (program, alias) = (program.display().to_string(), format!("--alias {id} "));
+        let folder = self.dir.path().join("engine/run");
+        let (folder, alias) = (folder.display().to_string(), format!("--alias {id} "));
         String::from_utf8_lossy(&shown.stdout)
             .lines()
-            .any(|line| line.contains(&program) && line.contains(&alias))
+            .any(|line| line.contains(&folder) && line.contains(&alias))
     }
 
     async fn gone(&self, id: &str) {
@@ -205,6 +205,8 @@ async fn it_can_do_nothing_but_answer() {
     let lease = setup.engine.lease("small").await.unwrap();
     let root = setup.dir.path().display().to_string();
     let model = setup.engine.library().path(&own).display().to_string();
+    let args = said(&lease, "/args").await;
+    let program = args.lines().next().unwrap();
 
     let read = said(&lease, &format!("/read?{model}")).await;
     assert!(read.starts_with("Ok"), "{read}");
@@ -214,7 +216,7 @@ async fn it_can_do_nothing_but_answer() {
         format!("/read?{root}/user/secret"),
         format!("/read?{root}/engine/archives/llama-b1.tar.gz"),
         format!("/write?{root}/user/new"),
-        format!("/write?{root}/engine/run/engine/llama-server"),
+        format!("/write?{program}"),
         format!("/write?{model}"),
         format!("/connect?127.0.0.1:{port}"),
     ] {
@@ -222,7 +224,6 @@ async fn it_can_do_nothing_but_answer() {
         assert!(tried.starts_with("Err"), "{attack}: {tried}");
     }
 
-    let args = said(&lease, "/args").await;
     for flag in ["--offline", "--no-ui", "--no-agent", "--no-slots"] {
         assert!(args.lines().any(|arg| arg == flag), "{flag}");
     }
@@ -248,12 +249,14 @@ async fn a_changed_or_missing_release_is_never_started() {
     // Installing again repairs it.
     setup.server.serve(archive("b1"));
     setup.install().await.unwrap();
-    setup.engine.lease("small").await.unwrap();
+    let lease = setup.engine.lease("small").await.unwrap();
+    let args = said(&lease, "/args").await;
+    drop(lease);
     setup.engine.stop().await;
 
     // What was unpacked is never trusted.
-    let program = setup.dir.path().join("engine/run/engine/llama-server");
-    std::fs::write(&program, "#!/bin/sh\nexit 9\n").unwrap();
+    let program = args.lines().next().unwrap();
+    std::fs::write(program, "#!/bin/sh\nexit 9\n").unwrap();
     setup.engine.lease("small").await.unwrap();
 }
 
@@ -364,7 +367,7 @@ async fn another_model_waits_for_the_request_before_it() {
     let first = setup.model("first", "good").await;
     setup.model("second", "good").await;
     let lease = setup.engine.lease("first").await.unwrap();
-    let in_use = setup.engine.delete_model(&first.sha256).await;
+    let in_use = setup.engine.delete_model(&first).await;
     assert!(matches!(in_use, Err(EngineError::InUse)));
 
     let engine = setup.engine.clone();
@@ -377,7 +380,7 @@ async fn another_model_waits_for_the_request_before_it() {
     assert_eq!(lease.model.id, "second");
     setup.gone("first").await;
 
-    setup.engine.delete_model(&first.sha256).await.unwrap();
+    setup.engine.delete_model(&first).await.unwrap();
     assert!(!setup.engine.library().path(&first).exists());
     let deleted = setup.engine.lease("first").await;
     assert!(matches!(deleted, Err(EngineError::NoModel)));
@@ -457,4 +460,113 @@ async fn removing_it_keeps_the_models() {
             .unwrap()
             .is_some()
     );
+}
+
+/// One request runs and one for another model waits; what the user does
+/// then happens at once.
+async fn while_another_waits(
+    setup: &Setup,
+) -> (Lease, tokio::task::JoinHandle<Option<EngineError>>) {
+    setup.install().await.unwrap();
+    setup.model("first", "good").await;
+    setup.model("second", "good").await;
+    let lease = setup.engine.lease("first").await.unwrap();
+    let engine = setup.engine.clone();
+    let waits = tokio::spawn(async move { engine.lease("second").await.err() });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!waits.is_finished());
+    (lease, waits)
+}
+
+async fn at_once<T>(work: impl Future<Output = T>) -> T {
+    let limit = Duration::from_secs(5);
+    tokio::time::timeout(limit, work).await.expect("it waited")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_doesnt_wait_for_a_request() {
+    let setup = Setup::new().await;
+    let (_lease, waits) = while_another_waits(&setup).await;
+    at_once(setup.engine.stop()).await;
+    setup.gone("first").await;
+    let ended = at_once(waits).await.unwrap();
+    assert!(matches!(ended, Some(EngineError::Ended)), "{ended:?}");
+    assert!(!setup.runs("second"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_doesnt_wait_for_a_request() {
+    let setup = Setup::new().await;
+    let (_lease, waits) = while_another_waits(&setup).await;
+    at_once(setup.engine.remove()).await.unwrap();
+    setup.gone("first").await;
+    assert!(at_once(waits).await.unwrap().is_some());
+    assert!(!setup.dir.path().join("engine").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_model_nobody_uses_doesnt_wait_for_a_request() {
+    let setup = Setup::new().await;
+    let third = setup.model("third", "good").await;
+    setup.server.serve(archive("b1"));
+    let (lease, waits) = while_another_waits(&setup).await;
+    at_once(setup.engine.delete_model(&third)).await.unwrap();
+    // The one that is waited for stays.
+    let second = setup
+        .engine
+        .library()
+        .ready("second")
+        .await
+        .unwrap()
+        .unwrap();
+    let waited_for = setup.engine.delete_model(&second).await;
+    assert!(matches!(waited_for, Err(EngineError::InUse)));
+    drop(lease);
+    assert!(at_once(waits).await.unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_ends_a_start() {
+    let setup = Setup::new().await;
+    setup.install().await.unwrap();
+    setup.model("stuck", "never").await;
+    let engine = setup.engine.clone();
+    let start = tokio::spawn(async move { engine.lease("stuck").await.err() });
+    while !setup.runs("stuck") {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    at_once(setup.engine.stop()).await;
+    let ended = at_once(start).await.unwrap();
+    assert!(matches!(ended, Some(EngineError::Ended)), "{ended:?}");
+    setup.gone("stuck").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_after_one_that_was_given_up_works() {
+    let setup = Setup::new().await;
+    setup.install().await.unwrap();
+    setup.model("small", "good").await;
+    for ms in [0, 1, 3, 6, 10, 20] {
+        let _ = tokio::time::timeout(Duration::from_millis(ms), setup.engine.lease("small")).await;
+        setup.engine.stop().await;
+        setup.engine.lease("small").await.unwrap();
+        setup.engine.stop().await;
+    }
+    // And the unpacked engines don't pile up.
+    let run = setup.dir.path().join("engine/run");
+    assert!(std::fs::read_dir(run).unwrap().count() <= 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_model_doesnt_stop_another() {
+    let setup = Setup::new().await;
+    setup.install().await.unwrap();
+    setup.model("broken", "no-load").await;
+    setup.model("small", "good").await;
+    for _ in 0..3 {
+        assert!(setup.engine.lease("broken").await.is_err());
+    }
+    let kept_off = setup.engine.lease("broken").await;
+    assert!(matches!(kept_off, Err(EngineError::KeepsCrashing(_))));
+    setup.engine.lease("small").await.unwrap();
 }

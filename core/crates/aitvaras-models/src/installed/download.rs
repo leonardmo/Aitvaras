@@ -158,12 +158,17 @@ impl Downloader {
         done.send_replace(remote.size);
         // What is on the disk is what counts, not what came over the network.
         let (checked, wanted) = (part.clone(), remote.sha256.clone());
-        let right = tokio::task::spawn_blocking(move || {
+        let check = tokio::task::spawn_blocking(move || {
             std::fs::File::open(&checked)?.sync_all()?;
             Ok::<_, io::Error>(Sha256Hex::of_file(&checked)? == wanted)
-        })
-        .await
-        .map_err(|error| DownloadError::Disk(error.to_string()))??;
+        });
+        // A large file takes a while. Given up, it is only read to its end.
+        let right = tokio::select! {
+            biased;
+            _ = stop.wait_for(|stop| *stop) => return Err(DownloadError::Paused),
+            right = check => right,
+        };
+        let right = right.map_err(|error| DownloadError::Disk(error.to_string()))??;
         if !right {
             tokio::fs::remove_file(&part).await?;
             done.send_replace(0);
