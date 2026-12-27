@@ -60,6 +60,17 @@ class Attachments(private val stage: FileStage, private val files: SharedFiles, 
         main.launch { runCatching { stage.discard(id) } }
     }
 
+    /** Those kept with a draft; they are ready to be sent. */
+    fun restore(views: List<AttachmentView>) {
+        items += views.map { view -> StagedFile(view.name).also { it.ready = view } }
+    }
+
+    /** The files of [other], also those still being added, belong here now. */
+    fun takeFrom(other: Attachments) {
+        items.addAll(0, other.items.toList())
+        other.items.clear()
+    }
+
     /** They went with a message. Refused ones go too: they were never part of it. */
     fun sent(ids: Set<String>) {
         items.removeAll { it.refused != null || it.ready?.id in ids }

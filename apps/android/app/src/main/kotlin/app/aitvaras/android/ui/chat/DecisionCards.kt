@@ -256,7 +256,10 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
     val marks = remember { mutableStateMapOf<String, ToolMarkKind>() }
     var choosing by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
-    val keys = remember(server.keys) { mutableStateMapOf<String, String>() }
+    val keys = remember(server.keys, server.otherKeys) { mutableStateMapOf<String, String>() }
+    // The user enters a key instead of trying again.
+    var entering by remember(server.status, server.otherKeys) { mutableStateOf(false) }
+    val headers = server.keys.ifEmpty { if (entering) server.otherKeys else emptyList() }
     fun run(work: suspend () -> Unit) {
         working = true
         session.act {
@@ -273,16 +276,21 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
         when {
             server.status == "enabled" -> QuietLine(R.drawable.sym_check_circle, "Server is on")
             // Hosted servers turn on by themselves once these are done.
-            server.keys.isNotEmpty() -> {
-                Text("It has no browser sign-in. The key stays on the device the chat runs on.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-                for (header in server.keys) SecretField(if (server.keys.size == 1) "Key" else header, keys[header].orEmpty()) { keys[header] = it }
-                AitvarasButton("Connect", kind = ButtonKind.Primary, enabled = !working && server.keys.all { keys[it].orEmpty().isNotBlank() }) {
-                    val entered = server.keys.map { ProposalCredential(server.name, it, keys[it].orEmpty()) }
+            headers.isNotEmpty() -> {
+                val note = if (entering) "The key stays on the device the chat runs on." else "It needs a key: it has no browser sign-in. The key stays on the device the chat runs on."
+                Text(note, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                // Until the next Connect.
+                if (!working) server.problem?.let { Problem(it) }
+                for (header in headers) SecretField(if (headers.size == 1) "Key" else header, keys[header].orEmpty()) { keys[header] = it }
+                AitvarasButton("Connect", kind = ButtonKind.Primary, enabled = !working && headers.all { keys[it].orEmpty().isNotBlank() }) {
+                    val entered = headers.map { ProposalCredential(server.name, it, keys[it].orEmpty()) }
                     keys.clear()
+                    entering = false
                     run { core.enterServerKey(proposal, server.id, entered) }
                 }
             }
-            server.needsSignIn -> Text(
+            // With a reason it couldn't start there, and trying again helps.
+            server.needsSignIn && server.problem == null -> Text(
                 "Sign in with Aitvaras on the device the chat runs on: Settings, MCP servers.",
                 color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
             )
@@ -293,11 +301,14 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
                     submit(marks.map { ProposalToolChoice(it.key, ToolMarks.risk(it.value)) })
                 }
             }
+            server.status == "failed" -> {
+                // An older version on the other device gives no reason.
+                if (!working) Problem(server.problem ?: "Connection check failed.")
+                if (server.otherKeys.isNotEmpty()) AitvarasButton(if (server.hasKey) "Use Another Key" else "Enter a Key", enabled = !working) { entering = true }
+                AitvarasButton("Try Again", enabled = !working) { submit(null) }
+            }
             else -> {
-                Text(
-                    if (server.status == "failed") "Connection check failed." else "Waiting for a connection check.",
-                    color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
-                )
+                Text("Waiting for a connection check.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
                 AitvarasButton("Check Connection", enabled = !working) { submit(null) }
             }
         }
@@ -310,6 +321,10 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
         }
     }
 }
+
+/** Why the last check failed, in the core's words. */
+@Composable
+private fun Problem(text: String) = QuietLine(R.drawable.sym_error, text, wraps = true, tint = T.Color.State.failed())
 
 /** A key or password. Only dots show, and it isn't kept here. */
 @Composable

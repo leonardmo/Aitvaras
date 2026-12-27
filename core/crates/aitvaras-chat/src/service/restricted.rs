@@ -192,7 +192,7 @@ impl ChatService {
     /// Asks the user whether the chat may use sensitive text although it has
     /// web access, and returns whether they said yes. They are asked once per
     /// chat; whoever needs the answer meanwhile waits for the same card.
-    pub async fn may_use_sensitive(&self, chat: ChatId) -> bool {
+    pub async fn may_use_sensitive(self: &Arc<Self>, chat: ChatId) -> bool {
         let question = Arc::clone(lock(&self.questions).entry(chat).or_default());
         let _asking = question.lock().await;
         self.question(chat).await
@@ -211,7 +211,7 @@ impl ChatService {
         });
     }
 
-    async fn question(&self, chat: ChatId) -> bool {
+    async fn question(self: &Arc<Self>, chat: ChatId) -> bool {
         // Before anything is read, so no change is missed.
         let mut changes = self.store.subscribe();
         if !self.still_asks(chat).await {
@@ -264,7 +264,12 @@ impl ChatService {
             () = moot => {}
             () = self.closing.cancelled() => {}
         }
-        self.said_yes(chat).await
+        let yes = self.said_yes(chat).await;
+        if yes {
+            // A message may wait for the running turn, which takes it now.
+            self.kick_queue(chat);
+        }
+        yes
     }
 
     /// Whether the user's answer is still open and still matters.

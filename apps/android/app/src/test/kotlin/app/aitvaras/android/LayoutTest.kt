@@ -14,6 +14,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -57,10 +60,15 @@ import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.RunSettings
 import app.aitvaras.android.ui.chat.SettingsBody
 import app.aitvaras.android.ui.chat.ToolRow
+import app.aitvaras.android.ui.chats.ChatOnDevice
+import app.aitvaras.android.ui.chats.ChatRow
 import app.aitvaras.android.ui.chat.UnsandboxedChip
 import app.aitvaras.android.ui.chat.UsagePill
 import app.aitvaras.android.ui.rememberField
+import app.aitvaras.android.ui.chat.SecretField
 import app.aitvaras.android.ui.settings.ModelServerRows
+import app.aitvaras.android.ui.settings.SetUpSearchBody
+import app.aitvaras.android.ui.settings.WebSearchRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -77,6 +85,10 @@ import uniffi.aitvaras_viewmodels.ContextGauge
 import uniffi.aitvaras_viewmodels.QuestionOptionView
 import uniffi.aitvaras_viewmodels.QuestionView
 import uniffi.aitvaras_viewmodels.ToolRowState
+import uniffi.aitvaras_viewmodels.SearchServiceChoice
+import uniffi.aitvaras_viewmodels.SearchServiceKind
+import uniffi.aitvaras_viewmodels.WebSearchService
+import uniffi.aitvaras_viewmodels.WebSearchView
 import uniffi.aitvaras_viewmodels.TranscriptItem
 
 /** android.md: buttons are at least 48 dp high, and nothing is cut off at 200% text, on a small phone. */
@@ -152,6 +164,12 @@ class LayoutTest {
         LocalTiles(listOf(mine, modelServer(problem = "Nothing answers.")), "server/small:4b", null) {}
         LocalTiles(emptyList(), null, {}) {}
         ModelServerRows(listOf(mine), {}) {}
+        WebSearchRow(WebSearchView(null, true)) {}
+        WebSearchRow(WebSearchView(WebSearchService(SearchServiceKind.BRAVE, "Brave Search", null, null), false)) {}
+        SetUpSearchBody(
+            listOf(SearchServiceChoice(SearchServiceKind.BRAVE, "Brave Search", true, "Searches send their words to this service.")),
+            SearchServiceKind.BRAVE, "Brave Search refused the search. The key may be wrong.", false, true, {}, { SecretField("Key", "") {} },
+        ) {}
     }
 
     @Test
@@ -199,6 +217,22 @@ class LayoutTest {
         compose.onNode(hasSetTextAction()).performTextInput(" plans and more")
         compose.onNodeWithText("Save").performClick()
         assertEquals("cut at the limit", "Garden pla", saved)
+    }
+
+    @Test
+    fun onlyAChatWithADraftSaysSo() {
+        fun row(id: String) = ChatOnDevice("mac", "Mac", ChatSummary(
+            id = id, projectId = "p", title = "Chat $id", glyph = "chat", archived = false, agentTitle = "", state = ChatState.SEEN, unseen = false, updatedMs = 0uL,
+            mode = ChatMode.ASK, sandboxed = true, continuedFrom = null, continuedAs = emptyList(), worktree = null,
+        ))
+        show(2f) {
+            Column {
+                ChatRow(row("a"), draft = true) {}
+                ChatRow(row("b")) {}
+            }
+        }
+        compose.onNodeWithText("Chat a", substring = true).assertContentDescriptionContains("Unsent draft")
+        compose.onAllNodesWithContentDescription("Unsent draft").assertCountEquals(1)
     }
 
     @Test

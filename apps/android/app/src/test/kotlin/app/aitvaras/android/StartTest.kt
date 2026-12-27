@@ -1,5 +1,7 @@
 package app.aitvaras.android
 
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -78,8 +80,9 @@ class StartTest {
         val context = RuntimeEnvironment.getApplication()
         val core = SilentCore()
         val session = Session(core, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined))
-        session.cantConnect(IllegalStateException("busy"))
-        assertEquals(SOMETHING_WENT_WRONG, session.devicesProblem)
+        // The JVM has no Android Keystore.
+        runBlocking { attachedApp().connect(session) }
+        assertTrue(session.devicesProblem != null)
         runBlocking { session.connect(NoKeys, File("peers"), "Phone", "0") }
         assertNull(session.devicesProblem)
     }
@@ -180,4 +183,9 @@ class StartTest {
         compose.onNodeWithText("Aitvaras closed unexpectedly").assertDoesNotExist()
         assertEquals(1, read)
     }
+}
+
+/** The app itself, over the one of the test and not started. */
+internal fun attachedApp() = AitvarasApp().also {
+    ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java).apply { isAccessible = true }.invoke(it, RuntimeEnvironment.getApplication())
 }

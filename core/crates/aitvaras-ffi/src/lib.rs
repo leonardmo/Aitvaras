@@ -1195,6 +1195,31 @@ impl AitvarasCore {
             .await
     }
 
+    /// The search service chats on local models use on this device.
+    pub fn subscribe_web_search(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::WebSearchListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_web_search(listener))
+    }
+
+    /// Searches once with what the user entered and keeps it if that
+    /// worked; the key only in the secret store.
+    pub async fn set_web_search(
+        &self,
+        input: aitvaras_viewmodels::WebSearchInput,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_web_search(input, None).await })
+            .await
+    }
+
+    pub async fn remove_web_search(&self) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.remove_web_search(None).await })
+            .await
+    }
+
     /// The browser sign-ins to MCP servers on this device.
     pub fn subscribe_mcp_sign_ins(
         &self,
@@ -2210,6 +2235,20 @@ impl RemoteCore {
         let r = self.remote.clone();
         self.run(async move { r.unconfirm_model_server(&server_id).await })
             .await
+    }
+
+    /// Sets that device's search service up, after one search with it there.
+    pub async fn set_web_search(
+        &self,
+        input: aitvaras_viewmodels::WebSearchInput,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.set_web_search(input).await }).await
+    }
+
+    pub async fn remove_web_search(&self) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.remove_web_search().await }).await
     }
 
     /// Asks that device to sign `cli` in; its approval card waits there.

@@ -160,7 +160,7 @@ chip says what they are); arrow keys and Return work in them.
     closed or ends, except Full access, which is chosen again then.
   - What the user didn't choose follows the defaults for new chats, also ones
     that change while the text waits. But text written while a local model was
-    the default stays with it when a cloud agent becomes the default.
+    the default stays with a local model, also when the app is closed or ends.
   - Where the default's account isn't set up on the chat's device, the chat
     starts on the same agent there under another account, and only without one
     on another agent.

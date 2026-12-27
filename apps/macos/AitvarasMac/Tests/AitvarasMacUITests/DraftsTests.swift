@@ -84,26 +84,54 @@ final class DraftsTests: XCTestCase {
     }
 
     /// Written while a local model was the default: a cloud agent as the new
-    /// one doesn't get it. Without text there is nothing to keep.
-    func testTextForALocalDefaultStaysLocalWhenTheDefaultChanges() async throws {
-        let session = try await open()
+    /// one doesn't get it, also after a restart. Without text there is nothing
+    /// to keep.
+    func testTextForALocalDefaultStaysLocal() async throws {
+        var session = try await open()
         let general = try XCTUnwrap(session.generalProjectId)
-        try await until("the agents") { session.agents != nil }
-        session.agents = AgentsView(accounts: [], clis: [], logins: [], pi: BundledPi(version: "1", found: true))
-        func setDefault(_ agent: String) async throws {
-            try await session.core.rememberChatChoice(projectId: general, settingId: "chats.agent", value: agent)
-            await session.loadNewChatDefault(for: nil)
-        }
-        for (text, stays) in [("Plan the garden", true), ("", false)] {
+        let local = ModelChoice(agent: .pi, model: "", effort: "")
+        let cloud = ModelChoice(agent: .claudeCode, model: "", effort: "")
+        for (text, stays) in [("", false), ("Plan the garden", true)] {
             session.draft.pick = NewChatPick()
             session.draft.text = text
-            try await setDefault("pi")
+            // In one go: the core's own list has no Pi in a test.
+            session.agents = Self.withPi
+            session.useNewChatDefault(local, in: general)
             XCTAssertNil(session.draft.pick.choice)
-            try await setDefault("claude")
+            XCTAssertEqual(session.keptPick(session.draft).choice?.agent, stays ? .pi : nil)
+            session.useNewChatDefault(cloud, in: general)
             XCTAssertEqual(session.draft.pick.choice?.agent, stays ? .pi : nil)
         }
         await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.draft.text, "Plan the garden")
+        XCTAssertEqual(session.draft.pick.choice?.agent, .pi)
+        session.useNewChatDefault(cloud, in: general)
+        XCTAssertEqual(session.newChoice(session.draft.pick, in: nil, on: .mac).agent, .pi)
+        await session.close()
     }
+
+    /// The app closed while the local model was still the default.
+    func testWhatIsSavedNamesTheLocalDefault() async throws {
+        let saved = Saved()
+        let drafts = Drafts { _, _, _, pick in await saved.set(pick) }
+        var pick = NewChatPick()
+        pick.pick(ModelChoice(agent: .pi, model: "server/a", effort: ""), on: .mac)
+        drafts.kept = { _ in pick }
+        drafts[.newChat(project: nil)].text = "Plan the garden"
+        await drafts.close()
+        let stored = await saved.pick
+        XCTAssertEqual(stored.map { NewChatPick($0) }, pick)
+    }
+
+    private actor Saved {
+        private(set) var pick: DraftPick?
+        func set(_ pick: DraftPick?) { self.pick = pick }
+    }
+
+    private static let withPi = AgentsView(
+        accounts: [], clis: [], logins: [], pi: BundledPi(version: "1", found: true))
 
     /// A saved Full access, from wherever it came, isn't taken up.
     func testAStoredFullAccessIsRefused() {
@@ -111,7 +139,7 @@ final class DraftsTests: XCTestCase {
         draft.restore(DraftPick(device: nil, choice: nil, mode: .fullAccess))
         XCTAssertNil(draft.mode(on: .mac, onPi: false))
         draft.choose(.fullAccess(open: true), on: .mac, onPi: false)
-        XCTAssertNil(draft.stored)
+        XCTAssertNil(draft.stored(draft.pick))
     }
 
     /// The files are on one device only and it isn't there: the chat waits

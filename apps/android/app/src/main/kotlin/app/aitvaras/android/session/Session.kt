@@ -46,6 +46,7 @@ import uniffi.aitvaras_viewmodels.DevicePatch
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.DevicesListener
 import uniffi.aitvaras_viewmodels.DevicesPatch
+import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.GrantRow
 import uniffi.aitvaras_viewmodels.GroupListener
 import uniffi.aitvaras_viewmodels.GroupPatch
@@ -130,8 +131,8 @@ class Session(
         open(if (row.copy) null else devices.firstOrNull { it.id == row.device } ?: return, row.chat.id)
     }
 
-    /** Messages that aren't sent yet, by chat. */
-    val drafts = mutableStateMapOf<String, String>()
+    /** Messages that aren't sent yet. */
+    val drafts = Drafts(core, files, main) { lastError = it.words() }
 
     private val cardInputs = mutableMapOf<Pair<String, String>, CardInputs>()
 
@@ -142,9 +143,6 @@ class Session(
 
     /** How the running turn of [chat] shows its panel, also while the chat is closed. */
     fun panelMemory(chat: String): PanelMemory = panelMemories.getOrPut(chat) { PanelMemory() }
-
-    /** The first message of a chat that isn't started yet. */
-    var newDraft by mutableStateOf("")
 
     /** The first warning on local models, until the user has read it on this phone. The core remembers that. */
     var showsLocalModelWarning by mutableStateOf(false)
@@ -164,34 +162,18 @@ class Session(
         val waiting = waitingText(live)
         act {
             device.core.turnAction(chat, TurnAction.Handover(choice))
-            if (choice == HandoverChoice.CANCEL && waiting != null) drafts[chat] = putBack(waiting, drafts[chat].orEmpty())
+            if (choice == HandoverChoice.CANCEL && waiting != null) drafts[DraftPlace.Chat(chat)].prepend(waiting)
         }
     }
 
-    /** After Android ended the app: the chat that was open, and what was typed. */
+    /** After Android ended the app: the chat that was open, and what the new one was written for. The texts are in the core. */
     fun restore(saved: SavedPlace) {
-        if (saved.newDraft.isNotEmpty() && newDraft.isEmpty()) {
-            newDraft = saved.newDraft
-            savedPick = saved.newPick
+        saved.newPick?.let {
+            drafts[it.place].pick = it
+            newPlace = it.place
         }
-        val chat = saved.chat ?: return
-        if (saved.draft.isNotEmpty() && drafts[chat].isNullOrEmpty()) drafts[chat] = saved.draft
-        saved.device?.let { openWhenKnown(it, chat) }
+        openWhenKnown(saved.device ?: return, saved.chat ?: return)
     }
-
-    private val attachments = mutableMapOf<String, Attachments>()
-
-    /** The files of [chat]'s next message. Like its text, they outlive the open chat. */
-    fun attachments(chat: String): Attachments = attachments.getOrPut(chat) {
-        val stage = object : FileStage {
-            override suspend fun stage(path: String) = core.stageAttachment(path)
-            override suspend fun discard(id: String) = core.discardAttachment(id)
-        }
-        Attachments(stage, files, main)
-    }
-
-    /** The files of the first message of a chat that isn't started yet. */
-    val newAttachments get() = attachments("")
 
     /** Other devices' chats kept on this phone, read-only. */
     val copies = KeyedList<MirroredChat>()
@@ -241,6 +223,7 @@ class Session(
     fun closeChat() {
         val closing = chat ?: return
         chat = null
+        drafts.flush()
         main.launch { closing.close() }
     }
 
@@ -307,34 +290,24 @@ class Session(
     var newChat by mutableStateOf<NewChat?>(null)
         private set
 
-    /** The last one that wasn't started: its text is kept, so what it was written for is, too. */
-    private var unsent: NewChat? = null
-
-    /** The same from before Android ended the app, until its device is known. */
-    private var savedPick: SavedPick? = null
+    /** Where the last new chat was written. */
+    internal var newPlace: DraftPlace.NewChat? = null
 
     /** What the text of the new chat was written for. */
-    val newPick get() = unsent?.takeIf { it.device != null }?.saved ?: savedPick
+    val newPick get() = newPlace?.takeIf(drafts::waits)?.let { drafts[it].pick }
 
-    /** Without a [project] it starts on the one used last. */
+    /** Without a [project] it goes on with what is written already, or starts on the project used last. */
     fun startNewChat(project: String? = null) {
-        unsent?.takeIf { it.goesOn(project) }?.let {
-            newChat = it
-            it.readDefaults()
-            return
-        }
-        val saved = savedPick?.takeIf { newDraft.isNotBlank() && (project == null || project == it.projectId) }
-        val wanted = saved?.projectId ?: project
-        val row = projects.rows.firstOrNull { it.id == wanted } ?: byUse(projects.rows, allChats).firstOrNull() ?: return
-        val chat = NewChat(this, row)
-        saved?.let(chat::restore)
-        if (saved == null || chat.device != null) savedPick = null
-        unsent = chat
-        newChat = chat
+        val rows = byUse(projects.rows, allChats)
+        val row = rows.firstOrNull { it.id == project } ?: rows.firstOrNull { it.newChatPlace == newPlace && drafts.waits(it.newChatPlace) }
+            ?: rows.firstOrNull { drafts.waits(it.newChatPlace) } ?: rows.firstOrNull() ?: return
+        newChat = drafts[row.newChatPlace].chat?.takeIf { it.goesOn }?.also { it.readDefaults() } ?: NewChat(this, row)
+        newPlace = row.newChatPlace
     }
 
     fun leaveNewChat() {
         newChat = null
+        drafts.flush()
     }
 
     fun set(setting: SettingRow, json: String) = act { core.setSetting(setting.id, null, json) }
@@ -504,6 +477,7 @@ class Session(
 
     suspend fun close() {
         chat?.close()
+        drafts.close()
         memories.close()
         activitySubscription?.end()
         for (device in devices) device.close()
@@ -520,7 +494,7 @@ class Session(
             live.handover?.card?.queued?.let { id -> live.queue.firstOrNull { it.id == id }?.text }?.takeIf { it.isNotEmpty() }
 
         /** What was typed since stays, below. */
-        fun putBack(text: String, draft: String) = if (draft.isEmpty()) text else "$text\n$draft"
+        fun putBack(text: String, draft: String) = if (text.isEmpty() || draft.isEmpty()) text + draft else "$text\n$draft"
 
         /** Opens the core. It blocks while the database migrates, so it runs off the main thread. */
         suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, main: CoroutineScope): Session {
@@ -530,7 +504,7 @@ class Session(
                 // No agents on the phone until the Android spike (#110).
                 AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false), notifier)
             }
-            return over(core) { Session(core, notifier, files, main) }
+            return over(core) { Session(core, notifier, files, main) }.also { it.drafts.begin() }
         }
 
         /** Whatever fails once the core is open closes it: else the next try finds the data in use. */
@@ -544,25 +518,8 @@ class Session(
     }
 }
 
-/** What a restart by Android must not lose. */
-data class SavedPlace(val device: String?, val chat: String?, val draft: String, val newDraft: String, val newPick: SavedPick? = null)
-
-/** What a new chat's text was written for. */
-data class SavedPick(
-    val projectId: String, val device: String?, val touched: Boolean,
-    val agent: String, val account: String?, val model: String, val effort: String, val localOn: String?,
-    /** Full access isn't kept: the user chooses it again. */
-    val mode: String?,
-) {
-    fun values() = arrayOf(projectId, device, touched.toString(), agent, account, model, effort, localOn, mode)
-
-    companion object {
-        fun of(values: Array<String?>?): SavedPick? {
-            if (values?.size != 9) return null
-            return SavedPick(values[0] ?: return null, values[1], values[2] == "true", values[3].orEmpty(), values[4], values[5].orEmpty(), values[6].orEmpty(), values[7], values[8])
-        }
-    }
-}
+/** What a restart by Android must not lose, next to the drafts. */
+data class SavedPlace(val device: String?, val chat: String?, val newPick: SavedPick? = null)
 
 /** An approval card and the device it waits on. */
 data class WaitingCard(val device: PairedDevice, val card: ApprovalCardView)

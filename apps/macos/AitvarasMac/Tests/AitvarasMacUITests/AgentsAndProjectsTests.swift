@@ -306,4 +306,19 @@ final class AgentsAndProjectsTests: XCTestCase {
         XCTAssertNil(session.lastError)
         window.contentView = nil
     }
+
+    /// This Mac's page loads the search service by itself. Its group is empty
+    /// until then, so it can't be what starts the loading.
+    func testThisMacsPageLoadsTheSearchService() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: ThisMacPage(session: session))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await until("the search service") { session.webSearch(on: .mac) != nil }
+        XCTAssertNil(session.webSearch(on: .mac)?.service)
+        window.contentView = nil
+    }
 }

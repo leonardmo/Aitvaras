@@ -155,6 +155,7 @@ The one entry for everything the user wants done.
   offers New chat, Rename, Choose icon (with **Automatic** once the user chose
   one) and Project settings.
 - **New project…** is the last row of the list.
+- **An unsent draft** shows the pencil before the time (`chat.md`, "Drafts").
 - **Copies** of chats whose device is away are in the same list, with the copy
   mark and "Copy from Mac" as their line. Only their glyph dims; the title keeps
   full contrast. A row is there once: the chat itself while its device can be
@@ -324,10 +325,9 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
   finished." in the dialog. The app stays open. Its log names the kind of error
   and the place in Aitvaras's own code, never the error's text.
 - **After a crash** the app opens again by itself if it was on the screen, and a
-  dialog says: "Aitvaras closed unexpectedly", "Your chats are still here." It
-  comes until the user presses OK, and keeps a place next to OK for sending a
-  report. What was typed and not sent is lost so far, so it isn't promised
-  (#532). When Android shows its own "keeps stopping" first, the app follows
+  dialog says: "Aitvaras closed unexpectedly", "Your chats and drafts are still
+  here." It comes until the user presses OK, and keeps a place next to OK for
+  sending a report. The text typed in the last second may be missing. When Android shows its own "keeps stopping" first, the app follows
   about three seconds later.
 - **It stays closed** when it wasn't on the screen, when it crashes again within
   ten minutes of opening again, and when the error was in native code or in

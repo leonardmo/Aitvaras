@@ -55,9 +55,9 @@ final class Draft {
         chosenMode = chosenMode?.kept(on: place, onPi: onPi)
     }
 
-    /// What the core keeps of the choices; `nil` while there are none. Full
-    /// access goes when the app closes and is chosen again.
-    var stored: DraftPick? {
+    /// What the core keeps of `pick` and the mode; `nil` while nothing is
+    /// chosen. Full access goes when the app closes and is chosen again.
+    func stored(_ pick: NewChatPick) -> DraftPick? {
         let mode = chosenMode?.choice.mode
         return pick.stored(mode: mode == .fullAccess ? nil : mode)
     }
@@ -130,6 +130,9 @@ final class Drafts {
     /// The last read or write of the core. Each waits for the one before,
     /// so an older text never lands on a newer one.
     @ObservationIgnored private var last: Task<Void, Never>?
+    /// What is kept as a draft's pick; more than the user picked where it was
+    /// written for a local model as the default.
+    @ObservationIgnored var kept: (Draft) -> NewChatPick = { $0.pick }
     @ObservationIgnored var report: (Error) -> Void = { _ in }
 
     typealias Save = @Sendable (DraftPlace, String, [String], DraftPick?) async throws -> Void
@@ -186,7 +189,7 @@ final class Drafts {
         }
     }
 
-    private func changed(_ draft: Draft) {
+    func changed(_ draft: Draft) {
         if case .chat(let id) = draft.place {
             let unsent = draft.hasText || !draft.ready.isEmpty
             if unsent != chats.contains(id) {
@@ -214,7 +217,7 @@ final class Drafts {
             await before?.value
             for draft in changed {
                 do {
-                    try await save(draft.place, draft.text, draft.ready, draft.stored)
+                    try await save(draft.place, draft.text, draft.ready, draft.stored(kept(draft)))
                 } catch {
                     // Tried again with the next change, and on quitting.
                     unsaved.insert(draft.place)

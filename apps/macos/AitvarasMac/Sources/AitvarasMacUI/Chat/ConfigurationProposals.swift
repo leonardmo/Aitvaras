@@ -235,7 +235,7 @@ struct ConfigurationProposalCard: View {
                 try await target?.decide(proposal, approve: approve, credentials: fields)
                 credentials.removeAll()
             } catch {
-                self.error = error.localizedDescription
+                self.error = AppSession.describe(error)
             }
         }
     }
@@ -280,6 +280,7 @@ private struct ConfigurationServerReview: View {
 
     /// A command: the user looks at its tools before it is turned on.
     @ViewBuilder private var command: some View {
+            if let message = ConnectSteps.message(step, error: error, busy: working) { ConnectProblemLine(text: message) }
             switch server.status {
             case "enabled":
                 Label("Server is on", systemImage: "checkmark.circle")
@@ -305,13 +306,10 @@ private struct ConfigurationServerReview: View {
                 .buttonStyle(.aitvaras(.primary))
                 .disabled(working)
             default:
-                Text(server.status == "failed" ? "Connection check failed." : "Waiting for a connection check.")
-                Button("Check Connection") { submit(nil) }
+                if server.status != "failed" { Text("Waiting for a connection check.") }
+                Button(server.status == "failed" ? "Try Again" : "Check Connection") { submit(nil) }
                     .buttonStyle(.aitvaras(.secondary))
                     .disabled(working)
-            }
-            if let error {
-                Text(error).foregroundStyle(.red)
             }
     }
 
@@ -335,7 +333,7 @@ private struct ConfigurationServerReview: View {
             do {
                 try await work()
             } catch {
-                self.error = error.localizedDescription
+                self.error = AppSession.describe(error)
             }
         }
     }

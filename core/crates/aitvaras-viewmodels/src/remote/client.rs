@@ -1155,6 +1155,11 @@ fn deadline(message: &AppMessage) -> Duration {
         AppMessage::Action {
             action: Action::RemoveAgent { .. },
         } => crate::logins::SIGN_OUT_WITHIN + CALL_DEADLINE,
+        // It searches there once before it keeps the service. Giving up
+        // earlier would report a failure for one that is kept after all.
+        AppMessage::Action {
+            action: Action::SetWebSearch { .. },
+        } => aitvaras_tools::search::SEARCH_WITHIN + CALL_DEADLINE,
         // A Move answers once it's done or gave up: its check, packing
         // and offer, then up to its own timeout for the transfer. The
         // margin covers the steps before the timeout starts, so a Move
@@ -1191,6 +1196,23 @@ mod tests {
             },
         };
         assert!(deadline(&remove) > crate::logins::SIGN_OUT_WITHIN + Duration::from_secs(5));
+    }
+
+    /// A slow service is kept there, so it mustn't be reported as failed
+    /// here.
+    #[test]
+    fn setting_up_web_search_outwaits_its_trial() {
+        let set = AppMessage::Action {
+            action: Action::SetWebSearch {
+                input: crate::WebSearchInput {
+                    kind: crate::SearchServiceKind::Searxng,
+                    address: "http://127.0.0.1:8888".into(),
+                    key: String::new(),
+                },
+            },
+        };
+        let trial = aitvaras_tools::search::SEARCH_WITHIN;
+        assert!(deadline(&set) > trial + Duration::from_secs(5));
     }
 
     #[test]

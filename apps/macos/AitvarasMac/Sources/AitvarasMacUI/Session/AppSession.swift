@@ -72,6 +72,9 @@ public final class AppSession {
     /// This Mac's model servers as last seen; they are asked only while
     /// something shows them.
     var macModelServers: [ModelServerRow]?
+    /// This Mac's search service, from when its page is first shown.
+    var macWebSearch: WebSearchView?
+    @ObservationIgnored var webSearchSubscription: ScreenSubscription?
     /// Read once per run; the core reads a CLI's list again at its start
     /// when the CLI changed.
     @ObservationIgnored private var modelsLoaded = false
@@ -155,6 +158,7 @@ public final class AppSession {
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
+        drafts.kept = { [weak self] in self?.keptPick($0) ?? $0.pick }
         drafts.load { try await core.drafts() } then: { [weak self] in self?.markLoaded(.drafts) }
         FilePreview.open = { [weak self] path in self?.preview(file: path) }
         FilePreview.watchSpace()
@@ -714,19 +718,30 @@ public final class AppSession {
             }
             return
         }
-        guard newChatDefaults[id] != choice else { return }
-        if let before = newChatDefaults[id], before.agent == .pi, choice.agent != .pi { keepLocal(before, in: id) }
-        newChatDefaults[id] = choice
+        useNewChatDefault(choice, in: id)
     }
 
-    /// What was written while the default was a local model stays with it: it
-    /// must not reach a cloud agent because the default changed.
-    private func keepLocal(_ standard: ModelChoice, in project: String) {
-        let draft = drafts[.newChat(project: project == generalProjectId ? nil : project)]
-        guard draft.pick.choice == nil, draft.hasText || !draft.staged.isEmpty else { return }
+    func useNewChatDefault(_ choice: ModelChoice, in id: String) {
+        guard newChatDefaults[id] != choice else { return }
+        let draft = drafts[.newChat(project: id == generalProjectId ? nil : id)]
+        draft.pick = keptPick(draft)
+        newChatDefaults[id] = choice
+        // Which of them it is written for is saved with it.
+        if draft.hasText || !draft.staged.isEmpty { drafts.changed(draft) }
+    }
+
+    /// The draft's pick. What was written for a local model as the default
+    /// stays with it: no cloud agent gets it because the default changed.
+    func keptPick(_ draft: Draft) -> NewChatPick {
+        guard case .newChat(let project) = draft.place, draft.pick.choice == nil,
+            draft.hasText || !draft.staged.isEmpty,
+            let standard = newChatDefault(for: project), standard.agent == .pi
+        else { return draft.pick }
         let place = newChatPlace(draft.pick, in: project)
         let shown = newChoice(draft.pick, standard: standard, on: place)
-        if shown.agent == .pi { draft.pick.pick(shown, on: place) }
+        var pick = draft.pick
+        if shown.agent == .pi { pick.pick(shown, on: place) }
+        return pick
     }
 
     /// `nil` while it isn't known.
