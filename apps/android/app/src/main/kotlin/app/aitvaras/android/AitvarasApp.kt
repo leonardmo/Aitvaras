@@ -94,6 +94,7 @@ class AitvarasApp : Application() {
 
             override fun onStop(owner: LifecycleOwner) {
                 opened.inFront = false
+                opened.drafts.flush()
                 // Not at once: picking a photo also leaves the app for a moment.
                 resting = main.launch {
                     if (getSystemService(PowerManager::class.java).isInteractive) delay(LEFT_MS)
@@ -128,7 +129,7 @@ class AitvarasApp : Application() {
         session.look()
     }
 
-    private suspend fun connect(session: Session) {
+    internal suspend fun connect(session: Session) {
         val keys = try {
             KeystoreKeyStore(File(state, "keys"), KeystoreBox("aitvaras-device"))
         } catch (error: Exception) {
