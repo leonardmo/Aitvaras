@@ -1043,7 +1043,7 @@ fn stage_from(
                 tool_marks,
                 ..
             } => {
-                if tool_marks.len() > 100
+                if tool_marks.len() > aitvaras_model::MAX_SERVER_TOOLS
                     || tool_marks.keys().any(|name| {
                         name.is_empty()
                             || name.len() > 128

@@ -251,6 +251,7 @@ private struct ConfigurationServerReview: View {
     let settings: SettingsModel?
     let device: String
     @State private var choices: [String: ToolMarkKind] = [:]
+    @State private var showsAll = false
     @State private var error: String?
     @State private var working = false
 
@@ -287,19 +288,7 @@ private struct ConfigurationServerReview: View {
             case "enabled":
                 Label("Server is on", systemImage: "checkmark.circle")
             case "ready":
-                if server.tools.isEmpty {
-                    Text("The server connected and reported no tools.")
-                }
-                ForEach(server.tools, id: \.tool) { tool in
-                    Picker(tool.tool, selection: Binding(
-                        get: { choices[tool.tool, default: tool.mark] },
-                        set: { choices[tool.tool] = $0 }
-                    )) {
-                        if tool.mark == .read { Text("Read").tag(ToolMarkKind.read) }
-                        if tool.mark != .critical { Text("Change").tag(ToolMarkKind.change) }
-                        Text("Critical").tag(ToolMarkKind.critical)
-                    }
-                }
+                tools
                 Button("Turn On Server") {
                     submit(choices.map { name, mark in
                         ProposalToolChoice(name: name, risk: riskName(mark))
@@ -313,6 +302,38 @@ private struct ConfigurationServerReview: View {
                     .buttonStyle(.aitvaras(.secondary))
                     .disabled(working)
             }
+    }
+
+    /// How many a card shows at once; more are folded behind their counts.
+    static let mostTools = 8
+
+    @ViewBuilder private var tools: some View {
+        Text(ToolCounts.text(server.tools.map { choices[$0.tool, default: $0.mark] }))
+        if server.tools.count <= Self.mostTools {
+            ForEach(server.tools, id: \.tool, content: picker)
+        } else {
+            if showsAll {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                        ForEach(server.tools, id: \.tool, content: picker)
+                    }
+                }
+                .frame(height: 280)
+            }
+            Button(showsAll ? "Show less" : "Show all \(server.tools.count) tools") { showsAll.toggle() }
+                .buttonStyle(.aitvaras(.plain))
+        }
+    }
+
+    private func picker(_ tool: ToolMarkView) -> some View {
+        Picker(tool.tool, selection: Binding(
+            get: { choices[tool.tool, default: tool.mark] },
+            set: { choices[tool.tool] = $0 }
+        )) {
+            if tool.mark == .read { Text("Read").tag(ToolMarkKind.read) }
+            if tool.mark != .critical { Text("Change").tag(ToolMarkKind.change) }
+            Text("Critical").tag(ToolMarkKind.critical)
+        }
     }
 
     private func riskName(_ mark: ToolMarkKind) -> String {

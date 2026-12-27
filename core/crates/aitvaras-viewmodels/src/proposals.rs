@@ -840,9 +840,6 @@ pub struct ProposalToolChoice {
     pub risk: String,
 }
 
-/// The most tools a card's server may have.
-const MAX_TOOLS: usize = 100;
-
 struct ServerAction {
     store: Store,
     gateway: Arc<Gateway>,
@@ -1036,7 +1033,7 @@ impl Tool for ServerAction {
                 Err(_) => Err(ConnectProblem::Folder),
             };
             let result = match result {
-                Ok(tools) if tools.len() <= MAX_TOOLS => Ok(tools
+                Ok(tools) => Ok(tools
                     .into_iter()
                     .map(|(name, mut mark)| {
                         if let Some(risk) = target.marks.get(&name)
@@ -1049,7 +1046,6 @@ impl Tool for ServerAction {
                         (name, mark)
                     })
                     .collect()),
-                Ok(_) => Err(ConnectProblem::TooManyTools),
                 Err(problem) => Err(problem),
             };
             let failed = result
