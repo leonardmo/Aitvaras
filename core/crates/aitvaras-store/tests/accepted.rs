@@ -663,6 +663,59 @@ fn the_upgrade_takes_only_this_devices_own_pins() {
     assert!(!accepts(&mac, NEW), "a key planted in the list came in");
 }
 
+/// Nor does any device keep the permission to get a project's code.
+#[test]
+fn a_new_key_lets_nobody_have_code() {
+    use aitvaras_model::ProjectId;
+    use aitvaras_store::project_code;
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 23, (MAC, Screen), &[(PHONE, Screen)]);
+    let project = ProjectId(uuid::Uuid::from_u128(9));
+    mac.store
+        .write_blocking(move |ctx| project_code::share(ctx, project, &id(PHONE), true).map(drop))
+        .unwrap();
+    let shared = |conn: &_| project_code::is_shared(conn, project, &id(PHONE));
+    assert!(mac.store.read(shared).unwrap());
+    mac.store
+        .write_blocking(|ctx| ctx.start_accepting(&id(OTHER), Screen, &[]).map(drop))
+        .unwrap();
+    assert!(!mac.store.read(shared).unwrap());
+}
+
+/// A request to use this device gives no code, and a no to it takes away
+/// none that the user gave. The end of the permission does.
+#[test]
+fn only_the_end_of_a_permission_ends_what_the_user_shared() {
+    use aitvaras_model::ProjectId;
+    use aitvaras_store::project_code;
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 24, (MAC, Screen), &[(PHONE, Screen)]);
+    let project = ProjectId(uuid::Uuid::from_u128(9));
+    let shared = || {
+        let read = |conn: &_| project_code::is_shared(conn, project, &id(PHONE));
+        mac.store.read(read).unwrap()
+    };
+    let access = |allow| {
+        let say = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+            ctx.set_access(&id(MAC), None, &id(PHONE), allow, None)
+        };
+        mac.store.write_blocking(say).unwrap();
+    };
+    access(false);
+    mac.store
+        .write_blocking(|ctx| ctx.ask_access(&id(MAC), &id(PHONE)))
+        .unwrap();
+    assert!(!shared(), "a request gives nothing");
+    mac.store
+        .write_blocking(move |ctx| project_code::share(ctx, project, &id(PHONE), true))
+        .unwrap();
+    access(false);
+    assert!(shared(), "a no to a request takes nothing away");
+    access(true);
+    access(false);
+    assert!(!shared());
+}
+
 /// A new key starts with nothing forgotten: what the old one forgot is
 /// offered again.
 #[test]

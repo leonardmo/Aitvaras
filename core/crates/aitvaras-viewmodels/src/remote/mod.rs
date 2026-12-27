@@ -370,6 +370,7 @@ impl AppHandler for AppRouter {
             | AppMessage::MoveOffer { .. }
             | AppMessage::PausedMoveOffer { .. }
             | AppMessage::RestrictedMoveOffer { .. }
+            | AppMessage::CodeWanted { .. }
             | AppMessage::MoveFetch { .. }
             | AppMessage::MoveReady { .. }
             | AppMessage::MoveFailed { .. }

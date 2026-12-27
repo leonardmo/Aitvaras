@@ -1320,6 +1320,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_setting(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_up_project(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_web_search(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_shutdown(
@@ -1523,6 +1525,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_set_setting(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_set_up_project(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_set_web_search(
     ): Int
@@ -1841,6 +1845,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_setting(`ptr`: Long,`settingId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`valueJson`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_up_project(`ptr`: Long,`projectId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_set_web_search(`ptr`: Long,`input`: RustBufferWebSearchInput.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_shutdown(`ptr`: Long,
@@ -2082,6 +2088,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_project_folder(`ptr`: Long,`projectId`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_setting(`ptr`: Long,`settingId`: RustBuffer.ByValue,`valueJson`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_up_project(`ptr`: Long,`projectId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_set_web_search(`ptr`: Long,`input`: RustBufferWebSearchInput.ByValue,
     ): Long
@@ -2621,6 +2629,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_setting() and 0xFFFF) != 34927) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_up_project() and 0xFFFF) != 28854) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_web_search() and 0xFFFF) != 23684) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2925,6 +2936,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_set_setting() and 0xFFFF) != 43763) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_set_up_project() and 0xFFFF) != 19060) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_set_web_search() and 0xFFFF) != 48219) {
@@ -4339,6 +4353,12 @@ public interface AitvarasCoreInterface {
      * the policy and is in the activity log.
      */
     suspend fun `setSetting`(`settingId`: kotlin.String, `projectId`: kotlin.String?, `valueJson`: kotlin.String?)
+    
+    /**
+     * Gets a git project's code into its folder here, or tries again. The
+     * project's row says how it goes ([`ProjectRow::setup`]).
+     */
+    suspend fun `setUpProject`(`projectId`: kotlin.String)
     
     /**
      * Searches once with what the user entered and keeps it if that
@@ -7571,6 +7591,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Gets a git project's code into its folder here, or tries again. The
+     * project's row says how it goes ([`ProjectRow::setup`]).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setUpProject`(`projectId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_set_up_project(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`projectId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Searches once with what the user entered and keeps it if that
      * worked; the key only in the secret store.
      */
@@ -10770,6 +10817,11 @@ public interface RemoteCoreInterface {
     suspend fun `setSetting`(`settingId`: kotlin.String, `valueJson`: kotlin.String?)
     
     /**
+     * Gets a git project's code into its folder there, or tries again.
+     */
+    suspend fun `setUpProject`(`projectId`: kotlin.String)
+    
+    /**
      * Sets that device's search service up, after one search with it there.
      */
     suspend fun `setWebSearch`(`input`: WebSearchInput)
@@ -12243,6 +12295,32 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
                 
         FfiConverterString.lower(`settingId`),
         FfiConverterOptionalString.lower(`valueJson`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Gets a git project's code into its folder there, or tries again.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setUpProject`(`projectId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_set_up_project(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`projectId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },

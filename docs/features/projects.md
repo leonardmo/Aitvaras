@@ -62,8 +62,8 @@ Decisions: D2, D11, D22.
 
 | Mode | Use | On another device | Moving a chat |
 |---|---|---|---|
-| Git repository | code | the device's own clone | the chat's branch moves with it (bundle over the mesh; uncommitted work travels as a WIP commit and is uncommitted again on the target) |
-| Linked folder | folders the user keeps in sync with their own tool; large files | a path per device, set once | the folder must exist on the target; differences ask before moving |
+| Git repository | code | the device's own clone, downloaded by itself | the chat's branch moves with it (bundle over the mesh; uncommitted work travels as a WIP commit and is uncommitted again on the target) |
+| Linked folder | folders the user keeps in sync with their own tool; large files | a path per device, set once; Aitvaras copies nothing | the folder must exist on the target; differences ask before moving |
 | Lives on one device | files that should stay put (e.g. on the server) | browsed through the mesh | no Move: the chat can only run on that device; other devices drive it remotely |
 
 - **The storage mode** is set on the project page ("Files") and
@@ -71,6 +71,58 @@ Decisions: D2, D11, D22.
   A project that becomes one device's runs its chats only there: chats
   that began on another device stop taking messages there (and can't
   move) until the setting changes back.
+- **The code on each device.** A git project works on every device it has a
+  folder on, without steps by hand (#614).
+  - **What starts a download:** the user on that device, a device that may
+    use it (D35) or a chat that starts there. Giving the project a folder on
+    a device, or changing the project to Git, asks all of them. The project's
+    synced settings never start one: they only say where the code would come
+    from, and are trusted as much as the project's synced instructions.
+  - **Where from:** the repository's address, with the device's own git
+    login. Without access, or without an address, another device that is
+    online gives its current branch as committed, as a bundle over the mesh.
+    It does so for a device that may use it, or one its user put the project
+    on, from any of their devices. That ends when they take the project off
+    it from another device, or take away its permission to use this one. Taking
+    away always counts: that they put it there before, on a device that was
+    off, doesn't undo it when it arrives late, but doing it again does.
+    A download that a device asked for stops at once when that device's
+    permission ends. A request for permission gives nothing, and a no to it
+    takes nothing away.
+    Work that isn't committed or pushed, ignored files such as `.env`,
+    and submodules don't come along.
+  - **The address** is kept with the project, so setup works while the first
+    device is off. The first device with the repository records it from
+    `origin`; changing the project to Git there again renews it. It is data:
+    only `https`, `http`, `ssh`, `git` and `user@host:path` addresses count,
+    everything that could be an option or run a program is refused, and
+    passwords, tokens and queries are removed before it is stored, synced,
+    shown or logged. No hooks or settings come from the repository.
+  - **Existing files are never touched.** The code arrives in a hidden folder
+    beside the project's and replaces that one only while it is empty. A
+    download that breaks off leaves nothing. It waits while a chat works in
+    the folder or a Move is arriving there, and puts nothing down if the
+    device that asked lost its permission meanwhile. If the server couldn't be
+    reached, it is tried again after a minute, then less and less often, and
+    whenever the user asks. The other devices are asked again when one comes
+    online.
+  - **Each download and each device given the code** passes the policy of the
+    device that does it and is in its activity log.
+- **How a folder stands,** per device: Ready; Downloading; Needs sign-in (the
+  server doesn't let the device read the repository); Folder empty; Waiting
+  for another device; Other files (the folder has files that aren't the
+  repository); Inside another repository; Failed. All but the first two say
+  what is missing and how to go on. Any repository in the folder counts as
+  the project's: a fork, or the same one over SSH, has another address.
+- **A chat never starts in an unexpectedly empty folder.** While the code is
+  on its way, its first message waits in the queue, the chat says why, and it
+  starts by itself (in its own worktree if it was to have one). A chat that
+  was stopped or failed is asked to send again once the code is here. With other
+  files in the folder of a git project, or an empty linked folder although
+  another device has files, it doesn't start and says so. A new project's
+  empty folder is fine.
+- **A folder inside another repository** that doesn't track it: agents are
+  told that the history git shows there isn't the project's.
 - **Moving a git chat.** Uncommitted work, untracked files included, goes
   as a WIP commit in a bundle that carries only the chat's branch; the
   target checks the bundle (`git fsck` on fetch) and uncommits the WIP.
@@ -80,8 +132,12 @@ Decisions: D2, D11, D22.
   listed in the catch-up note. Git hooks never run during a Move.
   - A target without a clone clones from the remote with its own login,
     at the project's folder there or one the user picks; without a remote
-    the whole branch goes as a bundle. Credentials in a remote URL are
-    never sent.
+    the whole branch goes as a bundle. It is the same clone, with the same
+    rules for the address, as "The code on each device". A Move waits while
+    the project's code is being downloaded there.
+    While it makes the repository in an empty folder, new messages there
+    wait until it's through, and it is refused while a chat works in it: a
+    Move that fails empties the folder again.
   - An existing clean checkout advertises its tip and recent refs. The
     source excludes shared history from the bundle and skips the bundle
     when the checkout already has the incoming tip. If the advertised

@@ -18,6 +18,7 @@ use aitvaras_mesh::{
 };
 use aitvaras_model::{ChatId, NoNotifier, ProjectId};
 use aitvaras_peer::{PeerHost, StatusReport};
+use aitvaras_store::project_code::{self, CodeState};
 use aitvaras_store::{chats, moves, ops};
 use aitvaras_testkit::{FakeAgent, SequentialIds};
 use aitvaras_viewmodels::{
@@ -438,6 +439,15 @@ async fn a_git_chat_moves_with_its_branch_and_changes() {
         .set_project_folder(&project, Some(target.to_string_lossy().into()))
         .await
         .expect("server folder");
+
+    // The server gets the code from the Mac by itself; a Move waits for it.
+    eventually("the code is on the server", || {
+        let id: ProjectId = project.parse().expect("project id");
+        let code = project_code::get(&env.db(), id).ok().flatten();
+        code.is_some_and(|code| code.state == CodeState::Ready) && target.join("app.txt").exists()
+    })
+    .await;
+    assert!(!target.join("notes.md").exists(), "only what is committed");
 
     let chat = chat_on(&mac, &project).await;
     let note = moved(&env, &mac, &chat, &device).await;

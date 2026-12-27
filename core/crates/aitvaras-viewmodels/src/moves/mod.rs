@@ -23,6 +23,8 @@ pub mod fingerprint;
 pub(crate) mod git;
 
 mod attachments;
+mod lend;
+pub(crate) use lend::Asked;
 
 use aitvaras_contain::{Caught, supervised};
 use std::collections::HashMap;
@@ -40,7 +42,7 @@ use aitvaras_peer::PeerClient;
 use aitvaras_policy::{CallResult, ToolCall};
 use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_store::moves::{self as stored, ArrivingChat, MoveState, Role};
-use aitvaras_store::{Change, Store, ops, turns};
+use aitvaras_store::{Change, Store, ops, project_code, turns};
 use async_trait::async_trait;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -71,10 +73,13 @@ use crate::remote::attachments::{CHUNK, file_chunk, file_info};
 const MAX_TRANSCRIPT: u64 = 256 * 1024 * 1024;
 const MAX_BUNDLE: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_FINGERPRINT: u64 = 64 * 1024 * 1024;
-/// Moves arriving at once.
 /// Why a second git Move into a project waits.
 const ARRIVING: &str = "Another chat of this project is arriving here. Try again when it's done.";
 
+/// Why one waits for the project's code.
+const DOWNLOADING: &str = "The project's code is being downloaded there. Try again when it's done.";
+
+/// Moves arriving at once.
 const MAX_INCOMING: usize = 4;
 /// One request of a Move, at most.
 const CALL_DEADLINE: Duration = Duration::from_secs(30);
@@ -142,10 +147,12 @@ pub(crate) struct Mover {
     dir: PathBuf,
     timeout: Duration,
     outgoing: Mutex<HashMap<Uuid, Outgoing>>,
+    /// Code packed for devices that asked for a project's.
+    lent: Mutex<HashMap<(DeviceId, ProjectId), lend::Lending>>,
     source_commit: tokio::sync::Mutex<()>,
     /// Moves arriving here: who sends them, their project, and whether
     /// they bring a git repository.
-    incoming: Mutex<HashMap<Uuid, (DeviceId, ProjectId, bool)>>,
+    incoming: Mutex<HashMap<Uuid, Arriving>>,
     /// Chats whose Move waits for a turn (the running one or the agent's
     /// preparation).
     waiting: Mutex<std::collections::HashSet<ChatId>>,
@@ -297,6 +304,15 @@ fn short(id: &DeviceId) -> String {
     id.to_hex().chars().take(12).collect()
 }
 
+/// A Move that arrives here now.
+#[derive(Debug)]
+struct Arriving {
+    project: ProjectId,
+    git: bool,
+    /// The empty folder it makes the repository in.
+    fills: Option<PathBuf>,
+}
+
 /// What the target keeps on disk while a Move arrives, so a restart can
 /// still finish it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -332,6 +348,7 @@ impl Mover {
             dir,
             timeout,
             outgoing: Mutex::new(HashMap::new()),
+            lent: Mutex::default(),
             source_commit: tokio::sync::Mutex::new(()),
             incoming: Mutex::new(HashMap::new()),
             waiting: Mutex::new(std::collections::HashSet::new()),
@@ -466,7 +483,11 @@ impl Mover {
 
     fn expire(&self) {
         let now = tokio::time::Instant::now();
-        lock(&self.outgoing).retain(|_, out| out.done.is_some() || out.expires > now);
+        let mut outgoing = lock(&self.outgoing);
+        outgoing.retain(|_, out| out.done.is_some() || out.expires > now);
+        lock(&self.lent).retain(
+            |_, lending| !matches!(lending, lend::Lending::Ready { id, .. } if !outgoing.contains_key(id)),
+        );
     }
 
     // MARK: Source
@@ -1283,12 +1304,20 @@ impl Mover {
         part: MovePart,
         offset: u64,
     ) -> Result<Reply, CoreError> {
+        self.still_lent(from, id).await?;
         let found = {
-            let outgoing = lock(&self.outgoing);
+            let mut outgoing = lock(&self.outgoing);
             outgoing
-                .get(&id)
+                .get_mut(&id)
                 .filter(|out| out.to == from)
-                .and_then(|out| out.parts.get(&part).cloned())
+                .and_then(|out| {
+                    let part = out.parts.get(&part).cloned();
+                    // A big download takes as long as it goes on.
+                    if out.done.is_none() && matches!(part, Some(Part::File(..))) {
+                        out.expires = tokio::time::Instant::now() + self.timeout;
+                    }
+                    part
+                })
         };
         let part = found.ok_or_else(|| CoreError::not_found("move"))?;
         let total = part.len();
@@ -1337,14 +1366,63 @@ impl Mover {
 
     /// Whether a git Move into `project` is arriving here (in progress or
     /// stored and not yet owned).
-    async fn git_arriving(&self, project: ProjectId) -> Result<bool, CoreError> {
+    pub(crate) async fn git_arriving(&self, project: ProjectId) -> Result<bool, CoreError> {
         let in_progress = lock(&self.incoming)
             .values()
-            .any(|(_, other, git)| *other == project && *git);
+            .any(|other| other.project == project && other.git);
         Ok(in_progress
             || self
                 .read(move |conn| stored::arriving_in(conn, project))
                 .await?)
+    }
+
+    /// Whether a git Move that isn't through made the repository in
+    /// `folder`, or is about to: it empties the folder again if it fails.
+    pub(crate) async fn git_fills(
+        &self,
+        project: ProjectId,
+        folder: &Path,
+    ) -> Result<bool, CoreError> {
+        let in_progress = lock(&self.incoming)
+            .values()
+            .filter(|other| other.project == project)
+            .filter_map(|other| other.fills.clone())
+            .any(|fills| git::same(&fills, folder));
+        if in_progress {
+            return Ok(true);
+        }
+        let stored = self
+            .read(move |conn| {
+                let states = [MoveState::Staged, MoveState::Ready];
+                let mut ids = Vec::new();
+                for record in stored::in_states(conn, Role::Target, &states)? {
+                    let chat = stored::arriving(conn, record.chat)?;
+                    if chat.is_some_and(|chat| chat.project == project) {
+                        ids.push(record.id);
+                    }
+                }
+                Ok(ids)
+            })
+            .await?;
+        for id in stored {
+            if let Some(arrival) = self.load(id).await
+                && arrival.created_repo
+                && arrival
+                    .folder
+                    .is_some_and(|fills| git::same(Path::new(&fills), folder))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Why a git Move into `project` has to wait here.
+    async fn code_arriving(&self, project: ProjectId) -> Result<Option<&'static str>, CoreError> {
+        if self.core()?.code().downloading(project) {
+            return Ok(Some(DOWNLOADING));
+        }
+        Ok(self.git_arriving(project).await?.then_some(ARRIVING))
     }
 
     async fn checked(&self, from: DeviceId, check: MoveCheck) -> Result<MoveChecked, CoreError> {
@@ -1380,9 +1458,11 @@ impl Mover {
         if project == ProjectId::GENERAL {
             return Ok(MoveChecked::default());
         }
-        if storage == StorageMode::Git && self.git_arriving(project).await? {
+        if storage == StorageMode::Git
+            && let Some(why) = self.code_arriving(project).await?
+        {
             return Ok(MoveChecked {
-                refused: Some(ARRIVING.into()),
+                refused: Some(why.into()),
                 ..MoveChecked::default()
             });
         }
@@ -1405,7 +1485,10 @@ impl Mover {
                 // worktree, so its own changes don't matter.
                 let busy = !picked && self.checkout_busy(&check.project).await;
                 let refused = match layout {
-                    git::Folder::Empty => None,
+                    git::Folder::Empty => self
+                        .works_in(project, &folder)
+                        .await
+                        .then(|| git::WORKS_THERE.to_owned()),
                     git::Folder::Repo { clean: true } => None,
                     git::Folder::Repo { clean: false } if busy => None,
                     git::Folder::Repo { clean: false } => Some(
@@ -1590,11 +1673,19 @@ impl Mover {
                 || git
                     && incoming
                         .values()
-                        .any(|(_, other, other_git)| *other == project && *other_git)
+                        .any(|other| other.project == project && other.git)
             {
                 return Err(invalid(ARRIVING));
             }
-            incoming.insert(id, (from, project, git));
+            let fills = folder.clone().filter(|folder| {
+                git && aitvaras_chat::git::contents(folder) == aitvaras_chat::git::Contents::Empty
+            });
+            let now = Arriving {
+                project,
+                git,
+                fills,
+            };
+            incoming.insert(id, now);
         }
         let guard = scopeguard(Arc::clone(self), id);
         // This device's policy decides too, and logs it with the source.
@@ -1815,12 +1906,23 @@ impl Mover {
                 .await?;
             drop(file);
             let busy = self.checkout_busy(&offer.project).await;
+            let at = PathBuf::from(&folder);
+            let project = offer.project.parse::<ProjectId>().ok();
+            let in_use = async {
+                match project {
+                    Some(project) => self.works_in(project, &at).await,
+                    None => true,
+                }
+            };
             let received =
-                git::receive(Path::new(&folder), &id, &path, tip, remote.as_deref(), busy).await;
+                git::receive(&at, &id, &path, tip, remote.as_deref(), busy, in_use).await;
             let _ = tokio::fs::remove_file(&path).await;
             arrival.created_repo = received.map_err(|e| invalid(e.to_string()))?;
             arrival.busy = busy;
             self.save(id, arrival).await?;
+            if let (true, Some(project), Ok(core)) = (arrival.created_repo, project, self.core()) {
+                core.chats().folder_replaced(project).await;
+            }
         }
         Ok(())
     }
@@ -1884,6 +1986,25 @@ impl Mover {
             .suggests_worktree(project)
             .await
             .unwrap_or(false)
+    }
+
+    /// Whether a chat works in `folder` itself, which is the project's.
+    async fn works_in(&self, project: ProjectId, folder: &Path) -> bool {
+        let read = self.read(move |conn| {
+            let at = chats::folder(conn, project)?;
+            Ok(at.filter(|_| project_code::in_use(conn, project).unwrap_or(true)))
+        });
+        match read.await {
+            Ok(at) => at.is_some_and(|at| git::same(Path::new(&at), folder)),
+            Err(_) => true,
+        }
+    }
+
+    /// A Move ended here: what waited for it goes on.
+    fn arrived_or_not(&self) {
+        if let Ok(core) = self.core() {
+            core.code().look_now();
+        }
     }
 
     /// Finishes a ready arrival after commit or after the user unpairs its source.
@@ -2144,6 +2265,7 @@ impl Mover {
         }
         if owned {
             self.store.announce(Change::Chats);
+            self.arrived_or_not();
         }
         owned
     }
@@ -2204,6 +2326,7 @@ impl Mover {
             .write(move |ctx| stored::drop_arriving(ctx, id))
             .await;
         let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
+        self.arrived_or_not();
     }
 
     // MARK: Messages
@@ -2225,6 +2348,9 @@ impl Mover {
                 self.offered(from, *offer).await?;
                 Reply::Done
             }
+            AppMessage::CodeWanted { project } => Reply::Code {
+                answer: self.code_wanted(from, project).await?,
+            },
             AppMessage::MoveFetch { id, part, offset } => {
                 self.fetch(from, parse(&id)?, part, offset).await?
             }
@@ -2259,6 +2385,7 @@ struct Incoming(Arc<Mover>, Uuid);
 impl Drop for Incoming {
     fn drop(&mut self) {
         lock(&self.0.incoming).remove(&self.1);
+        self.0.arrived_or_not();
     }
 }
 

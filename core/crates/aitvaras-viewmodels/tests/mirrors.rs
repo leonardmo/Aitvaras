@@ -1248,8 +1248,10 @@ async fn a_delete_from_another_device_asks_on_the_owner() {
 
     // What was being written here for it goes with it.
     eventually(|| mac.deleted(chat)).await;
-    assert!(mac.core.drafts().await.unwrap().is_empty());
-    assert!(!std::path::Path::new(&staged).exists());
+    let drafted = || mac.store().read(aitvaras_store::drafts::list);
+    eventually(|| drafted().unwrap().is_empty()).await;
+    // Its files go right after it.
+    eventually(|| !std::path::Path::new(&staged).exists()).await;
 
     // A chat the server doesn't own (the Mac's) can't be deleted there.
     let mine = mac.chat(&project, "Mac work", vec![user("Hi")]).await;

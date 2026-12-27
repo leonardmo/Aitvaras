@@ -1141,6 +1141,14 @@ impl AitvarasCore {
             .await
     }
 
+    /// Gets a git project's code into its folder here, or tries again. The
+    /// project's row says how it goes ([`ProjectRow::setup`]).
+    pub async fn set_up_project(&self, project_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_up_project(&project_id).await })
+            .await
+    }
+
     /// Ends every agent process and lets another copy of the app open the
     /// database. Call it when the app quits; don't use the core after it.
     pub async fn shutdown(&self) {
@@ -2363,6 +2371,13 @@ impl RemoteCore {
     pub async fn create_project_folder(&self, project_id: String) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.create_project_folder(&project_id).await })
+            .await
+    }
+
+    /// Gets a git project's code into its folder there, or tries again.
+    pub async fn set_up_project(&self, project_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.set_up_project(&project_id).await })
             .await
     }
 

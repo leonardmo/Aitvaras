@@ -307,6 +307,7 @@ pub struct Core {
     moves_dir: PathBuf,
     move_timeout: Duration,
     move_retry: Duration,
+    pub(crate) keeper: Arc<crate::code::Keeper>,
     pub(crate) attachment_reads: crate::remote::attachments::ReadLeases,
     pub(crate) attachment_receives: tokio::sync::Semaphore,
 }
@@ -808,7 +809,8 @@ impl Core {
                 }
             }));
         }
-        let core = Arc::new(Core {
+        let core = Arc::new_cyclic(|weak| Core {
+            keeper: crate::code::Keeper::new(weak.clone()),
             store,
             engine,
             chats,
@@ -843,6 +845,7 @@ impl Core {
         });
         core.chats
             .set_context(Arc::new(DeviceFacts(Arc::downgrade(&core))));
+        core.keeper.start(&core);
         if let Some(gateway) = &core.gateway {
             gateway.add_tool(Arc::new(DevicesTool::new(core.device_directory())));
             gateway.add_tool(Arc::new(aitvaras_tools::PageTool::new(core.store.clone())));
@@ -1171,6 +1174,8 @@ impl Core {
         self.link.set(link).map_err(|_| CoreError::Invalid {
             message: "The mesh is already attached.".into(),
         })?;
+        let link = self.mesh_link()?;
+        self.keeper.attach(self, &link.mover, link.client.devices());
         let (core, store) = (Arc::downgrade(self), self.store.clone());
         let client = self.mesh_link()?.client.clone();
         self.runtime.spawn(supervised(move || {
@@ -2051,7 +2056,8 @@ async move {
         let project = project_id(project)?;
         let input = serde_json::json!({ "project": project });
         self.folder_call(CREATE_FOLDER_TOOL, input, project, requested_by)
-            .await
+            .await?;
+        self.keeper.set_up(project, Some(*requested_by)).await
     }
 
     /// Sets (or removes) the project's folder here for another device: a
@@ -2065,7 +2071,8 @@ async move {
         let project = project_id(project)?;
         let input = serde_json::json!({ "project": project, "folder": folder });
         self.folder_call(SET_FOLDER_TOOL, input, project, requested_by)
-            .await
+            .await?;
+        self.keeper.set_up(project, Some(*requested_by)).await
     }
 
     async fn folder_call(
@@ -3163,7 +3170,7 @@ async move {
     }
 
     /// A store read on the blocking pool.
-    async fn read_blocking<T: Send + 'static>(
+    pub(crate) async fn read_blocking<T: Send + 'static>(
         &self,
         f: impl FnOnce(&rusqlite::Connection) -> Result<T, aitvaras_store::StoreError> + Send + 'static,
     ) -> Result<T, CoreError> {
@@ -4367,7 +4374,9 @@ async move {
         project: &str,
         folder: Option<String>,
     ) -> Result<(), CoreError> {
-        Ok(self.chats.set_folder(project_id(project)?, folder).await?)
+        let project = project_id(project)?;
+        self.chats.set_folder(project, folder).await?;
+        self.keeper.set_up(project, None).await
     }
 
     /// Ends every agent process. Call it when the app quits; turns that
@@ -4551,9 +4560,13 @@ async move {
             self.known_device(device)?;
         }
         let storage: aitvaras_model::StorageMode = storage.into();
+        let git = storage == aitvaras_model::StorageMode::Git;
         self.store
             .write(move |ctx| ctx.set_project_storage(project, &storage))
             .await?;
+        if git {
+            self.keeper.became_git(project).await?;
+        }
         Ok(())
     }
 
@@ -4585,8 +4598,43 @@ async move {
         self.link.get().map(|l| l.network.local_id().to_hex())
     }
 
+    pub(crate) fn runtime(&self) -> &Handle {
+        &self.runtime
+    }
+
+    pub(crate) fn paired_devices(&self) -> Vec<DeviceId> {
+        self.link.get().map_or_else(Vec::new, |l| l.client.paired())
+    }
+
+    pub(crate) fn online_devices(&self) -> Vec<DeviceId> {
+        let Some(link) = self.link.get() else {
+            return Vec::new();
+        };
+        link.client
+            .devices()
+            .borrow()
+            .iter()
+            .filter(|row| row.link == crate::DeviceLink::Online)
+            .filter_map(|row| DeviceId::from_hex(&row.id))
+            .collect()
+    }
+
+    /// Whether `device` can be one of the user's: before the mesh is there,
+    /// nobody knows.
+    pub(crate) fn may_exist(&self, device: &str) -> bool {
+        self.link.get().is_none() || self.known_device(device).is_ok()
+    }
+
+    pub(crate) async fn act_on(
+        &self,
+        device: DeviceId,
+        action: crate::remote::wire::Action,
+    ) -> Result<crate::remote::wire::Reply, CoreError> {
+        self.mesh_link()?.client.act(device, action).await
+    }
+
     /// `device` is this device or a paired one.
-    fn known_device(&self, device: &str) -> Result<DeviceId, CoreError> {
+    pub(crate) fn known_device(&self, device: &str) -> Result<DeviceId, CoreError> {
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
         let mesh = self.mesh_link()?;
         if mesh.network.local_id() == id || mesh.client.paired().contains(&id) {
@@ -4865,6 +4913,13 @@ struct DeviceFacts(std::sync::Weak<Core>);
 
 #[async_trait::async_trait]
 impl aitvaras_chat::TurnContext for DeviceFacts {
+    async fn code(&self, project: ProjectId) -> aitvaras_chat::CodeHere {
+        match self.0.upgrade() {
+            Some(core) => core.code().here(project).await,
+            None => aitvaras_chat::CodeHere::Yes,
+        }
+    }
+
     async fn siblings(&self, project: ProjectId, chat: ChatId) -> Vec<aitvaras_chat::Sibling> {
         let Some(core) = self.0.upgrade() else {
             return Vec::new();
@@ -5750,11 +5805,44 @@ impl RemoteDevice {
         project: &str,
         folder: Option<String>,
     ) -> Result<(), CoreError> {
+        let on = folder.is_some();
+        if !on {
+            // First: it holds whatever that device answers.
+            self.put_on(project, false).await?;
+        }
         self.done(Action::SetProjectFolder {
             project: project.to_owned(),
             folder,
         })
-        .await
+        .await?;
+        if on {
+            self.put_on(project, true).await?;
+        }
+        Ok(())
+    }
+
+    /// The user gave the project a folder there (or took it away) from this
+    /// device, so that one may get its code from the others.
+    async fn put_on(&self, project: &str, on: bool) -> Result<(), CoreError> {
+        match self.core.upgrade() {
+            Some(core) => {
+                core.code()
+                    .put_on(project_id(project)?, self.device, on)
+                    .await
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Gets the project's code into its folder there, or tries again.
+    pub async fn set_up_project(&self, project: &str) -> Result<(), CoreError> {
+        self.done(Action::SetUpProject {
+            project: project.to_owned(),
+        })
+        .await?;
+        // Trying again means that it's to be there: a word that arrived too
+        // late to count is said anew.
+        self.put_on(project, true).await
     }
 
     pub async fn list_folder(
@@ -5829,7 +5917,8 @@ impl RemoteDevice {
         self.done(Action::CreateProjectFolder {
             project: project.to_owned(),
         })
-        .await
+        .await?;
+        self.put_on(project, true).await
     }
 
     /// Asks the device to sign `cli` in; an approval card waits there.
