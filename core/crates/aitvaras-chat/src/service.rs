@@ -2621,7 +2621,7 @@ impl ChatService {
                 if record.status == ChatStatus::Moving {
                     return Err(StoreError::Refused("the chat is already moving"));
                 }
-                let drafted = drafts::forget(ctx, drafts::Place::Chat(chat))?;
+                let drafted = drafts::forget_chat(ctx, chat)?;
                 let children = aitvaras_store::subchats::here(ctx.conn(), chat)?;
                 aitvaras_store::mirrors::delete_own(ctx, chat)?;
                 Ok((drafted, children))

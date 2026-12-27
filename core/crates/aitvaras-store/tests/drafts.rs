@@ -118,3 +118,34 @@ fn a_chat_here_as_a_copy_keeps_its_draft_despite_a_tombstone() {
         .unwrap();
     assert!(peer.store.read(drafts::list).unwrap().is_empty());
 }
+
+/// A new subchat's message stands beside its parent's own, and goes with it.
+#[test]
+fn a_new_subchats_draft_goes_with_its_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = common::open(dir.path(), 1);
+    let parent = ChatId::new(peer.ids.as_ref());
+    let new = aitvaras_store::chats::NewChat::by_user(parent, ProjectId::GENERAL, "pi", "Chat");
+    let (own, sub) = (Place::Chat(parent), Place::NewSubchat(parent));
+    peer.store
+        .write_blocking(move |ctx| {
+            aitvaras_store::chats::create(ctx, &new)?;
+            drafts::save(ctx, &draft(own, "Own"))?;
+            drafts::save(ctx, &draft(sub, "Sub"))
+        })
+        .unwrap();
+    assert_eq!(
+        peer.store.read(drafts::list).unwrap(),
+        [draft(own, "Own"), draft(sub, "Sub")]
+    );
+    let kept = peer
+        .store
+        .write_blocking(move |ctx| {
+            aitvaras_store::mirrors::delete_own(ctx, parent)?;
+            // A save that was on its way.
+            drafts::save(ctx, &draft(sub, "Sub"))
+        })
+        .unwrap();
+    assert!(!kept);
+    assert!(peer.store.read(drafts::list).unwrap().is_empty());
+}

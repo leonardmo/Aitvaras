@@ -218,5 +218,27 @@
     { "name": "Allowed, but its server isn't on yet", "status": "approved", "servers": ["enabled", "approved"], "waits": true },
     { "name": "Allowed, and every server is on", "status": "approved", "servers": ["enabled", "enabled"], "waits": false },
     { "name": "To answer, with a server that is on", "status": "pending", "servers": ["enabled"], "waits": true }
+  ],
+  "subchatList": [
+    {"name": "Subchats stand under their parent, the oldest first", "chats": [{"id": "b2", "parent": "a1", "state": "running"}, {"id": "c1", "state": "seen"}, {"id": "b1", "parent": "a1", "state": "finished"}, {"id": "a1", "state": "seen"}], "rows": ["c1", "a1", "> b1", "> b2"]},
+    {"name": "Folded, the parent has their number and shows the most urgent one", "chats": [{"id": "a1", "state": "running"}, {"id": "b1", "parent": "a1", "state": "running"}, {"id": "b2", "parent": "a1", "state": "needsYou"}], "folded": ["a1"], "rows": ["a1 (2)"], "status": "Subchat needs you: b2"},
+    {"name": "Folded, its own status stays when no subchat is more urgent", "chats": [{"id": "a1", "state": "needsYou"}, {"id": "b1", "parent": "a1", "state": "running"}], "folded": ["a1"], "rows": ["a1 (1)"]},
+    {"name": "They don't count towards the five, and a parent shows while one of them runs", "chats": [{"id": "b1", "parent": "a7", "state": "running"}, {"id": "a1", "state": "seen"}, {"id": "a2", "state": "seen"}, {"id": "a3", "state": "seen"}, {"id": "a4", "state": "seen"}, {"id": "a5", "state": "seen"}, {"id": "a6", "state": "seen"}, {"id": "a7", "state": "seen"}, {"id": "b2", "parent": "a6", "state": "seen"}], "rows": ["a1", "a2", "a3", "a4", "a5", "a7", "> b1"]},
+    {"name": "A parent that is archived or out of reach doesn't hide them", "chats": [{"id": "b1", "parent": "a1", "state": "running"}, {"id": "a1", "state": "seen", "archived": true}, {"id": "b2", "parent": "gone", "state": "seen"}], "rows": ["b1", "b2"]},
+    {"name": "An archived subchat is with the archived ones", "chats": [{"id": "a1", "state": "seen"}, {"id": "b1", "parent": "a1", "state": "seen", "archived": true}], "rows": ["a1"]}
+  ],
+  "strip": [
+    {"name": "One line for all, with the most urgent words last", "subchats": [{"id": "b1", "state": "running", "urgency": 3}, {"id": "b2", "state": "needsYou", "urgency": 0}, {"id": "b3", "state": "running", "urgency": 3}], "title": "3 subchats, 2 running, 1 needs you", "shown": ["b2", "b1", "b3"], "more": null, "stopAll": true},
+    {"name": "At most three rows, the most urgent first", "subchats": [{"id": "b1", "state": "running", "urgency": 3}, {"id": "b2", "state": "finished", "urgency": 4}, {"id": "b3", "state": "running", "urgency": 3}, {"id": "b4", "state": "failed", "urgency": 1}, {"id": "b5", "state": "needsYou", "urgency": 0}], "title": "5 subchats, 2 running, 1 finished, 1 failed, 1 needs you", "shown": ["b5", "b4", "b1"], "more": "2 more", "stopAll": true},
+    {"name": "Nothing to stop once none runs or waits", "subchats": [{"id": "b1", "state": "finished", "urgency": 4}], "title": "1 subchat, 1 finished", "shown": ["b1"], "more": null, "stopAll": false},
+    {"name": "One that is stuck still runs", "subchats": [{"id": "b1", "state": "running", "stuck": true, "urgency": 2}], "title": "1 subchat, 1 running", "shown": ["b1"], "more": null, "stopAll": true}
+  ],
+  "starts": [
+    {"name": "A proposed subchat asks", "state": "draft", "title": "Start a subchat?", "waits": true},
+    {"name": "Its device is away", "state": "waiting", "title": "Waiting for Home server", "button": "Cancel", "waits": false},
+    {"name": "Its device starts it", "state": "starting", "title": "Starting on Home server", "waits": false},
+    {"name": "Started, with its title", "state": "started", "subchat": "Check the migration", "title": "Started: Check the migration", "button": "Open", "waits": false},
+    {"name": "Started, and not in the list yet", "state": "started", "title": "Started a subchat", "button": "Open", "waits": false},
+    {"name": "It couldn't start", "state": "failed", "title": "Couldn't start. Its device, agent or model may no longer be available", "button": "Dismiss", "waits": false}
   ]
 }

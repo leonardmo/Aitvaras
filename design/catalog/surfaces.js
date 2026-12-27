@@ -222,7 +222,7 @@ const inventory = [
     ['Sidebar with projects and chats', C, 'shell', 'in the app'],
     ['Row marks: copy, other device, offline, moving, kept awake', N, 'rows', 'in the app'],
     ['Archived chats, project menu, chat menu, rename, new project', N, 'rows', 'in the app'],
-    ['Subchats: sidebar, strip above the composer, cards in the parent', N, 'subchats', 'planned'],
+    ['Subchats: sidebar, strip above the composer, cards in the parent', N, 'subchats', 'in the app'],
     ['Chat header: agent, device, branch, “Outside the sandbox”, “Local models only”', N, 'header', 'in the app'],
     ['Error bar, notifications, “needs an update”, sign-in finished page', N, 'notices', 'in the app'],
   ]],

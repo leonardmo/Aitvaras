@@ -290,9 +290,10 @@ costs no tokens.
   row's height.
 - **At most three rows,** the most urgent first; then "2 more" opens the rest in
   place. The order changes only when a status does.
-- **Folded** to one line by its chevron: "3 subchats, 2 running, 1 needs you". The
-  choice is kept per chat.
-- **Stop All** (plain, at the right of the strip's first line) while one runs. It
+- **Folded** to one line by its chevron: "3 subchats, 2 running, 1 needs you", in
+  the order running, finished, failed, needs you, without what is zero. The choice
+  is kept per chat.
+- **Stop All** (plain, at the right of the strip's first line) while one runs or waits for the user. It
   stops this chat too and cancels starts that still wait for a device. The composer's own Stop stops this chat only.
 - A finished one leaves once the user opened it, or with the ✕ on its row. When the
   last one leaves, the strip goes.
