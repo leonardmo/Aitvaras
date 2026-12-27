@@ -979,7 +979,8 @@ struct CodexProtocol {
     denied: HashMap<String, String>,
     items: HashMap<String, Value>,
     completed_items: HashSet<String>,
-    /// Commands that run. One can outlive its turn, and ends with the CLI.
+    /// Commands that run, and the threads of subagents that work. They can
+    /// outlive the turn, and end with the CLI.
     running: HashSet<String>,
     streamed_reasoning: HashSet<String>,
     /// The summary part that streamed last: each is a heading of its own.
@@ -1064,7 +1065,10 @@ impl CodexProtocol {
         }
         let without_answer = outcome == TurnOutcome::Completed && turn.after_tool;
         self.pending.clear();
-        self.requests.clear();
+        // Never approved, so never run, and its end isn't told.
+        for call in self.requests.drain().filter_map(|(_, asks)| asks.call) {
+            self.running.remove(&call);
+        }
         self.items.clear();
         out.events.push(AgentEvent::TurnEnded {
             inputs,
@@ -1519,11 +1523,33 @@ impl CodexProtocol {
                 .is_some_and(|turn| turn.id.as_deref().is_none_or(|current| current == id))
     }
 
+    /// News from a subagent's thread: only whether it works.
+    fn subagent(&mut self, method: &str, params: &Value) {
+        let item = &params["item"];
+        let command = (item["type"] == "commandExecution")
+            .then(|| item["id"].as_str())
+            .flatten();
+        let (id, runs) = match method {
+            "turn/started" => (params["threadId"].as_str(), true),
+            "turn/completed" => (params["threadId"].as_str(), false),
+            "item/started" => (command, true),
+            "item/completed" => (command, false),
+            _ => return,
+        };
+        let Some(id) = id else { return };
+        if runs {
+            self.running.insert(id.to_owned());
+        } else {
+            self.running.remove(id);
+        }
+    }
+
     fn notification(&mut self, method: &str, params: &Value, out: &mut Out) {
         if params["threadId"]
             .as_str()
             .is_some_and(|thread| Some(thread) != self.thread.as_deref())
         {
+            self.subagent(method, params);
             return;
         }
         if (params["item"]["type"] == "contextCompaction" || method == "thread/compacted")

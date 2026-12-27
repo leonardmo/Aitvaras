@@ -1115,6 +1115,38 @@ async fn a_command_that_outlives_its_turn_is_background_work() {
     );
     frames.push(item("item/completed", "commandExecution"));
     assert!(!after_start(Codex, frames).await.works_in_background());
+
+    // A subagent works on in its own thread after the call that started it.
+    let child = |method: &str| {
+        json!({ "method": method, "params": { "threadId": "child",
+            "turn": { "id": "c-t1", "status": "completed" } } })
+    };
+    let mut frames = vec![
+        turn("turn/started", "t1", "inProgress"),
+        item("item/started", "collabAgentToolCall"),
+        item("item/completed", "collabAgentToolCall"),
+        child("turn/started"),
+        turn("turn/completed", "t1", "failed"),
+    ];
+    assert!(
+        after_start(Codex, frames.clone())
+            .await
+            .works_in_background()
+    );
+    frames.push(child("turn/completed"));
+    assert!(!after_start(Codex, frames).await.works_in_background());
+
+    // Stopped at its card, a command never ran.
+    let asks = json!({ "id": 99, "method": "item/commandExecution/requestApproval",
+        "params": { "turnId": "t1", "itemId": "c1", "command": "make" } });
+    let frames = vec![
+        turn("turn/started", "t1", "inProgress"),
+        item("item/started", "commandExecution"),
+        asks,
+        turn("turn/completed", "t1", "interrupted"),
+    ];
+    assert!(!after_start(Codex, frames).await.works_in_background());
+
     // A search never outlives it, also when its end got lost.
     let search = after_start(Codex, two_turns("webSearch")).await;
     assert!(!search.works_in_background());
