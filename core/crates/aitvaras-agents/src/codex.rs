@@ -686,6 +686,7 @@ impl Agent for CodexAdapter {
         };
         self.link.with(|p| {
             p.thread = Some(thread.clone());
+            p.model = result["model"].as_str().map(String::from);
             p.commands = commands;
         });
         self.link.emit([
@@ -969,6 +970,8 @@ struct Turn {
 struct CodexProtocol {
     /// What this process reported so far, to name the one a turn stops at.
     limits: UsageLimits,
+    /// The model it runs, by what the CLI said at the start.
+    model: Option<String>,
     thread: Option<String>,
     /// The thread the CLI named last, which may not be `thread` yet.
     named: Option<String>,
@@ -1404,7 +1407,7 @@ impl CodexProtocol {
             _ => {
                 let error = &turn["error"];
                 let limit = |resets_at: Option<u64>| {
-                    let reached = self.limits.reached(resets_at);
+                    let reached = self.limits.reached(resets_at, self.model.as_deref());
                     TurnOutcome::UsageLimit {
                         resets_at: resets_at.or(reached.and_then(|limit| limit.resets_at)),
                         limit: reached.map(UsageLimit::stop_name),

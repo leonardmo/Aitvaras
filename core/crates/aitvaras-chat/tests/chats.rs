@@ -140,14 +140,16 @@ async fn usage_limits_are_kept_from_a_recording() {
                 };
                 if frame["type"] == "rate_limit_event" {
                     let windows = &mut frame["rate_limit_info"]["unifiedWindows"];
-                    windows["five_hour"] = json!({ "utilization": five_hour, "resetsAt": 1000 });
-                    windows["seven_day"] = json!({ "utilization": weekly, "resetsAt": 2000 });
+                    windows["five_hour"] =
+                        json!({ "utilization": five_hour, "resetsAt": 4_000_001_000_u64 });
+                    windows["seven_day"] =
+                        json!({ "utilization": weekly, "resetsAt": 4_000_002_000_u64 });
                 } else if frame["method"] == "account/rateLimits/updated" {
                     let limits = &mut frame["params"]["rateLimits"];
                     limits["primary"]["usedPercent"] = five_hour;
-                    limits["primary"]["resetsAt"] = json!(1000);
+                    limits["primary"]["resetsAt"] = json!(4_000_001_000_u64);
                     limits["secondary"]["usedPercent"] = weekly;
-                    limits["secondary"]["resetsAt"] = json!(2000);
+                    limits["secondary"]["resetsAt"] = json!(4_000_002_000_u64);
                 }
             }
             let launcher = ReplayLauncher::with_fixture(kind, "plain", &fixture);
@@ -171,8 +173,8 @@ async fn usage_limits_are_kept_from_a_recording() {
                 [UsageLimit::window(FIVE_HOURS, 7.0, None), None]
             } else {
                 [
-                    UsageLimit::window(FIVE_HOURS, 29.0, Some(1000)),
-                    UsageLimit::window(WEEK, 40.0, Some(2000)),
+                    UsageLimit::window(FIVE_HOURS, 29.0, Some(4_000_001_000)),
+                    UsageLimit::window(WEEK, 40.0, Some(4_000_002_000)),
                 ]
             }
             .into_iter()

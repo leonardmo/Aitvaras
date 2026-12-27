@@ -832,6 +832,7 @@ impl CliLauncher {
                 claude::ClaudeAdapter::new(transport, &spec.cwd, spec.profile.home.clone())
                     .with_edit_hook(hook)
                     .with_policy(spec.policy)
+                    .with_one_shot(spec.one_shot)
                     .with_instructions(spec.instructions.as_deref())
                     .with_mcp_reach(spec.mcp_reach()),
             ),

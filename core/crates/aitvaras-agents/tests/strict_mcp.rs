@@ -56,6 +56,24 @@ fn claude_sink() -> Arc<Sink> {
     }))
 }
 
+/// A chat asks for its usage limits at the start; a one-shot run, such as a
+/// review of one call, never does.
+#[tokio::test]
+async fn only_a_chat_asks_for_its_limits() {
+    for (one_shot, asked) in [(false, 1), (true, 0)] {
+        let sink = claude_sink();
+        let agent = ClaudeAdapter::new(sink.clone(), PROJECT, None).with_one_shot(one_shot);
+        agent.start(SessionStart::New).await.expect("start");
+        agent.shutdown().await;
+        let questions = sink
+            .sent()
+            .iter()
+            .filter(|frame| frame["request"]["subtype"] == "get_usage")
+            .count();
+        assert_eq!(questions, asked);
+    }
+}
+
 async fn claude_toggled(reach: McpReach) -> Vec<String> {
     let sink = claude_sink();
     let agent = ClaudeAdapter::new(sink.clone(), PROJECT, None).with_mcp_reach(reach);

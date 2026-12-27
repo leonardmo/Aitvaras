@@ -425,7 +425,7 @@ private fun ModelFace(settings: RunSettings, words: ModelWords) {
         Layout({
             Text(words.model, color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style)
             Text(words.account?.let { " · $it" }.orEmpty(), Modifier.widthIn(max = T.Composer.accountMax), color = T.Color.Text.secondary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style)
-            Text(effort?.let { ", $it" }.orEmpty(), color = T.Color.Text.primary(), maxLines = 1, style = style)
+            Text(effort?.let { ", $it" }.orEmpty(), color = T.Color.Text.secondary(), maxLines = 1, style = style)
         }) { parts, room ->
             val (account, level) = parts.drop(1).map { it.measure(Constraints()) }
             val whole = parts[0].maxIntrinsicWidth(Constraints.Infinity)

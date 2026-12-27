@@ -12,7 +12,7 @@ pub const WEEK: u64 = 7 * DAY;
 const NAME: usize = 40;
 const SHORT_NAME: usize = 12;
 /// More limits than any subscription has.
-const MOST: usize = 20;
+pub const MOST_LIMITS: usize = 20;
 
 /// Outside text as one plain line of at most `most` characters: no control
 /// characters, nothing invisible, nothing that turns the text around.
@@ -59,6 +59,20 @@ fn cut(text: &str, most: usize) -> String {
     }
     let kept: String = text.chars().take(most.saturating_sub(1)).collect();
     format!("{}…", kept.trim_end())
+}
+
+/// Whether the limit called `name` counts for `model`: its words are in the
+/// model's id or name, one after the other.
+pub fn names_model(name: &str, model: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let (name, model) = (words(name), words(model));
+    !name.is_empty() && model.windows(name.len()).any(|part| part == name)
 }
 
 /// One limit of an account and how much of it is used.
@@ -259,7 +273,7 @@ impl FromIterator<UsageLimit> for UsageLimits {
     /// Some of an account's limits. Two with the same id both stay.
     fn from_iter<I: IntoIterator<Item = UsageLimit>>(limits: I) -> Self {
         let mut all: Vec<UsageLimit> = Vec::new();
-        for mut limit in limits.into_iter().take(MOST) {
+        for mut limit in limits.into_iter().take(MOST_LIMITS) {
             let base = limit.id.clone();
             let mut next = 2;
             while all.iter().any(|known| known.id == limit.id) {
@@ -302,7 +316,8 @@ impl UsageLimits {
     /// These limits with what `newer` says. One it doesn't mention stays as
     /// it was, unless `newer` is the whole list or `now` (Unix seconds) is
     /// past the reset of one that isn't a window of the account: nothing
-    /// says whether that one still exists.
+    /// says whether that one still exists. The same for a window of the
+    /// account that wasn't renewed for its whole length while others were.
     pub fn updated(self, newer: UsageLimits, now: u64) -> UsageLimits {
         if newer.complete && !newer.is_empty() {
             return UsageLimits {
@@ -311,14 +326,22 @@ impl UsageLimits {
             };
         }
         let mut limits = self.limits;
+        let others = newer.limits.iter().any(UsageLimit::is_account_window);
         limits.retain(|limit| {
-            limit.is_account_window() || limit.resets_at.is_none_or(|resets| resets > now)
+            let spare = match limit.length {
+                Some(length) if limit.is_account_window() && others => length,
+                _ if limit.is_account_window() => return true,
+                _ => 0,
+            };
+            limit
+                .resets_at
+                .is_none_or(|resets| resets.saturating_add(spare) > now)
         });
         for limit in newer.limits {
             let known = limits.iter().position(|known| known.id == limit.id);
             match known {
                 Some(at) => limits[at] = limit,
-                None if limits.len() < MOST => limits.push(limit),
+                None if limits.len() < MOST_LIMITS => limits.push(limit),
                 None => {}
             }
         }
@@ -330,11 +353,16 @@ impl UsageLimits {
     }
 
     /// The limit a turn stopped at: the one that resets at `resets_at`, or
-    /// without that the only one that is used up.
-    pub fn reached(&self, resets_at: Option<u64>) -> Option<&UsageLimit> {
+    /// without that the only one that is used up, of the account's and those
+    /// for `model`.
+    pub fn reached(&self, resets_at: Option<u64>, model: Option<&str>) -> Option<&UsageLimit> {
+        let counts = |limit: &UsageLimit| match (&limit.model, model) {
+            (Some(name), Some(model)) => names_model(name, model),
+            _ => true,
+        };
         let mut found = self.limits.iter().filter(|limit| match resets_at {
             Some(at) => limit.resets_at == Some(at),
-            None => limit.used_percent >= 100,
+            None => limit.used_percent >= 100 && counts(limit),
         });
         found.next().filter(|_| found.next().is_none())
     }
@@ -424,6 +452,25 @@ mod tests {
         assert_ne!(both.limits[0].id, both.limits[1].id);
     }
 
+    /// The plan has another window now. One that is only between two uses
+    /// stays, and so does one while nothing else is heard of.
+    #[test]
+    fn a_window_of_the_account_that_is_gone_goes() {
+        let month = 30 * DAY;
+        let at = 1_000;
+        let known: UsageLimits = UsageLimit::window(month, 80.0, Some(at))
+            .into_iter()
+            .collect();
+        let after = |newer: &UsageLimits, now| known.clone().updated(newer.clone(), now).limits;
+        let week: UsageLimits = [window(WEEK, 1.0)].into_iter().collect();
+        assert_eq!(after(&week, at + month - 1).len(), 2);
+        assert_eq!(after(&week, at + month), week.limits);
+        let opus: UsageLimits = UsageLimit::of_model("Opus", 1.0, None, None)
+            .into_iter()
+            .collect();
+        assert_eq!(after(&opus, at + month).len(), 2);
+    }
+
     #[test]
     fn what_was_stored_before_the_list_still_reads() {
         let old = r#"{"five_hour":{"used_percent":7,"resets_at":null},"weekly":null}"#;
@@ -443,10 +490,14 @@ mod tests {
         let limits: UsageLimits = [window(FIVE_HOURS, 30.0), weekly.clone()]
             .into_iter()
             .collect();
-        assert_eq!(limits.reached(None), Some(&weekly));
-        assert_eq!(limits.reached(Some(9)), Some(&weekly));
-        assert_eq!(limits.reached(Some(10)), None);
+        assert_eq!(limits.reached(None, None), Some(&weekly));
+        assert_eq!(limits.reached(Some(9), None), Some(&weekly));
+        assert_eq!(limits.reached(Some(10), None), None);
         let both: UsageLimits = [window(FIVE_HOURS, 100.0), weekly].into_iter().collect();
-        assert_eq!(both.reached(None), None, "either could be it");
+        assert_eq!(both.reached(None, None), None, "either could be it");
+        let spark = UsageLimit::of_model("Spark", 100.0, Some(5), None).unwrap();
+        let own: UsageLimits = [spark.clone()].into_iter().collect();
+        assert_eq!(own.reached(None, Some("gpt-5.3-spark")), Some(&spark));
+        assert_eq!(own.reached(None, Some("gpt-6.2-sol")), None);
     }
 }

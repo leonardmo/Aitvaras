@@ -330,6 +330,12 @@ impl ClaudeAdapter {
         self
     }
 
+    /// The process is for one short question (`LaunchSpec::one_shot`).
+    pub fn with_one_shot(self, one_shot: bool) -> Self {
+        self.link.with(|p| p.one_shot = one_shot);
+        self
+    }
+
     /// Replace the file check used for `@file` mentions and command files.
     pub fn with_file_probe(mut self, probe: FileProbe) -> Self {
         self.is_file = probe;
@@ -872,6 +878,7 @@ struct ClaudeProtocol {
     tells_tasks: bool,
     refused: bool,
     lockdown: bool,
+    one_shot: bool,
     usage: Asking,
     /// Origins of the CLI's MCP servers, from `mcp_status` at start.
     origins: HashMap<String, McpOrigin>,
@@ -879,9 +886,9 @@ struct ClaudeProtocol {
 
 impl ClaudeProtocol {
     /// The frame that asks for the account's limits, when it's time to. A
-    /// locked-down run is one short question that no one watches.
+    /// one-shot run, such as a review, is over soon and no one watches it.
     fn ask_usage(&mut self) -> Option<Value> {
-        if self.lockdown || self.refused {
+        if self.one_shot || self.refused {
             return None;
         }
         self.usage.question()
@@ -2106,8 +2113,8 @@ mod edit_checks {
         protocol.on_frame(answer(&question, "error"), &mut out);
         assert!(out.events.is_empty() && out.frames.is_empty());
 
-        protocol.lockdown = true;
         tokio::time::advance(Duration::from_secs(61)).await;
+        protocol.refused = true;
         assert!(protocol.ask_usage().is_none());
     }
 

@@ -25,8 +25,8 @@ pub(crate) struct Asking {
     open: Option<String>,
     last: Option<Instant>,
     failed: u32,
-    /// It listed every limit, so an event has nothing to add but the
-    /// account's own windows.
+    /// It listed every limit, so while it answers, an event has nothing to
+    /// add but the account's own windows.
     answered: bool,
 }
 
@@ -66,6 +66,7 @@ impl Asking {
 
     /// The limits in a `rate_limit_event`'s info.
     pub fn in_event(&self, info: &Value) -> UsageLimits {
+        let answers = self.answered && self.failed < TRIES;
         info["unifiedWindows"]
             .as_object()
             .into_iter()
@@ -75,7 +76,7 @@ impl Asking {
                 let percent = window["utilization"].as_f64()? * 100.0;
                 by_key(key, percent, window["resetsAt"].as_u64())
             })
-            .filter(|limit| !self.answered || limit.is_account_window())
+            .filter(|limit| !answers || limit.is_account_window())
             .collect()
     }
 }
@@ -363,6 +364,19 @@ mod tests {
             assert!(asking.answer(&id, &refused).unwrap().is_none());
         }
         tokio::time::advance(PAUSE).await;
+        assert!(asking.question().is_none());
+        // So the events count again, with the limits of single models.
+        let info = json!({ "unifiedWindows": { "seven_day_opus": { "utilization": 0.97 } } });
+        assert_eq!(asking.in_event(&info).limits.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn silence_counts_as_a_refusal() {
+        let mut asking = Asking::default();
+        for _ in 0..=TRIES {
+            assert!(asking.question().is_some());
+            tokio::time::advance(PAUSE).await;
+        }
         assert!(asking.question().is_none());
     }
 
