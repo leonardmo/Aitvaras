@@ -757,8 +757,8 @@ that of the project used last.
   - **Never** while a tool call runs (a subagent is one), a card waits, the Auto
     reviewer decides or the context is summarized. The 20 seconds begin again
     after it.
-  - **Work in the background** (a command or subagent that goes on without its
-    call) ends with the agent's process. So the chat doesn't go on by itself:
+  - **Work in the background** (a command or subagent that goes on after its
+    call or its turn) ends with the agent's process. So the chat doesn't go on by itself:
     after the 20 seconds the panel shows "No sign of life" with **Stop and
     continue**, and one notification says why. A turn that failed keeps its
     stopped row.

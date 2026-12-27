@@ -1063,3 +1063,72 @@ async fn a_resumed_codex_thread_is_no_answer() {
     assert!(agent.last_sign().is_some());
     assert!(agent.last_answer().is_none());
 }
+
+/// `fixture` up to the first message, followed by `frames`.
+async fn after_start(kind: AgentKind, frames: Vec<Value>) -> Box<dyn Agent> {
+    use aitvaras_testkit::fixture::{Entry, Fixture};
+
+    let (name, scenario) = match kind {
+        Claude => ("claude", "live-output"),
+        _ => ("codex", "live-output"),
+    };
+    let mut fixture = Fixture::named(name, scenario);
+    let message = fixture
+        .entries
+        .iter()
+        .position(|entry| {
+            matches!(entry, Entry::Send(frame) if frame["method"] == "turn/start" || frame["type"] == "user")
+        })
+        .expect("the first message");
+    fixture.entries.truncate(message);
+    fixture.entries.extend(frames.into_iter().map(Entry::Recv));
+    let policy = scenario::find(kind, scenario).expect("the scenario").policy;
+    let (agent, replay) = common::adapter(kind, &fixture, policy, &[]);
+    agent.start(SessionStart::New).await.expect("the start");
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    assert_eq!(replay.problems(), Vec::<String>::new());
+    agent
+}
+
+/// Such work ends with the process, so nothing restarts it by itself
+/// (chat.md, "After a network outage").
+#[tokio::test(start_paused = true)]
+async fn a_command_that_outlives_its_turn_is_background_work() {
+    let turn = |method: &str, id: &str, status: &str| json!({ "method": method, "params": { "turn": { "id": id, "status": status } } });
+    let item = |method: &str, kind: &str| {
+        json!({ "method": method, "params": { "turnId": "t1", "item": {
+            "id": "c1", "type": kind, "command": "make", "status": "inProgress" } } })
+    };
+    let two_turns = |kind: &str| {
+        vec![
+            turn("turn/started", "t1", "inProgress"),
+            item("item/started", kind),
+            turn("turn/completed", "t1", "completed"),
+            turn("turn/started", "t2", "inProgress"),
+        ]
+    };
+    let mut frames = two_turns("commandExecution");
+    assert!(
+        after_start(Codex, frames.clone())
+            .await
+            .works_in_background()
+    );
+    frames.push(item("item/completed", "commandExecution"));
+    assert!(!after_start(Codex, frames).await.works_in_background());
+    // A search never outlives it, also when its end got lost.
+    let search = after_start(Codex, two_turns("webSearch")).await;
+    assert!(!search.works_in_background());
+
+    let task = |subtype: &str| {
+        json!({ "type": "system", "subtype": subtype, "task_id": "b1", "tool_use_id": "c1",
+            "is_backgrounded": true })
+    };
+    let mut frames = vec![task("task_started")];
+    assert!(
+        after_start(Claude, frames.clone())
+            .await
+            .works_in_background()
+    );
+    frames.push(task("task_notification"));
+    assert!(!after_start(Claude, frames).await.works_in_background());
+}

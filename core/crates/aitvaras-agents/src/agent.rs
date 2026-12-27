@@ -134,8 +134,8 @@ pub trait Agent: Send + Sync {
     fn last_answer(&self) -> Option<tokio::time::Instant> {
         None
     }
-    /// Whether commands or subagents go on without their call. They end with
-    /// the process.
+    /// Whether commands or subagents may go on after their call or their
+    /// turn. They end with the process.
     fn works_in_background(&self) -> bool {
         false
     }

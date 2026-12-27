@@ -3884,6 +3884,12 @@ async fn a_turn_the_outage_ended_goes_on_unless_the_user_acts_first() {
     for stops in [false, true] {
         let (s, fake, chat, network) = outage_chat().await;
         network.set(0);
+        // The outage cut it off, so its end never comes.
+        fake.latest().emit(AgentEvent::ToolStarted {
+            call: "search".into(),
+            name: "web_search".into(),
+            input: serde_json::Value::Null,
+        });
         fail(&fake);
         assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Failed);
         s.wait_until("it to wait", |s| {

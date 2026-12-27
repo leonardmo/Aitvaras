@@ -263,8 +263,7 @@ impl ChatService {
         if pulse.outage.offline.is_none() && network.route().is_none() {
             pulse.outage.news(News::Lost, Instant::now());
         }
-        // A call that goes on without its turn is background work, too.
-        !pulse.outage.stopped && !pulse.runs_call() && pulse.outage.explains(*failure)
+        !pulse.outage.stopped && pulse.outage.explains(*failure)
     }
 
     pub(super) async fn hold_failed(&self, session: &Session, opened: Option<u64>) {

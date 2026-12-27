@@ -178,10 +178,6 @@ impl Pulse {
         busy || self.compacting || !self.calls.is_empty()
     }
 
-    pub(super) fn runs_call(&self) -> bool {
-        !self.calls.is_empty()
-    }
-
     /// What an outage asks for now.
     pub(super) fn reconnect(&mut self, busy: bool, after: Duration, now: Instant) -> Step {
         if self.life.is_some() && self.waits(busy) {

@@ -734,6 +734,10 @@ impl Agent for CodexAdapter {
         self.link.last_answer()
     }
 
+    fn works_in_background(&self) -> bool {
+        self.link.with(|p| !p.running.is_empty())
+    }
+
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
         let pending = self
             .link
@@ -975,6 +979,8 @@ struct CodexProtocol {
     denied: HashMap<String, String>,
     items: HashMap<String, Value>,
     completed_items: HashSet<String>,
+    /// Commands that run. One can outlive its turn, and ends with the CLI.
+    running: HashSet<String>,
     streamed_reasoning: HashSet<String>,
     /// The summary part that streamed last: each is a heading of its own.
     reasoning_part: Option<(String, u64)>,
@@ -1200,6 +1206,9 @@ impl CodexProtocol {
         }
         if TOOL_ITEMS.contains(&kind) {
             self.items.insert(id.to_owned(), item.clone());
+            if kind == "commandExecution" && !self.completed_items.contains(id) {
+                self.running.insert(id.to_owned());
+            }
             let (name, input) = tool_view(item);
             out.events.push(AgentEvent::ToolStarted {
                 call: id.to_owned(),
@@ -1213,6 +1222,7 @@ impl CodexProtocol {
         let Some(id) = item["id"].as_str() else {
             return;
         };
+        self.running.remove(id);
         if !self.completed_items.insert(id.to_owned()) {
             return;
         }
