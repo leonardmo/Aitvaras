@@ -129,7 +129,7 @@ const settingsPages = {
     <p class="label">An allowed command can still do anything the sandbox allows: the agent can change the files it runs.</p>
     ${btn('Allow Command…')}`,
   mac: () => `<h3>This Mac</h3>
-    ${group('Name', row('Name', 'What your other devices call it. Empty: its name in the system settings.', field('Studio Mac', '', 'short')))}
+    ${group('Name', row('Name', 'What your other devices call it. Empty: its name in the system settings.', field('Studio Mac')))}
     ${group('', row('Aitvaras 1.4 is ready', 'You have 1.3', btn('Update', 'primary')), row('Update on its own', 'When no chat is running', sw(false)))}
     ${agents()}
     ${modelServers()}

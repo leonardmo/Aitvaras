@@ -678,3 +678,40 @@ fn a_new_key_forgets_nothing() {
         .unwrap();
     assert!(mac.store.read(forgotten).unwrap().is_empty());
 }
+
+/// A device names itself, and only itself: an older name sent again, one
+/// another device signed, or one with a changed text counts for nothing,
+/// and a name never changes what the device is.
+#[test]
+fn only_a_devices_own_newest_word_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 1, (MAC, Screen), &[(PHONE, Screen), (SERVER, Server)]);
+    let called = |name: &str, key: u8, role, signer: u8, at_ms| {
+        sign(Signed::new(Role, &id(key), role, name, &id(signer), at_ms))
+    };
+    let shown = |n: u8| {
+        let device = mac.store.read(|conn| accepted(conn, &id(n))).unwrap();
+        device.map(|d| (d.name, d.role)).unwrap()
+    };
+    let first = called("My phone", PHONE, Screen, PHONE, 10);
+    arrive(&mac, std::slice::from_ref(&first));
+    assert_eq!(shown(PHONE), ("My phone".to_owned(), Some(Screen)));
+    arrive(&mac, &[called("Travel phone", PHONE, Screen, PHONE, 20)]);
+    assert_eq!(shown(PHONE).0, "Travel phone");
+
+    let mut changed = called("Travel phone", PHONE, Screen, PHONE, 30);
+    changed.name = "Work Mac".to_owned();
+    arrive(
+        &mac,
+        &[
+            first,
+            called("Work Mac", PHONE, Screen, SERVER, 40),
+            changed,
+        ],
+    );
+    assert_eq!(shown(PHONE).0, "Travel phone");
+
+    // A server that says it has a screen, to be allowed to answer.
+    arrive(&mac, &[called("Server", SERVER, Screen, SERVER, 50)]);
+    assert_eq!(shown(SERVER).1, Some(Server));
+}
