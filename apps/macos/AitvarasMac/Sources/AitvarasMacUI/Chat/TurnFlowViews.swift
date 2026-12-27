@@ -350,7 +350,7 @@ struct StopRow: View {
                     .foregroundStyle(AitvarasTokens.Color.State.stopped)
                     .accessibilityHidden(true)
                 if let limit = stop.usageLimit {
-                    Text(Self.limitTitle(limit))
+                    Text(Self.limitTitle(limit, reason: stop.reason))
                         .font(.aitvaras(.footnote, weight: .semibold))
                         .foregroundStyle(AitvarasTokens.Color.Text.primary)
                 } else {
@@ -411,11 +411,12 @@ struct StopRow: View {
         .accessibilityLabel(stop.usageLimit == nil ? "Stopped turn" : "Usage limit")
     }
 
-    /// "Usage limit reached. It resets at 16:00."
-    static func limitTitle(_ limit: UsageLimitOptions) -> String {
-        guard let ms = limit.continuesAtMs else { return "Usage limit reached." }
+    /// "Weekly limit reached. It resets at 16:00."
+    static func limitTitle(_ limit: UsageLimitOptions, reason: String) -> String {
+        let reached = reason.isEmpty ? "Usage limit reached" : reason
+        guard let ms = limit.continuesAtMs else { return "\(reached)." }
         let at = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
-        return "Usage limit reached. It resets at \(at.formatted(date: .omitted, time: .shortened))."
+        return "\(reached). It resets at \(at.formatted(date: .omitted, time: .shortened))."
     }
 
     private func act(_ action: TurnAction) {

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use aitvaras_agents::AgentKind::{Claude, Codex};
 use aitvaras_agents::claude::ClaudeAdapter;
 use aitvaras_agents::codex::CodexAdapter;
+use aitvaras_agents::launch::{LaunchSpec, Profile};
 use aitvaras_agents::transcript::{Row, ToolState};
 use aitvaras_agents::{
     Agent, AgentEvent, AgentKind, CatchUp, PermissionPolicy, SessionStart, ToolStatus, TurnInput,
@@ -419,10 +420,11 @@ async fn context_additions_count_the_utf8_sent_to_each_cli() {
     let catch_up = "Résumé.";
     for kind in [Claude, Codex] {
         let agent: Box<dyn Agent> = match kind {
-            Claude => Box::new(
-                ClaudeAdapter::new(claude_sink(), PROJECT, None)
-                    .with_instructions(Some(instructions)),
-            ),
+            Claude => {
+                let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
+                spec.instructions = Some(instructions.into());
+                Box::new(ClaudeAdapter::launched(claude_sink(), &spec, None))
+            }
             Codex => {
                 let mut spec = codex_spec(PermissionPolicy::Auto);
                 spec.instructions = Some(instructions.into());
@@ -607,7 +609,10 @@ async fn codex_counts_plan_follow_through_after_pre_turn_compaction() {
 /// so auto-continue can offer itself.
 #[tokio::test(start_paused = true)]
 async fn usage_limit_stops() {
-    for (kind, resets_at) in [(Claude, Some(1_796_241_600)), (Codex, None)] {
+    for (kind, resets_at, limit) in [
+        (Claude, Some(1_796_241_600), Some("5-hour limit")),
+        (Codex, None, None),
+    ] {
         let scenario = Scenario {
             name: "usage-limit",
             agent: kind,
@@ -627,10 +632,67 @@ async fn usage_limit_stops() {
             turn_ends(&run.events),
             vec![(
                 vec![input_id(1)],
-                TurnOutcome::UsageLimit { resets_at },
+                TurnOutcome::UsageLimit {
+                    resets_at,
+                    limit: limit.map(str::to_owned)
+                },
                 false
             )],
             "{kind:?}"
+        );
+    }
+}
+
+/// Codex's stop doesn't say which limit it was. It takes the name of one
+/// that is used up now and counts for the chat's model, and no other.
+#[tokio::test(start_paused = true)]
+async fn a_codex_stop_is_named_after_a_limit_that_holds() {
+    use aitvaras_testkit::fixture::{Entry, Fixture};
+    use aitvaras_testkit::replay::{End, Replay};
+
+    let later = 4_000_000_000_u64;
+    let window = |resets_at: u64| {
+        json!({ "limitId": "codex",
+            "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": resets_at },
+            "secondary": { "usedPercent": 60, "windowDurationMins": 10080, "resetsAt": later } })
+    };
+    let own = |name: &str| {
+        json!({ "limitId": "own", "limitName": name,
+            "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": later } })
+    };
+    for (limits, expected) in [
+        (window(later), Some("5-hour limit")),
+        (window(1000), None),
+        // The recorded chat runs gpt-6-luna.
+        (own("Luna"), Some("Luna limit")),
+        (own("Spark"), None),
+    ] {
+        let mut fixture = Fixture::named("codex", "usage-limit");
+        let stop = fixture
+            .entries
+            .iter()
+            .position(|entry| matches!(entry, Entry::Recv(frame) if frame["method"] == "error"))
+            .unwrap();
+        let update = json!({ "method": "account/rateLimits/updated",
+            "params": { "rateLimits": limits } });
+        fixture.entries.insert(stop, Entry::Recv(update));
+        let replay = Arc::new(Replay::new(&fixture, End::Exit));
+        let agent = CodexAdapter::new(replay, codex_spec(PermissionPolicy::Auto));
+        agent.start(SessionStart::New).await.unwrap();
+        let input = TurnInput::text(input_id(1), "Reply with the single word: pong.");
+        agent.send(input).await.unwrap();
+        let outcome = loop {
+            let event = agent.next_event().await.unwrap();
+            if let AgentEvent::TurnEnded { outcome, .. } = event {
+                break outcome;
+            }
+        };
+        assert_eq!(
+            outcome,
+            TurnOutcome::UsageLimit {
+                resets_at: expected.map(|_| later),
+                limit: expected.map(str::to_owned),
+            }
         );
     }
 }

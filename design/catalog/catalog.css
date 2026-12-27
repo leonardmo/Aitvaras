@@ -266,6 +266,8 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 /* Only the spacer gives way, then long names. See fitComposer. */
 .composer .controls-row > * { flex: none; }
 .composer .controls-row > .chip:has(> .chip-name) { flex: 0 1 auto; }
+.chip-account, .chip-effort { color: var(--color-text-secondary); white-space: nowrap; } .chip-account { max-width: var(--composer-account-max); overflow: hidden; text-overflow: ellipsis; }
+.composer.no-effort .chip-effort, .composer.no-account .chip-account { display: none; }
 .composer .chip-name { flex: 0 1 auto; min-width: 0; overflow-x: clip; overflow-y: visible; text-overflow: ellipsis; }
 /* Room for Send while a turn runs, so typing changes nothing but Stop's place. */
 .composer .send-room { width: var(--composer-send-size); }

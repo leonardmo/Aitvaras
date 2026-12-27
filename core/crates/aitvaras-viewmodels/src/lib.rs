@@ -21,6 +21,7 @@
 pub mod access;
 mod accounts;
 mod activity;
+mod agent_choice;
 mod app_database;
 pub mod app_update;
 pub mod approvals;
@@ -84,6 +85,7 @@ pub use activity::{
     ActivityHit, ActivityListener, ActivityOutcome, ActivityPatch, ActivityRow, ActivitySearch,
     WindowRequest,
 };
+pub use agent_choice::{SwitchNote, account_label, switch_notes};
 pub use aitvaras_chat::Helper as GatewayHelper;
 pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
@@ -154,7 +156,7 @@ pub use turn_flow::{
     HandoverChoice, QueuedMessage, ReturnedMessage, SendTiming, StopActions, TurnAction,
     UsageLimitOptions,
 };
-pub use usage::{AgentUsage, UsageListener, UsagePatch, UsageWindow};
+pub use usage::{AgentUsage, UsageLimitView, UsageListener, UsagePatch, capsule_limits};
 pub use web_search::{
     SearchServiceChoice, SearchServiceKind, WEB_SEARCH_SERVICE_TOOL, WebSearchInput,
     WebSearchListener, WebSearchService, WebSearchView, search_service_choices,

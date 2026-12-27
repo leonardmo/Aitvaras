@@ -55,15 +55,21 @@ pub(super) fn turn_report(
         _ => None,
     });
     let (outcome, mut text) = match ended {
-        Some(TurnOutcome::UsageLimit { resets_at }) => (
-            Outcome::UsageLimit,
-            match resets_at {
-                Some(at) => format!(
-                    "Reached a usage limit. It goes on by itself when the limit resets (Unix time {at})."
+        Some(TurnOutcome::UsageLimit { resets_at, limit }) => {
+            let which = limit
+                .as_ref()
+                .map(|limit| format!(" ({limit})"))
+                .unwrap_or_default();
+            let when = resets_at
+                .map(|at| format!(" (Unix time {at})"))
+                .unwrap_or_default();
+            (
+                Outcome::UsageLimit,
+                format!(
+                    "Reached a usage limit{which}. It goes on by itself when the limit resets{when}."
                 ),
-                None => "Reached a usage limit. It goes on by itself when the limit resets.".into(),
-            },
-        ),
+            )
+        }
         Some(TurnOutcome::Failed(why)) => (
             Outcome::Failed,
             format!("The turn failed: {}.", reason(*why)),
@@ -693,6 +699,7 @@ mod tests {
         );
         let limit = ended(TurnOutcome::UsageLimit {
             resets_at: Some(12),
+            limit: Some("Weekly limit".into()),
         });
         assert_eq!(limit.outcome, Outcome::UsageLimit);
         assert!(limit.text.contains("(Unix time 12)"));

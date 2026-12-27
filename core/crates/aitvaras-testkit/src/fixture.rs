@@ -100,6 +100,17 @@ pub fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
 }
 
+/// Claude Code's question for the usage limits, or its answer. It is asked
+/// on the side, by the clock, and the answer is about the account, so
+/// recordings leave both out and a replay leaves the question open.
+pub fn is_aside(frame: &Value) -> bool {
+    let answered = &frame["response"]["request_id"];
+    frame["request"]["subtype"] == "get_usage"
+        || answered
+            .as_str()
+            .is_some_and(|id| id.starts_with("aitvaras-usage-"))
+}
+
 /// Whether `actual` contains everything `expected` lists. On a mismatch,
 /// the path of the first differing field.
 pub fn matches(expected: &Value, actual: &Value) -> Result<(), String> {

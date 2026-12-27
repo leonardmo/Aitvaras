@@ -254,6 +254,8 @@ object AitvarasTokens {
         val sendSize = 40.dp
         /** How far a long device or model name in the row is shortened before the usage folds. */
         val nameMin = 64.dp
+        /** How long an additional account's name in the Model chip may be. */
+        val accountMax = 96.dp
         /** The compact usage figure (mini capsule). */
         val usageMiniWidth = 64.dp
         /** Lower bound of the auto-grow limit (small windows). */

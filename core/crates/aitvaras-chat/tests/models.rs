@@ -262,7 +262,10 @@ async fn continue_with_another_agent_takes_that_agents_model() {
         .latest()
         .emit(aitvaras_agents::AgentEvent::TurnEnded {
             inputs: Vec::new(),
-            outcome: aitvaras_agents::TurnOutcome::UsageLimit { resets_at: None },
+            outcome: aitvaras_agents::TurnOutcome::UsageLimit {
+                resets_at: None,
+                limit: None,
+            },
             without_answer: false,
             fork_point: None,
         });

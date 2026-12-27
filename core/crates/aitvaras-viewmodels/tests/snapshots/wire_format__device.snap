@@ -53,7 +53,28 @@ expression: device
             "usedPercent": 58,
             "resetsMs": 1700000000000,
             "lengthMs": 604800000
-          }
+          },
+          "limits": [
+            {
+              "id": "window:604800",
+              "title": "Week",
+              "short": "W",
+              "wholeAccount": true,
+              "usedPercent": 58,
+              "resetsMs": 1700000000000,
+              "lengthMs": 604800000
+            },
+            {
+              "id": "model:opus",
+              "title": "Opus",
+              "short": "Opus",
+              "model": "Opus",
+              "wholeAccount": false,
+              "usedPercent": 20,
+              "resetsMs": null,
+              "lengthMs": null
+            }
+          ]
         }
       ],
       "accounts": [

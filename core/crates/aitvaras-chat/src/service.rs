@@ -3573,7 +3573,7 @@ impl ChatService {
                     *lock(&session.last_reset) = Some(resets_at);
                 }
                 if !limit.limits.is_empty() {
-                    let (agent, limits) = (session.backend.name(), limit.limits);
+                    let (agent, limits) = (session.backend.name(), limit.limits.clone());
                     // The figures are only shown: a failed write costs the
                     // turn nothing.
                     let _ = self

@@ -26,10 +26,10 @@ pub fn limits(conn: &Connection, agent: &str) -> Result<UsageLimits, StoreError>
         .unwrap_or_default())
 }
 
-/// Keeps `newer`. A window it doesn't have stays as it was.
+/// Keeps `newer` ([`UsageLimits::updated`]).
 pub fn record(ctx: &mut WriteCtx<'_>, agent: &str, newer: UsageLimits) -> Result<(), StoreError> {
     let before = limits(ctx.conn(), agent)?;
-    let after = before.updated(newer);
+    let after = before.clone().updated(newer, ctx.now_ms() / 1000);
     if after == before {
         return Ok(());
     }

@@ -17,15 +17,22 @@ enum ComposerSize {
 /// How much the composer's row shows; it steps down when there's no room.
 enum ComposerFold: CaseIterable {
     case full
+    /// The Model chip without its effort.
+    case noEffort
+    /// Also without the account's name. Only now long names are shortened.
+    case noAccount
     /// Usage and context in the mini capsule.
     case compactUsage
     /// Also the Device, Model and Mode chips in one pill of icons (L4).
     case compactChips
+
+    /// The usage capsule and the context pill, each by itself.
+    var hasWholeUsage: Bool { self != .compactUsage && self != .compactChips }
 }
 
-/// The composer's row: the chips, a gap, and the usage figures. Long device
-/// and model names give way first, down to `composer.nameMin`; then the
-/// first layout that fits is shown.
+/// The composer's row: the chips, a gap, and the usage figures. The first
+/// layout that fits is shown. Long device and model names are shortened, down
+/// to `composer.nameMin`, once the effort and the account's name are gone.
 struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let chips: Chips
@@ -44,7 +51,9 @@ struct ComposerControls<Leading: View, Chips: View, Meters: View>: View {
                             .background(AitvarasTokens.Color.Fill.secondary, in: .capsule)
                     } else {
                         chips
-                            .environment(\.chipNamesShorten, true)
+                            .environment(\.chipNamesShorten, fold != .full && fold != .noEffort)
+                            .environment(\.chipEffortHidden, fold != .full)
+                            .environment(\.chipAccountHidden, fold != .full && fold != .noEffort)
                     }
                     HStack(spacing: AitvarasTokens.Space.s) { meters(fold) }
                 }
@@ -104,9 +113,26 @@ struct ShortenedName: Layout {
     }
 }
 
+/// Text as wide as it is, but no wider than `width`.
+struct AtMost: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let whole = subviews.first?.sizeThatFits(.unspecified) ?? .zero
+        return CGSize(width: min(whole.width, width), height: whole.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 extension EnvironmentValues {
     /// Names that may be long (`Chip.shortens`) give way to the row.
     @Entry var chipNamesShorten = false
+    /// The Model chip's effort, then its account's name, give way before.
+    @Entry var chipEffortHidden = false
+    @Entry var chipAccountHidden = false
     /// Chips with a symbol show only that.
     @Entry var chipLabelsHidden = false
     /// Chips are icons in the composer's compact pill (L4).

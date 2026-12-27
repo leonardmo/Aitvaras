@@ -56,9 +56,30 @@ fn claude_sink() -> Arc<Sink> {
     }))
 }
 
+/// A chat asks for its usage limits at the start; a one-shot run, such as a
+/// review of one call, never does.
+#[tokio::test]
+async fn only_a_chat_asks_for_its_limits() {
+    for (one_shot, asked) in [(false, 1), (true, 0)] {
+        let sink = claude_sink();
+        let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
+        spec.one_shot = one_shot;
+        let agent = ClaudeAdapter::launched(sink.clone(), &spec, None);
+        agent.start(SessionStart::New).await.expect("start");
+        agent.shutdown().await;
+        let questions = sink
+            .sent()
+            .iter()
+            .filter(|frame| frame["request"]["subtype"] == "get_usage")
+            .count();
+        assert_eq!(questions, asked);
+    }
+}
+
 async fn claude_toggled(reach: McpReach) -> Vec<String> {
     let sink = claude_sink();
-    let agent = ClaudeAdapter::new(sink.clone(), PROJECT, None).with_mcp_reach(reach);
+    let spec = spec(PermissionPolicy::Auto, reach);
+    let agent = ClaudeAdapter::launched(sink.clone(), &spec, None);
     agent.start(SessionStart::New).await.expect("start");
     agent.shutdown().await;
     let sent = sink.sent();
@@ -72,11 +93,11 @@ async fn claude_toggled(reach: McpReach) -> Vec<String> {
         .collect();
     // Everything is switched off before the first turn can start.
     assert!(sent.iter().all(|frame| frame["type"] != "user"));
-    assert!(
-        sent.iter()
-            .skip(status + 1)
-            .all(|frame| frame["request"]["subtype"] == "mcp_toggle")
-    );
+    assert!(sent.iter().skip(status + 1).all(|frame| {
+        ["mcp_toggle", "get_usage"]
+            .iter()
+            .any(|subtype| frame["request"]["subtype"] == *subtype)
+    }));
     toggles
         .iter()
         .map(|frame| {

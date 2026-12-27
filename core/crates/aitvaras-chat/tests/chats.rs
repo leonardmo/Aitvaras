@@ -121,7 +121,7 @@ async fn codex_context_and_compaction_are_reported_from_a_recording() {
 /// nothing.
 #[tokio::test]
 async fn usage_limits_are_kept_from_a_recording() {
-    use aitvaras_model::{LimitWindow, UsageLimits};
+    use aitvaras_model::{FIVE_HOURS, UsageLimit, UsageLimits, WEEK};
     use aitvaras_store::usage;
     use aitvaras_testkit::fixture::{Entry, Fixture};
     use serde_json::json;
@@ -140,14 +140,16 @@ async fn usage_limits_are_kept_from_a_recording() {
                 };
                 if frame["type"] == "rate_limit_event" {
                     let windows = &mut frame["rate_limit_info"]["unifiedWindows"];
-                    windows["five_hour"] = json!({ "utilization": five_hour, "resetsAt": 1000 });
-                    windows["seven_day"] = json!({ "utilization": weekly, "resetsAt": 2000 });
+                    windows["five_hour"] =
+                        json!({ "utilization": five_hour, "resetsAt": 4_000_001_000_u64 });
+                    windows["seven_day"] =
+                        json!({ "utilization": weekly, "resetsAt": 4_000_002_000_u64 });
                 } else if frame["method"] == "account/rateLimits/updated" {
                     let limits = &mut frame["params"]["rateLimits"];
                     limits["primary"]["usedPercent"] = five_hour;
-                    limits["primary"]["resetsAt"] = json!(1000);
+                    limits["primary"]["resetsAt"] = json!(4_000_001_000_u64);
                     limits["secondary"]["usedPercent"] = weekly;
-                    limits["secondary"]["resetsAt"] = json!(2000);
+                    limits["secondary"]["resetsAt"] = json!(4_000_002_000_u64);
                 }
             }
             let launcher = ReplayLauncher::with_fixture(kind, "plain", &fixture);
@@ -155,15 +157,8 @@ async fn usage_limits_are_kept_from_a_recording() {
             if garbage {
                 s.store
                     .write(move |ctx| {
-                        let five_hour = LimitWindow::new(7.0, None);
-                        usage::record(
-                            ctx,
-                            name,
-                            UsageLimits {
-                                five_hour,
-                                weekly: None,
-                            },
-                        )
+                        let five_hour = UsageLimit::window(FIVE_HOURS, 7.0, None);
+                        usage::record(ctx, name, five_hour.into_iter().collect())
                     })
                     .await
                     .unwrap();
@@ -174,17 +169,17 @@ async fn usage_limits_are_kept_from_a_recording() {
                 .await
                 .unwrap();
             assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
-            let expected = if garbage {
-                UsageLimits {
-                    five_hour: LimitWindow::new(7.0, None),
-                    weekly: None,
-                }
+            let expected: UsageLimits = if garbage {
+                [UsageLimit::window(FIVE_HOURS, 7.0, None), None]
             } else {
-                UsageLimits {
-                    five_hour: LimitWindow::new(29.0, Some(1000)).map(|w| w.lasting(5 * 3600)),
-                    weekly: LimitWindow::new(40.0, Some(2000)).map(|w| w.lasting(7 * 86_400)),
-                }
-            };
+                [
+                    UsageLimit::window(FIVE_HOURS, 29.0, Some(4_000_001_000)),
+                    UsageLimit::window(WEEK, 40.0, Some(4_000_002_000)),
+                ]
+            }
+            .into_iter()
+            .flatten()
+            .collect();
             let kept = s.store.read(move |conn| usage::limits(conn, name)).unwrap();
             assert_eq!(kept, expected, "{kind:?}, garbage: {garbage}");
         }
@@ -2268,7 +2263,10 @@ async fn a_name_or_glyph_the_user_set_meanwhile_stays() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_or_stopped_first_turn_leaves_the_name_to_the_next() {
     for outcome in [
-        TurnOutcome::UsageLimit { resets_at: None },
+        TurnOutcome::UsageLimit {
+            resets_at: None,
+            limit: None,
+        },
         TurnOutcome::Interrupted,
     ] {
         let launcher = Arc::new(FakeLauncher::default());
@@ -3132,7 +3130,10 @@ async fn full_access_chosen_during_a_turn_outlives_its_end() {
     for outcome in [
         TurnOutcome::Completed,
         TurnOutcome::Interrupted,
-        TurnOutcome::UsageLimit { resets_at: None },
+        TurnOutcome::UsageLimit {
+            resets_at: None,
+            limit: None,
+        },
         TurnOutcome::Failed(FailureKind::Crashed),
     ] {
         let fake = Arc::new(FakeLauncher::default());

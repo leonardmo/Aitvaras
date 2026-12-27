@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use aitvaras_testkit::fixture::{Entry, Fixture, matches};
+use aitvaras_testkit::fixture::{Entry, Fixture, is_aside, matches};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -69,10 +69,15 @@ fn main() -> ExitCode {
                 written += 1;
             }
             Entry::Send(expected) => {
-                let Ok(line) = lines.recv() else {
-                    return ExitCode::SUCCESS;
+                let actual = loop {
+                    let Ok(line) = lines.recv() else {
+                        return ExitCode::SUCCESS;
+                    };
+                    let actual = serde_json::from_str(&line).unwrap_or(serde_json::Value::Null);
+                    if !is_aside(&actual) {
+                        break actual;
+                    }
                 };
-                let actual = serde_json::from_str(&line).unwrap_or(serde_json::Value::Null);
                 if let Err(diff) = matches(expected, &actual) {
                     let _ = writeln!(std::io::stderr(), "unexpected frame: {diff}");
                     return ExitCode::from(3);

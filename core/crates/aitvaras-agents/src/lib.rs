@@ -17,6 +17,7 @@
 mod agent;
 pub mod capability;
 pub mod claude;
+mod claude_usage;
 pub mod cli_home;
 pub mod codex;
 mod error;

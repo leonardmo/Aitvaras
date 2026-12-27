@@ -81,12 +81,14 @@ expression: snapshot(&run)
     {
       "event": "rate_limit",
       "limits": {
-        "five_hour": {
-          "length": 18000,
-          "resets_at": 1798240549,
-          "used_percent": 0
-        },
-        "weekly": null
+        "limits": [
+          {
+            "id": "window:18000",
+            "length": 18000,
+            "resets_at": 1798240549,
+            "used_percent": 0
+          }
+        ]
       },
       "rejected": false,
       "resets_at": 1798240549,
@@ -95,12 +97,14 @@ expression: snapshot(&run)
     {
       "event": "rate_limit",
       "limits": {
-        "five_hour": null,
-        "weekly": {
-          "length": 604800,
-          "resets_at": 1798322309,
-          "used_percent": 72
-        }
+        "limits": [
+          {
+            "id": "window:604800",
+            "length": 604800,
+            "resets_at": 1798322309,
+            "used_percent": 72
+          }
+        ]
       },
       "rejected": false,
       "resets_at": 1798322309,
@@ -131,12 +135,14 @@ expression: snapshot(&run)
     {
       "event": "rate_limit",
       "limits": {
-        "five_hour": {
-          "length": 18000,
-          "resets_at": 1798240551,
-          "used_percent": 0
-        },
-        "weekly": null
+        "limits": [
+          {
+            "id": "window:18000",
+            "length": 18000,
+            "resets_at": 1798240551,
+            "used_percent": 0
+          }
+        ]
       },
       "rejected": false,
       "resets_at": 1798240551,
@@ -145,12 +151,14 @@ expression: snapshot(&run)
     {
       "event": "rate_limit",
       "limits": {
-        "five_hour": null,
-        "weekly": {
-          "length": 604800,
-          "resets_at": 1798322309,
-          "used_percent": 72
-        }
+        "limits": [
+          {
+            "id": "window:604800",
+            "length": 604800,
+            "resets_at": 1798322309,
+            "used_percent": 72
+          }
+        ]
       },
       "rejected": false,
       "resets_at": 1798322309,

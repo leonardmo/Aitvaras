@@ -14,37 +14,58 @@ final class ComposerTests: XCTestCase {
     /// A Tuesday, 22:13:20 UTC.
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
 
-    private func window(_ percent: UInt8, resetsIn seconds: Double?, length: UInt64? = nil) -> UsageWindow {
-        UsageWindow(
-            usedPercent: percent,
+    private func window(_ percent: UInt8, resetsIn seconds: Double?, length: UInt64? = 18_000_000) -> UsageLimitView {
+        let weekly = length == 604_800_000
+        return UsageLimitView(
+            id: weekly ? "week" : "5h", title: weekly ? "Week" : "5 hours", short: weekly ? "W" : "5h", model: nil,
+            wholeAccount: true, usedPercent: percent,
             resetsMs: seconds.map { UInt64((now.timeIntervalSince1970 + $0) * 1000) }, lengthMs: length)
     }
 
     // MARK: Usage
 
     func testUsageShowsBothLimits() {
-        let usage = AgentUsage(agent: .claudeCode, fiveHour: window(49, resetsIn: 60), weekly: window(85, resetsIn: nil))
-        let readings = UsageReading.readings(usage, now: now)
+        let readings = UsageReading.readings(
+            [window(49, resetsIn: 60), window(85, resetsIn: nil, length: week)], now: now)
         XCTAssertEqual(readings.map(\.text), ["49%", "85%"])
         XCTAssertEqual(readings.map(\.level), [.low, .high])
     }
 
     func testALimitPastItsResetShowsNoNumber() {
-        let usage = AgentUsage(agent: .codex, fiveHour: window(97, resetsIn: 0), weekly: window(50, resetsIn: 1))
-        let readings = UsageReading.readings(usage, now: now)
+        let readings = UsageReading.readings(
+            [window(97, resetsIn: 0), window(50, resetsIn: 1, length: week)], now: now)
         XCTAssertEqual(readings.map(\.text), ["–", "50%"])
         XCTAssertEqual(readings.map(\.level), [nil, .elevated])
     }
 
     func testALimitTheAgentDoesNotReportIsLeftOut() {
-        let usage = AgentUsage(agent: .codex, fiveHour: nil, weekly: window(3, resetsIn: 1))
-        XCTAssertEqual(UsageReading.readings(usage, now: now).map(\.short), ["W"])
+        let usage = AgentUsage(agent: .codex, limits: [window(3, resetsIn: 1, length: week)])
+        XCTAssertEqual(UsageReading.capsule(usage, now: now).map(\.short), ["W"])
+        XCTAssertEqual(UsageReading.capsule(AgentUsage(agent: .codex, limits: []), now: now), [])
     }
 
+    /// The details have every limit, the capsule the chosen model's own.
+    func testTheCapsuleHasOnlyTheChosenModelsOwnLimit() {
+        func own(_ id: String, _ name: String, _ percent: UInt8) -> UsageLimitView {
+            UsageLimitView(
+                id: id, title: name, short: name, model: name, wholeAccount: false, usedPercent: percent,
+                resetsMs: nil, lengthMs: nil)
+        }
+        let usage = AgentUsage(agent: .claudeCode, limits: [
+            window(3, resetsIn: 1), window(4, resetsIn: 1, length: week), own("1", "Opus", 88), own("2", "Sonnet", 9),
+        ])
+        XCTAssertEqual(
+            UsageReading.capsule(usage, model: ["claude-opus-5-6", "Opus 5.6"], now: now).map(\.short),
+            ["5h", "W", "Opus"])
+        XCTAssertEqual(UsageReading.capsule(usage, now: now).map(\.short), ["5h", "W"])
+        XCTAssertEqual(UsageReading.readings(usage.limits, now: now).map(\.name), ["5 hours", "Week", "Opus", "Sonnet"])
+    }
+
+    private let week: UInt64 = 604_800_000
+
     func testTheResetSaysTheDayUnlessItIsToday() {
-        let usage = AgentUsage(
-            agent: .codex, fiveHour: window(1, resetsIn: 3_600), weekly: window(1, resetsIn: 3 * 86_400))
-        let texts = UsageReading.readings(usage, now: now)
+        let texts = UsageReading.readings(
+            [window(1, resetsIn: 3_600), window(1, resetsIn: 3 * 86_400, length: week)], now: now)
             .map { $0.resetText(now: now, calendar: utc, locale: Locale(identifier: "en_GB")) }
         XCTAssertEqual(texts, ["Resets at 23:13", "Resets on Friday at 22:13"])
     }
@@ -52,7 +73,7 @@ final class ComposerTests: XCTestCase {
     /// A 5-hour window's reading with `passed` hours behind it.
     private func fiveHours(_ percent: UInt8, passed: Double) -> UsageReading {
         let window = window(percent, resetsIn: (5 - passed) * 3_600, length: 5 * 3_600_000)
-        return UsageReading.readings(AgentUsage(agent: .codex, fiveHour: window, weekly: nil), now: now)[0]
+        return UsageReading.readings([window], now: now)[0]
     }
 
     private func pace(_ reading: UsageReading, at time: Date? = nil) -> String? {
@@ -62,7 +83,7 @@ final class ComposerTests: XCTestCase {
     func testThePaceMarkSitsAtTheTimeThatPassed() throws {
         XCTAssertEqual(try XCTUnwrap(fiveHours(10, passed: 2).elapsed(now: now)), 0.4, accuracy: 0.001)
         let week = window(10, resetsIn: 4 * 86_400, length: 7 * 86_400_000)
-        let reading = UsageReading.readings(AgentUsage(agent: .codex, fiveHour: nil, weekly: week), now: now)[0]
+        let reading = UsageReading.readings([week], now: now)[0]
         XCTAssertEqual(try XCTUnwrap(reading.elapsed(now: now)), 3.0 / 7, accuracy: 0.001)
         // It moves on while the same numbers are shown.
         XCTAssertEqual(
@@ -71,12 +92,12 @@ final class ComposerTests: XCTestCase {
 
     func testNoPaceWithoutAResetTimeToComeAndALength() {
         let windows = [
-            window(90, resetsIn: nil, length: 18_000_000), window(90, resetsIn: 3_600),
+            window(90, resetsIn: nil, length: 18_000_000), window(90, resetsIn: 3_600, length: nil),
             window(90, resetsIn: 3_600, length: 0), window(90, resetsIn: 0, length: 18_000_000),
             window(90, resetsIn: -60, length: 18_000_000),
         ]
         for window in windows {
-            let reading = UsageReading.readings(AgentUsage(agent: .codex, fiveHour: window, weekly: nil), now: now)[0]
+            let reading = UsageReading.readings([window], now: now)[0]
             XCTAssertNil(reading.elapsed(now: now), "\(window)")
             XCTAssertNil(pace(reading), "\(window)")
         }
@@ -142,8 +163,9 @@ final class ComposerTests: XCTestCase {
 
     // MARK: Room
 
-    /// Long names give way before the usage folds, no further than
-    /// `composer.nameMin`, and a drag one way passes each step once.
+    /// The effort goes first, then the account's name. Then long names give
+    /// way before the usage folds, no further than `composer.nameMin`, and a
+    /// drag one way passes each step once.
     func testLongNamesAreShortenedBeforeTheUsageFolds() {
         _ = NSApplication.shared
         final class Seen { var fold: ComposerFold?; var name: CGFloat = 0; var row: CGFloat = 0 }
@@ -154,18 +176,18 @@ final class ComposerTests: XCTestCase {
             } chips: {
                 Chip(text: "Studio computer upstairs with a long name", symbol: "server.rack", shortens: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { seen.name = $0 }
-                Chip(text: "Long coding model", symbol: "cloud", detail: "Medium", shortens: true)
+                Chip(text: "Long coding model", symbol: "cloud", detail: "Medium", account: "Work", detailGives: true, shortens: true)
             } meters: { fold in
                 Color.clear
-                    .frame(width: fold == .full ? 160 : 64, height: 20)
+                    .frame(width: fold.hasWholeUsage ? 160 : 64, height: 20)
                     .onAppear { seen.fold = fold }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { seen.row = $0 }
             .frame(width: width, height: 40)
         }
-        let host = NSHostingView(rootView: row(700))
+        let host = NSHostingView(rootView: row(900))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 700, height: 40), styleMask: [.borderless],
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 40), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -174,24 +196,24 @@ final class ComposerTests: XCTestCase {
             host.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        show(700)
+        show(900)
         let whole = seen.name
         var folds: [ComposerFold] = []
         var shortest = whole
-        for width in stride(from: CGFloat(700), through: 180, by: -8) {
+        for width in stride(from: CGFloat(900), through: 180, by: -8) {
             show(width)
             XCTAssertEqual(seen.row, width, accuracy: 0.5, "no wider than there is room")
             if let fold = seen.fold, folds.last != fold { folds.append(fold) }
-            if seen.fold == .full { shortest = min(shortest, seen.name) }
+            if seen.fold == .noAccount { shortest = min(shortest, seen.name) }
         }
         XCTAssertEqual(folds, ComposerFold.allCases, "each step once")
         XCTAssertLessThan(shortest, whole - 100, "the name was shortened while the usage was still whole")
         XCTAssertGreaterThanOrEqual(shortest, AitvarasTokens.Composer.nameMin)
-        for width in stride(from: CGFloat(180), through: 700, by: 8) {
+        for width in stride(from: CGFloat(180), through: 900, by: 8) {
             show(width)
             if let fold = seen.fold, folds.last != fold { folds.append(fold) }
         }
-        XCTAssertEqual(folds, [.full, .compactUsage, .compactChips, .compactUsage, .full])
+        XCTAssertEqual(folds, ComposerFold.allCases + ComposerFold.allCases.reversed().dropFirst())
         XCTAssertEqual(seen.name, whole, accuracy: 0.5)
     }
 
@@ -210,7 +232,7 @@ final class ComposerTests: XCTestCase {
                 Chip(text: "Long coding model", symbol: "cloud", opensMenu: true, detail: "High", shortens: true)
                 Chip(text: "Auto", symbol: "sparkle", opensMenu: true)
             } meters: { fold in
-                Color.clear.frame(width: fold == .full ? 164 : 64, height: 20)
+                Color.clear.frame(width: fold.hasWholeUsage ? 164 : 64, height: 20)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { seen.usage = $0 }
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { seen.row = $0 }
@@ -243,7 +265,7 @@ final class ComposerTests: XCTestCase {
                 Chip(text: "Claude Code", symbol: "cloud")
             } meters: { fold in
                 Color.clear
-                    .frame(width: fold == .full ? 160 : 64, height: 20)
+                    .frame(width: fold.hasWholeUsage ? 160 : 64, height: 20)
                     .onAppear { shown = fold }
             }
             let host = NSHostingView(rootView: row.frame(width: width, height: 40))

@@ -12,13 +12,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use aitvaras_model::{LimitWindow, UsageLimits};
 use async_trait::async_trait;
 use base64::Engine;
 use serde_json::{Map, Value, json};
 
 use crate::agent::{Agent, AgentKind, Answer, PermissionPolicy, SessionStart};
 use crate::capability::{CapabilityTable, Feature, Support};
+use crate::claude_usage::{Asking, by_key};
 use crate::error::AgentError;
 use crate::event::{
     AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, PlanStep,
@@ -45,7 +45,7 @@ fn support(feature: Feature) -> Support {
         Feature::Questions => Support::Native("AskUserQuestion through can_use_tool"),
         Feature::Approvals => Support::Native("--permission-prompt-tool stdio (can_use_tool)"),
         Feature::Usage => Support::Native(
-            "last assistant input, cache and output counts; matching result model window; no context breakdown; rate_limit_event",
+            "last assistant input, cache and output counts; matching result model window; no context breakdown; get_usage (experimental), else rate_limit_event",
         ),
         Feature::WakeUps => {
             Support::Native("wake-ups, cron, Monitor and background tasks start turns")
@@ -327,6 +327,26 @@ impl ClaudeAdapter {
     pub fn with_policy(self, policy: PermissionPolicy) -> Self {
         self.link
             .with(|p| p.lockdown = policy == PermissionPolicy::Lockdown);
+        self
+    }
+
+    /// For the process that was launched with `spec`.
+    pub fn launched(
+        transport: Arc<dyn Transport>,
+        spec: &LaunchSpec,
+        edit_hook: Option<Arc<dyn EditHook>>,
+    ) -> Self {
+        Self::new(transport, &spec.cwd, spec.profile.home.clone())
+            .with_edit_hook(edit_hook)
+            .with_policy(spec.policy)
+            .with_one_shot(spec.one_shot)
+            .with_instructions(spec.instructions.as_deref())
+            .with_mcp_reach(spec.mcp_reach())
+    }
+
+    /// The process is for one short question (`LaunchSpec::one_shot`).
+    pub fn with_one_shot(self, one_shot: bool) -> Self {
+        self.link.with(|p| p.one_shot = one_shot);
         self
     }
 
@@ -641,6 +661,10 @@ impl Agent for ClaudeAdapter {
         *self.models.lock().unwrap_or_else(|e| e.into_inner()) =
             crate::models::from_claude(&response);
         self.switch_off_servers().await?;
+        // Nothing waits for the answer, and nothing depends on it.
+        if let Some(question) = self.link.with(ClaudeProtocol::ask_usage) {
+            let _ = self.link.send(&question).await;
+        }
         if self.instruction_bytes > 0 {
             self.link.emit([AgentEvent::ContextAdded {
                 bytes: self.instruction_bytes,
@@ -820,7 +844,8 @@ struct Turn {
     accepted: Vec<InputId>,
     /// The last thing that happened was a tool finishing.
     after_tool: bool,
-    usage_limit: Option<Option<u64>>,
+    /// It hit a limit: when that resets, and its name.
+    usage_limit: Option<(Option<u64>, Option<String>)>,
     failure: Option<FailureKind>,
     interrupted: bool,
     /// Context use from the last top-level assistant message.
@@ -867,11 +892,22 @@ struct ClaudeProtocol {
     tells_tasks: bool,
     refused: bool,
     lockdown: bool,
+    one_shot: bool,
+    usage: Asking,
     /// Origins of the CLI's MCP servers, from `mcp_status` at start.
     origins: HashMap<String, McpOrigin>,
 }
 
 impl ClaudeProtocol {
+    /// The frame that asks for the account's limits, when it's time to. A
+    /// one-shot run, such as a review, is over soon and no one watches it.
+    fn ask_usage(&mut self) -> Option<Value> {
+        if self.one_shot || self.refused {
+            return None;
+        }
+        self.usage.question()
+    }
+
     fn merge_commands(&mut self, commands: Vec<CommandInfo>) {
         for command in commands {
             match self
@@ -1126,7 +1162,7 @@ impl ClaudeProtocol {
             match error {
                 "authentication_failed" => turn.failure = Some(FailureKind::SignedOut),
                 "rate_limit" | "rate_limit_error" | "usage_limit" | "usage_limit_reached" => {
-                    turn.usage_limit.get_or_insert(None);
+                    turn.usage_limit.get_or_insert_default();
                 }
                 _ => turn.failure = Some(FailureKind::Provider),
             }
@@ -1471,8 +1507,8 @@ impl ClaudeProtocol {
         let aborted = frame["terminal_reason"] == "aborted_streaming";
         let outcome = if turn.interrupted || aborted {
             TurnOutcome::Interrupted
-        } else if let Some(resets_at) = turn.usage_limit {
-            TurnOutcome::UsageLimit { resets_at }
+        } else if let Some((resets_at, limit)) = turn.usage_limit {
+            TurnOutcome::UsageLimit { resets_at, limit }
         } else if let Some(failure) = turn.failure {
             TurnOutcome::Failed(failure)
         } else if frame["is_error"] == false {
@@ -1529,32 +1565,18 @@ impl ClaudeProtocol {
             .or_else(|| info["resetsAt"].as_u64());
         let rejected = info["status"] == "rejected";
         if rejected && let Some(turn) = &mut self.turn {
-            turn.usage_limit = Some(resets_at);
+            let name = window
+                .as_deref()
+                .and_then(|window| by_key(window, 100.0, resets_at))
+                .map(|limit| limit.stop_name());
+            turn.usage_limit = Some((resets_at, name));
         }
         out.events.push(AgentEvent::RateLimit(RateLimit {
             window,
             rejected,
             resets_at,
-            limits: usage_limits(info),
+            limits: self.usage.in_event(info),
         }));
-    }
-}
-
-/// The account-wide limits; those of single models are left out.
-fn usage_limits(info: &Value) -> UsageLimits {
-    // It names its windows by their length and reports no number for it.
-    let window = |name: &str, hours: u64| {
-        let window = &info["unifiedWindows"][name];
-        // Claude Code reports a share, 0 to 1.
-        LimitWindow::new(
-            window["utilization"].as_f64()? * 100.0,
-            window["resetsAt"].as_u64(),
-        )
-        .map(|window| window.lasting(hours * 3600))
-    };
-    UsageLimits {
-        five_hour: window("five_hour", 5),
-        weekly: window("seven_day", 7 * 24),
     }
 }
 
@@ -1629,6 +1651,17 @@ impl Protocol for ClaudeProtocol {
             Some("control_response") => {
                 let response = &frame["response"];
                 if let Some(id) = response["request_id"].as_str() {
+                    if let Some(limits) = self.usage.answer(id, response) {
+                        out.events.extend(limits.map(|limits| {
+                            AgentEvent::RateLimit(RateLimit {
+                                window: None,
+                                rejected: false,
+                                resets_at: None,
+                                limits,
+                            })
+                        }));
+                        return;
+                    }
                     if let Some(input) = self.cancels.remove(id)
                         && response["response"]["cancelled"] == true
                     {
@@ -1666,7 +1699,10 @@ impl Protocol for ClaudeProtocol {
             }
             Some("user") => self.user(&frame, out),
             Some("rate_limit_event") => self.rate_limit(&frame, out),
-            Some("result") => self.result(&frame, out),
+            Some("result") => {
+                self.result(&frame, out);
+                out.frames.extend(self.ask_usage());
+            }
             _ => {}
         }
     }
@@ -2050,6 +2086,50 @@ mod edit_checks {
         // A CLI that doesn't tell when they start.
         assert!(runs(&[result(moved)]));
         assert!(!runs(&[result(moved), ended]));
+    }
+
+    /// The whole list comes as the answer to a question of its own, after a
+    /// turn too. A refusal changes nothing and says nothing.
+    #[tokio::test(start_paused = true)]
+    async fn it_asks_for_every_limit() {
+        let mut protocol = ClaudeProtocol::default();
+        let answer = |question: &Value, subtype: &str| {
+            json!({ "type": "control_response", "response": {
+                "subtype": subtype, "request_id": question["request_id"], "error": "no",
+                "response": { "rate_limits": { "limits": [
+                    { "kind": "weekly_scoped", "percent": 88, "scope": "Opus" },
+                ] } },
+            } })
+        };
+        let question = protocol.ask_usage().unwrap();
+        assert_eq!(question["request"]["subtype"], "get_usage");
+        assert_eq!(question["request"]["skip_behaviors"], true);
+        let mut out = Out::default();
+        protocol.on_frame(answer(&question, "success"), &mut out);
+        let [AgentEvent::RateLimit(limit)] = &out.events[..] else {
+            panic!("{:?}", out.events)
+        };
+        assert_eq!(limit.limits.limits[0].title(), "Opus, week");
+        assert!(limit.limits.complete && !limit.rejected);
+        // It is about no turn, so nothing continues at its reset.
+        assert_eq!((&limit.window, limit.resets_at), (&None, None));
+
+        let ended = json!({ "type": "result", "is_error": false });
+        let mut out = Out::default();
+        protocol.turn = Some(Turn::default());
+        protocol.on_frame(ended.clone(), &mut out);
+        assert!(out.frames.is_empty(), "asked a moment ago");
+        tokio::time::advance(Duration::from_secs(61)).await;
+        protocol.turn = Some(Turn::default());
+        protocol.on_frame(ended, &mut out);
+        let question = out.frames.pop().unwrap();
+        let mut out = Out::default();
+        protocol.on_frame(answer(&question, "error"), &mut out);
+        assert!(out.events.is_empty() && out.frames.is_empty());
+
+        tokio::time::advance(Duration::from_secs(61)).await;
+        protocol.refused = true;
+        assert!(protocol.ask_usage().is_none());
     }
 
     #[tokio::test]

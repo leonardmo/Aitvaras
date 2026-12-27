@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::Notify;
 
-use crate::fixture::{Entry, Fixture, matches};
+use crate::fixture::{Entry, Fixture, is_aside, matches};
 
 /// What happens after the last recorded line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +101,9 @@ impl Transport for Replay {
         }
         let actual: Value = serde_json::from_str(line)
             .map_err(|_| TransportError::Unexpected(format!("not JSON: {line}")))?;
+        if is_aside(&actual) {
+            return Ok(());
+        }
         let index = state.next_send;
         let result = match self.entries.get(index) {
             Some(Entry::Send(expected)) => matches(expected, &actual)

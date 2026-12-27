@@ -91,50 +91,26 @@ struct ModelChoice: Equatable {
         return effort.isEmpty ? info.defaultEffort ?? "" : effort
     }
 
-    /// Agent, model and effort, for tooltips and VoiceOver.
-    func title(in models: [ChatModel], unnamed: String = Self.cliDefault) -> String {
+    /// Agent, model and effort, for tooltips and VoiceOver. `account`: the
+    /// agent with its account, where that is known.
+    func title(in models: [ChatModel], unnamed: String = Self.cliDefault, account: String? = nil) -> String {
         let effort = shownEffort(in: models)
-        return [agent.shortTitle, name(in: models, unnamed: unnamed), effort.isEmpty ? nil : effort.capitalized]
+        return [account ?? agent.shortTitle, name(in: models, unnamed: unnamed), effort.isEmpty ? nil : effort.capitalized]
             .compactMap { $0 }
             .joined(separator: ", ")
     }
 }
 
-/// What switching a running chat to another agent does (#282).
-struct AgentSwitch: Equatable {
-    /// It kept a session in this chat, which switching back resumes.
-    var hasSession: Bool
-    /// Messages it would catch up on, where known: reading the whole chat
-    /// for an agent that never ran here waits until it's picked.
-    var messages: UInt64?
-
-    /// "Has a session, 12 new" or "Starts fresh, 212 messages"
-    /// under the agent's name.
-    var summary: String {
-        if hasSession { return "Has a session, \(messages ?? 0) new" }
-        return messages.map { "Starts fresh, \($0) messages" } ?? "Starts fresh"
-    }
-
-    /// The same in a word or two, after the agent's name.
-    var short: String {
-        guard hasSession else { return "Fresh" }
-        return (messages ?? 0) > 0 ? "\(messages ?? 0) new" : "Up to date"
-    }
-
-    /// Every other agent in `agents`, from the chat's live state.
-    static func of(
-        _ agents: [ChatAgent], running: ChatAgent, sessions: [BackendSessionView], handover: HandoverView?
-    ) -> [ChatAgent: AgentSwitch] {
-        var out: [ChatAgent: AgentSwitch] = [:]
-        for agent in agents where agent != running {
-            if let session = sessions.first(where: { $0.agent == agent }) {
-                out[agent] = AgentSwitch(hasSession: true, messages: session.newMessages)
-            } else {
-                out[agent] = AgentSwitch(
-                    hasSession: false, messages: handover?.to == agent ? handover?.messages : nil)
-            }
-        }
-        return out
+/// What switching a running chat to each other account does (#282), by the
+/// account's id. The core words it.
+enum AgentSwitch {
+    /// `current`: the account the next message goes to.
+    static func notes(
+        _ options: [AgentOption], current: String, sessions: [BackendSessionView], handover: HandoverView?
+    ) -> [String: SwitchNote] {
+        let notes = switchNotes(
+            rows: options.map(\.id), current: current, sessions: sessions, handover: handover)
+        return Dictionary(notes.map { ($0.account, $0) }) { first, _ in first }
     }
 }
 
@@ -213,9 +189,11 @@ struct ModelChip: View {
     let agents: [ChatAgent]
     /// The accounts set up on the device that runs the chat.
     var accounts: [AgentAccount] = []
-    /// In a running chat: what switching to each other agent does, for
-    /// the dot after its name and the line under it.
-    var switching: [ChatAgent: AgentSwitch] = [:]
+    /// Each account can be picked; else only the agent (a project's default).
+    var picksAccount = true
+    /// In a running chat: what switching to each other account does, by its
+    /// id, for the word after its name and the line under it.
+    var switching: [String: SwitchNote] = [:]
     /// Each account's limits on the chat's device, by the account's id.
     var usage: [String: [UsageReading]] = [:]
     /// Accounts that can't run on the chat's device, and why.
@@ -239,7 +217,9 @@ struct ModelChip: View {
     var opened: () -> Void = {}
     let choose: (ModelChoice) -> Void
 
-    private var options: [AgentOption] { AgentOption.all(agents, accounts: accounts, models: models) }
+    private var options: [AgentOption] {
+        AgentOption.all(agents, accounts: picksAccount ? accounts : [], models: models)
+    }
     private var current: [ChatModel] {
         options.first { $0.id == choice.backend }?.models ?? models[choice.agent] ?? []
     }
@@ -264,6 +244,8 @@ struct ModelChip: View {
             symbol: symbol,
             tone: gone || retired ? .risk : .neutral, opensMenu: true,
             detail: gone || retired || effort.isEmpty ? nil : effort.capitalized,
+            account: gone || retired ? nil : accountLabel(accounts: accounts, account: choice.account),
+            detailGives: true,
             shortens: !gone)
         ) { close in
             ModelColumns(
@@ -278,13 +260,17 @@ struct ModelChip: View {
             .task { await local?.watch() }
         }
         .help(help)
-        .accessibilityLabel(localModel.map { "Local, \($0.name)" } ?? choice.title(in: current, unnamed: unnamed))
+        .accessibilityLabel(localModel.map { "Local, \($0.name)" } ?? fullTitle)
+    }
+
+    /// Agent with account, model and effort, whatever the chip has room for.
+    private var fullTitle: String {
+        choice.title(
+            in: current, unnamed: unnamed, account: accounts.first { $0.id == choice.backend }?.title)
     }
 
     private var help: String {
-        // The account by name, where there is one.
-        let account = accounts.first { $0.id == choice.account }?.title
-        let title = [account, choice.title(in: current, unnamed: unnamed)].compactMap { $0 }.joined(separator: ", ")
+        let title = fullTitle
         if gone { return "This chat's account was removed. Pick another agent to go on." }
         if let localModel { return localHelp(localModel) }
         if retired {
@@ -318,7 +304,7 @@ extension ModelChip {
 struct ModelColumns: View {
     let choice: ModelChoice
     let options: [AgentOption]
-    var switching: [ChatAgent: AgentSwitch] = [:]
+    var switching: [String: SwitchNote] = [:]
     /// Each account's limits, where it reported any.
     var usage: [String: [UsageReading]] = [:]
     var problems: [String: String] = [:]
@@ -489,12 +475,11 @@ struct ModelColumns: View {
 
     private func agentRow(_ item: AgentOption) -> some View {
         let kept = restricted && item.agent != .pi
-        // Kept sessions are known per agent, not per account.
-        let session = item.account == nil && !kept ? switching[item.agent] : nil
+        let session = kept ? nil : switching[item.id]
         let readings = kept ? [] : usage[item.id] ?? []
         let spoken = readings.map { "\($0.name) \($0.text)" }.joined(separator: ", ")
         let problem = kept ? RestrictedChat.label : problems[item.id]
-        let detail = [kept ? RestrictedChat.reason : problem, session?.summary, spoken.isEmpty ? nil : "Used: \(spoken)"].compactMap { $0 }
+        let detail = [kept ? RestrictedChat.reason : problem, session?.full, spoken.isEmpty ? nil : "Used: \(spoken)"].compactMap { $0 }
         // What stops it comes before what it has used.
         let trailing: AnyView? = if let problem {
             AnyView(note(problem))
@@ -512,7 +497,7 @@ struct ModelColumns: View {
         } icon: {
             PickerMark(symbol: item.agent == .pi ? local?.symbol ?? "cpu" : item.agent.symbol, selected: item == shown)
         } extra: {
-            // What switching to it does: "12 new", "Up to date", "Fresh".
+            // What switching to it does: "12 new", "Up to date", "New here".
             if let session { note(session.short) }
         }
         .disabled(kept)
