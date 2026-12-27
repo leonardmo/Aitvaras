@@ -138,7 +138,13 @@ impl Updates {
                 // What it can't tell, or not soon, stays as it was: the
                 // page shows what is known, and a paired device's request
                 // is answered in time.
-                let _ = tokio::time::timeout(LOOK_WITHIN, self.copies.newest(cli, false)).await;
+                // The look itself goes on, so a slow source's answer is
+                // there the next time.
+                let copies = Arc::clone(&self.copies);
+                let look = tokio::spawn(async move {
+                    let _ = copies.newest(cli, false).await;
+                });
+                let _ = tokio::time::timeout(LOOK_WITHIN, look).await;
             }
             let state = self.copies.state(cli);
             list.push(AgentCopy {

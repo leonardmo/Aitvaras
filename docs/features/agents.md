@@ -179,21 +179,23 @@ middle of a turn.
   | CLI | From | Genuine when |
   |---|---|---|
   | Claude Code, Mac and Linux | Anthropic's release folder (`downloads.claude.ai`) | the release's manifest carries a valid signature of Anthropic's release key, which ships in Aitvaras by its fingerprint, and the program has the SHA-256 the manifest names. On a Mac the program's code signature also has to be Anthropic's Developer ID, checked without the network. |
-  | Codex, Mac | the release on GitHub (`openai/codex`), in a later part of #637 | the program's code signature is OpenAI's Developer ID. Until that part, a Mac keeps the Codex installed there, like a server. |
+  | Codex, Mac | the release on GitHub (`openai/codex`), in a later part of #637 | the program's code signature is OpenAI's Developer ID and Apple notarized it. Until that part, a Mac keeps the Codex installed there, like a server. |
   | Codex, Linux | not downloaded | OpenAI documents no check; its releases carry Sigstore bundles, which Aitvaras can't verify yet. A server keeps the Codex installed there, and its page says "Update Codex on this server yourself". |
 
   A newer version never comes from a file that fails a check, is larger than
   the limit, or is older than the one in use.
 - **Tested before it is used.** In this order, each step with a time limit:
-  1. It starts and says it is the version that was downloaded, and that is
-     not older than the CLI chats use now (such as a newer one the user
-     installed themself).
+  1. It starts and says it is the version that was downloaded. A version
+     older than the CLI chats use now (such as a newer one the user
+     installed themself) isn't even downloaded.
   2. It is signed in: the CLI's first account, which is signed in with the
-     version in use, is still signed in with the new one.
+     version in use, is still signed in with the new one, and not with an
+     API key (D13).
   3. It lists its models.
   4. It still asks before it acts: one short turn on its cheapest model, in
      an empty folder, asks it to run a command. Aitvaras has to receive the
-     request for approval, and refuses it.
+     request for approval, and refuses it; the turn then has to end without
+     the command having run.
 
   A device where the CLI isn't signed in yet runs only step 1: there is no
   sign-in to lose, and the others run with the next update. That is only

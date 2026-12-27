@@ -178,6 +178,13 @@ pub struct TrialFailed {
 /// knows accounts, models and approvals.
 #[async_trait::async_trait]
 pub trait Trial: Send + Sync {
+    /// Before anything is downloaded: whether `version` is one this
+    /// device would switch to at all, such as not older than the CLI the
+    /// user installed. `Err` at [`Step::Starts`] says why not.
+    async fn wanted(&self, _cli: Cli, _version: &Version) -> Result<(), TrialFailed> {
+        Ok(())
+    }
+
     /// Only [`Step::Starts`]: `program` runs and says it is `version`.
     async fn starts(&self, cli: Cli, program: &Path, version: &Version) -> Result<(), TrialFailed>;
 
@@ -395,7 +402,12 @@ impl Copies {
         let home = self.home(cli);
         let text = serde_json::to_vec_pretty(record).map_err(io::Error::other)?;
         let staged = home.join(format!("{RECORD}{STAGED}"));
-        std::fs::write(&staged, text)?;
+        // On the disk before it gets its name: a power loss leaves the
+        // old record or the new one, never an empty file.
+        let mut file = std::fs::File::create(&staged)?;
+        io::Write::write_all(&mut file, &text)?;
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(staged, home.join(RECORD))
     }
 
@@ -518,6 +530,7 @@ impl Copies {
                 }
             }
         }
+        trial.wanted(cli, &newest).await?;
         let home = self.home(cli);
         create_private(&home)?;
         let folder = home.join(newest.as_str());
@@ -693,13 +706,16 @@ impl Copies {
     /// update that passed, also what earlier ones left half done; an
     /// interrupted download's part stays until then.
     fn prune(&self, cli: Cli, staged: bool) {
-        // A record that is there and can't be read says nothing about
-        // what is in use: then nothing is deleted.
-        let written = std::fs::read(self.home(cli).join(RECORD)).ok();
-        if written.is_some_and(|text| serde_json::from_slice::<Record>(&text).is_err()) {
-            return;
-        }
-        let record = self.record(cli);
+        // A record that is there and can't be read, or isn't a record,
+        // says nothing about what is in use: then nothing is deleted.
+        let record = match std::fs::read(self.home(cli).join(RECORD)) {
+            Ok(text) => match serde_json::from_slice::<Record>(&text) {
+                Ok(record) => record,
+                Err(_) => return,
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Record::default(),
+            Err(_) => return,
+        };
         let keep: Vec<&str> = [&record.current, &record.previous]
             .into_iter()
             .flatten()

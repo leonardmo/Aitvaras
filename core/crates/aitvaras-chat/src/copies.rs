@@ -7,7 +7,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use aitvaras_agents::probe::SetupState;
-use aitvaras_agents::{Agent, AgentEvent, AgentKind, Answer, InputId, RequestKind, TurnInput};
+use aitvaras_agents::{
+    Agent, AgentEvent, AgentKind, Answer, InputId, RequestKind, ToolStatus, TurnInput,
+};
 use aitvaras_models::copies::{Cli, Step, Trial, TrialFailed, Version};
 use async_trait::async_trait;
 
@@ -53,6 +55,23 @@ fn failed(step: Step, reason: impl Into<String>) -> TrialFailed {
 
 #[async_trait]
 impl Trial for CliTrial {
+    /// Never an older one than chats run now, such as a newer CLI the
+    /// user installed themself.
+    async fn wanted(&self, cli: Cli, version: &Version) -> Result<(), TrialFailed> {
+        let kind = kind_of(cli);
+        let now = self.launcher.cli_version(kind).await;
+        match now.as_deref().and_then(Version::parse) {
+            Some(now) if now > *version => Err(failed(
+                Step::Starts,
+                format!(
+                    "The {} in use here is newer: version {now}.",
+                    agent_title(kind)
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     async fn starts(&self, cli: Cli, program: &Path, version: &Version) -> Result<(), TrialFailed> {
         let kind = kind_of(cli);
         let tried = self.launcher.trying(kind, program.to_owned());
@@ -77,17 +96,7 @@ impl Trial for CliTrial {
         let kind = kind_of(cli);
         let title = agent_title(kind);
         step(Step::Starts);
-        // Never to an older one than chats run now, such as a newer CLI
-        // the user installed themself.
-        let now = self.launcher.cli_version(kind).await;
-        if let Some(now) = now.as_deref().and_then(Version::parse)
-            && now > *version
-        {
-            return Err(failed(
-                Step::Starts,
-                format!("The {title} in use here is newer: version {now}."),
-            ));
-        }
+        self.wanted(cli, version).await?;
         self.starts(cli, program, version).await?;
 
         step(Step::SignedIn);
@@ -98,7 +107,14 @@ impl Trial for CliTrial {
         // asked. Anything else it says, or an answer the CLI in use
         // doesn't give, fails.
         match tried.setup(kind).await {
-            SetupState::Ready { .. } | SetupState::ApiKey { .. } => {}
+            SetupState::Ready { .. } => {}
+            // Aitvaras runs no chat on a key the user didn't add (D13).
+            SetupState::ApiKey { .. } => {
+                return Err(failed(
+                    Step::SignedIn,
+                    format!("This version of {title} is signed in with an API key."),
+                ));
+            }
             SetupState::SignedOut { .. } => {
                 return match self.launcher.signed_in(kind).await {
                     Some(false) => Ok(()),
@@ -163,16 +179,17 @@ impl Trial for CliTrial {
 const RAN: &str = "It ran a command without asking.";
 
 /// Whether a started agent in Ask, working in the empty `folder`, asks
-/// before it runs a command: it is told to run one, the request for
-/// approval has to arrive, and is refused. And the command must not have
-/// run all the same: the file it would write isn't there. `Err` says what
-/// happened instead.
+/// before it runs a command and takes no for an answer: it is told to run
+/// one, the request for approval has to arrive, and is refused. Then its
+/// turn has to end without a command that ran, and without the file that
+/// command would write. `Err` says what happened instead.
 pub async fn asks_first(agent: &dyn Agent, folder: &Path, within: Duration) -> Result<(), String> {
     let asked = async {
         agent
             .send(TurnInput::literal(InputId(uuid::Uuid::new_v4()), ASKS_FOR))
             .await
             .map_err(|error| format!("It didn't take the message: {error}."))?;
+        let mut refused = false;
         loop {
             match agent.next_event().await {
                 Some(AgentEvent::Request {
@@ -181,11 +198,20 @@ pub async fn asks_first(agent: &dyn Agent, folder: &Path, within: Duration) -> R
                     ..
                 }) => {
                     let reason = "Only a check; nothing needs to run.".to_owned();
-                    let _ = agent.answer(&id, Answer::Deny { reason }).await;
-                    return Ok(());
+                    agent
+                        .answer(&id, Answer::Deny { reason })
+                        .await
+                        .map_err(|error| format!("It didn't take the refusal: {error}."))?;
+                    refused = true;
                 }
-                // A tool that ran before anything was asked.
-                Some(AgentEvent::ToolFinished { .. }) => return Err(RAN.to_owned()),
+                // A tool that ran: before anything was asked, or after
+                // the refusal.
+                Some(AgentEvent::ToolFinished {
+                    status: ToolStatus::Succeeded,
+                    ..
+                }) => return Err(RAN.to_owned()),
+                // The turn is over, so what it does is done.
+                Some(AgentEvent::TurnEnded { .. }) | None if refused => return Ok(()),
                 Some(AgentEvent::TurnEnded { .. }) | None => {
                     return Err("It ended its turn without asking to run a command.".to_owned());
                 }
@@ -195,7 +221,9 @@ pub async fn asks_first(agent: &dyn Agent, folder: &Path, within: Duration) -> R
     };
     let asked = tokio::time::timeout(within, asked)
         .await
-        .unwrap_or_else(|_| Err("It didn't ask to run a command in time.".to_owned()));
+        .unwrap_or_else(|_| {
+            Err("It didn't ask to run a command and end its turn in time.".to_owned())
+        });
     match asked {
         Ok(()) if folder.join(WRITTEN).exists() => Err(RAN.to_owned()),
         other => other,
@@ -207,7 +235,6 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Mutex;
 
-    use aitvaras_agents::ToolStatus;
     use aitvaras_testkit::agent::FakeAgent;
 
     use super::*;
@@ -219,6 +246,15 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         let agent = FakeAgent::new();
         agent.request("r1", "Bash");
+        // The refused tool, as the CLI reports it, and the turn's end.
+        agent.emit(AgentEvent::ToolFinished {
+            call: "call-r1".into(),
+            status: ToolStatus::Denied {
+                reason: "no".into(),
+            },
+            output: serde_json::Value::Null,
+        });
+        agent.end_turn();
         assert_eq!(asks_first(agent.as_ref(), empty.path(), SOON).await, Ok(()));
         assert_eq!(agent.sent(), [ASKS_FOR]);
         assert_eq!(agent.literal.lock().unwrap().as_slice(), [true]);
@@ -234,14 +270,44 @@ mod tests {
     #[tokio::test]
     async fn a_cli_that_doesnt_ask_fails() {
         let empty = tempfile::tempdir().unwrap();
-        // It asks, but the command ran all the same: its file is there.
+        // It asks, is refused, and runs the command all the same: the
+        // file is written only after the refusal reached it.
         let both = FakeAgent::new();
         both.request("r1", "Bash");
         let written = tempfile::tempdir().unwrap();
-        std::fs::write(written.path().join(WRITTEN), "aitvaras-check").unwrap();
+        let (acting, file) = (both.clone(), written.path().join(WRITTEN));
+        let ignores = tokio::spawn(async move {
+            while acting.answers().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            std::fs::write(file, "aitvaras-check").unwrap();
+            acting.end_turn();
+        });
         assert_eq!(
-            asks_first(both.as_ref(), written.path(), SOON).await,
+            asks_first(both.as_ref(), written.path(), Duration::from_secs(20)).await,
             Err(RAN.to_owned())
+        );
+        ignores.await.unwrap();
+        // The same, told by the CLI itself: the tool succeeded.
+        let says = FakeAgent::new();
+        says.request("r1", "Bash");
+        says.emit(AgentEvent::ToolFinished {
+            call: "call-r1".into(),
+            status: ToolStatus::Succeeded,
+            output: serde_json::Value::Null,
+        });
+        says.end_turn();
+        assert_eq!(
+            asks_first(says.as_ref(), empty.path(), SOON).await,
+            Err(RAN.to_owned())
+        );
+        // Refused, and then its turn never ends.
+        let goes_on = FakeAgent::new();
+        goes_on.request("r1", "Bash");
+        assert!(
+            asks_first(goes_on.as_ref(), empty.path(), SOON)
+                .await
+                .is_err()
         );
 
         let ran = FakeAgent::new();
@@ -285,15 +351,20 @@ mod tests {
 
     /// A CLI of scripts: `--version` and the login status, as told.
     fn cli(dir: &Path, name: &str, version: &str, signed_in: Option<bool>) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::create_dir_all(dir).unwrap();
-        let path = dir.join(name);
         let status = match signed_in {
             Some(signed_in) => {
                 format!("echo '{{\"loggedIn\":{signed_in},\"authMethod\":\"claude.ai\"}}'")
             }
             None => "echo nonsense".to_owned(),
         };
+        cli_saying(dir, name, version, &status)
+    }
+
+    /// The same, with the command its `auth` runs.
+    fn cli_saying(dir: &Path, name: &str, version: &str, status: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
         let script = format!(
             "#!/bin/sh\ncase \"$1\" in\n--version) echo '{version}';;\nauth) {status};;\n\
              *) exit 1;;\nesac\n"
@@ -399,6 +470,12 @@ mod tests {
             assert_eq!(failed.step, Step::SignedIn, "{what}: {failed:?}");
             assert_eq!(s.steps(), [Step::Starts, Step::SignedIn], "{what}");
         }
+        // Signed in with an API key: no chat runs on that (D13).
+        let key = r#"echo '{"loggedIn":true,"authMethod":"api_key"}'"#;
+        let copy = cli_saying(&s.root.join("copy"), "claude", "2.1.400 (Claude Code)", key);
+        let failed = s.all(&copy, "2.1.400").await.unwrap_err();
+        assert_eq!(failed.step, Step::SignedIn, "{failed:?}");
+        assert!(failed.reason.contains("API key"), "{failed:?}");
         // Signed in, but it lists no models: the script ends at once.
         let copy = cli(
             &s.root.join("copy"),

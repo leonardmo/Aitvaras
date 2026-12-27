@@ -541,6 +541,16 @@ async fn only_an_ordinary_program_of_a_real_version_is_used() {
     std::fs::write(home.join("copies.json"), "not json").unwrap();
     drop(s.copies.lease(&home.join("1.0.0/claude")));
     assert!(home.join("1.0.0/claude").exists());
+    // Nor one that can't be opened.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let record = home.join("copies.json");
+        std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o000)).unwrap();
+        drop(s.copies.lease(&home.join("1.0.0/claude")));
+        assert!(home.join("1.0.0/claude").exists());
+        std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
     std::fs::write(home.join("copies.json"), r#"{"current":"1.0.0"}"#).unwrap();
     assert!(s.copies.program(Cli::Claude).is_some());
     #[cfg(unix)]
@@ -699,4 +709,46 @@ async fn a_source_that_never_answers_is_asked_once() {
         let _ = tokio::time::timeout(std::time::Duration::from_millis(150), look).await;
     }
     assert_eq!(s.server.requests().len(), 1);
+}
+
+/// A version this device wouldn't switch to isn't even downloaded.
+#[tokio::test]
+async fn an_unwanted_version_is_not_downloaded() {
+    struct Newer;
+    #[async_trait::async_trait]
+    impl Trial for Newer {
+        async fn wanted(&self, _cli: Cli, _version: &Version) -> Result<(), TrialFailed> {
+            Err(TrialFailed {
+                step: Step::Starts,
+                reason: "The Claude Code in use here is newer.".into(),
+            })
+        }
+        async fn starts(&self, _: Cli, _: &Path, _: &Version) -> Result<(), TrialFailed> {
+            Ok(())
+        }
+        async fn all(
+            &self,
+            _: Cli,
+            _: &Path,
+            _: &Version,
+            _: &(dyn Fn(Step) + Send + Sync),
+        ) -> Result<(), TrialFailed> {
+            Ok(())
+        }
+    }
+    let s = Setup::new().await;
+    s.release("1.0.0", b"one");
+    let failed = s.copies.update(Cli::Claude, &Newer).await.unwrap_err();
+    assert!(
+        matches!(
+            failed,
+            UpdateError::Trial {
+                step: Step::Starts,
+                ..
+            }
+        ),
+        "{failed}"
+    );
+    assert_eq!(s.server.requests(), ["get /latest http/1.1"]);
+    assert_eq!(s.copies.program(Cli::Claude), None);
 }
