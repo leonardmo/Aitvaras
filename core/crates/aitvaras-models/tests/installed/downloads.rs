@@ -399,3 +399,23 @@ async fn a_record_is_written_again_while_its_download_ends() {
     }
     assert_eq!(server.requests().len(), 1);
 }
+
+#[tokio::test]
+async fn a_download_that_runs_isnt_started_again() {
+    let (dir, file) = (tempfile::tempdir().unwrap(), file());
+    let server = FakeFileServer::start(file.clone()).await;
+    server.next([Answer::Hang(1_200_000)]);
+    let library = library(dir.path(), &server, plenty());
+    let model = model("small", &file);
+    library.download(model.clone()).await.unwrap();
+    let some = |state: &ModelState| matches!(state, ModelState::Downloading { done } if *done > 0);
+    state(&library, some).await;
+    library.download(model.clone()).await.unwrap();
+    // A second one would get all of the file at once.
+    let ready = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        state(&library, ended),
+    );
+    assert!(ready.await.is_err());
+    assert_eq!(server.requests().len(), 1);
+}
