@@ -108,20 +108,32 @@ pub enum ProbeError {
 /// A client whose requests go to the address that was checked, and only
 /// there: no proxy, no redirect. `silence` is how long the server may send
 /// nothing.
-pub(crate) fn client(
+///
+/// Making one reads the system's certificates, which takes tens of
+/// milliseconds. It happens off the async threads: a round that is stopped
+/// meanwhile would send its requests before it noticed.
+pub(crate) async fn client(
     address: &ServerAddress,
     reached: &Reached,
     silence: Duration,
 ) -> reqwest::Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(CONNECT)
-        .read_timeout(silence);
-    if address.ip().is_none() {
-        builder = builder.resolve(address.host(), reached.at);
+    let name = address.ip().is_none().then(|| address.host().to_owned());
+    let at = reached.at;
+    let build = move || {
+        let mut builder = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT)
+            .read_timeout(silence);
+        if let Some(name) = &name {
+            builder = builder.resolve(name, at);
+        }
+        builder.build()
+    };
+    match tokio::task::spawn_blocking(build.clone()).await {
+        Ok(client) => client,
+        Err(_) => build(),
     }
-    builder.build()
 }
 
 /// What one request came to.
@@ -180,7 +192,9 @@ impl<T> Answer<T> {
 
 /// Asks the server which models it has.
 pub async fn probe(address: &ServerAddress, reached: &Reached) -> Result<Found, ProbeError> {
-    let client = client(address, reached, TIMEOUT).map_err(|_| ProbeError::NoList)?;
+    let client = client(address, reached, TIMEOUT)
+        .await
+        .map_err(|_| ProbeError::NoList)?;
     let ask = Asker { client, address };
     let (ollama, llama, studio, plain) = tokio::join!(
         ollama(&ask),

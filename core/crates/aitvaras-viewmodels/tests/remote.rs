@@ -164,6 +164,35 @@ enum Intercept {
     Record(Arc<Mutex<Vec<Vec<u8>>>>),
     /// The same, and each request waits this many milliseconds.
     Slow(Arc<Mutex<Vec<Vec<u8>>>>, Arc<std::sync::atomic::AtomicU64>),
+    /// Reaches its model servers over this network.
+    ModelsOver(Arc<HeldNetwork>),
+}
+
+/// Once armed, the next connection to a model server keeps its thread, and
+/// so the poll it is in, until it is let go.
+#[derive(Debug, Default)]
+struct HeldNetwork {
+    armed: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    connecting: tokio::sync::Notify,
+}
+
+#[async_trait]
+impl aitvaras_models::Network for HeldNetwork {
+    async fn addresses(&self, _: &str, _: u16) -> std::io::Result<Vec<std::net::IpAddr>> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+    async fn connect(&self, at: std::net::SocketAddr) -> std::io::Result<std::net::SocketAddr> {
+        let armed = self.armed.lock().unwrap().take();
+        if let Some(let_go) = armed {
+            self.connecting.notify_one();
+            // Also let go when the test ends.
+            let _ = tokio::task::block_in_place(|| let_go.recv());
+        }
+        Ok(at)
+    }
+    async fn identity(&self, _: std::net::IpAddr) -> Option<String> {
+        None
+    }
 }
 
 /// [`peer`] with its own status and the models its fake CLI lists,
@@ -197,6 +226,9 @@ async fn peer_with(
         program: "/nonexistent/aitvaras-mcp".into(),
         args: vec![],
     });
+    if let Intercept::ModelsOver(network) = &intercept {
+        config.model_network = Some(network.clone());
+    }
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
     if !models.is_empty() {
         *launcher.models.lock().unwrap() = models;
@@ -5225,6 +5257,61 @@ async fn a_message_from_another_device_goes_into_the_running_turn() {
     assert_eq!(agent.sent(), ["Hello"], "no turn of its own");
 }
 
+/// Taking the permission away returns only once a round of questions to the
+/// model servers that runs for the device is over, also when it can't be
+/// stopped at that moment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_model_server_is_asked_for_a_device_once_its_access_is_gone() {
+    let models = aitvaras_testkit::model_server::FakeModelServer::start().await;
+    models.plain(&["x"]);
+    let (net, window) = (MemoryNetwork::new(), Duration::from_secs(60));
+    let network = Arc::new(HeldNetwork::default());
+    let server = peer_with(
+        &net,
+        1,
+        true,
+        None,
+        window,
+        Arc::new(Info("server")),
+        Vec::new(),
+        Intercept::ModelsOver(network.clone()),
+    )
+    .await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    server
+        .core
+        .add_model_server("Mine", &models.address(), None)
+        .await
+        .unwrap();
+
+    let (let_go, held) = std::sync::mpsc::channel();
+    *network.armed.lock().unwrap() = Some(held);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let _page = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: Arc::default(),
+        tx,
+    }));
+    network.connecting.notified().await;
+
+    let mac_id = device(2).to_hex();
+    let mut taken = std::pin::pin!(server.core.set_device_access(&mac_id, false, None));
+    let early = tokio::time::timeout(Duration::from_millis(500), &mut taken).await;
+    let_go.send(()).unwrap();
+    assert!(early.is_err(), "it returned while a round still ran");
+    taken.await.unwrap();
+    models.settled().await;
+    let asked = models.asked().len();
+    for _ in 0..30 {
+        let now = models.asked();
+        assert_eq!(now.len(), asked, "asked late: {:?}", &now[asked..]);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// The model servers of a paired device show on its page and change from
 /// here, its own user's word for one included (#511). A device that may not
 /// use it sees and changes none.
@@ -5291,7 +5378,8 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
     assert_eq!(rows(), Some(Vec::new()));
     // Nothing tells of a request that never comes, so it gets time to.
     for _ in 0..50 {
-        assert_eq!(models.asked().len(), asked);
+        let now = models.asked();
+        assert_eq!(now.len(), asked, "asked late: {:?}", &now[asked..]);
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     // Let in again with the page open, they are asked at once.
