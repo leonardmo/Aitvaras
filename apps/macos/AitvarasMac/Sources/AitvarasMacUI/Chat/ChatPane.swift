@@ -236,7 +236,7 @@ struct ChatPane: View {
                 if summary.restricted {
                     RestrictedBadge(
                         canLift: RestrictedChat.canLift(summary),
-                        lift: session.openChat.map { chat in { session.liftRestriction(chat.id, on: chat.place) } })
+                        lift: session.liftOpenChat)
                         // A question asked in one chat never changes another.
                         .id(summary.id)
                 }

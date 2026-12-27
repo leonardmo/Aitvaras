@@ -1,6 +1,7 @@
 package app.aitvaras.android.ui.chat
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ internal fun RestrictedChip(chat: ChatSummary, modifier: Modifier = Modifier, li
 @Composable
 internal fun RestrictedQuestion(chat: ChatSummary, close: () -> Unit, lift: () -> Unit) {
     // Another device allowed it meanwhile.
+    LaunchedEffect(chat.restricted) { if (!chat.restricted) close() }
     if (!chat.restricted) return
     val can = RestrictedChat.canLift(chat)
     Ask(

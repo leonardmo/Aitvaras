@@ -43,6 +43,14 @@ struct RestrictedBadge: View {
     }
 }
 
+extension AppSession {
+    /// Lifts the open chat's mark; `nil` on a copy, which is an open chat too.
+    var liftOpenChat: (() -> Void)? {
+        guard let chat = openChat, !chat.isMirror else { return nil }
+        return { self.liftRestriction(chat.id, on: chat.place) }
+    }
+}
+
 extension View {
     func restrictedQuestion(isPresented: Binding<Bool>, canLift: Bool, lift: @escaping () -> Void) -> some View {
         confirmationDialog(RestrictedChat.question, isPresented: isPresented) {

@@ -61,6 +61,7 @@ import app.aitvaras.android.ui.chat.RunSettings
 import app.aitvaras.android.ui.chat.SettingsBody
 import app.aitvaras.android.ui.chat.ToolRow
 import app.aitvaras.android.ui.chat.RestrictedChip
+import app.aitvaras.android.ui.chat.RestrictedQuestion
 import app.aitvaras.android.ui.chat.UnsandboxedChip
 import app.aitvaras.android.ui.chats.ChatRow
 import app.aitvaras.android.ui.chats.ChatOnDevice
@@ -339,6 +340,18 @@ class LayoutTest {
         }
         chat.value = restricted(restricted = false)
         compose.onNodeWithText("Close").assertDoesNotExist()
+    }
+
+    /** Whoever opened the question hears that it is over, or a chat restricted again would ask by itself. */
+    @Test
+    fun aQuestionThatNoLongerMattersCloses() {
+        val chat = androidx.compose.runtime.mutableStateOf(restricted())
+        var closed = 0
+        show(1f) { RestrictedQuestion(chat.value, { closed++ }) { error("lifted") } }
+        assertEquals(0, closed)
+        chat.value = restricted(restricted = false)
+        compose.waitForIdle()
+        assertEquals(1, closed)
     }
 
     /** Also when the chat's own agent is a cloud one, whose turn never starts. */

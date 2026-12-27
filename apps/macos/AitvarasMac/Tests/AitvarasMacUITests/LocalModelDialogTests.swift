@@ -169,6 +169,9 @@ final class LocalModelDialogTests: XCTestCase {
     }
 
     private func press(_ window: NSWindow, at: NSPoint) throws {
+        // A scroller follows the mouse in a loop of its own, which never sees
+        // the mouse go up here.
+        if window.contentView?.hitTest(at) is NSScroller { return }
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
                 with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
