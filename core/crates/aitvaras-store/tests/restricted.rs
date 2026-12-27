@@ -208,6 +208,8 @@ fn head(chat: ChatId, updated_ms: u64, rev: u64, mark: Option<Mark>) -> Head {
         archive_sig: None,
         mark,
         mark_sig: None,
+        parent: None,
+        parent_sig: None,
         chat,
         owner: "ab".repeat(32),
         owner_name: "Laptop".into(),
@@ -345,4 +347,18 @@ fn copies_from_before_the_mark_are_noted_as_such() {
         )
         .unwrap();
     assert_eq!(mark, (None, None, true));
+}
+
+/// "Your answer holds for this chat": a subchat asks for its own yes.
+#[test]
+fn a_subchat_gets_the_restriction_and_never_the_yes() {
+    let mark = |restricted, web| Mark { restricted, web };
+    for (parent, child) in [
+        (mark(true, Some(true)), mark(true, None)),
+        (mark(true, Some(false)), mark(true, Some(false))),
+        (mark(true, None), mark(true, None)),
+        (mark(false, Some(true)), mark(false, None)),
+    ] {
+        assert_eq!(parent.for_subchat(), child);
+    }
 }

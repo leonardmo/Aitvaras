@@ -22,6 +22,8 @@
 //! - [`model_servers`]: model servers the user runs (this device's own).
 //! - [`web_search`]: the search service set up (this device's own).
 //! - [`drafts`]: messages not sent yet (this device's own).
+//! - [`subchats`]: which chat stands under which, and what they are still
+//!   to be told (this device's own).
 //! - [`usage`]: the last usage limits each agent reported (owned).
 //! - [`replication`]: what a peer sends another so op logs converge.
 //! - [`backup`]: a copy before each migration, restored if one fails.
@@ -57,6 +59,7 @@ pub mod replication;
 pub mod restricted;
 pub mod settings;
 mod store;
+pub mod subchats;
 pub mod turns;
 pub mod usage;
 pub mod web_search;

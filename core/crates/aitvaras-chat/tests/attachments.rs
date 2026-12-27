@@ -865,6 +865,7 @@ async fn startup_keeps_arriving_move_files_and_removes_unowned_folders() {
                     continued_from: None,
                     handovers: "[]".into(),
                     mark: Default::default(),
+                    subchats: Vec::new(),
                 },
                 "source",
             )?;

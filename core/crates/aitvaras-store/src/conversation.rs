@@ -1,9 +1,9 @@
 //! Durable D34 mailbox. A delivery receipt lives with the chat it addresses,
 //! even after Move. Never use mirrored or arriving rows as an inbox.
-use crate::{StoreError, WriteCtx, chats, mirrors, ops};
+use crate::{StoreError, WriteCtx, chats, mirrors, ops, subchats};
 use aitvaras_model::{
     ChatId, ProjectId,
-    conversation::{Message, Status, grants},
+    conversation::{Message, Status, Topic, UNDER, grants},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
@@ -20,6 +20,11 @@ pub fn permission(
     b: ChatId,
     expected: Option<&str>,
 ) -> Result<Option<String>, StoreError> {
+    if expected.is_none_or(|version| version == UNDER)
+        && (subchats::is_under(conn, a, b)? || subchats::is_under(conn, b, a)?)
+    {
+        return Ok(Some(UNDER.into()));
+    }
     for grant in grants(project, a, b) {
         if ops::has_grant(conn, &grant)? {
             let entity = ops::grant_entity(&grant);
@@ -179,12 +184,18 @@ pub fn allowed(conn: &Connection, m: &Message) -> Result<bool, StoreError> {
     )? {
         return Ok(false);
     }
-    for id in [m.source, m.draft.chat] {
-        if mirrors::is_deleted(conn, id)?
-            || chats::get(conn, id)?.is_some_and(|c| c.archived || c.project != m.project)
+    // What the app wrote about a subchat outlives it.
+    let report = matches!(m.draft.topic, Some(Topic::Report { .. }));
+    for (id, other) in [(m.source, m.draft.chat), (m.draft.chat, m.source)] {
+        let gone = report && id == m.source;
+        // Mail waits for a parent until it is back from the archive.
+        let stays = gone || (m.permission == UNDER && subchats::is_under(conn, other, id)?);
+        if (!gone && mirrors::is_deleted(conn, id)?)
+            || chats::get(conn, id)?
+                .is_some_and(|c| (!stays && c.archived) || c.project != m.project)
             || (!mirrors::owns(conn, id)?
                 && mirrors::get(conn, id)?.is_some_and(|copy| {
-                    copy.head.archived == Some(true) || copy.head.project != m.project
+                    (!stays && copy.head.archived == Some(true)) || copy.head.project != m.project
                 }))
         {
             return Ok(false);
@@ -216,6 +227,9 @@ pub fn insert(
         || m.reported
         || (sending && (!record.status.is_active() || m.status != Status::Queued))
         || (!sending && (chat != m.draft.chat || m.status != Status::Delivered))
+        // Only the app of a subchat's own device writes these, to its parent.
+        || (m.draft.topic.is_some()
+            && (sending || !subchats::is_under(conn, m.source, m.draft.chat)?))
     {
         return Err(StoreError::Refused("Conversation unavailable"));
     }
@@ -260,11 +274,35 @@ pub fn advance(
     m.status = status;
     m.reported = reported;
     write(ctx, chat, seq, &m)?;
+    if let (Some(Topic::Question { ask } | Topic::Proposal { ask }), Status::Received) =
+        (m.draft.topic, status)
+    {
+        subchats::seen(ctx, chat, ask)?;
+    }
     Ok(true)
 }
 
-pub fn close(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
+/// How a chat ends for the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    Archived,
+    Deleted,
+}
+
+pub fn close(ctx: &mut WriteCtx<'_>, chat: ChatId, end: End) -> Result<(), StoreError> {
     for (owner, m) in pending(ctx.conn(), None)? {
+        let other = if m.source == chat {
+            m.draft.chat
+        } else {
+            m.source
+        };
+        // An archived parent keeps its mail, and a report its reader.
+        if m.permission == UNDER
+            && ((end == End::Archived && subchats::is_under(ctx.conn(), other, chat)?)
+                || (m.source == chat && matches!(m.draft.topic, Some(Topic::Report { .. }))))
+        {
+            continue;
+        }
         if (m.source == chat || m.draft.chat == chat)
             && matches!(m.status, Status::Queued | Status::Delivered)
         {

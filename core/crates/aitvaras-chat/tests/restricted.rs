@@ -336,6 +336,7 @@ fn message(s: &Setup, source: ChatId, chat: ChatId, permission: String) -> Messa
             text: "the blood results".into(),
             reply_to: None,
             wake_on_receipt: false,
+            topic: None,
         },
         permission,
         status: Status::Delivered,
@@ -1084,6 +1085,75 @@ async fn a_message_into_the_turn_waits_while_the_model_server_is_away() {
         .await;
     wait_sent(&agent, 2).await;
     assert!(agent.steered().is_empty(), "once, as a turn of its own");
+}
+
+/// The parent became restricted and answers its subchat's question: that goes
+/// into a running turn, so the subchat gets the mark first, or nothing (#595).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restricted_parents_answer_marks_its_subchat_or_doesnt_arrive() {
+    use aitvaras_agents::{Question, RequestId, RequestKind};
+    use aitvaras_store::subchats;
+    for (web, local) in [(false, true), (true, true), (false, false)] {
+        let (s, fake, child, _) = local_chat().await;
+        s.store
+            .write(move |ctx| ctx.set_setting(WEB_SETTING, None, web.into()))
+            .await
+            .unwrap();
+        s.service.send(child, "look again").await.unwrap();
+        s.wait_until("the turn", |s| {
+            (s.chat(child).status == ChatStatus::Running).then_some(())
+        })
+        .await;
+        common::poll("the agent has it", || {
+            let sent = fake.latest().sent();
+            sent.last().is_some_and(|text| text.contains("look again"))
+        })
+        .await;
+        let agent = fake.latest();
+        let parent = s
+            .store
+            .write(move |ctx| {
+                let parent = ChatId::new(ctx.ids());
+                let new = NewChat::by_user(parent, ProjectId::GENERAL, "pi", "Parent");
+                chats::create(ctx, &new)?;
+                subchats::record(ctx, parent, child, None)?;
+                subchats::attach(ctx, child, parent, None, None)?;
+                Ok(parent)
+            })
+            .await
+            .unwrap();
+        agent.emit(AgentEvent::Request {
+            id: RequestId("q".into()),
+            call: None,
+            kind: RequestKind::Questions {
+                questions: vec![Question {
+                    id: "one".into(),
+                    prompt: "Which one?".into(),
+                    options: Vec::new(),
+                    multiple: false,
+                    free_text: true,
+                }],
+            },
+        });
+        let ask = s
+            .wait_until("the parent is asked", |s| {
+                let asks = s.store.read(|c| subchats::asks(c, child)).unwrap();
+                asks.first().map(|ask| ask.ask)
+            })
+            .await;
+        restrict(&s, parent).await;
+        fake.counts_local.store(local, Ordering::SeqCst);
+        let answers = ["The blood results".to_owned()];
+        let done = s.service.parent_answers(child, ask, &answers, true).await;
+        let arrives = !web && local;
+        assert_eq!(done.is_ok(), arrives, "{web} {local}: {done:?}");
+        assert_eq!(agent.answers().len(), usize::from(arrives));
+        assert_eq!(s.chat(child).mark.restricted, arrives);
+        if !arrives {
+            // The user has it instead.
+            assert_eq!(s.chat(child).status, ChatStatus::NeedsYou);
+        }
+    }
 }
 
 /// A local model needs no internet, so an outage changes nothing for it.

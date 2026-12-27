@@ -71,6 +71,8 @@ pub struct LaunchContext {
     /// the tool.
     commands: Option<crate::network::Commands>,
     pub(crate) title_input: Option<String>,
+    /// The chat is a subchat (#595).
+    pub subchat: bool,
     /// The Auto reviewer for the launch's calls; `None` without one.
     pub(crate) reviewer: Option<CallReviewer>,
     /// Changes through the user's servers ask in Auto too, or need a grant.
@@ -104,6 +106,7 @@ impl LaunchContext {
             may_leave_sandbox: may_leave_sandbox(spec),
             commands: None,
             title_input: None,
+            subchat: false,
             reviewer: None,
             server_changes_ask: false,
             reach: Reach {
@@ -122,6 +125,12 @@ impl LaunchContext {
 
     pub(crate) fn commands(&self) -> Option<&crate::network::Commands> {
         self.commands.as_ref()
+    }
+
+    /// Whether the launch's chat stands under another one.
+    pub fn with_parent(mut self, subchat: bool) -> Self {
+        self.subchat = subchat;
+        self
     }
 
     /// The Auto reviewer for the launch's calls (D33).

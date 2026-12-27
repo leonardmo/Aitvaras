@@ -9,6 +9,7 @@ mod live_setup;
 mod live_workers;
 pub mod mcp_connect;
 pub mod presence;
+pub mod subchats;
 pub mod workers;
 
 use crate::remote::client::run_subscription;
@@ -833,6 +834,9 @@ impl Core {
             for tool in workers::WorkerTool::all(&core) {
                 gateway.add_tool(Arc::new(tool));
             }
+            for tool in subchats::AskTool::all(&core) {
+                gateway.add_tool(Arc::new(tool));
+            }
             gateway.add_tool(Arc::new(conversation::MessageTool::new(&core)));
             gateway.add_tool(Arc::new(presence::ProjectChats::new(&core)));
             for tool in history::HistoryTool::all(&core) {
@@ -850,6 +854,7 @@ impl Core {
         core.finish_sign_ins();
         core.start_mail();
         core.start_workers();
+        core.start_subchats();
         core.keep_memories_tidy();
         // Wake-ups and auto-continue fire from here (chat.md).
         core.chats.start_triggers();
@@ -3341,6 +3346,24 @@ async move {
         )
     }
 
+    /// The subchats of `parent` on this device that run, wait or have
+    /// something new (#595). `parent` can be on another device.
+    pub fn subscribe_subchats(
+        &self,
+        parent: &str,
+        listener: Arc<dyn crate::SubchatsListener>,
+    ) -> Result<Subscription, CoreError> {
+        let (_keep, request) = watch::channel(());
+        Ok(spawn(
+            &self.runtime,
+            crate::subchats::SubchatsScreen::new(chat_id(parent)?, self.chats.clone(), listener),
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        ))
+    }
+
     /// This device's usage limits. Another device's come with its
     /// [`DeviceDetails`](crate::DeviceDetails).
     pub fn subscribe_usage(&self, listener: Arc<dyn UsageListener>) -> Subscription {
@@ -3614,6 +3637,35 @@ async move {
             model,
             effort,
             worktree,
+            parent: None,
+        };
+        self.start_new_chat(None, chat, attachments).await
+    }
+
+    /// "New subchat": [`Self::start_chat_with`] under the chat `parent` on
+    /// this device (#595). It never starts above its parent's mode.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_subchat(
+        &self,
+        parent: &str,
+        project: &str,
+        agent: impl Into<AgentPick>,
+        text: &str,
+        mode: Option<ChatMode>,
+        worktree: bool,
+        attachments: &[String],
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Result<String, CoreError> {
+        let chat = crate::remote::attachments::NewChat {
+            project: project.to_owned(),
+            agent: agent.into(),
+            text: text.to_owned(),
+            mode,
+            model,
+            effort,
+            worktree,
+            parent: Some(parent.to_owned()),
         };
         self.start_new_chat(None, chat, attachments).await
     }
@@ -3625,6 +3677,7 @@ async move {
         chat: crate::remote::attachments::NewChat,
         attachments: &[String],
     ) -> Result<String, CoreError> {
+        let parent = chat.parent.as_deref().map(chat_id).transpose()?;
         Ok(self
             .chats
             .start_chat_with(
@@ -3640,6 +3693,7 @@ async move {
                     attachments: attachment_ids(attachments)?,
                     model: chat.model,
                     effort: chat.effort,
+                    parent,
                 },
             )
             .await?
@@ -4790,6 +4844,18 @@ impl RemoteDevice {
         self.plain::<ChatsPatch, _>(ScreenSpec::Chats, listener, |l, p| l.on_patches(p))
     }
 
+    /// The device's subchats of `parent` (#595).
+    pub fn subscribe_subchats(
+        &self,
+        parent: &str,
+        listener: Arc<dyn crate::SubchatsListener>,
+    ) -> Subscription {
+        let parent = parent.to_owned();
+        self.plain::<crate::SubchatsPatch, _>(ScreenSpec::Subchats { parent }, listener, |l, p| {
+            l.on_patches(p)
+        })
+    }
+
     pub fn subscribe_approvals(&self, listener: Arc<dyn ApprovalsListener>) -> Subscription {
         self.plain::<ApprovalsPatch, _>(ScreenSpec::Approvals, listener, |l, p| l.on_patches(p))
     }
@@ -5027,6 +5093,7 @@ impl RemoteDevice {
                 model,
                 effort,
                 worktree,
+                parent: None,
             };
             return self
                 .runtime
@@ -5272,6 +5339,52 @@ impl RemoteDevice {
             chat: chat.to_owned(),
         })
         .await
+    }
+
+    /// Stops the chat there and all of its subchats. Returns the devices it
+    /// couldn't reach.
+    pub async fn stop_all(&self, chat: &str) -> Result<Vec<String>, CoreError> {
+        let chat = chat.to_owned();
+        match self.act(Action::StopAll { chat }).await? {
+            Reply::Stopped { unreachable } => Ok(unreachable),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// "New subchat" under a chat on that device.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_subchat(
+        &self,
+        parent: &str,
+        project: &str,
+        agent: impl Into<AgentPick>,
+        text: &str,
+        mode: Option<ChatMode>,
+        worktree: bool,
+        attachments: &[String],
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Result<String, CoreError> {
+        let ids = attachment_ids(attachments)?;
+        let core = self
+            .core
+            .upgrade()
+            .ok_or_else(|| CoreError::not_found("device"))?;
+        let (client, device) = (self.client.clone(), self.device);
+        let chat = crate::remote::attachments::NewChat {
+            project: project.to_owned(),
+            agent: agent.into(),
+            text: text.to_owned(),
+            mode,
+            model,
+            effort,
+            worktree,
+            parent: Some(parent.to_owned()),
+        };
+        self.runtime
+            .spawn(async move { client.start_with_options(&core, device, chat, ids).await })
+            .await
+            .map_err(|_| unexpected())?
     }
 
     pub async fn decide_worker(

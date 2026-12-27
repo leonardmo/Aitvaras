@@ -2,14 +2,14 @@ use super::*;
 use aitvaras_store::chats;
 use aitvaras_viewmodels::{ChatMode, WorkerCard, WorkerState, WorkerTool};
 
-async fn models(peer: &Peer, agent: &'static str, model: &'static str) {
+pub(super) async fn models(peer: &Peer, agent: &'static str, model: &'static str) {
     peer.core.store().write(move|ctx|{
         let list=json!([{"id":model,"name":"Example","description":"","efforts":["low","high"],"default_effort":"low","default":true,"more":false}]);
         aitvaras_store::agent_models::save(ctx,agent,"1",&list.to_string())
     }).await.unwrap()
 }
 
-async fn tool(
+pub(super) async fn tool(
     peer: &Peer,
     source: ChatId,
     input: Value,
@@ -32,17 +32,18 @@ async fn tool(
         .unwrap();
     Ok(bound.run(input).await?.summary)
 }
-fn card(peer: &Peer, chat: ChatId) -> Option<WorkerCard> {
+pub(super) fn card(peer: &Peer, chat: ChatId) -> Option<WorkerCard> {
     peer.core
         .store()
-        .read(|c| aitvaras_store::workers::card(c, chat))
+        .read(|c| aitvaras_store::workers::cards(c, chat))
         .unwrap()
+        .pop()
         .map(|s| serde_json::from_str(&s).unwrap())
 }
-fn draft(n: u8) -> Value {
+pub(super) fn draft(n: u8) -> Value {
     json!({"device":device(n).to_hex(),"agent":"codex","model":"small","effort":"high","mode":"ask","worktree":false,"brief":"Do the task","reason":"Enough capacity for a short task."})
 }
-async fn wait_card(peer: &Peer, source: ChatId, state: WorkerState) {
+pub(super) async fn wait_card(peer: &Peer, source: ChatId, state: WorkerState) {
     let mut changes = peer.core.store().subscribe();
     tokio::time::timeout(Duration::from_secs(16), async {
         while !card(peer, source).is_some_and(|c| c.state == state) {
@@ -71,7 +72,7 @@ async fn worker_offline_cancel_and_reconnect_then_exchange_messages() {
         .preview_move(&a.to_string(), &device(1).to_hex(), None)
         .await
         .unwrap();
-    assert!(preview.refused.unwrap().contains("worker"));
+    assert!(preview.refused.unwrap().contains("subchat"));
     assert_eq!(server.launcher.launched(), 0);
     net.set_online(device(1), false);
     mac.core
@@ -107,7 +108,9 @@ async fn worker_offline_cancel_and_reconnect_then_exchange_messages() {
     assert_eq!(server.launcher.launched(), 1);
     let sent = &worker.sent()[0];
     assert!(
-        sent.contains("Worker brief:\n/compact Check the tables") && sent.contains(&a.to_string())
+        !sent.starts_with('/')
+            && sent.ends_with("\n\n/compact Check the tables")
+            && sent.contains(&a.to_string())
     );
     assert!(!sent.contains("Hello") && !sent.contains("Do the task"));
     let row = server

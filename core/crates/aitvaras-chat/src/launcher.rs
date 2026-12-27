@@ -1462,6 +1462,7 @@ mod tests {
         });
         let chat = ChatLaunch {
             mark: Default::default(),
+            subchat: false,
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -1770,6 +1771,7 @@ mod mode_tests {
         });
         let chat = ChatLaunch {
             mark: Default::default(),
+            subchat: false,
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -1909,6 +1911,7 @@ mod mode_tests {
         let launcher = CliLauncher::from_environment();
         let chat = |model: &str, effort: &str| ChatLaunch {
             mark: Default::default(),
+            subchat: false,
             instructions: String::new(),
             account: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
@@ -2003,6 +2006,7 @@ mod mode_tests {
     fn pi_chat(model: &str) -> ChatLaunch {
         ChatLaunch {
             mark: Default::default(),
+            subchat: false,
             instructions: String::new(),
             account: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
@@ -2228,6 +2232,7 @@ mod mode_tests {
         });
         let mut chat = ChatLaunch {
             mark: Default::default(),
+            subchat: false,
             instructions: "Write in German.".into(),
             account: None,
             edit_hook: None,

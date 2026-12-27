@@ -236,3 +236,36 @@ fn a_switch_during_a_turn_ends_full_access_when_it_happens() {
         assert!(record.sandboxed());
     }
 }
+
+/// No subchat may leave the sandbox. Once its parent is deleted, one the user
+/// started is a chat like any other; one an agent proposed still stays.
+#[test]
+fn a_subchat_never_leaves_the_sandbox() {
+    for by_user in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let world = world(dir.path());
+        let parent = new_chat(&world, "pi", None);
+        let child = chat_by(&world, "pi", None, by_user);
+        let store = &world.0.store;
+        store
+            .write_blocking(move |ctx| {
+                aitvaras_store::subchats::attach(ctx, child, parent, None, None)?;
+                chats::set_full_access(ctx, parent, true)?;
+                chats::set_full_access(ctx, child, true)
+            })
+            .unwrap();
+        leave(&world, parent, true).unwrap();
+        assert_eq!(get(&world, child).mode, Mode::FullAccess);
+        leave(&world, child, true).unwrap_err();
+        store
+            .write_blocking(move |ctx| {
+                aitvaras_store::mirrors::delete_own(ctx, parent)?;
+                chats::set_full_access(ctx, child, true)
+            })
+            .unwrap();
+        // The parent's choice didn't pass to it.
+        assert!(get(&world, child).sandboxed());
+        assert_eq!(leave(&world, child, true).is_ok(), by_user);
+        assert_eq!(get(&world, child).sandboxed(), !by_user);
+    }
+}

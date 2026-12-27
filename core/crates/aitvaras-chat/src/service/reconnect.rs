@@ -270,20 +270,22 @@ impl ChatService {
         let Ok(record) = self.record(session.chat).await else {
             return;
         };
-        if record.status != ChatStatus::Failed {
-            return;
-        }
-        {
+        let holds = record.status == ChatStatus::Failed && {
             let mut pulse = lock(&session.pulse);
-            if pulse.outage.stopped {
-                return;
+            let holds = !pulse.outage.stopped;
+            if holds {
+                pulse.outage.held = Some(Held {
+                    opened,
+                    revision: record.stop_revision,
+                    since: Instant::now(),
+                });
+                lock(&session.live).continues = true;
             }
-            pulse.outage.held = Some(Held {
-                opened,
-                revision: record.stop_revision,
-                since: Instant::now(),
-            });
-            lock(&session.live).continues = true;
+            holds
+        };
+        if !holds {
+            self.settle_held(session.chat, record.stop_revision).await;
+            return;
         }
         self.network_wanted.notify_one();
         self.store.announce(Change::Chat(session.chat));
@@ -346,17 +348,21 @@ impl ChatService {
                 lock(&session.pulse).outage.ours = false;
                 drop(_sending);
                 self.release_held(session);
+                self.settle_held(session.chat, held.revision).await;
                 return;
             }
         }
         if let Ok(Some(stop)) = self.go_on(session, held.opened, held.revision, true).await {
             self.restate_stop(session, stop, true).await;
+        } else {
+            self.settle_held(session.chat, held.revision).await;
         }
         lock(&session.pulse).outage.ours = false;
         self.release_held(session);
     }
 
     async fn say_gave_up(&self, session: &Session, body: &str) {
+        self.report_gave_up(session.chat).await;
         let Ok(record) = self.record(session.chat).await else {
             return;
         };

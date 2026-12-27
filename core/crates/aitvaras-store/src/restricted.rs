@@ -43,6 +43,17 @@ pub struct Mark {
 }
 
 impl Mark {
+    /// What a subchat gets of it with its brief. The user's yes about the
+    /// web was for the parent alone; their no holds here too.
+    pub fn for_subchat(self) -> Self {
+        Mark {
+            web: self.web.filter(|yes| !yes),
+            ..self
+        }
+    }
+}
+
+impl Mark {
     /// The mark of a copy whose owner didn't say.
     pub const UNKNOWN: Self = Mark {
         restricted: true,

@@ -82,8 +82,9 @@ impl Peer {
     fn card(&self, a: ChatId) -> Option<WorkerCard> {
         self.core
             .store()
-            .read(|c| workers::card(c, a))
+            .read(|c| workers::cards(c, a))
             .unwrap()
+            .pop()
             .map(|s| serde_json::from_str(&s).unwrap())
     }
     fn idle(&self, id: ChatId) -> bool {
@@ -112,7 +113,7 @@ async fn live_worker_reconnects_and_replies() {
         .await
         .unwrap();
     let prompt = format!(
-        "Call the tool aitvaras_worker_options of the MCP server aitvaras, then call aitvaras_propose_worker of that same server exactly once. Use only these two tools. Choose device {device_id}, codex, {CODEX_MODEL}, low effort, ask, no worktree. The brief is to wait for an arithmetic question. Explain the choice and end this turn immediately after proposing. Do not start a subagent or use shell commands."
+        "Call the tool aitvaras_subchat_options of the MCP server aitvaras, then call aitvaras_propose_subchat of that same server exactly once. Use only these two tools. Choose device {device_id}, codex, {CODEX_MODEL}, low effort, ask, no worktree. The brief is to wait for an arithmetic question. Explain the choice and end this turn immediately after proposing. Do not start a subagent or use shell commands."
     );
     let a: ChatId = creator
         .core
