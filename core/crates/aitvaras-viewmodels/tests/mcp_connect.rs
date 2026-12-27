@@ -166,6 +166,14 @@ impl Setup {
     }
 
     async fn stage(&self, turn: &str, change: ChangeRequest) -> String {
+        self.stage_all(turn, vec![change]).await.unwrap()
+    }
+
+    async fn stage_all(
+        &self,
+        turn: &str,
+        changes: Vec<ChangeRequest>,
+    ) -> Result<String, aitvaras_store::StoreError> {
         let chat = self.chat;
         let store = self.core.store();
         let project = store
@@ -181,10 +189,9 @@ impl Setup {
             ..Provenance::default()
         };
         store
-            .write(move |ctx| proposals::stage(ctx, chat, project, provenance, vec![change]))
+            .write(move |ctx| proposals::stage(ctx, chat, project, provenance, changes))
             .await
-            .unwrap()
-            .to_string()
+            .map(|id| id.to_string())
     }
 
     fn card(&self) -> ProposalView {
@@ -1440,4 +1447,450 @@ async fn a_removed_servers_card_goes() {
         s.core.delete_mcp_server(&id).await.unwrap();
         assert!(shown().is_empty(), "here: {here}");
     }
+}
+
+/// A command's change, with `script` as its program.
+fn command(s: &Setup, script: &str) -> ChangeRequest {
+    let path = s.dir.path().join("server.sh");
+    std::fs::write(&path, script).unwrap();
+    let mut change = add(String::new(), vec![]);
+    if let ChangeRequest::AddMcpServer { transport, .. } = &mut change {
+        *transport = Transport::Stdio {
+            command: "/bin/sh".into(),
+            args: vec![path.to_string_lossy().into()],
+            environment: vec![field("EXAMPLE_KEY", None)],
+        };
+    }
+    change
+}
+
+/// Nothing is left of a declined server, and the agent can't bring it back.
+async fn is_gone(s: &Setup, card: &str, server: &str) {
+    let chat = s.chat;
+    let store = s.core.store();
+    assert_eq!(s.card().status, "rejected");
+    assert!(s.card().servers.is_empty());
+    assert!(
+        s.card().changes[0].after.starts_with("Not added"),
+        "{:?}",
+        s.card().changes
+    );
+    assert!(
+        store
+            .read(|c| proposals::shown(c, chat))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!store.read(|c| proposals::needs_user(c, chat)).unwrap());
+    let id = server.parse().unwrap();
+    assert!(
+        store
+            .read(|c| mcp::get_mcp_server(c, id))
+            .unwrap()
+            .is_none()
+    );
+    for name in ["Authorization", "EXAMPLE_KEY", "oauth:session"] {
+        let kept = s.secrets.get(id, name);
+        assert!(kept.is_none_or(|kept| kept.is_empty()), "{name}");
+    }
+    s.no_sign_ins().await;
+    assert!(
+        s.logged()
+            .contains("Remove the unfinished MCP server tracker")
+    );
+
+    // Twice is the same as once, and nothing else works on it any more.
+    s.core.decline_proposal_server(card, server).await.unwrap();
+    assert_eq!(s.logged().matches("Remove the unfinished").count(), 1);
+    let late = s.core.enter_server_key(card, server, key("late-key")).await;
+    assert!(late.is_err());
+    let _ = s.core.review_proposal_server(card, server, None).await;
+    let on = s.core.review_proposal_server(card, server, Some(vec![]));
+    assert!(on.await.is_err());
+    assert_eq!(s.card().status, "rejected");
+    assert!(
+        s.secrets
+            .get(id, "Authorization")
+            .is_none_or(|kept| kept.is_empty())
+    );
+}
+
+/// The user can say no at every step after the first yes. What was there
+/// before stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_can_be_declined_at_every_step() {
+    for step in ["sign-in", "key", "saved key", "failed", "command"] {
+        let s = setup().await;
+        let definition = aitvaras_model::McpServerDefinition {
+            name: "other".into(),
+            transport: aitvaras_model::McpTransport::Http {
+                url: UNREACHABLE.into(),
+                headers: vec![aitvaras_model::Setting {
+                    name: "Authorization".into(),
+                    value: aitvaras_model::SettingValue::Secret,
+                }],
+            },
+            runs_locally_only: false,
+        };
+        let other = s
+            .core
+            .store()
+            .write(move |ctx| ctx.put_mcp_server(None, &definition, true))
+            .await
+            .unwrap();
+        s.secrets.save(other, "Authorization", "other-key").unwrap();
+
+        let card = match step {
+            "sign-in" => {
+                let card = s.propose(&[], &[]).await;
+                s.connect(&card).await;
+                s.page().await;
+                s.until_server(step, |server| server.needs_sign_in).await;
+                card
+            }
+            "key" | "saved key" => {
+                let card = s.stage("turn", add(UNREACHABLE.into(), vec![])).await;
+                s.connect(&card).await;
+                s.until_server(step, |server| server.status == "failed")
+                    .await;
+                s.fails(&card, ConnectProblem::KeyMissing).await;
+                if step == "saved key" {
+                    let id = s.server().id;
+                    let entered = s.core.enter_server_key(&card, &id, key("example-key"));
+                    entered.await.unwrap();
+                    assert!(s.server().has_key);
+                    let kept = s.secrets.get(id.parse().unwrap(), "Authorization");
+                    assert!(kept.is_some_and(|kept| !kept.is_empty()));
+                }
+                card
+            }
+            "failed" => {
+                let card = s.stage("turn", add(UNREACHABLE.into(), vec![])).await;
+                s.connect(&card).await;
+                s.until_server(step, |server| server.status == "failed")
+                    .await;
+                card
+            }
+            _ => {
+                let card = s.stage("turn", command(&s, COMMAND)).await;
+                let mut value = key("example-key");
+                value[0].field = "EXAMPLE_KEY".into();
+                s.core.decide_proposal(&card, 1, true, value).await.unwrap();
+                s.until_server(step, |server| server.status == "ready")
+                    .await;
+                let id = s.server().id.parse().unwrap();
+                assert!(s.secrets.get(id, "EXAMPLE_KEY").is_some());
+                card
+            }
+        };
+        let server = s.server().id;
+        s.core
+            .decline_proposal_server(&card, &server)
+            .await
+            .unwrap();
+        is_gone(&s, &card, &server).await;
+
+        let store = s.core.store();
+        let left = store.read(mcp::list_mcp_servers).unwrap();
+        assert_eq!(left.len(), 1, "{step}");
+        let kept = s.secrets.get(other, "Authorization").unwrap();
+        assert_eq!(kept.as_str(), "other-key", "{step}");
+        assert_eq!(s.agent().await.sent().len(), 1, "no note to the agent");
+    }
+}
+
+/// The browser comes back after the user declined, or just before: nothing
+/// is signed in, and nothing connects.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_after_declining_changes_nothing() {
+    for during in [false, true] {
+        let s = setup().await;
+        s.world
+            .change(|b| b.token_delay = Duration::from_millis(500));
+        let card = s.propose(&[], &[]).await;
+        s.connect(&card).await;
+        let page = s.page().await;
+        s.until_server("asked", |server| server.needs_sign_in).await;
+        let server = s.server().id;
+        let callback = s.world.sign_in_on(&page);
+        let request = async {
+            let port = callback.port().unwrap();
+            let Ok(mut stream) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await else {
+                return;
+            };
+            let text = format!(
+                "GET {}?{} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n",
+                callback.path(),
+                callback.query().unwrap(),
+            );
+            let _ = tokio::io::AsyncWriteExt::write_all(&mut stream, text.as_bytes()).await;
+            let mut page = String::new();
+            let _ = tokio::io::AsyncReadExt::read_to_string(&mut stream, &mut page).await;
+        };
+        if during {
+            let decline = async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                s.core.decline_proposal_server(&card, &server).await
+            };
+            tokio::join!(request, decline).1.unwrap();
+        } else {
+            s.core
+                .decline_proposal_server(&card, &server)
+                .await
+                .unwrap();
+            request.await;
+        }
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        is_gone(&s, &card, &server).await;
+        assert_eq!(s.agent().await.sent().len(), 1, "no note to the agent");
+    }
+}
+
+/// Declining ends a check that runs, with the program it started.
+#[tokio::test(flavor = "multi_thread")]
+async fn declining_ends_a_running_check() {
+    // A web server that doesn't answer.
+    let s = setup().await;
+    s.world.change(|b| {
+        b.valid = vec![String::new()];
+        b.instead = Some(Instead {
+            delay: Duration::from_secs(20),
+            ..Instead::status("tools/list", "200 OK")
+        });
+    });
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    let server = s.server().id;
+    let started = std::time::Instant::now();
+    let again = s.core.review_proposal_server(&card, &server, None);
+    let decline = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.core.decline_proposal_server(&card, &server).await
+    };
+    let (again, declined) = tokio::join!(again, decline);
+    declined.unwrap();
+    again.expect("the check just ends");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    is_gone(&s, &card, &server).await;
+
+    // A program that never answers. It ends by itself after a while.
+    let s = setup().await;
+    let pid = s.dir.path().join("pid");
+    let script = format!("echo $$ > '{}'\nexec sleep 30\n", pid.display());
+    let card = s.stage("turn", command(&s, &script)).await;
+    let mut value = key("example-key");
+    value[0].field = "EXAMPLE_KEY".into();
+    s.core.decide_proposal(&card, 1, true, value).await.unwrap();
+    let running = || {
+        let Ok(pid) = std::fs::read_to_string(&pid) else {
+            return false;
+        };
+        !pid.trim().is_empty()
+            && std::process::Command::new("/bin/kill")
+                .args(["-0", pid.trim()])
+                .output()
+                .unwrap()
+                .status
+                .success()
+    };
+    until(s.core.store(), "it runs", running).await;
+    let server = s.server().id;
+    s.core
+        .decline_proposal_server(&card, &server)
+        .await
+        .unwrap();
+    until(s.core.store(), "it ended", || !running()).await;
+    is_gone(&s, &card, &server).await;
+}
+
+/// A connected server stays, whoever is faster.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connected_server_cant_be_declined() {
+    let s = setup().await;
+    s.world.change(|b| b.valid = vec![String::new()]);
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    s.until_server("connected", |server| server.status == "enabled")
+        .await;
+    let server = s.server().id;
+    let error = s.core.decline_proposal_server(&card, &server).await;
+    assert!(error.unwrap_err().to_string().contains("Settings"));
+    assert_eq!(s.server().status, "enabled");
+    let servers = s.core.store().read(mcp::list_mcp_servers).unwrap();
+    assert_eq!(servers.len(), 1);
+}
+
+/// Each server of a card is declined alone; the other changes stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_declined_server_of_a_card_goes() {
+    let s = setup().await;
+    s.world.change(|b| b.valid = vec![String::new()]);
+    let mut second = add(UNREACHABLE.into(), vec![]);
+    if let ChangeRequest::AddMcpServer { name, .. } = &mut second {
+        *name = "second".into();
+    }
+    let changes = vec![
+        ChangeRequest::Setting {
+            setting: "appearance.mode".into(),
+            value: serde_json::json!("dark"),
+            project: None,
+        },
+        add(s.world.url(), vec![]),
+        second,
+    ];
+    let card = s.stage_all("turn", changes).await.unwrap();
+    s.connect(&card).await;
+    let of = |name: &str| s.card().servers.into_iter().find(|on| on.name == name);
+    until(s.core.store(), "both tried", || {
+        of("tracker").is_some_and(|on| on.status == "enabled")
+            && of("second").is_some_and(|on| on.status == "failed")
+    })
+    .await;
+    let second = of("second").unwrap().id;
+    s.core
+        .decline_proposal_server(&card, &second)
+        .await
+        .unwrap();
+    let view = s.card();
+    assert_eq!(view.status, "approved");
+    assert_eq!(view.servers.len(), 1);
+    assert_eq!(view.servers[0].status, "enabled");
+    assert_eq!(view.changes[0].after, "dark");
+    assert!(!view.changes[1].after.starts_with("Not added"));
+    assert!(view.changes[2].after.starts_with("Not added"));
+    let servers = s.core.store().read(mcp::list_mcp_servers).unwrap();
+    assert_eq!(servers.len(), 1);
+
+    // With something else in it, the same again would bring the declined one
+    // back, too.
+    let project = s.core.create_project("Example").await.unwrap().id;
+    let folder = s.dir.path().join("example");
+    std::fs::create_dir(&folder).unwrap();
+    let folder = Some(folder.to_string_lossy().into());
+    s.core.set_project_folder(&project, folder).await.unwrap();
+    let project = project.parse().unwrap();
+    let start = ChangeRequest::StartChat {
+        project,
+        message: "Look at the tracker.".into(),
+    };
+    let mut changes = vec![start, add("https://mcp.example.com/mcp".into(), vec![])];
+    if let ChangeRequest::AddMcpServer { name, .. } = &mut changes[1] {
+        *name = "third".into();
+    }
+    let card = s.stage_all("second", changes.clone()).await.unwrap();
+    let id = card.parse().unwrap();
+    let proposal = || s.core.store().read(|c| proposals::get(c, id));
+    let store = s.core.store();
+    store
+        .write(move |ctx| proposals::decide(ctx, id, 1, true, &|_, _, _| Ok(())).map(drop))
+        .await
+        .unwrap();
+    let third = proposal().unwrap().unwrap().servers[0].id;
+    s.core
+        .decline_proposal_server(&card, &third.to_string())
+        .await
+        .unwrap();
+    let again = s.stage_all("later", changes).await.unwrap_err();
+    assert!(again.to_string().contains("declined"), "{again}");
+}
+
+/// After a restart the card is still there and can be declined. The key goes
+/// once the closed secret store opens.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_can_be_declined_after_a_restart_with_the_keys_still_closed() {
+    #[derive(Debug)]
+    struct Closed(Arc<dyn McpSecrets>, std::sync::atomic::AtomicBool);
+    impl Closed {
+        fn closed(&self) -> bool {
+            self.1.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+    impl McpSecrets for Closed {
+        fn get(&self, server: uuid::Uuid, name: &str) -> Option<zeroize::Zeroizing<String>> {
+            (!self.closed()).then(|| self.0.get(server, name)).flatten()
+        }
+        fn save(
+            &self,
+            server: uuid::Uuid,
+            name: &str,
+            value: &str,
+        ) -> Result<(), aitvaras_tools::SecretWriteError> {
+            if self.closed() {
+                return Err(aitvaras_tools::SecretWriteError);
+            }
+            self.0.save(server, name, value)
+        }
+        fn locked(&self) -> bool {
+            self.closed()
+        }
+    }
+
+    let s = setup().await;
+    let card = s.stage("turn", add(UNREACHABLE.into(), vec![])).await;
+    s.connect(&card).await;
+    s.until_server("tried", |server| server.status == "failed")
+        .await;
+    s.fails(&card, ConnectProblem::KeyMissing).await;
+    let server = s.server().id;
+    let entered = s.core.enter_server_key(&card, &server, key("example-key"));
+    entered.await.unwrap();
+
+    let (chat, dir, secrets) = (s.chat, s.dir, s.secrets.clone());
+    drop(s.core);
+    let closed = Arc::new(Closed(
+        secrets.clone(),
+        std::sync::atomic::AtomicBool::new(true),
+    ));
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.home = Some(dir.path().to_path_buf());
+    config.agents = AgentSource::Custom {
+        launcher: Arc::new(FakeLauncher::default()),
+        input_ids: SequentialIds::new(),
+    };
+    config.gateway_helper = Some(GatewayHelper {
+        program: "/nonexistent/aitvaras-mcp".into(),
+        args: vec![],
+    });
+    config.mcp_secrets = Some(closed.clone());
+    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    let shown = || core.store().read(|c| proposals::shown(c, chat)).unwrap();
+    assert_eq!(shown().len(), 1);
+    core.decline_proposal_server(&card, &server).await.unwrap();
+    assert!(shown().is_empty());
+    let id = server.parse().unwrap();
+    let kept = || secrets.get(id, "Authorization").unwrap();
+    assert_eq!(kept().as_str(), "Bearer example-key");
+    closed.1.store(false, std::sync::atomic::Ordering::SeqCst);
+    until(core.store(), "the key goes", || kept().is_empty()).await;
+}
+
+/// Of two keys, one is saved and the other isn't: no key stays behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_saved_before_another_one_failed_goes_too() {
+    let s = setup().await;
+    let headers = vec![field("X-A-Key", None), field("X-B-Key", None)];
+    let card = s.stage("turn", add(UNREACHABLE.into(), headers)).await;
+    s.connect(&card).await;
+    s.until_server("tried", |server| server.status == "failed")
+        .await;
+    s.fails(&card, ConnectProblem::KeyMissing).await;
+    let server = s.server().id;
+    let id = server.parse().unwrap();
+    let keys = [("X-A-Key", "first-key"), ("X-B-Key", "second\nkey")].map(|(name, value)| {
+        ProposalCredential {
+            server: "tracker".into(),
+            field: name.into(),
+            value: value.into(),
+        }
+    });
+    let entered = s.core.enter_server_key(&card, &server, keys.to_vec());
+    assert!(entered.await.is_err());
+    assert!(s.secrets.get(id, "X-A-Key").is_none());
+    // As if the secret store had refused the second one.
+    s.secrets.save(id, "X-A-Key", "first-key").unwrap();
+    s.core
+        .decline_proposal_server(&card, &server)
+        .await
+        .unwrap();
+    assert!(s.secrets.get(id, "X-A-Key").unwrap().is_empty());
 }

@@ -1208,7 +1208,10 @@ fn deadline(message: &AppMessage) -> Duration {
             action: Action::SendMessageWithAttachments { .. } | Action::StartChatWithOptions { .. },
         } => super::attachments::TRANSFER_TIMEOUT + CALL_DEADLINE,
         AppMessage::Action {
-            action: Action::ReviewProposalServer { .. } | Action::EnterServerKey { .. },
+            action:
+                Action::ReviewProposalServer { .. }
+                | Action::EnterServerKey { .. }
+                | Action::DeclineProposalServer { .. },
         } => Duration::from_secs(75),
         _ => CALL_DEADLINE,
     }

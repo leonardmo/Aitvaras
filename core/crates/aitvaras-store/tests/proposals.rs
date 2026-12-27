@@ -360,7 +360,7 @@ fn moving_cannot_lose_a_pending_proposal_or_server_review() {
         store
             .read(aitvaras_store::mcp::deleted_mcp_servers)
             .unwrap(),
-        [server]
+        [(server, vec![])]
     );
     assert!(freeze().is_ok());
     assert!(stage(&store, chat, "second", vec![theme()]).is_err());

@@ -217,7 +217,8 @@
     { "name": "One to answer", "status": "pending", "servers": [], "waits": true },
     { "name": "Allowed, but its server isn't on yet", "status": "approved", "servers": ["enabled", "approved"], "waits": true },
     { "name": "Allowed, and every server is on", "status": "approved", "servers": ["enabled", "enabled"], "waits": false },
-    { "name": "To answer, with a server that is on", "status": "pending", "servers": ["enabled"], "waits": true }
+    { "name": "To answer, with a server that is on", "status": "pending", "servers": ["enabled"], "waits": true },
+    { "name": "Allowed, then declined before its server was connected", "status": "rejected", "servers": [], "waits": false }
   ],
   "subchatList": [
     {"name": "Subchats stand under their parent, the oldest first", "chats": [{"id": "b2", "parent": "a1", "state": "running"}, {"id": "c1", "state": "seen"}, {"id": "b1", "parent": "a1", "state": "finished"}, {"id": "a1", "state": "seen"}], "rows": ["c1", "a1", "> b1", "> b2"]},

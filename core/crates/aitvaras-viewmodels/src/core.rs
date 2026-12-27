@@ -5036,6 +5036,15 @@ impl RemoteDevice {
         .await
     }
 
+    pub async fn decline_proposal_server(
+        &self,
+        proposal: String,
+        server: String,
+    ) -> Result<(), CoreError> {
+        self.done(Action::DeclineProposalServer { proposal, server })
+            .await
+    }
+
     pub async fn allow_proposal_again(&self, id: String, revision: u32) -> Result<(), CoreError> {
         self.done(Action::AllowProposalAgain { id, revision }).await
     }

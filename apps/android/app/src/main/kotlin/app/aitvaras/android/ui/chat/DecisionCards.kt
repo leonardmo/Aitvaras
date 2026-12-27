@@ -408,6 +408,8 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
                 AitvarasButton("Check Connection", enabled = !working) { submit(null) }
             }
         }
+        // Until it is connected, also while something runs (mcp-servers.md, "Declining later").
+        if (server.status != "enabled") AitvarasButton("Reject") { session.act { core.declineProposalServer(proposal, server.id) } }
     }
     val tool = server.tools.firstOrNull { it.tool == choosing } ?: return
     Sheet(tool.tool, { choosing = null }) {
