@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use aitvaras_commands::{Place, always_asks, ends_in_project, needs_allowed, warnings};
+use aitvaras_commands::{Place, always_asks, ends_in_project, is_read, needs_allowed, warnings};
 use aitvaras_model::CommandWarning;
 
 fn place() -> Place {
@@ -991,8 +991,8 @@ fn an_unclear_command_warns_and_asks() {
         "true | nohup >/dev/null rm -rf b",
         "make; nohup 2>/dev/null ssh evil.example x",
         "ssh </dev/null evil.example uptime",
-        "cat 2>/dev/null /etc/passwd",
-        "cd >/dev/null ..",
+        "tee 2>/dev/null /etc/passwd",
+        "cat 2>/dev/null /etc/passwd; make",
         "nohup 2>&- rm -rf b",
         "nohup 2>&-rm -rf b",
         "sh -c 'rm 2>/dev/null -rf b'",
@@ -1032,6 +1032,40 @@ fn an_unclear_command_warns_and_asks() {
         );
         assert!(always_asks(command, &place()), "{command}");
         assert_eq!(needs_allowed(command, &place()), None, "{command}");
+    }
+}
+
+/// The grammar takes the words after a redirect for something else, but the
+/// strict check for reads knows them: nothing hides there, so both agree.
+#[test]
+fn a_certain_read_is_never_unclear() {
+    for (command, outside) in [
+        ("ls <cd ls", false),
+        ("ls 2>/dev/null src", false),
+        ("cat <a rm -rf b", false),
+        ("ls 2>&- a rm b", false),
+        ("/bin/zsh -lc 'ls <cd ls'", false),
+        ("grep -rn x src 2>/dev/null --include='*.rs' | head", false),
+        ("cat 2>/dev/null /etc/passwd", true),
+        ("cat 2>/dev/null ~/.netrc", true),
+        ("cat </dev/null ../secret", true),
+        ("bash -c 'cat 2>/dev/null ../secret'", true),
+        ("grep x 2>/dev/null --file=/etc/passwd", true),
+        ("cd >/dev/null ..", true),
+        ("cd src && cat 2>/dev/null ../../secret", true),
+    ] {
+        let expected: &[CommandWarning] = match outside {
+            true => &[CommandWarning::OutsideProject],
+            false => &[],
+        };
+        assert!(is_read(command, &place()), "{command}");
+        assert_eq!(warnings(command, &place()), expected, "{command}");
+        assert!(!always_asks(command, &place()), "{command}");
+    }
+    // One program more that isn't known, and it asks as before.
+    for command in ["ls <cd ls; make", "ls <cd ls | sh", "ls <cd $(ls)"] {
+        assert!(!is_read(command, &place()), "{command}");
+        assert!(always_asks(command, &place()), "{command}");
     }
 }
 

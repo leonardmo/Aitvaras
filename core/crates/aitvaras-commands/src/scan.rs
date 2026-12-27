@@ -7,6 +7,7 @@ use aitvaras_model::{CommandWarning, Computer};
 use tree_sitter::{Node, Parser};
 
 use crate::place::Place;
+use crate::reads;
 use crate::ssh;
 use crate::unclear;
 use crate::words::{self, Known, Word, children, descendants, program, stripped, text};
@@ -100,6 +101,20 @@ impl<'a> Scan<'a> {
         self.script(command);
         let cwd = self.cwd.take();
         self.glued_lines();
+        // The strict check for reads knows every word of what it accepts, so
+        // nothing is hidden there, whatever the grammar made of it: it takes
+        // the `rm` of `ls 2>&- a rm b` for a program. Paths still count, also
+        // those it lost.
+        if self.found.contains(&CommandWarning::Unclear)
+            && let Some(outside) = reads::read(command, self.place)
+        {
+            self.found
+                .retain(|warning| *warning == CommandWarning::OutsideProject);
+            self.always_asks = false;
+            if outside {
+                self.found.insert(CommandWarning::OutsideProject);
+            }
+        }
         if let Some(computer) = self.on_other.take() {
             self.found.insert(CommandWarning::OtherComputer(computer));
         }
