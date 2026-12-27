@@ -3666,6 +3666,7 @@ async fn no_chat_starts_in_a_folder_that_a_move_may_empty_again() {
     eventually(|| !server.arriving(&chat)).await;
     assert!(target.join("mine.txt").exists());
     assert!(!target.join(".git").exists());
+    eventually(|| queued_in(&server, &other) == 0).await;
 }
 
 /// A turn that works in the empty folder keeps it: a Move would replace the

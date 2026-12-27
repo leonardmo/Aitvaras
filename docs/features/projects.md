@@ -128,6 +128,8 @@ Decisions: D2, D11, D22.
   target checks the bundle (`git fsck` on fetch) and uncommits the WIP.
   Both devices hash the bundle in chunks, and the target writes chunks
   straight to disk.
+  Git checks every object that arrives with its strict rules; the user's own
+  exceptions (`fetch.fsck.…`) don't count here.
   Ignored files (build output, dependencies, `.env`) never move and are
   listed in the catch-up note. Git hooks never run during a Move.
   - A target without a clone clones from the remote with its own login,

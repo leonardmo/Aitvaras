@@ -563,7 +563,7 @@ pub(crate) async fn receive(
 /// Takes back what [`receive`] did: the incoming ref, and the repository if
 /// this Move created it and nobody worked in it since.
 pub(crate) async fn drop_received(folder: &Path, id: &uuid::Uuid, created: bool) {
-    if created && take_back(folder).await {
+    if created && take_back(folder, id).await {
         return;
     }
     let mut command = git(folder);
@@ -571,10 +571,25 @@ pub(crate) async fn drop_received(folder: &Path, id: &uuid::Uuid, created: bool)
     let _ = ok(command).await;
 }
 
+/// A path as git prints it with `-z`.
+fn path_of(bytes: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+    }
+    #[cfg(not(unix))]
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+}
+
 /// Removes a repository that a Move created: what git wrote, never a file
 /// somebody else put there. Returns `false`, with everything left as it is,
 /// if somebody changed files or made commits, or when that can't be told.
-async fn take_back(folder: &Path) -> bool {
+async fn take_back(folder: &Path, id: &uuid::Uuid) -> bool {
+    // Where the repository goes first, so half of one never stays: from a
+    // time before that was cut short, too.
+    let aside = folder.with_file_name(format!(".aitvaras-download-{id}"));
+    let _ = tokio::fs::remove_dir_all(&aside).await;
     let Folder::Repo { .. } = inspect(folder).await else {
         return false;
     };
@@ -583,6 +598,15 @@ async fn take_back(folder: &Path) -> bool {
         command.args(args);
         async move { answer(command).await }
     };
+    // Work that git keeps there and none of the commands below shows: in
+    // submodules and in other worktrees.
+    let has = |name: &str| {
+        std::fs::read_dir(folder.join(".git").join(name))
+            .is_ok_and(|mut entries| entries.next().is_some())
+    };
+    if has("modules") || has("worktrees") {
+        return false;
+    }
     // Everything ever checked out or committed here that no remote has.
     let own = ask(&[
         "rev-list",
@@ -598,24 +622,34 @@ async fn take_back(folder: &Path) -> bool {
         "-z",
         "--ignored",
         "--untracked-files=all",
+        "--ignore-submodules=none",
     ]);
-    let (Some(own), Some(changes), Some(tracked)) =
-        (own.await, changes.await, ask(&["ls-files", "-z"]).await)
-    else {
+    let (Some(own), Some(changes), Some(tracked)) = (
+        own.await,
+        changes.await,
+        ask(&["ls-files", "-v", "-z"]).await,
+    ) else {
         return false;
     };
-    // Finder's own file isn't anybody's work.
-    let changed = changes
-        .split(|byte| *byte == 0)
-        .any(|entry| !entry.is_empty() && !entry.ends_with(b".DS_Store"));
+    // Each path after a letter: another one than `H` hides changes to it.
+    let tracked: Vec<_> = tracked.split(|byte| *byte == 0).collect();
+    let tracked: Vec<_> = tracked.into_iter().filter(|p| !p.is_empty()).collect();
+    if tracked.iter().any(|path| !path.starts_with(b"H ")) {
+        return false;
+    }
+    let tracked: Vec<PathBuf> = tracked.iter().map(|path| path_of(&path[2..])).collect();
+    // Finder's own file isn't anybody's work, and a file that is gone was
+    // perhaps removed here, before the app ended.
+    let changed = changes.split(|byte| *byte == 0).any(|entry| {
+        !entry.is_empty() && !entry.ends_with(b".DS_Store") && !entry.starts_with(b" D ")
+    });
     if !own.is_empty() || (changed && !tracked.is_empty()) {
         return false;
     }
     let folder = folder.to_owned();
     let removed = tokio::task::spawn_blocking(move || {
         let mut parents = BTreeSet::new();
-        for path in tracked.split(|byte| *byte == 0).filter(|p| !p.is_empty()) {
-            let path = PathBuf::from(String::from_utf8_lossy(path).into_owned());
+        for path in tracked {
             // A submodule is an empty folder.
             let at = folder.join(&path);
             if std::fs::remove_file(&at).is_err() {
@@ -629,7 +663,15 @@ async fn take_back(folder: &Path) -> bool {
             let _ = std::fs::remove_file(folder.join(parent).join(".DS_Store"));
             let _ = std::fs::remove_dir(folder.join(parent));
         }
-        std::fs::remove_dir_all(folder.join(".git")).is_ok()
+        let repository = folder.join(".git");
+        // Another disk than the folder around it can't take it.
+        match std::fs::rename(&repository, &aside) {
+            Ok(()) => {
+                let _ = std::fs::remove_dir_all(&aside);
+                true
+            }
+            Err(_) => std::fs::remove_dir_all(&repository).is_ok(),
+        }
     });
     removed.await.unwrap_or(false)
 }
@@ -859,6 +901,23 @@ mod tests {
         assert!(out.status.success(), "{args:?}");
     }
 
+    /// Linux has names that aren't text; the Mac refuses them.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_failed_move_removes_a_file_whose_name_is_no_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("from");
+        std::fs::create_dir(&from).unwrap();
+        std::fs::write(from.join(path_of(b"caf\xe9.txt")), "a").unwrap();
+        sh(&from, &["init", "-q", "-b", "main"]);
+        sh(&from, &["add", "-A"]);
+        sh(&from, &["commit", "-q", "-m", "first"]);
+        sh(dir.path(), &["clone", "-q", "from", "at"]);
+        let at = dir.path().join("at");
+        drop_received(&at, &uuid::Uuid::from_u128(7), true).await;
+        assert_eq!(std::fs::read_dir(&at).unwrap().count(), 0);
+    }
+
     /// A Move that fails takes back only what it wrote: not a file that
     /// somebody put there meanwhile, a change, or a commit.
     #[tokio::test]
@@ -873,11 +932,20 @@ mod tests {
             std::fs::write(at.join("a.txt"), "mine").unwrap();
             sh(at, &["stash", "-q"]);
         };
+        let hidden: Work = |at| {
+            sh(at, &["update-index", "--skip-worktree", "a.txt"]);
+            std::fs::write(at.join("a.txt"), "mine").unwrap();
+        };
+        let worktree: Work = |at| sh(at, &["worktree", "add", "-q", "--detach", "../wt"]);
+        let module: Work = |at| std::fs::create_dir_all(at.join(".git/modules/mine")).unwrap();
+        // As if the app had ended while it took the files away.
+        let halfway: Work = |at| std::fs::remove_file(at.join("a.txt")).unwrap();
+        let no_repository: Work = |at| std::fs::remove_dir_all(at.join(".git")).unwrap();
         let finder: Work = |at| std::fs::write(at.join(".DS_Store"), "").unwrap();
         let folder: Work = |at| std::fs::create_dir(at.join("sub/mine")).unwrap();
         // With the branch from a remote or alone, what is left at the end.
         let all = [".git", ".gitignore", "a.txt", "sub"].as_slice();
-        let cases: [(Work, bool, &[&str]); 11] = [
+        let cases: [(Work, bool, &[&str]); 16] = [
             (nothing, true, &[]),
             (finder, true, &[".DS_Store"]),
             (folder, true, &["sub"]),
@@ -890,12 +958,19 @@ mod tests {
             (change, true, all),
             (commit, true, all),
             (stashed, true, all),
+            (hidden, true, all),
+            (worktree, true, all),
+            (module, true, all),
+            (halfway, true, &[]),
+            (no_repository, true, &[".gitignore", "a.txt", "sub"]),
             (nothing, false, &[]),
             (file, false, &["mine.txt"]),
             (commit, false, &[".git"]),
         ];
         for (n, (work, cloned, left)) in cases.into_iter().enumerate() {
             let dir = tempfile::tempdir().unwrap();
+            // Around it all, a repository that is none of the Move's.
+            sh(dir.path(), &["init", "-q"]);
             let from = dir.path().join("from");
             std::fs::create_dir_all(from.join("sub")).unwrap();
             for (name, text) in [("a.txt", "a"), ("sub/b.txt", "b"), (".gitignore", ".env")] {
