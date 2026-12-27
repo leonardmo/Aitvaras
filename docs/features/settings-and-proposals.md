@@ -193,7 +193,8 @@ is tracked in #123.
    this device's secret store. If the server refuses it, the card says so and
    asks again. After any other failure the key stays saved: Try Again uses it,
    and another one can be entered.
-4. **Connected:** the server turns on by itself, and the card lists its tools.
+4. **Connected:** the server turns on by itself, and the card says how many tools
+   it has, what they may do and what the first ones are called.
    Each tool's mark follows the server's annotations, or the agent's proposal
    where that is stricter; the agent can't loosen one. A command never turns on
    by itself. The card stays until the user's next message; after that the
@@ -205,7 +206,7 @@ is tracked in #123.
 
 - **A failed try says why:** the key was refused, the sign-in service had a
   problem, no answer in time, not reachable, an error (with its HTTP status), an
-  answer that isn't MCP, too many tools (over 100 on a card), or the secret store
+  answer that isn't MCP, more than 1,000 tools, or the secret store
   is still closed. The proposal and the activity log keep the same reason. It is
   always Aitvaras's own sentence plus at most the status code, never text from
   the server (D19). A command's failed check says why, too.

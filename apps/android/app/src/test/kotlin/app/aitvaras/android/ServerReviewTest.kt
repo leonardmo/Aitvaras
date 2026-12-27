@@ -33,6 +33,8 @@ import uniffi.aitvaras_viewmodels.ProposalCredential
 import uniffi.aitvaras_viewmodels.ProposalServerView
 import uniffi.aitvaras_viewmodels.ProposalToolChoice
 import uniffi.aitvaras_viewmodels.ProposalView
+import uniffi.aitvaras_viewmodels.ToolMarkKind
+import uniffi.aitvaras_viewmodels.ToolMarkView
 
 /** mcp-servers.md, "A failed try": one plain reason, and a key only where one helps. */
 @RunWith(RobolectricTestRunner::class)
@@ -104,6 +106,27 @@ class ServerReviewTest {
         assertEquals(listOf(listOf("Authorization: example-key")), remote.entered)
         // It fails the same way: both ways are there again.
         compose.onNodeWithText("Try Again").assertIsDisplayed()
+    }
+
+    @Test
+    fun manyToolsAreCountedAndFolded() {
+        val tools = List(1000) { ToolMarkView("tool$it", if (it < 700) ToolMarkKind.READ else ToolMarkKind.CRITICAL) }
+        server = failed().copy(status = "ready", hosted = false, tools = tools)
+        show()
+        compose.onNodeWithText("1000 tools: 700 Read, 300 Critical").assertIsDisplayed()
+        compose.onAllNodesWithText("tool0").assertCountEquals(0)
+        compose.onNodeWithText("Turn On Server").assertIsDisplayed()
+        compose.onNodeWithText("Show all 1000 tools").performClick()
+        compose.onNodeWithText("tool0").assertIsDisplayed()
+        // Only what is in view is drawn.
+        compose.onAllNodesWithText("tool500").assertCountEquals(0)
+        compose.onNodeWithText("Show less").performClick()
+        compose.onAllNodesWithText("tool0").assertCountEquals(0)
+        // A few need no fold, and a connected server says how many it has.
+        server = server.copy(tools = tools.take(8))
+        compose.onNodeWithText("tool7").assertExists()
+        server = server.copy(status = "enabled", hosted = true, tools = tools)
+        compose.onNodeWithText("1000 tools: 700 Read, 300 Critical").assertIsDisplayed()
     }
 
     /** The sign-in's own state is on the device the chat runs on. */

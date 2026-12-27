@@ -88,7 +88,6 @@ fn known(error: &(dyn Error + 'static), sent: Sent) -> Option<ConnectProblem> {
     match error.downcast_ref()? {
         ServiceError::McpError(_) => Some(ConnectProblem::Error),
         ServiceError::Timeout { .. } => Some(ConnectProblem::Timeout),
-        ServiceError::ListPaginationExceeded { .. } => Some(ConnectProblem::TooManyTools),
         _ => None,
     }
 }

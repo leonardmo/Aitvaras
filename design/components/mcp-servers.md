@@ -19,6 +19,12 @@ Settings under "All devices", since a server is set up once for all of them.
   header values the agent chose in a mono well, Not Now and Connect. Sign-in: the page's host in `text.title2`,
   Cancel and Sign In. A key: one masked field per header. Connected: quiet,
   with the tools found.
+- **A server's tools on a card**, however many: first one line with how many there
+  are and what they may do ("312 tools: 200 Read, 100 Change, 12 Critical"; a kind
+  without tools is left out). A connected server on the Mac adds the first eight
+  names; Android's proposal card has the line alone. A command's tools, each with
+  its choice, are listed up to eight. More are folded: "Show all 312 tools" opens
+  a list that scrolls inside the card, and "Show less" closes it.
 - **A failed try** always says why, in one plain sentence with
   `exclamationmark.circle.fill` in `state.failed`, on the card, in "Finish
   setting up" and in Settings. Never a second message for the same failure, and

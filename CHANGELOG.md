@@ -87,6 +87,9 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- An MCP server with more than 100 tools can be connected; the limit is 1,000 now.
+  Its card says how many tools there are and what they may do, with a long list
+  folded.
 - Mac: an answer that arrived while the window was covered could stay invisible
   once the next one came.
 - "Deletes files" no longer marks commands that only look like it, such as

@@ -10,11 +10,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::{Duration, Instant};
 
-use aitvaras_model::{ConnectProblem, McpServerDefinition, McpTransport, SettingValue};
+use aitvaras_model::{
+    ConnectProblem, MAX_SERVER_TOOLS, McpServerDefinition, McpTransport, SettingValue,
+};
 use aitvaras_store::mcp::McpServerRecord;
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
-    ProtocolVersion, Tool as McpTool,
+    PaginatedRequestParams, ProtocolVersion, Tool as McpTool,
 };
 use rmcp::service::{ClientInitializeError, NotificationContext, RunningService};
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
@@ -60,8 +62,9 @@ impl Default for Timeouts {
     }
 }
 
-/// The most tool-list pages read from one server.
-const MAX_PAGES: usize = 20;
+/// The most tool-list pages read from one server: enough for one tool each,
+/// so only a list of empty pages gets there.
+const MAX_PAGES: usize = MAX_SERVER_TOOLS;
 
 /// Which running server: one per server and project folder.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -171,22 +174,12 @@ impl Upstream {
     /// Fetches the tool list again. Tools whose namespaced name the CLIs
     /// can't take are left out.
     pub(crate) async fn refetch(&self) -> Result<Vec<McpTool>, UpstreamError> {
-        let list = tokio::time::timeout(
-            self.list_timeout,
-            self.service.peer().list_all_tools_with_max_pages(MAX_PAGES),
-        )
-        .await
-        .map_err(|_| UpstreamError::Timeout)?
-        .map_err(|error| match self.failed(&error) {
-            UpstreamError::Call(_) if self.is_http() => {
-                UpstreamError::Connect(problem(&error, self.sent))
-            }
-            other => other,
-        })?;
+        let list = tokio::time::timeout(self.list_timeout, self.list())
+            .await
+            .map_err(|_| UpstreamError::Timeout)??;
         // Any of them may come back in a tool's text.
         let credentials = self.credentials();
         let tools: Vec<McpTool> = list
-            .items
             .into_iter()
             .filter(|tool| exposable(&self.name, &tool.name) && !reflects(tool, &credentials))
             .collect();
@@ -194,6 +187,33 @@ impl Upstream {
             current.clone_from(&tools);
         }
         Ok(tools)
+    }
+
+    /// Every page of the server's list. It stops as soon as there are too
+    /// many tools, so a list that never ends doesn't fill the memory.
+    async fn list(&self) -> Result<Vec<McpTool>, UpstreamError> {
+        let mut tools = Vec::new();
+        let mut cursor = None;
+        for _ in 0..MAX_PAGES {
+            let params = PaginatedRequestParams::default().with_cursor(cursor);
+            let page = self.service.peer().list_tools(Some(params)).await;
+            let page = page.map_err(|error| match self.failed(&error) {
+                UpstreamError::Call(_) if self.is_http() => {
+                    UpstreamError::Connect(problem(&error, self.sent))
+                }
+                other => other,
+            })?;
+            tools.extend(page.tools);
+            if tools.len() > MAX_SERVER_TOOLS {
+                return Err(UpstreamError::Connect(ConnectProblem::TooManyTools));
+            }
+            // An empty cursor is a valid one: only none ends the list.
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return Ok(tools);
+            }
+        }
+        Err(UpstreamError::Connect(ConnectProblem::Protocol))
     }
 
     pub(crate) async fn call(

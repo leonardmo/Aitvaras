@@ -13,6 +13,11 @@ use crate::{DefinitionHash, Risk};
 /// characters, so the server part stays short.
 pub const MAX_SERVER_NAME: usize = 24;
 
+/// The most tools one server may have, wherever its list is read. No real
+/// server comes near it; it bounds the card, the database and the message
+/// to another device. [`ConnectProblem::TooManyTools`] names it.
+pub const MAX_SERVER_TOOLS: usize = 1000;
+
 /// The mark a user set for one MCP tool (read, change or critical: `read`,
 /// `reversibleWrite`, `confirmable`), and the definition it was set for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +57,7 @@ pub enum ConnectProblem {
     Error,
     #[error("the server's answer doesn't follow the MCP protocol")]
     Protocol,
-    #[error("the server has too many tools")]
+    #[error("the server has more than 1,000 tools")]
     TooManyTools,
     #[error(
         "this device's saved keys aren't open yet: open Add device in Settings and choose Try Again"

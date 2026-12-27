@@ -39,7 +39,8 @@ pub use allowed::AllowedCommand;
 pub use capability::{NoNotifier, Notification, NotificationKind, Notifier};
 pub use id::{ActivityId, CardId, ChatId, IdSource, InvocationId, ProjectId, RandomIds};
 pub use mcp::{
-    ConnectProblem, McpServerDefinition, McpTransport, Setting, SettingValue, StoredMark,
+    ConnectProblem, MAX_SERVER_TOOLS, McpServerDefinition, McpTransport, Setting, SettingValue,
+    StoredMark,
 };
 pub use mode::Mode;
 pub use provenance::{Provenance, Trigger};

@@ -216,6 +216,10 @@ pub struct Behaviour {
     pub token_delay: Duration,
     /// Offers a second tool, `slow`, whose answer takes this long.
     pub slow_tool: Option<Duration>,
+    /// This many more tools, 100 on a page.
+    pub more_tools: usize,
+    /// Its list always names another page, with this many tools on it.
+    pub endless: Option<usize>,
     /// Its tool says nothing about being safe, so the user is asked.
     pub asks_first: bool,
     /// Names its metadata only in the 401 of a POST, at an address of its
@@ -256,6 +260,8 @@ impl Default for Behaviour {
             client_dropped: false,
             token_delay: Duration::ZERO,
             slow_tool: None,
+            more_tools: 0,
+            endless: None,
             asks_first: false,
             hidden_metadata: false,
             redirect_mcp: None,
@@ -524,7 +530,7 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
             "serverInfo": {"name": "tracker", "version": "1"},
         }),
         "tools/list" => {
-            let tool = |name| {
+            let tool = |name: &str| {
                 json!({
                     "name": name,
                     "inputSchema": {"type": "object"},
@@ -536,7 +542,27 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
             };
             let mut tools = vec![tool("check")];
             tools.extend(b.slow_tool.map(|_| tool("slow")));
-            json!({ "tools": tools })
+            let from: usize = asked["params"]["cursor"]
+                .as_str()
+                .map_or(0, |cursor| cursor.parse().unwrap());
+            if from > 0 {
+                tools.clear();
+            }
+            let page = b.endless.unwrap_or(100);
+            let end = if b.endless.is_some() {
+                usize::MAX
+            } else {
+                b.more_tools
+            };
+            let to = end.min(from + page);
+            // As long as a name can be.
+            tools.extend((from..to).map(|n| tool(&format!("more_{n:0>99}"))));
+            if to < end {
+                // Empty pages have different cursors, too.
+                json!({ "tools": tools, "nextCursor": to.max(from + 1).to_string() })
+            } else {
+                json!({ "tools": tools })
+            }
         }
         "tools/call" if asked["params"]["name"] == "slow" => {
             delay = b.slow_tool.unwrap_or_default();
