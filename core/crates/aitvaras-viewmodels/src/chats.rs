@@ -330,13 +330,7 @@ impl NewerModel {
         if self.id.len() > 128 || !aitvaras_agents::models::safe_value(&self.id) {
             return None;
         }
-        let name: String = self
-            .name
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .take(MAX_MODEL_NAME)
-            .collect();
-        let name = name.trim().to_owned();
+        let name = crate::remote::models::clean(&self.name, MAX_MODEL_NAME);
         Some(NewerModel {
             name: if name.is_empty() {
                 self.id.clone()
@@ -765,5 +759,33 @@ impl Screen for MirrorsScreen {
 
     fn deliver(&self, patches: Vec<MirrorsPatch>) {
         self.listener.on_patches(patches);
+    }
+}
+
+#[cfg(test)]
+mod newer_model_tests {
+    use super::*;
+
+    fn offer(id: &str, name: &str) -> Option<NewerModel> {
+        NewerModel {
+            id: id.into(),
+            name: name.into(),
+        }
+        .checked()
+    }
+
+    /// What another device offers to switch to is its text (D19): only a
+    /// value a CLI could take, under one short plain line.
+    #[test]
+    fn another_devices_offer_is_a_plain_model() {
+        let kept = offer("big-2", "Big 2").unwrap();
+        assert_eq!((kept.id.as_str(), kept.name.as_str()), ("big-2", "Big 2"));
+        for id in ["", "--dangerously-skip", "a b", "a;b", &"m".repeat(129)] {
+            assert_eq!(offer(id, "Model"), None, "{id:?}");
+        }
+        let long = offer("big-2", &format!("Big\n2\t\u{202e}{}", "x".repeat(500))).unwrap();
+        assert!(!long.name.contains(['\n', '\t', '\u{202e}']));
+        assert_eq!(long.name.chars().count(), 80);
+        assert_eq!(offer("big-2", " \n ").unwrap().name, "big-2");
     }
 }

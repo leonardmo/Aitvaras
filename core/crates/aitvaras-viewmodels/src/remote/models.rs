@@ -235,10 +235,13 @@ fn value_ok(value: &str) -> bool {
     value.len() <= MAX_VALUE && safe_value(value)
 }
 
-/// One line of display text: no control characters, at most `max`
-/// characters.
-fn clean(text: &str, max: usize) -> String {
+/// One line of display text: no control characters, no marks that turn
+/// text around, at most `max` characters.
+pub(crate) fn clean(text: &str, max: usize) -> String {
     text.chars()
+        .filter(|c| {
+            !matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
         .map(|c| if c.is_control() { ' ' } else { c })
         .take(max)
         .collect::<String>()
@@ -529,7 +532,7 @@ mod tests {
         assert!(
             notes
                 .iter()
-                .all(|note| !note.contains('\n') && note.len() < 160)
+                .all(|note| !note.contains(['\n', '\u{202e}']) && note.len() < 160)
         );
         let long = ToolProbe {
             version: Some(format!("1.{}", "1".repeat(200))),
