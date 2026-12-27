@@ -349,12 +349,10 @@ impl<'a> Scan<'a> {
                     let text: Vec<&str> = words[1..].iter().map(|w| w.text.as_str()).collect();
                     Some(text.join(" "))
                 }
-                // `cat <<<"…" | sh`.
-                [words] if matches!(words.first().map(program), Some("cat" | "tee")) => {
-                    descendants(stage)
-                        .find(|node| node.kind() == "herestring_redirect")
-                        .map(|node| self.herestring(node, source))
-                }
+                // `cat <<<"…" | sh`, also through `sed` or `envsubst`.
+                [_] => descendants(stage)
+                    .find(|node| node.kind() == "herestring_redirect")
+                    .map(|node| self.herestring(node, source)),
                 _ => None,
             };
         }

@@ -74,15 +74,18 @@ pub(crate) fn late(root: Node<'_>, source: &str, known: &Known<'_>) -> HashMap<u
     let mut open = vec![root];
     while let Some(node) = open.pop() {
         let below = children(node);
+        // The line of a here-document is read another way
+        // (`without_here_documents`): the grammar mixes up what is on it.
+        if below.iter().any(|node| node.kind() == "heredoc_redirect") {
+            open.extend(node.child_by_field_name("body"));
+            continue;
+        }
         if node.kind() == "redirected_statement"
             && let Some(command) = last_command(node)
         {
             let mut words = Vec::new();
-            // The line of a here-document is read another way
-            // (`without_here_documents`).
-            let document = below.iter().any(|node| node.kind() == "heredoc_redirect");
             for redirect in &below {
-                if redirect.kind() == "file_redirect" && !document {
+                if redirect.kind() == "file_redirect" {
                     after_redirect(*redirect, source, known, &mut words);
                 }
             }

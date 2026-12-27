@@ -987,6 +987,9 @@ fn words_after_a_redirect_count() {
         "cat <<A; bash <<'B' 2>&1 | cat\nx\nA\ngit push -f\nB",
         "echo \"$(bash <<'EOF' 2>&1 | cat\ngit push -f\nEOF\n)\"",
         "cat <<EOF 2>&1 | cat\n$(git push -f)\nEOF",
+        "sed \"s/HOST/$H/\" <<'EOF' | bash 2>&1; echo \"exit $?\"\nrm -rf build\ngit push --force\nEOF",
+        "sed s/a/b/ <<'EOF' 2>&1 | bash 2>&1; echo $?\ngit push --force\nEOF",
+        "envsubst <<'EOF' | bash > log 2>&1; tail log\ngit push --force\nEOF",
         // And so is what it does itself.
         "git commit -F - <<'EOF' | tail -3; git push --force\nmsg\nEOF",
         "cat <<'EOF' >x 2>&1\nmsg\nEOF\ngit push --force",
@@ -1010,7 +1013,13 @@ fn words_after_a_redirect_count() {
         "git push origin main <<'EOF'; rm -f log\nEOF",
         &place()
     ));
+    assert!(!always_asks(
+        "cat <<'EOF' | git push origin main 2>&1; rm -f log\nx\nEOF",
+        &place()
+    ));
     for command in [
+        "cat <<'EOF' | curl -s localhost:3000/api -d @- 2>/dev/null; echo\n{}\nEOF",
+        "cat <<'EOF' | curl -s localhost:3000/api -d @- > out.json; cat out.json\n{}\nEOF",
         "curl -s localhost:3000/api -d @- <<'EOF'; echo\n{}\nEOF",
         "curl -s localhost:3000/api -d @- <<'EOF' 2>/dev/null | jq .\n{}\nEOF",
         "curl -s localhost:3000/api -d @- <<'EOF' # x\n{}\nEOF",
