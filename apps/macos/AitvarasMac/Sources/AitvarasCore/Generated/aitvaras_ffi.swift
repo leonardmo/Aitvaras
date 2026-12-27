@@ -887,6 +887,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func allowProposalAgain(id: String, revision: UInt32) async throws 
     
     /**
+     * Answers the request `device` made at `asked_ms` to use this one.
+     * Ask for the system's user check before a yes.
+     */
+    func answerDeviceAccess(device: String, allowed: Bool, askedMs: UInt64) async throws 
+    
+    /**
      * Answers the over-budget handover card (#282); Cancel returns the
      * waiting message for the editor.
      */
@@ -1782,6 +1788,26 @@ open func allowProposalAgain(id: String, revision: UInt32)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_allow_proposal_again(
                         self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterUInt32.lower(revision)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Answers the request `device` made at `asked_ms` to use this one.
+     * Ask for the system's user check before a yes.
+     */
+open func answerDeviceAccess(device: String, allowed: Bool, askedMs: UInt64)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_device_access(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterBool.lower(allowed),FfiConverterUInt64.lower(askedMs)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5566,6 +5592,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func allowProposalAgain(id: String, revision: UInt32) async throws 
     
+    /**
+     * Answers the request `device` made at `asked_ms` to use that one. Ask
+     * for the system's user check before a yes.
+     */
+    func answerAccess(device: String, allowed: Bool, askedMs: UInt64) async throws 
+    
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
@@ -5573,6 +5605,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func approve(cardId: String, forProject: Bool) async throws 
     
     func approvePair(cardId: String) async throws 
+    
+    /**
+     * Asks the user, on their devices that can say yes, to let this one
+     * use that one.
+     */
+    func askAccess() async throws 
     
     func cancelLogin(login: String) async throws 
     
@@ -5922,6 +5960,26 @@ open func allowProposalAgain(id: String, revision: UInt32)async throws   {
         )
 }
     
+    /**
+     * Answers the request `device` made at `asked_ms` to use that one. Ask
+     * for the system's user check before a yes.
+     */
+open func answerAccess(device: String, allowed: Bool, askedMs: UInt64)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_answer_access(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterBool.lower(allowed),FfiConverterUInt64.lower(askedMs)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -5976,6 +6034,26 @@ open func approvePair(cardId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(
                         self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Asks the user, on their devices that can say yes, to let this one
+     * use that one.
+     */
+open func askAccess()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_ask_access(
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -8165,6 +8243,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_proposal_again() != 62215) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_device_access() != 12605) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_handover() != 21589) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8642,6 +8723,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_allow_proposal_again() != 50972) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_answer_access() != 17189) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_answer_plan() != 5420) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8652,6 +8736,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair() != 37285) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_ask_access() != 29047) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_login() != 38792) {

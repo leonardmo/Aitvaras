@@ -422,10 +422,32 @@ async fn settle_agents(store: &Store, logins: &Logins) -> Result<(), CoreError> 
     Ok(())
 }
 
+/// See [`MeshLink::name`]. The name can change while the app runs.
+#[derive(Debug, Default)]
+pub(crate) struct Myself(std::sync::RwLock<Option<(String, Vec<String>)>>);
+
+impl Myself {
+    pub(crate) fn get(&self) -> Option<(String, Vec<String>)> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn set(&self, name: String, agents: Vec<String>) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some((name, agents));
+    }
+
+    fn rename(&self, new: &str) {
+        if let Some((name, _)) = &mut *self.0.write().unwrap_or_else(|e| e.into_inner())
+            && name != new
+        {
+            new.clone_into(name);
+        }
+    }
+}
+
 pub(crate) struct MeshLink {
     /// What this device calls itself and the agent CLIs it has, once its
     /// status said.
-    name: Arc<OnceLock<(String, Vec<String>)>>,
+    name: Arc<Myself>,
     network: Arc<dyn Network>,
     client: Arc<RemoteClient>,
     host: Option<Arc<ScreenHost>>,
@@ -1044,7 +1066,7 @@ impl Core {
         let host = setup
             .serve_screens
             .then(|| ScreenHost::new(self, mesh.clone(), info.clone(), self.logins.clone()));
-        let name = Arc::new(OnceLock::new());
+        let name = Arc::new(Myself::default());
         let mover = crate::moves::Mover::new(
             self,
             mesh.clone(),
@@ -1111,7 +1133,7 @@ impl Core {
                     .filter(|tool| tool.found && crate::remote::models::is_agent(&tool.name))
                     .map(|tool| tool.name.clone())
                     .collect();
-                let _ = name.set((report.name, agents));
+                name.set(report.name, agents);
             });
         }
         let mut tasks = vec![serve, background];
@@ -1220,6 +1242,7 @@ async move {
             return reach.map(|()| Vec::new());
         }
         let settled = mesh.joiner.settle().await.map_err(CoreError::from);
+        mesh.name.rename(&mesh.joiner.own_name().await);
         // Read before they are trusted: those hear of it at once.
         let waiting = mesh.network.waiting();
         let removed = self.drop_removed().await;
@@ -1229,6 +1252,7 @@ async move {
         };
         let listens = self.listen_if_needed().await;
         let told = self.tell_addrs().await;
+        let ended = self.store.write(|ctx| ctx.end_asks()).await;
         let said = self.announce_devices().await;
         settled
             .map(drop)
@@ -1237,6 +1261,7 @@ async move {
             .and(reach)
             .and(listens)
             .and(told)
+            .and(ended.map_err(CoreError::from))
             .and(said)?;
         Ok(waiting)
     }
@@ -1396,7 +1421,11 @@ async move {
             })
     }
 
-    /// Tells the user about devices that wait, are new or were removed, on
+    pub(crate) fn notify(&self, notification: aitvaras_model::Notification) {
+        self.engine.notify(notification);
+    }
+
+    /// Tells the user about devices that wait, ask to use this one, are new or were removed, on
     /// a device with a screen. The caller holds `pairing`.
     async fn announce_devices(&self) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
@@ -1406,7 +1435,19 @@ async move {
         let me = mesh.network.local_id().to_hex();
         let news = self
             .store
-            .write(move |ctx| crate::remote::news::news(ctx, &me))
+            .write(move |ctx| {
+                let mut news = crate::remote::news::news(ctx, &me)?;
+                let asks = ctx.asks_to_say()?;
+                if !asks.is_empty() {
+                    let rows = crate::access::rows(ctx.conn(), &me, None, ctx.now_ms())?;
+                    news.extend(
+                        rows.iter()
+                            .filter(|row| asks.contains(&row.device))
+                            .map(|row| crate::remote::news::asks(&me, None, row)),
+                    );
+                }
+                Ok(news)
+            })
             .await?;
         for notification in news {
             self.engine.notify(notification);
@@ -1818,6 +1859,7 @@ async move {
                 state: GroupState::Alone,
                 waiting: Vec::new(),
                 pairing_open: false,
+                asks: Vec::new(),
             };
             listener.on_patches(vec![GroupPatch::Reset { group }]);
             return Subscription::from_task(self.runtime.spawn(async {}));
@@ -2462,23 +2504,85 @@ async move {
         allowed: bool,
         requested_by: Option<&DeviceId>,
     ) -> Result<(), CoreError> {
-        let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
-        let mesh = self.mesh_link()?;
-        let hex = id.to_hex();
-        let store = self.store.clone();
-        let name =
+        self.change_access(device, allowed, None, requested_by)
+            .await
+    }
+
+    /// The name of one of the user's devices, for the log.
+    async fn device_called(&self, id: &DeviceId) -> Result<String, CoreError> {
+        let (hex, store) = (id.to_hex(), self.store.clone());
+        let device =
             tokio::task::spawn_blocking(move || store.read(|conn| accepted::accepted(conn, &hex)))
                 .await
-                .map_err(|error| CoreError::from(Caught::from(error)))??
-                .map(|device| device.name)
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| crate::remote::devices::UNNAMED.to_owned());
+                .map_err(|error| CoreError::from(Caught::from(error)))??;
+        Ok(crate::access::plain_name(
+            &device.map(|device| device.name).unwrap_or_default(),
+        ))
+    }
+
+    /// `device` asks the user to let it use this one (#624). Shows them a
+    /// card where they can say yes, and gives nothing. Asking again while
+    /// it waits does nothing, so a device can't fill the log either.
+    pub(crate) async fn ask_access(&self, device: &DeviceId) -> Result<(), CoreError> {
+        let (hex, store) = (device.to_hex(), self.store.clone());
+        let before = tokio::task::spawn_blocking(move || {
+            let now = store.now_ms();
+            store.read(|conn| {
+                Ok((
+                    aitvaras_store::access::may_use(conn, &hex)?,
+                    aitvaras_store::access::ask(conn, &hex, now)?,
+                ))
+            })
+        })
+        .await
+        .map_err(|error| CoreError::from(Caught::from(error)))??;
+        match before {
+            (true, _) | (_, Some(aitvaras_store::access::Ask::Waits { .. })) => return Ok(()),
+            (_, Some(aitvaras_store::access::Ask::TurnedDown)) => {
+                return Err(CoreError::Invalid {
+                    message: format!(
+                        "This can't be done here: {}.",
+                        aitvaras_store::access::TURNED_DOWN
+                    ),
+                });
+            }
+            _ => {}
+        }
+        let input = serde_json::to_value(crate::access::Input {
+            device: device.to_hex(),
+            name: self.device_called(device).await?,
+            allowed: false,
+            me: self.mesh_link()?.network.local_id().to_hex(),
+            by: Some(device.to_hex()),
+            asked_ms: None,
+            asks: true,
+        })
+        .map_err(|error| CoreError::Invalid {
+            message: error.to_string(),
+        })?;
+        self.user_call(crate::access::ACCESS_TOOL, input, None, Some(device))
+            .await
+    }
+
+    /// [`Core::set_device_access`]; with `asked_ms` it answers the request
+    /// made then, and is refused once that one no longer waits.
+    pub async fn change_access(
+        &self,
+        device: &str,
+        allowed: bool,
+        asked_ms: Option<u64>,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
+        let mesh = self.mesh_link()?;
         let input = serde_json::to_value(crate::access::Input {
             device: id.to_hex(),
-            name,
+            name: self.device_called(&id).await?,
             allowed,
             me: mesh.network.local_id().to_hex(),
             by: requested_by.map(DeviceId::to_hex),
+            asked_ms,
+            asks: false,
         })
         .map_err(|error| CoreError::Invalid {
             message: error.to_string(),
@@ -2487,7 +2591,7 @@ async move {
             .await?;
         if !allowed && let Some(host) = &mesh.host {
             // What it watches here ends now, not at its next request.
-            host.forget(&id);
+            host.forget_use(&id);
         }
         // It asks for its status again and learns it.
         let client = mesh.client.clone();
@@ -2500,7 +2604,8 @@ async move {
         let me = self.mesh_link()?.network.local_id().to_hex();
         let store = self.store.clone();
         Ok(tokio::task::spawn_blocking(move || {
-            store.read(|conn| crate::access::rows(conn, &me, None))
+            let now = store.now_ms();
+            store.read(|conn| crate::access::rows(conn, &me, None, now))
         })
         .await
         .map_err(|error| CoreError::from(Caught::from(error)))??)
@@ -4678,7 +4783,7 @@ impl aitvaras_chat::TurnContext for DeviceFacts {
         let core = self.0.upgrade()?;
         let link = core.link.get();
         let name = link
-            .and_then(|l| l.name.get().map(|(name, _)| name.clone()))
+            .and_then(|l| l.name.get().map(|(name, _)| name))
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "this device".to_owned());
         let others: Vec<String> = link
@@ -4723,7 +4828,7 @@ impl aitvaras_tools::devices::DeviceDirectory for DeviceFacts {
         };
         let link = core.link.get();
         let (name, agents) = link
-            .and_then(|l| l.name.get().cloned())
+            .and_then(|l| l.name.get())
             .unwrap_or_else(|| ("This device".to_owned(), Vec::new()));
         let mine = models(agents);
         let mut devices = vec![DeviceInfo {
@@ -4959,6 +5064,7 @@ impl RemoteDevice {
                     (client.upgrade(), patches.last())
                 {
                     client.stop_ended_relays(device, &details.logins);
+                    client.tell_asks(device, details);
                 }
                 listener.on_patches(patches);
             },
@@ -5605,9 +5711,26 @@ impl RemoteDevice {
 
     /// Lets `device` use that one, or no longer ([`Core::set_device_access`]).
     pub async fn set_access(&self, device: &str, allowed: bool) -> Result<(), CoreError> {
+        self.change_access(device, allowed, None).await
+    }
+
+    /// Asks the user, on the devices that can say yes, to let this one use
+    /// that one.
+    pub async fn ask_access(&self) -> Result<(), CoreError> {
+        self.done(Action::AskAccess).await
+    }
+
+    /// [`Core::change_access`] there.
+    pub async fn change_access(
+        &self,
+        device: &str,
+        allowed: bool,
+        asked_ms: Option<u64>,
+    ) -> Result<(), CoreError> {
         self.done(Action::SetAccess {
             device: device.to_owned(),
             allowed,
+            asked_ms,
         })
         .await?;
         // What waited for the yes goes out now, not at the next check.

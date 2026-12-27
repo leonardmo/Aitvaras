@@ -125,13 +125,14 @@ struct ThisMacPage: View {
         let devices: [DeviceRow]
         let network: [String]
         let connected: Bool
+        let asks: [AccessRow]
     }
 
     private var sources: Sources {
         Sources(
             devices: session.devices.map(\.row),
             network: rows.filter { $0.control == .addresses || $0.control == .port }.map(\.valueJson),
-            connected: session.deviceId != nil)
+            connected: session.deviceId != nil, asks: session.group.asks)
     }
 
     private func reload() async {
@@ -143,12 +144,13 @@ struct ThisMacPage: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle("This Mac")
             OwnStateBox(state: session.group.state, stopWaiting: session.stopWaiting)
+            RegistryGroups(model: session.settings, rows: rows.filter { $0.id == SettingIds.name })
             UpdateSection(updates: session.updates)
             AgentsGroup(session: session, place: .mac)
             ModelServersGroup(session: session, place: .mac)
             WebSearchGroup(session: session, place: .mac)
             AccessGroup(session: session, place: .mac, rows: access) { Task { await reload() } }
-            RegistryGroups(model: session.settings, rows: rows)
+            RegistryGroups(model: session.settings, rows: rows.filter { $0.id != SettingIds.name })
             if let network {
                 NetworkGroup(network: network, rows: rows, highlighted: session.settings.highlighted) { id, json in
                     session.settings.set(id, json)
@@ -375,6 +377,9 @@ struct DevicePage: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle(device.name)
             DeviceSection(session: session, device: device) { unpairing = true }
+            RegistryGroups(
+                model: session.settings, rows: device.settings.rows.filter { $0.id == SettingIds.name },
+                disabled: !device.isOnline, change: change)
             if device.isOnline, let details = device.details {
                 if details.mayUse {
                     AgentsGroup(session: session, place: .device(device.id))
@@ -384,7 +389,7 @@ struct DevicePage: View {
                 AccessGroup(session: session, place: .device(device.id), rows: details.access)
             }
             // Appearance belongs to the screen in front of you (G1).
-            let rows = device.settings.rows.filter { $0.control != .action && $0.page != .appearance }
+            let rows = device.settings.rows.filter { $0.control != .action && $0.page != .appearance && $0.id != SettingIds.name }
             if !rows.isEmpty {
                 if !device.isOnline {
                     Label(device.row.outOfReach, systemImage: "wifi.slash")

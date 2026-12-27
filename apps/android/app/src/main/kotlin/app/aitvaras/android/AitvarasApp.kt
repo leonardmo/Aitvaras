@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.provider.Settings
 import android.os.PowerManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -138,7 +139,7 @@ class AitvarasApp : Application() {
         session.connect(
             keys = keys,
             peers = File(state, "peers.json"),
-            name = Build.MODEL,
+            name = systemName(Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)),
             version = BuildConfig.VERSION_NAME,
         )
         // Started without a screen, as after a restart of the phone.
@@ -181,4 +182,11 @@ enum class Look {
         /** A value from a newer version follows the system. */
         fun of(value: String?) = entries.firstOrNull { it.name.lowercase() == value } ?: System
     }
+}
+
+/** What the user calls this phone: the name in Android's settings, else its maker and model. */
+internal fun systemName(chosen: String?, maker: String = Build.MANUFACTURER, model: String = Build.MODEL): String = when {
+    !chosen.isNullOrBlank() -> chosen.trim()
+    model.startsWith(maker, ignoreCase = true) -> model
+    else -> "${maker.replaceFirstChar { it.uppercase() }} $model"
 }

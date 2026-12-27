@@ -855,6 +855,22 @@ impl AitvarasCore {
             .await
     }
 
+    /// Answers the request `device` made at `asked_ms` to use this one.
+    /// Ask for the system's user check before a yes.
+    pub async fn answer_device_access(
+        &self,
+        device: String,
+        allowed: bool,
+        asked_ms: u64,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.change_access(&device, allowed, Some(asked_ms), None)
+                .await
+        })
+        .await
+    }
+
     /// This device's agents, their accounts and its own sign-ins.
     pub fn subscribe_agents(&self, listener: Arc<dyn AgentsListener>) -> Arc<ScreenSubscription> {
         ScreenSubscription::start(&self.runtime, || self.core.subscribe_agents(listener))
@@ -2324,6 +2340,26 @@ impl RemoteCore {
     pub async fn set_access(&self, device: String, allowed: bool) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.set_access(&device, allowed).await })
+            .await
+    }
+
+    /// Asks the user, on their devices that can say yes, to let this one
+    /// use that one.
+    pub async fn ask_access(&self) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.ask_access().await }).await
+    }
+
+    /// Answers the request `device` made at `asked_ms` to use that one. Ask
+    /// for the system's user check before a yes.
+    pub async fn answer_access(
+        &self,
+        device: String,
+        allowed: bool,
+        asked_ms: u64,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.change_access(&device, allowed, Some(asked_ms)).await })
             .await
     }
 

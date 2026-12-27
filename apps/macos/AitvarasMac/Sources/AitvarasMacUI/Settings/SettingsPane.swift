@@ -29,10 +29,11 @@ struct SettingsPane: View {
     private func followSelection() {
         guard session.selection == .devices else { return }
         switch model.location {
-        case .device, .waitingDevice, .addDevice: break
+        case .device, .waitingDevice, .accessAsk, .addDevice: break
         default:
             // What waits for the user comes first.
             model.location = session.devicesToLetIn.first.map { .waitingDevice($0.id) }
+                ?? session.accessAsks.first?.location
                 ?? session.devices.first.map { .device($0.id) } ?? .addDevice
         }
     }
@@ -54,6 +55,18 @@ struct SettingsPane: View {
                 DevicePage(session: session, device: device)
             } else {
                 EmptyPage(title: "Device", text: "This device is no longer paired.")
+            }
+        case .accessAsk(let on, let by):
+            if let request = session.accessAsks.first(where: { $0.place.deviceId == on && $0.row.device == by }) {
+                VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
+                    PageTitle(request.row.name)
+                    AccessRequestCard(session: session, request: request).id("\(request.id) \(request.askedMs)")
+                }
+            } else if let device = session.devices.first(where: { $0.id == on }) {
+                // Answered: its page says who may use it now.
+                DevicePage(session: session, device: device)
+            } else {
+                ThisMacPage(session: session)
             }
         case .waitingDevice(let id):
             if let device = session.group.waiting.first(where: { $0.id == id }) {
@@ -138,6 +151,7 @@ struct SettingsSidebar: View {
                 .waitingDevice(device.id), device.name.isEmpty ? "New device" : device.name,
                 device.canApprove ? "questionmark.circle" : "hourglass", dimmed: !device.canApprove)
         }
+        ForEach(session.accessAsks) { entry($0.location, $0.row.name, "questionmark.circle") }
         entry(.addDevice, "Add device", "plus")
     }
 
@@ -429,7 +443,7 @@ private struct SettingTextField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField("Agent's default", text: $text)
+        TextField(row.id == SettingIds.name ? "From System Settings" : "Agent's default", text: $text)
             .textFieldStyle(.roundedBorder)
             .frame(width: 200)
             .focused($focused)

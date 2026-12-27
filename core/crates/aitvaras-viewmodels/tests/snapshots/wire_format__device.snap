@@ -73,7 +73,17 @@ expression: device
           "device": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "name": "Laptop",
           "allowed": false,
-          "canAllow": true
+          "canAllow": true,
+          "code": "7KQM-X4TD",
+          "sameName": true,
+          "allowOn": [
+            "Phone"
+          ],
+          "allowThere": true,
+          "ask": {
+            "state": "waits",
+            "askedMs": 1766000000000
+          }
         }
       ],
       "network": {

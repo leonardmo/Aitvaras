@@ -60,7 +60,7 @@ public final class PairedDevice {
     public private(set) var agentModels: [ChatAgent: [ChatModel]] = [:]
 
     @ObservationIgnored let remote: RemoteCore
-    /// Runs after its chats or approval cards changed.
+    /// Runs after its chats, approval cards or page changed.
     @ObservationIgnored var onChange: () -> Void = {}
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
 
@@ -88,6 +88,7 @@ public final class PairedDevice {
                 self.details = details
                 self.relays.keep(only: details.logins)
             }
+            self.onChange()
         }))
         refreshModels()
     }
@@ -258,6 +259,14 @@ enum ChatTarget: @unchecked Sendable {
         switch self {
         case .mac(let c): try await c.cancelLogin(login: login)
         case .device(let r): try await r.cancelLogin(login: login)
+        }
+    }
+
+    /// Answers the request `device` made at `askedMs`, and no other one.
+    func answerAccess(device: String, allowed: Bool, askedMs: UInt64) async throws {
+        switch self {
+        case .mac(let c): try await c.answerDeviceAccess(device: device, allowed: allowed, askedMs: askedMs)
+        case .device(let r): try await r.answerAccess(device: device, allowed: allowed, askedMs: askedMs)
         }
     }
 

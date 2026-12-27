@@ -27,7 +27,7 @@ mod attachments;
 use aitvaras_contain::{Caught, supervised};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use aitvaras_agents::transcript::{Marker, Row};
@@ -138,7 +138,7 @@ pub(crate) struct Mover {
     core: Weak<Core>,
     store: Store,
     mesh: Arc<dyn Mesh>,
-    name: Arc<OnceLock<(String, Vec<String>)>>,
+    name: Arc<crate::core::Myself>,
     dir: PathBuf,
     timeout: Duration,
     outgoing: Mutex<HashMap<Uuid, Outgoing>>,
@@ -320,7 +320,7 @@ impl Mover {
     pub(crate) fn new(
         core: &Arc<Core>,
         mesh: Arc<dyn Mesh>,
-        name: Arc<OnceLock<(String, Vec<String>)>>,
+        name: Arc<crate::core::Myself>,
         dir: PathBuf,
         timeout: Duration,
     ) -> Arc<Self> {

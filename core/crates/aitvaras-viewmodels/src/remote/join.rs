@@ -234,6 +234,11 @@ impl Joiner {
     }
 
     pub(crate) async fn own_name(&self) -> String {
+        let store = self.store.clone();
+        let chosen = tokio::task::spawn_blocking(move || chosen_name(&store)).await;
+        if let Ok(Some(name)) = chosen {
+            return name;
+        }
         self.name
             .get_or_init(async || {
                 let info = self.info.clone();
@@ -265,9 +270,11 @@ impl Joiner {
         let got = self
             .store
             .write(move |ctx| {
+                let now = ctx.now_ms();
+                let renamed = accepted::renamed(ctx.conn(), &me, &name, now)?;
                 ctx.set_own_name(&me, &name)?;
-                if sign_role {
-                    let at = ctx.now_ms();
+                if sign_role || renamed.is_some() {
+                    let at = renamed.unwrap_or(now);
                     let record = Signed::new(RecordKind::Role, &me, role, &name, &me, at);
                     if let Some(record) = sign(network.as_ref(), record) {
                         ctx.record_signed(&record)?;
@@ -600,6 +607,16 @@ impl Joiner {
             .await
             .map_err(Into::into)
     }
+}
+
+/// The name the user gave this device ([`aitvaras_model::settings::id::NAME`]).
+pub(crate) fn chosen_name(store: &Store) -> Option<String> {
+    let name = store
+        .read(|conn| {
+            aitvaras_store::settings::value(conn, aitvaras_model::settings::id::NAME, None)
+        })
+        .ok()?;
+    Some(clean_name(name.as_str()?)).filter(|name| !name.is_empty())
 }
 
 /// How `me` stands with the user's other devices.

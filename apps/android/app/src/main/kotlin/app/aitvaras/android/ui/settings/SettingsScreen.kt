@@ -1,5 +1,13 @@
 package app.aitvaras.android.ui.settings
 
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.text.selection.SelectionContainer
+import app.aitvaras.android.session.AccessRequest
+import uniffi.aitvaras_viewmodels.accessLines
+import uniffi.aitvaras_viewmodels.accessAskCard
+import uniffi.aitvaras_viewmodels.AccessLine
+import uniffi.aitvaras_viewmodels.AccessAskLine
+import uniffi.aitvaras_viewmodels.AccessAskCard
 import app.aitvaras.android.ui.LineButton
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
@@ -59,6 +67,7 @@ import app.aitvaras.android.ui.EmptyState
 import app.aitvaras.android.ui.GlassButton
 import app.aitvaras.android.ui.Group
 import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.ROW_INSET
 import app.aitvaras.android.ui.MotionScale
 import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
@@ -113,6 +122,7 @@ fun SettingsScreen(session: Session, page: String?) {
 }
 
 private const val CHATS = "chats"
+private const val DEVICE_NAME = "device.name"
 private const val PERMISSIONS = "permissions"
 private const val PHONE = "phone"
 private const val SERVERS = "servers"
@@ -122,6 +132,9 @@ private const val ADD_DEVICE = "add-device"
 private fun Pages(session: Session, open: (String) -> Unit) = PlacePage("Settings") {
     items(session.group.waiting, key = { "waiting ${it.id}" }) {
         Box(Modifier.animateItem().padding(bottom = T.Space.xl)) { JoinCard(session, it) }
+    }
+    items(session.accessAsks, key = { "asks ${it.device.id} ${it.row.device}" }) {
+        Box(Modifier.animateItem().padding(bottom = T.Space.xl)) { AccessRequestCard(session, it) }
     }
     item(key = "devices") {
         Group(title = "Devices") {
@@ -261,8 +274,8 @@ private fun SettingControlRow(row: SettingRow, enabled: Boolean, change: (String
         }
         is SettingControl.Text -> {
             val value = SettingValues.string(row.valueJson).orEmpty()
-            ListRow(row.name, row.hint, onClick = if (enabled) ({ open = true }) else null) { Next(value.ifEmpty { "Default" }) }
-            if (open) TextDialog(row.name, value, control.maxLength.toInt(), "Agent's default", close = { open = false }) { change(SettingValues.quoted(it)) }
+            ListRow(row.name, row.hint, onClick = if (enabled) ({ open = true }) else null) { Next(value.ifEmpty { if (row.id == DEVICE_NAME) "From the system" else "Default" }) }
+            if (open) TextDialog(row.name, value, control.maxLength.toInt(), if (row.id == DEVICE_NAME) "The system's name" else "Agent's default", close = { open = false }) { change(SettingValues.quoted(it)) }
         }
         else -> {}
     }
@@ -294,18 +307,19 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
         }
         val online = device.isOnline
         item(key = "state") { DeviceState(device) }
+        registry(device.settings.rows.filter { it.id == DEVICE_NAME }, online) { row, json -> session.act { device.core.setSetting(row.id, json) } }
         if (device.takesChats) item(key = "agents") { AgentRows(session, device) }
         if (device.takesChats) item(key = "model servers") { ModelServers(session, device) }
         if (device.takesChats) item(key = "web search") { WebSearch(session, device) }
         val access = device.details?.access.orEmpty()
         if (online && access.isNotEmpty()) item(key = "access") {
-            Group(title = "May use ${device.row.name}") { for (row in access) key(row.device) { AccessSwitch(session, device, row) } }
+            Access(session, device, access)
         }
         // Appearance belongs to the screen in front of the user.
         val rows = device.settings.rows.filter {
             it.page != SettingsPage.APPEARANCE && (it.control is SettingControl.Toggle || it.control is SettingControl.Choice || it.control is SettingControl.Text)
         }
-        registry(rows, online) { row, json -> session.act { device.core.setSetting(row.id, json) } }
+        registry(rows.filter { it.id != DEVICE_NAME }, online) { row, json -> session.act { device.core.setSetting(row.id, json) } }
         item(key = "unpair") { GlassButton("Unpair…") { unpairing = true } }
     }
     if (unpairing && device != null) Ask(
@@ -333,21 +347,86 @@ private fun DeviceState(device: PairedDevice) = Column(
     if (more.isNotEmpty()) Text(more, color = T.Color.Text.secondary(), style = TypeRole.Body.style(), textAlign = TextAlign.Center)
 }
 
-/** Always or Never (D35). Turning it on needs the user's check; the used device decides. */
+/** "May use this device" (D35, devices-and-sign-in.md): the core's words, the switches, and asking for a yes. */
 @Composable
-private fun AccessSwitch(session: Session, device: PairedDevice, row: AccessRow) {
+private fun Access(session: Session, device: PairedDevice, rows: List<AccessRow>) {
     val activity = LocalActivity.current as? FragmentActivity ?: return
-    val mine = row.device == session.core.deviceId()
-    val hint = when {
-        row.allowed -> "Run chats, change settings, answer"
-        row.canAllow -> "Sync and copies only"
-        else -> "Allow it on ${device.row.name} or on another device with a screen."
-    }
-    SwitchRow(if (mine) "This phone" else row.name, hint, row.allowed, row.allowed || row.canAllow) { allow ->
+    var asking by remember { mutableStateOf(false) }
+    val lines = remember(rows, device.row.name) { accessLines(rows, session.core.deviceId().orEmpty(), "phone", device.row.name) }
+    AccessGroup(
+        "May use ${device.row.name}", lines, ready = device.isOnline && !asking,
+        ask = {
+            asking = true
+            session.act {
+                try {
+                    device.core.askAccess()
+                } finally {
+                    asking = false
+                }
+            }
+        },
+    ) { line, allow ->
         session.act {
-            val who = if (mine) "this phone" else "“${row.name}”"
-            Trust(activity) { session.lastError = it }.setAccess(who, device.row.name, allow) { device.core.setAccess(row.device, allow) }
+            val who = if (line.device == session.core.deviceId()) "this phone" else "“${line.label}”"
+            Trust(activity) { session.lastError = it }.setAccess(who, device.row.name, allow) { device.core.setAccess(line.device, allow) }
         }
+    }
+}
+
+@Composable
+internal fun AccessGroup(title: String, lines: List<AccessLine>, ready: Boolean, ask: () -> Unit, set: (AccessLine, Boolean) -> Unit) = Group(title = title) {
+    for (line in lines) key(line.device) {
+        SwitchRow(line.label, line.hint, line.allowed, line.canChange) { set(line, it) }
+        line.ask?.let { AskForAccess(it, ready, ask) }
+    }
+}
+
+/** Below this phone's own row: where the user can say yes, why it isn't here, and the button that asks. */
+@Composable
+private fun AskForAccess(line: AccessAskLine, ready: Boolean, ask: () -> Unit) = Column(
+    Modifier.fillMaxWidth().padding(horizontal = ROW_INSET, vertical = T.Space.md), Arrangement.spacedBy(T.Space.sm),
+) {
+    Text(line.text, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+    line.code?.let { Code(it) }
+    line.command?.let {
+        SelectionContainer { Text(it, color = T.Color.Text.primary(), style = TypeRole.Footnote.style().copy(fontFamily = FontFamily.Monospace)) }
+    }
+    line.button?.let { AitvarasButton(it, Modifier.fillMaxWidth(), ButtonKind.Primary, enabled = ready, onClick = ask) }
+}
+
+/** The code two devices show, to compare. */
+@Composable
+private fun Code(code: String) = Text(code, color = T.Color.Text.primary(), style = TypeRole.Title2.style(T.FontWeight.semibold))
+
+/** A device that asks to use another one. The yes is the same switch, with the user's check; the core refuses it once the request ended. */
+@Composable
+private fun AccessRequestCard(session: Session, request: AccessRequest) {
+    val activity = LocalActivity.current as? FragmentActivity
+    val inputs = remember(request.device.id, request.row.device, request.askedMs) { CardInputs() }
+    val (device, row, askedMs) = request
+    val card = remember(row, device.row.name) { accessAskCard(row, "phone", device.row.name) }
+    fun answer(allow: Boolean) = session.act {
+        try {
+            Trust(activity ?: return@act) { session.lastError = it }.setAccess("“${row.name}”", device.row.name, allow) { device.core.answerAccess(row.device, allow, askedMs) }
+        } finally {
+            inputs.sent = false
+        }
+    }
+    AccessAskCardView(card, inputs, ready = activity != null, answer = ::answer)
+}
+
+@Composable
+internal fun AccessAskCardView(card: AccessAskCard, inputs: CardInputs, ready: Boolean, answer: (Boolean) -> Unit) = AskCard(
+    R.drawable.sym_devices, card.title, card.subtitle, CardTone.NeedsYou,
+    listOf(
+        CardButton("Don't Allow", ButtonKind.Secondary) { answer(false) },
+        CardButton("Allow…", ButtonKind.Primary) { answer(true) },
+    ),
+    inputs, ready = ready,
+) {
+    Column {
+        Code(card.code)
+        Text(card.note, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
     }
 }
 
@@ -383,7 +462,7 @@ fun JoinCard(session: Session, device: WaitingDevice) {
         inputs, ready = activity != null,
     ) {
         Column {
-            Text(device.code, color = T.Color.Text.primary(), style = TypeRole.Title2.style(T.FontWeight.semibold))
+            Code(device.code)
             Text(note, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
         }
     }

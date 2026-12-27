@@ -211,6 +211,7 @@ pub mod id {
     pub const PROJECT_EFFORT: &str = "project.chats.effort";
     pub const PROJECT_MODE: &str = "project.chats.mode";
     pub const ACTIVITY_CLEAR: &str = "device.activity.clear";
+    pub const NAME: &str = "device.name";
     pub const UPDATES_CHECK: &str = "device.updates.check";
     pub const UPDATES_AUTOMATIC: &str = "device.updates.automatic";
     pub const NOTIFICATIONS: &str = "device.notifications";
@@ -265,6 +266,10 @@ const NEW_CHATS: Place = Place {
 const PROJECT_NEW_CHATS: Place = Place {
     page: Page::Project,
     group: "New chats",
+};
+const NAMED: Place = Place {
+    page: Page::Device,
+    group: "Name",
 };
 const UPDATES: Place = Place {
     page: Page::Device,
@@ -407,6 +412,19 @@ pub const REGISTRY: &[SettingDef] = &[
     project(MODEL, id::PROJECT_MODEL, id::CHATS_MODEL),
     project(EFFORT, id::PROJECT_EFFORT, id::CHATS_EFFORT),
     project(MODE, id::PROJECT_MODE, id::CHATS_MODE),
+    SettingDef {
+        id: id::NAME,
+        name: "Name",
+        hint: "What your other devices call it. Empty: its name in the system settings.",
+        search: &["rename", "device name"],
+        value: ValueType::Text { max: 40 },
+        default: DefaultValue::Text(""),
+        place: NAMED,
+        kind: SettingKind::ThisDevice,
+        // The user tells devices apart by it before saying yes to one.
+        class: SettingClass::UserOnly,
+        ..BASE
+    },
     // Updates (D32): checks only read the signed feed; installing always
     // takes the user's OK.
     SettingDef {
