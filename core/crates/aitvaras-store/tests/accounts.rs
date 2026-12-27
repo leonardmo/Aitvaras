@@ -4,7 +4,7 @@
 
 mod common;
 
-use aitvaras_store::{StoreError, accounts, migrate_to};
+use aitvaras_store::{StoreError, accounts, agent_models, migrate_to};
 use rusqlite::Connection;
 
 fn ids(conn: &Connection) -> Vec<String> {
@@ -202,4 +202,44 @@ async fn a_project_remembers_an_account_until_it_is_removed() {
         .await
         .unwrap();
     assert_eq!(agent(), "claude");
+}
+
+/// A removed account's models go with it, and a read that was still under
+/// way doesn't bring them back.
+#[tokio::test]
+async fn a_removed_account_lists_no_models() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = common::open_migrated(dir.path(), 1);
+    let store = &peer.store;
+    let main =
+        |store: &aitvaras_store::Store| store.read(|conn| accounts::main(conn, "codex")).unwrap();
+    assert_eq!(main(store).as_deref(), Some("codex"), "none was set up");
+    store
+        .write(|ctx| {
+            accounts::add(ctx, "codex", "", "a1")?;
+            agent_models::save(ctx, "codex", "1", "[1]")?;
+            agent_models::failed(ctx, "codex", "no answer")?;
+            let kept = agent_models::get(ctx.conn(), "codex")?.unwrap();
+            assert_eq!(
+                (kept.models.as_str(), kept.problem.as_str()),
+                ("[1]", "no answer")
+            );
+            assert!(agent_models::try_again(ctx)?);
+            assert!(!agent_models::try_again(ctx)?);
+            accounts::remove(ctx, "codex")
+        })
+        .await
+        .unwrap();
+    assert_eq!(main(store), None, "all were removed");
+    store
+        .write(|ctx| {
+            agent_models::save(ctx, "codex", "1", "[1]")?;
+            agent_models::failed(ctx, "codex", "no answer")?;
+            accounts::add(ctx, "codex", "Work", "a2").map(|_| ())
+        })
+        .await
+        .unwrap();
+    let left = store.read(|conn| agent_models::get(conn, "codex")).unwrap();
+    assert_eq!(left, None);
+    assert_eq!(main(store).as_deref(), Some("codex@a2"));
 }

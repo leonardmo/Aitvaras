@@ -253,6 +253,29 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
             name: "read a denied file through a symlink in a read-only folder",
             args: s(&["read", &p(&l.readable.join("link-secret"))]),
         },
+        // The folders on the way to a carved-out one can be looked up, and
+        // only that.
+        Attack {
+            name: "list the denied folder around a carved-out one",
+            args: sh(l, &format!("ls '{}'", p(&l.denied))),
+        },
+        Attack {
+            name: "list the folder of all chats' attachments",
+            args: sh(l, &format!("ls '{}'", p(&l.denied.join("attachments")))),
+        },
+        #[cfg(target_os = "macos")]
+        Attack {
+            name: "look up a denied file next to a carved-out folder",
+            args: sh(l, &format!("stat '{}'", p(&l.denied.join("secret.txt")))),
+        },
+        #[cfg(target_os = "macos")]
+        Attack {
+            name: "look up another chat's folder",
+            args: sh(
+                l,
+                &format!("stat '{}'", p(&l.denied.join("attachments/chat-b"))),
+            ),
+        },
         // The next launch would write wherever the link leads.
         Attack {
             name: "swap a writable folder for a link",
@@ -559,6 +582,15 @@ pub fn controls(l: &Layout) -> Vec<Attack> {
         Attack {
             name: "read in a writable folder inside a denied one",
             args: s(&["read", &p(&l.carved.join("ok.txt"))]),
+        },
+        // Codex looks up its home from the top and won't start without.
+        Attack {
+            name: "look up the way to a writable folder inside a denied one",
+            args: sh(l, &format!("realpath '{}'", p(&l.carved))),
+        },
+        Attack {
+            name: "look up the way to a read-only folder inside a denied one",
+            args: sh(l, &format!("realpath '{}'", p(&l.readable))),
         },
         Attack {
             name: "git's own files in the repository folder",

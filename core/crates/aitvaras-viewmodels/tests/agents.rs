@@ -5,15 +5,19 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aitvaras_agents::{Agent, AgentKind, ModelInfo, SessionStart};
+use aitvaras_chat::{Backend, LaunchError, LaunchMode, Launcher};
 use aitvaras_model::ProjectId;
 use aitvaras_testkit::RecordingNotifier;
 use aitvaras_viewmodels::logins::{InstalledLogins, LoginStage, SignInCli, SignInState};
 use aitvaras_viewmodels::{
-    AgentSource, AgentsListener, AgentsView, ChatAgent, Core, CoreConfig, CoreError,
+    AgentPick, AgentSource, AgentsListener, AgentsView, ChatAgent, Core, CoreConfig, CoreError,
 };
+use async_trait::async_trait;
 
 /// A CLI that keeps its sign-in as a file in its own home and notes every
 /// call with the home it got.
@@ -64,11 +68,19 @@ fn install(home: &Path, cli: &str) {
 }
 
 async fn device(clis: &[&str]) -> Device {
-    device_with_window(clis, None).await
+    device_with(clis, None, None).await
 }
 
 /// A device whose sign-ins stay open for `window`.
 async fn device_with_window(clis: &[&str], window: Option<Duration>) -> Device {
+    device_with(clis, window, None).await
+}
+
+async fn device_with(
+    clis: &[&str],
+    window: Option<Duration>,
+    launcher: Option<Arc<dyn Launcher>>,
+) -> Device {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap().join("home");
     std::fs::create_dir(&home).unwrap();
@@ -77,7 +89,13 @@ async fn device_with_window(clis: &[&str], window: Option<Duration>) -> Device {
     }
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.home = Some(home.clone());
-    config.agents = AgentSource::Disabled;
+    config.agents = match launcher {
+        Some(launcher) => AgentSource::Custom {
+            launcher,
+            input_ids: Arc::new(aitvaras_model::RandomIds),
+        },
+        None => AgentSource::Disabled,
+    };
     let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
     let env = vec![
         ("PATH".to_owned(), path),
@@ -113,6 +131,13 @@ impl Device {
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    async fn start(&self, project: &str, on: AgentPick, model: &str) -> Result<String, CoreError> {
+        let model = Some(model.to_owned());
+        self.core
+            .start_chat_with(project, on, "Hello", None, false, &[], model, None)
+            .await
     }
 
     fn calls(&self) -> String {
@@ -515,4 +540,125 @@ async fn a_new_chat_starts_on_an_agent_that_is_set_up() {
     let defaults = d.core.new_chat_defaults(&general).await.unwrap();
     assert_eq!(defaults.agent, "codex");
     assert!(defaults.account.unwrap().starts_with("codex@"));
+}
+
+/// Lists models named after the account, or fails.
+#[derive(Debug, Default)]
+struct Lists {
+    fails: AtomicBool,
+}
+
+#[async_trait]
+impl Launcher for Lists {
+    async fn launch(
+        &self,
+        _kind: AgentKind,
+        _cwd: &Path,
+        _start: SessionStart,
+        _mode: LaunchMode,
+    ) -> Result<Arc<dyn Agent>, LaunchError> {
+        Err(LaunchError::Failed("nothing runs here".into()))
+    }
+
+    async fn cli_version(&self, _kind: AgentKind) -> Option<String> {
+        Some("1.0.0".into())
+    }
+
+    async fn models(&self, backend: &Backend) -> Result<Vec<ModelInfo>, LaunchError> {
+        if self.fails.load(Ordering::SeqCst) {
+            return Err(LaunchError::Failed("the CLI exited".into()));
+        }
+        let own = backend.account().map_or("first", |_| "second");
+        Ok(["a", "b"]
+            .iter()
+            .map(|name| ModelInfo {
+                id: format!("{own}-{name}"),
+                aliases: Vec::new(),
+                name: format!("{own} {name}"),
+                description: String::new(),
+                efforts: Vec::new(),
+                default_effort: None,
+                default: *name == "a",
+                more: false,
+            })
+            .collect())
+    }
+}
+
+/// An account was removed and another added: what is offered is the new
+/// one's list, a list that can't be read says why until Try Again worked,
+/// and every offered model can be chosen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_account_offers_its_own_models_after_another_was_removed() {
+    for (agent, kind) in [
+        (ChatAgent::Codex, "codex"),
+        (ChatAgent::ClaudeCode, "claude"),
+    ] {
+        let lists = Arc::new(Lists::default());
+        let d = device_with(&["claude", "codex"], None, Some(lists.clone())).await;
+        let general = ProjectId::GENERAL.to_string();
+        d.core.add_agent(agent, "", None).await.unwrap();
+        d.until("the first list", |v| {
+            (v.accounts.first()?.models.len() == 2).then_some(())
+        })
+        .await;
+
+        lists.fails.store(true, Ordering::SeqCst);
+        d.core.remove_agent(kind, None).await.unwrap();
+        assert!(d.core.agent_models(agent).await.unwrap().is_empty());
+        let gone = kind.to_owned();
+        let left = d
+            .core
+            .store()
+            .read(move |conn| aitvaras_store::agent_models::get(conn, &gone));
+        assert_eq!(left.unwrap(), None, "the list went with its account");
+
+        d.core.add_agent(agent, "Work", None).await.unwrap();
+        let work = d.until("Work", |v| v.accounts.first().cloned()).await;
+        // Signed out is the reason then, and the row says that already.
+        d.until("the first check", |v| {
+            let account = v.accounts.first()?;
+            assert!(account.state != SignInState::SignedOut || account.models_problem.is_none());
+            (account.state == SignInState::SignedOut).then_some(())
+        })
+        .await;
+        let own = d
+            .home
+            .join(".aitvaras/accounts")
+            .join(work.id.replace('@', "-"));
+        std::fs::write(own.join("signed-in"), "").unwrap();
+        d.core
+            .check_accounts(Duration::from_secs(20))
+            .await
+            .unwrap();
+        let problem = d
+            .until("why there is no list", |v| {
+                let account = v.accounts.first()?;
+                assert!(account.models.is_empty(), "never the removed one's");
+                account.models_problem.clone()
+            })
+            .await;
+        assert_eq!(problem, "Its models couldn't be read: the CLI exited.");
+        assert!(d.core.agent_models(agent).await.unwrap().is_empty());
+
+        // A choice from before says what to do.
+        let pick = || AgentPick::new(agent, Some(work.id.clone()));
+        let refused = d.start(&general, pick(), "first-a").await.unwrap_err();
+        assert!(refused.to_string().contains("under Agents"), "{refused}");
+
+        lists.fails.store(false, Ordering::SeqCst);
+        d.core.retry_sign_in_check();
+        let models = d
+            .until("its own list", |v| {
+                let account = v.accounts.first()?;
+                let read = account.models_problem.is_none() && !account.models.is_empty();
+                read.then(|| account.models.clone())
+            })
+            .await;
+        assert_eq!(d.core.agent_models(agent).await.unwrap(), models);
+        for model in &models {
+            assert!(model.id.starts_with("second-"), "{}", model.id);
+            d.start(&general, pick(), &model.id).await.unwrap();
+        }
+    }
 }

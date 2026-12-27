@@ -735,6 +735,7 @@ fn remote_messages_as_json() {
                 problem: None,
                 version: Some("1.2.3".into()),
                 models: vec![],
+                models_problem: Some("Its models couldn't be read: the CLI exited.".into()),
             }],
             name: "Server".into(),
             app_version: "1.0.0".into(),

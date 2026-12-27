@@ -15,7 +15,7 @@ use aitvaras_model::{
 use aitvaras_policy::{CallResult, ToolCall};
 use aitvaras_store::restricted::{self, Mark};
 use aitvaras_store::subchats::{self, ParentState};
-use aitvaras_store::{StoreError, accounts, chats, ops, workers};
+use aitvaras_store::{StoreError, chats, ops, workers};
 use aitvaras_tools::{AitvarasTool, LaunchContext};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -165,18 +165,7 @@ impl Core {
         &self,
         agent: ChatAgent,
     ) -> Result<Option<aitvaras_chat::Backend>, CoreError> {
-        let first = aitvaras_chat::Backend::from(agent.kind());
-        let kind = first.name();
-        let (active, removed) = self
-            .read_blocking(move |c| {
-                let active = accounts::active(c)?.into_iter().find(|a| a.kind == kind);
-                Ok((active, accounts::get(c, &kind)?.is_some_and(|a| a.removed)))
-            })
-            .await?;
-        Ok(match active {
-            Some(account) => aitvaras_chat::Backend::parse(&account.id),
-            None => (!removed).then_some(first),
-        })
+        self.main_backend(agent.kind()).await
     }
 
     /// Whether `message` is how a subchat the user started on `from` reaches

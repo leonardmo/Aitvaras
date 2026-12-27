@@ -75,6 +75,10 @@ pub struct AgentAccount {
     pub version: Option<String>,
     /// The models it offers, once read.
     pub models: Vec<ChatModel>,
+    /// Why they couldn't be read the last time, in a sentence. Not while the
+    /// account isn't signed in: that is the reason then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models_problem: Option<String>,
 }
 
 /// The Pi that came with a device's Aitvaras, for local models. It has no
@@ -143,6 +147,12 @@ pub(crate) fn load(
             .and_then(|read| serde_json::from_str(&read.models).ok())
             .unwrap_or_default();
         let checked = logins.account_check(&account.id);
+        let models_problem = read
+            .as_ref()
+            .map(|read| read.problem.trim_end_matches('.'))
+            .filter(|problem| !problem.is_empty())
+            .filter(|_| matches!(checked.state, SignInState::SignedIn | SignInState::Unknown))
+            .map(|problem| format!("Its models couldn't be read: {problem}."));
         rows.push(AgentAccount {
             agent: ChatAgent::of(backend.kind),
             title: aitvaras_chat::backend_title(conn, &backend)?,
@@ -153,10 +163,23 @@ pub(crate) fn load(
                 .map(|read| read.version)
                 .filter(|version| !version.is_empty()),
             models: models.into_iter().map(ChatModel::from).collect(),
+            models_problem,
             id: account.id,
         });
     }
     Ok(rows)
+}
+
+/// The list of the account that stands for an agent (`accounts::main`):
+/// never a removed one's.
+pub(crate) fn main_models(
+    conn: &rusqlite::Connection,
+    kind: &str,
+) -> Result<Option<aitvaras_store::agent_models::AgentModels>, StoreError> {
+    match accounts::main(conn, kind)? {
+        Some(account) => aitvaras_store::agent_models::get(conn, &account),
+        None => Ok(None),
+    }
 }
 
 /// What the tool does, as it is stored in the log.

@@ -1291,6 +1291,54 @@ mod tests {
         }
     }
 
+    /// Codex looks its home up from the top before it does anything, and an
+    /// additional account's is inside a folder the sandbox hides.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn every_account_lists_its_models_in_the_sandbox() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [bin, home] = ["bin", "home"].map(|name| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        });
+        let codex = bin.join("codex");
+        std::fs::write(
+            &codex,
+            r#"#!/bin/sh
+realpath "$CODEX_HOME" >/dev/null || exit 1
+[ "$1" = --version ] && { echo "codex-cli 1.0.0"; exit; }
+own=$(basename "$CODEX_HOME")
+while read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"account/read"'*) result='{"account":{"type":"chatgpt"}}' ;;
+    *'"model/list"'*) result="{\"data\":[{\"id\":\"$own-model\",\"model\":\"$own-model\",\"displayName\":\"Own\",\"isDefault\":true}]}" ;;
+    *'"thread/start"'*) result='{"thread":{"id":"t"}}' ;;
+    *) result='{}' ;;
+  esac
+  [ -n "$id" ] && printf '{"id":%s,"result":%s}\n' "$id" "$result"
+done
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut launcher = CliLauncher::from_environment();
+        launcher.home = Some(home.clone());
+        launcher.parent_env = vec![
+            ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+            ("HOME".into(), home.to_string_lossy().into_owned()),
+        ];
+        for (account, model) in [("codex", "codex-model"), ("codex@a1", "codex-a1-model")] {
+            let models = launcher.models(&Backend::parse(account).unwrap()).await;
+            let ids: Vec<String> = models.unwrap().into_iter().map(|model| model.id).collect();
+            assert_eq!(ids, [model], "{account}");
+        }
+    }
+
     #[test]
     fn the_shell_files_dont_replace_what_the_launch_sets() {
         let pair = |key: &str, value: &str| (key.to_owned(), value.to_owned());

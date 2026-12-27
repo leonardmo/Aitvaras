@@ -408,6 +408,25 @@ impl Policy {
             .filter(move |path| path.starts_with(denied) && path.as_path() != denied)
     }
 
+    /// The denied folders above one carved out of them, from the denied
+    /// path itself down.
+    pub fn ways_to_carved(&self) -> Vec<PathBuf> {
+        let mut ways: Vec<PathBuf> = Vec::new();
+        for denied in &self.deny_read {
+            for carved in self.carved_out(denied).chain(self.readable_in(denied)) {
+                for dir in carved.ancestors().skip(1) {
+                    if !dir.starts_with(denied) {
+                        break;
+                    }
+                    if !ways.iter().any(|known| known == dir) {
+                        ways.push(dir.to_owned());
+                    }
+                }
+            }
+        }
+        ways
+    }
+
     /// The read-only folders strictly inside `denied`
     /// ([`Policy::read_dirs`]).
     pub fn readable_in<'a>(&'a self, denied: &'a Path) -> impl Iterator<Item = &'a PathBuf> {
