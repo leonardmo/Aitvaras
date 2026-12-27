@@ -58,6 +58,8 @@ public final class PairedDevice {
     /// The models its agent CLIs offer, from its last status report,
     /// checked by the core (#282). Empty for an agent that listed none.
     public private(set) var agentModels: [ChatAgent: [ChatModel]] = [:]
+    /// Per agent, why it can't offer a model another device has (#637).
+    public private(set) var modelNotes: [ChatAgent: [String]] = [:]
 
     @ObservationIgnored let remote: RemoteCore
     /// Runs after its chats, approval cards or page changed.
@@ -99,6 +101,13 @@ public final class PairedDevice {
         var fresh: [ChatAgent: [ChatModel]] = [:]
         for agent in ChatAgent.all { fresh[agent] = remote.agentModels(agent: agent) }
         if fresh != agentModels { agentModels = fresh }
+        Task {
+            var notes: [ChatAgent: [String]] = [:]
+            for agent in ChatAgent.all {
+                notes[agent] = (try? await remote.modelUpdateNotes(agent: agent)) ?? []
+            }
+            if notes != modelNotes { modelNotes = notes }
+        }
     }
 
     public var name: String { row.name }
@@ -215,6 +224,14 @@ enum ChatTarget: @unchecked Sendable {
         switch self {
         case .mac(let c): try await c.decideWorker(creator: card.creator, id: card.id, edit: edit)
         case .device(let r): try await r.decideWorker(creator: card.creator, id: card.id, edit: edit)
+        }
+    }
+
+    /// The chat stays on its model's version (#637).
+    func keepModel(chat: String) async throws {
+        switch self {
+        case .mac(let c): try await c.keepChatModel(chatId: chat)
+        case .device(let r): try await r.keepChatModel(chatId: chat)
         }
     }
 

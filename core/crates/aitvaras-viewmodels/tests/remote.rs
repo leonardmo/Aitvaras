@@ -2383,6 +2383,7 @@ impl PeerHost for WithClaude {
         StatusReport {
             name: "server".into(),
             tools: vec![ToolProbe {
+                version: None,
                 name: "claude".into(),
                 found: true,
                 install: None,
@@ -5510,3 +5511,142 @@ async fn a_paired_devices_search_service_is_set_up_from_here() {
 
 #[path = "restricted/remote.rs"]
 mod restricted_chats;
+
+/// What `peer`'s Claude Code offers: its version and `(id, kind)` per model.
+async fn offers(peer: &Peer, version: &str, models: &[(&str, &str)]) {
+    let models: Vec<_> = models
+        .iter()
+        .map(|(id, kind)| aitvaras_agents::ModelInfo {
+            id: (*id).into(),
+            aliases: Some((*kind).to_owned())
+                .filter(|kind| !kind.is_empty())
+                .into_iter()
+                .collect(),
+            name: id.to_uppercase(),
+            description: String::new(),
+            efforts: Vec::new(),
+            default_effort: None,
+            default: false,
+            more: kind.is_empty(),
+        })
+        .collect();
+    let models = serde_json::to_string(&models).unwrap();
+    let agent = aitvaras_chat::agent_name(aitvaras_agents::AgentKind::Claude);
+    let version = version.to_owned();
+    peer.core
+        .store()
+        .write(move |ctx| aitvaras_store::agent_models::save(ctx, agent, &version, &models))
+        .await
+        .unwrap();
+}
+
+/// #637: a chat follows "the newest of its kind". When its device's CLI
+/// names a newer model so, the chat keeps its own and the device that runs
+/// it offers the newer one, also to the device the user is at.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_on_another_device_offers_the_newer_model() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    offers(&server, "1.0.0", &[("big-1", "big")]).await;
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    chats.deliveries.until(|| chats.get(&chat).is_some()).await;
+    assert_eq!(chats.get(&chat).unwrap().newer_model, None);
+
+    offers(&server, "1.1.0", &[("big-2", "big"), ("big-1", "")]).await;
+    chats
+        .deliveries
+        .until(|| chats.get(&chat).is_some_and(|c| c.newer_model.is_some()))
+        .await;
+    let row = chats.get(&chat).unwrap();
+    assert_eq!(row.model, "big-1", "it keeps its model");
+    let offer = row.newer_model.unwrap();
+    assert_eq!((offer.id.as_str(), offer.name.as_str()), ("big-2", "BIG-2"));
+    let defaults = server.core.new_chat_defaults(&general()).await.unwrap();
+    assert_eq!(defaults.model, "big-2", "new chats start on the newest");
+
+    // Keep: the offer goes and doesn't come back with the next model.
+    remote.keep_chat_model(&chat).await.unwrap();
+    chats
+        .deliveries
+        .until(|| chats.get(&chat).is_some_and(|c| c.newer_model.is_none()))
+        .await;
+    offers(&server, "1.2.0", &[("big-3", "big"), ("big-1", "")]).await;
+    let other = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Again")
+        .await
+        .unwrap();
+    chats.deliveries.until(|| chats.get(&other).is_some()).await;
+    assert_eq!(chats.get(&other).unwrap().model, "big-3");
+    assert_eq!(chats.get(&chat).unwrap().newer_model, None);
+    assert_eq!(model_of(&server, &chat), "big-1");
+
+    // Switch: the chat's model changes on the device that runs it.
+    offers(&server, "1.3.0", &[("big-4", "big"), ("big-3", "")]).await;
+    chats
+        .deliveries
+        .until(|| chats.get(&other).is_some_and(|c| c.newer_model.is_some()))
+        .await;
+    remote.set_chat_model(&other, "big-4", "").await.unwrap();
+    chats
+        .deliveries
+        .until(|| chats.get(&other).is_some_and(|c| c.model == "big-4"))
+        .await;
+    assert_eq!(chats.get(&other).unwrap().newer_model, None);
+    assert!(remote.keep_chat_model("not a chat").await.is_err());
+}
+
+/// #637: the device with the older CLI says which update it needs for the
+/// model another one has; the newer one says nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_with_an_older_cli_says_which_update_it_needs() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    offers(&server, "1.0.0 (Claude Code)", &[("big-1", "big")]).await;
+    offers(
+        &mac,
+        "1.1.0 (Claude Code)",
+        &[("big-2", "big"), ("big-1", "")],
+    )
+    .await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let notes = loop {
+        // Any contact brings the server's status.
+        let _ = remote.list_folder(None, false).await;
+        let notes = remote
+            .model_update_notes(ChatAgent::ClaudeCode)
+            .await
+            .unwrap();
+        if !notes.is_empty() {
+            break notes;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the server's report"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].ends_with(" needs a Claude Code update for BIG-2"),
+        "{notes:?}"
+    );
+    assert!(
+        mac.core
+            .model_update_notes(ChatAgent::ClaudeCode)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        remote
+            .model_update_notes(ChatAgent::Codex)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

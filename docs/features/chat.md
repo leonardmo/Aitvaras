@@ -252,7 +252,16 @@ issues from that app that are still wanted.
     messages already queued here don't wait either: the CLI itself refuses a
     model it no longer runs, and the chat shows that. "Continue with…"
     starts the other agent on its own model. The Model setting also takes
-    the CLI's aliases (`opus`), pinned when a chat starts. Switching the agent
+    the CLI's aliases (`opus`), pinned when a chat starts.
+    **Newest by default** (#637): a model the CLI offers under such a name
+    ("the newest Opus"), or its default model where it has no such names, is
+    followed, not fixed. The project remembers the name, so its next chats
+    start on whatever the CLI offers under it then; a chat keeps its model and
+    offers "Switch to" the newer one once, with "Keep" to stay
+    (`design/components/composer.md`, "Newer model"). A model without such a
+    name is one version and stays. A device whose CLI is older than another
+    device's and lacks a model that one names says "<device> needs a <CLI>
+    update for <model>" in the picker. Switching the agent
     in a running chat carries a catch-up handover (Transcript, above).
     Accounts have a row each (#344). Local models are one entry, by model
     server ([local-models.md](local-models.md), "Model servers", #511);

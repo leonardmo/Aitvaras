@@ -22,6 +22,10 @@ pub fn save(
     models: &str,
 ) -> Result<(), StoreError> {
     let now = ctx.now_ms();
+    // A chat may have a newer model to offer now (#637).
+    if get(ctx.conn(), agent)?.is_none_or(|stored| stored.models != models) {
+        ctx.changed(crate::store::Change::Chats);
+    }
     ctx.conn().execute(
         "INSERT INTO agent_models (agent, version, models, updated_ms) VALUES (?1, ?2, ?3, ?4) \
          ON CONFLICT (agent) DO UPDATE SET version = excluded.version, models = excluded.models, \

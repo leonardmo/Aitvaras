@@ -21,6 +21,7 @@ pub fn probe(path: Option<&std::ffi::OsStr>, home: Option<&Path>) -> Vec<ToolPro
         .map(|cli| {
             let found = dirs.iter().any(|d| is_executable(&d.join(cli.program())));
             ToolProbe {
+                version: None,
                 name: cli.program().to_owned(),
                 found,
                 install: if found {

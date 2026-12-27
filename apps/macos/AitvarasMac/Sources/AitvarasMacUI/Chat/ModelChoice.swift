@@ -220,6 +220,8 @@ struct ModelChip: View {
     var usage: [String: [UsageReading]] = [:]
     /// Accounts that can't run on the chat's device, and why.
     var problems: [String: String] = [:]
+    /// Per agent, why the chat's device can't offer a newer model (#637).
+    var notes: [ChatAgent: [String]] = [:]
     /// Each model's context size, where a turn reported it.
     var sizes: [ChatAgent: [String: UInt64]] = [:]
     /// A change waits for the next turn.
@@ -268,7 +270,7 @@ struct ModelChip: View {
         ) { close in
             ModelColumns(
                 choice: choice, options: options, switching: switching,
-                usage: usage, problems: problems, sizes: sizes, leavesToDevice: leavesToDevice,
+                usage: usage, problems: problems, notes: notes, sizes: sizes, leavesToDevice: leavesToDevice,
                 local: local, newChat: newChat, close: close
             ) { picked, done in
                 choose(picked)
@@ -322,6 +324,8 @@ struct ModelColumns: View {
     /// Each account's limits, where it reported any.
     var usage: [String: [UsageReading]] = [:]
     var problems: [String: String] = [:]
+    /// Per agent, why the chat's device can't offer a newer model (#637).
+    var notes: [ChatAgent: [String]] = [:]
     var sizes: [ChatAgent: [String: UInt64]] = [:]
     var leavesToDevice = false
     var local: LocalModels?
@@ -395,6 +399,13 @@ struct ModelColumns: View {
                 if !more.isEmpty {
                     PickerTitle(text: "More").padding(.top, AitvarasTokens.Space.sm)
                     ForEach(more, id: \.id, content: modelRow)
+                }
+                // A newer model this device can't offer, and why (#637).
+                ForEach(notes[shown.agent] ?? [], id: \.self) { text in
+                    note(text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, AitvarasTokens.Space.sm)
+                        .padding(.top, AitvarasTokens.Space.xs)
                 }
             }
             line
