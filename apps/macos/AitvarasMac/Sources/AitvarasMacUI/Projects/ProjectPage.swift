@@ -216,7 +216,9 @@ private struct NewProjectGroups: View {
         SettingsGroup(title: "Folders") {
             FolderRow(name: "This Mac", path: macPath, note: draft.macFolder == .none ? "Not on this Mac" : "~/Aitvaras/Projects") {
                 Button("Choose…") {
-                    FolderPanel.pick("Agents in the project work in this folder.") { draft.macFolder = .existing($0) }
+                    FolderPanel.pick("Agents in the project work in this folder.") { path in
+                        Task { await draft.chooseMacFolder(path) }
+                    }
                 }
                 if draft.macFolder != .standard {
                     Button("Use Default") { draft.macFolder = .standard }

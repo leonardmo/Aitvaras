@@ -53,8 +53,7 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
 
     /** Creates it and opens a new chat in it. Its folders follow once the project has synced to their devices. */
     fun create(new: ProjectDraft) {
-        // New chats prefer the device listed first.
-        val first = session.devices.firstOrNull { it.id in new.folders }?.id
+        val first = new.first(session.devices.map { it.id }, session.devices.filter { it.takesChats }.map { it.id })
         if (new.name.isBlank() || first == null || new.creating) return
         new.creating = true
         session.act {

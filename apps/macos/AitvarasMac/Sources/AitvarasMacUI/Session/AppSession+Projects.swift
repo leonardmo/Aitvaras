@@ -32,16 +32,26 @@ final class ProjectDraft {
     var mirrors: ProjectMirrors = .allDevices
     /// Other devices whose chosen folder is a repository.
     var gitFolders: Set<String> = []
+    private var macIsGit = false
     var creating = false
 
     /// Git for a folder that is a repository, until the user picks.
     var files: ProjectStorage { storage ?? (hasRepository ? .git : .linkedFolder) }
 
     private var hasRepository: Bool {
-        if !gitFolders.isEmpty { return true }
-        guard case .existing(let path) = macFolder else { return false }
+        if case .existing = macFolder, macIsGit { return true }
+        return !gitFolders.isEmpty
+    }
+
+    /// The folder on this Mac. Looks once whether it is a repository, away
+    /// from the main thread: a network share may take long to answer.
+    func chooseMacFolder(_ path: String) async {
+        macFolder = .existing(path)
+        macIsGit = false
         // A file in a worktree or a submodule.
-        return FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent(".git"))
+        let git = (path as NSString).appendingPathComponent(".git")
+        let isGit = await Task.detached { FileManager.default.fileExists(atPath: git) }.value
+        if macFolder == .existing(path) { macIsGit = isGit }
     }
 
     /// The folder on another device: `nil` for the default one there.

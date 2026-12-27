@@ -226,7 +226,7 @@ final class ServerPairingTests: XCTestCase {
         session.startNewProject()
         let draft = try XCTUnwrap(session.projectDraft)
         draft.name = "Website"
-        draft.macFolder = .existing(repository.path)
+        await draft.chooseMacFolder(repository.path)
         draft.setFolder(nil, isGit: false, on: server.id)
         XCTAssertEqual(draft.files, .git, "its folder is a repository")
         try picture(session, .new(draft), "project-new")

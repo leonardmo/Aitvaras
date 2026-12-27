@@ -20,6 +20,7 @@ import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.AskText
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.Group
+import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Sheet
@@ -100,6 +101,10 @@ private fun Form(session: Session, draft: ProjectDraft, devices: List<PairedDevi
     } else {
         SheetGroupTitle("Folders")
         Group {
+            // One that went away since it got a folder stays, so it can be left out.
+            for (device in session.devices.filter { !it.takesChats && it.id in draft.folders }) {
+                ListRow(device.row.name, device.reachText, symbol = device.row.symbol, online = device.isOnline) { LineButton("Leave Out") { draft.leaveOut(device.id) } }
+            }
             for (device in devices) {
                 val hint = if (device.id in draft.folders) draft.folders[device.id] ?: "~/Aitvaras/Projects/${draft.name.trim()}" else "Not on this device"
                 ListRow(device.row.name, hint, symbol = device.row.symbol, online = device.isOnline, onClick = { open(Step.Folder(device.id)) }) { Next() }

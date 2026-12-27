@@ -76,6 +76,18 @@ class ProjectPagesTest {
     }
 
     @Test
+    fun aProjectIsCreatedOnADeviceThatCanBeReached() {
+        val draft = ProjectDraft("server")
+        draft.setFolder("mac", null, isGit = false)
+        assertEquals("server", draft.first(listOf("server", "mac"), listOf("server", "mac")))
+        assertEquals("mac", draft.first(listOf("server", "mac"), listOf("mac")))
+        assertEquals("server", draft.first(listOf("server", "mac"), emptyList()))
+        draft.leaveOut("server")
+        draft.leaveOut("mac")
+        assertNull(draft.first(listOf("server", "mac"), listOf("server", "mac")))
+    }
+
+    @Test
     fun aFolderSaysHowItStandsAndWhatHelps() {
         val empty = ProjectSetup(SetupState.FOLDER_EMPTY, "The code isn't here.")
         assertEquals("Folder empty. The code isn't here.", SetupWords.line(empty, git = true))

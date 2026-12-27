@@ -203,13 +203,14 @@ final class AgentsAndProjectsTests: XCTestCase {
         XCTAssertNil(draft.missing, "one on another device is enough")
     }
 
-    func testARepositoryPreselectsGitUntilTheUserPicks() throws {
+    func testARepositoryPreselectsGitUntilTheUserPicks() async throws {
         let draft = ProjectDraft()
         XCTAssertEqual(draft.files, .linkedFolder)
         let path = try folder("repo")
-        draft.macFolder = .existing(path)
+        await draft.chooseMacFolder(path)
         XCTAssertEqual(draft.files, .linkedFolder)
         try FileManager.default.createDirectory(atPath: path + "/.git", withIntermediateDirectories: true)
+        await draft.chooseMacFolder(path)
         XCTAssertEqual(draft.files, .git)
         draft.macFolder = .standard
         draft.setFolder("/srv/repo", isGit: true, on: "server")

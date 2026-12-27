@@ -43,6 +43,9 @@ class ProjectDraft(device: String?) {
         repositories = if (path != null && isGit) repositories + device else repositories - device
     }
 
+    /** The device the project is created on: of those with a folder, one that can be reached now, else the one listed first. */
+    fun first(all: List<String>, reachable: List<String>) = reachable.firstOrNull { it in folders } ?: all.firstOrNull { it in folders }
+
     /** The device gets no folder, so nothing can be only there. */
     fun leaveOut(device: String) {
         folders = folders - device

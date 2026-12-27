@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -89,7 +91,7 @@ fun ProjectScreen(session: Session, id: String) {
 }
 
 /** Why nothing can be done there now. */
-private val PairedDevice.reachText get() = if (isOnline && isBlocked) "Not allowed" else row.status
+internal val PairedDevice.reachText get() = if (isOnline && isBlocked) "Not allowed" else row.status
 
 private fun LazyListScope.groups(session: Session, project: ProjectRow, own: ProjectSettings) {
     val core = session.core
@@ -147,6 +149,7 @@ private fun Folders(session: Session, project: ProjectRow) {
                 online = device.isOnline, onClick = if (device.takesChats) ({ picking = device }) else null, below = { SetupLine(setup, git) },
             ) {
                 when {
+                    setup?.state == SetupState.DOWNLOADING -> CircularProgressIndicator(Modifier.size(T.Space.xl), T.Color.Text.secondary(), strokeWidth = T.Space.xxs)
                     again != null -> AitvarasButton(again, small = true) { actions.setUp(device, project.id) }
                     setup?.state == SetupState.OTHER_FILES -> AitvarasButton("Choose…", small = true) { picking = device }
                     device.isOnline && device.isBlocked -> AitvarasButton("Allow…", small = true) { session.showDevice(device) }
