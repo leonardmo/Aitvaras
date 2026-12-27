@@ -5746,6 +5746,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      */
     func listFolder(path: String?, hidden: Bool) async throws  -> FolderListing
     
+    /**
+     * One folder of the project's files there; `path` is relative to the
+     * project's folder, empty for the folder itself.
+     */
+    func listProjectFiles(projectId: String, path: String, hidden: Bool) async throws  -> ProjectFiles
+    
     func markChatSeen(chatId: String) async throws 
     
     /**
@@ -5760,6 +5766,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func moveChat(chatId: String, device: String, options: MoveOptions) async throws  -> MoveStarted
     
     func openAttachment(chatId: String, seq: UInt64, attachmentId: String) async throws  -> String
+    
+    /**
+     * Gets a read-only copy of one of the project's files there, to show
+     * it. Returns where the copy is on this device.
+     */
+    func openProjectFile(projectId: String, path: String) async throws  -> String
     
     func pasteLoginCode(login: String, code: String) async throws 
     
@@ -6417,6 +6429,26 @@ open func listFolder(path: String?, hidden: Bool)async throws  -> FolderListing 
         )
 }
     
+    /**
+     * One folder of the project's files there; `path` is relative to the
+     * project's folder, empty for the folder itself.
+     */
+open func listProjectFiles(projectId: String, path: String, hidden: Bool)async throws  -> ProjectFiles  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_list_project_files(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterString.lower(path),FfiConverterBool.lower(hidden)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeProjectFiles_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func markChatSeen(chatId: String)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -6478,6 +6510,26 @@ open func openAttachment(chatId: String, seq: UInt64, attachmentId: String)async
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_open_attachment(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterUInt64.lower(seq),FfiConverterString.lower(attachmentId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Gets a read-only copy of one of the project's files there, to show
+     * it. Returns where the copy is on this device.
+     */
+open func openProjectFile(projectId: String, path: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_open_project_file(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterString.lower(path)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
@@ -8947,6 +8999,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_list_folder() != 14900) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_list_project_files() != 28406) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_mark_chat_seen() != 32763) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8957,6 +9012,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_open_attachment() != 15474) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_open_project_file() != 41752) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_paste_login_code() != 46685) {

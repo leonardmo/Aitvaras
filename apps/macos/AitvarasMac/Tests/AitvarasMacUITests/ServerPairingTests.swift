@@ -263,6 +263,83 @@ final class ServerPairingTests: XCTestCase {
         XCTAssertNil(session.lastError)
     }
 
+    /// A project whose files are on this Mac and which is to live on the
+    /// server: the server copies them when asked, and this Mac then looks
+    /// through them there. With `AITVARAS_SNAPSHOT_DIR` it draws both.
+    func testAProjectThatLivesOnTheServerGetsItsFilesAndShowsThem() async throws {
+        let session = try await open()
+        self.session = session
+        await connect(session, MemoryKeyStore())
+        let paired = await session.pair(link: try await pairingLink())
+        XCTAssertEqual(paired, .paired, session.lastError ?? "")
+        try await until("the switch") { session.devices.first?.details?.access.isEmpty == false }
+        let server = try XCTUnwrap(session.devices.first)
+        let place = Place.device(server.id)
+        let row = try XCTUnwrap(server.details?.access.first { $0.device == session.deviceId })
+        await session.setAccess(row, allowed: true, on: place)
+        try await until("the server allowed") { server.takesChats }
+
+        let notes = directory.appendingPathComponent("notes")
+        try FileManager.default.createDirectory(at: notes.appendingPathComponent("docs"), withIntermediateDirectories: true)
+        try Data("The plan\n".utf8).write(to: notes.appendingPathComponent("docs/Plan.md"))
+        try Data("KEY=example\n".utf8).write(to: notes.appendingPathComponent(".env"))
+        try Data("Read me\n".utf8).write(to: notes.appendingPathComponent("README.md"))
+
+        session.startNewProject()
+        let draft = try XCTUnwrap(session.projectDraft)
+        draft.name = "Notes"
+        await draft.chooseMacFolder(notes.path)
+        draft.setFolder(nil, isGit: false, on: server.id)
+        draft.storage = .oneDevice(device: server.id)
+        await session.create(draft)
+        XCTAssertNil(session.lastError)
+        let id = try XCTUnwrap(session.projects.rows.first { $0.name == "Notes" }).id
+        func onServer() -> ProjectRow? { server.projects.rows.first { $0.id == id } }
+        func onMac() -> ProjectRow? { session.projects.rows.first { $0.id == id } }
+
+        // Nothing is copied by itself: the row says where the files are.
+        try await until("the server says where the files are") {
+            onServer()?.setup?.state == .folderEmpty && onServer()?.setup?.problem.contains("files are on") == true
+        }
+        let folder = try XCTUnwrap(server.folder(for: id))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder), [])
+        try picture(session, .existing(try XCTUnwrap(onMac())), "project-copy-offer")
+
+        session.setUp(id, on: place)
+        try await until("the files on the server", timeout: .seconds(60)) {
+            onServer()?.setup?.state == .ready && FileManager.default.fileExists(atPath: folder + "/docs/Plan.md")
+        }
+        XCTAssertNil(session.lastError)
+        XCTAssertEqual(try String(contentsOfFile: folder + "/.env", encoding: .utf8), "KEY=example\n")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: notes.appendingPathComponent("README.md").path), "a copy")
+        try picture(session, .existing(try XCTUnwrap(onMac())), "project-copied")
+
+        // This Mac looks through them there and opens one as a copy.
+        let top = try await server.remote.listProjectFiles(projectId: id, path: "", hidden: false)
+        XCTAssertEqual(top.entries.map(\.name), ["docs", "README.md"])
+        let all = try await server.remote.listProjectFiles(projectId: id, path: "", hidden: true)
+        XCTAssertEqual(all.entries.map(\.name), ["docs", ".env", "README.md"])
+        let copy = try await server.remote.openProjectFile(projectId: id, path: "docs/Plan.md")
+        XCTAssertEqual(try String(contentsOfFile: copy, encoding: .utf8), "The plan\n")
+        XCTAssertFalse(copy.hasPrefix(folder), "not the file itself")
+        XCTAssertFalse(FileManager.default.isWritableFile(atPath: copy))
+        for outside in ["../", "../../state", "/etc/hosts"] {
+            do {
+                _ = try await server.remote.openProjectFile(projectId: id, path: outside)
+                XCTFail("opened \(outside)")
+            } catch {}
+        }
+        if let pictures = ProcessInfo.processInfo.environment["AITVARAS_SNAPSHOT_DIR"] {
+            let request = FilesRequest(project: id, name: "Notes", device: server)
+            for dark in [false, true] {
+                let image = try Snapshots.render(
+                    ProjectFilesSheet(session: session, request: request, listed: top) {}, width: 560, dark: dark)
+                try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: pictures).appendingPathComponent("project-files-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
     private func picture(_ session: AppSession, _ content: ProjectPage.Content, _ name: String) throws {
         guard let folder = ProcessInfo.processInfo.environment["AITVARAS_SNAPSHOT_DIR"] else { return }
         for dark in [false, true] {

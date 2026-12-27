@@ -25,10 +25,10 @@ use aitvaras_viewmodels::{
     HandoverChoice, LoginRequest, McpServerInput, McpServersListener, McpSignInsListener,
     MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription,
     MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView,
-    NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
-    ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
-    ReturnedMessage, SendTiming, SignInCli, Subscription, TranscriptListener, TurnAction,
-    UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectFiles,
+    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
+    RemoteDevice, ReturnedMessage, SendTiming, SignInCli, Subscription, TranscriptListener,
+    TurnAction, UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -2353,6 +2353,31 @@ impl RemoteCore {
     ) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.set_project_folder(&project_id, folder).await })
+            .await
+    }
+
+    /// One folder of the project's files there; `path` is relative to the
+    /// project's folder, empty for the folder itself.
+    pub async fn list_project_files(
+        &self,
+        project_id: String,
+        path: String,
+        hidden: bool,
+    ) -> Result<ProjectFiles, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.list_project_files(&project_id, &path, hidden).await })
+            .await
+    }
+
+    /// Gets a read-only copy of one of the project's files there, to show
+    /// it. Returns where the copy is on this device.
+    pub async fn open_project_file(
+        &self,
+        project_id: String,
+        path: String,
+    ) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.open_project_file(&project_id, &path).await })
             .await
     }
 

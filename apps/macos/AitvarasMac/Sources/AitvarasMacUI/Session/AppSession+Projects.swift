@@ -69,8 +69,16 @@ final class ProjectDraft {
         if runsOn == .device(device: id) { runsOn = .thisDevice }
     }
 
-    /// Of the devices that get a folder, the one listed first.
-    func firstDevice(among devices: [String]) -> String? { devices.first { deviceFolders[$0] != nil } }
+    /// The device the project is created on: of those with a folder, one
+    /// that can be reached now, else the one listed first.
+    func firstDevice(among devices: [String], reachable: [String]) -> String? {
+        reachable.first { deviceFolders[$0] != nil } ?? devices.first { deviceFolders[$0] != nil }
+    }
+
+    /// A device that is no longer paired gets no folder.
+    func keepOnly(paired: [String]) {
+        for id in deviceFolders.keys where !paired.contains(id) { leaveOut(id) }
+    }
 
     var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -111,7 +119,8 @@ extension AppSession {
             id = try await core.createProjectWith(
                 project: NewProject(
                     name: draft.trimmedName, instructions: draft.instructions, folder: folder,
-                    device: draft.macFolder == .none ? draft.firstDevice(among: devices.map(\.id)) : nil)).id
+                    device: draft.macFolder == .none ? draft.firstDevice(
+                        among: devices.map(\.id), reachable: devices.filter(\.takesChats).map(\.id)) : nil)).id
         } catch {
             lastError = Self.describe(error)
             return

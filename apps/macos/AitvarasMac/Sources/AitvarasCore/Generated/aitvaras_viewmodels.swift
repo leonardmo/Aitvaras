@@ -11630,6 +11630,153 @@ public func FfiConverterTypePairingOffer_lift(_ buf: RustBuffer) throws -> Pairi
 }
 
 
+public struct ProjectFile: Equatable, Hashable {
+    public var name: String
+    /**
+     * Relative to the project's folder, `/`-separated.
+     */
+    public var path: String
+    public var isFolder: Bool
+    /**
+     * 0 for a folder.
+     */
+    public var bytes: UInt64
+    /**
+     * Milliseconds since the Unix epoch.
+     */
+    public var modifiedMs: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, 
+        /**
+         * Relative to the project's folder, `/`-separated.
+         */path: String, isFolder: Bool, 
+        /**
+         * 0 for a folder.
+         */bytes: UInt64, 
+        /**
+         * Milliseconds since the Unix epoch.
+         */modifiedMs: UInt64) {
+        self.name = name
+        self.path = path
+        self.isFolder = isFolder
+        self.bytes = bytes
+        self.modifiedMs = modifiedMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProjectFile: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProjectFile: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProjectFile {
+        return
+            try ProjectFile(
+                name: FfiConverterString.read(from: &buf), 
+                path: FfiConverterString.read(from: &buf), 
+                isFolder: FfiConverterBool.read(from: &buf), 
+                bytes: FfiConverterUInt64.read(from: &buf), 
+                modifiedMs: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProjectFile, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterBool.write(value.isFolder, into: &buf)
+        FfiConverterUInt64.write(value.bytes, into: &buf)
+        FfiConverterUInt64.write(value.modifiedMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProjectFile_lift(_ buf: RustBuffer) throws -> ProjectFile {
+    return try FfiConverterTypeProjectFile.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProjectFile_lower(_ value: ProjectFile) -> RustBuffer {
+    return FfiConverterTypeProjectFile.lower(value)
+}
+
+
+/**
+ * One folder of a project, folders first.
+ */
+public struct ProjectFiles: Equatable, Hashable {
+    public var entries: [ProjectFile]
+    /**
+     * More than [`MAX_ENTRIES`] were there.
+     */
+    public var truncated: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(entries: [ProjectFile], 
+        /**
+         * More than [`MAX_ENTRIES`] were there.
+         */truncated: Bool) {
+        self.entries = entries
+        self.truncated = truncated
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProjectFiles: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProjectFiles: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProjectFiles {
+        return
+            try ProjectFiles(
+                entries: FfiConverterSequenceTypeProjectFile.read(from: &buf), 
+                truncated: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProjectFiles, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeProjectFile.write(value.entries, into: &buf)
+        FfiConverterBool.write(value.truncated, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProjectFiles_lift(_ buf: RustBuffer) throws -> ProjectFiles {
+    return try FfiConverterTypeProjectFiles.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProjectFiles_lower(_ value: ProjectFiles) -> RustBuffer {
+    return FfiConverterTypeProjectFiles.lower(value)
+}
+
+
 /**
  * A project another one's chats may read.
  */
@@ -25816,6 +25963,31 @@ fileprivate struct FfiConverterSequenceTypeModelServerRow: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeModelServerRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeProjectFile: FfiConverterRustBuffer {
+    typealias SwiftType = [ProjectFile]
+
+    public static func write(_ value: [ProjectFile], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProjectFile.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProjectFile] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProjectFile]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProjectFile.read(from: &buf))
         }
         return seq
     }

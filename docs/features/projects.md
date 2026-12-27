@@ -65,7 +65,7 @@ Decisions: D2, D11, D22.
 |---|---|---|---|
 | Git repository | code | the device's own clone, downloaded by itself | the chat's branch moves with it (bundle over the mesh; uncommitted work travels as a WIP commit and is uncommitted again on the target) |
 | Linked folder | folders the user keeps in sync with their own tool; large files | a path per device, set once; Aitvaras copies nothing | the folder must exist on the target; differences ask before moving |
-| Lives on one device | files that should stay put (e.g. on the server) | browsed through the mesh | no Move: the chat can only run on that device; other devices drive it remotely |
+| Lives on one device | files that should stay put (e.g. on the server) | viewed over the mesh | no Move: the chat can only run on that device; other devices drive it remotely |
 
 - **The storage mode** is set on the project page ("Files") and
   replicated; a new project whose folder is a repository starts with Git,
@@ -74,6 +74,38 @@ Decisions: D2, D11, D22.
   A project that becomes one device's runs its chats only there: chats
   that began on another device stop taking messages there (and can't
   move) until the setting changes back.
+- **Copying the files to the one device** (#614). If that device's folder is
+  empty and another device has the files, its row offers **Copy Files**.
+  Only the user's word starts it, there or from a device that may use it:
+  not a folder that was just chosen, not a chat, not a synced change. Once
+  asked for, it goes on like a download, also after a restart and when the
+  device with the files comes back.
+  - **From:** the device the files were copied to last, else the one that had
+    them first, and only that one. It lists the folder anew for each try.
+  - **Who gets them:** only the device the project is set to live on, and
+    only if the device with the files agrees: that device may use it (D35),
+    or its own user said there that the project is to live on the other one
+    (by choosing "Only on" there, or by asking for the copy from there). That
+    the synced settings say so is not enough, since any device can write
+    them, and a yes to a git project's code is no yes to every file. It ends
+    with every change of where the project lives, from any device, and when
+    the permission to use the device is taken away.
+  - **What comes:** every file, hidden and ignored ones such as `.env`
+    included, with its time, whether it can be run, and whether only its owner
+    may read it. Of a git repository the branch that is checked out comes with
+    its history and address, and work that isn't committed stays uncommitted.
+    Links that are part of that commit come back from the history, and
+    nothing else is checked out from it, so no filter of the repository (such
+    as Git LFS) runs. Other
+    branches, hooks, git settings, other links and empty folders don't come
+    along, and a repository inside the folder comes as plain files without
+    its own history. The files on the first device stay.
+  - **Safe like a download:** the same hidden folder, the same wait for chats
+    and Moves, the same end when a permission is taken away, never over
+    existing files. Every file is checked by size and hash. One that changes
+    or can't be read ends the copy, which says which one in the words of the
+    device that has it; it can be tried again.
+  - Both devices' policies decide, and both log it.
 - **The code on each device.** A git project works on every device it has a
   folder on, without steps by hand (#614).
   - **What starts a download:** the user on that device, a device that may
@@ -171,13 +203,18 @@ Decisions: D2, D11, D22.
   project there (or General) already uses that folder, the next free
   `<name> 2`, `<name> 3`, … is used. Setting a folder is a change on that
   device, so it passes that device's policy and is logged.
-- **Remote file access** goes through the `files` capability, limited to
-  project folders: list, info, chunked read, diff, change notifications.
-  - Thumbnails come first for media.
-  - Opened files land in a read-only cache.
-  - Agents use the same path under the same policy.
-- **Later:** remote editing (through policy, with versions), and showing
-  remote project folders in Finder and the Files app.
+- **Viewing files on another device.** A project that lives on one device has
+  its files on the project page of the others: folders, names, sizes and
+  times, and a file opens in the device's own viewer.
+  - Only for a device that may use the one with the files (D35), only inside
+    that project's folder, and only to read. Links aren't followed and `.git`
+    isn't shown; hidden files are on request.
+  - An opened file is a read-only copy in a cache that the next start empties.
+    Giving a file and receiving it pass both devices' policies and are logged;
+    looking through folders isn't.
+- **Later:** remote editing (through policy, with versions), thumbnails,
+  agents reading files on another device, and showing remote project folders
+  in Finder and the Files app.
 
 ## Linked projects
 

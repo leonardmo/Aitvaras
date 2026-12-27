@@ -858,8 +858,12 @@ impl ScreenHost {
                 core.set_project_folder_for(&project, folder, &from).await?;
                 Reply::Done
             }
-            Action::SetUpProject { project } => {
-                core.project_became_git(&project, &from).await?;
+            Action::SetUpProject { project, asked } => {
+                if asked {
+                    core.set_up_project_for(&project, Some(&from)).await?;
+                } else {
+                    core.project_became_git(&project, &from).await?;
+                }
                 Reply::Done
             }
             Action::ShareProject {
@@ -870,6 +874,19 @@ impl ScreenHost {
             } => {
                 core.share_project(&project, &device, put, now).await?;
                 Reply::Done
+            }
+            Action::ListProjectFiles {
+                project,
+                path,
+                hidden,
+            } => Reply::ProjectFiles {
+                files: core.list_project_files(&project, path, hidden).await?,
+            },
+            Action::OpenProjectFile { project, path } => {
+                core.share_project_file(&project, path, from).await?
+            }
+            Action::ProjectFileChunk { lease, offset } => {
+                core.project_file_chunk(lease, offset, from).await?
             }
             Action::ListFolder { path, hidden } => Reply::Folder {
                 listing: core.list_folder(path, hidden).await?,

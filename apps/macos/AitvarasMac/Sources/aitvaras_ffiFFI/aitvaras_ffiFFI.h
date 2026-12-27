@@ -1419,6 +1419,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_lift_restriction(uint64_t ptr,
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_list_folder(uint64_t ptr, RustBuffer path, int8_t hidden
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_LIST_PROJECT_FILES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_LIST_PROJECT_FILES
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_list_project_files(uint64_t ptr, RustBuffer project_id, RustBuffer path, int8_t hidden
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_MARK_CHAT_SEEN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_MARK_CHAT_SEEN
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_mark_chat_seen(uint64_t ptr, RustBuffer chat_id
@@ -1437,6 +1442,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_move_chat(uint64_t ptr, RustBu
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_ATTACHMENT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_ATTACHMENT
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_open_attachment(uint64_t ptr, RustBuffer chat_id, uint64_t seq, RustBuffer attachment_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_PROJECT_FILE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_PROJECT_FILE
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_open_project_file(uint64_t ptr, RustBuffer project_id, RustBuffer path
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_PASTE_LOGIN_CODE
@@ -3142,6 +3152,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_list_folder(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_LIST_PROJECT_FILES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_LIST_PROJECT_FILES
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_list_project_files(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_MARK_CHAT_SEEN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_MARK_CHAT_SEEN
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_mark_chat_seen(void
@@ -3163,6 +3179,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_move_chat(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_OPEN_ATTACHMENT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_OPEN_ATTACHMENT
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_open_attachment(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_OPEN_PROJECT_FILE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_OPEN_PROJECT_FILE
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_open_project_file(void
     
 );
 #endif
