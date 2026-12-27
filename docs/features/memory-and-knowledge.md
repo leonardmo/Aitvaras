@@ -154,9 +154,11 @@ After M1, in no fixed order:
     corrected, never from mail, web pages, notifications, files or tool output.
   - It counts a day as done only when the result is saved. Unusable output is a
     visible failure and is tried again. Unknown memory ids are skipped, and
-    one run changes at most 20 memories.
+    one run changes at most 20 memories and adds at most 10 insights.
   - Starting values: from 04:00, 10 minutes after start or wake, from 20%
-    battery; an unreadable battery level means wait. An episode is written for a chat with at least two user turns.
+    battery; an unreadable battery level means wait.
+    An episode is written for a chat with two user turns or 200 characters from
+    the user.
 - **Review digest.** A periodic "what I learned" list. Corrections count as
   the strongest signal for the next consolidation.
 - **Questions** she can't answer from memory go into a small queue. She asks

@@ -49,11 +49,12 @@ Decisions: D14, D18, D19.
 
 ## Lessons from the Swift app
 
-Checked there in use or by a test. Each becomes a test when its part is built.
+What it did or taught. Each becomes a test when its part is built.
 
-- **No links from held mail.** Previews and alerts show "[link removed]", and a
-  proposal made from mail that contains a web address is refused, so a phishing
-  link never reaches the calendar or a task.
+- **No links from mail,** from approved senders too: an account can be hacked.
+  Previews in the app show "[link removed]" (system alerts hold no content at
+  all), and a proposal made from mail that contains a web address is refused, so a
+  phishing link never reaches the calendar or a task.
 - **Who sent it:**
   - A display name that looks like an address never replaces the real one in
     the angle brackets.
@@ -73,7 +74,7 @@ Checked there in use or by a test. Each becomes a test when its part is built.
   all-day. Models get local time with its offset, never bare UTC. Changing or
   deleting one occurrence of a series doesn't touch the others, and the card
   says which one is meant.
-- **iCalendar:** folded lines, `VALUE=DATE`, UTC, `TZID` and floating times,
+- **iCalendar, to get right:** folded lines, `VALUE=DATE`, UTC, `TZID` and floating times,
   escaped commas, a quoted parameter that contains `:`, and recurrence. An unknown
   time zone name must never silently become local time.
 - **Apple Mail:** ask only when Mail runs, and say so when macOS denied the
@@ -81,7 +82,6 @@ Checked there in use or by a test. Each becomes a test when its part is built.
   the system's language. A fixed look-back window loses mail when the app was
   off for longer.
 
-**Open question:** when the user asks in a chat to read mail, is that mail held
-to the same rules, or does the app only warn ([dispatcher.md](dispatcher.md))?
-The Swift app dropped memory and history from the context and left only
-proposals as tools for the rest of that turn.
+**Not carried over:** when the user asked in a chat to read mail, the Swift app
+took away memory, history and most tools for the rest of that turn. Here the app
+warns instead (D2, D19, [dispatcher.md](dispatcher.md)).

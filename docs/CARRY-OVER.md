@@ -234,7 +234,7 @@ marked `→ #n` moved into a new issue for the rewrite.
 
 ## From the Swift app's code
 
-Read once more before it was removed. What wasn't written down anywhere is now
+Read once more before its removal. What wasn't written down anywhere is now
 in the feature docs, in the section it belongs to:
 
 | Where | What |
@@ -244,11 +244,13 @@ in the feature docs, in the section it belongs to:
 | [local-models.md](features/local-models.md), "Harnesses" | small models in our own loop, opencode, ACP |
 | [memory-and-knowledge.md](features/memory-and-knowledge.md), "Later" and "Knowledge" | consolidation, folder index |
 | [chat.md](features/chat.md), "Git, worktrees, forge" and "Later ideas" | PR Auto-fix, side questions |
+| [agents.md](features/agents.md), "Setup help" and "Background jobs" | sending after a sign-in, unusable answers |
 | [settings-and-proposals.md](features/settings-and-proposals.md), "Home and attention" | held and urgent notifications |
 | [IDEAS.md](IDEAS.md) | shortcuts, companion, focus coach, notifications of other apps |
 
 New issues: #647 (pushed branch in a single-branch clone), #648 (Copilot), #649
-(recordings of stopped and signed-out sessions), #650 (memory search in German).
+(recordings of stopped and signed-out sessions), #650 (memory search in German),
+#653 (tool calls sent twice).
 
 ## Regression checks (from fixed Swift-app bugs)
 

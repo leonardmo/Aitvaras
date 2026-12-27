@@ -105,8 +105,8 @@ points, not requirements.
 - **Precise pass:** a second version next to the live text, never over it. Mix all
   channels, or speech on the second one is lost. Skip silence, where models
   invent text. Don't run it next to a chat or voice model.
-- **Kept audio:** off, 7 days, or until deleted; about 0.35 GB per hour and
-  source. Keeping it longer asks for consent again. What a crash left behind stays
+- **Kept audio:** off, 7 days, or until deleted; about 0.35 GB per hour for
+  a mono source, twice that for stereo. Keeping it longer asks for consent again. What a crash left behind stays
   listed and can be deleted.
 - **Screen text:** at most every 5 s, without very short text and near-repeats.
 - **Labels** say "microphone" and "system audio". They are sources, not speakers,

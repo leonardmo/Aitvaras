@@ -1295,8 +1295,9 @@ are deferred.
     branch, a remote with several push addresses, or one that changed. A busy
     chat gets it later, and nothing is lost meanwhile. What was handed over counts as seen
     even when the answer got lost, so no turn runs twice.
-  - **The message** says not to merge, close, force-push or change the PR's
-    settings. Comments and logs are quoted as data (D19) and cut to a size.
+  - **The message** says not to merge, close, force-push, change the PR's
+    settings, approve, or answer in the discussion. The chat's own comments never
+    start a turn, or it would trigger itself. Comments and logs are quoted as data (D19) and cut to a size.
   - **Reading GitHub:** comments are in three places (the conversation, lines, reviews).
     `gh pr checks` also fails for "pending" and "no checks". `gh pr view`
     takes a branch name made of digits for a PR number.

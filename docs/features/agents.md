@@ -56,7 +56,8 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
     again button.
   - **Signed out:** offer inline sign-in.
     To build: the message that ran into it goes out by itself after the sign-in,
-    once, and not if the chat or its account changed meanwhile.
+    once, within 5 minutes, and not if the chat or its account changed
+    meanwhile. After that it stays in the composer.
   - **Incompatible version:** say so (older than the version the adapter
     was recorded against).
   - The check runs only the CLI's own `--version` and login-status
@@ -421,8 +422,8 @@ title generation, routine review, drafting a proposal, and the like.
   - **When it runs out,** or the server wants more access than it granted,
     the agent's call returns an error that says the user has to sign in, and
     the server's state becomes "sign in again".
-  - **A tool call that was sent is never sent again** when its answer is lost or
-    the sign-in changes meanwhile: it may have run.
+  - **To decide (#653):** when a call that was already sent may be sent again. It
+    may have run. Today it is after a refused token, with a new one.
   - **Not possible yet:** services that take only apps registered by hand or
     named by a client ID document, servers on another device or on a private
     address behind a name, and a server with its own `Authorization` header,
