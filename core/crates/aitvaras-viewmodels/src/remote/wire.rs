@@ -693,10 +693,12 @@ pub enum Action {
     SetUpProject {
         project: String,
     },
-    /// The user put the project on `device`, so it may get the code there.
+    /// The user put the project on `device`, so it may get the code there,
+    /// or took it away again.
     ShareProject {
         project: String,
         device: String,
+        put: bool,
     },
     ListFolder {
         path: Option<String>,

@@ -14,7 +14,7 @@ use crate::git::foreign_repository;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CodeHere {
     Yes,
-    /// They are on their way: a message waits for them.
+    /// They are on their way, and why it takes: a message waits for them.
     Coming(String),
     /// Something the user has to settle first.
     Missing(String),
@@ -85,6 +85,21 @@ impl ChatService {
             self.drop_worktree(worktree).await;
         }
         Ok(stored?)
+    }
+
+    /// The project's folder was replaced by the one with the code: agents
+    /// that idle in the old one start again where it is now.
+    pub async fn folder_replaced(&self, project: ProjectId) {
+        let chats: Vec<ChatId> = lock(&self.sessions)
+            .values()
+            .filter(|session| session.project == project)
+            .map(|session| session.chat)
+            .collect();
+        for chat in chats {
+            if matches!(self.worktree(chat).await, Ok(None)) {
+                self.relaunch_in_place(chat).await;
+            }
+        }
     }
 
     /// The project's code arrived: what waited for it goes out.

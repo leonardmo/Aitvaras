@@ -221,39 +221,66 @@ pub struct Ask {
     pub device: String,
     /// The device the project was put on; `device` itself: set it up.
     pub about: String,
+    /// Put there, or taken away again.
+    pub put: bool,
 }
 
+/// Replaces what the device hadn't heard yet: only the last word counts.
 pub fn ask(ctx: &mut WriteCtx<'_>, ask: &Ask) -> Result<(), StoreError> {
+    let seq: i64 = ctx.conn().query_row(
+        "SELECT COALESCE(MAX(seq), 0) + 1 FROM project_code_asks",
+        [],
+        |row| row.get(0),
+    )?;
     ctx.conn().execute(
-        "INSERT OR IGNORE INTO project_code_asks (project, device, about) VALUES (?1, ?2, ?3)",
-        params![ask.project.as_bytes().as_slice(), ask.device, ask.about],
+        "INSERT OR REPLACE INTO project_code_asks (project, device, about, put, seq) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            ask.project.as_bytes().as_slice(),
+            ask.device,
+            ask.about,
+            ask.put,
+            seq
+        ],
     )?;
     ctx.changed(Change::Projects);
     Ok(())
 }
 
-pub fn asks(conn: &Connection) -> Result<Vec<Ask>, StoreError> {
-    let mut statement =
-        conn.prepare_cached("SELECT project, device, about FROM project_code_asks")?;
+/// What is left to say, in the order it was said, each with its number.
+pub fn asks(conn: &Connection) -> Result<Vec<(i64, Ask)>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT project, device, about, put, seq FROM project_code_asks ORDER BY seq",
+    )?;
     let mut rows = statement.query([])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(Ask {
+        let ask = Ask {
             project: project_of(&row.get::<_, Vec<u8>>(0)?)?,
             device: row.get(1)?,
             about: row.get(2)?,
-        });
+            put: row.get(3)?,
+        };
+        out.push((row.get(4)?, ask));
     }
     Ok(out)
 }
 
-/// The device heard it, or never will.
-pub fn answered(ctx: &mut WriteCtx<'_>, ask: &Ask) -> Result<(), StoreError> {
-    ctx.conn().execute(
-        "DELETE FROM project_code_asks WHERE project = ?1 AND device = ?2 AND about = ?3",
-        params![ask.project.as_bytes().as_slice(), ask.device, ask.about],
-    )?;
+/// The device heard it, or never will. A newer word stays.
+pub fn answered(ctx: &mut WriteCtx<'_>, seq: i64) -> Result<(), StoreError> {
+    ctx.conn()
+        .execute("DELETE FROM project_code_asks WHERE seq = ?1", [seq])?;
     Ok(())
+}
+
+/// Whether a chat works in the project's folder itself now.
+pub fn in_use(conn: &Connection, project: ProjectId) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT 1 FROM chats WHERE project = ?1 AND status IN ('running', 'needs_you') \
+             AND id NOT IN (SELECT chat FROM chat_worktrees)",
+        )?
+        .exists([project.as_bytes().as_slice()])?)
 }
 
 /// `chat` gets a worktree of its own once the code is here, or has it.

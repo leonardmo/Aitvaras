@@ -2501,6 +2501,69 @@ async fn a_second_git_move_waits_while_one_is_arriving() {
     eventually(|| !server.arriving(&first)).await;
 }
 
+/// While a Move fills the project's folder, no other chat starts in it and
+/// no download goes there: the folder is emptied if the Move fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chats_and_downloads_wait_for_a_git_move_that_is_arriving() {
+    let (server, mac, _net, project) = pair_with(Duration::from_secs(2)).await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = mac_repo(&mac);
+    mac.core
+        .set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let chat = chat_on(&mac, &project).await;
+    let target = folder(&server, "target");
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, 1000);
+    let moving = {
+        let core = mac.core.clone();
+        let (chat, to) = (chat.clone(), server.id());
+        let options = MoveOptions {
+            folder: Some(target.to_string_lossy().into()),
+            ..MoveOptions::default()
+        };
+        tokio::spawn(async move { core.move_chat(&chat, &to, options).await })
+    };
+    eventually(|| server.arriving(&chat)).await;
+    let set = |folder: PathBuf| {
+        let folder = Some(folder.to_string_lossy().into_owned());
+        server.core.set_project_folder(&project, folder)
+    };
+    set(target.clone()).await.unwrap();
+    let launched = server.launcher.launched();
+    let other = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Look around")
+        .await
+        .unwrap();
+    let id: ChatId = other.parse().unwrap();
+    let queued = |server: &Peer| {
+        let read = server
+            .store()
+            .read(|conn| aitvaras_store::turns::queue(conn, id));
+        read.unwrap().len()
+    };
+    assert_eq!(queued(&server), 1);
+    assert_eq!(server.launcher.launched(), launched);
+
+    // Nor does a download start, wherever the folder is now.
+    let elsewhere = folder(&server, "elsewhere");
+    set(elsewhere.clone()).await.unwrap();
+    let p: aitvaras_model::ProjectId = project.parse().unwrap();
+    eventually(|| {
+        let row = server
+            .store()
+            .read(|conn| aitvaras_store::project_code::get(conn, p));
+        row.unwrap()
+            .is_some_and(|row| row.wanted && row.problem.contains("arriving"))
+    })
+    .await;
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    moving.await.unwrap().unwrap_err();
+    server.mesh.rules.lock().unwrap().clear();
+}
+
 /// A part whose bytes don't match the SHA-256 it was offered with is
 /// refused before git ever sees it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

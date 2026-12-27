@@ -808,8 +808,12 @@ impl ScreenHost {
                 core.project_became_git(&project, &from).await?;
                 Reply::Done
             }
-            Action::ShareProject { project, device } => {
-                core.share_project(&project, &device).await?;
+            Action::ShareProject {
+                project,
+                device,
+                put,
+            } => {
+                core.share_project(&project, &device, put).await?;
                 Reply::Done
             }
             Action::ListFolder { path, hidden } => Reply::Folder {

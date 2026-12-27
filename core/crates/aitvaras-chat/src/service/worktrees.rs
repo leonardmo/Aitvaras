@@ -471,7 +471,7 @@ impl ChatService {
     /// The chat's idle agent was launched in a folder that changed (its
     /// worktree recreated, removed or on another branch now): it stops, and
     /// the next turn launches it where the chat works now.
-    async fn relaunch_in_place(&self, chat: ChatId) {
+    pub(super) async fn relaunch_in_place(&self, chat: ChatId) {
         loop {
             let Some(session) = super::lock(&self.sessions).get(&chat).cloned() else {
                 return;

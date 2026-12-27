@@ -144,8 +144,10 @@ async fn towards(address: &RepoAddress) -> Command {
         .env("GIT_PROTOCOL_FROM_USER", "0")
         .env("GCM_INTERACTIVE", "never")
         .args(["-c", "http.followRedirects=initial"])
-        .args(["-c", "http.lowSpeedLimit=1000"])
-        .args(["-c", "http.lowSpeedTime=60"])
+        // A server may pack for minutes and only sends a few bytes to say
+        // that it's alive.
+        .args(["-c", "http.lowSpeedLimit=1"])
+        .args(["-c", "http.lowSpeedTime=600"])
         .args(["-c", "submodule.recurse=false"]);
     if !custom {
         command.env(
@@ -279,7 +281,14 @@ impl Staging {
         })
         .await
         .map_err(|_| CloneError::Other("The download was interrupted.".into()))?
-        .map_err(io)?;
+        .map_err(|error| match error.kind() {
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => CloneError::Other(
+                "Aitvaras can't write beside the project's folder, where the code arrives \
+                 first. Choose a folder inside this one, or one of your own."
+                    .into(),
+            ),
+            _ => io(error),
+        })?;
         Ok(staging)
     }
 

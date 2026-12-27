@@ -23,11 +23,14 @@ CREATE TABLE project_code_shares (
 ) WITHOUT ROWID;
 
 -- What `device` still has to hear from here: set the code up (`about` is
--- the device itself), or that the user put the project on `about`.
+-- the device itself), or that the user put the project on `about` (`put`)
+-- or took it away again. `seq` tells a newer word from the one being sent.
 CREATE TABLE project_code_asks (
     project BLOB NOT NULL,
     device  TEXT NOT NULL,
     about   TEXT NOT NULL,
+    put     INTEGER NOT NULL,
+    seq     INTEGER NOT NULL,
     PRIMARY KEY (project, device, about)
 ) WITHOUT ROWID;
 

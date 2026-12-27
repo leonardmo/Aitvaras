@@ -82,7 +82,8 @@ Decisions: D2, D11, D22.
     login. Without access, or without an address, another device that is
     online gives its current branch as committed, as a bundle over the mesh.
     It does so for a device that may use it, or one its user put the project
-    on. Work that isn't committed or pushed, ignored files such as `.env`,
+    on, from any of their devices, until they take the project away there.
+    Work that isn't committed or pushed, ignored files such as `.env`,
     and submodules don't come along.
   - **The address** is kept with the project, so setup works while the first
     device is off. The first device with the repository records it from
@@ -93,7 +94,9 @@ Decisions: D2, D11, D22.
     shown or logged. No hooks or settings come from the repository.
   - **Existing files are never touched.** The code arrives in a hidden folder
     beside the project's and replaces that one only while it is empty. A
-    download that breaks off leaves nothing. If the server couldn't be
+    download that breaks off leaves nothing. It waits while a chat works in
+    the folder or a Move is arriving there, and puts nothing down if the
+    device that asked lost its permission meanwhile. If the server couldn't be
     reached, it is tried again after a minute, then less and less often, and
     whenever the user asks. The other devices are asked again when one comes
     online.
@@ -103,10 +106,12 @@ Decisions: D2, D11, D22.
   server doesn't let the device read the repository); Folder empty; Waiting
   for another device; Other files (the folder has files that aren't the
   repository); Inside another repository; Failed. All but the first two say
-  what is missing and how to go on.
+  what is missing and how to go on. Any repository in the folder counts as
+  the project's: a fork, or the same one over SSH, has another address.
 - **A chat never starts in an unexpectedly empty folder.** While the code is
   on its way, its first message waits in the queue, the chat says why, and it
-  starts by itself (in its own worktree if it was to have one). With other
+  starts by itself (in its own worktree if it was to have one). A chat that
+  was stopped or failed is asked to send again once the code is here. With other
   files in the folder of a git project, or an empty linked folder although
   another device has files, it doesn't start and says so. A new project's
   empty folder is fine.

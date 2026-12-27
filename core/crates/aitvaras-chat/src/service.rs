@@ -1587,7 +1587,11 @@ impl ChatService {
                 .settle_worktree(chat, record.project)
                 .await
                 .map_err(|error| error.to_string()),
-            CodeHere::Coming(why) | CodeHere::Missing(why) => Err(why),
+            CodeHere::Coming(why) if start.dequeue.is_some() => Err(format!(
+                "{why} The message goes out by itself once it's here."
+            )),
+            CodeHere::Coming(why) => Err(format!("{why} Send it again once it's here.")),
+            CodeHere::Missing(why) => Err(why),
         };
         if let Err(why) = ready {
             // A message in the queue stays there.

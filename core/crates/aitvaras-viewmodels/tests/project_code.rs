@@ -666,7 +666,7 @@ async fn what_a_device_without_permission_syncs_starts_no_download() {
     // Nor may it ask for one, or say who gets code there.
     for action in [
         serde_json::json!({"type": "setUpProject", "project": project}),
-        serde_json::json!({"type": "shareProject", "project": project, "device": bad.id()}),
+        serde_json::json!({"type": "shareProject", "project": project, "device": bad.id(), "put": true}),
         serde_json::json!({"type": "createProjectFolder", "project": project}),
     ] {
         let body = serde_json::json!({"type": "action", "action": action});
@@ -798,6 +798,9 @@ async fn a_download_ends_when_its_device_may_no_longer_use_this_one() {
     mac.use_folder(&project, &away).await;
     let there = mac.core.on(&server.id()).unwrap();
     there.create_project_folder(&project).await.unwrap();
+    // The Mac says it once more after it let the server have the code.
+    let read = || mac.core.store().read(aitvaras_store::project_code::asks);
+    eventually(|| read().unwrap().is_empty()).await;
     server.reaches(&project, SetupState::NeedsSignIn).await;
     server
         .core
@@ -805,7 +808,202 @@ async fn a_download_ends_when_its_device_may_no_longer_use_this_one() {
         .await
         .unwrap();
     web.set(Access::Open);
-    let before = web.requests().len();
+    // A try that had begun already puts nothing down either.
     server.reaches(&project, SetupState::FolderEmpty).await;
-    assert_eq!(web.requests().len(), before);
+    let folder = server.dir.path().join("home/Aitvaras/Projects/Site");
+    eventually(|| untouched(&folder)).await;
+    assert_eq!(
+        server.setup(&project).unwrap().state,
+        SetupState::FolderEmpty
+    );
+}
+
+/// Server, Mac and Phone; the Mac lets only the Phone use it.
+async fn mac_shut_to_server(net: &MemoryNetwork) -> Vec<Peer> {
+    let peers = group(net, &["Server", "Mac", "Phone"]).await;
+    peers[1]
+        .core
+        .set_device_access(&peers[0].id(), false, None)
+        .await
+        .unwrap();
+    peers
+}
+
+async fn refused_code(from: &Peer, at: &Peer, project: &str) -> bool {
+    let ask = serde_json::json!({"type": "codeWanted", "project": project});
+    let answer = send_as(&from.mesh, at, ask).await;
+    answer.to_string().contains("notAllowed")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_project_put_on_a_device_from_a_third_one_gets_its_code_until_it_is_taken_away() {
+    let net = MemoryNetwork::new();
+    let peers = mac_shut_to_server(&net).await;
+    let [server, mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _) = git_project(mac, &[server, phone], false).await;
+    let there = phone.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(!refused_code(server, mac, &project).await);
+
+    there.set_project_folder(&project, None).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !refused_code(server, mac, &project).await {
+        assert!(tokio::time::Instant::now() < deadline, "still shared");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_project_taken_away_again_is_never_shared_by_a_device_that_was_off() {
+    let net = MemoryNetwork::new();
+    let peers = mac_shut_to_server(&net).await;
+    let [server, mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _) = git_project(mac, &[server, phone], false).await;
+    net.set_online(mac.mesh.local_id(), false);
+    let there = phone.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    there.set_project_folder(&project, None).await.unwrap();
+    let left = |peer: &Peer| {
+        let read = peer.core.store().read(aitvaras_store::project_code::asks);
+        read.unwrap()
+            .iter()
+            .filter(|(_, ask)| ask.device == mac.id())
+            .count()
+    };
+    assert!(left(phone) > 0);
+    net.set_online(mac.mesh.local_id(), true);
+    // Back again, it reaches the others, which had given up on it.
+    for other in [server, phone] {
+        send_as(&mac.mesh, other, serde_json::json!({"type": "opsChanged"})).await;
+    }
+    eventually(|| left(phone) == 0).await;
+    assert!(refused_code(server, mac, &project).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn taking_a_permission_away_ends_what_was_shared_too() {
+    let net = MemoryNetwork::new();
+    let peers = mac_shut_to_server(&net).await;
+    let [server, mac, _] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _) = git_project(mac, &[server], false).await;
+    let there = mac.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(!refused_code(server, mac, &project).await);
+    mac.core
+        .set_device_access(&server.id(), false, None)
+        .await
+        .unwrap();
+    assert!(refused_code(server, mac, &project).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_running_download_puts_nothing_down_once_its_device_lost_its_permission() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, web) = git_project(mac, &[server], true).await;
+    let web = web.unwrap();
+    web.set(Access::Slow);
+    let there = mac.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    eventually(|| web.requests().iter().any(|path| path.contains("/objects/"))).await;
+    server
+        .core
+        .set_device_access(&mac.id(), false, None)
+        .await
+        .unwrap();
+    web.set(Access::Open);
+    eventually(|| server.log().iter().any(|entry| entry.contains("Failed"))).await;
+    assert!(untouched(
+        &server.dir.path().join("home/Aitvaras/Projects/Site")
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stopped_chat_is_told_to_send_again_and_a_move_waits_for_the_download() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, web) = git_project(mac, &[server], true).await;
+    let web = web.unwrap();
+    server.use_folder(&project, &server.folder("one")).await;
+    server.reaches(&project, SetupState::Ready).await;
+    let chat = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Fix it")
+        .await
+        .unwrap();
+    server.launcher.latest().await;
+    eventually(|| status(server, &chat).0 == chats::ChatStatus::Running).await;
+    server.core.stop_chat(&chat).await.unwrap();
+    eventually(|| status(server, &chat).0 == chats::ChatStatus::Stopped).await;
+
+    web.set(Access::Slow);
+    server.use_folder(&project, &server.folder("two")).await;
+    let refused = server.core.send_message(&chat, "Go on").await;
+    assert!(
+        matches!(&refused, Err(CoreError::Invalid { message })
+            if message.contains("Send it again") && !message.contains("by itself")),
+        "{refused:?}"
+    );
+    assert_eq!(status(server, &chat).1, 0);
+
+    let moving = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Tidy up")
+        .await
+        .unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| !agent.sent().is_empty()).await;
+    agent.end_turn();
+    eventually(|| status(mac, &moving).0 == chats::ChatStatus::Idle).await;
+    let refused = mac
+        .core
+        .move_chat(
+            &moving,
+            &server.id(),
+            aitvaras_viewmodels::MoveOptions::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("being downloaded"),
+        "{refused}"
+    );
+    web.set(Access::Open);
+    server.reaches(&project, SetupState::Ready).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repository_without_a_commit_says_so_instead_of_asking_to_open_the_app() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let project = project(mac, &[server]).await;
+    let site = mac.folder("site");
+    git(&site, &["init", "-q"]);
+    std::fs::write(site.join("a.txt"), "a").unwrap();
+    mac.use_folder(&project, &site).await;
+    mac.core
+        .set_project_storage(&project, ProjectStorage::Git)
+        .await
+        .unwrap();
+    eventually(|| server.settings(&project).unwrap().code.on.is_some()).await;
+    server.use_folder(&project, &server.folder("site")).await;
+    let problem = server.reaches(&project, SetupState::WaitingForDevice).await;
+    assert!(problem.contains("commit"), "{problem}");
 }

@@ -27,6 +27,17 @@ const PACK_POLL: Duration = Duration::from_secs(1);
 /// How long packing may take.
 const PACK_WAIT: Duration = Duration::from_secs(30 * 60);
 
+/// What a device said that was asked for a project's code.
+pub(crate) enum Asked {
+    Offer(CodeOffer),
+    /// This one may have it, but there is none.
+    Nothing,
+    /// It doesn't give it to this one.
+    Refused,
+    /// It was online a moment ago.
+    Unreachable,
+}
+
 /// The code this device lends to one device.
 pub(super) enum Lending {
     Packing,
@@ -203,26 +214,25 @@ impl Mover {
         Ok((offer, id, cleanup))
     }
 
-    /// Asks `device` for the project's code; `None` when it has none for
-    /// this one.
-    pub(crate) async fn ask_for_code(
-        &self,
-        device: DeviceId,
-        project: ProjectId,
-    ) -> Option<CodeOffer> {
+    /// Asks `device` for the project's code.
+    pub(crate) async fn ask_for_code(&self, device: DeviceId, project: ProjectId) -> Asked {
         let ends = tokio::time::Instant::now() + PACK_WAIT;
         while tokio::time::Instant::now() < ends {
             match self.call(device, &AppMessage::CodeWanted { project }).await {
                 Ok(Reply::Code {
                     answer: CodeAnswer::Ready { offer },
-                }) => return Some(offer),
+                }) => return Asked::Offer(offer),
                 Ok(Reply::Code {
                     answer: CodeAnswer::Packing,
                 }) => tokio::time::sleep(PACK_POLL).await,
-                _ => return None,
+                Ok(Reply::Code {
+                    answer: CodeAnswer::None,
+                }) => return Asked::Nothing,
+                Err(CoreError::Unreachable { .. }) => return Asked::Unreachable,
+                _ => return Asked::Refused,
             }
         }
-        None
+        Asked::Refused
     }
 
     /// Fetches what `device` offered into `staging`, which then holds a

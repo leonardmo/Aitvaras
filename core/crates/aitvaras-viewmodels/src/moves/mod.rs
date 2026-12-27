@@ -24,6 +24,7 @@ pub(crate) mod git;
 
 mod attachments;
 mod lend;
+pub(crate) use lend::Asked;
 
 use aitvaras_contain::{Caught, supervised};
 use std::collections::HashMap;

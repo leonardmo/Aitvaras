@@ -23,7 +23,7 @@ use aitvaras_model::{
 };
 use aitvaras_policy::ToolCall;
 use aitvaras_store::project_code::{self, Ask, Code, CodeState};
-use aitvaras_store::{Change, StoreError, WriteCtx, access, chats, ops};
+use aitvaras_store::{Change, StoreError, WriteCtx, access, chats, moves, ops};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
@@ -31,7 +31,7 @@ use tokio::time::Instant;
 use crate::DeviceLink;
 use crate::core::Core;
 use crate::error::CoreError;
-use crate::moves::Mover;
+use crate::moves::{Asked, Mover};
 use crate::remote::wire::{Action, CodeOffer};
 
 /// The policy's name for getting a project's code onto this device.
@@ -101,13 +101,15 @@ impl From<Code> for ProjectSetup {
     }
 }
 
-const COMING: &str = "This project's code is being downloaded to this device. The message goes \
-                      out by itself once it's here.";
+const COMING: &str = "This project's code is being downloaded to this device.";
 const OTHER_FILES: &str = "The project's folder has other files in it, so its code can't be \
                            downloaded there. Nothing was changed. Choose an empty folder, or the \
                            one with the project's repository.";
 const NOT_SYNCED: &str = "The project's folder is empty here, but another device has files. Wait \
                           until your sync brought them, or change the project's Files setting.";
+const MOVING: &str = "Another chat of this project is arriving here with the project's code.";
+const IN_USE: &str = "A chat is still working in the project's folder. The code comes once it's \
+                      done.";
 const NO_CODE: &str = "The project's code isn't on this device yet.";
 
 /// What the folder holds, compared with what it should.
@@ -122,6 +124,8 @@ enum Found {
     Missing,
     OtherFiles,
     Inside(PathBuf),
+    /// A Move is filling it, and empties it again if it fails.
+    Arriving,
     /// The folder is gone or can't be read.
     Broken(&'static str),
 }
@@ -149,6 +153,9 @@ pub(crate) struct Keeper {
     core: Weak<Core>,
     /// Projects whose code arrives now.
     running: Mutex<HashSet<ProjectId>>,
+    /// Those of them asked for again meanwhile: what the running try was
+    /// refused may be allowed now.
+    once_more: Mutex<HashSet<ProjectId>>,
     /// When a download is tried again, and how often it was.
     due: Mutex<HashMap<ProjectId, (Instant, u32)>>,
     slots: tokio::sync::Semaphore,
@@ -183,6 +190,7 @@ impl Keeper {
         Arc::new(Keeper {
             core,
             running: Mutex::default(),
+            once_more: Mutex::default(),
             due: Mutex::default(),
             slots: tokio::sync::Semaphore::new(AT_ONCE),
             look_again: Arc::default(),
@@ -199,6 +207,27 @@ impl Keeper {
 
     pub(crate) fn downloading(&self, project: ProjectId) -> bool {
         lock(&self.running).contains(&project)
+    }
+
+    /// Has a try that runs now followed by another one.
+    fn try_after(&self, project: ProjectId) -> bool {
+        let running = lock(&self.running);
+        let runs = running.contains(&project);
+        if runs {
+            lock(&self.once_more).insert(project);
+        }
+        runs
+    }
+
+    async fn git_arriving(&self, project: ProjectId) -> Result<bool, CoreError> {
+        match self.mover.get().and_then(Weak::upgrade) {
+            Some(mover) => mover.git_arriving(project).await,
+            None => {
+                let core = self.core()?;
+                core.read_blocking(move |conn| moves::arriving_in(conn, project))
+                    .await
+            }
+        }
     }
 
     /// Keeps the folders' states current from now on, and goes on with
@@ -349,6 +378,19 @@ impl Keeper {
                 (contents, found)
             }
         };
+        let settled = row
+            .as_ref()
+            .is_some_and(|row| matches!(row.state, CodeState::Ready | CodeState::InsideRepository));
+        let found = if git
+            && !settled
+            && found == Found::Ready
+            && contents == Contents::Checkout
+            && self.git_arriving(project).await?
+        {
+            Found::Arriving
+        } else {
+            found
+        };
         Ok(Some(Look {
             git,
             code: settings.code,
@@ -364,7 +406,7 @@ impl Keeper {
     /// first time this one knows.
     async fn remember(&self, project: ProjectId, look: &Look) -> Result<(), CoreError> {
         if matches!(look.contents, Contents::Empty | Contents::Unreadable)
-            || look.found == Found::NoFolder
+            || matches!(look.found, Found::NoFolder | Found::Arriving)
         {
             return Ok(());
         }
@@ -449,6 +491,13 @@ impl Keeper {
                 );
                 Some((CodeState::InsideRepository, text.as_str(), false))
             }
+            Found::Arriving => {
+                lock(&self.due)
+                    .entry(project)
+                    .and_modify(|(at, _)| *at = Instant::now() + RETRY_BUSY)
+                    .or_insert((Instant::now() + RETRY_BUSY, 0));
+                return Ok(Some(look));
+            }
             Found::Broken(why) => Some((CodeState::Failed, *why, false)),
         };
         let settled = matches!(look.found, Found::Ready | Found::Inside(_));
@@ -467,8 +516,7 @@ impl Keeper {
             .await?;
         if settled {
             lock(&self.due).remove(&project);
-            if was.is_some_and(|was| was != CodeState::Ready && was != CodeState::InsideRepository)
-            {
+            if was.is_none_or(|was| was != CodeState::Ready && was != CodeState::InsideRepository) {
                 self.core()?.chats().code_arrived(project).await;
             }
         }
@@ -522,6 +570,7 @@ impl Keeper {
                 .store()
                 .write(move |ctx| project_code::want(ctx, project, by.as_deref()))
                 .await?;
+            self.try_after(project);
         }
         self.look_after(project).await.map(drop)
     }
@@ -533,13 +582,15 @@ impl Keeper {
             return CodeHere::Yes;
         };
         match look.found {
+            Found::Arriving => CodeHere::Coming(MOVING.into()),
+            // The folder is about to be replaced, or was just now.
+            Found::Ready | Found::New if self.downloading(project) => {
+                CodeHere::Coming(COMING.into())
+            }
             Found::Missing if look.git => {
                 match look.row.filter(|row| row.wanted) {
-                    Some(row) if row.state != CodeState::Downloading && !row.problem.is_empty() => {
-                        return CodeHere::Coming(format!(
-                            "{} The message goes out by itself once the code is here.",
-                            row.problem
-                        ));
+                    Some(row) if !row.problem.is_empty() => {
+                        return CodeHere::Coming(row.problem);
                     }
                     Some(_) => {}
                     None => {
@@ -580,6 +631,7 @@ impl Keeper {
                 project,
                 about: device.to_hex(),
                 device: device.to_hex(),
+                put: true,
             })
             .collect();
         self.ask(asks).await?;
@@ -597,17 +649,16 @@ impl Keeper {
     ) -> Result<(), CoreError> {
         let core = self.core()?;
         self.share(project, device, on).await?;
-        if !on {
-            return Ok(());
-        }
+        // `device` itself asks for the code again, now that it may have it.
         let asks = core
             .paired_devices()
             .into_iter()
-            .filter(|other| *other != device)
+            .filter(|other| on || *other != device)
             .map(|other| Ask {
                 project,
                 device: other.to_hex(),
                 about: device.to_hex(),
+                put: on,
             })
             .collect();
         self.ask(asks).await
@@ -649,22 +700,25 @@ impl Keeper {
             .read_blocking(|conn| {
                 project_code::asks(conn)?
                     .into_iter()
-                    .map(|ask| {
-                        let git = ops::project_is_live(conn, ask.project)?
+                    .map(|(seq, ask)| {
+                        let live = ops::project_is_live(conn, ask.project)?;
+                        let git = live
                             && ops::project_settings(conn, ask.project)?.storage
                                 == StorageMode::Git;
-                        Ok((ask, git))
+                        // Changed back, or deleted, before the device heard.
+                        let counts = live && (git || ask.about != ask.device);
+                        Ok((seq, ask, counts))
                     })
                     .collect::<Result<Vec<_>, StoreError>>()
             })
             .await?;
         let mut left = false;
-        for (ask, git) in asks {
-            let known = DeviceId::from_hex(&ask.device).filter(|_| core.may_exist(&ask.device));
+        for (seq, ask, counts) in asks {
+            let known = DeviceId::from_hex(&ask.device)
+                .filter(|_| core.may_exist(&ask.device) && core.may_exist(&ask.about));
             let done = match known {
                 None => true,
-                // Changed back, or deleted, before the device heard of it.
-                Some(_) if !git && ask.about == ask.device => true,
+                Some(_) if !counts => true,
                 Some(_) if !online.contains(&ask.device) => false,
                 Some(device) => {
                     let project = ask.project.to_string();
@@ -674,18 +728,29 @@ impl Keeper {
                         Action::ShareProject {
                             project,
                             device: ask.about.clone(),
+                            put: ask.put,
                         }
                     };
+                    let said = core.act_on(device, action).await;
+                    if said.is_ok() && ask.put && ask.about != ask.device {
+                        // That one may have been refused the code before.
+                        let again = Ask {
+                            device: ask.about.clone(),
+                            ..ask.clone()
+                        };
+                        self.ask(vec![again]).await?;
+                        left = true;
+                    }
                     // The project may not have synced there yet.
                     !matches!(
-                        core.act_on(device, action).await,
+                        said,
                         Err(CoreError::Unreachable { .. } | CoreError::NotFound { .. })
                     )
                 }
             };
             if done {
                 core.store()
-                    .write(move |ctx| project_code::answered(ctx, &ask))
+                    .write(move |ctx| project_code::answered(ctx, seq))
                     .await?;
             } else {
                 left = true;
@@ -700,6 +765,9 @@ impl Keeper {
     async fn ask_devices(self: &Arc<Self>) -> Result<(), CoreError> {
         let wanted = self.core()?.read_blocking(project_code::wanted).await?;
         for project in wanted {
+            if self.try_after(project) {
+                continue;
+            }
             self.fetch(project, Source::Devices);
         }
         Ok(())
@@ -720,6 +788,9 @@ impl Keeper {
                 keeper.again_in(project, RETRY_FIRST);
             }
             drop(running);
+            if lock(&keeper.once_more).remove(&project) {
+                lock(&keeper.due).remove(&project);
+            }
             // What waits hears that it's here, or what is missing now.
             let _ = keeper.look_after(project).await;
             if let Ok(core) = keeper.core() {
@@ -750,23 +821,29 @@ impl Keeper {
         if !look.git || look.found != Found::Missing {
             return Ok(());
         }
-        // It may no longer use this device.
-        if let Some(by) = row.asked_by.clone()
-            && !core
-                .read_blocking(move |conn| access::may_use(conn, &by))
-                .await?
-        {
+        let asker = Asker(Arc::downgrade(&core), row.asked_by.clone());
+        if !asker.may_still().await {
             return self
                 .progress(project, CodeState::FolderEmpty, NO_CODE.into(), false)
                 .await;
         }
-        let mover = self.mover.get().and_then(Weak::upgrade);
-        if let Some(mover) = &mover
-            && mover.git_arriving(project).await?
+        let busy = if self.git_arriving(project).await? {
+            Some(MOVING)
+        } else if core
+            .read_blocking(move |conn| project_code::in_use(conn, project))
+            .await?
         {
+            Some(IN_USE)
+        } else {
+            None
+        };
+        if let Some(why) = busy {
             self.again_in(project, RETRY_BUSY);
-            return Ok(());
+            return self
+                .progress(project, CodeState::Downloading, why.into(), true)
+                .await;
         }
+        let mover = self.mover.get().and_then(Weak::upgrade);
         let address = look.address;
         let reference = row
             .asked_by
@@ -783,29 +860,46 @@ impl Keeper {
             });
             let title = format!("Download the project's code from {}", address.host());
             let (from, to, id) = (address.clone(), folder.clone(), project.0);
+            let asker = asker.clone();
             let work = async move {
                 let staging = Staging::new(&to, id).await?;
                 git::may_read(&from).await?;
                 staging.clone_from(&from).await?;
-                staging.settle().await
+                asker.settle(staging).await
             };
             let tool = CodeTool::new(DOWNLOAD_CODE_TOOL, title, work);
             match core
                 .run_code_tool(tool, input, project, reference.clone())
                 .await
             {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    core.chats().folder_replaced(project).await;
+                    return Ok(());
+                }
                 Err(error) => missing = Some(error),
             }
         }
         let another = !matches!(
             missing,
             Some(CloneError::Files | CloneError::NoSpace | CloneError::NoGit)
-        );
+        ) && asker.may_still().await;
+        let mut without = None;
+        let mut lost = false;
         if let (true, Some(mover)) = (another, mover) {
             for device in core.online_devices() {
-                let Some(offer) = mover.ask_for_code(device, project).await else {
-                    continue;
+                let offer = match mover.ask_for_code(device, project).await {
+                    Asked::Offer(offer) => offer,
+                    Asked::Nothing => {
+                        if look.code.on.as_deref() == Some(&*device.to_hex()) {
+                            without = Some(core.device_name(&device));
+                        }
+                        continue;
+                    }
+                    Asked::Refused => continue,
+                    Asked::Unreachable => {
+                        lost = true;
+                        continue;
+                    }
                 };
                 self.progress(project, CodeState::Downloading, String::new(), true)
                     .await?;
@@ -824,13 +918,17 @@ impl Keeper {
                     folder.clone(),
                     project,
                     address.clone(),
+                    asker.clone(),
                 );
                 let tool = CodeTool::new(DOWNLOAD_CODE_TOOL, title, work);
                 match core
                     .run_code_tool(tool, input, project, reference.clone())
                     .await
                 {
-                    Ok(()) => return Ok(()),
+                    Ok(()) => {
+                        core.chats().folder_replaced(project).await;
+                        return Ok(());
+                    }
                     Err(error) => {
                         // What the server said is what the user can fix.
                         missing.get_or_insert(error);
@@ -838,17 +936,26 @@ impl Keeper {
                 }
             }
         }
-        if source == Source::Devices && missing.is_none() {
+        if source == Source::Devices && missing.is_none() && without.is_none() && !lost {
             // Nothing new: what the last full try said still holds.
             return self.progress(project, row.state, row.problem, true).await;
         }
-        let (state, problem, wait) = verdict(missing.as_ref(), address.as_ref());
+        let (state, mut problem, wait) = verdict(missing.as_ref(), address.as_ref());
+        if let (None, Some(name)) = (&missing, without) {
+            problem = format!(
+                "{name} has this project's files, but no code it can give to this device. Its \
+                 folder has to be a git repository with a commit."
+            );
+        }
         let tries = lock(&self.due).get(&project).map_or(0, |(_, tries)| *tries);
-        self.again_in(
-            project,
-            wait.unwrap_or(RETRY_FIRST * 2u32.saturating_pow(tries.min(6)))
-                .min(RETRY_SLOWEST),
-        );
+        let more = 2u32.saturating_pow(tries.min(9));
+        let wait = match wait {
+            // It may never count as gone, so nothing says that it's back.
+            _ if lost => RETRY_BUSY * more,
+            Some(wait) => wait,
+            None => RETRY_FIRST * more,
+        };
+        self.again_in(project, wait.min(RETRY_SLOWEST));
         let wanted = state != CodeState::OtherFiles;
         self.progress(project, state, problem, wanted).await
     }
@@ -865,6 +972,37 @@ fn keep(
     }
 }
 
+/// Who asked for a download. `None`: the user here, or a chat here.
+#[derive(Clone)]
+struct Asker(Weak<Core>, Option<String>);
+
+impl Asker {
+    /// Whether they may (still) use this device.
+    async fn may_still(&self) -> bool {
+        let Some(by) = self.1.clone() else {
+            return true;
+        };
+        match self.0.upgrade() {
+            Some(core) => core
+                .read_blocking(move |conn| access::may_use(conn, &by))
+                .await
+                .unwrap_or(false),
+            None => false,
+        }
+    }
+
+    /// Puts what arrived in place, unless they lost the permission while it
+    /// was on its way.
+    async fn settle(&self, staging: Staging) -> Result<(), CloneError> {
+        if !self.may_still().await {
+            return Err(CloneError::Other(
+                "The device that asked for the code may no longer use this one.".into(),
+            ));
+        }
+        staging.settle().await
+    }
+}
+
 async fn receive(
     mover: Arc<Mover>,
     device: DeviceId,
@@ -872,12 +1010,13 @@ async fn receive(
     folder: PathBuf,
     project: ProjectId,
     address: Option<RepoAddress>,
+    asker: Asker,
 ) -> Result<(), CloneError> {
     let staging = Staging::new(&folder, project.0).await?;
     mover
         .fetch_code(device, &offer, &staging, address.as_ref())
         .await?;
-    staging.settle().await
+    asker.settle(staging).await
 }
 
 /// What a failed download means for the user, and when it is tried again by
@@ -1083,12 +1222,18 @@ impl Core {
         self.set_up_project_for(project, Some(by)).await
     }
 
-    /// The user put the project on `device`, so it may get the code here.
-    pub(crate) async fn share_project(&self, project: &str, device: &str) -> Result<(), CoreError> {
+    /// The user put the project on `device`, so it may get the code here, or
+    /// took it away again.
+    pub(crate) async fn share_project(
+        &self,
+        project: &str,
+        device: &str,
+        put: bool,
+    ) -> Result<(), CoreError> {
         let project = project
             .parse()
             .map_err(|_| CoreError::not_found("project"))?;
         let device = self.known_device(device)?;
-        self.keeper.share(project, device, true).await
+        self.keeper.share(project, device, put).await
     }
 }
