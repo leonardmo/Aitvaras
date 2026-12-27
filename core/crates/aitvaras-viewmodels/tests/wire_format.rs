@@ -279,10 +279,13 @@ async fn chat_patches_as_json() {
                         summarizing: false,
                         failed: None,
                     }),
+                    from_account: "claude".into(),
+                    to_account: "codex".into(),
                 }),
                 sessions: vec![aitvaras_viewmodels::BackendSessionView {
                     agent: ChatAgent::ClaudeCode,
                     new_messages: 12,
+                    account: "claude@work".into(),
                 }],
             },
         },
@@ -331,7 +334,7 @@ fn remote_messages_as_json() {
         AccessRow, AddressLabel, AddressRow, AgentAccount, AgentUsage, BundledPi, ChatMode, CliRow,
         CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow, DeviceUpdate, DevicesPatch,
         FolderEntry, FolderListing, LoginRow, LoginStage, NetworkView, SignInCli, SignInState,
-        ToolRow, UsageWindow,
+        ToolRow, UsageLimitView,
     };
 
     let messages = vec![
@@ -749,12 +752,18 @@ fn remote_messages_as_json() {
             usage: vec![AgentUsage {
                 account: None,
                 agent: ChatAgent::Codex,
-                five_hour: None,
-                weekly: Some(UsageWindow {
-                    used_percent: 58,
-                    resets_ms: Some(1_700_000_000_000),
-                    length_ms: Some(604_800_000),
-                }),
+                limits: [
+                    aitvaras_model::UsageLimit::window(
+                        aitvaras_model::WEEK,
+                        58.0,
+                        Some(1_700_000_000),
+                    ),
+                    aitvaras_model::UsageLimit::of_model("Opus", 20.0, None, None),
+                ]
+                .iter()
+                .flatten()
+                .map(UsageLimitView::from)
+                .collect(),
             }],
         },
     }];
@@ -766,13 +775,16 @@ fn remote_messages_as_json() {
 
 #[test]
 fn usage_from_before_the_window_length_still_reads() {
-    // What an older device sends, and what this one stored before.
-    let sent = serde_json::json!({ "usedPercent": 58, "resetsMs": 1000 });
-    let window: aitvaras_viewmodels::UsageWindow = serde_json::from_value(sent).unwrap();
-    assert_eq!((window.used_percent, window.length_ms), (58, None));
-    let stored = serde_json::json!({ "used_percent": 58, "resets_at": 1 });
-    let window: aitvaras_model::LimitWindow = serde_json::from_value(stored).unwrap();
-    assert_eq!((window.used_percent, window.length), (58, None));
+    // What an older device sends. What this one stored before is
+    // `aitvaras_model`'s to test.
+    let sent = serde_json::json!({ "agent": "codex", "fiveHour": null,
+        "weekly": { "usedPercent": 58, "resetsMs": 1000 } });
+    let usage: aitvaras_viewmodels::AgentUsage = serde_json::from_value(sent).unwrap();
+    let [weekly] = &usage.limits[..] else {
+        panic!("{usage:?}")
+    };
+    assert_eq!((weekly.used_percent, weekly.resets_ms), (58, Some(1000)));
+    assert_eq!(weekly.title, "Week");
 }
 
 #[test]

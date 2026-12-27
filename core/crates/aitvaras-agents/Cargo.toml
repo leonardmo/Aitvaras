@@ -15,6 +15,8 @@ aitvaras-sandbox.workspace = true
 aitvaras-model.workspace = true
 async-trait.workspace = true
 base64.workspace = true
+# Reads the reset times Claude Code writes as dates.
+jiff = { version = "1.1", default-features = false, features = ["std"] }
 # Safe `openat`-style calls for copying an earlier session into a folder
 # agents can write (`launch::adopt_claude_session`).
 rustix = { version = "1", features = ["fs"] }

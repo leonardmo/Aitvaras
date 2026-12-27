@@ -1345,6 +1345,7 @@ async fn the_queue_and_the_stopped_row_reach_the_screens() {
     let resets_at = 1_796_083_200 + 3600;
     agent.emit(turn_ended(TurnOutcome::UsageLimit {
         resets_at: Some(resets_at),
+        limit: Some("Opus limit".into()),
     }));
     mirror
         .deliveries
@@ -1360,13 +1361,14 @@ async fn the_queue_and_the_stopped_row_reach_the_screens() {
     let stop = mirror.window().live.unwrap().stop.unwrap();
     assert_eq!(stop.after_seq, mirror.window().total);
     assert!(stop.can_retry);
+    assert_eq!(stop.reason, "Opus limit reached");
     let limit = stop.usage_limit.unwrap();
     assert_eq!(limit.continues_at_ms, Some(resets_at * 1000 + 30_000));
     assert_eq!(limit.continue_with, [ChatAgent::Codex]);
     assert!(!limit.keep_awake);
     let marker = mirror.window().rows.last().unwrap().item.clone();
     assert!(
-        matches!(&marker, TranscriptItem::Marker { text, .. } if text == "Usage limit reached"),
+        matches!(&marker, TranscriptItem::Marker { text, .. } if text == "Opus limit reached"),
         "{marker:?}"
     );
 

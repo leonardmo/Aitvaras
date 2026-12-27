@@ -244,6 +244,7 @@ async fn worker_stale_choices_and_escalation_are_refused() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn worker_usage_and_model_retirement_require_an_explicit_choice() {
+    use aitvaras_model::{FIVE_HOURS, UsageLimit};
     let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
     let a = chat(&server).await;
     models(&server, "codex", "small").await;
@@ -254,10 +255,13 @@ async fn worker_usage_and_model_retirement_require_an_explicit_choice() {
             aitvaras_store::usage::record(
                 ctx,
                 "codex",
-                aitvaras_model::UsageLimits {
-                    five_hour: aitvaras_model::LimitWindow::new(95., Some(0)),
-                    weekly: None,
-                },
+                [
+                    UsageLimit::window(FIVE_HOURS, 95., Some(0)),
+                    UsageLimit::of_model("Spark", 20., None, None),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
             )
         })
         .await
@@ -266,6 +270,8 @@ async fn worker_usage_and_model_retirement_require_an_explicit_choice() {
     let observed = &report["subscriptions"][0]["observations"][0];
     assert_eq!(observed["fiveHour"]["state"], "stale");
     assert_eq!(observed["weekly"]["state"], "unknown");
+    assert_eq!(observed["others"][0]["name"], "Spark");
+    assert_eq!(observed["others"][0]["limit"]["usedPercent"], 20);
     tool(&server, a, draft(1)).await.unwrap();
     let card = card(&server, a).unwrap();
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
@@ -278,7 +284,10 @@ async fn worker_usage_and_model_retirement_require_an_explicit_choice() {
     let b = card.id.parse().unwrap();
     let worker = server.launcher.latest().await;
     eventually("worker accepted", || !worker.sent().is_empty()).await;
-    worker.emit(turn_ended(TurnOutcome::UsageLimit { resets_at: None }));
+    worker.emit(turn_ended(TurnOutcome::UsageLimit {
+        resets_at: None,
+        limit: None,
+    }));
     eventually("usage info", || {
         server
             .core

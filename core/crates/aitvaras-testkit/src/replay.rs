@@ -102,6 +102,14 @@ impl Transport for Replay {
         let actual: Value = serde_json::from_str(line)
             .map_err(|_| TransportError::Unexpected(format!("not JSON: {line}")))?;
         let index = state.next_send;
+        // Asked on the side, at any time, and never needed: a recording
+        // without it leaves the question open.
+        let asks_usage = |frame: &Value| frame["request"]["subtype"] == "get_usage";
+        if asks_usage(&actual)
+            && !matches!(self.entries.get(index), Some(Entry::Send(expected)) if asks_usage(expected))
+        {
+            return Ok(());
+        }
         let result = match self.entries.get(index) {
             Some(Entry::Send(expected)) => matches(expected, &actual)
                 .map_err(|diff| format!("{diff}\n  expected {expected}\n  sent     {actual}")),

@@ -803,7 +803,8 @@ that of the project used last.
   - Not noticed: a router that lost its own connection. The device still has a
     way out, so the agent's own retries or "No sign of life" show it.
 - **Stopped turns** leave a compact row with the reason: Stopped by you,
-  Connection lost, Usage limit reached, or "Aitvaras error: category" (Copy details
+  Connection lost, "Weekly limit reached" (the limit by its name, "Usage limit
+  reached" where the agent didn't say which), or "Aitvaras error: category" (Copy details
   copies only the category). An agent process that ends without a word is
   "Stopped unexpectedly".
   - **Continue** sends exactly "Continue where you stopped." to the same

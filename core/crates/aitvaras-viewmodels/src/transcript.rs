@@ -516,6 +516,13 @@ pub struct HandoverView {
     pub everything: bool,
     /// While a message waits for the user's choice.
     pub card: Option<HandoverCardView>,
+    /// The accounts' ids, as in [`BackendSessionView::account`].
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = ""))]
+    pub from_account: String,
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = ""))]
+    pub to_account: String,
 }
 
 /// The over-budget card (#282).
@@ -541,13 +548,19 @@ pub struct BackendSessionView {
     pub agent: crate::ChatAgent,
     /// Messages since it last ran.
     pub new_messages: u64,
+    /// The account's id, also the first one's. Empty from an older peer.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = ""))]
+    pub account: String,
 }
 
 impl HandoverView {
     fn from(state: aitvaras_chat::HandoverState) -> Self {
         Self {
-            from: crate::ChatAgent::of(state.from),
-            to: crate::ChatAgent::of(state.to),
+            from: crate::ChatAgent::of(state.from.kind),
+            to: crate::ChatAgent::of(state.to.kind),
+            from_account: state.from.name(),
+            to_account: state.to.name(),
             messages: state.messages,
             tokens: state.tokens,
             budget: state.budget,
@@ -1173,7 +1186,10 @@ pub(crate) fn describe(marker: &Marker) -> (String, MarkerTone) {
         Marker::Stopped(outcome) => match outcome {
             TurnOutcome::Completed => ("Done".into(), MarkerTone::Info),
             TurnOutcome::Interrupted => ("Stopped by you".into(), MarkerTone::Warning),
-            TurnOutcome::UsageLimit { .. } => ("Usage limit reached".into(), MarkerTone::Warning),
+            TurnOutcome::UsageLimit { limit, .. } => (
+                format!("{} reached", limit.as_deref().unwrap_or("Usage limit")),
+                MarkerTone::Warning,
+            ),
             TurnOutcome::Failed(kind) => (
                 match kind {
                     FailureKind::SignedOut => "Signed out of the agent",
@@ -1525,7 +1541,8 @@ impl Screen for TranscriptScreen {
                     let sessions = aitvaras_chat::backend_sessions(conn, record)?
                         .into_iter()
                         .map(|session| BackendSessionView {
-                            agent: crate::ChatAgent::of(session.agent),
+                            agent: crate::ChatAgent::of(session.backend.kind),
+                            account: session.backend.name(),
                             new_messages: session.new_messages,
                         })
                         .collect();

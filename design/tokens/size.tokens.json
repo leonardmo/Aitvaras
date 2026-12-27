@@ -198,6 +198,10 @@
       "$value": "64px",
       "$description": "How far a long device or model name in the row is shortened before the usage folds."
     },
+    "accountMax": {
+      "$value": "96px",
+      "$description": "How long an additional account's name in the Model chip may be."
+    },
     "usageMiniWidth": {
       "$value": "64px",
       "$description": "The compact usage figure (mini capsule)."

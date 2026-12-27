@@ -243,6 +243,12 @@ The one entry for everything the user wants done.
   "For an hour" and "Until I turn it off"; nothing changes before one is
   tapped. While it is on, the sheet says when it ends and has **Add an Hour**
   and **No Time Limit**, or "No time limit" and **End Now**.
+- **Agents and accounts:** the agents are segments. In a running chat, and
+  where a device has several accounts of one agent, they are tiles instead, one
+  per account, because a segment has no room for the second line: what switching
+  to it does ("12 new. Has a session"), or "Runs this chat". The model beside
+  the text names an additional account as in `composer.md` ("Opus 5.6 · Work");
+  there the effort goes first, then the account's name, the model's last.
 - **On a local model** the warnings are those of `composer.md`, "Pickers", with
   the same words. The permanent lines take the place of the tiles' second line.
   Tapping Full access opens its dialog instead of the two lengths under it.
@@ -266,7 +272,7 @@ The one entry for everything the user wants done.
   because agents don't read HEIC. A file opens in the app the user has for it.
 - **Device** in the settings sheet of a running chat moves the chat there
   (the Move sheet of `devices-and-sync.md`, "Moving a chat").
-- **Usage** opens a sheet with each limit, a tick for how much of its time has
+- **Usage** opens a sheet with every limit of the account, a tick for how much of its time has
   passed, and the context. On a local model it has the context and how fast the
   last answer was.
 

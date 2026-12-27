@@ -154,7 +154,10 @@ async fn switching_catches_up_the_new_agent_and_back_resumes_the_old_one() {
         .read(|c| aitvaras_chat::handover_state(c, &s.chat(chat)))
         .unwrap()
         .unwrap();
-    assert_eq!((state.from, state.to, state.messages), (CLAUDE, CODEX, 2));
+    assert_eq!(
+        (state.from.kind, state.to.kind, state.messages),
+        (CLAUDE, CODEX, 2)
+    );
     assert!(!state.over_budget && state.card.is_none());
 
     let rows_before = s.chat(chat).rows;
@@ -213,7 +216,10 @@ async fn switching_catches_up_the_new_agent_and_back_resumes_the_old_one() {
         .read(|c| aitvaras_chat::backend_sessions(c, &s.chat(chat)))
         .unwrap();
     assert_eq!(sessions.len(), 1);
-    assert_eq!((sessions[0].agent, sessions[0].new_messages), (CLAUDE, 2));
+    assert_eq!(
+        (sessions[0].backend.kind, sessions[0].new_messages),
+        (CLAUDE, 2)
+    );
 
     // Back to Claude Code: its own session, and only what it missed.
     s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
@@ -699,7 +705,10 @@ async fn at_the_usage_limit_continue_with_is_the_same_switch_without_a_summary()
     let claude = fake.latest();
     s.service.send(chat, "more").await.unwrap();
     wait_sent(&claude, 8).await;
-    claude.emit(turn_ended(TurnOutcome::UsageLimit { resets_at: None }));
+    claude.emit(turn_ended(TurnOutcome::UsageLimit {
+        resets_at: None,
+        limit: None,
+    }));
     idle(&s, chat, ChatStatus::Stopped).await;
     let seq = s.chat(chat).rows;
 
@@ -1565,7 +1574,10 @@ async fn a_card_without_its_message_doesnt_lift_a_stop() {
         let claude = fake.latest();
         s.service.send(chat, "more").await.unwrap();
         wait_sent(&claude, 8).await;
-        claude.emit(turn_ended(TurnOutcome::UsageLimit { resets_at: None }));
+        claude.emit(turn_ended(TurnOutcome::UsageLimit {
+            resets_at: None,
+            limit: None,
+        }));
         idle(&s, chat, ChatStatus::Stopped).await;
         s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
         s.service.send(chat, "go on").await.unwrap();

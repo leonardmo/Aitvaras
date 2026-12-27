@@ -175,7 +175,7 @@ const transcriptBody = ({ working = true } = {}) => h`
   ${working ? workingPill('Running the sync test 20 times', 38) : ''}`;
 
 const gauge = (pct) => (pct >= 85 ? 'g-high' : pct >= 50 ? 'g-elevated' : 'g-low');
-const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window ${five}%, weekly ${week}%"><span class="seg ${gauge(five)}"><span class="k">5h</span><span class="v">${five}%</span></span><span class="seg ${gauge(week)}"><span class="k">W</span><span class="v">${week}%</span></span></span>`;
+const usage = (five, week, own) => h`<span class="usage" title="Usage: 5-hour window ${five}%, weekly ${week}%${own ? `, ${own[0]} ${own[1]}%` : ''}"><span class="seg ${gauge(five)}"><span class="k">5h</span><span class="v">${five}%</span></span><span class="seg ${gauge(week)}"><span class="k">W</span><span class="v">${week}%</span></span>${own ? `<span class="seg ${gauge(own[1])}"><span class="k">${own[0]}</span><span class="v">${own[1]}%</span></span>` : ''}</span>`;
 const usageMini = (five, week, ctx) => h`<span class="usage-mini" title="5h ${five}%, W ${week}%, context ${ctx}%"><span class="${gauge(five)}"></span><span class="${gauge(week)}"></span><span class="ctx" style="--fill:${ctx}%"></span></span>`;
 const contextPill = (ctx) => h`<span class="context-pill" style="--fill:${ctx}%" title="Context ${ctx}% used">${icon('lines', { size: 14 })}</span>`;
 
@@ -187,19 +187,19 @@ const modeChip = (mode) => ({
   open: `<span class="chip risk" title="Full access until you turn it off: runs anything without asking, outside the sandbox.">${icon('shieldAlert', { size: 13 })}Full access, no time limit${icon('chevronsUpDown', { size: 12 })}<button class="btn plain icon-only sm" title="End Full access">${icon('x', { size: 12 })}</button></span>`,
   full: `<span class="chip risk" title="Full access: runs anything without asking, outside the sandbox. Ends in 42 minutes.">${icon('shieldAlert', { size: 13 })}Full access <span class="num">42m</span>${icon('chevronsUpDown', { size: 12 })}</span>`,
 })[mode];
-const composer = ({ text = '', focused = false, running = false, narrow = false, mode = 'auto', device = 'This Mac', deviceIcon = 'laptop', model = 'Opus', how = false, worktree = null, local = false, five = 64, week = 13, placeholder = 'Message', strip = '', files = '', chips = true } = {}) => h`
+const composer = ({ text = '', focused = false, running = false, narrow = false, mode = 'auto', device = 'This Mac', deviceIcon = 'laptop', model = 'Opus', how = false, worktree = null, local = false, account = '', own = null, five = 64, week = 13, placeholder = 'Message', strip = '', files = '', chips = true } = {}) => h`
   <div class="composer glass ${focused ? 'focused' : ''}" ${narrow ? 'style="max-width:420px;margin:0"' : ''}>
     <div class="grip"></div>
     ${strip}${files}<div class="editor">${text || `<span class="placeholder">${placeholder}</span>`}</div>
     <div class="controls-row">
       <button class="btn plain icon-only sm" title="Attach files">${icon('paperclip', { size: 15 })}</button>
       ${chips ? h`${device ? `<span class="chip" title="Runs on ${device}">${icon(deviceIcon, { size: 13, cls: 'dim' })}<span class="t chip-name">${device}</span>${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
-      <span class="chip" title="${local ? 'Local, Qwen 3' : `Claude, ${model}, medium effort`}"><span class="agent-mark">${icon(local ? 'chip' : 'cloud', { stroke: 2.25 })}</span><span class="t chip-name">${local ? 'Qwen 3' : model}</span>${local ? '' : ' Medium'}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
+      <span class="chip" title="${local ? 'Local, Qwen 3' : `Claude Code${account ? ` (${account})` : ''}, ${model}, medium effort`}"><span class="agent-mark">${icon(local ? 'chip' : 'cloud', { stroke: 2.25 })}</span><span class="t chip-name">${local ? 'Qwen 3' : model}</span>${account ? `<span class="chip-account">· ${account}</span>` : ''}${local ? '' : '<span class="chip-effort"> Medium</span>'}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
       ${modeChip(mode)}
       ${how ? `<span class="chip" title="Plan: the agent plans first and changes nothing">${icon('plan', { size: 13, cls: 'dim' })}Plan${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
       ${worktree !== null ? `<span class="chip toggle-chip ${worktree ? 'on' : ''}" title="Work in a worktree: another chat is running in this checkout">${icon('branch', { size: 13, cls: 'dim' })}Own worktree</span>` : ''}` : ''}
       <span class="grow"></span>
-      ${contextPill(35)}${local ? '<span class="chip num" title="42 tokens per second">42 tok/s</span>' : usage(five, week) + usageMini(five, week, 35)}
+      ${contextPill(35)}${local ? '<span class="chip num" title="42 tokens per second">42 tok/s</span>' : usage(five, week, own) + usageMini(five, week, 35)}
       ${running && !text && !files ? '<span class="send-room"></span>' : ''}${running ? `<button class="btn secondary send" title="Stop (⌘.)">${icon('stop', { size: 16 })}</button>` : ''}${!running || text || files ? `<button class="btn primary send" title="Send" ${text || files ? '' : 'disabled'}>${icon('arrowUp', { size: 20, stroke: 2.25 })}</button>` : ''}
     </div>
   </div>`;
@@ -264,7 +264,7 @@ section('composer', 'Composer', 'One Liquid Glass panel over the transcript: lig
     <div class="transcript" id="composer-anim" style="flex:none;height:260px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early.</p></div></div>${composer({ text: 'Also check the other timing tests' })}</div>
     <div class="label">Drag the corner of this one to resize it: long device and model names are shortened first; when the row still doesn’t fit, usage folds into the mini capsule, then the chips lose their labels.</div>
     <div class="resizable"><div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes.</p></div></div>${composer({ text: 'Resize me' })}</div></div>
-    ${[['Empty, Auto', {}], ['Typing, Ask, with the later Plan chip', { text: 'Summarize the open review comments', focused: true, mode: 'ask', how: true, five: 22, week: 58 }], ['A new chat in a git project where another chat runs: “Own worktree” is on', { text: 'Update the dependencies', worktree: true }], ['Full access, running', { running: true, mode: 'full', device: 'Home server', deviceIcon: 'server' }], ['Full access without a time limit: the x ends it', { running: true, mode: 'open', text: 'And then run the tests' }], ['A local model (later): no limits, so only the context', { local: true }], ['Long names are shortened before usage folds', { device: 'Studio computer upstairs', deviceIcon: 'server', model: 'Local coding model 70B instruct', text: 'Summarize the open review comments' }], ['Narrow', { narrow: true, text: 'Short window' }]].map(([l, o]) => h`<div class="label">${l}</div>
+    ${[['Empty, Auto', {}], ['Typing, Ask, with the later Plan chip', { text: 'Summarize the open review comments', focused: true, mode: 'ask', how: true, five: 22, week: 58 }], ['A new chat in a git project where another chat runs: “Own worktree” is on', { text: 'Update the dependencies', worktree: true }], ['Full access, running', { running: true, mode: 'full', device: 'Home server', deviceIcon: 'server' }], ['Full access without a time limit: the x ends it', { running: true, mode: 'open', text: 'And then run the tests' }], ['A local model (later): no limits, so only the context', { local: true }], ['Long names are shortened before usage folds', { device: 'Studio computer upstairs', deviceIcon: 'server', model: 'Local coding model 70B instruct', text: 'Summarize the open review comments' }], ['An additional account names itself, and the model has a limit of its own', { account: 'Work', own: ['Opus', 88], text: 'Summarize the open review comments' }], ['Narrow', { narrow: true, text: 'Short window' }], ['Narrow, an additional account: the effort goes first, then the name', { narrow: true, account: 'Work', text: 'Short window' }]].map(([l, o]) => h`<div class="label">${l}</div>
       <div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes. On CI all 20 runs passed after the change.</p></div></div>${composer(o)}</div>`)}
   </div>`));
 
@@ -556,12 +556,13 @@ async function renderPixelChecks() {
 
 // Long device and model names are shortened first; no other control shrinks.
 // When the row still does not fit, step down:
+// 0. the model chip drops the effort, then the account's name;
 // 1. usage and context fold into the 2 x 2 mini capsule;
 // 2. the model and access chips drop their labels (icon only, tooltip).
 // This is "pick the first layout that fits" (SwiftUI ViewThatFits, a
 // measure-and-choose row on Android), not fixed breakpoints, so it follows
 // longer model names and bigger text.
-const fitSteps = ['compact-usage', 'compact-labels'];
+const fitSteps = ['no-effort', 'no-account', 'compact-usage', 'compact-labels'];
 function fitComposer(c) {
   const row = c.querySelector('.controls-row');
   c.querySelectorAll('[style*="min-width"]').forEach((el) => { el.style.minWidth = ''; });

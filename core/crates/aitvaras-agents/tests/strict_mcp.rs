@@ -72,11 +72,11 @@ async fn claude_toggled(reach: McpReach) -> Vec<String> {
         .collect();
     // Everything is switched off before the first turn can start.
     assert!(sent.iter().all(|frame| frame["type"] != "user"));
-    assert!(
-        sent.iter()
-            .skip(status + 1)
-            .all(|frame| frame["request"]["subtype"] == "mcp_toggle")
-    );
+    assert!(sent.iter().skip(status + 1).all(|frame| {
+        ["mcp_toggle", "get_usage"]
+            .iter()
+            .any(|subtype| frame["request"]["subtype"] == *subtype)
+    }));
     toggles
         .iter()
         .map(|frame| {

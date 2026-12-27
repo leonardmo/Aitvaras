@@ -607,7 +607,10 @@ async fn codex_counts_plan_follow_through_after_pre_turn_compaction() {
 /// so auto-continue can offer itself.
 #[tokio::test(start_paused = true)]
 async fn usage_limit_stops() {
-    for (kind, resets_at) in [(Claude, Some(1_796_241_600)), (Codex, None)] {
+    for (kind, resets_at, limit) in [
+        (Claude, Some(1_796_241_600), Some("5-hour limit")),
+        (Codex, None, None),
+    ] {
         let scenario = Scenario {
             name: "usage-limit",
             agent: kind,
@@ -627,7 +630,10 @@ async fn usage_limit_stops() {
             turn_ends(&run.events),
             vec![(
                 vec![input_id(1)],
-                TurnOutcome::UsageLimit { resets_at },
+                TurnOutcome::UsageLimit {
+                    resets_at,
+                    limit: limit.map(str::to_owned)
+                },
                 false
             )],
             "{kind:?}"
