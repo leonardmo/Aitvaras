@@ -16,8 +16,7 @@ CREATE TABLE project_code (
 
 -- The user put the project on this other device, so it may get the code
 -- from here although it may not use this device. Or took it away (`put` 0),
--- which stays, so an older word that arrives late doesn't undo it. General
--- stands for every project of a device that may no longer use this one.
+-- which stays, so an older word that arrives late doesn't undo it.
 CREATE TABLE project_code_shares (
     project BLOB NOT NULL,
     device  TEXT NOT NULL,
@@ -25,17 +24,23 @@ CREATE TABLE project_code_shares (
     PRIMARY KEY (project, device)
 ) WITHOUT ROWID;
 
+-- Devices that were no longer let use this one: what was said before about
+-- any project on them doesn't count either.
+CREATE TABLE project_code_barred (
+    device TEXT PRIMARY KEY NOT NULL
+) WITHOUT ROWID;
+
 -- What `device` still has to hear from here: set the code up (`about` is
 -- the device itself), or that the user put the project on `about` (`put`)
--- or took it away again. `seq` tells a newer word from the one being sent.
+-- or took it away again. A newer word has a new `seq`, never used before.
 CREATE TABLE project_code_asks (
+    seq     INTEGER PRIMARY KEY AUTOINCREMENT,
     project BLOB NOT NULL,
     device  TEXT NOT NULL,
     about   TEXT NOT NULL,
     put     INTEGER NOT NULL,
-    seq     INTEGER NOT NULL,
-    PRIMARY KEY (project, device, about)
-) WITHOUT ROWID;
+    UNIQUE (project, device, about)
+);
 
 -- Chats that get a worktree of their own once the code is here.
 CREATE TABLE chat_worktrees_wanted (

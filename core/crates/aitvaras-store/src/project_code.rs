@@ -216,18 +216,21 @@ pub fn heard(
     put: bool,
     now: bool,
 ) -> Result<(), StoreError> {
-    if put && !now {
+    if !put {
+        // What this device still had to say about it is over, too.
+        ctx.conn().execute(
+            "DELETE FROM project_code_asks \
+             WHERE project = ?1 AND about = ?2 AND device != about AND put = 1",
+            params![project.as_bytes().as_slice(), device],
+        )?;
+    } else if !now {
         let taken = ctx
             .conn()
             .prepare_cached(
-                "SELECT 1 FROM project_code_shares \
-                 WHERE device = ?1 AND put = 0 AND project IN (?2, ?3)",
+                "SELECT 1 FROM project_code_shares WHERE project = ?1 AND device = ?2 AND put = 0 \
+                 UNION ALL SELECT 1 FROM project_code_barred WHERE device = ?2",
             )?
-            .exists(params![
-                device,
-                project.as_bytes().as_slice(),
-                ProjectId::GENERAL.as_bytes().as_slice()
-            ])?;
+            .exists(params![project.as_bytes().as_slice(), device])?;
         if taken {
             return Ok(());
         }
@@ -242,14 +245,18 @@ pub(crate) fn unshare_all(ctx: &mut WriteCtx<'_>, device: &str) -> Result<(), St
         "UPDATE project_code_shares SET put = 0 WHERE device = ?1",
         [device],
     )?;
-    share(ctx, ProjectId::GENERAL, device, false)
+    ctx.conn().execute(
+        "INSERT OR IGNORE INTO project_code_barred (device) VALUES (?1)",
+        [device],
+    )?;
+    Ok(())
 }
 
 /// `device` may use this one again, so what is said about it counts again.
 pub(crate) fn allowed_again(ctx: &mut WriteCtx<'_>, device: &str) -> Result<(), StoreError> {
     ctx.conn().execute(
-        "DELETE FROM project_code_shares WHERE device = ?1 AND project = ?2",
-        params![device, ProjectId::GENERAL.as_bytes().as_slice()],
+        "DELETE FROM project_code_barred WHERE device = ?1",
+        [device],
     )?;
     Ok(())
 }
@@ -257,6 +264,7 @@ pub(crate) fn allowed_again(ctx: &mut WriteCtx<'_>, device: &str) -> Result<(), 
 /// This device has a new key: what its old one agreed with others is gone.
 pub(crate) fn forget_devices(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
     ctx.conn().execute("DELETE FROM project_code_shares", [])?;
+    ctx.conn().execute("DELETE FROM project_code_barred", [])?;
     ctx.conn().execute("DELETE FROM project_code_asks", [])?;
     ctx.conn().execute(
         "DELETE FROM project_code WHERE wanted = 1 AND asked_by IS NOT NULL",
@@ -287,22 +295,17 @@ pub struct Ask {
 /// Replaces what the device hadn't heard yet: only the last word counts.
 /// Returns its number.
 pub fn ask(ctx: &mut WriteCtx<'_>, ask: &Ask) -> Result<i64, StoreError> {
-    let seq: i64 = ctx.conn().query_row(
-        "SELECT COALESCE(MAX(seq), 0) + 1 FROM project_code_asks",
-        [],
-        |row| row.get(0),
-    )?;
     ctx.conn().execute(
-        "INSERT OR REPLACE INTO project_code_asks (project, device, about, put, seq) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT OR REPLACE INTO project_code_asks (project, device, about, put) \
+         VALUES (?1, ?2, ?3, ?4)",
         params![
             ask.project.as_bytes().as_slice(),
             ask.device,
             ask.about,
-            ask.put,
-            seq
+            ask.put
         ],
     )?;
+    let seq = ctx.conn().last_insert_rowid();
     ctx.changed(Change::Projects);
     Ok(seq)
 }
@@ -324,6 +327,13 @@ pub fn asks(conn: &Connection) -> Result<Vec<(i64, Ask)>, StoreError> {
         out.push((row.get(4)?, ask));
     }
     Ok(out)
+}
+
+/// Whether it is still to be said: nothing newer replaced or ended it.
+pub fn is_pending(conn: &Connection, seq: i64) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM project_code_asks WHERE seq = ?1")?
+        .exists([seq])?)
 }
 
 /// The device heard it, or never will. A newer word stays.

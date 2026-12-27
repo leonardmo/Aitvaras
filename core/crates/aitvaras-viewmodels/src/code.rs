@@ -167,7 +167,7 @@ pub(crate) struct Keeper {
     look_again: Arc<tokio::sync::Notify>,
     tell_again: Arc<tokio::sync::Notify>,
     /// What the user just said that no device was told yet, by its number.
-    just_said: Mutex<HashMap<i64, Instant>>,
+    just_said: Mutex<HashMap<i64, (Instant, u64)>>,
     mover: OnceLock<Weak<Mover>>,
 }
 
@@ -667,6 +667,10 @@ impl Keeper {
         on: bool,
     ) -> Result<(), CoreError> {
         let core = self.core()?;
+        if project == ProjectId::GENERAL {
+            // It has no code.
+            return Ok(());
+        }
         let others = core.paired_devices();
         let said = core
             .store()
@@ -694,7 +698,7 @@ impl Keeper {
                 Ok(said)
             })
             .await?;
-        let now = Instant::now();
+        let now = (Instant::now(), core.store().now_ms());
         lock(&self.just_said).extend(said.into_iter().map(|seq| (seq, now)));
         self.tell_again.notify_one();
         Ok(())
@@ -734,16 +738,27 @@ impl Keeper {
             .await?;
         let mut left = false;
         for (seq, ask, counts) in asks {
-            // Only the first try is what the user does right now.
-            let now = lock(&self.just_said)
-                .remove(&seq)
-                .is_some_and(|at| at.elapsed() < JUST_NOW);
+            // Only the first try is what the user does right now. This
+            // device's own clock counts too: the other stops while it sleeps.
+            let now = lock(&self.just_said).remove(&seq).is_some_and(|(at, ms)| {
+                let passed = core.store().now_ms().checked_sub(ms);
+                at.elapsed() < JUST_NOW
+                    && passed.is_some_and(|ms| u128::from(ms) < JUST_NOW.as_millis())
+            });
             let known = DeviceId::from_hex(&ask.device)
                 .filter(|_| core.may_exist(&ask.device) && core.may_exist(&ask.about));
             let done = match known {
                 None => true,
                 Some(_) if !counts => true,
                 Some(_) if !online.contains(&ask.device) => false,
+                // The user said something else since this list was read.
+                Some(_)
+                    if !core
+                        .read_blocking(move |conn| project_code::is_pending(conn, seq))
+                        .await? =>
+                {
+                    true
+                }
                 Some(device) => {
                     let project = ask.project.to_string();
                     let action = if ask.about == ask.device {
@@ -769,7 +784,9 @@ impl Keeper {
                     // The project may not have synced there yet.
                     !matches!(
                         said,
-                        Err(CoreError::Unreachable { .. } | CoreError::NotFound { .. })
+                        Err(CoreError::Unreachable { .. }
+                            | CoreError::NotFound { .. }
+                            | CoreError::Storage { .. })
                     )
                 }
             };
@@ -1280,6 +1297,9 @@ impl Core {
         let project = project
             .parse()
             .map_err(|_| CoreError::not_found("project"))?;
+        if project == ProjectId::GENERAL {
+            return Ok(());
+        }
         let device = self.known_device(device)?.to_hex();
         self.store()
             .write(move |ctx| {

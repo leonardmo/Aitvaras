@@ -1051,6 +1051,8 @@ async fn an_old_word_that_arrives_late_shares_nothing_again() {
     let there = phone.core.on(&server.id()).unwrap();
     there.create_project_folder(&project).await.unwrap();
     net.set_online(phone.mesh.local_id(), false);
+    // It sleeps for a while, maybe before it could tell anybody.
+    phone.clock.advance_ms(60_000);
     later(&peers);
     back_online(&net, mac, &[server]).await;
     let there = mac.core.on(&server.id()).unwrap();
@@ -1167,6 +1169,8 @@ async fn an_old_word_shares_nothing_after_the_permission_was_taken_away() {
     let there = phone.core.on(&server.id()).unwrap();
     there.create_project_folder(&project).await.unwrap();
     net.set_online(phone.mesh.local_id(), false);
+    // It sleeps for a while, maybe before it could tell anybody.
+    phone.clock.advance_ms(60_000);
     back_online(&net, mac, &[server]).await;
     mac.core
         .set_device_access(&server.id(), false, None)
@@ -1175,6 +1179,18 @@ async fn an_old_word_shares_nothing_after_the_permission_was_taken_away() {
     back_online(&net, phone, &[mac, server]).await;
     back_online(&net, mac, &[phone, server]).await;
     told(phone).await;
+    assert!(refused_code(server, mac, &project).await);
+
+    // Letting it use the Mac and ending that again leaves no trace either.
+    mac.core
+        .set_device_access(&server.id(), true, None)
+        .await
+        .unwrap();
+    assert!(!refused_code(server, mac, &project).await);
+    mac.core
+        .set_device_access(&server.id(), false, None)
+        .await
+        .unwrap();
     assert!(refused_code(server, mac, &project).await);
 
     // The user puts it there again, now: that counts.
@@ -1241,4 +1257,104 @@ async fn code_that_arrived_waits_for_a_chat_that_began_meanwhile() {
     set(chats::ChatStatus::Idle).await.unwrap();
     server.reaches(&project, SetupState::Ready).await;
     assert!(has_code(&folder));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_for_general_gives_no_permission_back() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac", "Phone"]).await;
+    let [server, mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _) = git_project(mac, &[server, phone], false).await;
+    net.set_online(mac.mesh.local_id(), false);
+    let there = phone.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    net.set_online(phone.mesh.local_id(), false);
+    // It sleeps for a while, maybe before it could tell anybody.
+    phone.clock.advance_ms(60_000);
+    back_online(&net, mac, &[server]).await;
+    mac.core
+        .set_device_access(&server.id(), false, None)
+        .await
+        .unwrap();
+    assert!(refused_code(server, mac, &project).await);
+    {
+        let general = ProjectId::GENERAL.to_string();
+        let folder = server.folder("general").to_string_lossy().into_owned();
+        mac.core
+            .on(&server.id())
+            .unwrap()
+            .set_project_folder(&general, Some(folder))
+            .await
+            .unwrap();
+    }
+    back_online(&net, phone, &[mac, server]).await;
+    back_online(&net, mac, &[phone, server]).await;
+    told(phone).await;
+    assert!(refused_code(server, mac, &project).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_heard_it_was_taken_away_shares_it_nowhere_else() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac", "Phone", "Tablet"]).await;
+    let [server, mac, phone, tablet] = peers.as_slice() else {
+        panic!()
+    };
+    mac.core
+        .set_device_access(&server.id(), false, None)
+        .await
+        .unwrap();
+    // As if the server had never been allowed.
+    let id = server.id();
+    mac.core
+        .store()
+        .write(move |ctx| {
+            let sql = "DELETE FROM project_code_barred WHERE device = ?1";
+            ctx.conn().execute(sql, [&id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (project, _, _) = git_project(mac, &[server, phone, tablet], false).await;
+    let p: ProjectId = project.parse().unwrap();
+    assert!(refused_code(server, mac, &project).await);
+    net.set_online(mac.mesh.local_id(), false);
+    phone
+        .core
+        .on(&server.id())
+        .unwrap()
+        .create_project_folder(&project)
+        .await
+        .unwrap();
+    // The phone tries the Mac and fails, before the tablet says otherwise.
+    let waits = |peer: &Peer| {
+        let read = peer.core.store().read(aitvaras_store::project_code::asks);
+        let mut asks = read.unwrap().into_iter();
+        asks.any(|(_, ask)| ask.device == mac.id())
+    };
+    assert!(waits(phone));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    tablet
+        .core
+        .on(&server.id())
+        .unwrap()
+        .set_project_folder(&project, None)
+        .await
+        .unwrap();
+    let sid = server.id();
+    eventually(|| {
+        !phone
+            .core
+            .store()
+            .read(|c| aitvaras_store::project_code::is_shared(c, p, &sid))
+            .unwrap()
+    })
+    .await;
+    phone.clock.advance_ms(60_000);
+    net.set_online(tablet.mesh.local_id(), false);
+    back_online(&net, mac, &[server, phone]).await;
+    eventually(|| !waits(phone)).await;
+    assert!(refused_code(server, mac, &project).await);
 }
