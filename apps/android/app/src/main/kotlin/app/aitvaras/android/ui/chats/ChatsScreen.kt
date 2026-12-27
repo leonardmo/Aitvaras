@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -64,6 +65,7 @@ import app.aitvaras.android.ui.PlacePage
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.chat.RestrictedChat
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.dot
 import app.aitvaras.android.ui.drawable
@@ -102,6 +104,7 @@ fun ChatsScreen(session: Session) {
             itemsIndexed(rows, key = { _, it -> "chat ${it.device} ${it.chat.id}" }) { index, row ->
                 ChatRow(
                     row, Modifier.animateItem().boxSlice(last = index == rows.lastIndex && !more), start = CHAT_INDENT, menu = if (row.copy) null else ({ menu = row }),
+                    draft = row.chat.id in session.drafts.chats,
                 ) { session.open(row) }
             }
             if (more) item(key = "more ${folder.id}") {
@@ -126,7 +129,8 @@ fun ChatsScreen(session: Session) {
         }
     }
     session.projects.rows.firstOrNull { it.id == projectMenu }?.let { ProjectMenu(session, it) { projectMenu = null } }
-    menu?.let { row -> session.devices.firstOrNull { it.id == row.device }?.let { ChatMenu(session, it, row.chat) { menu = null } } }
+    // As the chat is now: a turn may start while its menu is open.
+    menu?.let(session.allChats::now)?.let { row -> session.devices.firstOrNull { it.id == row.device }?.let { ChatMenu(session, it, row.chat) { menu = null } } }
 }
 
 /** Where a project's name starts, and below it its chats' glyphs, which stand in a wider frame than its icon. */
@@ -191,7 +195,7 @@ val ChatOnDevice.line: String
 @Composable
 fun ChatRow(
     row: ChatOnDevice, modifier: Modifier = Modifier, line: AnnotatedString = AnnotatedString(row.line), plain: Boolean = false, start: Dp = T.Space.md,
-    menu: (() -> Unit)? = null, onClick: () -> Unit,
+    menu: (() -> Unit)? = null, draft: Boolean = false, onClick: () -> Unit,
 ) {
     // Large text needs the room; nothing is cut then.
     val lines = if (LocalDensity.current.fontScale > 1.3f) 3 else 1
@@ -213,6 +217,8 @@ fun ChatRow(
             )
             Text(line, color = quiet, maxLines = lines, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
         }
+        if (draft) Symbol(R.drawable.sym_edit, label = "Unsent draft", tint = quiet, size = 14.dp)
+        if (row.chat.restricted) Symbol(R.drawable.sym_lock, Modifier.semantics { contentDescription = RestrictedChat.LABEL }, tint = quiet, size = 14.dp)
         if (row.copy) Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 14.dp)
         Text(shortAge(row.chat.updatedMs), color = quiet, style = TypeRole.Footnote.style())
     }

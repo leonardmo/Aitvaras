@@ -233,6 +233,13 @@ struct ChatPane: View {
                 }
                 ChatLinks(session: session, summary: summary, place: summaryPlace)
                 Spacer()
+                if summary.restricted {
+                    RestrictedBadge(
+                        canLift: RestrictedChat.canLift(summary),
+                        lift: session.liftOpenChat)
+                        // A question asked in one chat never changes another.
+                        .id(summary.id)
+                }
                 if !summary.sandboxed {
                     UnsandboxedBadge(endsWithTurn: summary.sandboxNext == true)
                 }
@@ -586,7 +593,7 @@ struct Composer: View {
 
     /// Why the new chat can't start where the user wants it.
     private var placeProblem: String? {
-        session.openChat == nil ? session.newChatProblem(draft.pick, in: newChatProject) : nil
+        session.openChat == nil ? session.newChatNotice(draft.pick, in: newChatProject) : nil
     }
 
     /// A turn is in progress: Stop is offered, and Send gives the message to
@@ -731,7 +738,7 @@ struct Composer: View {
                 }
             }
             if let placeProblem {
-                Text("\(placeProblem) The message waits; you can also choose another device.")
+                Text(verbatim: placeProblem)
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1184,7 +1191,11 @@ struct Composer: View {
                     usage: usageReadings(on: chat.place), problems: agentProblems(on: chat.place),
                     sizes: contextSizes(on: chat.place),
                     pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place),
-                    gone: accountGone(chat), local: local, opened: { checkAgents(on: chat.place) }
+                    gone: accountGone(chat), local: local,
+                    newChat: openSummary.flatMap { chat in
+                        chat.restricted ? { session.select(.newChat(project: chat.projectId)) } : nil
+                    },
+                    opened: { checkAgents(on: chat.place) }
                 ) { choice in
                     if isWorking { pendingModel = chat.id }
                     Task { await session.setModel(choice, for: chat) }

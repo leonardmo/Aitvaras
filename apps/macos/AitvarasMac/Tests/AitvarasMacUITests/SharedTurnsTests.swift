@@ -192,7 +192,7 @@ final class SharedTurnsTests: XCTestCase {
         XCTAssertFalse(proposals.isEmpty)
         for proposal in proposals {
             let servers = proposal.servers.map {
-                ProposalServerView(id: "s", name: "s", status: $0, tools: [], hosted: false, needsSignIn: false, keys: [])
+                ProposalServerView(id: "s", name: "s", status: $0, tools: [], hosted: false, needsSignIn: false, keys: [], otherKeys: [], hasKey: false, problem: nil)
             }
             let view = ProposalView(
                 id: "p", revision: 1, status: proposal.status, mayRepeat: false, changes: [], fields: [], servers: servers)

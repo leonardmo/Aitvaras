@@ -5617,6 +5617,11 @@ public struct ApprovalCardView: Equatable, Hashable {
     public var alwaysCommand: String?
     public var conversation: Bool
     /**
+     * The user's answer holds for the whole chat, not for one call: whether
+     * it may use sensitive memories although it has web access.
+     */
+    public var forChat: Bool
+    /**
      * Why the Auto reviewer stopped this call (D33); `None` for a card
      * the policy asked for on its own.
      */
@@ -5665,6 +5670,10 @@ public struct ApprovalCardView: Equatable, Hashable {
          * (#543); `None` where it would allow the whole tool.
          */alwaysCommand: String? = nil, conversation: Bool = false, 
         /**
+         * The user's answer holds for the whole chat, not for one call: whether
+         * it may use sensitive memories although it has web access.
+         */forChat: Bool = false, 
+        /**
          * Why the Auto reviewer stopped this call (D33); `None` for a card
          * the policy asked for on its own.
          */blocked: String? = nil, 
@@ -5691,6 +5700,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.canAllowForProject = canAllowForProject
         self.alwaysCommand = alwaysCommand
         self.conversation = conversation
+        self.forChat = forChat
         self.blocked = blocked
         self.unreviewed = unreviewed
         self.hosts = hosts
@@ -5723,6 +5733,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 canAllowForProject: FfiConverterBool.read(from: &buf), 
                 alwaysCommand: FfiConverterOptionString.read(from: &buf), 
                 conversation: FfiConverterBool.read(from: &buf), 
+                forChat: FfiConverterBool.read(from: &buf), 
                 blocked: FfiConverterOptionString.read(from: &buf), 
                 unreviewed: FfiConverterOptionString.read(from: &buf), 
                 hosts: FfiConverterSequenceString.read(from: &buf), 
@@ -5741,6 +5752,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.canAllowForProject, into: &buf)
         FfiConverterOptionString.write(value.alwaysCommand, into: &buf)
         FfiConverterBool.write(value.conversation, into: &buf)
+        FfiConverterBool.write(value.forChat, into: &buf)
         FfiConverterOptionString.write(value.blocked, into: &buf)
         FfiConverterOptionString.write(value.unreviewed, into: &buf)
         FfiConverterSequenceString.write(value.hosts, into: &buf)
@@ -6747,6 +6759,11 @@ public struct ChatSummary: Equatable, Hashable {
      */
     public var mayLeaveSandbox: Bool
     /**
+     * Only local models may read the chat (local-models.md, "Restricted
+     * chats"), until the user lifts that. An older peer sends none.
+     */
+    public var restricted: Bool
+    /**
      * A configuration proposal waits for the user, whatever the chat's
      * turn does. An older peer sends none.
      */
@@ -6815,6 +6832,10 @@ public struct ChatSummary: Equatable, Hashable {
          * they didn't start. An older peer sends none and offers neither.
          */mayLeaveSandbox: Bool = false, 
         /**
+         * Only local models may read the chat (local-models.md, "Restricted
+         * chats"), until the user lifts that. An older peer sends none.
+         */restricted: Bool = false, 
+        /**
          * A configuration proposal waits for the user, whatever the chat's
          * turn does. An older peer sends none.
          */proposalWaits: Bool = false, 
@@ -6845,6 +6866,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.fullAccessEndsMs = fullAccessEndsMs
         self.fullAccessOpen = fullAccessOpen
         self.mayLeaveSandbox = mayLeaveSandbox
+        self.restricted = restricted
         self.proposalWaits = proposalWaits
         self.stuck = stuck
     }
@@ -6888,6 +6910,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 fullAccessEndsMs: FfiConverterOptionUInt64.read(from: &buf), 
                 fullAccessOpen: FfiConverterBool.read(from: &buf), 
                 mayLeaveSandbox: FfiConverterBool.read(from: &buf), 
+                restricted: FfiConverterBool.read(from: &buf), 
                 proposalWaits: FfiConverterBool.read(from: &buf), 
                 stuck: FfiConverterOptionTypeStuckKind.read(from: &buf)
         )
@@ -6917,6 +6940,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterOptionUInt64.write(value.fullAccessEndsMs, into: &buf)
         FfiConverterBool.write(value.fullAccessOpen, into: &buf)
         FfiConverterBool.write(value.mayLeaveSandbox, into: &buf)
+        FfiConverterBool.write(value.restricted, into: &buf)
         FfiConverterBool.write(value.proposalWaits, into: &buf)
         FfiConverterOptionTypeStuckKind.write(value.stuck, into: &buf)
     }
@@ -7601,6 +7625,11 @@ public struct DraftPick: Equatable, Hashable {
      * `None` follows the default.
      */
     public var choice: DraftChoice?
+    /**
+     * `None` starts in the usual mode. The apps never keep Full access: it
+     * is chosen again after the app was closed.
+     */
+    public var mode: ChatMode?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7610,9 +7639,14 @@ public struct DraftPick: Equatable, Hashable {
          */device: DraftDevice?, 
         /**
          * `None` follows the default.
-         */choice: DraftChoice?) {
+         */choice: DraftChoice?, 
+        /**
+         * `None` starts in the usual mode. The apps never keep Full access: it
+         * is chosen again after the app was closed.
+         */mode: ChatMode?) {
         self.device = device
         self.choice = choice
+        self.mode = mode
     }
 
     
@@ -7632,13 +7666,15 @@ public struct FfiConverterTypeDraftPick: FfiConverterRustBuffer {
         return
             try DraftPick(
                 device: FfiConverterOptionTypeDraftDevice.read(from: &buf), 
-                choice: FfiConverterOptionTypeDraftChoice.read(from: &buf)
+                choice: FfiConverterOptionTypeDraftChoice.read(from: &buf), 
+                mode: FfiConverterOptionTypeChatMode.read(from: &buf)
         )
     }
 
     public static func write(_ value: DraftPick, into buf: inout [UInt8]) {
         FfiConverterOptionTypeDraftDevice.write(value.device, into: &buf)
         FfiConverterOptionTypeDraftChoice.write(value.choice, into: &buf)
+        FfiConverterOptionTypeChatMode.write(value.mode, into: &buf)
     }
 }
 
@@ -11609,6 +11645,21 @@ public struct ProposalServerView: Equatable, Hashable {
      * Header names to ask a key for: only when it has no browser sign-in.
      */
     public var keys: [String]
+    /**
+     * Header names of a key the user may enter instead of trying again:
+     * the check failed, and not because of a key.
+     */
+    public var otherKeys: [String]
+    /**
+     * `other_keys` replaces a key that is saved.
+     */
+    public var hasKey: Bool
+    /**
+     * Why the check failed, as a sentence of Aitvaras's own. Not there
+     * where the step itself says it: a sign-in, or a first key. With
+     * `needs_sign_in`: why that sign-in couldn't start.
+     */
+    public var problem: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11622,7 +11673,19 @@ public struct ProposalServerView: Equatable, Hashable {
          */needsSignIn: Bool, 
         /**
          * Header names to ask a key for: only when it has no browser sign-in.
-         */keys: [String]) {
+         */keys: [String], 
+        /**
+         * Header names of a key the user may enter instead of trying again:
+         * the check failed, and not because of a key.
+         */otherKeys: [String], 
+        /**
+         * `other_keys` replaces a key that is saved.
+         */hasKey: Bool, 
+        /**
+         * Why the check failed, as a sentence of Aitvaras's own. Not there
+         * where the step itself says it: a sign-in, or a first key. With
+         * `needs_sign_in`: why that sign-in couldn't start.
+         */problem: String?) {
         self.id = id
         self.name = name
         self.status = status
@@ -11630,6 +11693,9 @@ public struct ProposalServerView: Equatable, Hashable {
         self.hosted = hosted
         self.needsSignIn = needsSignIn
         self.keys = keys
+        self.otherKeys = otherKeys
+        self.hasKey = hasKey
+        self.problem = problem
     }
 
     
@@ -11654,7 +11720,10 @@ public struct FfiConverterTypeProposalServerView: FfiConverterRustBuffer {
                 tools: FfiConverterSequenceTypeToolMarkView.read(from: &buf), 
                 hosted: FfiConverterBool.read(from: &buf), 
                 needsSignIn: FfiConverterBool.read(from: &buf), 
-                keys: FfiConverterSequenceString.read(from: &buf)
+                keys: FfiConverterSequenceString.read(from: &buf), 
+                otherKeys: FfiConverterSequenceString.read(from: &buf), 
+                hasKey: FfiConverterBool.read(from: &buf), 
+                problem: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -11666,6 +11735,9 @@ public struct FfiConverterTypeProposalServerView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.hosted, into: &buf)
         FfiConverterBool.write(value.needsSignIn, into: &buf)
         FfiConverterSequenceString.write(value.keys, into: &buf)
+        FfiConverterSequenceString.write(value.otherKeys, into: &buf)
+        FfiConverterBool.write(value.hasKey, into: &buf)
+        FfiConverterOptionString.write(value.problem, into: &buf)
     }
 }
 
@@ -17062,10 +17134,15 @@ public enum McpConnection: Equatable, Hashable {
      */
     case signIn
     /**
-     * It has no browser sign-in, so it takes a key.
+     * It has no browser sign-in, so it takes a key. `problem` is there when
+     * it refused the one it got.
      */
-    case needsKey
-    case failed(problem: String
+    case needsKey(problem: String?
+    )
+    case failed(problem: String, 
+        /**
+         * It has one key, which `set_mcp_server_key` replaces.
+         */hasKey: Bool
     )
 
 
@@ -17093,9 +17170,10 @@ public struct FfiConverterTypeMcpConnection: FfiConverterRustBuffer {
         
         case 2: return .signIn
         
-        case 3: return .needsKey
+        case 3: return .needsKey(problem: try FfiConverterOptionString.read(from: &buf)
+        )
         
-        case 4: return .failed(problem: try FfiConverterString.read(from: &buf)
+        case 4: return .failed(problem: try FfiConverterString.read(from: &buf), hasKey: try FfiConverterBool.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -17115,13 +17193,15 @@ public struct FfiConverterTypeMcpConnection: FfiConverterRustBuffer {
             writeInt(&buf, Int32(2))
         
         
-        case .needsKey:
+        case let .needsKey(problem):
             writeInt(&buf, Int32(3))
+            FfiConverterOptionString.write(problem, into: &buf)
+            
         
-        
-        case let .failed(problem):
+        case let .failed(problem,hasKey):
             writeInt(&buf, Int32(4))
             FfiConverterString.write(problem, into: &buf)
+            FfiConverterBool.write(hasKey, into: &buf)
             
         }
     }

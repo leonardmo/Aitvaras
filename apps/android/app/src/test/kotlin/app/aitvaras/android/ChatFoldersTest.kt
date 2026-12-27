@@ -1,12 +1,14 @@
 package app.aitvaras.android
 
 import app.aitvaras.android.ui.DotState
+import app.aitvaras.android.ui.chats.ChatOnDevice
 import app.aitvaras.android.ui.chats.DeviceChats
 import app.aitvaras.android.ui.chats.Reach
 import app.aitvaras.android.ui.chats.byUse
 import app.aitvaras.android.ui.chats.chatFolders
 import app.aitvaras.android.ui.chats.line
 import app.aitvaras.android.ui.chats.mergedChats
+import app.aitvaras.android.ui.chats.now
 import app.aitvaras.tokens.AitvarasGlyph
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -46,6 +48,15 @@ class ChatFoldersTest {
         // Its last known row stays when there is no copy.
         val none = mergedChats(listOf(DeviceChats("mac", "Mac", chats, reach = Reach.OFFLINE)), emptyList())
         assertEquals(listOf(false to false), none.map { it.copy to it.online })
+    }
+
+    /** A chat's menu stays open while its row changes, so it asks for the row as it is. */
+    @Test
+    fun aHeldRowIsReadAsItIsNow() {
+        fun rows(state: ChatState) = mergedChats(listOf(DeviceChats("mac", "Mac", listOf(chat("1", "a", 10u, state), chat("2", "a", 5u)))), emptyList())
+        val held = rows(ChatState.SEEN).first()
+        assertEquals(ChatState.RUNNING, rows(ChatState.RUNNING).now(held).chat.state)
+        assertEquals(held, emptyList<ChatOnDevice>().now(held))
     }
 
     /**

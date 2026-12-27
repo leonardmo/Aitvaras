@@ -256,6 +256,13 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func liftRestriction(chat: String) async throws {
+        switch self {
+        case .mac(let c): try await c.liftRestriction(chatId: chat)
+        case .device(let r): try await r.liftRestriction(chatId: chat)
+        }
+    }
+
     func endFullAccess(chat: String) async throws {
         switch self {
         case .mac(let c): try await c.endFullAccess(chatId: chat)

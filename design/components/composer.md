@@ -156,9 +156,16 @@ chip says what they are); arrow keys and Return work in them.
     chat's device, a line says why ("Server can't be reached now."), and
     nothing is sent.
   - Where no model is named, a remembered one that counts as cloud isn't used.
-  - The mode chosen for a new chat stays with its draft while the app runs.
-    Android also brings it back after the system ended the app, except Full
-    access.
+  - The mode chosen for a new chat stays with its draft, also when the app is
+    closed or ends, except Full access, which is chosen again then.
+  - What the user didn't choose follows the defaults for new chats, also ones
+    that change while the text waits. But text written while a local model was
+    the default stays with a local model, also when the app is closed or ends.
+  - Where the default's account isn't set up on the chat's device, the chat
+    starts on the same agent there under another account, and only without one
+    on another agent.
+  - A project whose files stay on one device waits for that device like for a
+    picked one. The line suggests another device only where there is one.
   - Full access chosen for a new chat goes when the user changes the device, or
     between a local model and another agent, because only there it keeps the
     sandbox. Ask and Auto stay.
@@ -183,6 +190,13 @@ chip says what they are); arrow keys and Return work in them.
     tooltip; Send isn't held, because the server may be back, and the chat says
     "The model server can't be used right now". When the server answers without the model, or was removed,
     it is "gone" like a retired model: Send waits for another one.
+  - **In a restricted chat** (`local-models.md`, "Restricted chats") every cloud
+    agent and every local model that counts as cloud is greyed and says "Local
+    models only" at its end; the tooltip says "This chat contains something from
+    a sensitive memory". The agent column ends in **New Chat**, whose tooltip is
+    "Starts without this chat's text". It opens a new chat in the same project
+    and hands nothing over. A cloud model that waited for the next turn when the
+    chat became restricted isn't used; the chat says so.
 - **Mode:** Ask, Auto, Full access in the risk color. Choosing Full access
   opens its two lengths under it in the same panel, "For an hour" (the time
   from Settings, chosen when Return is pressed) and "Until I turn it off";
@@ -236,7 +250,9 @@ Context: the share used, what Aitvaras added, and Compact Now.
   On the Mac it opens from a chevron beside Send and with a right-click on it, on
   the phone by holding Send.
 - **An agent that takes no message during a turn,** or a message that is for
-  the next one because another agent, model or the sandbox was picked: the empty editor says "Queue a
+  the next one because another agent, model or the sandbox was picked, or because
+  the chat became restricted during a turn that runs on a cloud model or has web
+  access without the user's yes: the empty editor says "Queue a
   message for after this turn", Send queues, and the menu has only "Stop and
   send".
 

@@ -423,10 +423,14 @@ fn write(path: &Path, text: &str) {
 
 /// A chat on the Mac with one finished turn: "Fix it" / "Done: fixed".
 async fn chat_on(mac: &Peer, project: &str) -> String {
+    chat_with(mac, project, ChatAgent::ClaudeCode).await
+}
+
+async fn chat_with(mac: &Peer, project: &str, agent: ChatAgent) -> String {
     let before = mac.launcher.launched();
     let chat = mac
         .core
-        .start_chat_in_mode(project, ChatAgent::ClaudeCode, "Fix it", ChatMode::Ask)
+        .start_chat_in_mode(project, agent, "Fix it", ChatMode::Ask)
         .await
         .unwrap();
     eventually(|| mac.launcher.launched() > before).await;
@@ -477,6 +481,34 @@ async fn a_chat_moved_in_full_access_arrives_in_the_mode_before_it() {
         .unwrap();
     assert_eq!(record.mode, aitvaras_model::Mode::Ask);
     assert_eq!(record.full_access_until_ms, None);
+}
+
+/// Nor does leaving the sandbox on a local model: there the chat asks again,
+/// and a new Full access starts inside.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_local_chat_moved_from_outside_the_sandbox_arrives_inside() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_with(&mac, &project, ChatAgent::Pi).await;
+    let id: aitvaras_model::ChatId = chat.parse().unwrap();
+    let record = |peer: &Peer| {
+        let found = peer.store().read(move |conn| chats::get(conn, id));
+        found.unwrap().unwrap()
+    };
+    mac.core.set_full_access(&chat, true).await.unwrap();
+    mac.core.set_leaves_sandbox(&chat, true).await.unwrap();
+    assert!(!record(&mac).sandboxed());
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::Moved);
+    eventually(|| server.owns(&chat)).await;
+    assert_eq!(record(&server).mode, aitvaras_model::Mode::Ask);
+    assert!(record(&server).sandboxed());
+    server.core.set_full_access(&chat, true).await.unwrap();
+    assert!(record(&server).sandboxed() && record(&server).may_leave_sandbox());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

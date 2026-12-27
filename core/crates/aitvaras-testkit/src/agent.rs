@@ -3,7 +3,7 @@
 //! recording has (a crash at a chosen moment, a request that stays open).
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use aitvaras_agents::{
@@ -44,6 +44,8 @@ pub struct FakeAgent {
     /// It takes messages during a turn, and which it was given.
     pub steers: AtomicBool,
     pub steered: Mutex<Vec<(InputId, String)>>,
+    /// How often it was given a message it can't take during the turn.
+    pub refused_steers: AtomicUsize,
     /// It gives back a message it hasn't read.
     pub gives_back: AtomicBool,
     /// Every message it was ever given during a turn.
@@ -82,6 +84,7 @@ impl FakeAgent {
             hangs_interrupt: AtomicBool::new(false),
             steers: AtomicBool::new(false),
             steered: Mutex::new(Vec::new()),
+            refused_steers: AtomicUsize::new(0),
             gives_back: AtomicBool::new(false),
             seen: Mutex::default(),
             sign: Mutex::new(None),
@@ -233,6 +236,7 @@ impl Agent for FakeAgent {
 
     async fn steer(&self, input: TurnInput) -> Result<(), AgentError> {
         if !self.steers.load(Ordering::SeqCst) {
+            self.refused_steers.fetch_add(1, Ordering::SeqCst);
             return Err(AgentError::Unsupported(aitvaras_agents::Feature::Steering));
         }
         // Like Claude Code: one it has seen is confirmed, and goes nowhere.

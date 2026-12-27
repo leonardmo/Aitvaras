@@ -119,6 +119,7 @@ their own status, marks and menu, the oldest first. There is one level.
 | the device's glyph | runs on another device |
 | copy | a copy of another device's chat; the row dims while that device is offline |
 | shield with an exclamation mark, in `risk.text` | Full access is on; the tooltip says until when, or "no time limit" |
+| lock | only local models may read the chat ("Restricted chats" in `local-models.md`) |
 | two arrows | moving |
 | cup | keeps this Mac awake until a usage limit resets |
 
@@ -126,8 +127,8 @@ their own status, marks and menu, the oldest first. There is one level.
 Return keeps the text, Escape drops it. No pop-up.
 
 **Menus.** A chat: New Subchat (not in a subchat), Stop All (while a subchat runs),
-Rename, Choose Glyph…, Move to, Archive, Delete… (an approval
-card asks first). A copy: Continue Here. A project, from its "…" on hover: New
+Rename, Choose Glyph…, Move to, Allow Cloud Models… (only in a restricted chat),
+Archive, Delete… (an approval card asks first). A copy: Continue Here. A project, from its "…" on hover: New
 Chat, Rename, Choose Icon…, Project Settings…, Show in Finder; its + starts a chat. Archived
 chats are the collapsed "Archived (n)" row at the end of their project.
 
@@ -139,6 +140,20 @@ title there as a link, "in Fix flaky sync test". A chat with its own
 worktree shows its branch as a neutral chip. **Outside the sandbox** is a chip
 in the risk color, shown as long as it applies. A chat of a git project has the
 Chat / Changes switch at the right (`changes-and-worktrees.md`).
+
+**Local models only** is a neutral chip with a lock, the same words and glyph as
+the tag of a sensitive memory, shown while a chat is restricted
+(`local-models.md`, "Restricted chats"). It protects the user, so it never has
+the risk color. A copy has it too.
+
+- A press on it, or **Allow Cloud Models…** in the chat's menu, opens a dialog:
+  "Let cloud models read this chat?", "It contains something from a sensitive
+  memory. Cloud models may then get its text. If web access was off only because
+  of this, it comes back. The next sensitive memory restricts the chat again.",
+  Allow Cloud Models (destructive) and Cancel.
+- During a turn and while the chat moves, neither can be used. The chip's tooltip
+  says why it is there, and then "You can change this once the turn has ended."
+- On a copy the chip can't be pressed: the device that runs the chat decides.
 
 ## Chat glyph
 

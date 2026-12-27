@@ -59,7 +59,7 @@ mod overlap;
 mod pulse;
 mod restricted;
 mod steer;
-pub use restricted::SensitiveQuestion;
+pub use restricted::{SENSITIVE_TOOL, SensitiveQuestion};
 mod worktrees;
 pub use overlap::Sibling;
 pub use pulse::{Stuck, StuckKind};

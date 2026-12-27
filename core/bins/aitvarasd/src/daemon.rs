@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use aitvaras_contain::caught;
 use aitvaras_mesh::{DeviceId, DeviceIdentity, FileSecretStore, MeshError, QuicConfig, QuicMesh};
 use aitvaras_model::NoNotifier;
 use aitvaras_peer::{PeerHost, StatusReport};
@@ -21,7 +22,7 @@ use tokio::sync::mpsc;
 
 use crate::install;
 use crate::probe;
-use crate::state::{Peers, StateDir};
+use crate::state::{Lock, Peers, StateDir};
 use crate::update::{self, Feed, UpdateKey};
 use crate::updater::{AddPiTool, RESTART_EXIT_CODE, Restart, UpdateTool, Updater};
 
@@ -32,6 +33,10 @@ const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const IDLE_EVERY: Duration = Duration::from_secs(15);
 /// How often pins are compared with the saved file.
 const SAVE_PEERS_EVERY: Duration = Duration::from_secs(1);
+/// After a migration that failed.
+const MIGRATE_AGAIN: Duration = Duration::from_secs(60 * 60);
+/// After the control socket couldn't take a connection.
+const ACCEPT_AGAIN: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -62,6 +67,22 @@ pub enum DaemonError {
     Core(String),
     #[error("aitvarasd is already running for this state directory")]
     AlreadyRunning,
+}
+
+/// Exit code that keeps systemd from starting the server again
+/// (`RestartPreventExitStatus` in the unit): a person has to look first.
+pub const NEEDS_A_PERSON_EXIT_CODE: u8 = 78;
+
+impl DaemonError {
+    /// systemd tries again after every other failure: it may pass, as with a
+    /// full disk, or a newer version may fix it.
+    pub fn code(&self) -> u8 {
+        match self {
+            // Another try would start from a half-updated database.
+            DaemonError::Migrate(MigrateError::NotRestored { .. }) => NEEDS_A_PERSON_EXIT_CODE,
+            _ => 1,
+        }
+    }
 }
 
 /// How the service ended.
@@ -107,16 +128,9 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let state = StateDir::open(&options.state_dir)?;
     // Before anything else: a second instance must not clean update files,
     // close cards or migrate under the running one. Released on exit.
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(state.lock_file())?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => return Err(DaemonError::AlreadyRunning),
-        Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
-    }
+    let Some(lock) = Lock::take(&state.lock_file())? else {
+        return Err(DaemonError::AlreadyRunning);
+    };
     let removed = update::clean_leftovers(&options.exe);
     if removed > 0 {
         tracing::warn!(files = removed, "removed files of an interrupted update");
@@ -140,6 +154,29 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
                 }
                 MigrateError::NotRestored { backup, .. } => {
                     tracing::error!(error = %e, backup = %backup.display(), "migration failed and the database could not be restored");
+                }
+            }
+            // Each try copies the whole database, and the same version hardly
+            // ever gets further.
+            if matches!(
+                e,
+                MigrateError::Backup { .. }
+                    | MigrateError::Restored { .. }
+                    | MigrateError::NotRestored { .. }
+            ) {
+                let wait = async {
+                    if matches!(e, MigrateError::NotRestored { .. }) {
+                        tracing::error!("ending in an hour; put the backup in place first");
+                    } else {
+                        tracing::error!("ending in an hour; restart aitvarasd to try again now");
+                    }
+                    tokio::time::sleep(MIGRATE_AGAIN).await;
+                };
+                tokio::select! {
+                    // First, so that it listens before the log says so.
+                    biased;
+                    () = shutdown_signal() => return Ok(Exit::Stopped),
+                    () = wait => {}
                 }
             }
             return Err(e.into());
@@ -260,7 +297,8 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let exit = loop {
         tokio::select! {
             _ = save_tick.tick() => {
-                save_peers(&state, &mesh, &core).await;
+                // An error inside is in the log; the next tick tries again.
+                let _ = caught(save_peers(&state, &mesh, &core)).await;
             }
             _ = tokio::time::sleep_until(check_at), if can_check => {
                 check_at = tokio::time::Instant::now() + CHECK_EVERY;
@@ -537,7 +575,16 @@ async fn start_control(
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
+        loop {
+            let stream = match listener.accept().await {
+                Ok((stream, _)) => stream,
+                Err(e) => {
+                    // It may pass, as with too many open files.
+                    tracing::warn!(error = %e, "can't answer the command line now");
+                    tokio::time::sleep(ACCEPT_AGAIN).await;
+                    continue;
+                }
+            };
             let mesh = mesh.clone();
             let host = host.clone();
             let core = core.clone();
@@ -550,10 +597,15 @@ async fn start_control(
                 }
                 let reply = match serde_json::from_str::<Control>(&line) {
                     Ok(Control::Login { agent, which }) => {
-                        crate::accounts::serve(&core, agent, which, reader, &mut write).await;
-                        return;
+                        let login = crate::accounts::serve(&core, agent, which, reader, &mut write);
+                        let Err(error) = caught(login).await else {
+                            return;
+                        };
+                        ControlReply::Error {
+                            message: error.to_string(),
+                        }
                     }
-                    Ok(command) => control(command, &mesh, &host, &core).await,
+                    Ok(command) => contained(control(command, &mesh, &host, &core)).await,
                     Err(_) => ControlReply::Error {
                         message: "unknown command".into(),
                     },
@@ -562,6 +614,15 @@ async fn start_control(
             });
         }
     }))
+}
+
+/// The answer, or one that says that something went wrong inside.
+async fn contained(answer: impl Future<Output = ControlReply>) -> ControlReply {
+    caught(answer)
+        .await
+        .unwrap_or_else(|error| ControlReply::Error {
+            message: error.to_string(),
+        })
 }
 
 async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) -> ControlReply {
@@ -687,6 +748,48 @@ pub fn host_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The command line hears that it failed and where, never the text of
+    /// the panic.
+    #[tokio::test]
+    async fn a_command_that_panics_is_answered() {
+        let reply = contained(async { panic!("the name of an account") }).await;
+        let ControlReply::Error { message } = reply else {
+            panic!("no error");
+        };
+        assert!(message.starts_with("Something went wrong"), "{message}");
+        assert!(!message.contains("account"), "{message}");
+    }
+
+    /// The units restart the server after every failure, except where a
+    /// person has to look first.
+    #[test]
+    fn the_units_never_give_up_except_on_a_database_that_was_not_restored() {
+        let broken = || StoreError::from(rusqlite::Error::InvalidQuery);
+        let lost = DaemonError::Migrate(MigrateError::NotRestored {
+            error: broken(),
+            restore: std::io::Error::other("full"),
+            backup: "backup".into(),
+        });
+        let restored = DaemonError::Migrate(MigrateError::Restored {
+            error: broken(),
+            backup: "backup".into(),
+        });
+        assert_eq!(lost.code(), NEEDS_A_PERSON_EXIT_CODE);
+        assert_eq!(restored.code(), 1);
+        for unit in [
+            include_str!("../../../../deploy/systemd/aitvarasd.service"),
+            include_str!("../../../../deploy/deb/aitvarasd.service"),
+        ] {
+            for line in [
+                "StartLimitIntervalSec=0",
+                "Restart=on-failure",
+                &format!("RestartPreventExitStatus={NEEDS_A_PERSON_EXIT_CODE}"),
+            ] {
+                assert!(unit.lines().any(|l| l == line), "{line} is missing");
+            }
+        }
+    }
 
     /// Nothing would reach the server over IPv4 there (#416).
     #[tokio::test]

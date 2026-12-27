@@ -9103,6 +9103,12 @@ data class ApprovalCardView (
     var `conversation`: kotlin.Boolean = false 
     , 
     /**
+     * The user's answer holds for the whole chat, not for one call: whether
+     * it may use sensitive memories although it has web access.
+     */
+    var `forChat`: kotlin.Boolean = false 
+    , 
+    /**
      * Why the Auto reviewer stopped this call (D33); `None` for a card
      * the policy asked for on its own.
      */
@@ -9154,6 +9160,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceString.read(buf),
@@ -9172,6 +9179,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.allocationSize(value.`canAllowForProject`) +
             FfiConverterOptionalString.allocationSize(value.`alwaysCommand`) +
             FfiConverterBoolean.allocationSize(value.`conversation`) +
+            FfiConverterBoolean.allocationSize(value.`forChat`) +
             FfiConverterOptionalString.allocationSize(value.`blocked`) +
             FfiConverterOptionalString.allocationSize(value.`unreviewed`) +
             FfiConverterSequenceString.allocationSize(value.`hosts`) +
@@ -9189,6 +9197,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterBoolean.write(value.`canAllowForProject`, buf)
             FfiConverterOptionalString.write(value.`alwaysCommand`, buf)
             FfiConverterBoolean.write(value.`conversation`, buf)
+            FfiConverterBoolean.write(value.`forChat`, buf)
             FfiConverterOptionalString.write(value.`blocked`, buf)
             FfiConverterOptionalString.write(value.`unreviewed`, buf)
             FfiConverterSequenceString.write(value.`hosts`, buf)
@@ -9982,6 +9991,12 @@ data class ChatSummary (
     var `mayLeaveSandbox`: kotlin.Boolean = false 
     , 
     /**
+     * Only local models may read the chat (local-models.md, "Restricted
+     * chats"), until the user lifts that. An older peer sends none.
+     */
+    var `restricted`: kotlin.Boolean = false 
+    , 
+    /**
      * A configuration proposal waits for the user, whatever the chat's
      * turn does. An older peer sends none.
      */
@@ -10032,6 +10047,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeStuckKind.read(buf),
         )
     }
@@ -10060,6 +10076,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalULong.allocationSize(value.`fullAccessEndsMs`) +
             FfiConverterBoolean.allocationSize(value.`fullAccessOpen`) +
             FfiConverterBoolean.allocationSize(value.`mayLeaveSandbox`) +
+            FfiConverterBoolean.allocationSize(value.`restricted`) +
             FfiConverterBoolean.allocationSize(value.`proposalWaits`) +
             FfiConverterOptionalTypeStuckKind.allocationSize(value.`stuck`)
     )
@@ -10088,6 +10105,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalULong.write(value.`fullAccessEndsMs`, buf)
             FfiConverterBoolean.write(value.`fullAccessOpen`, buf)
             FfiConverterBoolean.write(value.`mayLeaveSandbox`, buf)
+            FfiConverterBoolean.write(value.`restricted`, buf)
             FfiConverterBoolean.write(value.`proposalWaits`, buf)
             FfiConverterOptionalTypeStuckKind.write(value.`stuck`, buf)
     }
@@ -10602,6 +10620,12 @@ data class DraftPick (
      * `None` follows the default.
      */
     var `choice`: DraftChoice?
+    , 
+    /**
+     * `None` starts in the usual mode. The apps never keep Full access: it
+     * is chosen again after the app was closed.
+     */
+    var `mode`: ChatMode?
     
 ){
     
@@ -10620,17 +10644,20 @@ public object FfiConverterTypeDraftPick: FfiConverterRustBuffer<DraftPick> {
         return DraftPick(
             FfiConverterOptionalTypeDraftDevice.read(buf),
             FfiConverterOptionalTypeDraftChoice.read(buf),
+            FfiConverterOptionalTypeChatMode.read(buf),
         )
     }
 
     override fun allocationSize(value: DraftPick) = (
             FfiConverterOptionalTypeDraftDevice.allocationSize(value.`device`) +
-            FfiConverterOptionalTypeDraftChoice.allocationSize(value.`choice`)
+            FfiConverterOptionalTypeDraftChoice.allocationSize(value.`choice`) +
+            FfiConverterOptionalTypeChatMode.allocationSize(value.`mode`)
     )
 
     override fun write(value: DraftPick, buf: ByteBuffer) {
             FfiConverterOptionalTypeDraftDevice.write(value.`device`, buf)
             FfiConverterOptionalTypeDraftChoice.write(value.`choice`, buf)
+            FfiConverterOptionalTypeChatMode.write(value.`mode`, buf)
     }
 }
 
@@ -13606,6 +13633,24 @@ data class ProposalServerView (
      * Header names to ask a key for: only when it has no browser sign-in.
      */
     var `keys`: List<kotlin.String>
+    , 
+    /**
+     * Header names of a key the user may enter instead of trying again:
+     * the check failed, and not because of a key.
+     */
+    var `otherKeys`: List<kotlin.String>
+    , 
+    /**
+     * `other_keys` replaces a key that is saved.
+     */
+    var `hasKey`: kotlin.Boolean
+    , 
+    /**
+     * Why the check failed, as a sentence of Aitvaras's own. Not there
+     * where the step itself says it: a sign-in, or a first key. With
+     * `needs_sign_in`: why that sign-in couldn't start.
+     */
+    var `problem`: kotlin.String?
     
 ){
     
@@ -13629,6 +13674,9 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -13639,7 +13687,10 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterSequenceTypeToolMarkView.allocationSize(value.`tools`) +
             FfiConverterBoolean.allocationSize(value.`hosted`) +
             FfiConverterBoolean.allocationSize(value.`needsSignIn`) +
-            FfiConverterSequenceString.allocationSize(value.`keys`)
+            FfiConverterSequenceString.allocationSize(value.`keys`) +
+            FfiConverterSequenceString.allocationSize(value.`otherKeys`) +
+            FfiConverterBoolean.allocationSize(value.`hasKey`) +
+            FfiConverterOptionalString.allocationSize(value.`problem`)
     )
 
     override fun write(value: ProposalServerView, buf: ByteBuffer) {
@@ -13650,6 +13701,9 @@ public object FfiConverterTypeProposalServerView: FfiConverterRustBuffer<Proposa
             FfiConverterBoolean.write(value.`hosted`, buf)
             FfiConverterBoolean.write(value.`needsSignIn`, buf)
             FfiConverterSequenceString.write(value.`keys`, buf)
+            FfiConverterSequenceString.write(value.`otherKeys`, buf)
+            FfiConverterBoolean.write(value.`hasKey`, buf)
+            FfiConverterOptionalString.write(value.`problem`, buf)
     }
 }
 
@@ -17900,13 +17954,24 @@ sealed class McpConnection {
     
     
     /**
-     * It has no browser sign-in, so it takes a key.
+     * It has no browser sign-in, so it takes a key. `problem` is there when
+     * it refused the one it got.
      */
-    object NeedsKey : McpConnection()
-    
+    data class NeedsKey(
+        val `problem`: kotlin.String?) : McpConnection()
+        
+    {
+        
+
+        companion object
+    }
     
     data class Failed(
-        val `problem`: kotlin.String) : McpConnection()
+        val `problem`: kotlin.String, 
+        /**
+         * It has one key, which `set_mcp_server_key` replaces.
+         */
+        val `hasKey`: kotlin.Boolean) : McpConnection()
         
     {
         
@@ -17934,9 +17999,12 @@ public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnecti
                 FfiConverterUInt.read(buf),
                 )
             2 -> McpConnection.SignIn
-            3 -> McpConnection.NeedsKey
+            3 -> McpConnection.NeedsKey(
+                FfiConverterOptionalString.read(buf),
+                )
             4 -> McpConnection.Failed(
                 FfiConverterString.read(buf),
+                FfiConverterBoolean.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -17960,6 +18028,7 @@ public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnecti
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
+                + FfiConverterOptionalString.allocationSize(value.`problem`)
             )
         }
         is McpConnection.Failed -> {
@@ -17967,6 +18036,7 @@ public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnecti
             (
                 4UL
                 + FfiConverterString.allocationSize(value.`problem`)
+                + FfiConverterBoolean.allocationSize(value.`hasKey`)
             )
         }
     }
@@ -17984,11 +18054,13 @@ public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnecti
             }
             is McpConnection.NeedsKey -> {
                 buf.putInt(3)
+                FfiConverterOptionalString.write(value.`problem`, buf)
                 Unit
             }
             is McpConnection.Failed -> {
                 buf.putInt(4)
                 FfiConverterString.write(value.`problem`, buf)
+                FfiConverterBoolean.write(value.`hasKey`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

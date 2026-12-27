@@ -22,6 +22,76 @@ pub struct StoredMark {
     pub definition_hash: DefinitionHash,
 }
 
+/// Why a server couldn't connect and list its tools. The user reads it on
+/// the server's card and in the activity log, so it holds Aitvaras's own
+/// words and at most a status code, never text of the server or a key (D19).
+///
+/// They are clauses, which also stand inside an agent's error; see
+/// [`sentence`](Self::sentence).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectProblem {
+    #[error("the server didn't accept this key")]
+    KeyRefused,
+    #[error("the server needs a key")]
+    KeyMissing,
+    #[error("the server wants a browser sign-in")]
+    SignInNeeded,
+    /// The sign-in service, in the words of Aitvaras's own sign-in error.
+    #[error("{0}")]
+    SignIn(String),
+    #[error("the sign-in changed during the check")]
+    SignInChanged,
+    #[error("the server didn't answer in time")]
+    Timeout,
+    #[error("the server can't be reached")]
+    Unreachable,
+    #[error("the server answered with an error (HTTP {0})")]
+    Status(u16),
+    #[error("the server answered with an error")]
+    Error,
+    #[error("the server's answer doesn't follow the MCP protocol")]
+    Protocol,
+    #[error("the server has too many tools")]
+    TooManyTools,
+    #[error(
+        "this device's saved keys aren't open yet: open Add device in Settings and choose Try Again"
+    )]
+    SecretsLocked,
+    #[error("the server's address or one of its headers isn't valid")]
+    Address,
+    #[error("the project's folder can't be opened")]
+    Folder,
+    #[error("the server couldn't start")]
+    Start,
+    #[error("the server stopped")]
+    Stopped,
+}
+
+impl ConnectProblem {
+    /// For the user, on its own.
+    pub fn sentence(&self) -> String {
+        let clause = self.to_string();
+        let mut letters = clause.chars();
+        let first = letters.next().map(|first| first.to_ascii_uppercase());
+        first
+            .into_iter()
+            .chain(letters)
+            .chain(std::iter::once('.'))
+            .collect()
+    }
+
+    /// Whether the server itself turned the request down: one that wants a
+    /// key may say so in any of these ways.
+    pub fn is_refusal(&self) -> bool {
+        match self {
+            Self::Status(status) => (400..500).contains(status) && !matches!(status, 408 | 429),
+            Self::Error | Self::Protocol => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerDefinition {

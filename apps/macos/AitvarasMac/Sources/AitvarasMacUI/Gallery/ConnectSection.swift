@@ -7,7 +7,9 @@ struct ConnectSection: View {
         .ask, .connecting,
         .open(host: "auth.example.com", url: "https://auth.example.com"),
         .signIn(again: true), .keys(["Authorization"]),
-        .failed("the sign-in was cancelled"), .elsewhere,
+        .keys(["Authorization"], problem: "The server didn't accept this key."),
+        .failed("the sign-in was cancelled"),
+        .failed("The server didn't answer in time.", keys: ["Authorization"], saved: true), .elsewhere,
         .connected(["search_issues", "read_issue", "create_issue"]),
     ]
 

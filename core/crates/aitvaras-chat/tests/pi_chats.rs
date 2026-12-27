@@ -13,7 +13,7 @@ use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_agents::{
     AgentEvent, AgentKind, Answer, ModelInfo, RequestId, RequestKind, Role, SessionStart,
 };
-use aitvaras_chat::StartOptions;
+use aitvaras_chat::{SendTiming, StartOptions};
 use aitvaras_model::{
     AllowedCommand, ApprovalScope, ChatId, DecidedBy, Grant, Mode, Outcome, ProjectId, StorageMode,
 };
@@ -610,6 +610,64 @@ async fn full_access_keeps_the_sandbox_until_the_user_leaves_it() {
     s.service.send(chat, "four").await.unwrap();
     agent(&s, &fake, before + 2).await;
     assert!(fake.modes.lock().unwrap().last().unwrap().sandboxed());
+}
+
+/// Full access ends during a turn outside the sandbox, by the user or by the
+/// clock: a message meant for that turn waits, and the old process, which
+/// could still do anything, never gets it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_after_full_access_never_reaches_the_agent_outside() {
+    for ran_out in [false, true] {
+        let (s, fake, chat) = start(PI, None).await;
+        end(&s, chat, &fake.latest(), "one").await;
+        s.service.set_full_access(chat, !ran_out).await.unwrap();
+        s.service.set_leaves_sandbox(chat, true).await.unwrap();
+        s.service.send(chat, "outside").await.unwrap();
+        let outside = has(&fake, "outside").await;
+        outside.steers.store(true, Ordering::SeqCst);
+        assert!(!fake.modes.lock().unwrap().last().unwrap().sandboxed());
+        assert!(s.service.takes_messages(&s.chat(chat)), "still outside");
+        // Back inside is a choice between turns.
+        assert!(s.service.set_leaves_sandbox(chat, false).await.is_err());
+
+        if ran_out {
+            s.clock.advance_ms(61 * 60_000);
+        } else {
+            s.service.set_mode(chat, Mode::Ask).await.unwrap();
+        }
+        s.service
+            .send_with(chat, "inside", Vec::new(), SendTiming::IntoTurn)
+            .await
+            .unwrap();
+        assert!(!s.queue(chat)[0].into_turn);
+        outside.end_turn();
+        let next = has(&fake, "inside").await;
+        assert!(fake.modes.lock().unwrap().last().unwrap().sandboxed());
+        assert_eq!(next.sent(), ["inside"]);
+        assert!(outside.steered().is_empty());
+        assert!(outside.shut_down.load(Ordering::SeqCst));
+    }
+}
+
+/// Leaving the sandbox is for one chat and one Full access: a new chat of the
+/// project starts inside, also in Full access.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_chat_never_starts_outside_because_another_left() {
+    let (s, fake, chat) = start(PI, None).await;
+    end(&s, chat, &fake.latest(), "one").await;
+    s.service.set_full_access(chat, true).await.unwrap();
+    s.service.set_leaves_sandbox(chat, true).await.unwrap();
+    for (n, mode) in [(2, Some(Mode::FullAccess)), (3, None)] {
+        let new = s
+            .service
+            .start_chat_in_mode(ProjectId::GENERAL, PI, "another", mode)
+            .await
+            .unwrap();
+        agent(&s, &fake, n).await;
+        assert!(fake.modes.lock().unwrap()[n - 1].sandboxed());
+        assert!(s.chat(new).sandboxed());
+    }
+    assert!(!s.chat(chat).sandboxed(), "the first one still is outside");
 }
 
 /// A switch between Pi and another agent in Full access ends it, with or

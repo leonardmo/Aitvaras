@@ -166,6 +166,7 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
             GlassAction(R.drawable.sym_search, "Find in chat", null) { if (chat.finds) chat.endFind() else chat.find() }
         }
         Column(Modifier.padding(start = 94.dp)) {
+            if (summary?.restricted == true) RestrictedChip(summary, Modifier.padding(top = T.Space.xs), device?.let { { session.act { it.core.liftRestriction(chat.id) } } })
             if (summary?.sandboxed == false) UnsandboxedChip(Modifier.padding(top = T.Space.xs))
             LinkedChats(session, chat)
         }
@@ -175,7 +176,10 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
 
 /** Full access in a chat the user started runs without Aitvaras's sandbox; the header always says so (D31). */
 @Composable
-internal fun UnsandboxedChip(modifier: Modifier = Modifier) = Chip("Outside the sandbox", modifier, R.drawable.sym_gpp_maybe, risky = true, height = 28.dp)
+internal fun UnsandboxedChip(modifier: Modifier = Modifier) = Chip("Outside the sandbox", modifier, R.drawable.sym_gpp_maybe, risky = true, height = HEADER_CHIP)
+
+/** A chip under the chat's name. */
+internal val HEADER_CHIP = 28.dp
 
 /** The chat this one continues, and the ones that continue it. Tap opens them, when this phone has them. */
 @Composable

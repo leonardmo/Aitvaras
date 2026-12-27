@@ -158,6 +158,9 @@ pub struct DraftPick {
     pub device: Option<DraftDevice>,
     /// `None` follows the default.
     pub choice: Option<DraftChoice>,
+    /// `None` starts in the usual mode. The apps never keep Full access: it
+    /// is chosen again after the app was closed.
+    pub mode: Option<ChatMode>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,6 +270,11 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub may_leave_sandbox: bool,
+    /// Only local models may read the chat (local-models.md, "Restricted
+    /// chats"), until the user lifts that. An older peer sends none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub restricted: bool,
     /// A configuration proposal waits for the user, whatever the chat's
     /// turn does. An older peer sends none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -421,6 +429,7 @@ impl From<&ChatRecord> for ChatSummary {
             full_access_open: record.mode == aitvaras_model::Mode::FullAccess
                 && record.full_access_open,
             may_leave_sandbox: record.may_leave_sandbox(),
+            restricted: record.mark.restricted,
             proposal_waits: false,
             stuck: None,
         }

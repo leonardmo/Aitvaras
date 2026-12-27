@@ -25,7 +25,7 @@ public final class AppSession {
     public let updates: UpdatesModel
     /// This Mac's agents, their accounts and sign-ins (#344); `nil` until
     /// the core sent them.
-    private(set) var agents: AgentsView?
+    var agents: AgentsView?
     /// This Mac's agents' usage limits.
     private var usage: [AgentUsage] = []
     public private(set) var activityRetentionRevision: UInt64 = 0
@@ -158,6 +158,7 @@ public final class AppSession {
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
+        drafts.kept = { [weak self] in self?.keptPick($0) ?? $0.pick }
         drafts.load { try await core.drafts() } then: { [weak self] in self?.markLoaded(.drafts) }
         FilePreview.open = { [weak self] path in self?.preview(file: path) }
         FilePreview.watchSpace()
@@ -717,7 +718,30 @@ public final class AppSession {
             }
             return
         }
-        if newChatDefaults[id] != choice { newChatDefaults[id] = choice }
+        useNewChatDefault(choice, in: id)
+    }
+
+    func useNewChatDefault(_ choice: ModelChoice, in id: String) {
+        guard newChatDefaults[id] != choice else { return }
+        let draft = drafts[.newChat(project: id == generalProjectId ? nil : id)]
+        draft.pick = keptPick(draft)
+        newChatDefaults[id] = choice
+        // Which of them it is written for is saved with it.
+        if draft.hasText || !draft.staged.isEmpty { drafts.changed(draft) }
+    }
+
+    /// The draft's pick. What was written for a local model as the default
+    /// stays with it: no cloud agent gets it because the default changed.
+    func keptPick(_ draft: Draft) -> NewChatPick {
+        guard case .newChat(let project) = draft.place, draft.pick.choice == nil,
+            draft.hasText || !draft.staged.isEmpty,
+            let standard = newChatDefault(for: project), standard.agent == .pi
+        else { return draft.pick }
+        let place = newChatPlace(draft.pick, in: project)
+        let shown = newChoice(draft.pick, standard: standard, on: place)
+        var pick = draft.pick
+        if shown.agent == .pi { pick.pick(shown, on: place) }
+        return pick
     }
 
     /// `nil` while it isn't known.
@@ -780,6 +804,12 @@ public final class AppSession {
     func rename(_ chat: String, on place: Place, title: String) {
         guard let target = target(place) else { return }
         run(target) { try await $0.rename(chat: chat, title: title) }
+    }
+
+    /// The user lets cloud models read a restricted chat, after the warning.
+    func liftRestriction(_ chat: String, on place: Place) {
+        guard let target = target(place) else { return }
+        run(target) { try await $0.liftRestriction(chat: chat) }
     }
 
     func setGlyph(_ glyph: String, for chat: String, on place: Place) {

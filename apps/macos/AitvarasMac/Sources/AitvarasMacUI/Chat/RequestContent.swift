@@ -80,6 +80,14 @@ struct RequestContent: Equatable {
         return content
     }
 
+    /// The answer holds for the whole chat: whether it may use sensitive
+    /// memories although it has web access.
+    func forChat(_ whole: Bool) -> RequestContent {
+        var content = self
+        if whole { content.symbol = "lock" }
+        return content
+    }
+
     /// The same request, whose "Always allow" stores only `command`.
     func allowing(_ command: String?) -> RequestContent {
         guard let command else { return self }

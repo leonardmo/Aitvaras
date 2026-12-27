@@ -183,6 +183,11 @@ what's left for this system:
 - `sudo loginctl enable-linger <user>`, so it keeps running while you're
   logged out.
 
+systemd starts the server again after a crash or a failed start. If it stays
+off or your devices can't reach it, `journalctl --user -u aitvarasd` says why.
+An update replaces the server, not its unit file; to get a newer one, run
+`install.sh` from a newer archive.
+
 Then install the agent CLIs for that user (`aitvarasd probe` prints the
 official install command for each missing one) and check:
 
