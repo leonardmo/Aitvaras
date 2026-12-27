@@ -624,3 +624,149 @@ async fn without_names_the_default_model_is_followed() {
     s.service.refresh_models(codex, true).await.unwrap();
     assert!(s.service.newer_model(chat).await.unwrap().is_none());
 }
+
+fn followed(s: &common::Setup, chat: aitvaras_model::ChatId) -> String {
+    s.store
+        .read(|conn| aitvaras_store::chats::model_kind(conn, chat))
+        .unwrap()
+}
+
+/// Both apps send the chat's model along with a new effort. That alone
+/// neither ends the offer nor makes the old version the project's choice.
+#[tokio::test]
+async fn another_effort_keeps_the_offer_and_the_projects_kind() {
+    let launcher = launcher();
+    let list = |ids: &[(&str, &str)]| -> Vec<ModelInfo> {
+        ids.iter()
+            .map(|(id, alias)| ModelInfo {
+                aliases: Some((*alias).to_owned())
+                    .filter(|a| !a.is_empty())
+                    .into_iter()
+                    .collect(),
+                ..model(id, false, &["low", "high"])
+            })
+            .collect()
+    };
+    *launcher.models.lock().unwrap() = list(&[("big-1", "big")]);
+    let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    let chat = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "One", with("big-1", "low"))
+        .await
+        .unwrap();
+    *launcher.models.lock().unwrap() = list(&[("big-2", "big"), ("big-1", "")]);
+    s.service.refresh_models(CLAUDE, true).await.unwrap();
+
+    s.service.set_model(chat, "big-1", "high").await.unwrap();
+    assert_eq!(s.chat(chat).effort, "high");
+    let offer = s.service.newer_model(chat).await.unwrap();
+    assert_eq!(offer.map(|model| model.id).as_deref(), Some("big-2"));
+    assert_eq!(remembered(&s), "big");
+}
+
+/// A chat that follows a kind and loses its version goes to the kind's
+/// newest model, not to whatever the CLI's default is.
+#[tokio::test]
+async fn a_retired_version_is_replaced_within_its_kind() {
+    let launcher = launcher();
+    *launcher.models.lock().unwrap() = vec![
+        ModelInfo {
+            aliases: vec!["big".into()],
+            ..model("big-1", true, &[])
+        },
+        ModelInfo {
+            aliases: vec!["small".into()],
+            ..model("small-1", false, &[])
+        },
+    ];
+    let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    let chat = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "One", with("small-1", ""))
+        .await
+        .unwrap();
+    *launcher.models.lock().unwrap() = vec![
+        ModelInfo {
+            aliases: vec!["big".into()],
+            ..model("big-1", true, &[])
+        },
+        ModelInfo {
+            aliases: vec!["small".into()],
+            ..model("small-2", false, &[])
+        },
+    ];
+    s.service.refresh_models(CLAUDE, true).await.unwrap();
+    s.service.replace_retired_model(chat).await.unwrap();
+    assert_eq!(s.chat(chat).model, "small-2");
+    assert_eq!(followed(&s, chat), "small");
+    assert_eq!(remembered(&s), "small", "nobody chose anything");
+}
+
+/// A chat started on a second account follows its kind, but isn't what the
+/// project's next chats start with, like its agent.
+#[tokio::test]
+async fn a_start_on_a_second_account_leaves_the_projects_model() {
+    use aitvaras_chat::Backend;
+    let launcher = launcher();
+    *launcher.models.lock().unwrap() =
+        kinds(&[("big-1", "big", false), ("small-1", "small", false)]);
+    let s = setup(launcher.clone()).await;
+    s.store
+        .write(|ctx| {
+            aitvaras_store::accounts::add(ctx, "claude", "", "unused")?;
+            aitvaras_store::accounts::add(ctx, "claude", "Work", "b2")
+        })
+        .await
+        .unwrap();
+    let work = Backend::parse("claude@b2").unwrap();
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    s.service.refresh_models(work.clone(), false).await.unwrap();
+    s.service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "One", with("small-1", ""))
+        .await
+        .unwrap();
+    assert_eq!(remembered(&s), "small");
+    let other = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, work, "Two", with("big-1", ""))
+        .await
+        .unwrap();
+    assert_eq!(followed(&s, other), "big");
+    assert_eq!(remembered(&s), "small");
+}
+
+/// Another agent picked for the chat follows its kind too, and while it
+/// waits for its turn the chip is about the switch, not about a newer model.
+#[tokio::test]
+async fn a_picked_agent_follows_and_offers_nothing_while_it_waits() {
+    let launcher = launcher();
+    *launcher.models.lock().unwrap() = kinds(&[("big-1", "big", false)]);
+    let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    s.service
+        .refresh_models(AgentKind::Codex, false)
+        .await
+        .unwrap();
+    let chat = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "One", with("big-1", ""))
+        .await
+        .unwrap();
+    s.wait_until("the launch", |_| (launcher.launched() == 1).then_some(()))
+        .await;
+    s.service.keep_model(chat).await.unwrap();
+    s.service
+        .set_agent(chat, AgentKind::Codex, "big-1", "")
+        .await
+        .unwrap();
+    assert_eq!(followed(&s, chat), "big");
+    *launcher.models.lock().unwrap() = kinds(&[("big-2", "big", false), ("big-1", "", true)]);
+    s.service
+        .refresh_models(AgentKind::Codex, true)
+        .await
+        .unwrap();
+    assert!(s.chat(chat).switch_pending());
+    assert!(s.service.newer_model(chat).await.unwrap().is_none());
+}

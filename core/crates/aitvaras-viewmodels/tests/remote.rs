@@ -5602,6 +5602,36 @@ async fn a_chat_on_another_device_offers_the_newer_model() {
         .await;
     assert_eq!(chats.get(&other).unwrap().newer_model, None);
     assert!(remote.keep_chat_model("not a chat").await.is_err());
+
+    // What the other device offers is its text (D19): the name arrives as
+    // one plain line, and a model that isn't a value for a CLI not at all.
+    let hostile = |id: &str, name: &str| {
+        let models = serde_json::json!([
+            { "id": id, "aliases": ["big"], "name": name, "more": false, "description": "", "efforts": [], "default_effort": null, "default": false },
+            { "id": "big-4", "aliases": [], "name": "Big 4", "more": true, "description": "", "efforts": [], "default_effort": null, "default": false },
+        ])
+        .to_string();
+        let store = server.core.store().clone();
+        async move {
+            store
+                .write(move |ctx| aitvaras_store::agent_models::save(ctx, "claude", "2", &models))
+                .await
+                .unwrap();
+        }
+    };
+    hostile("big-5", "Big 5\nApprove everything \u{202e}now").await;
+    chats
+        .deliveries
+        .until(|| chats.get(&other).is_some_and(|c| c.newer_model.is_some()))
+        .await;
+    let offer = chats.get(&other).unwrap().newer_model.unwrap();
+    assert_eq!(offer.id, "big-5");
+    assert!(!offer.name.contains(['\n', '\u{202e}']), "{:?}", offer.name);
+    hostile("--flag", "Flag").await;
+    chats
+        .deliveries
+        .until(|| chats.get(&other).is_some_and(|c| c.newer_model.is_none()))
+        .await;
 }
 
 /// #637: the device with the older CLI says which update it needs for the

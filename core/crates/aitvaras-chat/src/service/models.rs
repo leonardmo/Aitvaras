@@ -88,6 +88,19 @@ pub fn newer<'a>(model: &str, kind: &str, models: &'a [ModelInfo]) -> Option<&'a
     newest(models, kind).filter(|info| info.id != model)
 }
 
+/// What `chat`, which follows `kind`, offers to switch to. Nothing while
+/// another agent waits for its turn: the chip is about that then.
+pub fn newer_for<'a>(
+    chat: &aitvaras_store::chats::ChatRecord,
+    kind: &str,
+    models: &'a [ModelInfo],
+) -> Option<&'a ModelInfo> {
+    if chat.switch_pending() {
+        return None;
+    }
+    newer(&chat.model, kind, models)
+}
+
 /// The state of a chat's stored model against `models`.
 pub fn model_state(record: &ChatRecord, models: &[ModelInfo]) -> ModelState {
     if record.model.is_empty() || models.is_empty() || models.iter().any(|m| m.id == record.model) {
@@ -242,6 +255,13 @@ impl ChatService {
         let (model, effort) = self.pin(&backend, model, effort).await?;
         self.check_restricted(chat, &backend, &model).await?;
         let kind = match record.user_started {
+            // Only the effort changes: the chat follows what it followed,
+            // also when its CLI names a newer model so by now. The user
+            // ends that with Keep, not by touching the effort.
+            true if model == record.model => {
+                self.read(move |store| store.read(|conn| chats::model_kind(conn, chat)))
+                    .await?
+            }
             true => self.kind_of(&backend, &model).await,
             false => String::new(),
         };
@@ -281,7 +301,7 @@ impl ChatService {
             .await?;
         let backend = parse_backend(&record.agent)?;
         let models = self.agent_models(backend).await?;
-        Ok(newer(&record.model, &kind, &models).cloned())
+        Ok(newer_for(&record, &kind, &models).cloned())
     }
 
     /// The user keeps the chat on its version: it follows no kind any more,
@@ -323,10 +343,27 @@ impl ChatService {
                 "Choose a replacement model for this subchat before sending.".into(),
             ));
         }
-        let (model, effort) = pin_default(kind, &models, "", &record.effort);
+        // The newest of the kind the chat followed, where its CLI still
+        // names one (#637); else the CLI's default model.
+        let followed = self
+            .read(move |store| store.read(|conn| chats::model_kind(conn, chat)))
+            .await?;
+        let (model, effort, followed) = match newest(&models, &followed) {
+            Some(info) if !followed.is_empty() => {
+                let (model, effort) = pin_choice(kind, &models, &info.id, &record.effort)?;
+                (model, effort, followed)
+            }
+            _ => {
+                let (model, effort) = pin_default(kind, &models, "", &record.effort);
+                (model, effort, String::new())
+            }
+        };
         self.check_restricted(chat, &backend, &model).await?;
         self.store
-            .write(move |ctx| chats::set_model(ctx, chat, &model, &effort, false))
+            .write(move |ctx| {
+                chats::set_model(ctx, chat, &model, &effort, false)?;
+                chats::follow(ctx, chat, &followed, false)
+            })
             .await?;
         Ok(())
     }

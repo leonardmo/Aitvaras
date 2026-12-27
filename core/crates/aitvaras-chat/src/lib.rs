@@ -48,7 +48,7 @@ pub use service::{
     MAX_MESSAGE_BYTES, ModelState, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL, QueueHold, Returned,
     Reviewing, RunningChat, SENSITIVE_TOOL, SendTiming, SensitiveQuestion, Sent, Sibling,
     StartOptions, Stuck, StuckKind, ToolReview, TurnContext, Under, WorktreeRemoval,
-    backend_sessions, general_folder, handover_state, model_state, newer, ordered_files,
+    backend_sessions, general_folder, handover_state, model_state, newer, newer_for, ordered_files,
     parse_agent, parse_backend, pin_choice, pin_default, short_id,
 };
 pub use title::placeholder_title;

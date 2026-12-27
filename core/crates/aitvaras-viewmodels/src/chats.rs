@@ -358,11 +358,18 @@ pub struct ChatModel {
     pub is_default: bool,
     /// Listed under "More" (older or less common models).
     pub more: bool,
+    /// The name its CLI offers it under as the newest of a kind (#637). A
+    /// default model in the settings is kept as this name, so an app finds
+    /// a setting's model by its id or by this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub kind: Option<String>,
 }
 
 impl From<aitvaras_agents::ModelInfo> for ChatModel {
     fn from(model: aitvaras_agents::ModelInfo) -> Self {
         ChatModel {
+            kind: model.kind().map(str::to_owned),
             id: model.id,
             name: model.name,
             description: model.description,
@@ -518,10 +525,6 @@ impl Newer {
         let Some(kind) = self.kinds.get(&record.id) else {
             return Ok(None);
         };
-        // While another agent waits for its turn, the chip is about that.
-        if record.switch_pending() {
-            return Ok(None);
-        }
         if !self.lists.contains_key(&record.agent) {
             let models = aitvaras_store::agent_models::get(conn, &record.agent)?
                 .and_then(|stored| serde_json::from_str(&stored.models).ok())
@@ -530,7 +533,7 @@ impl Newer {
         }
         let models = self.lists.get(&record.agent).map_or(&[][..], Vec::as_slice);
         Ok(
-            aitvaras_chat::newer(&record.model, kind, models).map(|model| NewerModel {
+            aitvaras_chat::newer_for(record, kind, models).map(|model| NewerModel {
                 id: model.id.clone(),
                 name: model.name.clone(),
             }),

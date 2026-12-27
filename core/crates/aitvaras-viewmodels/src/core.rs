@@ -3465,6 +3465,20 @@ async move {
                 return info.kind().unwrap_or(model).to_owned();
             }
         }
+        // A device without the CLIs (a phone) picks from another's list.
+        if let Some(mesh) = self.link.get() {
+            for device in mesh.client.paired() {
+                for kind in [
+                    aitvaras_agents::AgentKind::Claude,
+                    aitvaras_agents::AgentKind::Codex,
+                ] {
+                    let offered = mesh.client.offered(&device, kind);
+                    if let Some(info) = offered.models.iter().find(|info| info.id == model) {
+                        return info.kind().unwrap_or(model).to_owned();
+                    }
+                }
+            }
+        }
         model.to_owned()
     }
 
