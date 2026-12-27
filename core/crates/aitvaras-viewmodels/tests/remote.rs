@@ -164,6 +164,8 @@ enum Intercept {
     Record(Arc<Mutex<Vec<Vec<u8>>>>),
     /// The same, and each request waits this many milliseconds.
     Slow(Arc<Mutex<Vec<Vec<u8>>>>, Arc<std::sync::atomic::AtomicU64>),
+    /// Nothing; its model servers are reached through this.
+    Models(Arc<dyn aitvaras_models::Network>),
 }
 
 /// [`peer`] with its own status and the models its fake CLI lists,
@@ -197,6 +199,9 @@ async fn peer_with(
         program: "/nonexistent/aitvaras-mcp".into(),
         args: vec![],
     });
+    if let Intercept::Models(network) = &intercept {
+        config.model_network = Some(network.clone());
+    }
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
     if !models.is_empty() {
         *launcher.models.lock().unwrap() = models;
@@ -5225,6 +5230,88 @@ async fn a_message_from_another_device_goes_into_the_running_turn() {
     assert_eq!(agent.sent(), ["Hello"], "no turn of its own");
 }
 
+/// Reaches model servers at once. While `hold` is set, the next one is
+/// reached only when the test says so, and the round can't notice anything
+/// in between: it goes on in the same step.
+#[derive(Debug)]
+struct Reaching {
+    hold: std::sync::atomic::AtomicBool,
+    held: mpsc::UnboundedSender<()>,
+    go: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+#[async_trait]
+impl aitvaras_models::Network for Reaching {
+    async fn addresses(&self, _: &str, _: u16) -> std::io::Result<Vec<std::net::IpAddr>> {
+        Ok(Vec::new())
+    }
+    async fn connect(&self, at: std::net::SocketAddr) -> std::io::Result<std::net::SocketAddr> {
+        if self.hold.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.held.send(()).unwrap();
+            let go = self.go.lock().unwrap();
+            go.recv_timeout(Duration::from_secs(20)).unwrap();
+        }
+        Ok(at)
+    }
+    async fn identity(&self, _: std::net::IpAddr) -> Option<String> {
+        None
+    }
+}
+
+/// A round that has just reached a model server when its viewer loses the
+/// permission sends that server nothing more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_round_ends_where_it_is_when_the_permission_is_withdrawn() {
+    let models = aitvaras_testkit::model_server::FakeModelServer::start().await;
+    models.plain(&["x"]);
+    let (held, mut is_held) = mpsc::unbounded_channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    let network = Arc::new(Reaching {
+        hold: false.into(),
+        held,
+        go: Mutex::new(wait),
+    });
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let reaching = Intercept::Models(network.clone());
+    let info = Arc::new(Info("server"));
+    let server = peer_with(&net, 1, true, None, window, info, Vec::new(), reaching).await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _page = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    wait_on(&mut rx, || details.lock().unwrap().is_some()).await;
+
+    // The round for the server that is added stops right at it.
+    network
+        .hold
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    remote
+        .add_model_server("Mine", &models.address())
+        .await
+        .unwrap();
+    let reached = tokio::time::timeout(Duration::from_secs(20), is_held.recv()).await;
+    reached.expect("a round begins").unwrap();
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    go.send(()).unwrap();
+    // Nothing tells of a connection that never comes, so it gets time to.
+    for _ in 0..50 {
+        assert_eq!(models.connections(), 0, "asked: {:?}", models.asked());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// The model servers of a paired device show on its page and change from
 /// here, its own user's word for one included (#511). A device that may not
 /// use it sees and changes none.
@@ -5281,6 +5368,7 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
     // What was sent before that still arrives.
     models.settled().await;
     let asked = models.asked().len();
+    let connected = models.connections();
     *details.lock().unwrap() = None;
     let (tx, mut rx) = mpsc::unbounded_channel();
     let _device = remote.subscribe_device(Arc::new(DeviceFeed {
@@ -5292,6 +5380,7 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
     // Nothing tells of a request that never comes, so it gets time to.
     for _ in 0..50 {
         assert_eq!(models.asked().len(), asked);
+        assert_eq!(models.connections(), connected);
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     // Let in again with the page open, they are asked at once.

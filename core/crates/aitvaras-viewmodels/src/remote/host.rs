@@ -1162,9 +1162,12 @@ async fn device_screen(
                 .await;
                 if matches!(may_use, Ok(Ok(true))) {
                     // Nor does the rest of a round once it's one of those.
+                    // The withdrawal comes first: polled after it, the
+                    // round would still take its next step.
                     tokio::select! {
-                        _ = servers.refresh(true) => {}
+                        biased;
                         () = withdrawn => {}
+                        _ = servers.refresh(true) => {}
                     }
                 }
                 tokio::select! {

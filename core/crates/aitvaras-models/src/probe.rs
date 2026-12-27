@@ -180,7 +180,15 @@ impl<T> Answer<T> {
 
 /// Asks the server which models it has.
 pub async fn probe(address: &ServerAddress, reached: &Reached) -> Result<Found, ProbeError> {
-    let client = client(address, reached, TIMEOUT).map_err(|_| ProbeError::NoList)?;
+    // Building it takes a while. Off this task, a caller that stops the
+    // round meanwhile gets its turn before anything is sent.
+    let building = {
+        let (address, reached) = (address.clone(), reached.clone());
+        tokio::task::spawn_blocking(move || client(&address, &reached, TIMEOUT))
+    };
+    let Ok(Ok(client)) = building.await else {
+        return Err(ProbeError::NoList);
+    };
     let ask = Asker { client, address };
     let (ollama, llama, studio, plain) = tokio::join!(
         ollama(&ask),

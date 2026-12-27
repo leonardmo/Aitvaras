@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
@@ -37,6 +37,8 @@ impl std::fmt::Debug for OnLoad {
 #[derive(Debug, Default)]
 struct Chatting {
     how: Mutex<Chats>,
+    /// Connections so far, whether or not a request came on them.
+    connections: AtomicUsize,
     /// Every chat request's body.
     bodies: Mutex<Vec<Value>>,
     /// Chats and loads that hung and whose client is gone.
@@ -122,6 +124,12 @@ impl FakeModelServer {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// How many connections came so far, those without a request and those
+    /// of [`FakeModelServer::settled`] included.
+    pub fn connections(&self) -> usize {
+        self.chats.connections.load(Ordering::SeqCst)
     }
 
     /// Returns once every request that was on its way is answered or gone,
@@ -215,6 +223,7 @@ async fn serve(
         };
         // Counted in the order they came, before any is read.
         others.send_modify(|open| *open += 1);
+        chats.connections.fetch_add(1, Ordering::SeqCst);
         let one = Open(others.clone());
         let answer = answer(stream, routes.clone(), asked.clone(), chats.clone(), one);
         open.spawn(answer);
