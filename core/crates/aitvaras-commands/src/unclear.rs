@@ -6,47 +6,134 @@
 
 use tree_sitter::Node;
 
+use crate::scan::is_shell;
 use crate::split::{self, Redirect};
 use crate::words::{children, text};
 
-/// Programs that only pass on text, whatever their arguments. After the start
-/// of a here-document they hide nothing.
+/// Programs that only pass on text. After the start of a here-document they
+/// hide nothing.
 const HARMLESS: &[&str] = &["cat", "echo", "grep", "head", "tail", "wc"];
 
 /// Whether something about a redirect or a here-document of this script isn't
 /// certain.
 pub(crate) fn is_unclear(root: Node<'_>, source: &str) -> bool {
+    let mut redirects = false;
+    // What the grammar gave up on. Behind a redirect it can be anywhere:
+    // `X=$(a) 2>b; c` loses the `;`.
+    let mut errors = false;
     let mut open = vec![root];
     while let Some(node) = open.pop() {
         let below = children(node);
-        let lost = match node.kind() {
-            "ERROR" => text(node, source).contains(['<', '>']),
-            "file_redirect" => has_more(node, source),
+        match node.kind() {
+            "ERROR" => {
+                errors = true;
+                redirects |= text(node, source).contains(['<', '>']);
+            }
+            "file_redirect" => {
+                redirects = true;
+                if has_more(node, source) {
+                    return true;
+                }
+            }
+            "herestring_redirect" => redirects = true,
+            "command" if runs_on(&below, source) => return true,
             "heredoc_redirect" => {
-                let mixed = below.iter().any(|child| match child.kind() {
-                    "file_redirect" => has_more(*child, source),
-                    "heredoc_start" | "heredoc_body" | "heredoc_end" => false,
-                    // What the grammar does place there.
-                    "pipeline" | "list" | "command" | "comment" | "redirected_statement" => {
-                        child.has_error()
-                    }
-                    _ => true,
-                });
-                if mixed && is_harmless(node, source) {
-                    // Nothing else on this line counts either.
-                    open.extend(below.into_iter().filter(|b| b.kind() == "heredoc_body"));
+                redirects = true;
+                let body = below.iter().find(|child| child.kind() == "heredoc_body");
+                if body.is_some_and(|body| hides_commands(node, *body, source))
+                    || feeds_shell(node, source)
+                {
+                    return true;
+                }
+                if is_harmless(node, source) {
+                    // Nothing else on this line counts.
+                    open.extend(body.copied());
                     continue;
                 }
-                mixed
+                // Anything but what the grammar does place there.
+                if below.iter().any(|child| {
+                    !matches!(
+                        child.kind(),
+                        "file_redirect"
+                            | "heredoc_start"
+                            | "heredoc_body"
+                            | "heredoc_end"
+                            | "pipeline"
+                            | "list"
+                            | "command"
+                            | "comment"
+                            | "redirected_statement"
+                    )
+                }) {
+                    return true;
+                }
             }
-            _ => false,
-        };
-        if lost {
-            return true;
+            _ => {}
         }
         open.extend(below);
     }
-    false
+    redirects && errors
+}
+
+/// Whether a program's words after a redirect belong to the redirect
+/// (`>$dir/a$i.txt x`) or to the next line (`X=1 >log`, then another one).
+fn runs_on(parts: &[Node<'_>], source: &str) -> bool {
+    let is_redirect = |node: &Node<'_>| node.kind().ends_with("_redirect");
+    parts.windows(2).any(|pair| {
+        let [redirect, next] = pair else { return false };
+        let between = source
+            .get(redirect.end_byte()..next.start_byte())
+            .unwrap_or_default();
+        is_redirect(redirect)
+            && !is_redirect(next)
+            && (between.is_empty() || between.replace("\\\n", "").contains('\n'))
+    })
+}
+
+/// Whether the shell runs something in a here-document's body that the grammar
+/// left as text: a substitution, where the end mark isn't quoted.
+fn hides_commands(document: Node<'_>, body: Node<'_>, source: &str) -> bool {
+    let quoted = children(document)
+        .into_iter()
+        .find(|child| child.kind() == "heredoc_start")
+        .is_some_and(|start| text(start, source).contains(['\'', '"', '\\']));
+    if quoted {
+        return false;
+    }
+    let mut at = body.start_byte();
+    let mut left = String::new();
+    for child in children(body) {
+        if child.kind().ends_with("expansion") || child.kind() == "command_substitution" {
+            left.push_str(source.get(at..child.start_byte()).unwrap_or_default());
+            // Keeps what stands before and after it apart.
+            left.push(' ');
+            at = child.end_byte();
+        }
+    }
+    left.push_str(source.get(at..body.end_byte()).unwrap_or_default());
+    let left = left
+        .replace("\\\\", "")
+        .replace("\\`", "")
+        .replace("\\$", "");
+    left.contains('`') || left.contains("$(")
+}
+
+/// Whether a here-document's program, other than `cat`, is piped into a shell
+/// on the same line. The grammar doesn't join the two.
+fn feeds_shell(document: Node<'_>, source: &str) -> bool {
+    let piped = children(document)
+        .into_iter()
+        .filter(|child| child.kind() == "pipeline")
+        .any(|child| {
+            text(child, source)
+                .split_whitespace()
+                .any(|word| is_shell(word.rsplit('/').next().unwrap_or(word)))
+        });
+    let program = document
+        .parent()
+        .and_then(|statement| statement.child_by_field_name("body"))
+        .and_then(|body| text(body, source).split_whitespace().next());
+    piped && program != Some("cat")
 }
 
 /// Whether a redirect holds more than where it goes: words of the program, or
@@ -56,7 +143,6 @@ fn has_more(redirect: Node<'_>, source: &str) -> bool {
     for child in children(redirect) {
         match child.kind() {
             "file_descriptor" => {}
-            "ERROR" => return true,
             // `>$dir/a$i` comes in several parts, all of one word.
             _ if end.is_some_and(|end| end != child.start_byte()) => return true,
             _ => end = Some(child.end_byte()),
@@ -78,18 +164,17 @@ fn is_harmless(document: Node<'_>, source: &str) -> bool {
         return false;
     };
     let line = rest.lines().next().unwrap_or_default();
-    // A line that goes on isn't seen whole.
-    if line.ends_with('\\') {
-        return false;
-    }
     split::commands(&format!("true {line}")).is_some_and(|commands| {
         commands.iter().enumerate().all(|(at, command)| {
             command.redirects.iter().all(goes_nowhere)
                 && match command.words.as_slice() {
                     // No words for the program with the here-document.
-                    [name] if at == 0 => name.text == "true",
-                    [name, ..] if at > 0 => {
-                        name.is_fixed() && HARMLESS.contains(&name.text.as_str())
+                    [_] if at == 0 => true,
+                    [name, args @ ..] if at > 0 => {
+                        name.is_fixed()
+                            && HARMLESS.contains(&name.text.as_str())
+                            // No file outside the project.
+                            && args.iter().all(|arg| arg.is_fixed() && !arg.text.contains('/'))
                     }
                     _ => false,
                 }

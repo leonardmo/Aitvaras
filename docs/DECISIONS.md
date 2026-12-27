@@ -582,7 +582,8 @@ command comes with something they can judge.
   because it can't be undone and reaches past the device: force-pushing,
   deleting a branch or tag on a remote, and pushing rewritten history. So does
   a command that can't be fully checked: a redirect or a here-document in it is
-  written so that the rules could miss a part. They don't guess at it. A
+  written so that the rules could miss a part. They don't guess at it; only what
+  the strict check for reads fully understands still runs. A
   fixed rule never misses what it lists; the reviewer covers what no rule
   can see.
 - **With the reviewer turned off** Auto falls back to the rules: each part of a

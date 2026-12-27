@@ -646,8 +646,8 @@ that of the project used last.
     project folder".
   - "Can't be fully checked" stands on a command with a redirect or a
     here-document written so that the rules could miss a part of it, such as
-    `rm 2>/dev/null -rf x`. It always asks, in Auto too, and can't be on Pi's
-    list of allowed commands.
+    `rm 2>/dev/null -rf x`. It always asks, in Auto too, unless it certainly
+    only reads, and can't be on Pi's list of allowed commands.
   - A finished turn's summary counts them in one quiet line, without the
     commands. Red there is only what the reviewer would have stopped, and
     commands with a warning that failed. A command the reviewer would have

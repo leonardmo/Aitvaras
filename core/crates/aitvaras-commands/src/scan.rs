@@ -90,11 +90,8 @@ impl<'a> Scan<'a> {
             self.found.insert(CommandWarning::OtherComputer(computer));
         }
         Found {
-            // A `cd` may have lost its words.
-            cwd: self
-                .cwd
-                .filter(|_| !self.found.contains(&CommandWarning::Unclear)),
             warnings: self.found.into_iter().collect(),
+            cwd: self.cwd,
             always_asks: self.always_asks,
         }
     }
