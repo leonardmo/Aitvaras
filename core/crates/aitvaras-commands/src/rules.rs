@@ -299,12 +299,11 @@ impl Scan<'_> {
             "ssh" => {
                 let rest = after_options(args, "BbcDEeFIiJLlmOopQRSWw");
                 if let Some((_host, command)) = rest.split_first() {
-                    if self.place.folder.is_some() {
-                        self.warn(OutsideProject);
-                    }
                     // Its paths are the other machine's.
                     let here = self.cwd.take();
+                    let elsewhere = self.enter_ssh();
                     self.joined(command);
+                    self.elsewhere = elsewhere;
                     self.cwd = here;
                 }
             }

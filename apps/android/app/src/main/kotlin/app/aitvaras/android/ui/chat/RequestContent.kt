@@ -16,7 +16,7 @@ import org.json.JSONTokener
 data class RequestContent(
     @param:DrawableRes val symbol: Int,
     val title: String,
-    /** One secondary line: the agent's own reason, or the place. */
+    /** One secondary line: what it is about, such as the file. */
     val reason: String? = null,
     /** The whole command, in its terminal. */
     val command: String? = null,
@@ -36,7 +36,21 @@ data class RequestContent(
     val always: String = "Always allow in this project",
     /** The one command it would store instead, exactly as it is stored (#543). The card shows it whole. */
     val alwaysCommand: String? = null,
+    /** Why the agent wants to run a command, in its own words. A claim: the card marks it as one (D19). */
+    val said: String? = null,
 ) {
+    /** The command and the reason as the card shows them. */
+    fun shown(all: Boolean): Pair<String?, String?> =
+        if (all) command to said else command?.let { cut(it, MOST_OF_COMMAND) ?: it } to said?.let { cut(it, MOST_OF_REASON) ?: it }
+
+    /** What the button that shows the rest says; null when nothing is cut. */
+    val more: String?
+        get() {
+            if (shown(all = false) == (command to said)) return null
+            val lines = command?.split('\n')?.size ?: 0
+            return if (lines > MOST_LINES) "Show all $lines lines" else "Show all"
+        }
+
     /** The same request, whose "Always allow" stores only [command]. */
     fun allowing(command: String?): RequestContent {
         val shown = visible(command ?: return this)
@@ -49,6 +63,22 @@ data class RequestContent(
     val risky get() = alwaysRisky || warnings.isNotEmpty() || stopped != null
 
     companion object {
+        /** How much of a command and of a reason shows before Show all. */
+        private const val MOST_LINES = 3
+        private const val MOST_OF_COMMAND = 200
+        private const val MOST_OF_REASON = 160
+
+        /** The start of a longer text; null when it shows whole. */
+        private fun cut(text: String, most: Int): String? {
+            val lines = text.split('\n').take(MOST_LINES).joinToString("\n")
+            val start = if (lines.codePointCount(0, lines.length) > most) lines.substring(0, lines.offsetByCodePoints(0, most)) else lines
+            return if (start.length < text.length) start.trimEnd() + "…" else null
+        }
+
+        /** Line breaks and other gaps become one space, so a reason can't set itself apart from the card. */
+        private fun oneLine(text: String): String? =
+            text.split(Regex("[\\s\\p{Z}\u0085]+")).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { null }?.let(::visible)
+
         /** What the list can't promise; Settings says it too. */
         const val LIST_NOTE = "It can still do anything the sandbox allows: the agent can change the files it runs."
 
@@ -89,18 +119,18 @@ data class RequestContent(
                 rest.remove("command")
                 // Both keys at once is odd: the second one stays in the detail.
                 if (line == commandLine(rest["cmd"])) rest.remove("cmd")
-                var reason: String? = null
+                var said: String? = null
                 for (key in listOf("reason", "description")) {
                     val text = rest[key] as? String
-                    if (reason == null && !text.isNullOrEmpty() && '\n' !in text) {
-                        reason = visible(text)
+                    if (said == null && text != null) {
+                        said = oneLine(text) ?: continue
                         rest.remove(key)
                     }
                 }
                 return RequestContent(
                     symbol = if (outside) R.drawable.sym_gpp_maybe else if (withHosts) R.drawable.sym_language else R.drawable.sym_terminal,
                     title = if (outside) OUTSIDE_TITLE else if (withHosts) plain else "Run a command",
-                    reason = reason, command = visible(line), detail = lines(rest), warnings = warnings,
+                    said = said, command = visible(line), detail = lines(rest), warnings = warnings,
                     alwaysRisky = outside, stopped = stopped,
                     always = when (hosts.size) {
                         0 -> "Always allow in this project"

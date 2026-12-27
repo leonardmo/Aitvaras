@@ -15510,10 +15510,16 @@ data class TurnActivity (
     var `commands`: kotlin.UInt = 0u 
     , 
     /**
-     * What deserved a second look (D30, D33): one line per call that ran
-     * with a warning.
+     * What needs a look (D30, D33): a call the reviewer would have stopped,
+     * and commands with a warning that failed.
      */
     var `alerts`: List<kotlin.String> = listOf() 
+    , 
+    /**
+     * The other commands with a warning, counted in one line: "2 commands
+     * deleted files, 1 ran on another computer".
+     */
+    var `warned`: kotlin.String? = null 
     , 
     /**
      * Memories it saved, changed or moved to the trash.
@@ -15557,6 +15563,7 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterSequenceTypeCheckResult.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterOptionalTypeTurnStuck.read(buf),
         )
@@ -15580,6 +15587,7 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterSequenceTypeCheckResult.allocationSize(value.`checks`) +
             FfiConverterUInt.allocationSize(value.`commands`) +
             FfiConverterSequenceString.allocationSize(value.`alerts`) +
+            FfiConverterOptionalString.allocationSize(value.`warned`) +
             FfiConverterUInt.allocationSize(value.`memories`) +
             FfiConverterOptionalTypeTurnStuck.allocationSize(value.`stuck`)
     )
@@ -15602,6 +15610,7 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterSequenceTypeCheckResult.write(value.`checks`, buf)
             FfiConverterUInt.write(value.`commands`, buf)
             FfiConverterSequenceString.write(value.`alerts`, buf)
+            FfiConverterOptionalString.write(value.`warned`, buf)
             FfiConverterUInt.write(value.`memories`, buf)
             FfiConverterOptionalTypeTurnStuck.write(value.`stuck`, buf)
     }

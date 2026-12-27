@@ -399,7 +399,9 @@ enum TranscriptLayouts {
                     actions.approve(cardId, true)
                 }, at: 0)
             }
-            return card(.init(request: request, buttons: buttons), inputs)
+            var content = CardContent(request: request, buttons: buttons)
+            (content.showsAll, content.toggleAll) = (expanded, toggle)
+            return card(content, inputs)
         case .plan(let request, let plan, let answered, let actionable):
             return card(CardContent(
                 symbol: "list.bullet", title: "Plan",

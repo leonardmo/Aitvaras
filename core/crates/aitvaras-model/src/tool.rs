@@ -245,8 +245,8 @@ pub trait Tool: Send + Sync + fmt::Debug {
         Vec::new()
     }
 
-    /// Why the Auto reviewer can't judge this call, for the card of a call
-    /// that always asks (D33). It never changes what the policy decides,
+    /// Why nothing could check this call, neither the fixed rules (D30) nor
+    /// the Auto reviewer (D33), for its card in any mode. It never changes what the policy decides,
     /// except that such a card offers no project grant.
     fn unreviewed(&self) -> Option<String> {
         None
@@ -263,6 +263,13 @@ pub trait Tool: Send + Sync + fmt::Debug {
     /// for a tool that always asks, unless it is one the mode itself runs.
     fn asks_in_full_access(&self) -> bool {
         self.definition().always_asks
+    }
+
+    /// Whether "Always allow" on this call's card stores something that lets
+    /// a later call run. Not for a tool that always asks, unless what is
+    /// stored counts elsewhere: a connection between chats, or a host.
+    fn remembers(&self) -> bool {
+        !self.definition().always_asks
     }
 
     /// A trusted gateway tool that only records a draft for the user to

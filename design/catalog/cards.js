@@ -7,10 +7,10 @@ const btn = (label, kind = 'secondary') => `<button class="btn ${kind}">${label}
 
 // Every card: a tile and a headline, what it is about, then a foot with the
 // answer. `tone`: needs (waits for you), risk (and is dangerous), done, quiet.
-export const card = (iconName, title, body, actions = '', { tone = 'needs', sub = '', cls = '' } = {}) => {
+export const card = (iconName, title, body, actions = '', { tone = 'needs', sub = '', says = '', cls = '' } = {}) => {
   const waits = tone === 'needs' || tone === 'risk';
   return `<div class="card ask ${waits ? 'needs needs-row' : ''} ${tone === 'risk' ? 'risky' : ''} ${cls}" ${waits ? 'aria-label="Needs you"' : ''}>
-    <div class="ask-head"><span class="ask-tile ${tone}">${ic(iconName, 17)}</span><div class="ask-title"><b>${title}</b>${sub ? `<span>${sub}</span>` : ''}</div></div>
+    <div class="ask-head"><span class="ask-tile ${tone}">${ic(iconName, 17)}</span><div class="ask-title">${says ? `<span class="ask-wants">${sub ? `${title}. ${sub}` : title}</span><b>“${says}”</b><span>In the agent’s words, not checked</span>` : `<b>${title}</b>${sub ? `<span>${sub}</span>` : ''}`}</div></div>
     ${body ? `<div class="ask-body">${body}</div>` : ''}
     ${actions ? `<div class="ask-foot">${actions}</div>` : ''}</div>`;
 };
@@ -22,7 +22,9 @@ const listNote = (text) => `<div class="ask-note">${ic('list', 14)}<span>Always 
 export const approve = () => btn('Reject') + btn('Approve', 'primary');
 
 // A command in its terminal; what makes it risky hangs on the bottom edge.
-export const command = (text, warnings = []) => `<div class="ask-cmd ${warnings.length ? 'warned' : ''}"><div class="terminal"><div class="cmd"><span class="prompt">$</span> ${text}</div></div>${warnings.length ? caution(warnings.join(', ')) : ''}</div>`;
+export const command = (text, warnings = [], more = '') => `<div class="ask-cmd ${warnings.length ? 'warned' : ''}"><div class="terminal"><div class="cmd"><span class="prompt">$</span> ${text}</div></div>${more ? `<div class="ask-more">${more}</div>` : ''}${warnings.length ? caution(warnings.join(', ')) : ''}</div>`;
+// Longer than three lines: the start, and the rest on a click. The warning stays.
+export const longCommand = (ui, lines, warnings = []) => command((ui.showAll ? lines : lines.slice(0, 3)).join('<br>') + (ui.showAll ? '' : '…'), warnings, `<button class="btn plain sm" data-ui="showAll:${ui.showAll ? '' : 1}">${ui.showAll ? 'Show less' : `Show all ${lines.length} lines`}</button>`);
 export const caution = (text) => `<div class="ask-risk">${ic('shieldAlert', 14)}<span>${text}</span></div>`;
 
 // A change of a value reads as one thing: what it is, then old → new.
@@ -40,10 +42,11 @@ const picks = ['calendar', 'clock', 'mail', 'globe', 'server', 'doc'];
 export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
   const at = Number(ui.answer ?? 0);
   return `
-  ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), allow(), { sub: 'Build the site and run its tests' })}
+  ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), allow(), { says: 'Build the site and run its tests' })}
   ${card('terminal', 'Run a command', command('npm test 2&gt;&amp;1 | tail -5') + listNote('npm test'), allowCommand('npm test'))}
-  ${card('terminal', 'Run a command', command('rm -rf target &amp;&amp; git push --force', ['Deletes files', 'Rewrites git history']), allow(), { tone: 'risk', sub: 'Clean up and publish the branch' })}
-  ${card('shieldAlert', 'Run a command outside the sandbox', command('npm install'), allow(false), { tone: 'risk', sub: 'The tests need the network' })}
+  ${card('terminal', 'Run a command', command('rm -rf target &amp;&amp; git push --force', ['Deletes files', 'Rewrites git history']), allow(), { tone: 'risk', says: 'Clean up and publish the branch' })}
+  ${card('terminal', 'Run a command', longCommand(ui, ['ssh build.example \'cd site', 'npm ci', 'npm run build', 'npm test', 'rm -r old-site\''], ['Deletes files', 'Runs on another computer: build.example']), allow(), { tone: 'risk', says: 'Build the site where it will run' })}
+  ${card('shieldAlert', 'Run a command outside the sandbox', command('npm install'), allow(false), { tone: 'risk', says: 'The tests need the network' })}
   ${card('lock', 'Use sensitive memories in this chat', '', `${btn('Deny')}${btn('Allow in this chat', 'primary')}`, { sub: 'This covers sensitive memories and chats that contain them. This chat can use the web, so something from them could end up in a search or an address. Your answer holds for this chat.' })}
   ${card('question', 'Which timeout should the test use?', `<div class="ask-options" role="radiogroup">${option(0, at === 0, '5 seconds', 'Fails fast on CI')}${option(1, at === 1, '30 seconds', 'Tolerates slow runners')}
     <label class="ask-option own">${ic('pencil', 16)}<input placeholder="Something else…" aria-label="Your own answer"></label></div>`, btn('Answer', 'primary'))}

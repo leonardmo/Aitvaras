@@ -13,6 +13,8 @@ final class CardInputs {
     var typed: [String: String] = [:]
     /// The user answered; the core hasn't said so yet.
     private(set) var sent = false
+    /// A long command and its reason show whole.
+    var showsAll = false
 
     /// One answer per card. It can be given again when nothing came of it
     /// (the other device was unreachable).
@@ -79,6 +81,10 @@ struct CardContent {
     var buttons: [RowButton] = []
     /// Its place among the cards that wait: "1 of 3".
     var count: (@MainActor () -> String?)?
+    /// Set by a row, which has to change its height too; without `toggleAll`
+    /// the card keeps it itself.
+    var showsAll = false
+    var toggleAll: (@MainActor () -> Void)?
 }
 
 /// A card that asks for something (transcript-and-cards.md, "Cards"): a tile
@@ -110,20 +116,29 @@ struct AskCard: View {
 
     private var head: some View {
         CardHead(
-            symbol: content.symbol, title: content.title, subtitle: content.subtitle, tone: content.tone,
+            symbol: content.symbol, title: content.title, subtitle: content.subtitle, said: said, tone: content.tone,
             count: content.count?())
+    }
+
+    private var showsAll: Bool { content.toggleAll == nil ? inputs.showsAll : content.showsAll }
+
+    private var said: String? {
+        if case .request(let request) = content.body { request.shown(all: showsAll).said } else { nil }
     }
 
     private var hasBody: Bool {
         switch content.body {
-        case .request(let request): request.command != nil || request.detail != nil || request.risky
+        case .request(let request): request.command != nil || request.detail != nil || request.risky || request.more != nil
         case .plan, .questions, .code: true
         }
     }
 
     @ViewBuilder private var details: some View {
         switch content.body {
-        case .request(let request): RequestBody(content: request)
+        case .request(let request):
+            RequestBody(content: request, showsAll: showsAll) {
+                if let toggle = content.toggleAll { toggle() } else { inputs.showsAll.toggle() }
+            }
         case .plan(let plan): MarkdownBlocks(markdown: plan)
         case .code(let code, let note):
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
@@ -172,6 +187,8 @@ struct CardHead: View {
     let symbol: String
     let title: String
     var subtitle: String?
+    /// The agent's reason: the largest text, always marked as the agent's.
+    var said: String?
     let tone: CardContent.Tone
     var count: String?
 
@@ -184,10 +201,22 @@ struct CardHead: View {
                 .background(tile, in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                if let subtitle {
+                if let said {
+                    Text([title, subtitle].compactMap(\.self).joined(separator: ". "))
+                        .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
+                        .foregroundStyle(tone == .risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(verbatim: "“\(said)”")
+                        .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
+                    Text(Self.unchecked)
+                        .font(.system(size: AitvarasTokens.Text.footnote))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                } else {
+                    Text(title)
+                        .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
+                if said == nil, let subtitle {
                     Text(subtitle)
                         .font(.system(size: AitvarasTokens.Text.footnote))
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
@@ -201,6 +230,9 @@ struct CardHead: View {
         .padding(.horizontal, AitvarasTokens.Space.lg)
         .padding(.vertical, 14)
     }
+
+    /// Under the agent's reason: nobody has checked it (D19).
+    static let unchecked = "In the agent's words, not checked"
 
     private var tile: AnyShapeStyle {
         func diagonal(_ gradient: Gradient) -> AnyShapeStyle {
@@ -258,6 +290,8 @@ struct CardSurface: View {
 /// what makes it risky on the bottom edge.
 struct RequestBody: View {
     let content: RequestContent
+    var showsAll = false
+    var toggleAll: @MainActor () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -289,7 +323,7 @@ struct RequestBody: View {
                 .background(AitvarasTokens.Color.Surface.cardWell)
                 .accessibilityElement(children: .combine)
             }
-            if let command = content.command {
+            if let command = content.shown(all: showsAll).command {
                 Text("\(Text(verbatim: "$ ").foregroundStyle(AitvarasTokens.Palette.Dusk.light))\(Text(verbatim: command).foregroundStyle(AitvarasTokens.Color.Text.terminalCommand).fontWeight(AitvarasTokens.FontWeight.semibold))")
                     .modifier(MonoBlock())
                     .background(AitvarasTokens.Color.Surface.terminal)
@@ -303,6 +337,13 @@ struct RequestBody: View {
                     .background(
                         content.command == nil
                             ? AitvarasTokens.Color.Surface.cardWell : AitvarasTokens.Color.Surface.terminal)
+            }
+            if let more = content.more {
+                Button(showsAll ? "Show less" : more, action: toggleAll)
+                    .buttonStyle(.aitvaras(.plain, size: .sm))
+                    .padding(AitvarasTokens.Space.xxs)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AitvarasTokens.Color.Surface.cardWell)
             }
             if !content.warnings.isEmpty {
                 HStack(spacing: AitvarasTokens.Space.sm) {

@@ -48,6 +48,23 @@ breathing, no entry flashes; a risky one uses `state.riskCard` to
 `state.riskCardEnd` instead, so red never sits on amber. Its text is in the contrast check at the
 breathing's brightest moment. VoiceOver reads "Needs you".
 
+**A command's reason is its main text.** When the agent says why it wants to run
+a command, its words are the headline, in quotation marks. Above them, in
+`text.footnote` medium, is what Aitvaras knows: "Run a command" or "Run a command
+outside the sandbox" (in the risk color), and the place. Below them, in secondary
+text: "In the agent's words, not checked". So the claim is easy to read and never
+looks like Aitvaras's own (D19): the glyph, the tone, the line above and the
+warnings come from the command alone. Line breaks in a reason become spaces.
+Without a reason the headline is "Run a command", as on any other card.
+VoiceOver names the card by Aitvaras's words, then reads the reason.
+
+**A long command is cut** after three lines or 200 characters, whichever comes
+first, and ends in "…"; a reason after 160 characters. **Show all** below the
+terminal (plain, small; "Show all 14 lines" when there are more than three)
+opens both, and Show less closes them. A shorter command always shows whole. The
+warnings come from the whole command and always show, also for a part that is
+cut. The cases are in `design/turns.json`, "requests".
+
 **No tables and no label columns.** A value sits under or inside the thing it
 belongs to, never across a gap.
 
@@ -64,7 +81,7 @@ A **well** is `surface.cardWell`, `radius.sm`.
 
 | Card | Actions |
 |---|---|
-| Approval | Always allow in this project (plain; left out where it must ask every time), Deny (secondary), Allow once (primary) |
+| Approval | Always allow in this project (plain; left out where it asks every time), Deny (secondary), Allow once (primary) |
 | Plan: the steps as a pending step list | Keep planning (secondary), Approve plan (primary) |
 | Question: options, and "Something else…" | Answer (primary) |
 | Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
@@ -104,7 +121,8 @@ Any other command on Pi has no Always allow.
 
 **Ask every time** (no Always allow): outside the sandbox, push, opening a pull
 request, deleting a chat, anything the Auto reviewer stopped, sensitive memories
-in a chat with web access.
+in a chat with web access, and every other call whose next one would ask again
+anyway. The core decides it: a button that remembers nothing never shows.
 
 **Sensitive memories in a chat with web access** (local-models.md, "Sensitive
 memories and the web"): a lock, "Use sensitive memories in this chat", and "This
@@ -130,6 +148,8 @@ call. The card takes the risk tone.
 A call **too long for the reviewer** starts with a note instead: an eye,
 "Too long to check automatically. Please look at it yourself." in secondary
 text on the card's well. It judged nothing, so the card keeps its usual tone.
+A command longer than the fixed warnings read (64 KB) shows the same note in every
+mode, since a warning could be missing.
 
 ## Stopped row
 
@@ -147,7 +167,8 @@ Everything that isn't an answer or a card stays on one line in secondary text:
   below. Denied: "Denied". A call the turn stopped before it ran: "Not run"
   in secondary text, never "Failed".
 - **Risky call:** under its line (on the Mac at the end of it), a shield and the
-  words ("Works outside the project folder") in the risk color, without a
+  words ("Works outside the project folder", "Runs on another computer:
+  build.example") in the risk color, without a
   ground. The filled strip belongs to a card's body, never to a row.
 - **Reviewing:** a call the Auto reviewer judges, before it has a card: the
   running dot, name, target in mono, then "Reviewing, quick check" and "0:03" (or

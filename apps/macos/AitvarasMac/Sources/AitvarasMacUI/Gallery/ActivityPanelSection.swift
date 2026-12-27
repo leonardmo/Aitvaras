@@ -135,8 +135,9 @@ extension GallerySample {
         rough.checks = [
             CheckResult(command: "cargo clippy", passed: nil), CheckResult(command: "cargo test", passed: false),
         ]
-        rough.alerts = ["rm -rf target: Deletes files"]
-        rough.commands = 1
+        rough.alerts = ["1 command with a warning failed: Deletes files"]
+        rough.warned = "2 commands ran on another computer"
+        rough.commands = 3
         rough.memories = 1
         func stuck(_ kind: StuckKind, _ note: String? = nil, open: Bool = true) -> TurnPanelModel {
             var turn = activity(.working, entries: entries, narration: saying)

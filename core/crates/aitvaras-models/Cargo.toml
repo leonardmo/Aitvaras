@@ -16,6 +16,8 @@ aitvaras-sandbox.workspace = true
 aitvaras-store.workspace = true
 async-trait.workspace = true
 bytes = "1"
+# The engine's archive, as in the server's updater.
+flate2 = "1"
 futures = "0.3"
 getrandom = "0.4"
 http-body-util = "0.1"
@@ -25,12 +27,37 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 if-addrs = "0.16"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 serde.workspace = true
+sha2.workspace = true
+tar = { version = "0.4", default-features = false }
 serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "net", "process"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "sync", "time"] }
 uuid.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Space left on the disk.
+rustix = { version = "1", features = ["fs"] }
+
+[features]
+# The stub engine, the sandbox helper and the fake download server's client.
+testing = ["aitvaras-sandbox/testing"]
+
 [dev-dependencies]
+# Turns on `testing` for this crate's own tests, whichever crates are tested.
+aitvaras-models = { path = ".", features = ["testing"] }
 aitvaras-testkit.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }
+
+# Test-only: a stand-in for llama.cpp's server. Never shipped.
+[[bin]]
+name = "aitvaras-models-fake-engine"
+path = "src/bin/aitvaras-models-fake-engine.rs"
+required-features = ["testing"]
+
+# Test-only: the Linux sandbox helper (Cargo doesn't put test executables
+# next to the sandbox crate's). Never shipped.
+[[bin]]
+name = "aitvaras-models-sandbox-helper"
+path = "src/bin/aitvaras-models-sandbox-helper.rs"
+required-features = ["testing"]

@@ -331,6 +331,11 @@ impl Tool for RunWithHosts {
         )
     }
 
+    /// The hosts it names, for the project's other commands.
+    fn remembers(&self) -> bool {
+        true
+    }
+
     fn warnings(&self, _input: &Value) -> Vec<CommandWarning> {
         aitvaras_commands::warnings(&self.request.command, &Place::new(&self.cwd))
     }

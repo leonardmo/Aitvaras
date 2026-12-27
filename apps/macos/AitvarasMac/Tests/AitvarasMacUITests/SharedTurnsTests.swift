@@ -13,7 +13,19 @@ final class SharedTurnsTests: XCTestCase {
     private struct Cases: Decodable {
         let place: [Place]
         let summary: [Summary]
+        let requests: [Request]
         let proposals: [Proposal]
+    }
+
+    private struct Request: Decodable {
+        let name: String
+        let tool: String
+        let input: [String: String]
+        let warnings: [String]?
+        let title: String
+        let reason: String?
+        let command: String
+        let more: String?
     }
 
     private struct Proposal: Decodable {
@@ -64,6 +76,7 @@ final class SharedTurnsTests: XCTestCase {
         let changes: [Pair<UInt32>]?
         let checks: [Pair<Bool>]?
         let alerts: [String]?
+        let warned: String?
         let steps: [Pair<String>]?
         let memories: UInt32?
         let title: String
@@ -145,6 +158,7 @@ final class SharedTurnsTests: XCTestCase {
             turn.commands = summary.commands ?? 0
             turn.memories = summary.memories ?? 0
             turn.alerts = summary.alerts ?? []
+            turn.warned = summary.warned
             turn.changes = (summary.changes ?? []).map { FileChange(path: $0.text, added: $0.values[0], removed: $0.values[1]) }
             turn.checks = (summary.checks ?? []).map { CheckResult(command: $0.text, passed: $0.values[0]) }
             let model = TurnPanelModel(turn, automatic: false)
@@ -152,6 +166,24 @@ final class SharedTurnsTests: XCTestCase {
             XCTAssertEqual(model.narration, summary.said, summary.name)
             XCTAssertEqual(TurnSummary(model: model).meta, summary.meta, summary.name)
             XCTAssertEqual(TurnSummary.facts(turn).map(line), summary.facts, summary.name)
+        }
+    }
+
+    func testTheSameRequestReadsTheSame() throws {
+        let requests = try cases().requests
+        XCTAssertFalse(requests.isEmpty)
+        for request in requests {
+            let input = String(decoding: try JSONEncoder().encode(request.input), as: UTF8.self)
+            let warnings = request.warnings ?? []
+            let content = RequestContent(tool: request.tool, summary: "", detail: input, warnings: warnings)
+            XCTAssertEqual(content.title, request.title, request.name)
+            let shown = content.shown(all: false)
+            XCTAssertEqual(shown.said, request.reason, request.name)
+            XCTAssertEqual(shown.command, request.command, request.name)
+            XCTAssertEqual(content.more, request.more, request.name)
+            XCTAssertEqual(content.warnings, warnings, request.name)
+            XCTAssertEqual(content.shown(all: true).command, request.input["command"], request.name)
+            XCTAssertNil(content.detail, request.name)
         }
     }
 
@@ -176,6 +208,7 @@ final class SharedTurnsTests: XCTestCase {
         case .failed: "failed"
         case .unknown: "unknown"
         case .alert: "alert"
+        case .warned: "warned"
         case .open: "open"
         case .memory: "memory"
         }

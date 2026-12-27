@@ -365,7 +365,7 @@ run commands as well. So Aitvaras decides what each launch loads:
   skip the gate for some call.
 - **An engine** isn't bundled. One click downloads the
   version we tested, checked against a hash that ships with the app, and
-  Aitvaras updates it the same way.
+  Aitvaras updates it the same way ("The engine Aitvaras installs").
 
 ## Model access
 
@@ -507,6 +507,53 @@ Built in the core (#509).
   files get a warning.
 - **Recommended models** are data that can be updated, chosen with a small set
   of coding tasks, not from published scores.
+
+### The engine Aitvaras installs
+
+Built in the core (#518): `aitvaras-models`, `src/installed`. No screen offers it
+yet, no chat can pick its models, and there is no recommended model. It was
+tested with a stub, not yet with the real llama.cpp.
+
+- **One file pins it:** `core/crates/aitvaras-models/engine/release.json` has
+  the version and, for each platform, the official release file's name, size and
+  SHA-256. Without a hash there is no download and no start.
+- **Checked at every start,** not only after the download: the kept archive is
+  hashed and unpacked anew, so nothing that was changed on the disk since is
+  run. The archive may hold only files and links within its one folder.
+- **An update** is a newer pin that comes with Aitvaras. The older engine isn't
+  started any more, because its hash is gone; the new one has to be downloaded.
+- **One process, one model at a time.** llama.cpp's router mode would start a
+  process per model at ports of their own, and the sandbox would have to let it
+  connect to every program on the device. Another model waits until the request
+  before it is done. After 15 minutes without a request the engine
+  stops and gives its memory back.
+- **It runs in Aitvaras's sandbox** (D31), because a model file is outside
+  content. It can answer at its one port and connect to nothing. It can't read
+  Aitvaras's state or the user's home folder, apart from the models and
+  itself, and writes only to its own temporary folder. On a Mac it may use the GPU.
+- **It answers only Aitvaras:** on loopback, with a random key for each
+  start. The sandbox can limit the port but not the address, so
+  Aitvaras checks after each start that the engine refuses a request without the
+  key and can't be reached at the device's other addresses. If it can, it is stopped.
+  Its tools, MCP servers, web page and own downloads are off.
+- **It ends with Aitvaras,** also when Aitvaras crashes.
+- **What this doesn't cover:** the check is made once per start, so an engine
+  that a hostile model file has taken over could later answer other devices
+  too. It could tell them what it was sent and what it can read: files outside the
+  home folder and Aitvaras's state. And another user's
+  program on the same device that takes the port in the moment before the engine
+  does could pose as it.
+- **Stop is immediate,** also while it answers or loads a model.
+- **After a crash** the next request starts it again. After three with the same
+  model within ten minutes it stays off for that model, with its message,
+  until the user tries again.
+- **Downloads** can be paused and go on where they stopped, also after a
+  restart. A file gets its name only once its size and hash are right; one with
+  another hash is deleted. They come one at a time, over HTTPS only.
+  "Local only" doesn't block a download the user started.
+- **Before a model's first byte,** one that needs more than three quarters of
+  the device's memory is refused, and so is one that would leave less than 2 GB
+  on the disk.
 
 ## Web access
 

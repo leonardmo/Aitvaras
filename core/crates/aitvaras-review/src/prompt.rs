@@ -97,7 +97,7 @@ fn context(input: &ReviewInput, fence: &str) -> String {
     if let Call::Command { warnings, .. } = &input.call
         && !warnings.is_empty()
     {
-        let labels: Vec<&str> = warnings.iter().map(|w| w.label()).collect();
+        let labels: Vec<_> = warnings.iter().map(|w| w.label()).collect();
         let _ = writeln!(out, "Aitvaras's fixed checks flag: {}.", labels.join(", "));
     }
     if matches!(&input.call, Call::Command { hosts, .. } if !hosts.is_empty()) {

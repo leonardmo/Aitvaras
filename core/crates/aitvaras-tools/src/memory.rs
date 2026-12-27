@@ -128,6 +128,14 @@ fn limit(trashed: usize) -> usize {
     }
 }
 
+/// The trash tool once a chat has used up what it may trash unasked.
+pub(crate) fn trash_that_asks() -> [ToolDefinition; 2] {
+    [true, false].map(|local| ToolDefinition {
+        always_asks: true,
+        ..definition(Kind::Trash, local)
+    })
+}
+
 fn definition(kind: Kind, local: bool) -> ToolDefinition {
     let title = json!({"type": "string", "description": "A few words, at most 80 characters"});
     let text = json!({
