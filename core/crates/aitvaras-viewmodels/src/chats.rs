@@ -158,6 +158,9 @@ pub struct DraftPick {
     pub device: Option<DraftDevice>,
     /// `None` follows the default.
     pub choice: Option<DraftChoice>,
+    /// `None` starts in the usual mode. The apps never keep Full access: it
+    /// is chosen again after the app was closed.
+    pub mode: Option<ChatMode>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

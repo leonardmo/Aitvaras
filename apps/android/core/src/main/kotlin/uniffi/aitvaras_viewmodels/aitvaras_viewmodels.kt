@@ -10971,6 +10971,12 @@ data class DraftPick (
      * `None` follows the default.
      */
     var `choice`: DraftChoice?
+    , 
+    /**
+     * `None` starts in the usual mode. The apps never keep Full access: it
+     * is chosen again after the app was closed.
+     */
+    var `mode`: ChatMode?
     
 ){
     
@@ -10989,17 +10995,20 @@ public object FfiConverterTypeDraftPick: FfiConverterRustBuffer<DraftPick> {
         return DraftPick(
             FfiConverterOptionalTypeDraftDevice.read(buf),
             FfiConverterOptionalTypeDraftChoice.read(buf),
+            FfiConverterOptionalTypeChatMode.read(buf),
         )
     }
 
     override fun allocationSize(value: DraftPick) = (
             FfiConverterOptionalTypeDraftDevice.allocationSize(value.`device`) +
-            FfiConverterOptionalTypeDraftChoice.allocationSize(value.`choice`)
+            FfiConverterOptionalTypeDraftChoice.allocationSize(value.`choice`) +
+            FfiConverterOptionalTypeChatMode.allocationSize(value.`mode`)
     )
 
     override fun write(value: DraftPick, buf: ByteBuffer) {
             FfiConverterOptionalTypeDraftDevice.write(value.`device`, buf)
             FfiConverterOptionalTypeDraftChoice.write(value.`choice`, buf)
+            FfiConverterOptionalTypeChatMode.write(value.`mode`, buf)
     }
 }
 

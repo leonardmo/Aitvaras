@@ -118,7 +118,7 @@ impl Env {
         cmd
     }
 
-    fn start(&self) -> Server {
+    fn spawn(&self) -> Server {
         let mut child = self
             .command()
             .arg("run")
@@ -135,7 +135,11 @@ impl Env {
                 }
             }
         });
-        let server = Server { child, lines: rx };
+        Server { child, lines: rx }
+    }
+
+    fn start(&self) -> Server {
+        let server = self.spawn();
         server.wait_for_line("aitvarasd started");
         let socket = self.state.join("control.sock");
         let deadline = Instant::now() + WAIT;
@@ -479,6 +483,61 @@ async fn a_second_run_on_the_same_state_refuses_and_leaves_the_service_alone() {
         .await
         .expect("card still pending");
     client.status().await.expect("service still answers");
+}
+
+/// What systemd does after either: starts it again on the same state.
+#[test]
+fn the_service_starts_again_after_a_failed_start_and_after_a_kill() {
+    let env = Env::new();
+    std::fs::create_dir_all(env.state.join("aitvaras.db")).expect("a folder in the way");
+    let out = env.command().arg("run").output().expect("run");
+    assert_eq!(out.status.code(), Some(1), "systemd tries again");
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("aitvarasd failed"), "{log}");
+
+    std::fs::remove_dir(env.state.join("aitvaras.db")).expect("remove");
+    let mut server = env.start();
+    server.child.kill().expect("kill");
+    server.child.wait().expect("wait");
+    let mut again = env.start();
+    // The killed one's socket is still there until this one replaces it.
+    wait_until(|| env.cli(&["status"]).0);
+    assert_eq!(again.terminate(), 0);
+}
+
+/// Each try copies the whole database, so it doesn't end for systemd to
+/// start it again at once. Stopping it still works.
+#[test]
+fn a_failed_update_of_the_database_waits_before_the_next_try() {
+    // What is in the way of the copy or of putting it back.
+    for (in_the_way, said, advice) in [
+        (None, "restored from its backup", "to try again now"),
+        (Some("backups"), "was not migrated", "to try again now"),
+        (
+            Some("aitvaras.db.restoring/x"),
+            "could not be restored",
+            "put the backup in place",
+        ),
+    ] {
+        let env = Env::new();
+        std::fs::create_dir_all(&env.state).expect("dir");
+        let db = env.state.join("aitvaras.db");
+        let mut conn = rusqlite::Connection::open(&db).expect("open");
+        aitvaras_store::migrate_to(&mut conn, 1).expect("migrate");
+        // The next migration creates this table.
+        conn.execute_batch("CREATE TABLE chats (mine TEXT)")
+            .expect("table");
+        drop(conn);
+        if let Some(path) = in_the_way.map(|name| env.state.join(name)) {
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(path, "").expect("file");
+        }
+        let mut server = env.spawn();
+        server.wait_for_line(said);
+        server.wait_for_line(advice);
+        assert_eq!(server.terminate(), 0);
+        assert_eq!(user_version(&db), 1);
+    }
 }
 
 #[test]

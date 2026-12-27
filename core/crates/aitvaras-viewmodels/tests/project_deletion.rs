@@ -5,8 +5,8 @@ mod common;
 use aitvaras_model::{ChatId, ProjectId, Risk, Trigger};
 use aitvaras_store::{activity, chats, memory, ops};
 use aitvaras_viewmodels::{
-    ChatAgent, CoreError, DraftChoice, DraftDevice, DraftPick, DraftPlace, MemoryScopeInput,
-    NewMemoryInput,
+    ChatAgent, ChatMode, CoreError, DraftChoice, DraftDevice, DraftPick, DraftPlace,
+    MemoryScopeInput, NewMemoryInput,
 };
 
 use common::open;
@@ -59,6 +59,7 @@ async fn project_deletion_lists_affected_memories_and_asks_once() {
             effort: String::new(),
             made_for: DraftDevice::ThisDevice,
         }),
+        mode: Some(ChatMode::Ask),
     };
     let place = DraftPlace::NewChat {
         project: Some(project.id.clone()),

@@ -23,6 +23,7 @@ import org.robolectric.Shadows.shadowOf
 import uniffi.aitvaras_viewmodels.AttachmentKind
 import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.CoreException
 import uniffi.aitvaras_viewmodels.DraftChoice
 import uniffi.aitvaras_viewmodels.DraftDevice
@@ -169,13 +170,15 @@ class DraftsTest {
         assertEquals("New\nOld", drafts[a].text)
     }
 
-    /** The core's form and back; only the mode isn't in it. */
+    /** The core's form and back. Full access never comes back. */
     @Test
     fun aPickIsTheSameAfterTheCoreKeptIt() {
         val local = SavedPick("garden", "server", true, "PI", null, "lab/small", "", "server", "ASK")
-        assertEquals(DraftPick(DraftDevice.Paired("server"), DraftChoice(ChatAgent.PI, null, "lab/small", "", DraftDevice.Paired("server"))), local.forCore())
+        assertEquals(DraftPick(DraftDevice.Paired("server"), DraftChoice(ChatAgent.PI, null, "lab/small", "", DraftDevice.Paired("server")), ChatMode.ASK), local.forCore())
         for (pick in listOf(local, SavedPick(null, "server", true, "CODEX", "codex:work", "", "high", null, null), SavedPick(null, "server", false, "", null, "", "", null, null)))
-            assertEquals(pick.copy(mode = null), SavedPick.of(pick.place, pick.forCore()))
+            assertEquals(pick, SavedPick.of(pick.place, pick.forCore()))
         assertNull(SavedPick.of(a, local.forCore()))
+        assertNull(local.copy(mode = "FULL_ACCESS").forCore().mode)
+        assertNull(SavedPick.of(local.place, local.forCore().copy(mode = ChatMode.FULL_ACCESS))!!.mode)
     }
 }

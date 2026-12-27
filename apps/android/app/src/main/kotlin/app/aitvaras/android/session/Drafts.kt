@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uniffi.aitvaras_ffi.AitvarasCore
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.DraftChoice
 import uniffi.aitvaras_viewmodels.DraftDevice
 import uniffi.aitvaras_viewmodels.DraftPick
@@ -159,17 +160,19 @@ data class SavedPick(
     /** None is General. */
     val projectId: String?, val device: String?, val touched: Boolean,
     val agent: String, val account: String?, val model: String, val effort: String, val localOn: String?,
-    /** Full access isn't kept: the user chooses it again. The core's drafts have no mode. */
+    /** Full access isn't kept: the user chooses it again. */
     val mode: String?,
 ) {
     val place get() = DraftPlace.NewChat(projectId)
 
     fun values() = arrayOf(projectId, device, touched.toString(), agent, account, model, effort, localOn, mode)
 
+    private fun mode() = ChatMode.entries.firstOrNull { it.name == mode && it != ChatMode.FULL_ACCESS }
+
     fun forCore(): DraftPick {
         val made = (localOn ?: device)?.let(DraftDevice::Paired) ?: DraftDevice.ThisDevice
         val agent = ChatAgent.entries.firstOrNull { it.name == agent }
-        return DraftPick(device?.let(DraftDevice::Paired), if (touched && agent != null) DraftChoice(agent, account, model, effort, made) else null)
+        return DraftPick(device?.let(DraftDevice::Paired), if (touched && agent != null) DraftChoice(agent, account, model, effort, made) else null, mode())
     }
 
     companion object {
@@ -184,7 +187,7 @@ data class SavedPick(
             val localOn = (choice?.madeFor as? DraftDevice.Paired)?.id?.takeIf { choice.agent == ChatAgent.PI && choice.model.isNotEmpty() }
             return SavedPick(
                 project, (pick.device as? DraftDevice.Paired)?.id, choice != null, choice?.agent?.name.orEmpty(), choice?.account, choice?.model.orEmpty(), choice?.effort.orEmpty(),
-                localOn, null,
+                localOn, pick.mode?.takeIf { it != ChatMode.FULL_ACCESS }?.name,
             )
         }
     }

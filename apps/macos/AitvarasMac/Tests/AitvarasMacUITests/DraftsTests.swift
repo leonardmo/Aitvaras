@@ -63,6 +63,109 @@ final class DraftsTests: XCTestCase {
         await session.close()
     }
 
+    /// Ask chosen for a new chat doesn't turn into a usual Full access when
+    /// the app closes or crashes; Full access itself is chosen again.
+    func testANewChatsModeSurvivesARestartButNotFullAccess() async throws {
+        var session = try await open()
+        session.draft.text = "Plan the garden"
+        session.draft.choose(.mode(.ask), on: .device("d"), onPi: true)
+        await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.draft.pick, NewChatPick())
+        XCTAssertEqual(session.draft.mode(on: .mac, onPi: false), .mode(.ask))
+        session.draft.choose(.fullAccess(open: true), on: .mac, onPi: false)
+        await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.draft.text, "Plan the garden")
+        XCTAssertNil(session.draft.mode(on: .mac, onPi: false))
+        await session.close()
+    }
+
+    /// Written while a local model was the default: a cloud agent as the new
+    /// one doesn't get it, also after a restart. Without text there is nothing
+    /// to keep.
+    func testTextForALocalDefaultStaysLocal() async throws {
+        var session = try await open()
+        let general = try XCTUnwrap(session.generalProjectId)
+        let local = ModelChoice(agent: .pi, model: "", effort: "")
+        let cloud = ModelChoice(agent: .claudeCode, model: "", effort: "")
+        for (text, stays) in [("", false), ("Plan the garden", true)] {
+            session.draft.pick = NewChatPick()
+            session.draft.text = text
+            // In one go: the core's own list has no Pi in a test.
+            session.agents = Self.withPi
+            session.useNewChatDefault(local, in: general)
+            XCTAssertNil(session.draft.pick.choice)
+            XCTAssertEqual(session.keptPick(session.draft).choice?.agent, stays ? .pi : nil)
+            session.useNewChatDefault(cloud, in: general)
+            XCTAssertEqual(session.draft.pick.choice?.agent, stays ? .pi : nil)
+        }
+        await session.close()
+
+        session = try await open()
+        XCTAssertEqual(session.draft.text, "Plan the garden")
+        XCTAssertEqual(session.draft.pick.choice?.agent, .pi)
+        session.useNewChatDefault(cloud, in: general)
+        XCTAssertEqual(session.newChoice(session.draft.pick, in: nil, on: .mac).agent, .pi)
+        await session.close()
+    }
+
+    /// The app closed while the local model was still the default.
+    func testWhatIsSavedNamesTheLocalDefault() async throws {
+        let saved = Saved()
+        let drafts = Drafts { _, _, _, pick in await saved.set(pick) }
+        var pick = NewChatPick()
+        pick.pick(ModelChoice(agent: .pi, model: "server/a", effort: ""), on: .mac)
+        drafts.kept = { _ in pick }
+        drafts[.newChat(project: nil)].text = "Plan the garden"
+        await drafts.close()
+        let stored = await saved.pick
+        XCTAssertEqual(stored.map { NewChatPick($0) }, pick)
+    }
+
+    private actor Saved {
+        private(set) var pick: DraftPick?
+        func set(_ pick: DraftPick?) { self.pick = pick }
+    }
+
+    private static let withPi = AgentsView(
+        accounts: [], clis: [], logins: [], pi: BundledPi(version: "1", found: true))
+
+    /// A saved Full access, from wherever it came, isn't taken up.
+    func testAStoredFullAccessIsRefused() {
+        let draft = Draft(.newChat(project: nil))
+        draft.restore(DraftPick(device: nil, choice: nil, mode: .fullAccess))
+        XCTAssertNil(draft.mode(on: .mac, onPi: false))
+        draft.choose(.fullAccess(open: true), on: .mac, onPi: false)
+        XCTAssertNil(draft.stored(draft.pick))
+    }
+
+    /// The files are on one device only and it isn't there: the chat waits
+    /// and says why, also when the user picked no device.
+    func testAProjectOnOneDeviceWaitsForIt() async throws {
+        let session = try await open()
+        func garden(_ storage: ProjectStorage?) -> ProjectRow {
+            ProjectRow(
+                id: "garden", name: "Garden", isGeneral: false, folder: "/home/user/garden", mode: .auto,
+                storage: storage, runsOn: nil, mirrors: nil)
+        }
+        session.projects.apply([.insert(index: 1, row: garden(nil))])
+        XCTAssertNil(session.newChatProblem(NewChatPick(), in: "garden"))
+        session.projects.apply([.update(index: 1, row: garden(.oneDevice(device: "a")))])
+        XCTAssertEqual(session.newChatPlace(NewChatPick(), in: "garden"), .device("a"))
+        XCTAssertEqual(
+            session.newChatNotice(NewChatPick(), in: "garden"),
+            "Another device can't be reached now. The message waits.", "no other device has the files")
+        var pick = NewChatPick()
+        pick.choose(.device("b"))
+        XCTAssertEqual(
+            session.newChatNotice(pick, in: nil),
+            "Another device can't be reached now. The message waits; you can also choose another device.")
+        await session.close()
+    }
+
     private func until(_ what: String, _ done: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(20)
         while !done() {

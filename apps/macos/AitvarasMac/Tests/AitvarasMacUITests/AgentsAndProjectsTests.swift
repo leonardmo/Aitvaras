@@ -81,6 +81,18 @@ final class AgentsAndProjectsTests: XCTestCase {
         try await until("no agent again") { session.needsAgent(for: nil) }
     }
 
+    /// The default's account is gone: Codex stays Codex, though Claude is
+    /// listed first.
+    func testANewChatKeepsTheAgentOfAMissingAccount() async throws {
+        try await session.core.addAgent(agent: .claudeCode, name: "")
+        try await session.core.addAgent(agent: .codex, name: "")
+        try await until("the agents") { session.accounts(on: .mac)?.count == 2 }
+        let standard = ModelChoice(agent: .codex, model: "", effort: "", account: "codex:work")
+        let choice = session.newChoice(NewChatPick(), standard: standard, on: .mac)
+        XCTAssertEqual(choice.agent, .codex)
+        XCTAssertNil(choice.account)
+    }
+
     /// The pick is with the draft, so leaving the new chat or losing the
     /// composer doesn't hand what was written to another agent.
     func testANewChatsPickStaysWithItsDraft() async throws {

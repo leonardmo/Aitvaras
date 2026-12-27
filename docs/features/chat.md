@@ -568,7 +568,7 @@ What is written and not sent yet belongs to its chat, with its attached files.
 - **Kept across closing, updating and a crash of the app.** The core stores drafts within
   a second of a change, on leaving the chat and on quitting. A file that was
   refused isn't kept. A new chat's draft includes what the user picked for it
-  (device, agent, model).
+  (device, agent, model, and the mode except Full access).
 - **Only on the device they are typed on**: in its database, never synced,
   in a copy, moved along with a chat or logged. (Syncing them is a later
   idea.)

@@ -44,17 +44,29 @@ class NewChat(private val session: Session, project: ProjectRow) {
     val agent
         get() = when {
             LocalModels.runs(chosenAgent, chosenModel, localOn != null && localOn == device?.id, device?.details) -> ChatAgent.PI
-            chosenAgent != ChatAgent.PI -> chosenAgent
+            chosenAgent != ChatAgent.PI && (instead == null || accounts.any { it.agent == chosenAgent }) -> chosenAgent
             else -> instead?.agent ?: ChatAgent.CLAUDE_CODE
         }
 
     /** The device's own agent, where the chosen one can't run. */
-    private val instead get() = device?.details?.accounts?.firstOrNull()
+    private val instead get() = accounts.firstOrNull()
+
+    /** Empty also while the device hasn't said. */
+    private val accounts get() = device?.details?.accounts.orEmpty()
 
     /** Empty: the agent's default. */
     val model get() = if (agent == chosenAgent) chosenModel else ""
     private var chosenModel by mutableStateOf("")
-    var effort by mutableStateOf("")
+
+    /** Empty: the model's default. A level belongs to one agent; choosing one keeps what it was chosen for. */
+    var effort: String
+        get() = if (agent == chosenAgent) chosenEffort else ""
+        set(level) {
+            touched = true
+            adopt()
+            chosenEffort = level
+        }
+    private var chosenEffort by mutableStateOf("")
     val mode: ChatMode get() = own.mode(agent) ?: usualMode
 
     /** What the user chose here; it stays when the agent changes. */
@@ -85,7 +97,14 @@ class NewChat(private val session: Session, project: ProjectRow) {
         }
     private var ownWorktree by mutableStateOf<Boolean?>(null)
     private var chosenAccount by mutableStateOf<String?>(null)
-    private val account get() = if (agent == chosenAgent) chosenAccount?.takeIf { id -> device?.details?.accounts?.any { it.id == id } != false } else instead?.let { own -> own.id.takeIf { it != own.agent.id } }
+
+    /** The chosen one, else another of the same agent there. */
+    private val account: String?
+        get() {
+            val own = accounts.filter { it.agent == agent }
+            val there = own.firstOrNull { agent == chosenAgent && it.id == (chosenAccount ?: agent.id) } ?: own.firstOrNull()
+            return if (there == null) chosenAccount.takeIf { agent == chosenAgent } else there.id.takeIf { it != agent.id }
+        }
 
     /** The user chose an agent or model for this project: its defaults come too late then. */
     private var touched by mutableStateOf(false)
@@ -123,11 +142,17 @@ class NewChat(private val session: Session, project: ProjectRow) {
         // Files that stay on one device run nowhere else.
         val runsOn = (project.storage as? ProjectStorage.OneDevice)?.let { NewChatsRunOn.Device(it.device) } ?: project.runsOn
         device = preferred(session.devices, runsOn, PairedDevice::id, PairedDevice::takesChats, project.createdOn, ::hasFolder, ::lacksFolder)
+        readDefaults()
+        pick?.let(::restore)
+    }
+
+    /** Also when the user comes back to it: what they didn't choose follows the defaults, which may have changed since. */
+    fun readDefaults() {
+        val project = project
         session.act {
             val defaults = session.core.newChatDefaults(project.id)
             if (this.project.id == project.id) use(defaults)
         }
-        pick?.let(::restore)
     }
 
     /** Why it can't start now. */
@@ -152,7 +177,19 @@ class NewChat(private val session: Session, project: ProjectRow) {
     /** General has its own folder everywhere. */
     fun hasFolder(device: PairedDevice) = project.isGeneral || device.project(project.id)?.folder != null
 
+    /** Written for a local model as the default: it stays with it, so no cloud agent gets the text because the default changed. */
+    private val onLocalDefault get() = known && !touched && written.waits && chosenAgent == ChatAgent.PI && agent == ChatAgent.PI
+
+    /** The device, if the default's model is on one of its servers. Else its own choice runs. */
+    private val modelHome get() = device?.takeIf { on -> on.details?.modelServers.orEmpty().any { chosenModel.startsWith("${it.id}/") } }?.id
+
     private fun use(defaults: NewChatDefaultsView) {
+        val changed = chosenAgent != chatAgent(defaults.agent) || chosenModel != defaults.model
+        if (onLocalDefault && changed) {
+            localOn = modelHome
+            if (localOn == null) chosenModel = ""
+            touched = true
+        }
         // For a local model the mode is its own; the others' is in the project.
         defaultMode = if (chatAgent(defaults.agent) == ChatAgent.PI) session.projects.rows.firstOrNull { it.id == project.id }?.mode ?: ChatMode.ASK else defaults.mode
         known = true
@@ -161,7 +198,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
         chosenAccount = defaults.account
         localOn = null
         chosenModel = defaults.model
-        effort = defaults.effort
+        chosenEffort = defaults.effort
         own = own.on(agent)
     }
 
@@ -184,7 +221,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
         // Models, efforts and accounts belong to one agent.
         chosenAccount = null
         chosenModel = ""
-        effort = ""
+        chosenEffort = ""
     }
 
     /** What the device made of the choice is the user's own now. */
@@ -194,13 +231,14 @@ class NewChat(private val session: Session, project: ProjectRow) {
         chosenAgent = agent
         chosenAccount = account
         chosenModel = ""
+        chosenEffort = ""
     }
 
     fun choose(model: ChatModel) {
         touched = true
         adopt()
         chosenModel = model.id
-        if (effort !in model.efforts) effort = ""
+        if (chosenEffort !in model.efforts) chosenEffort = ""
     }
 
     /** A model of one of the device's model servers. */
@@ -216,7 +254,12 @@ class NewChat(private val session: Session, project: ProjectRow) {
     val shownModel get() = if (localOn != device?.id && LocalModels.of(device, agent, model)?.state == LocalModelState.GONE) "" else model
 
     /** Its choices, for after Android ended the app. */
-    val saved get() = SavedPick(project.newChatPlace.project, device?.id, touched, chosenAgent.name, chosenAccount, chosenModel, effort, localOn, own.mode(agent)?.takeIf { it != ChatMode.FULL_ACCESS }?.name)
+    val saved: SavedPick
+        get() {
+            val home = if (onLocalDefault) modelHome else localOn
+            val model = if (onLocalDefault && home == null) "" else chosenModel
+            return SavedPick(project.newChatPlace.project, device?.id, touched || onLocalDefault, chosenAgent.name, chosenAccount, model, chosenEffort, home, own.mode(agent)?.takeIf { it != ChatMode.FULL_ACCESS }?.name)
+        }
 
     /** As it was when Android ended the app. Without its device, the user has to choose one. */
     private fun restore(saved: SavedPick) {
@@ -227,7 +270,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
         chosenAgent = ChatAgent.entries.firstOrNull { it.name == saved.agent } ?: return
         chosenAccount = saved.account
         chosenModel = saved.model
-        effort = saved.effort
+        chosenEffort = saved.effort
         localOn = saved.localOn
     }
 

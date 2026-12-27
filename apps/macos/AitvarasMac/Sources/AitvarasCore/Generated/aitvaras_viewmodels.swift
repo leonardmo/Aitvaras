@@ -7823,6 +7823,11 @@ public struct DraftPick: Equatable, Hashable {
      * `None` follows the default.
      */
     public var choice: DraftChoice?
+    /**
+     * `None` starts in the usual mode. The apps never keep Full access: it
+     * is chosen again after the app was closed.
+     */
+    public var mode: ChatMode?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7832,9 +7837,14 @@ public struct DraftPick: Equatable, Hashable {
          */device: DraftDevice?, 
         /**
          * `None` follows the default.
-         */choice: DraftChoice?) {
+         */choice: DraftChoice?, 
+        /**
+         * `None` starts in the usual mode. The apps never keep Full access: it
+         * is chosen again after the app was closed.
+         */mode: ChatMode?) {
         self.device = device
         self.choice = choice
+        self.mode = mode
     }
 
     
@@ -7854,13 +7864,15 @@ public struct FfiConverterTypeDraftPick: FfiConverterRustBuffer {
         return
             try DraftPick(
                 device: FfiConverterOptionTypeDraftDevice.read(from: &buf), 
-                choice: FfiConverterOptionTypeDraftChoice.read(from: &buf)
+                choice: FfiConverterOptionTypeDraftChoice.read(from: &buf), 
+                mode: FfiConverterOptionTypeChatMode.read(from: &buf)
         )
     }
 
     public static func write(_ value: DraftPick, into buf: inout [UInt8]) {
         FfiConverterOptionTypeDraftDevice.write(value.device, into: &buf)
         FfiConverterOptionTypeDraftChoice.write(value.choice, into: &buf)
+        FfiConverterOptionTypeChatMode.write(value.mode, into: &buf)
     }
 }
 
