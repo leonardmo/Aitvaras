@@ -1732,6 +1732,179 @@ async fn a_copy_waits_for_the_device_with_the_files_and_never_becomes_a_download
     assert!(server.log().is_empty(), "{:?}", server.log());
 }
 
+/// A device that was only given a project's code writes into the synced
+/// settings that the project is to live on it: the device with the files
+/// decides, and nobody said so there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_got_the_code_cant_make_itself_the_one_that_gets_every_file() {
+    let net = MemoryNetwork::new();
+    let peers = mac_shut_to_server(&net).await;
+    let [server, mac, _] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _) = git_project(mac, &[server], false).await;
+    let there = mac.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    let folder = server.dir.path().join("home/Aitvaras/Projects/Site");
+    assert!(!folder.join(".env").exists());
+
+    let only = || ProjectStorage::OneDevice {
+        device: server.id(),
+    };
+    let its = || StorageMode::OneDevice {
+        device: server.id(),
+    };
+    server
+        .core
+        .set_project_storage(&project, only())
+        .await
+        .unwrap();
+    eventually(|| mac.settings(&project).unwrap().storage == its()).await;
+    let answer = send_as(&server.mesh, mac, files_wanted(&project)).await;
+    assert!(answer.to_string().contains("notAllowed"), "{answer}");
+
+    // Said on the Mac, it counts, until the Mac's user says something else.
+    mac.core
+        .set_project_storage(&project, only())
+        .await
+        .unwrap();
+    let answer = send_as(&server.mesh, mac, files_wanted(&project)).await;
+    assert!(!answer.to_string().contains("notAllowed"), "{answer}");
+    mac.core
+        .set_project_storage(&project, ProjectStorage::Git)
+        .await
+        .unwrap();
+    eventually(|| server.settings(&project).unwrap().storage == StorageMode::Git).await;
+    let id: ProjectId = project.parse().unwrap();
+    let theirs = its();
+    server
+        .core
+        .store()
+        .write(move |ctx| ctx.set_project_storage(id, &theirs))
+        .await
+        .unwrap();
+    eventually(|| mac.settings(&project).unwrap().storage == its()).await;
+    let answer = send_as(&server.mesh, mac, files_wanted(&project)).await;
+    assert!(answer.to_string().contains("notAllowed"), "{answer}");
+}
+
+/// The files come from the device the project lived on last, not from the
+/// one that had them first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_project_that_moves_on_takes_the_files_of_the_device_it_lived_on() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac", "Box"]).await;
+    let [server, mac, other] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, folder) = project_for_server(mac, server).await;
+    server.core.set_up_project(&project).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    std::fs::write(folder.join("index.html"), "weeks of work").unwrap();
+
+    let only = ProjectStorage::OneDevice { device: other.id() };
+    server
+        .core
+        .set_project_storage(&project, only)
+        .await
+        .unwrap();
+    let there = StorageMode::OneDevice { device: other.id() };
+    eventually(|| other.settings(&project).unwrap().storage == there).await;
+    let new = other.folder("site");
+    other.use_folder(&project, &new).await;
+    other.reaches(&project, SetupState::FolderEmpty).await;
+    eventually(|| {
+        let setup = other.setup(&project);
+        setup.is_some_and(|setup| setup.problem.contains("Server"))
+    })
+    .await;
+    other.core.set_up_project(&project).await.unwrap();
+    other.reaches(&project, SetupState::Ready).await;
+    let index = std::fs::read_to_string(new.join("index.html")).unwrap();
+    assert_eq!(index, "weeks of work");
+}
+
+/// What can't be copied is said, with the file's name; a tracked link comes
+/// back from the history, and a file only its owner reads stays that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_says_which_file_cant_be_read_and_keeps_tracked_links_and_private_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, site, folder) = project_for_server(mac, server).await;
+    // This test's own git would run it.
+    git(&site, &["config", "--unset", "core.fsmonitor"]);
+    std::os::unix::fs::symlink("index.html", site.join("home.html")).unwrap();
+    git(&site, &["add", "home.html"]);
+    git(&site, &["commit", "-q", "-m", "A link"]);
+    let mode =
+        |at: &Path, mode| std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode));
+    mode(&site.join(".env"), 0o600).unwrap();
+    std::fs::write(site.join("locked.txt"), "no").unwrap();
+    mode(&site.join("locked.txt"), 0o000).unwrap();
+
+    server.core.set_up_project(&project).await.unwrap();
+    let problem = server.reaches(&project, SetupState::Failed).await;
+    assert!(problem.contains("locked.txt"), "{problem}");
+    assert!(untouched(&folder));
+
+    mode(&site.join("locked.txt"), 0o644).unwrap();
+    server.core.set_up_project(&project).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    let link = std::fs::read_link(folder.join("home.html")).unwrap();
+    assert_eq!(link, Path::new("index.html"));
+    assert_eq!(
+        git(&folder, &["status", "--porcelain"]).trim(),
+        "?? draft.html\n?? locked.txt\n?? tools/"
+    );
+    let env = folder.join(".env").metadata().unwrap().permissions().mode();
+    assert_eq!(env & 0o077, 0, "{env:o}");
+}
+
+/// The device that asked for the copy loses its permission while the files
+/// are on their way: nothing is put down.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_running_copy_puts_nothing_down_once_its_device_lost_its_permission() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, site, folder) = project_for_server(mac, server).await;
+    for file in 0..4000 {
+        std::fs::write(site.join(format!("tools/deep/{file}.txt")), "x").unwrap();
+    }
+    let there = mac.core.on(&server.id()).unwrap();
+    there.set_up_project(&project).await.unwrap();
+    let arriving = || {
+        let beside = folder.parent().unwrap().read_dir().unwrap();
+        beside
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".aitvaras-")
+            })
+            .any(|entry| entry.path().join("tools/deep").is_dir())
+    };
+    eventually(arriving).await;
+    server
+        .core
+        .set_device_access(&mac.id(), false, None)
+        .await
+        .unwrap();
+    eventually(|| !arriving()).await;
+    server.reaches(&project, SetupState::FolderEmpty).await;
+    assert!(untouched(&folder));
+    let got = server.log().join("\n");
+    assert!(got.contains("Failed"), "{got}");
+}
+
 // MARK: Viewing (projects.md, "Viewing files on another device")
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1843,6 +2016,12 @@ async fn a_device_that_may_use_another_views_a_projects_files_there_and_nothing_
     assert_ne!(answer["type"], "chunk", "{answer}");
     let answer = send_as(&mac.mesh, server, piece.clone()).await;
     assert_eq!(answer["type"], "chunk", "{answer}");
+    // A link put in the file's place since is not followed.
+    std::fs::remove_file(site.join("index.html")).unwrap();
+    let outside = server.dir.path().join("private.txt");
+    std::os::unix::fs::symlink(outside, site.join("index.html")).unwrap();
+    let answer = send_as(&mac.mesh, server, piece.clone()).await;
+    assert_ne!(answer["type"], "chunk", "{answer}");
     server
         .core
         .set_device_access(&mac.id(), false, None)

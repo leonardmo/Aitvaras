@@ -28,6 +28,9 @@ struct Listed {
     mtime: i64,
     /// Whether it can be run.
     run: bool,
+    /// Only its owner reads it.
+    #[serde(default)]
+    private: bool,
 }
 
 struct Found {
@@ -35,6 +38,7 @@ struct Found {
     path: String,
     mtime: i64,
     run: bool,
+    private: bool,
 }
 
 /// Every file of `folder` (blocking), without links, without what git keeps
@@ -82,6 +86,7 @@ fn walk(folder: &Path) -> Result<Vec<Found>, CoreError> {
                     .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
                     .map_or(0, |at| at.as_secs() as i64),
                 run: meta.permissions().mode() & 0o100 != 0,
+                private: meta.permissions().mode() & 0o077 == 0,
             });
         }
     }
@@ -130,6 +135,7 @@ pub(super) async fn pack(
             info,
             mtime: file.mtime,
             run: file.run,
+            private: file.private,
         });
     }
     let data = serde_json::to_vec(&list).map_err(|error| invalid(error.to_string()))?;
@@ -211,7 +217,12 @@ impl Mover {
                 Ok::<(), CloneError>(())
             }
         };
-        tokio::try_join!(lane(0), lane(1), lane(2), lane(3)).map(drop)
+        tokio::try_join!(lane(0), lane(1), lane(2), lane(3))?;
+        if offer.code.is_some() {
+            // Only now: no file above was written through one.
+            git::restore_links(&root).await;
+        }
+        Ok(())
     }
 
     async fn fetch_file(
@@ -235,13 +246,19 @@ impl Mover {
         })
         .await?;
         let out = out.into_std().await;
-        let (run, mtime) = (file.run, file.mtime);
+        let (run, private, mtime) = (file.run, file.private, file.mtime);
         on_disk(move || {
-            if run {
-                let mode = out.metadata().map_err(file_error)?.permissions().mode();
-                // For whoever may read it, as this device sets it.
-                let run = std::fs::Permissions::from_mode(mode | ((mode & 0o444) >> 2));
-                out.set_permissions(run).map_err(file_error)?;
+            if run || private {
+                let mut mode = out.metadata().map_err(file_error)?.permissions().mode();
+                if run {
+                    // For whoever may read it, as this device sets it.
+                    mode |= (mode & 0o444) >> 2;
+                }
+                if private {
+                    mode &= !0o077;
+                }
+                out.set_permissions(std::fs::Permissions::from_mode(mode))
+                    .map_err(file_error)?;
             }
             out.set_modified(at_seconds(mtime)).map_err(file_error)
         })

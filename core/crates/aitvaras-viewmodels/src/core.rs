@@ -4565,8 +4565,21 @@ async move {
         }
         let storage: aitvaras_model::StorageMode = storage.into();
         let git = storage == aitvaras_model::StorageMode::Git;
+        // Said here: the device it is to live on may have every file from
+        // this one, until something else is said.
+        let to = match &storage {
+            aitvaras_model::StorageMode::OneDevice { device }
+                if Some(device) != self.device_id().as_ref() =>
+            {
+                Some(device.clone())
+            }
+            _ => None,
+        };
         self.store
-            .write(move |ctx| ctx.set_project_storage(project, &storage))
+            .write(move |ctx| {
+                ctx.set_project_storage(project, &storage)?;
+                aitvaras_store::project_code::give_files(ctx, project, to.as_deref())
+            })
             .await?;
         if git {
             self.keeper.became_git(project).await?;
@@ -5850,6 +5863,24 @@ impl RemoteDevice {
 
     /// Gets the project's code into its folder there, or tries again.
     pub async fn set_up_project(&self, project: &str) -> Result<(), CoreError> {
+        // Asked for from here: if the project is to live there, it may have
+        // every file of it from this device.
+        if let Some(core) = self.core.upgrade() {
+            let (id, device) = (project_id(project)?, self.device.to_hex());
+            core.store()
+                .write(move |ctx| {
+                    let its = aitvaras_model::StorageMode::OneDevice {
+                        device: device.clone(),
+                    };
+                    if aitvaras_store::ops::project_is_live(ctx.conn(), id)?
+                        && aitvaras_store::ops::project_settings(ctx.conn(), id)?.storage == its
+                    {
+                        aitvaras_store::project_code::give_files(ctx, id, Some(&device))?;
+                    }
+                    Ok(())
+                })
+                .await?;
+        }
         self.done(Action::SetUpProject {
             project: project.to_owned(),
             asked: true,

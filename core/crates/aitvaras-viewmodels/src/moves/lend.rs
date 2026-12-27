@@ -45,6 +45,8 @@ pub(crate) enum Asked {
 pub(crate) enum AskedFiles {
     Offer(FilesOffer),
     Nothing,
+    /// It couldn't list them, and why, in its own words.
+    Failed(String),
     Refused,
     Unreachable,
 }
@@ -64,6 +66,14 @@ pub(super) enum Lent {
     Files(FilesOffer),
 }
 
+/// How it stands with what a device asked for.
+enum Wanted {
+    Packing,
+    /// There is nothing, or it couldn't be packed and why.
+    Nothing(Option<String>),
+    Ready(Lent),
+}
+
 /// What this device lends to one device.
 pub(super) enum Lending {
     Packing,
@@ -73,7 +83,8 @@ pub(super) enum Lending {
         id: Uuid,
         _files: Cleanup,
     },
-    Failed,
+    /// With the reason, where the asking device may hear it.
+    Failed(Option<String>),
 }
 
 fn failed(error: git::GitError) -> CloneError {
@@ -118,6 +129,12 @@ impl Mover {
                     return Ok(false);
                 }
             }
+            if what == What::Files {
+                // A yes to the code is none to every file: only what this
+                // device's user said about the files counts.
+                let said = project_code::files_go_to(conn, project)?;
+                return Ok(access::may_use(conn, &device)? || said.as_ref() == Some(&device));
+            }
             Ok(access::may_use(conn, &device)? || project_code::is_shared(conn, project, &device)?)
         })
         .await
@@ -150,9 +167,9 @@ impl Mover {
         project: ProjectId,
     ) -> Result<CodeAnswer, CoreError> {
         Ok(match self.wanted(from, project, What::Code, false).await? {
-            None => CodeAnswer::Packing,
-            Some(Some(Lent::Code(offer))) => CodeAnswer::Ready { offer },
-            Some(_) => CodeAnswer::None,
+            Wanted::Packing => CodeAnswer::Packing,
+            Wanted::Ready(Lent::Code(offer)) => CodeAnswer::Ready { offer },
+            _ => CodeAnswer::None,
         })
     }
 
@@ -165,21 +182,21 @@ impl Mover {
     ) -> Result<FilesAnswer, CoreError> {
         Ok(
             match self.wanted(from, project, What::Files, again).await? {
-                None => FilesAnswer::Packing,
-                Some(Some(Lent::Files(offer))) => FilesAnswer::Ready { offer },
-                Some(_) => FilesAnswer::None,
+                Wanted::Packing => FilesAnswer::Packing,
+                Wanted::Ready(Lent::Files(offer)) => FilesAnswer::Ready { offer },
+                Wanted::Nothing(Some(problem)) => FilesAnswer::Failed { problem },
+                _ => FilesAnswer::None,
             },
         )
     }
 
-    /// `None` while it is being packed, `Some(None)` when there is nothing.
     async fn wanted(
         self: &Arc<Self>,
         from: DeviceId,
         project: ProjectId,
         what: What,
         again: bool,
-    ) -> Result<Option<Option<Lent>>, CoreError> {
+    ) -> Result<Wanted, CoreError> {
         // The same answer whether the project exists or not.
         if !self.may_have(project, from, what).await? {
             return Err(crate::access::not_allowed());
@@ -199,16 +216,18 @@ impl Mover {
         }
         let mut lent = lock(&self.lent);
         match lent.get(&key) {
-            Some(Lending::Packing) => return Ok(None),
-            Some(Lending::Ready { offer, .. }) => return Ok(Some(Some((**offer).clone()))),
-            Some(Lending::Failed) => {
-                lent.remove(&key);
-                return Ok(Some(None));
+            Some(Lending::Packing) => return Ok(Wanted::Packing),
+            Some(Lending::Ready { offer, .. }) => return Ok(Wanted::Ready((**offer).clone())),
+            Some(Lending::Failed(_)) => {
+                let Some(Lending::Failed(why)) = lent.remove(&key) else {
+                    return Ok(Wanted::Nothing(None));
+                };
+                return Ok(Wanted::Nothing(why));
             }
             None => {}
         }
         if lent.len() >= MAX_INCOMING {
-            return Ok(None);
+            return Ok(Wanted::Packing);
         }
         lent.insert(key, Lending::Packing);
         drop(lent);
@@ -228,11 +247,15 @@ impl Mover {
                     id,
                     _files,
                 },
-                Err(_) => Lending::Failed,
+                // Why every file couldn't be listed, which names the file.
+                Err(CoreError::Invalid { message }) if what == What::Files => {
+                    Lending::Failed(Some(message))
+                }
+                Err(_) => Lending::Failed(None),
             };
             lock(&mover.lent).insert(key, lending);
         }));
-        Ok(None)
+        Ok(Wanted::Packing)
     }
 
     /// Lists and hashes what is in the project's folder now, through this
@@ -341,6 +364,9 @@ impl Mover {
                 Ok(Reply::Files {
                     answer: FilesAnswer::None,
                 }) => return AskedFiles::Nothing,
+                Ok(Reply::Files {
+                    answer: FilesAnswer::Failed { problem },
+                }) => return AskedFiles::Failed(problem),
                 Err(CoreError::Unreachable { .. }) => return AskedFiles::Unreachable,
                 _ => return AskedFiles::Refused,
             }

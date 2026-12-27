@@ -135,6 +135,31 @@ fn object_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Puts back the links the checked-out commit has and `folder` lacks: a
+/// copy of a folder's files leaves links out, and without this every tracked
+/// one would count as deleted. Nothing that is there is replaced.
+pub(crate) async fn restore_links(folder: &Path) {
+    let mut command = git(folder);
+    command.args(["ls-files", "-s", "-z"]);
+    let Some(listed) = answer(command).await else {
+        return;
+    };
+    let missing: Vec<PathBuf> = listed
+        .split(|byte| *byte == 0)
+        .filter(|entry| entry.starts_with(b"120000 "))
+        .filter_map(|entry| {
+            let tab = entry.iter().position(|byte| *byte == b'\t')?;
+            Some(path_of(&entry[tab + 1..]))
+        })
+        .filter(|path| folder.join(path).symlink_metadata().is_err())
+        .collect();
+    for some in missing.chunks(200) {
+        let mut command = git(folder);
+        command.args(["checkout-index", "--"]).args(some);
+        let _ = ok(command).await;
+    }
+}
+
 /// Whether the repository in `folder` has a commit checked out.
 pub(crate) async fn has_commit(folder: &Path) -> bool {
     let mut command = git(folder);

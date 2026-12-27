@@ -159,6 +159,8 @@ struct Look {
     /// The project is to live only here, its folder is empty, and this
     /// other device has the files.
     copy_from: Option<DeviceId>,
+    /// The project is to live on this device alone.
+    only_here: bool,
 }
 
 impl Look {
@@ -378,12 +380,22 @@ impl Keeper {
                     ops::project_settings(conn, project)?,
                     chats::folder(conn, project)?,
                     project_code::get(conn, project)?,
+                    project_code::files_go_to(conn, project)?,
                 )))
             })
             .await?;
-        let Some((settings, folder, row)) = found else {
+        let Some((settings, folder, row, files_go_to)) = found else {
             return Ok(None);
         };
+        // What this device's user said about who gets every file ends when
+        // the project is to live elsewhere, whoever says so.
+        if let Some(device) = files_go_to
+            && settings.storage != (StorageMode::OneDevice { device })
+        {
+            core.store()
+                .write(move |ctx| project_code::give_files(ctx, project, None))
+                .await?;
+        }
         let me = core.device_id();
         let elsewhere = settings
             .code
@@ -461,6 +473,7 @@ impl Keeper {
             contents,
             found,
             copy_from,
+            only_here,
         }))
     }
 
@@ -474,9 +487,13 @@ impl Keeper {
             return Ok(());
         }
         let core = self.core()?;
+        let me = core.device_id();
         let on = match &look.code.on {
+            // The device a project lives on is where its files are now,
+            // whichever had them first.
+            Some(on) if look.only_here && Some(on) != me.as_ref() => me,
             Some(on) if core.may_exist(on) => None,
-            _ => core.device_id(),
+            _ => me,
         };
         let address = match (&look.folder, &look.contents) {
             (Some(folder), Contents::Checkout) if look.git && look.address.is_none() => {
@@ -1201,6 +1218,14 @@ impl Keeper {
                 format!("{name} has no files in this project's folder that it can read."),
                 rarely,
             ),
+            (AskedFiles::Failed(why), _) => {
+                let why: String = why.chars().filter(|c| !c.is_control()).take(300).collect();
+                (
+                    CodeState::Failed,
+                    format!("{name} can't give this project's files. {why}"),
+                    rarely,
+                )
+            }
             (AskedFiles::Refused, _) => (
                 CodeState::Failed,
                 format!(

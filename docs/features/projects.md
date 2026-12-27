@@ -80,21 +80,29 @@ Decisions: D2, D11, D22.
   not a folder that was just chosen, not a chat, not a synced change. Once
   asked for, it goes on like a download, also after a restart and when the
   device with the files comes back.
-  - **From:** the device known to have the files, and only that one. It gives
-    them to the device they are to live on, if that one may use it (D35) or
-    its user put the project there, and only while the setting says so. It
-    lists the folder anew for each try.
+  - **From:** the device the project lives on now, else the one that had the
+    files first, and only that one. It lists the folder anew for each try.
+  - **Who gets them:** only the device the project is set to live on, and
+    only if the device with the files agrees: that device may use it (D35),
+    or its own user said there that the project is to live on the other one
+    (by choosing "Only on" there, or by asking for the copy from there). That
+    the synced settings say so is not enough, since any device can write
+    them, and a yes to a git project's code is no yes to every file. It ends
+    when the setting changes, whoever changes it, and when the permission to
+    use the device is taken away.
   - **What comes:** every file, hidden and ignored ones such as `.env`
-    included, with its time and whether it can be run. Of a git repository the
-    branch that is checked out comes with its history and address, and work
-    that isn't committed stays uncommitted. Other branches, hooks, git
-    settings, links and empty folders don't come along. The files on the first
-    device stay.
+    included, with its time, whether it can be run, and whether only its owner
+    may read it. Of a git repository the branch that is checked out comes with
+    its history and address, and work that isn't committed stays uncommitted.
+    Links that are part of that commit come back from the history. Other
+    branches, hooks, git settings, other links and empty folders don't come
+    along, and a repository inside the folder comes as plain files without
+    its own history. The files on the first device stay.
   - **Safe like a download:** the same hidden folder, the same wait for chats
     and Moves, the same end when a permission is taken away, never over
     existing files. Every file is checked by size and hash. One that changes
-    or can't be read meanwhile ends the copy, which says which one; it can be
-    tried again.
+    or can't be read ends the copy, which says which one in the words of the
+    device that has it; it can be tried again.
   - Both devices' policies decide, and both log it.
 - **The code on each device.** A git project works on every device it has a
   folder on, without steps by hand (#614).

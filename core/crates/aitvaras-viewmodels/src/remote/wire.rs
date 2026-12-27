@@ -323,6 +323,10 @@ pub enum FilesAnswer {
     Ready {
         offer: FilesOffer,
     },
+    /// They couldn't all be listed; the sentence names the file.
+    Failed {
+        problem: String,
+    },
 }
 
 /// A project's folder as one device has it now.
