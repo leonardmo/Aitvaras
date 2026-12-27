@@ -937,11 +937,19 @@ async fn a_question_of_a_deleted_subchat_holds_nothing_back() {
         values: vec!["Users".into()],
     };
     let child = f.child.to_string();
-    f.server
-        .core
-        .answer_questions(&child, "one", vec![answer])
-        .await
-        .unwrap();
+    // The request opens for the user a moment after the parent was asked.
+    let answered = async {
+        while f
+            .server
+            .core
+            .answer_questions(&child, "one", vec![answer.clone()])
+            .await
+            .is_err()
+        {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(TURN, answered).await.unwrap();
     f.below.emit(message("m", "All done."));
     f.below.end_turn();
     eventually("the end of the turn", || {

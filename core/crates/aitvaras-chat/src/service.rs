@@ -4525,10 +4525,15 @@ impl ChatService {
                     turns::dequeue(ctx, chat, id)?;
                 }
                 if let Some(log) = activity {
+                    // Its record goes with the write that ends the turn. That
+                    // one may be repeated when the app quits before it heard
+                    // that it was stored: the parent gets one report.
+                    let ends = chats::edit_audit(ctx.conn(), chat)?.is_some();
                     edit_audit::finish(ctx, chat, log.entries)?;
                     if let Some(status) = log.status {
                         chats::set_status(ctx, chat, status, Some(true))?;
-                        subchats::store_turn_end(ctx, chat, status, log.report.as_ref())?;
+                        let report = log.report.as_ref().filter(|_| ends);
+                        subchats::store_turn_end(ctx, chat, status, report)?;
                         if status != ChatStatus::Idle {
                             turns::leave_turn(ctx, chat)?;
                         }
