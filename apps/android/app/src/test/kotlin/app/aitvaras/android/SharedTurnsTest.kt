@@ -1,5 +1,20 @@
 package app.aitvaras.android
 
+import app.aitvaras.android.ui.chats.signal
+import app.aitvaras.android.ui.chats.ChatOnDevice
+import app.aitvaras.android.ui.chats.ChatFolder
+import app.aitvaras.android.session.SubchatStart
+import app.aitvaras.android.session.Subchats
+import app.aitvaras.android.session.SubchatStrip
+import app.aitvaras.android.session.PlacedSubchat
+import uniffi.aitvaras_viewmodels.WorkerState
+import uniffi.aitvaras_viewmodels.WorkerEdit
+import uniffi.aitvaras_viewmodels.WorkerChoice
+import uniffi.aitvaras_viewmodels.WorkerCard
+import uniffi.aitvaras_viewmodels.SubchatRow
+import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatSummary
 import app.aitvaras.android.session.Fact
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Placed
@@ -163,7 +178,75 @@ class SharedTurnsTest {
         val transcript = Transcript { }
         val live = TranscriptLive(state = ChatState.RUNNING, queue = emptyList(), stop = null, nextWakeupMs = null, proposals = listOf(proposal("open", "ready"), proposal("done", "enabled")))
         transcript.apply(listOf(TranscriptPatch.Reset(emptyList(), 0uL, 0uL, live, null)))
-        assertEquals(listOf("open"), countedBelow(device, "chat", transcript))
+        assertEquals(listOf("open"), countedBelow(device, "chat", transcript, emptyList()))
+    }
+
+    private fun chat(id: String, state: String, parent: String? = null, archived: Boolean = false, stuck: Boolean = false) = ChatSummary(
+        id, "p", id, "bug", archived, "Claude Code", ChatAgent.CLAUDE_CODE, null, ChatState.valueOf(state.replace(Regex("[A-Z]")) { "_${it.value}" }.uppercase()), false, 1uL,
+        ChatMode.AUTO, true, null, null, emptyList(), null, parent = parent, stuck = if (stuck) StuckKind.SILENT else null,
+    )
+
+    private fun JSONObject.text(key: String) = if (isNull(key)) null else getString(key)
+
+    /** The core decides the status of a folded parent; its own tests and the Mac's compare the words. Here: that it's asked with the right chats. */
+    @Test
+    fun subchatsStandUnderTheirParent() {
+        val lists = cases.getJSONArray("subchatList").map { it as JSONObject }
+        assertTrue(lists.isNotEmpty())
+        for (case in lists) {
+            val name = case.getString("name")
+            val chats = case.getJSONArray("chats").map { it as JSONObject }.map { chat(it.getString("id"), it.getString("state"), it.text("parent"), it.optBoolean("archived")) }
+            val folded = case.optJSONArray("folded").map { it as String }
+            val nodes = ChatFolder("p", "P", chats.filterNot { it.archived }.map { ChatOnDevice("mac", "Mac", it) }).recent
+            val asked = mutableListOf<String>()
+            val rows = nodes.flatMap { node ->
+                val id = node.row.chat.id
+                if (id !in folded) return@flatMap listOf(id) + node.subchats.map { "> ${it.chat.id}" }
+                node.status { parent, subchats ->
+                    assertEquals(name, node.row.chat.signal, parent)
+                    asked += subchats.map { it.title }
+                    null
+                }
+                assertEquals(name, node.subchats.map { it.chat.title }, asked)
+                listOf("$id (${node.subchats.size})")
+            }
+            assertEquals(name, case.getJSONArray("rows").map { it as String }, rows)
+        }
+    }
+
+    @Test
+    fun theStripSaysTheSame() {
+        val strips = cases.getJSONArray("strip").map { it as JSONObject }
+        assertTrue(strips.isNotEmpty())
+        for (case in strips) {
+            val name = case.getString("name")
+            val rows = case.getJSONArray("subchats").map { it as JSONObject }.map {
+                val chat = chat(it.getString("id"), it.getString("state"), stuck = it.optBoolean("stuck"))
+                PlacedSubchat(null, SubchatRow(chat, "", it.getInt("urgency").toUInt(), null, emptyList(), emptyList(), emptyList()))
+            }
+            val strip = SubchatStrip(Subchats.merged(rows))
+            assertEquals(name, case.getString("title"), strip.title)
+            assertEquals(name, case.getJSONArray("shown").map { it as String }, strip.shown.map { it.id })
+            assertEquals(name, case.text("more"), strip.more)
+            assertEquals(name, case.getBoolean("stopAll"), strip.canStop)
+        }
+    }
+
+    @Test
+    fun aStartSaysTheSame() {
+        val starts = cases.getJSONArray("starts").map { it as JSONObject }
+        assertTrue(starts.isNotEmpty())
+        for (case in starts) {
+            val name = case.getString("name")
+            val card = WorkerCard(
+                "s", "a", "p", "", listOf(WorkerChoice("server", "Home server", ChatAgent.CLAUDE_CODE, "sonnet", "medium", worktrees = true, online = true)),
+                WorkerEdit("Check it", 0u, ChatMode.ASK, false), WorkerState.valueOf(case.getString("state").uppercase()), true,
+            )
+            val start = SubchatStart(card, case.text("subchat"))
+            assertEquals(name, case.getString("title"), start.title)
+            assertEquals(name, case.text("button"), start.action?.title)
+            assertEquals(name, case.getBoolean("waits"), start.waits)
+        }
     }
 
     private fun JSONArray.number(index: Int) = if (isNull(index)) null else getInt(index).toUInt()

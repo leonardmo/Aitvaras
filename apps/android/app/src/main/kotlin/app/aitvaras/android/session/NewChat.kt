@@ -1,5 +1,6 @@
 package app.aitvaras.android.session
 
+import uniffi.aitvaras_viewmodels.ChatSummary
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,7 +17,21 @@ import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectStorage
 
 /** A chat that isn't started yet: its first message and where and how it runs. */
-class NewChat(private val session: Session, project: ProjectRow) {
+class NewChat(
+    private val session: Session, project: ProjectRow,
+    /** Set for a new subchat (chat.md, "Subchats"): it runs where its parent does, and in its project. */
+    val parent: Parent? = null,
+) {
+    class Parent(val device: PairedDevice, chat: ChatSummary) {
+        private val first = chat
+
+        /** As it is now: its mode may change while the user writes. */
+        val chat get() = device.chat(first.id) ?: first
+        val place get() = DraftPlace.NewSubchat(first.id)
+    }
+
+    /** The parent that was open, which Back leads to. */
+    var backTo: String? = null
     var project by mutableStateOf(project)
         private set
     private var chosenDevice by mutableStateOf<PairedDevice?>(null)
@@ -29,7 +44,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
         }
 
     /** The project's draft. The session keeps it, also when the user looks at something else first. */
-    private var written by mutableStateOf(session.drafts[project.newChatPlace])
+    private var written by mutableStateOf(session.drafts[parent?.place ?: project.newChatPlace])
     var draft
         get() = written.text
         set(text) {
@@ -67,14 +82,24 @@ class NewChat(private val session: Session, project: ProjectRow) {
             chosenEffort = level
         }
     private var chosenEffort by mutableStateOf("")
-    val mode: ChatMode get() = own.mode(agent) ?: usualMode
+    val mode: ChatMode
+        get() {
+            val mode = own.mode(agent) ?: usualMode
+            return if (modeLimit?.allows(mode) != false) mode else modeLimit?.most ?: mode
+        }
+
+    /** A subchat never may more than its parent. */
+    val modeLimit get() = parent?.let { ModeLimit.forNew(it.chat) }
 
     /** What the user chose here; it stays when the agent changes. */
     private var own by mutableStateOf(OwnMode())
     private var defaultMode by mutableStateOf(ChatMode.ASK)
 
     /** No reviewer reads along on a local model, so its chats have a mode of their own to start in, that of the device. */
-    private val usualMode get() = if (agent == ChatAgent.PI) device?.project(project.id)?.localMode ?: ChatMode.ASK else defaultMode
+    private val usualMode get() = if (parent != null) {
+        // The parent's. No reviewer reads along on a local model, so none starts in Auto by itself because its parent has Full access.
+        parent.chat.mode.takeIf { it != ChatMode.FULL_ACCESS } ?: if (agent == ChatAgent.PI) ChatMode.ASK else ChatMode.AUTO
+    } else if (agent == ChatAgent.PI) device?.project(project.id)?.localMode ?: ChatMode.ASK else defaultMode
 
     /** Full access until the user turns it off, instead of for its usual time. */
     val fullAccessOpen get() = own.open(agent)
@@ -113,7 +138,20 @@ class NewChat(private val session: Session, project: ProjectRow) {
     private var known by mutableStateOf(false)
 
     init {
-        choose(project)
+        if (parent == null) choose(project) else asParent(parent)
+    }
+
+    /** A new subchat starts with what its parent runs on. */
+    private fun asParent(parent: Parent) {
+        written.chat = this
+        device = parent.device
+        val chat = parent.chat
+        chosenAgent = chat.agent ?: ChatAgent.CLAUDE_CODE
+        chosenAccount = chat.account
+        chosenModel = chat.model
+        chosenEffort = chat.effort
+        localOn = parent.device.id.takeIf { chosenAgent == ChatAgent.PI }
+        known = true
     }
 
     /**
@@ -148,6 +186,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
 
     /** Also when the user comes back to it: what they didn't choose follows the defaults, which may have changed since. */
     fun readDefaults() {
+        if (parent != null) return
         val project = project
         session.act {
             val defaults = session.core.newChatDefaults(project.id)
@@ -294,7 +333,9 @@ class NewChat(private val session: Session, project: ProjectRow) {
         session.startingChat = true
         session.act {
             try {
-                val id = target.core.startChatWith(chosen.project, chosen.agent, text, chosen.mode, chosen.model.ifEmpty { null }, chosen.effort.ifEmpty { null }, account, ownFolder, files)
+                val id = if (parent != null) target.core.startSubchat(
+                    parent.chat.id, chosen.project, chosen.agent, text, chosen.mode, ownFolder, files, chosen.model.ifEmpty { null }, chosen.effort.ifEmpty { null }, account,
+                ) else target.core.startChatWith(chosen.project, chosen.agent, text, chosen.mode, chosen.model.ifEmpty { null }, chosen.effort.ifEmpty { null }, account, ownFolder, files)
                 // It started with the usual limit, which stays if this fails.
                 if (open) session.act { target.core.setFullAccess(id, true) }
                 sent.attachments.sent(files.toSet())
@@ -306,6 +347,8 @@ class NewChat(private val session: Session, project: ProjectRow) {
                     session.leaveNewChat()
                     session.open(target, id)
                 }
+                // What a subchat runs on is for its own task.
+                if (parent != null) return@act
                 // No time limit is for this chat alone.
                 if (asChosen) session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode.takeIf { !open })
                 if (open && chosen.agent != ChatAgent.PI) session.forgetFullAccess(chosen.project)

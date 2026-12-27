@@ -17741,6 +17741,18 @@ sealed class DraftPlace {
         companion object
     }
     
+    /**
+     * A subchat of `parent` not started yet.
+     */
+    data class NewSubchat(
+        val `parent`: kotlin.String) : DraftPlace()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -17763,6 +17775,9 @@ public object FfiConverterTypeDraftPlace : FfiConverterRustBuffer<DraftPlace>{
             2 -> DraftPlace.NewChat(
                 FfiConverterOptionalString.read(buf),
                 )
+            3 -> DraftPlace.NewSubchat(
+                FfiConverterString.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -17782,6 +17797,13 @@ public object FfiConverterTypeDraftPlace : FfiConverterRustBuffer<DraftPlace>{
                 + FfiConverterOptionalString.allocationSize(value.`project`)
             )
         }
+        is DraftPlace.NewSubchat -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`parent`)
+            )
+        }
     }
 
     override fun write(value: DraftPlace, buf: ByteBuffer) {
@@ -17794,6 +17816,11 @@ public object FfiConverterTypeDraftPlace : FfiConverterRustBuffer<DraftPlace>{
             is DraftPlace.NewChat -> {
                 buf.putInt(2)
                 FfiConverterOptionalString.write(value.`project`, buf)
+                Unit
+            }
+            is DraftPlace.NewSubchat -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`parent`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

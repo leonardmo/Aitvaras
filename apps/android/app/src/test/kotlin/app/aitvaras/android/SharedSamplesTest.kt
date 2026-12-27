@@ -1,5 +1,23 @@
 package app.aitvaras.android
 
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.Column
+import app.aitvaras.android.ui.drawable
+import app.aitvaras.tokens.AitvarasGlyph
+import app.aitvaras.android.ui.chat.CardSource
+import app.aitvaras.android.ui.chat.LocalCardSource
+import app.aitvaras.android.ui.chat.LocalCardCount
+import app.aitvaras.android.ui.chat.WorkerStart
+import app.aitvaras.android.ui.chat.Subchats
+import app.aitvaras.android.session.ChatSet
+import app.aitvaras.android.session.PlacedSubchat
+import uniffi.aitvaras_viewmodels.WorkerState
+import uniffi.aitvaras_viewmodels.WorkerEdit
+import uniffi.aitvaras_viewmodels.WorkerChoice
+import uniffi.aitvaras_viewmodels.WorkerCard
+import uniffi.aitvaras_viewmodels.SubchatRow
+import uniffi.aitvaras_viewmodels.ProjectStatusKind
+import uniffi.aitvaras_viewmodels.ProjectStatus
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -149,7 +167,7 @@ class SharedSamplesTest {
         }
     }
 
-    private fun samples(): Map<String, @Composable () -> Unit> = activity() + cards() + mapOf(
+    private fun samples(): Map<String, @Composable () -> Unit> = activity() + cards() + subchats() + mapOf(
         "chats-list" to { ChatList() },
         "composer-row" to { ComposerRow() },
     )
@@ -228,6 +246,7 @@ class SharedSamplesTest {
         override fun cancelMessage(id: String) = Unit
         override fun undoMemory(change: MemoryUndoView) = Unit
         override fun openMemory() = Unit
+        override val openChat: (String) -> Unit = {}
         override fun forgetMemory(memory: MemoryRow) = Unit
         override fun editMemory(memory: MemoryRow) = Unit
         override val allowProposalAgain: ((String, UInt) -> Unit)? = null
@@ -297,7 +316,10 @@ class SharedSamplesTest {
     private fun session(core: SilentCore): Session {
         val context = RuntimeEnvironment.getApplication()
         shadowOf(context).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES")
-        return Session(core, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined))
+        return Session(core, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined)) { _, subchats ->
+            // The core's answer, which a test on the JVM can't ask for.
+            subchats.firstOrNull { it.signal.state == ChatState.NEEDS_YOU }?.let { ProjectStatus(ProjectStatusKind.NEEDS_YOU, "Subchat needs you: ${it.title}") }
+        }
     }
 
     private val chatList by lazy {
@@ -329,6 +351,76 @@ class SharedSamplesTest {
     private fun ChatList() = Box(Modifier.height(900.dp)) {
         BackdropPicture(emptyList(), Modifier.matchParentSize())
         CompositionLocalProvider(LocalDock provides DockState()) { ChatsScreen(chatList) }
+    }
+
+    // Subchats, with the contents of the Mac's `SubchatSection`.
+
+    private fun start(state: WorkerState): WorkerCard {
+        fun choice(device: String, name: String, effort: String) = WorkerChoice(device, name, ChatAgent.CLAUDE_CODE, "Sonnet", effort, worktrees = true, online = true)
+        return WorkerCard(
+            "s1", "c1", "website", "The migration can be checked while the test runs.",
+            listOf(choice("server", "Home server", "medium"), choice("server", "Home server", "high"), choice("laptop", "Laptop", "medium")),
+            WorkerEdit("Check that the new migration keeps every row. Run it on a copy of the test database and compare the counts.", 0u, ChatMode.AUTO, true), state, true,
+        )
+    }
+
+    private fun small(id: String, project: String, title: String, glyph: String, state: ChatState, parent: String? = null, days: Int = 0) = ChatSummary(
+        id, project, title, glyph, false, "Claude Code", ChatAgent.CLAUDE_CODE, null, state, state == ChatState.FINISHED, (now - days * 86_400_000L - 60_000L).toULong(),
+        ChatMode.AUTO, true, null, null, emptyList(), null, parent = parent,
+    )
+
+    private val strip by lazy {
+        fun subchat(id: String, title: String, glyph: String, state: ChatState, step: String, urgency: Int, seconds: Int? = null) =
+            PlacedSubchat(null, SubchatRow(small(id, "website", title, glyph, state), step, urgency.toUInt(), seconds?.let { (now - it * 1_000L).toULong() }, emptyList(), emptyList(), emptyList()))
+        listOf(
+            subchat("s1", "Check the migration", "database", ChatState.NEEDS_YOU, "Wants to run a command", 0, 134),
+            subchat("s2", "Run the sync test 20 times", "terminal", ChatState.RUNNING, "Run 12 of 20", 3, 38),
+            subchat("s3", "Update the docs", "document", ChatState.FINISHED, "Finished", 4), subchat("s4", "Compare the logs", "chart", ChatState.FINISHED, "Finished", 4),
+        )
+    }
+
+    @Composable
+    private fun Strip(open: Boolean) = Box(Modifier.background(T.Color.Surface.card())) { Subchats(strip, open, {}, {}, {}) {} }
+
+    private fun subchats(): Map<String, @Composable () -> Unit> = mapOf(
+        "cards-start-subchat" to { CompositionLocalProvider(LocalCardCount provides "1 of 2") { WorkerStart(start(WorkerState.DRAFT), null, { null }, {}) {} } },
+        "cards-start-states" to {
+            Column {
+                for (state in listOf(WorkerState.WAITING, WorkerState.STARTING, WorkerState.STARTED, WorkerState.FAILED)) WorkerStart(start(state), "Check the migration", { null }, {}) {}
+            }
+        },
+        "cards-from-subchat" to {
+            CompositionLocalProvider(LocalCardSource provides CardSource(AitvarasGlyph.of("database").drawable, "Check the migration") {}) {
+                request("Bash", """{"command":"npm run build && npm test","description":"Build the site and run its tests"}""")()
+            }
+        },
+        "composer-subchats" to { Strip(open = true) },
+        "composer-subchats-folded" to { Strip(open = false) },
+        "chats-subchats" to {
+            val context = RuntimeEnvironment.getApplication()
+            remember { ChatSet(context.getSharedPreferences("subchats", 0), ChatSet.FOLDED).let { if ("c7" !in it) it.toggle("c7") } }
+            Box(Modifier.height(560.dp)) {
+                BackdropPicture(emptyList(), Modifier.matchParentSize())
+                CompositionLocalProvider(LocalDock provides DockState()) { ChatsScreen(subchatList) }
+            }
+        },
+    )
+
+    private val subchatList by lazy {
+        val core = SilentCore()
+        val session = session(core)
+        runBlocking { session.connect(NoKeys, File("peers"), "Phone", "0") }
+        core.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("1", "Mac", true, DeviceLink.ONLINE, null, false, null, true)))))
+        core.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(
+            ProjectRow("website", "Website", false, null, null, null, null, null, glyph = "globe"), ProjectRow("garden", "Garden planner", false, null, null, null, null, null, glyph = "house"),
+        ))))
+        core.remote.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(
+            small("c1", "website", "Fix flaky sync test", "bug", ChatState.RUNNING), small("s1", "website", "Check the migration", "database", ChatState.NEEDS_YOU, "c1"),
+            small("s2", "website", "Run the sync test 20 times", "terminal", ChatState.RUNNING, "c1"), small("c2", "website", "Draft release notes", "document", ChatState.SEEN, days = 1),
+            small("c7", "garden", "Plan the week", "calendar", ChatState.RUNNING), small("s3", "garden", "Compare seed prices", "chart", ChatState.NEEDS_YOU, "c7"),
+            small("s4", "garden", "List the tools", "note", ChatState.RUNNING, "c7"),
+        ))))
+        session
     }
 
     // The composer's controls.

@@ -1023,9 +1023,8 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
 
 A chat can hand parts of its work to **subchats**. A subchat is a chat of its
 own, with its own agent, device and transcript, that stands under its **parent**
-and reports back by itself. The core does all of
-this section except what the Plan toggle adds, which waits for #133; the apps
-show it from #595's last part on.
+and reports back by itself. All of this
+section is built except what the Plan toggle adds, which waits for #133.
 
 **Where they stand.** Subchats are indented under their parent in every chat
 list, on every device that shows the chats, copies included

@@ -36,7 +36,8 @@ class Draft(val place: DraftPlace, val attachments: Attachments) {
     /** What was chosen for it before the app ended, until its device is known. */
     private var keptPick by mutableStateOf<SavedPick?>(null)
     var pick: SavedPick?
-        get() = chat?.takeIf { it.device != null }?.saved ?: keptPick
+        // A subchat's go with its parent's when the app ends.
+        get() = chat?.takeIf { it.device != null && it.parent == null }?.saved ?: keptPick
         set(value) {
             keptPick = value
         }

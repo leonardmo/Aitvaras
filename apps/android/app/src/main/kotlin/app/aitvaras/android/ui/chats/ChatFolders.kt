@@ -1,5 +1,9 @@
 package app.aitvaras.android.ui.chats
 
+import uniffi.aitvaras_viewmodels.ProjectStatusKind
+import uniffi.aitvaras_viewmodels.ProjectStatus
+import uniffi.aitvaras_viewmodels.SubchatSignal
+import uniffi.aitvaras_viewmodels.ChatSignal
 import app.aitvaras.android.ui.DotState
 import app.aitvaras.android.ui.dot
 import app.aitvaras.tokens.AitvarasGlyph
@@ -47,6 +51,41 @@ data class ChatOnDevice(
     val isLive get() = online && !copy
 }
 
+private val ChatOnDevice.busy get() = chat.state == ChatState.RUNNING || chat.dot == DotState.NeedsYou
+
+/** A chat in the list with its subchats, the oldest first (shell-and-sidebar.md, "Subchats"). */
+data class ChatNode(val row: ChatOnDevice, val subchats: List<ChatOnDevice> = emptyList()) {
+    /** One of its subchats runs or waits for the user. */
+    val runs get() = subchats.any { it.busy }
+
+    /** What the row shows while its subchats are folded; none when its own status is the most urgent. Only what is so now counts. */
+    fun status(folded: (ChatSignal, List<SubchatSignal>) -> ProjectStatus?): ProjectStatus? {
+        val live = subchats.filter { it.isLive }
+        return if (live.isEmpty()) null else folded(row.chat.signal, live.map { SubchatSignal(it.chat.title, it.chat.signal) })
+    }
+
+    companion object {
+        /** A subchat whose parent isn't among [chats] stands alone. */
+        fun tree(chats: List<ChatOnDevice>): List<ChatNode> {
+            val known = chats.map { it.chat.id }.toSet()
+            val (below, alone) = chats.partition { it.chat.parent in known && it.chat.parent != it.chat.id }
+            val of = below.groupBy { it.chat.parent }
+            return alone.map { row -> ChatNode(row, of[row.chat.id].orEmpty().sortedBy { it.chat.id }) }
+        }
+    }
+}
+
+val ChatSummary.signal get() = ChatSignal(state, proposalWaits, stuck != null)
+
+val ProjectStatusKind.dot
+    get() = when (this) {
+        ProjectStatusKind.NEEDS_YOU -> DotState.NeedsYou
+        ProjectStatusKind.FAILED -> DotState.Failed
+        ProjectStatusKind.STUCK -> DotState.Stuck
+        ProjectStatusKind.RUNNING -> DotState.Running
+        ProjectStatusKind.FINISHED -> DotState.Finished
+    }
+
 data class ChatFolder(val id: String, val name: String, val chats: List<ChatOnDevice>, val glyph: AitvarasGlyph = AitvarasGlyph.Folder) {
     /** The chats that run or wait, beside the project's name. What a copy says may have passed since. */
     val running get() = count(DotState.Running) + count(DotState.Stuck)
@@ -58,9 +97,11 @@ data class ChatFolder(val id: String, val name: String, val chats: List<ChatOnDe
     val ended: DotState?
         get() = LOUDNESS.firstOrNull { dot -> count(dot) > 0 }?.takeIf { it == DotState.Failed || it == DotState.Finished }
 
-    /** The five most recent, plus every running or waiting one, in the list's order. */
-    val recent: List<ChatOnDevice>
-        get() = chats.filterIndexed { index, row -> index < RECENT || row.chat.state == ChatState.RUNNING || row.chat.dot == DotState.NeedsYou }
+    /** Every chat with its subchats below it. */
+    val all: List<ChatNode> get() = ChatNode.tree(chats)
+
+    /** The five most recent, plus every one that runs or waits, or whose subchats do, in the list's order. Subchats don't count. */
+    val recent: List<ChatNode> get() = all.filterIndexed { index, node -> index < RECENT || node.row.busy || node.runs }
 
     private companion object {
         const val RECENT = 5

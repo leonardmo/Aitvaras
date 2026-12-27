@@ -1,5 +1,7 @@
 package app.aitvaras.android.ui.chat
 
+import app.aitvaras.android.ui.chats.rememberChatSet
+import app.aitvaras.android.session.ChatSet
 import androidx.compose.ui.util.lerp
 import app.aitvaras.android.ui.LineButton
 import androidx.compose.animation.core.animateFloatAsState
@@ -97,6 +99,12 @@ fun Composer(session: Session, chat: OpenChat) {
     Column(Modifier.fillMaxWidth()) {
         if (session.showsLocalModelWarning && summary?.agent == ChatAgent.PI) LocalModelNotice(session::readLocalModelWarning)
         Notes(session, chat, device)
+        val subchats = chat.subchats.rows
+        val opened = rememberChatSet(ChatSet.OPEN_STRIP)
+        if (subchats.isNotEmpty()) Subchats(
+            subchats, chat.id in opened, { opened.toggle(chat.id) }, { it.device?.let { on -> session.open(on, it.id) } },
+            { it.device?.let { on -> session.act { on.core.markChatSeen(it.id) } } },
+        ) { session.stopAll(device, chat.id) }
         Writer(
             chat.draft, { chat.draft = it }, chat.turnSend?.hint ?: "Message", chat.attachments, { AttachButton(session, chat.attachments) },
             { settings?.let { ModelChip(it) { choosing = true } } },

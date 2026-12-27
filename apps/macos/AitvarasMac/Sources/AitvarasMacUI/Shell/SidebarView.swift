@@ -501,9 +501,9 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                         .monospacedDigit()
                 }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: AitvarasTokens.FontWeight.semibold))
+                    .font(.system(size: AitvarasTokens.Text.caption, weight: AitvarasTokens.FontWeight.semibold))
                     .rotationEffect(.degrees(closed ? 0 : 90))
-                    .frame(width: 14)
+                    .frame(width: AitvarasTokens.Icon.frameSm)
             }
             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             .frame(width: ProjectBox.foldWidth, height: AitvarasTokens.Layout.rowHeight, alignment: .trailing)
