@@ -1020,7 +1020,8 @@ entry to start another.
   device applies both itself, also while the parent's device sleeps. A mode that
   isn't known, the parent's or the one after Full access, counts as Ask.
 - **A parent on a device that may no longer use the subchat's** (D35) can only
-  take rights from it, at once. What it allows counts again once it may use it, and its Stop all doesn't reach it.
+  take rights from it, and its Stop all doesn't reach it. What it allows counts
+  once it may use that device again.
 - Grants for a project apply as in every chat of it. Neither chat gets the
   other's title grant, open cards or allowed hosts. Picking Full access in the
   parent answers none of a subchat's cards.
