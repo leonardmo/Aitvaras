@@ -18,6 +18,9 @@ const MAX_DEPTH: usize = 16;
 /// made to be slow stops here.
 const MAX_PROGRAMS: usize = 3000;
 
+/// How much text of glued lines is read again, in bytes.
+const MAX_GLUED: usize = 4 * crate::MAX_COMMAND;
+
 pub(crate) struct Scan<'a> {
     pub(crate) place: &'a Place,
     /// The current folder, while it's known.
@@ -25,6 +28,10 @@ pub(crate) struct Scan<'a> {
     /// Files this command downloaded so far.
     downloads: BTreeSet<PathBuf>,
     found: BTreeSet<CommandWarning>,
+    /// Lines the grammar glued to another command, to read by themselves
+    /// afterwards, with the folder and `elsewhere` there.
+    glued: Vec<(String, Option<PathBuf>, bool)>,
+    in_glued: bool,
     /// The computer the whole command goes to, if that is certain.
     host: Option<String>,
     /// It runs on another computer: once, or in a way that has no name.
@@ -67,6 +74,8 @@ impl<'a> Scan<'a> {
             cwd: place.start(),
             downloads: BTreeSet::new(),
             found: BTreeSet::new(),
+            glued: Vec::new(),
+            in_glued: false,
             host,
             on_other: None,
             elsewhere: false,
@@ -86,14 +95,39 @@ impl<'a> Scan<'a> {
             self.warn(CommandWarning::OutsideProject);
         }
         self.script(command);
+        let cwd = self.cwd.take();
+        self.glued_lines();
         if let Some(computer) = self.on_other.take() {
             self.found.insert(CommandWarning::OtherComputer(computer));
         }
         Found {
             warnings: self.found.into_iter().collect(),
-            cwd: self.cwd,
+            cwd,
             always_asks: self.always_asks,
         }
+    }
+
+    /// Reads the glued lines, each as a script of its own. After everything
+    /// else, so it only adds to what that found.
+    fn glued_lines(&mut self) {
+        self.in_glued = true;
+        self.programs = 0;
+        let mut read = 0;
+        while let Some((line, cwd, elsewhere)) = self.glued.pop() {
+            read += line.len();
+            if read > MAX_GLUED || self.programs > MAX_PROGRAMS {
+                self.unclear();
+                return;
+            }
+            self.cwd = cwd;
+            self.elsewhere = elsewhere;
+            self.script(&line);
+        }
+    }
+
+    fn unclear(&mut self) {
+        self.warn(CommandWarning::Unclear);
+        self.always_asks = true;
     }
 
     /// Counts an `ssh` call, before what it runs. Returns what `elsewhere`
@@ -146,9 +180,12 @@ impl<'a> Scan<'a> {
         let Some(tree) = parser.parse(&ascii, None) else {
             return;
         };
-        if unclear::is_unclear(tree.root_node(), source) {
-            self.warn(CommandWarning::Unclear);
-            self.always_asks = true;
+        if unclear::is_unclear(tree.root_node(), source, self.in_glued) {
+            self.unclear();
+        }
+        for line in unclear::glued_lines(tree.root_node(), source) {
+            self.glued
+                .push((line.to_owned(), self.cwd.clone(), self.elsewhere));
         }
         self.depth += 1;
         // An explicit stack: a chain of commands nests one level per link,

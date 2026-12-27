@@ -16,8 +16,10 @@ const HARMLESS: &[&str] = &["cat", "echo", "grep", "head", "tail", "wc"];
 
 /// Whether something about a redirect or a here-document of this script isn't
 /// certain.
-pub(crate) fn is_unclear(root: Node<'_>, source: &str) -> bool {
-    let mut redirects = false;
+///
+/// `glued`: it is read apart from what is around it, so any error counts.
+pub(crate) fn is_unclear(root: Node<'_>, source: &str, glued: bool) -> bool {
+    let mut redirects = glued;
     // What the grammar gave up on. Behind a redirect it can be anywhere:
     // `X=$(a) 2>b; c` loses the `;`.
     let mut errors = false;
@@ -36,7 +38,7 @@ pub(crate) fn is_unclear(root: Node<'_>, source: &str) -> bool {
                 }
             }
             "herestring_redirect" => redirects = true,
-            "command" if runs_on(&below, source) => return true,
+            "command" if is_split(&below, source) => return true,
             "heredoc_redirect" => {
                 redirects = true;
                 let body = below.iter().find(|child| child.kind() == "heredoc_body");
@@ -75,19 +77,50 @@ pub(crate) fn is_unclear(root: Node<'_>, source: &str) -> bool {
     redirects && errors
 }
 
-/// Whether a program's words after a redirect belong to the redirect
-/// (`>$dir/a$i.txt x`) or to the next line (`X=1 >log`, then another one).
-fn runs_on(parts: &[Node<'_>], source: &str) -> bool {
+/// Whether the grammar ends a redirect in the middle of its name and takes the
+/// rest for the program's (`>$dir/a$i.txt x`).
+fn is_split(parts: &[Node<'_>], source: &str) -> bool {
     let is_redirect = |node: &Node<'_>| node.kind().ends_with("_redirect");
     parts.windows(2).any(|pair| {
-        let [redirect, next] = pair else { return false };
-        let between = source
-            .get(redirect.end_byte()..next.start_byte())
-            .unwrap_or_default();
-        is_redirect(redirect)
-            && !is_redirect(next)
-            && (between.is_empty() || between.replace("\\\n", "").contains('\n'))
+        is_redirect(&pair[0])
+            && !is_redirect(&pair[1])
+            && between(pair, source).is_some_and(str::is_empty)
     })
+}
+
+fn between<'s>(pair: &[Node<'_>], source: &'s str) -> Option<&'s str> {
+    source.get(pair[0].end_byte()..pair[1].start_byte())
+}
+
+/// Lines the grammar glued to the command before them, as after a pipeline of
+/// three programs: each with the rest of the statement it is in.
+pub(crate) fn glued_lines<'s>(root: Node<'_>, source: &'s str) -> Vec<&'s str> {
+    let mut found = Vec::new();
+    // With where the statement around it ends.
+    let mut open = vec![(root, None)];
+    while let Some((node, around)) = open.pop() {
+        let is_statement = matches!(
+            node.kind(),
+            "command" | "pipeline" | "list" | "negated_command" | "redirected_statement"
+        );
+        let end = around.unwrap_or(node.end_byte());
+        let below = children(node);
+        if node.kind() == "command" {
+            found.extend(
+                below
+                    .windows(2)
+                    // `\` and a new line go on with the same command.
+                    .find(|pair| {
+                        between(pair, source)
+                            .is_some_and(|gap| gap.replace("\\\n", "").contains('\n'))
+                    })
+                    .and_then(|pair| source.get(pair[1].start_byte()..end)),
+            );
+        }
+        let around = is_statement.then_some(end);
+        open.extend(below.into_iter().map(|child| (child, around)));
+    }
+    found
 }
 
 /// Whether the shell runs something in a here-document's body that the grammar
