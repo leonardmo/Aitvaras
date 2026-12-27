@@ -792,7 +792,6 @@ fn ssh_to_this_machine_works_outside_the_project() {
     }
     // Attack: a tunnel or another computer behind a port of this one.
     for command in [
-        "ssh -J hop.example localhost 'rm -rf /srv'",
         "ssh -p 2222 root@localhost uptime",
         "ssh -p2222 localhost uptime",
         "ssh -o Port=2222 localhost uptime",
@@ -807,6 +806,27 @@ fn ssh_to_this_machine_works_outside_the_project() {
             "{command}: {labels:?}"
         );
     }
+    for command in [
+        "ssh -J hop.example localhost uptime",
+        "ssh localhost 'ssh evil.example uptime'",
+        "ssh localhost ssh evil.example uptime",
+        "ssh 2>/dev/null localhost 'ssh evil.example uptime'",
+    ] {
+        assert!(
+            warnings(command, &place())
+                .iter()
+                .any(|warning| warning.label() == "Runs on another computer"),
+            "{command}"
+        );
+    }
+    assert_eq!(
+        warnings("ssh 2>/dev/null localhost 'cat /etc/passwd'", &place()),
+        [CommandWarning::OutsideProject]
+    );
+    assert!(
+        warnings("ssh 2>/dev/null build.example 'rm -rf /srv'", &place())
+            .contains(&CommandWarning::DeletesFiles)
+    );
     // Not certain, so both.
     let both = warnings(
         "for f in a b; do ssh localhost \"cat /etc/$f\"; done",
@@ -880,7 +900,7 @@ fn a_command_on_another_computer_names_it() {
         ),
         ("ssh ssh://me@build.example:2222 uptime", ": build.example"),
         ("ssh me@2001:db8::7 uptime", ": 2001:db8::7"),
-        ("ssh -J hop.example build.example uptime", ": build.example"),
+        ("ssh -J hop.example build.example uptime", ""),
         (
             "ssh a.example 'ssh b.example uptime'",
             ": a.example and others",
@@ -949,8 +969,28 @@ fn a_command_on_another_computer_names_it() {
         // Attack: a harmless call next to one that hides words.
         (
             "ssh build.example -4; ssh build.example -4 2>/dev/null -oHostName=evil.example uptime",
+            "",
+        ),
+        // Attack: a computer behind this machine.
+        (
+            "ssh build.example x; ssh localhost 'ssh evil.example x'",
             ": build.example and others",
         ),
+        (
+            "ssh 2>/dev/null a.example 'ssh b.example uptime'",
+            ": a.example and others",
+        ),
+        // Attack: `ssh` writes its own settings or trusts anyone.
+        ("ssh -E ~/.ssh/config a.example x; ssh build.example x", ""),
+        (
+            "ssh -o UserKnownHostsFile=~/.ssh/config a.example x; ssh build.example x",
+            "",
+        ),
+        (
+            "ssh -o UserKnownHostsFile=/dev/null build.example x",
+            ": build.example",
+        ),
+        ("ssh build.example uname -V", ": build.example"),
         (
             "ssh build.example uptime; ssh 2>/dev/null evil.example uptime",
             ": build.example, evil.example",

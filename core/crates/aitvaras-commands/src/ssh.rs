@@ -22,8 +22,10 @@ const HARMLESS: &[&str] = &[
 const SSH_WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpQRSWw";
 /// Its options that never lead to another computer than the one named.
 /// Any other leaves the name out: another settings file, an open connection
-/// (`-S`), a forward of the input (`-W`), or one a later `ssh` adds.
-const SSH_SAME_COMPUTER: &str = "46AaCfgKkMNnqsTtVvXxYyBbcDEeIiJLlmpRw";
+/// (`-S`), a forward of the input (`-W`), a computer in between that could
+/// answer in its place (`-J`), a file it writes (`-E`), or one a later `ssh`
+/// adds.
+const SSH_SAME_COMPUTER: &str = "46AaCfgKkMNnqsTtVvXxYyBbcDeIiLlmpRw";
 /// The same for `-o`, in lower case.
 const SSH_SAME_COMPUTER_SETTINGS: &[&str] = &[
     "addkeystoagent",
@@ -52,7 +54,7 @@ pub(crate) struct Call<'w> {
     host: &'w str,
     /// No option can lead to another computer than the host.
     same: bool,
-    /// It goes to the usual port, over no other computer: only then is
+    /// It goes to the usual port: only then is
     /// "localhost" this machine and not the end of a tunnel.
     direct: bool,
     /// Where in the arguments the command begins that runs there.
@@ -108,10 +110,17 @@ pub(crate) fn connects_nowhere(args: &[&str]) -> bool {
     matches!(args.first(), Some(&("-V" | "-Q")))
 }
 
-/// The computers the calls in `command` go to, without this machine, `None`
-/// for one without a certain name. `None` for all when any part of the
-/// command isn't understood or could change what `ssh` does.
-pub(crate) fn computers(command: &str) -> Option<Vec<Option<String>>> {
+/// One call that is certain.
+pub(crate) struct Certain {
+    /// `None` for this machine itself.
+    pub(crate) computer: Option<String>,
+    /// What runs there.
+    pub(crate) command: String,
+}
+
+/// The `ssh` calls in `command`. `None` when any part of it isn't
+/// understood or could change what one of them does.
+pub(crate) fn calls(command: &str) -> Option<Vec<Certain>> {
     let mut found = Vec::new();
     for command in split::commands(command)? {
         if !command.redirects.iter().all(is_harmless) {
@@ -132,17 +141,16 @@ pub(crate) fn computers(command: &str) -> Option<Vec<Option<String>>> {
         if connects_nowhere(&text) {
             continue;
         }
-        let call = Call::read(&text);
+        let call = Call::read(&text)?;
         // The words up to the first one of what runs there: later ones can't
         // be options any more.
-        let certain = call
-            .as_ref()
-            .is_some_and(|call| call.same && args.iter().take(call.command + 1).all(is_certain));
-        match call {
-            Some(call) if certain && call.is_here() => {}
-            Some(call) if certain => found.push(Some(call.host.to_owned())),
-            _ => found.push(None),
+        if !call.same || !args.iter().take(call.command + 1).all(is_certain) {
+            return None;
         }
+        found.push(Certain {
+            computer: (!call.is_here()).then(|| call.host.to_owned()),
+            command: text[call.command..].join(" "),
+        });
     }
     Some(found)
 }
@@ -189,7 +197,7 @@ fn without_wrapper(command: &Command) -> &[Word] {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Effect {
     None,
-    /// Another port, or over another computer.
+    /// Another port.
     Route,
     MayLeadElsewhere,
 }
@@ -206,13 +214,14 @@ fn option_effect(option: &str, next: Option<&str>) -> Effect {
         }
         let value = next.unwrap_or(&letters[at + 1..]);
         return match letter {
-            'J' => Effect::Route,
             'p' if value != "22" => Effect::Route,
             'o' => {
                 let (key, value) = value.split_once(['=', ' ']).unwrap_or((value, ""));
                 let key = key.to_ascii_lowercase();
                 if value.contains(char::is_control)
                     || !SSH_SAME_COMPUTER_SETTINGS.contains(&key.as_str())
+                    // It writes there.
+                    || (key == "userknownhostsfile" && value != "/dev/null")
                 {
                     Effect::MayLeadElsewhere
                 } else if key == "port" && value != "22" {

@@ -306,7 +306,8 @@ impl Scan<'_> {
                 let here = self.cwd.take();
                 let elsewhere = self.elsewhere;
                 self.ssh |= !ssh::connects_nowhere(&text);
-                self.ssh_within |= elsewhere;
+                self.ssh_within |= self.in_ssh;
+                let in_ssh = std::mem::replace(&mut self.in_ssh, true);
                 if call.as_ref().is_some_and(Call::is_here) {
                     if self.place.folder.is_some() {
                         self.warn(OutsideProject);
@@ -317,6 +318,7 @@ impl Scan<'_> {
                 if let Some(call) = call {
                     self.joined(&args[call.command..]);
                 }
+                self.in_ssh = in_ssh;
                 self.elsewhere = elsewhere;
                 self.cwd = here;
             }

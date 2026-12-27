@@ -24,9 +24,11 @@ pub(crate) struct Scan<'a> {
     /// Files this command downloaded so far.
     downloads: BTreeSet<PathBuf>,
     found: BTreeSet<CommandWarning>,
-    /// It runs `ssh`, and does so on another computer.
+    /// It runs `ssh`, and also in what an `ssh` call runs.
     pub(crate) ssh: bool,
     pub(crate) ssh_within: bool,
+    /// Inside what an `ssh` call runs, wherever that is.
+    pub(crate) in_ssh: bool,
     /// Inside a command another computer runs.
     pub(crate) elsewhere: bool,
     /// It does something on D30's fixed list, which always asks in Auto.
@@ -67,6 +69,7 @@ impl<'a> Scan<'a> {
             found: BTreeSet::new(),
             ssh: false,
             ssh_within: false,
+            in_ssh: false,
             elsewhere: false,
             always_asks: false,
             depth: 0,
@@ -85,6 +88,7 @@ impl<'a> Scan<'a> {
             self.warn(CommandWarning::OutsideProject);
         }
         self.script(command);
+        let cwd = self.cwd.clone();
         let computers = self.computers(command, whole);
         Found {
             warnings: self
@@ -95,25 +99,34 @@ impl<'a> Scan<'a> {
                         .then(|| CommandWarning::OtherComputer(Computers::new(computers))),
                 )
                 .collect(),
-            cwd: self.cwd,
+            cwd,
             always_asks: self.always_asks,
         }
     }
 
     /// The other computers it goes to, `None` for one without a name.
-    fn computers(&self, command: &str, whole: bool) -> Vec<Option<String>> {
+    fn computers(&mut self, command: &str, whole: bool) -> Vec<Option<String>> {
         if self.place.folder.is_none() {
             return Vec::new();
         }
-        let certain = whole.then(|| ssh::computers(command)).flatten();
-        match certain {
-            Some(mut computers) => {
-                // What another computer goes on to is that one's.
-                computers.extend(self.ssh_within.then_some(None));
-                computers
+        let Some(calls) = whole.then(|| ssh::calls(command)).flatten() else {
+            return self.ssh.then_some(None).into_iter().collect();
+        };
+        let mut computers = Vec::new();
+        for call in calls {
+            // Again, since the grammar loses words after a redirect.
+            self.in_ssh = true;
+            self.elsewhere = call.computer.is_some();
+            self.cwd = None;
+            if call.computer.is_none() {
+                self.warn(CommandWarning::OutsideProject);
             }
-            None => self.ssh.then_some(None).into_iter().collect(),
+            self.script(&call.command);
+            computers.extend(call.computer.map(Some));
         }
+        // What an `ssh` goes on to isn't named.
+        computers.extend(self.ssh_within.then_some(None));
+        computers
     }
 
     pub(crate) fn warn(&mut self, warning: CommandWarning) {
