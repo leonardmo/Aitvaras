@@ -5928,6 +5928,123 @@ public func FfiConverterTypeAgentAccount_lift(_ buf: RustBuffer) throws -> Agent
 
 
 /**
+ * One CLI's own copy on a device, for its settings page.
+ */
+public struct AgentCopy: Equatable, Hashable {
+    public var agent: ChatAgent
+    /**
+     * The version of the own copy chats use; `None`: the CLI the user
+     * installed, or none.
+     */
+    public var current: String?
+    /**
+     * What "Go back" would switch to.
+     */
+    public var previous: String?
+    /**
+     * The official source's newest version, as last asked.
+     */
+    public var newest: String?
+    /**
+     * The running update's step.
+     */
+    public var step: UpdateStep?
+    /**
+     * Why the last update changed nothing.
+     */
+    public var failed: String?
+    /**
+     * Why Aitvaras keeps no own copy of this CLI here. Nothing else is
+     * set then, and no update is offered.
+     */
+    public var notOffered: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(agent: ChatAgent, 
+        /**
+         * The version of the own copy chats use; `None`: the CLI the user
+         * installed, or none.
+         */current: String?, 
+        /**
+         * What "Go back" would switch to.
+         */previous: String?, 
+        /**
+         * The official source's newest version, as last asked.
+         */newest: String?, 
+        /**
+         * The running update's step.
+         */step: UpdateStep?, 
+        /**
+         * Why the last update changed nothing.
+         */failed: String?, 
+        /**
+         * Why Aitvaras keeps no own copy of this CLI here. Nothing else is
+         * set then, and no update is offered.
+         */notOffered: String?) {
+        self.agent = agent
+        self.current = current
+        self.previous = previous
+        self.newest = newest
+        self.step = step
+        self.failed = failed
+        self.notOffered = notOffered
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AgentCopy: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAgentCopy: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AgentCopy {
+        return
+            try AgentCopy(
+                agent: FfiConverterTypeChatAgent.read(from: &buf), 
+                current: FfiConverterOptionString.read(from: &buf), 
+                previous: FfiConverterOptionString.read(from: &buf), 
+                newest: FfiConverterOptionString.read(from: &buf), 
+                step: FfiConverterOptionTypeUpdateStep.read(from: &buf), 
+                failed: FfiConverterOptionString.read(from: &buf), 
+                notOffered: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AgentCopy, into buf: inout [UInt8]) {
+        FfiConverterTypeChatAgent.write(value.agent, into: &buf)
+        FfiConverterOptionString.write(value.current, into: &buf)
+        FfiConverterOptionString.write(value.previous, into: &buf)
+        FfiConverterOptionString.write(value.newest, into: &buf)
+        FfiConverterOptionTypeUpdateStep.write(value.step, into: &buf)
+        FfiConverterOptionString.write(value.failed, into: &buf)
+        FfiConverterOptionString.write(value.notOffered, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentCopy_lift(_ buf: RustBuffer) throws -> AgentCopy {
+    return try FfiConverterTypeAgentCopy.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAgentCopy_lower(_ value: AgentCopy) -> RustBuffer {
+    return FfiConverterTypeAgentCopy.lower(value)
+}
+
+
+/**
  * One account's limits. Accounts that reported none are left out.
  */
 public struct AgentUsage: Equatable, Hashable {
@@ -23394,6 +23511,178 @@ public func FfiConverterTypeTurnPhase_lift(_ buf: RustBuffer) throws -> TurnPhas
 
 
 
+/**
+ * Where a running update is.
+ */
+
+public enum UpdateStep: Equatable, Hashable {
+    
+    case download
+    case check
+    case starts
+    case signedIn
+    case models
+    case approval
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension UpdateStep: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUpdateStep: FfiConverterRustBuffer {
+    typealias SwiftType = UpdateStep
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UpdateStep {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .download
+        
+        case 2: return .check
+        
+        case 3: return .starts
+        
+        case 4: return .signedIn
+        
+        case 5: return .models
+        
+        case 6: return .approval
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: UpdateStep, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .download:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .check:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .starts:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .signedIn:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .models:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .approval:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUpdateStep_lift(_ buf: RustBuffer) throws -> UpdateStep {
+    return try FfiConverterTypeUpdateStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeUpdateStep_lower(_ value: UpdateStep) -> RustBuffer {
+    return FfiConverterTypeUpdateStep.lower(value)
+}
+
+
+
+/**
+ * Which version of a CLI's own copy to make the one in use.
+ */
+
+public enum UpdateTo: Equatable, Hashable {
+    
+    /**
+     * The official source's newest, downloaded, checked and tested first.
+     */
+    case newest
+    /**
+     * The one from before the last update ("Go back").
+     */
+    case previous
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension UpdateTo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUpdateTo: FfiConverterRustBuffer {
+    typealias SwiftType = UpdateTo
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UpdateTo {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .newest
+        
+        case 2: return .previous
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: UpdateTo, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .newest:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .previous:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUpdateTo_lift(_ buf: RustBuffer) throws -> UpdateTo {
+    return try FfiConverterTypeUpdateTo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeUpdateTo_lower(_ value: UpdateTo) -> RustBuffer {
+    return FfiConverterTypeUpdateTo.lower(value)
+}
+
+
+
 
 public enum UsagePatch: Equatable, Hashable {
     
@@ -24777,6 +25066,30 @@ fileprivate struct FfiConverterOptionTypeToolRowState: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeToolRowState.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeUpdateStep: FfiConverterRustBuffer {
+    typealias SwiftType = UpdateStep?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeUpdateStep.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeUpdateStep.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

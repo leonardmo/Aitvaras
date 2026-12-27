@@ -388,6 +388,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_add_memory(uint64_t ptr, Rus
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_add_model_server(uint64_t ptr, RustBuffer name, RustBuffer address
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_AGENT_COPIES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_AGENT_COPIES
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_agent_copies(uint64_t ptr, int8_t look
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_AGENT_MODELS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_AGENT_MODELS
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_agent_models(uint64_t ptr, RustBuffer agent
@@ -1138,6 +1143,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_unowned_worktrees(uint64_t p
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(uint64_t ptr, RustBuffer device
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_AGENT
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_update_agent(uint64_t ptr, RustBuffer agent, RustBuffer to
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_APP
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_APP
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app(uint64_t ptr, RustBuffer app, RustBuffer running, RustBuffer offered, int8_t keychain_asks, uint64_t installer, uint64_t listener
@@ -1292,6 +1302,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_add_full_access_hour(uint64_t 
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ADD_MODEL_SERVER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ADD_MODEL_SERVER
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_add_model_server(uint64_t ptr, RustBuffer name, RustBuffer address
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_AGENT_COPIES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_AGENT_COPIES
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_agent_copies(uint64_t ptr, int8_t look
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_AGENT_MODELS
@@ -1617,6 +1632,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_turn_action(uint64_t ptr, Rust
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_UNCONFIRM_MODEL_SERVER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_UNCONFIRM_MODEL_SERVER
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_unconfirm_model_server(uint64_t ptr, RustBuffer server_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_UPDATE_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_UPDATE_AGENT
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_update_agent(uint64_t ptr, RustBuffer agent, RustBuffer to
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_SCREENSUBSCRIPTION
@@ -1997,6 +2017,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_memory(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ADD_MODEL_SERVER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ADD_MODEL_SERVER
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_model_server(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_AGENT_COPIES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_AGENT_COPIES
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_copies(void
     
 );
 #endif
@@ -2900,6 +2926,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_AGENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_agent(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_APP
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_APP
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app(void
@@ -2969,6 +3001,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_add_full_access_hour(voi
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ADD_MODEL_SERVER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ADD_MODEL_SERVER
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_add_model_server(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_AGENT_COPIES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_AGENT_COPIES
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_agent_copies(void
     
 );
 #endif
@@ -3359,6 +3397,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_turn_action(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_UNCONFIRM_MODEL_SERVER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_UNCONFIRM_MODEL_SERVER
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_unconfirm_model_server(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_UPDATE_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_UPDATE_AGENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_update_agent(void
     
 );
 #endif

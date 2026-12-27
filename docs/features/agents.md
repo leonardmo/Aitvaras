@@ -186,35 +186,41 @@ middle of a turn.
   the limit, or is older than the one in use.
 - **Tested before it is used.** In this order, each step with a time limit:
   1. It starts and says it is the version that was downloaded.
-  2. It is signed in, for every account of that CLI on the device.
+  2. It is signed in: the CLI's first account, which is signed in with the
+     version in use, is still signed in with the new one.
   3. It lists its models.
   4. It still asks before it acts: one short turn on its cheapest model, in
      an empty folder, asks it to run a command. Aitvaras has to receive the
      request for approval, and refuses it.
 
-  A device with no account for the CLI yet runs only step 1; the others run
-  with the next update.
+  A device where the CLI isn't signed in yet runs only step 1: there is no
+  sign-in to lose, and the others run with the next update.
 - **Then new chats use it.** A chat with a turn in progress finishes it on the
-  version it started with, and takes the new one with its next message. Idle
-  CLI processes end and resume their session on the new version.
+  version it started with, and takes the new one with its next message: its
+  CLI process ends then and resumes the session on the new version.
 - **Go back.** The version before stays on the disk, and "Go back" makes it
   the one in use again, after step 1. Older versions are deleted once no chat
   runs on them.
 - **If a download or a test fails, nothing changes.** The files are deleted,
   the version in use stays, and the page says which step failed and why. Only
   a download that was interrupted keeps its part and goes on from there.
-- **Their own updates are off.** A copy runs with `DISABLE_UPDATES=1` (Claude
-  Code) and without Codex's update check, so a version changes only this way.
+- **Their own updates are off.** Every Claude Code that Aitvaras starts runs
+  with `DISABLE_UPDATES=1` and `DISABLE_AUTOUPDATER=1`, which no profile can
+  switch back: its own copy changes only this way, and the user's install is
+  never updated by a chat. Codex's update check goes off with its own copy.
 - **Agents run the copies but can't change them.** The folder is read-only in
   the sandbox, for every agent and every mode that has one. The update is the
   tool `agent.update` (`confirmable`, D14): fixed code that takes only the
   CLI's name and "newest" or "previous", never an address, a version or a
-  path. An agent can suggest it through a proposal (D16); only the user
-  approves it, in Settings or on the card. A paired device that may use this
-  one can ask for it, and then its user sees and approves the card there.
+  path. It asks every time and can't be allowed for good, and it is not
+  among the tools agents get; an agent that wants a newer CLI says so in the
+  chat, and the card there is #637's third part. The user's click in Settings
+  at the device itself is the approval. A paired device that may use this one
+  can ask for it: the card then waits on the device that runs the update, and
+  the user approves it from any device that shows its cards.
 - **Looking for a newer version** asks the official source for its newest
-  version number: when the device's page opens, and at most once a day. It
-  sends nothing but the request.
+  version number when the device's page opens, at most once a day. It sends
+  nothing but the request.
 - **What the apps get** (the page and the cards are #637's third part): per
   CLI the version in use, where it comes from (own copy or the user's
   install), the newest version, the version to go back to, and a running

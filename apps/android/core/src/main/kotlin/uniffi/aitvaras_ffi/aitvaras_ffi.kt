@@ -41,6 +41,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import uniffi.aitvaras_viewmodels.AccessRow
 import uniffi.aitvaras_viewmodels.ActivityListener
 import uniffi.aitvaras_viewmodels.ActivitySearch
+import uniffi.aitvaras_viewmodels.AgentCopy
 import uniffi.aitvaras_viewmodels.AgentsListener
 import uniffi.aitvaras_viewmodels.AppInstaller
 import uniffi.aitvaras_viewmodels.ApprovalsListener
@@ -65,6 +66,7 @@ import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.FfiConverterTypeAccessRow
 import uniffi.aitvaras_viewmodels.FfiConverterTypeActivityListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeActivitySearch
+import uniffi.aitvaras_viewmodels.FfiConverterTypeAgentCopy
 import uniffi.aitvaras_viewmodels.FfiConverterTypeAgentsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeAppInstaller
 import uniffi.aitvaras_viewmodels.FfiConverterTypeApprovalsListener
@@ -132,6 +134,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeSubchatSignal
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSubchatsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTranscriptListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTurnAction
+import uniffi.aitvaras_viewmodels.FfiConverterTypeUpdateTo
 import uniffi.aitvaras_viewmodels.FfiConverterTypeUsageListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchInput
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchListener
@@ -184,6 +187,7 @@ import uniffi.aitvaras_viewmodels.SubchatSignal
 import uniffi.aitvaras_viewmodels.SubchatsListener
 import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.TurnAction
+import uniffi.aitvaras_viewmodels.UpdateTo
 import uniffi.aitvaras_viewmodels.UsageListener
 import uniffi.aitvaras_viewmodels.WebSearchInput
 import uniffi.aitvaras_viewmodels.WebSearchListener
@@ -193,6 +197,7 @@ import uniffi.aitvaras_viewmodels.WorktreeRemovalResult
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferAccessRow
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferActivityListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferActivitySearch
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferAgentCopy
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferAgentsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferAppInstaller
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferApprovalsListener
@@ -260,6 +265,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSubchatSignal
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSubchatsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTranscriptListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTurnAction
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUpdateTo
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUsageListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchInput
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchListener
@@ -1100,6 +1106,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_model_server(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_copies(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_models(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_command(
@@ -1400,6 +1408,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_agent(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app_on_its_own(
@@ -1423,6 +1433,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_add_full_access_hour(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_add_model_server(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_agent_copies(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models(
     ): Int
@@ -1554,6 +1566,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_unconfirm_model_server(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_update_agent(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_screensubscription_close(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_windowscreensubscription_close(
@@ -1616,6 +1630,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_add_memory(`ptr`: Long,`input`: RustBufferNewMemoryInput.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_add_model_server(`ptr`: Long,`name`: RustBuffer.ByValue,`address`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_agent_copies(`ptr`: Long,`look`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_agent_models(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,
     ): Long
@@ -1917,6 +1933,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(`ptr`: Long,`device`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_update_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,`to`: RustBufferUpdateTo.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app(`ptr`: Long,`app`: RustBuffer.ByValue,`running`: RustBuffer.ByValue,`offered`: RustBuffer.ByValue,`keychainAsks`: Byte,`installer`: Long,`listener`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app_on_its_own(`ptr`: Long,`app`: RustBuffer.ByValue,`running`: RustBuffer.ByValue,`offered`: RustBuffer.ByValue,`installer`: Long,
@@ -1978,6 +1996,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_add_full_access_hour(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_add_model_server(`ptr`: Long,`name`: RustBuffer.ByValue,`address`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_agent_copies(`ptr`: Long,`look`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_agent_models(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -2108,6 +2128,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_turn_action(`ptr`: Long,`chatId`: RustBuffer.ByValue,`action`: RustBufferTurnAction.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_unconfirm_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_update_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,`to`: RustBufferUpdateTo.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_clone_screensubscription(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -2281,6 +2303,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_model_server() and 0xFFFF) != 15313) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_copies() and 0xFFFF) != 4883) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_models() and 0xFFFF) != 9462) {
@@ -2733,6 +2758,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair() and 0xFFFF) != 43038) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_agent() and 0xFFFF) != 43798) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app() and 0xFFFF) != 52525) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2767,6 +2795,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_add_model_server() and 0xFFFF) != 11437) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_agent_copies() and 0xFFFF) != 1392) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models() and 0xFFFF) != 19273) {
@@ -2962,6 +2993,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_unconfirm_model_server() and 0xFFFF) != 8099) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_update_agent() and 0xFFFF) != 46339) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_screensubscription_close() and 0xFFFF) != 6165) {
@@ -3838,6 +3872,13 @@ public interface AitvarasCoreInterface {
     suspend fun `addModelServer`(`name`: kotlin.String, `address`: kotlin.String)
     
     /**
+     * This device's own copies of the agent CLIs (D37); empty where it
+     * keeps none. With `look`, their source is asked for its newest
+     * versions first, at most once a day.
+     */
+    suspend fun `agentCopies`(`look`: kotlin.Boolean): List<AgentCopy>
+    
+    /**
      * The models an agent offers on this device, as last read.
      */
     suspend fun `agentModels`(`agent`: ChatAgent): List<ChatModel>
@@ -4516,6 +4557,13 @@ public interface AitvarasCoreInterface {
     suspend fun `unpair`(`device`: kotlin.String)
     
     /**
+     * Updates a CLI's own copy on this device, or goes back to the
+     * version before. Answers once it has started; `agent_copies` says
+     * how it goes on.
+     */
+    suspend fun `updateAgent`(`agent`: ChatAgent, `to`: UpdateTo)
+    
+    /**
      * The Update button (D32): a card for `running` → `offered`, then
      * `installer` installs that version. `false` when the user says no.
      * `keychain_asks`: this build has no Apple team, so the card says
@@ -4791,6 +4839,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * This device's own copies of the agent CLIs (D37); empty where it
+     * keeps none. With `look`, their source is asked for its newest
+     * versions first, at most once a day.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `agentCopies`(`look`: kotlin.Boolean) : List<AgentCopy> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_agent_copies(
+                uniffiHandle,
+                
+        FfiConverterBoolean.lower(`look`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeAgentCopy.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -8433,6 +8508,35 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Updates a CLI's own copy on this device, or goes back to the
+     * version before. Answers once it has started; `agent_copies` says
+     * how it goes on.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `updateAgent`(`agent`: ChatAgent, `to`: UpdateTo) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_update_agent(
+                uniffiHandle,
+                
+        FfiConverterTypeChatAgent.lower(`agent`),
+        FfiConverterTypeUpdateTo.lower(`to`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * The Update button (D32): a card for `running` → `offered`, then
      * `installer` installs that version. `false` when the user says no.
      * `keychain_asks`: this build has no Apple team, so the card says
@@ -10548,6 +10652,11 @@ public interface RemoteCoreInterface {
     suspend fun `addModelServer`(`name`: kotlin.String, `address`: kotlin.String)
     
     /**
+     * That device's own copies of the agent CLIs.
+     */
+    suspend fun `agentCopies`(`look`: kotlin.Boolean): List<AgentCopy>
+    
+    /**
      * The models an agent offers on that device, from its last status
      * report (#282).
      */
@@ -10782,6 +10891,12 @@ public interface RemoteCoreInterface {
     
     suspend fun `unconfirmModelServer`(`serverId`: kotlin.String)
     
+    /**
+     * Asks that device to update a CLI's own copy, or to go back; its
+     * approval card waits there. Answers with the card's id.
+     */
+    suspend fun `updateAgent`(`agent`: ChatAgent, `to`: UpdateTo): kotlin.String
+    
     companion object
 }
 
@@ -10971,6 +11086,31 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * That device's own copies of the agent CLIs.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `agentCopies`(`look`: kotlin.Boolean) : List<AgentCopy> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_agent_copies(
+                uniffiHandle,
+                
+        FfiConverterBoolean.lower(`look`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeAgentCopy.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -12559,6 +12699,33 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     }
 
     
+    /**
+     * Asks that device to update a CLI's own copy, or to go back; its
+     * approval card waits there. Answers with the card's id.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `updateAgent`(`agent`: ChatAgent, `to`: UpdateTo) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_update_agent(
+                uniffiHandle,
+                
+        FfiConverterTypeChatAgent.lower(`agent`),
+        FfiConverterTypeUpdateTo.lower(`to`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
 
     
 
@@ -13694,6 +13861,34 @@ public object FfiConverterSequenceTypeAccessRow: FfiConverterRustBuffer<List<Acc
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeAgentCopy: FfiConverterRustBuffer<List<AgentCopy>> {
+    override fun read(buf: ByteBuffer): List<AgentCopy> {
+        val len = buf.getInt()
+        return List<AgentCopy>(len) {
+            FfiConverterTypeAgentCopy.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<AgentCopy>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeAgentCopy.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<AgentCopy>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeAgentCopy.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeChatDraft: FfiConverterRustBuffer<List<ChatDraft>> {
     override fun read(buf: ByteBuffer): List<ChatDraft> {
         val len = buf.getInt()
@@ -14118,6 +14313,8 @@ public object FfiConverterSequenceTypeSubchatSignal: FfiConverterRustBuffer<List
 
 
 
+
+
 object CoreExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<CoreException> {
     override fun lift(error_buf: RustBuffer.ByValue): CoreException =
         uniffi.aitvaras_viewmodels.CoreException.ErrorHandler.lift(
@@ -14153,6 +14350,8 @@ object OpenExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<Open
             }
         )
 }
+
+
 
 
 

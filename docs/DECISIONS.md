@@ -1514,13 +1514,14 @@ and server and updates them itself.
 - **The user's installs are never touched,** and sign-ins stay (D13).
 - **Official source only, and checked:** Claude Code by Anthropic's signed
   release manifest and the program's hash, on a Mac also its code signature;
-  Codex on a Mac by OpenAI's code signature and Apple's notarization. Codex on
-  Linux isn't downloaded until Aitvaras can verify its Sigstore bundles.
+  Codex on a Mac by OpenAI's code signature and Apple's notarization (a later
+  part of #637). Codex on Linux isn't downloaded until Aitvaras can verify
+  its Sigstore bundles.
 - **Tested before use:** it starts, is signed in, lists its models and still
   asks for approval. Only then do new chats use it; a running turn finishes
   on the old version. A failed download or test changes nothing.
 - **The version before stays** for "Go back".
 - **Fixed code, approved by the user (D14, D16).** Agents run the copies,
-  can't write to them, and can only suggest an update. The CLIs' own updates
-  are off for these copies.
+  can't write to them, and can only suggest an update. The update's card
+  asks every time. A CLI's own updates are off whenever Aitvaras runs it.
   → [features/agents.md](features/agents.md), "Aitvaras's own copies of the CLIs"
