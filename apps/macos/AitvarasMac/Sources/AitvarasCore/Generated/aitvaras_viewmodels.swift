@@ -26129,8 +26129,9 @@ public func localModel(choice: String, servers: [ModelServerRow]?) -> LocalModel
 /**
  * The limits the usage capsule has room for: the account's windows, two at
  * most and the 5-hour and the weekly one before others, then the fullest of
- * the limits the chat's model has for itself. `model` is what is known of
- * the model: its id and its name.
+ * the limits the chat's model has for itself. With neither, the fullest of
+ * what there is, so that the details can be opened. `model` is what is known
+ * of the model: its id and its name.
  */
 public func capsuleLimits(limits: [UsageLimitView], model: [String]) -> [UsageLimitView]  {
     return try!  FfiConverterSequenceTypeUsageLimitView.lift(try! rustCall() {
@@ -26176,7 +26177,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_func_local_model() != 61845) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_viewmodels_checksum_func_capsule_limits() != 44030) {
+    if (uniffi_aitvaras_viewmodels_checksum_func_capsule_limits() != 39451) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_func_search_service_choices() != 1964) {

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
@@ -34,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -58,6 +61,7 @@ import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.id
 import app.aitvaras.android.session.words
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
@@ -75,6 +79,7 @@ import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlinx.coroutines.delay
+import uniffi.aitvaras_viewmodels.AgentAccount
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
@@ -83,6 +88,10 @@ import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.LocalModel
 import uniffi.aitvaras_viewmodels.LocalModelState
 import uniffi.aitvaras_viewmodels.ModelServerRow
+import uniffi.aitvaras_viewmodels.SwitchNote
+import uniffi.aitvaras_viewmodels.TranscriptLive
+import uniffi.aitvaras_viewmodels.accountLabel
+import uniffi.aitvaras_viewmodels.switchNotes
 
 val ChatMode.title: String
     get() = when (this) {
@@ -134,7 +143,54 @@ class RunSettings(
     val restricted: Boolean = newChat != null,
     /** The modes a subchat may have. */
     val modeLimit: ModeLimit? = null,
+    /** The accounts to choose from; none for a project's default, which is an agent on any device. */
+    val accounts: AccountChoice = AccountChoice(),
 )
+
+/** The accounts of the chat's device, and which of them the chat has. */
+class AccountChoice(
+    val all: List<AgentAccount> = emptyList(),
+    /** The chosen one by its id; an agent's first one has the agent's. */
+    val chosen: String? = null,
+    /** The name that tells the chosen one apart, or null (composer.md, "Pickers"). */
+    val label: String? = null,
+    /** In a chat that runs: the one it runs on, also while a switch waits. */
+    val running: String? = null,
+    /** In a chat that runs: what switching to each other one does. */
+    val notes: List<SwitchNote> = emptyList(),
+    val set: (ChatAgent, String?) -> Unit = { _, _ -> },
+) {
+    val account get() = all.firstOrNull { it.id == chosen }
+
+    /** Tiles, one per account: a segment has no room for what switching does. */
+    val tiles get() = running != null || all.groupBy { it.agent }.any { it.value.size > 1 }
+
+    fun hint(id: String) = if (id == running) "Runs this chat" else notes.firstOrNull { it.account == id }?.full.orEmpty()
+
+    /** An agent nobody set up there isn't offered; a chat that has one keeps it. */
+    fun options(agents: List<ChatAgent>): List<Option<String?>> = agents.flatMap { agent ->
+        val own = all.filter { it.agent == agent }
+        when {
+            own.isNotEmpty() -> own.map { Option<String?>(it.id, it.title, hint(it.id)) }
+            agent == ChatAgent.PI -> listOf(Option(agent.id, "Local", hint(agent.id)))
+            all.isEmpty() || agent.id == chosen -> listOf(Option(agent.id, agent.title, hint(agent.id)))
+            else -> emptyList()
+        }
+    }
+
+    companion object {
+        fun of(device: PairedDevice?, agent: ChatAgent?, account: String?, live: TranscriptLive? = null, runs: Boolean = false, set: (ChatAgent, String?) -> Unit): AccountChoice {
+            val all = device?.details?.accounts.orEmpty()
+            val chosen = account ?: agent?.id ?: return AccountChoice(all, set = set)
+            val rows = (ChatAgent.entries.map { it.id } + all.map { it.id }).distinct()
+            return AccountChoice(
+                all, chosen, if (all.size > 1) accountLabel(all, account) else null,
+                if (runs) live?.handover?.let { it.fromAccount.ifEmpty { it.from.id } } ?: chosen else null,
+                if (runs) switchNotes(rows, chosen, live?.sessions.orEmpty(), live?.handover) else emptyList(), set,
+            )
+        }
+    }
+}
 
 /** How long Full access lasts, and what changes that. */
 class FullAccess(
@@ -208,6 +264,7 @@ fun runSettings(session: Session, chat: NewChat) = RunSettings(
     ),
     setLocal = { chat.chooseLocal(it) }, local = LocalModels.of(chat.device, chat.agent, chat.shownModel),
     addServer = chat.device?.let { { session.showDevice(it) } }, restricted = chat.parent?.chat?.restricted == true, modeLimit = chat.modeLimit,
+    accounts = AccountChoice.of(chat.device, chat.agent, chat.account) { agent, account -> chat.choose(agent, account) },
 )
 
 /** `null` until the chat's row has arrived. */
@@ -270,6 +327,12 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
             session.closeChat()
         }) else null,
         modeLimit = ModeLimit.of(row),
+        accounts = AccountChoice.of(device, row.agent, row.account, chat.transcript.live, runs = true) { agent, account ->
+            session.act {
+                core.setChatAgent(chat.id, agent, "", "", account)
+                session.remember(row.projectId, agent = agent, model = "", effort = "")
+            }
+        },
     )
 }
 
@@ -292,23 +355,31 @@ private fun minutesLeft(settings: RunSettings): Int? {
 
 /** The models of the chosen agent there. */
 @Composable
-private fun rememberModels(settings: RunSettings): Result<List<ChatModel>> = remember(settings.device, settings.agent) {
+private fun rememberModels(settings: RunSettings): Result<List<ChatModel>> = remember(settings.device, settings.agent, settings.accounts.account?.models) {
     val device = settings.device
     val agent = settings.agent
-    if (device == null || agent == null || agent == ChatAgent.PI) Result.success(emptyList()) else runCatching { device.core.agentModels(agent) }
+    val own = settings.accounts.account?.models.orEmpty()
+    if (own.isNotEmpty() || device == null || agent == null || agent == ChatAgent.PI) Result.success(own) else runCatching { device.core.agentModels(agent) }
 }
 
 private fun RunSettings.chosen(models: List<ChatModel>) = models.firstOrNull { it.id == model } ?: models.firstOrNull { it.isDefault }.takeIf { model.isEmpty() }
 
-/** "Opus, Medium". Without a model list it is the agent. */
+/** What answers, in its parts. Without a model list the model is the agent. */
+private class ModelWords(val model: String, val account: String?, val effort: String?)
+
 @Composable
-fun modelTitle(settings: RunSettings, effort: Boolean = true): String {
+private fun modelWords(settings: RunSettings): ModelWords {
     val model = settings.chosen(rememberModels(settings).getOrDefault(emptyList()))
-    if (settings.agent == ChatAgent.PI) return settings.local?.let { if (it.state == LocalModelState.GONE) "${it.name} is gone" else it.name } ?: "Local models"
-    val name = model?.name ?: settings.model.ifEmpty { settings.agent?.title ?: "None" }
+    if (settings.agent == ChatAgent.PI) return ModelWords(settings.local?.let { if (it.state == LocalModelState.GONE) "${it.name} is gone" else it.name } ?: "Local models", null, null)
     val level = settings.effort.ifEmpty { model?.defaultEffort.orEmpty() }
-    return if (effort && level.isNotEmpty()) "$name, ${effortTitle(level)}" else name
+    return ModelWords(
+        model?.name ?: settings.model.ifEmpty { settings.agent?.title ?: "None" }, settings.accounts.label, level.takeIf { it.isNotEmpty() }?.let(::effortTitle),
+    )
 }
+
+/** "Opus, Medium", or "Opus · Work, Medium" for an additional account. */
+@Composable
+fun modelTitle(settings: RunSettings): String = with(modelWords(settings)) { listOfNotNull(listOfNotNull(model, account).joinToString(" · "), effort).joinToString(", ") }
 
 /** The same for a choice that belongs to no chat, by the list of [device]. */
 @Composable
@@ -317,21 +388,57 @@ fun agentTitle(device: PairedDevice?, choice: AgentChoice): String =
 
 /** What answers, beside the text while the user writes. */
 @Composable
-fun ModelChip(settings: RunSettings, open: () -> Unit) = Box(
-    Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch)
-        .semantics { settings.local?.let { stateDescription = LocalModels.stands(it) } },
-    contentAlignment = Alignment.Center,
-) {
+fun ModelChip(settings: RunSettings, open: () -> Unit) {
+    val words = modelWords(settings)
+    // In full, whatever there is room for.
+    val agent = settings.accounts.account?.title ?: settings.agent?.title
+    val spoken = listOfNotNull(agent, words.model.takeIf { it != agent }, words.effort).joinToString(", ")
+    Box(
+        Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch)
+            .clearAndSetSemantics {
+                contentDescription = spoken
+                role = Role.Button
+                settings.local?.let { stateDescription = LocalModels.stands(it) }
+            },
+        contentAlignment = Alignment.Center,
+    ) { ModelFace(settings, words) }
+}
+
+/** How many of the account's name and the effort, in this order, have room after the whole model. */
+internal fun partsShown(room: Int, model: Int, account: Int, effort: Int) = when {
+    model + account + effort <= room -> 2
+    model + account <= room -> 1
+    else -> 0
+}
+
+/** The effort goes first when there is no room, then the account's name; the model is shortened last. */
+@Composable
+private fun ModelFace(settings: RunSettings, words: ModelWords) {
     Row(
         Modifier.background(T.Color.Fill.secondary(), CircleShape).heightIn(min = T.Control.heightLg).padding(horizontal = T.Space.md),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Symbol(if (settings.agent == ChatAgent.PI) LocalModels.symbol(settings.device, settings.local) else R.drawable.sym_cloud, size = 14.dp)
-        Text(
-            // Next to the minutes there is no room for both.
-            modelTitle(settings, effort = settings.mode != ChatMode.FULL_ACCESS), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = TypeRole.Footnote.style(T.FontWeight.medium),
-        )
+        val style = TypeRole.Footnote.style(T.FontWeight.medium)
+        // Next to the minutes there is no room for the effort.
+        val effort = words.effort?.takeIf { settings.mode != ChatMode.FULL_ACCESS }
+        Layout({
+            Text(words.model, color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style)
+            Text(words.account?.let { " · $it" }.orEmpty(), Modifier.widthIn(max = T.Composer.accountMax), color = T.Color.Text.secondary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style)
+            Text(effort?.let { ", $it" }.orEmpty(), color = T.Color.Text.primary(), maxLines = 1, style = style)
+        }) { parts, room ->
+            val (account, level) = parts.drop(1).map { it.measure(Constraints()) }
+            val whole = parts[0].maxIntrinsicWidth(Constraints.Infinity)
+            val shown = listOf(account, level).take(partsShown(room.maxWidth, whole, account.width, level.width))
+            val model = parts[0].measure(Constraints(maxWidth = room.maxWidth))
+            layout(model.width + shown.sumOf { it.width }, maxOf(model.height, account.height, level.height)) {
+                model.place(0, 0)
+                shown.fold(model.width) { at, part ->
+                    part.place(at, 0)
+                    at + part.width
+                }
+            }
+        }
     }
 }
 
@@ -402,7 +509,16 @@ internal fun SettingsBody(settings: RunSettings) {
     // An agent nobody set up there isn't offered; a chat that has one keeps it.
     val cloud = if (restricted || LocalModels.only(settings.device?.details) && settings.agent == ChatAgent.PI) emptyList() else listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)
     val agents = cloud + listOfNotNull(ChatAgent.PI.takeIf { browsing || LocalModels.runOn(settings.device) })
-    Segments(agents.map { Option<ChatAgent?>(it, if (it == ChatAgent.PI) "Local" else it.title) }, if (browsing) ChatAgent.PI else settings.agent) {
+    val tiles = settings.accounts.tiles && !settings.onlyAgent && !restricted
+    if (tiles) {
+        // Several accounts, or a chat that runs: each says what switching to it does.
+        OptionList(settings.accounts.options(agents), if (browsing) ChatAgent.PI.id else settings.accounts.chosen) { id ->
+            browsing = id == ChatAgent.PI.id
+            val account = settings.accounts.all.firstOrNull { it.id == id }
+            val agent = account?.agent ?: agents.firstOrNull { it.id == id }
+            if (agent != null && agent != ChatAgent.PI && id != settings.accounts.chosen) settings.accounts.set(agent, id.takeIf { it != agent.id })
+        }
+    } else Segments(agents.map { Option<ChatAgent?>(it, if (it == ChatAgent.PI) "Local" else it.title) }, if (browsing) ChatAgent.PI else settings.agent) {
         browsing = it == ChatAgent.PI
         if (it != null && it != ChatAgent.PI && it != settings.agent) settings.setAgent(it)
     }

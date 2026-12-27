@@ -249,7 +249,7 @@ section('transcript', 'Message and prose column', 'One centered column for prose
   </div>
   ${panes(() => h`<div class="content" style="height:620px;border-radius:var(--radius-lg);overflow:hidden;border:1px solid var(--color-line-separator)"><div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer({ text: 'Also check the other timing tests' })}</div></div>`, { single: true })}`);
 
-section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. The chips read device, model, mode; Plan joins as a fourth later. Full access gets the risk color and counts down its 60 minutes. When the row gets narrow, long names are shortened, then usage folds, then the chips drop to icons. Send is the largest control; while a turn runs, Stop stands beside it, Send goes into the running turn, and the arrow beside Send holds the other ways. Next to it: the 5-hour and weekly limits (green, then yellow from 50%, red from 85%) and how full the chat’s context is.', () => panes(() => h`
+section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. The chips read device, model, mode; Plan joins as a fourth later. Full access gets the risk color and counts down its 60 minutes. When the row gets narrow, the effort goes, then the account’s name; then long names are shortened, then usage folds, then the chips drop to icons. Send is the largest control; while a turn runs, Stop stands beside it, Send goes into the running turn, and the arrow beside Send holds the other ways. Next to it: the 5-hour and weekly limits (green, then yellow from 50%, red from 85%) and how full the chat’s context is.', () => panes(() => h`
   <div class="stack">
     <div class="label">Agent marks: the glyph says where the agent runs (cloud, this device, your server), the name says who it is. Neutral by default; the user can pick a color or any icon, including an image of their own.</div>
     <div class="row" style="gap:8px">
@@ -262,9 +262,9 @@ section('composer', 'Composer', 'One Liquid Glass panel over the transcript: lig
     </div>
     <div class="row"><button class="btn secondary sm" id="composer-grow">Expand</button><span class="label">Compact ↔ expanded: only the editor height moves (spring.smooth); the controls stay attached to the bottom.</span></div>
     <div class="transcript" id="composer-anim" style="flex:none;height:260px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early.</p></div></div>${composer({ text: 'Also check the other timing tests' })}</div>
-    <div class="label">Drag the corner of this one to resize it: long device and model names are shortened first; when the row still doesn’t fit, usage folds into the mini capsule, then the chips lose their labels.</div>
+    <div class="label">Drag the corner of this one to resize it: the effort goes first, then long device and model names are shortened; when the row still doesn’t fit, usage folds into the mini capsule, then the chips lose their labels.</div>
     <div class="resizable"><div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes.</p></div></div>${composer({ text: 'Resize me' })}</div></div>
-    ${[['Empty, Auto', {}], ['Typing, Ask, with the later Plan chip', { text: 'Summarize the open review comments', focused: true, mode: 'ask', how: true, five: 22, week: 58 }], ['A new chat in a git project where another chat runs: “Own worktree” is on', { text: 'Update the dependencies', worktree: true }], ['Full access, running', { running: true, mode: 'full', device: 'Home server', deviceIcon: 'server' }], ['Full access without a time limit: the x ends it', { running: true, mode: 'open', text: 'And then run the tests' }], ['A local model (later): no limits, so only the context', { local: true }], ['Long names are shortened before usage folds', { device: 'Studio computer upstairs', deviceIcon: 'server', model: 'Local coding model 70B instruct', text: 'Summarize the open review comments' }], ['An additional account names itself, and the model has a limit of its own', { account: 'Work', own: ['Opus', 88], text: 'Summarize the open review comments' }], ['Narrow', { narrow: true, text: 'Short window' }], ['Narrow, an additional account: the effort goes first, then the name', { narrow: true, account: 'Work', text: 'Short window' }]].map(([l, o]) => h`<div class="label">${l}</div>
+    ${[['Empty, Auto', {}], ['Typing, Ask, with the later Plan chip', { text: 'Summarize the open review comments', focused: true, mode: 'ask', how: true, five: 22, week: 58 }], ['A new chat in a git project where another chat runs: “Own worktree” is on', { text: 'Update the dependencies', worktree: true }], ['Full access, running', { running: true, mode: 'full', device: 'Home server', deviceIcon: 'server' }], ['Full access without a time limit: the x ends it', { running: true, mode: 'open', text: 'And then run the tests' }], ['A local model (later): no limits, so only the context', { local: true }], ['Long names are shortened before usage folds', { device: 'Studio computer upstairs', deviceIcon: 'server', model: 'Local coding model 70B instruct', text: 'Summarize the open review comments' }], ['An additional account names itself, and the model has a limit of its own', { account: 'Work', own: ['Opus', 88], text: 'Summarize the open review comments' }], ['Narrow', { narrow: true, text: 'Short window' }]].map(([l, o]) => h`<div class="label">${l}</div>
       <div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes. On CI all 20 runs passed after the change.</p></div></div>${composer(o)}</div>`)}
   </div>`));
 
@@ -554,9 +554,9 @@ async function renderPixelChecks() {
   }
 }
 
-// Long device and model names are shortened first; no other control shrinks.
-// When the row still does not fit, step down:
-// 0. the model chip drops the effort, then the account's name;
+// When the row does not fit, step down:
+// 0. the model chip drops the effort, then the account's name; then long
+//    device and model names are shortened, and no other control shrinks;
 // 1. usage and context fold into the 2 x 2 mini capsule;
 // 2. the model and access chips drop their labels (icon only, tooltip).
 // This is "pick the first layout that fits" (SwiftUI ViewThatFits, a
@@ -570,23 +570,30 @@ function fitComposer(c) {
   // A name gives way down to `composer.nameMin`, a shorter one not at all.
   const least = parseFloat(getComputedStyle(c).getPropertyValue('--composer-name-min'));
   const named = [...c.querySelectorAll('.chip-name')].map((name) => name.parentElement);
+  const tooWide = () => row.scrollWidth > row.clientWidth;
   for (const chip of named) {
     chip.style.width = '';
     chip.style.flex = 'none';
+  }
+  const [folds, steps] = [fitSteps.slice(2), fitSteps.slice(0, 2)];
+  for (const step of steps) if (tooWide()) c.classList.add(step);
+  for (const chip of named) {
     const cut = Math.max(0, chip.querySelector('.chip-name').scrollWidth - least);
     chip.style.minWidth = `${chip.getBoundingClientRect().width - cut}px`;
     chip.style.flex = '';
   }
-  for (const step of fitSteps) {
-    if (row.scrollWidth <= row.clientWidth) break;
+  for (const step of folds) {
+    if (!tooWide()) break;
     c.classList.add(step);
     if (step === 'compact-labels') for (const chip of named) chip.style.minWidth = '';
   }
   snapWidths(c);
   // Whole pixels for what is left of the names, too.
   const dpr = window.devicePixelRatio || 1;
+  // Rounded down, a name that has room would lose letters.
+  const round = row.querySelector(':scope > .grow').clientWidth > named.length ? Math.ceil : Math.floor;
   for (const chip of named) {
-    const width = Math.floor(chip.getBoundingClientRect().width * dpr) / dpr;
+    const width = round(chip.getBoundingClientRect().width * dpr) / dpr;
     chip.style.flex = 'none';
     chip.style.minWidth = '';
     chip.style.width = `${width}px`;

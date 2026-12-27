@@ -34,6 +34,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -66,6 +67,13 @@ import app.aitvaras.android.ui.chat.FullAccess
 import app.aitvaras.android.ui.chat.LocalTiles
 import app.aitvaras.android.ui.chat.ModeChip
 import app.aitvaras.android.ui.chat.LocalModelNotice
+import app.aitvaras.android.ui.chat.AccountChoice
+import app.aitvaras.android.ui.chat.limitTitle
+import app.aitvaras.android.ui.chat.partsShown
+import uniffi.aitvaras_viewmodels.AgentAccount
+import uniffi.aitvaras_viewmodels.SignInState
+import uniffi.aitvaras_viewmodels.SwitchNote
+import uniffi.aitvaras_viewmodels.UsageLimitOptions
 import app.aitvaras.android.ui.chat.ModelChip
 import app.aitvaras.android.ui.chat.QuestionBody
 import app.aitvaras.android.ui.chat.RequestCard
@@ -482,6 +490,61 @@ class LayoutTest {
         compose.onNodeWithText("Leave the sandbox…").performScrollTo().assertIsNotEnabled().performClick()
         compose.onNodeWithText("Once this turn has ended", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("Leave the Sandbox").assertDoesNotExist()
+    }
+
+    private fun account(id: String, title: String, name: String = "", agent: ChatAgent = ChatAgent.CLAUDE_CODE) =
+        AgentAccount(id, agent, title, name, SignInState.SIGNED_IN, null, null, emptyList())
+
+    /** composer.md, "Pickers": also when the first account was removed, as Codex's here. */
+    @Test
+    fun aRunningChatHasATileForEveryAccount() {
+        val picked = mutableListOf<Pair<ChatAgent, String?>>()
+        val accounts = AccountChoice(
+            listOf(account("claude", "Claude Code"), account("claude@work", "Claude Code (Work)", "Work"), account("codex@work", "Codex (Work)", "Work", ChatAgent.CODEX)),
+            "claude@work", "Work", "claude@work",
+            listOf(SwitchNote("claude", "12 new", "Has a session, 12 new"), SwitchNote("codex@work", "New here", "Starts fresh")),
+        ) { agent, id -> picked += agent to id }
+        val settings = RunSettings(null, emptyList(), ChatAgent.CLAUDE_CODE, "Sonnet", "high", ChatMode.AUTO, {}, { error("not the agent alone") }, {}, {}, {}, accounts = accounts)
+        show(1f) {
+            Column {
+                ModelChip(settings) {}
+                SettingsBody(settings)
+            }
+        }
+        compose.onNodeWithContentDescription("Claude Code (Work), Sonnet, High").assertExists()
+        compose.onNodeWithText("Runs this chat").assertExists()
+        compose.onNodeWithText("Starts fresh").performScrollTo().performClick()
+        compose.onNodeWithText("Has a session, 12 new").performScrollTo().performClick()
+        // Its own one again changes nothing.
+        compose.onNodeWithText("Runs this chat").performScrollTo().performClick()
+        assertEquals(listOf(ChatAgent.CODEX to "codex@work", ChatAgent.CLAUDE_CODE to null), picked)
+    }
+
+    /** One account each in a new chat: nothing to tell apart. */
+    @Test
+    fun oneAccountEachStaysASegment() {
+        val choice = AccountChoice(listOf(account("claude@work", "Claude Code (Work)", "Work"), account("codex", "Codex", agent = ChatAgent.CODEX)), "claude@work")
+        assertEquals(false, choice.tiles)
+        assertEquals(true, AccountChoice(choice.all + account("claude", "Claude Code"), "claude").tiles)
+    }
+
+    /** A chat keeps the row of an account that was removed. */
+    @Test
+    fun anAgentWithoutAnAccountIsOnlyThereForItsChat() {
+        val all = listOf(account("codex", "Codex", agent = ChatAgent.CODEX))
+        fun ids(chosen: String) = AccountChoice(all, chosen, running = chosen).options(ChatAgent.entries).map { it.value }
+        assertEquals(listOf("claude", "codex", "pi"), ids("claude"))
+        assertEquals(listOf("codex", "pi"), ids("codex"))
+    }
+
+    @Test
+    fun theEffortGoesBeforeTheAccount() = assertEquals(listOf(2, 1, 1, 0), listOf(100, 99, 80, 79).map { partsShown(it, 50, 30, 20) })
+
+    @Test
+    fun aStopNamesItsLimit() {
+        val limit = UsageLimitOptions(false, null, false, emptyList())
+        assertEquals("Weekly limit reached.", limitTitle(limit, "Weekly limit reached"))
+        assertEquals("Usage limit reached.", limitTitle(limit, ""))
     }
 
     @Test

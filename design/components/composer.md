@@ -45,14 +45,17 @@ A limit the CLI doesn't report has no segment.
 
 **Which limits there are** is what the CLI says, not a fixed list:
 
-- An account's window is named by its length: "5h", "W", "3 days". All of them
-  are in the capsule, shortest first.
+- An account's window is named by its length: "5h", "W", "3 days". The shortest
+  comes first.
 - A limit for one model carries the CLI's name for it. The capsule has only the
   one of the model the chat uses; with several windows for that model, the
   fullest. Another model's limit is in the usage details alone.
 - A limit Aitvaras doesn't know is in the usage details under the CLI's name,
   never left out. Such a name is outside text: one plain line, at most 40
   characters, in the capsule 12.
+- The capsule has at most two windows, the 5-hour and the weekly one before
+  others. An account with other limits only has its fullest one there, so that
+  the details can always be opened.
 - A device with an older version tells the 5-hour and the weekly window only.
 
 It shows the limits of the account the Model chip would use, from the last
@@ -164,7 +167,9 @@ chip says what they are); arrow keys and Return work in them.
   nothing to tell apart and no name, also when the main one was removed. The
   tooltip and VoiceOver always have all of it: agent with account, model,
   effort. The same for new chats, running chats, subchats and a project's
-  default model.
+  default model. That default is an agent, not an account, because accounts
+  belong to a device and the setting to all of them: it names an account only
+  while it shows what was used last.
 - **Local models** are one row in the agent column, after the cloud agents, with
   the chip glyph instead of the cloud. It is there wherever Pi came with
   Aitvaras; the user picks a model, never "Pi".

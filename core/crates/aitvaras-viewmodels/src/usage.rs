@@ -139,10 +139,15 @@ impl AgentUsage {
 
 /// The limits the usage capsule has room for: the account's windows, two at
 /// most and the 5-hour and the weekly one before others, then the fullest of
-/// the limits the chat's model has for itself. `model` is what is known of
-/// the model: its id and its name.
+/// the limits the chat's model has for itself. With neither, the fullest of
+/// what there is, so that the details can be opened. `model` is what is known
+/// of the model: its id and its name.
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn capsule_limits(limits: Vec<UsageLimitView>, model: Vec<String>) -> Vec<UsageLimitView> {
+    let fullest = limits
+        .iter()
+        .max_by_key(|limit| limit.used_percent)
+        .cloned();
     let own = limits
         .iter()
         .filter(|limit| {
@@ -166,6 +171,9 @@ pub fn capsule_limits(limits: Vec<UsageLimitView>, model: Vec<String>) -> Vec<Us
     windows.truncate(2);
     windows.sort_by_key(|limit| limit.length_ms);
     windows.extend(own);
+    if windows.is_empty() {
+        windows.extend(fullest);
+    }
     windows
 }
 
@@ -312,6 +320,11 @@ mod tests {
             assert_eq!(capsule(&limits, &[other]), ["5 hours", "Week"], "{other}");
         }
         assert!(capsule(&[], &opus).is_empty());
+        assert_eq!(
+            capsule(&limits[2..], &["other"]),
+            ["Opus"],
+            "the details stay in reach"
+        );
     }
 
     #[test]

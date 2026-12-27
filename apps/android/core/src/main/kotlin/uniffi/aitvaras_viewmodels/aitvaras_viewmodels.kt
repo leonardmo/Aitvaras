@@ -1203,7 +1203,13 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_aitvaras_viewmodels_checksum_func_pi_notices(
     ): Int
+    external fun uniffi_aitvaras_viewmodels_checksum_func_account_label(
+    ): Int
+    external fun uniffi_aitvaras_viewmodels_checksum_func_switch_notes(
+    ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_func_local_model(
+    ): Int
+    external fun uniffi_aitvaras_viewmodels_checksum_func_capsule_limits(
     ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_func_search_service_choices(
     ): Int
@@ -1465,7 +1471,13 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_aitvaras_viewmodels_fn_func_pi_notices(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_aitvaras_viewmodels_fn_func_account_label(`accounts`: RustBuffer.ByValue,`account`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_aitvaras_viewmodels_fn_func_switch_notes(`rows`: RustBuffer.ByValue,`current`: RustBuffer.ByValue,`sessions`: RustBuffer.ByValue,`handover`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_aitvaras_viewmodels_fn_func_local_model(`choice`: RustBuffer.ByValue,`servers`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_aitvaras_viewmodels_fn_func_capsule_limits(`limits`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_aitvaras_viewmodels_fn_func_search_service_choices(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1591,7 +1603,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_viewmodels_checksum_func_pi_notices() and 0xFFFF) != 21352) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_viewmodels_checksum_func_account_label() and 0xFFFF) != 54959) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_viewmodels_checksum_func_switch_notes() and 0xFFFF) != 9518) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_viewmodels_checksum_func_local_model() and 0xFFFF) != 61845) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_viewmodels_checksum_func_capsule_limits() and 0xFFFF) != 39451) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_viewmodels_checksum_func_search_service_choices() and 0xFFFF) != 1964) {
@@ -9301,7 +9322,7 @@ public object FfiConverterTypeAgentAccount: FfiConverterRustBuffer<AgentAccount>
 
 
 /**
- * One agent's limits. Agents that reported none are left out.
+ * One account's limits. Accounts that reported none are left out.
  */
 data class AgentUsage (
     var `agent`: ChatAgent
@@ -9311,9 +9332,10 @@ data class AgentUsage (
      */
     var `account`: kotlin.String? = null 
     , 
-    var `fiveHour`: UsageWindow?
-    , 
-    var `weekly`: UsageWindow?
+    /**
+     * All of them, the account's own windows first.
+     */
+    var `limits`: List<UsageLimitView>
     
 ){
     
@@ -9332,23 +9354,20 @@ public object FfiConverterTypeAgentUsage: FfiConverterRustBuffer<AgentUsage> {
         return AgentUsage(
             FfiConverterTypeChatAgent.read(buf),
             FfiConverterOptionalString.read(buf),
-            FfiConverterOptionalTypeUsageWindow.read(buf),
-            FfiConverterOptionalTypeUsageWindow.read(buf),
+            FfiConverterSequenceTypeUsageLimitView.read(buf),
         )
     }
 
     override fun allocationSize(value: AgentUsage) = (
             FfiConverterTypeChatAgent.allocationSize(value.`agent`) +
             FfiConverterOptionalString.allocationSize(value.`account`) +
-            FfiConverterOptionalTypeUsageWindow.allocationSize(value.`fiveHour`) +
-            FfiConverterOptionalTypeUsageWindow.allocationSize(value.`weekly`)
+            FfiConverterSequenceTypeUsageLimitView.allocationSize(value.`limits`)
     )
 
     override fun write(value: AgentUsage, buf: ByteBuffer) {
             FfiConverterTypeChatAgent.write(value.`agent`, buf)
             FfiConverterOptionalString.write(value.`account`, buf)
-            FfiConverterOptionalTypeUsageWindow.write(value.`fiveHour`, buf)
-            FfiConverterOptionalTypeUsageWindow.write(value.`weekly`, buf)
+            FfiConverterSequenceTypeUsageLimitView.write(value.`limits`, buf)
     }
 }
 
@@ -9661,6 +9680,11 @@ data class BackendSessionView (
      * Messages since it last ran.
      */
     var `newMessages`: kotlin.ULong
+    , 
+    /**
+     * The account's id, also the first one's. Empty from an older peer.
+     */
+    var `account`: kotlin.String = "" 
     
 ){
     
@@ -9679,17 +9703,20 @@ public object FfiConverterTypeBackendSessionView: FfiConverterRustBuffer<Backend
         return BackendSessionView(
             FfiConverterTypeChatAgent.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
     override fun allocationSize(value: BackendSessionView) = (
             FfiConverterTypeChatAgent.allocationSize(value.`agent`) +
-            FfiConverterULong.allocationSize(value.`newMessages`)
+            FfiConverterULong.allocationSize(value.`newMessages`) +
+            FfiConverterString.allocationSize(value.`account`)
     )
 
     override fun write(value: BackendSessionView, buf: ByteBuffer) {
             FfiConverterTypeChatAgent.write(value.`agent`, buf)
             FfiConverterULong.write(value.`newMessages`, buf)
+            FfiConverterString.write(value.`account`, buf)
     }
 }
 
@@ -11471,6 +11498,13 @@ data class HandoverView (
      * While a message waits for the user's choice.
      */
     var `card`: HandoverCardView?
+    , 
+    /**
+     * The accounts' ids, as in [`BackendSessionView::account`].
+     */
+    var `fromAccount`: kotlin.String = "" 
+    , 
+    var `toAccount`: kotlin.String = "" 
     
 ){
     
@@ -11495,6 +11529,8 @@ public object FfiConverterTypeHandoverView: FfiConverterRustBuffer<HandoverView>
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeHandoverCardView.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -11506,7 +11542,9 @@ public object FfiConverterTypeHandoverView: FfiConverterRustBuffer<HandoverView>
             FfiConverterULong.allocationSize(value.`budget`) +
             FfiConverterBoolean.allocationSize(value.`overBudget`) +
             FfiConverterBoolean.allocationSize(value.`everything`) +
-            FfiConverterOptionalTypeHandoverCardView.allocationSize(value.`card`)
+            FfiConverterOptionalTypeHandoverCardView.allocationSize(value.`card`) +
+            FfiConverterString.allocationSize(value.`fromAccount`) +
+            FfiConverterString.allocationSize(value.`toAccount`)
     )
 
     override fun write(value: HandoverView, buf: ByteBuffer) {
@@ -11518,6 +11556,8 @@ public object FfiConverterTypeHandoverView: FfiConverterRustBuffer<HandoverView>
             FfiConverterBoolean.write(value.`overBudget`, buf)
             FfiConverterBoolean.write(value.`everything`, buf)
             FfiConverterOptionalTypeHandoverCardView.write(value.`card`, buf)
+            FfiConverterString.write(value.`fromAccount`, buf)
+            FfiConverterString.write(value.`toAccount`, buf)
     }
 }
 
@@ -15084,6 +15124,61 @@ public object FfiConverterTypeSubchatSignal: FfiConverterRustBuffer<SubchatSigna
 
 
 
+/**
+ * What switching a running chat to an account does.
+ */
+data class SwitchNote (
+    /**
+     * The account's id, or the agent's name for its first one.
+     */
+    var `account`: kotlin.String
+    , 
+    /**
+     * "12 new", "Up to date" or "New here".
+     */
+    var `short`: kotlin.String
+    , 
+    /**
+     * "Has a session, 12 new" or "Starts fresh, 212 messages".
+     */
+    var `full`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSwitchNote: FfiConverterRustBuffer<SwitchNote> {
+    override fun read(buf: ByteBuffer): SwitchNote {
+        return SwitchNote(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SwitchNote) = (
+            FfiConverterString.allocationSize(value.`account`) +
+            FfiConverterString.allocationSize(value.`short`) +
+            FfiConverterString.allocationSize(value.`full`)
+    )
+
+    override fun write(value: SwitchNote, buf: ByteBuffer) {
+            FfiConverterString.write(value.`account`, buf)
+            FfiConverterString.write(value.`short`, buf)
+            FfiConverterString.write(value.`full`, buf)
+    }
+}
+
+
+
 data class ToolMarkView (
     var `tool`: kotlin.String
     , 
@@ -15735,7 +15830,32 @@ public object FfiConverterTypeUsageLimitOptions: FfiConverterRustBuffer<UsageLim
 /**
  * How much of one limit is used, as last reported.
  */
-data class UsageWindow (
+data class UsageLimitView (
+    /**
+     * Stays the same from one report to the next.
+     */
+    var `id`: kotlin.String
+    , 
+    /**
+     * "5 hours", "Week", "Opus, week", or the CLI's name for it.
+     */
+    var `title`: kotlin.String
+    , 
+    /**
+     * "5h", "W", "3 days", "Opus".
+     */
+    var `short`: kotlin.String
+    , 
+    /**
+     * What it is for, by the CLI's name, when it isn't the whole account's.
+     */
+    var `model`: kotlin.String?
+    , 
+    /**
+     * A window of the whole account.
+     */
+    var `wholeAccount`: kotlin.Boolean
+    , 
     /**
      * 0 to 100.
      */
@@ -15747,8 +15867,7 @@ data class UsageWindow (
     var `resetsMs`: kotlin.ULong?
     , 
     /**
-     * How long the window is; `None` when it isn't known (an agent that
-     * didn't say, or a device on an older version).
+     * How long the window is; `None` when it isn't known.
      */
     var `lengthMs`: kotlin.ULong?
     
@@ -15764,22 +15883,37 @@ data class UsageWindow (
 /**
  * @suppress
  */
-public object FfiConverterTypeUsageWindow: FfiConverterRustBuffer<UsageWindow> {
-    override fun read(buf: ByteBuffer): UsageWindow {
-        return UsageWindow(
+public object FfiConverterTypeUsageLimitView: FfiConverterRustBuffer<UsageLimitView> {
+    override fun read(buf: ByteBuffer): UsageLimitView {
+        return UsageLimitView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterUByte.read(buf),
             FfiConverterOptionalULong.read(buf),
             FfiConverterOptionalULong.read(buf),
         )
     }
 
-    override fun allocationSize(value: UsageWindow) = (
+    override fun allocationSize(value: UsageLimitView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`short`) +
+            FfiConverterOptionalString.allocationSize(value.`model`) +
+            FfiConverterBoolean.allocationSize(value.`wholeAccount`) +
             FfiConverterUByte.allocationSize(value.`usedPercent`) +
             FfiConverterOptionalULong.allocationSize(value.`resetsMs`) +
             FfiConverterOptionalULong.allocationSize(value.`lengthMs`)
     )
 
-    override fun write(value: UsageWindow, buf: ByteBuffer) {
+    override fun write(value: UsageLimitView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`short`, buf)
+            FfiConverterOptionalString.write(value.`model`, buf)
+            FfiConverterBoolean.write(value.`wholeAccount`, buf)
             FfiConverterUByte.write(value.`usedPercent`, buf)
             FfiConverterOptionalULong.write(value.`resetsMs`, buf)
             FfiConverterOptionalULong.write(value.`lengthMs`, buf)
@@ -24680,38 +24814,6 @@ public object FfiConverterOptionalTypeUsageLimitOptions: FfiConverterRustBuffer<
 /**
  * @suppress
  */
-public object FfiConverterOptionalTypeUsageWindow: FfiConverterRustBuffer<UsageWindow?> {
-    override fun read(buf: ByteBuffer): UsageWindow? {
-        if (buf.get().toInt() == 0) {
-            return null
-        }
-        return FfiConverterTypeUsageWindow.read(buf)
-    }
-
-    override fun allocationSize(value: UsageWindow?): ULong {
-        if (value == null) {
-            return 1UL
-        } else {
-            return 1UL + FfiConverterTypeUsageWindow.allocationSize(value)
-        }
-    }
-
-    override fun write(value: UsageWindow?, buf: ByteBuffer) {
-        if (value == null) {
-            buf.put(0)
-        } else {
-            buf.put(1)
-            FfiConverterTypeUsageWindow.write(value, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
 public object FfiConverterOptionalTypeWebSearchService: FfiConverterRustBuffer<WebSearchService?> {
     override fun read(buf: ByteBuffer): WebSearchService? {
         if (buf.get().toInt() == 0) {
@@ -26536,6 +26638,34 @@ public object FfiConverterSequenceTypeSubchatRow: FfiConverterRustBuffer<List<Su
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeSwitchNote: FfiConverterRustBuffer<List<SwitchNote>> {
+    override fun read(buf: ByteBuffer): List<SwitchNote> {
+        val len = buf.getInt()
+        return List<SwitchNote>(len) {
+            FfiConverterTypeSwitchNote.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SwitchNote>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSwitchNote.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SwitchNote>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSwitchNote.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeToolMarkView: FfiConverterRustBuffer<List<ToolMarkView>> {
     override fun read(buf: ByteBuffer): List<ToolMarkView> {
         val len = buf.getInt()
@@ -26638,6 +26768,34 @@ public object FfiConverterSequenceTypeTranscriptRow: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeTranscriptRow.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeUsageLimitView: FfiConverterRustBuffer<List<UsageLimitView>> {
+    override fun read(buf: ByteBuffer): List<UsageLimitView> {
+        val len = buf.getInt()
+        return List<UsageLimitView>(len) {
+            FfiConverterTypeUsageLimitView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<UsageLimitView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeUsageLimitView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<UsageLimitView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeUsageLimitView.write(it, buf)
         }
     }
 }
@@ -27299,6 +27457,46 @@ public object FfiConverterSequenceSequenceSequenceTypeMdSpan: FfiConverterRustBu
     
 
         /**
+         * The name that tells an additional account apart, for the Model chip:
+         * `None` for the agent's first one, for the only one left, and for one the
+         * user gave no name.
+         */ fun `accountLabel`(`accounts`: List<AgentAccount>, `account`: kotlin.String?): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_viewmodels_fn_func_account_label(
+    
+        
+        FfiConverterSequenceTypeAgentAccount.lower(`accounts`),
+        FfiConverterOptionalString.lower(`account`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The note of every account in `rows` (ids) but the one the chat runs on.
+         * `current` is the one the chat's next message goes to; while a switch
+         * waits, the chat still runs on the one it leaves.
+         *
+         * A device with an older version knows its sessions per agent only. There
+         * an agent's first account speaks for the agent, and the others have no
+         * note.
+         */ fun `switchNotes`(`rows`: List<kotlin.String>, `current`: kotlin.String, `sessions`: List<BackendSessionView>, `handover`: HandoverView?): List<SwitchNote> {
+            return FfiConverterSequenceTypeSwitchNote.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_viewmodels_fn_func_switch_notes(
+    
+        
+        FfiConverterSequenceString.lower(`rows`),
+        FfiConverterString.lower(`current`),
+        FfiConverterSequenceTypeBackendSessionView.lower(`sessions`),
+        FfiConverterOptionalTypeHandoverView.lower(`handover`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Looks up a chat's model in the servers of the device that runs it;
          * `None` for servers while they aren't known. Empty names no model yet.
          */ fun `localModel`(`choice`: kotlin.String, `servers`: List<ModelServerRow>?): LocalModel {
@@ -27309,6 +27507,25 @@ public object FfiConverterSequenceSequenceSequenceTypeMdSpan: FfiConverterRustBu
         
         FfiConverterString.lower(`choice`),
         FfiConverterOptionalSequenceTypeModelServerRow.lower(`servers`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The limits the usage capsule has room for: the account's windows, two at
+         * most and the 5-hour and the weekly one before others, then the fullest of
+         * the limits the chat's model has for itself. With neither, the fullest of
+         * what there is, so that the details can be opened. `model` is what is known
+         * of the model: its id and its name.
+         */ fun `capsuleLimits`(`limits`: List<UsageLimitView>, `model`: List<kotlin.String>): List<UsageLimitView> {
+            return FfiConverterSequenceTypeUsageLimitView.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_viewmodels_fn_func_capsule_limits(
+    
+        
+        FfiConverterSequenceTypeUsageLimitView.lower(`limits`),
+        FfiConverterSequenceString.lower(`model`),_status)
 }
     )
     }

@@ -246,8 +246,9 @@ The one entry for everything the user wants done.
 - **Agents and accounts:** the agents are segments. In a running chat, and
   where a device has several accounts of one agent, they are tiles instead, one
   per account, because a segment has no room for the second line: what switching
-  to it does ("12 new. Has a session"), or "Runs this chat". The model beside
-  the text names an additional account as in `composer.md` ("Opus 5.6 · Work");
+  to it does ("Has a session, 12 new"), or "Runs this chat". The model beside
+  the text names an additional account as in `composer.md`
+  ("Opus 5.6 · Work, High");
   there the effort goes first, then the account's name, the model's last.
 - **On a local model** the warnings are those of `composer.md`, "Pickers", with
   the same words. The permanent lines take the place of the tiles' second line.

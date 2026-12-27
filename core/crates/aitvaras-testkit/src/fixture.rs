@@ -100,6 +100,14 @@ pub fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
 }
 
+/// A question for the usage limits where the recording expects something
+/// else. It is asked on the side, at any time, and never needed, so a
+/// recording without it leaves the question open.
+pub fn is_aside(actual: &Value, expected: Option<&Value>) -> bool {
+    let asks = |frame: &Value| frame["request"]["subtype"] == "get_usage";
+    asks(actual) && !expected.is_some_and(asks)
+}
+
 /// Whether `actual` contains everything `expected` lists. On a mismatch,
 /// the path of the first differing field.
 pub fn matches(expected: &Value, actual: &Value) -> Result<(), String> {

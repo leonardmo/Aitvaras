@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import app.aitvaras.android.session.Usage
 import app.aitvaras.android.session.UsageReading
 import app.aitvaras.android.ui.SHEET_TEXT
 import app.aitvaras.android.ui.Sheet
@@ -50,7 +51,6 @@ import app.aitvaras.tokens.AitvarasTokens as T
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.delay
-import uniffi.aitvaras_viewmodels.AgentUsage
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ContextGauge
 
@@ -72,7 +72,7 @@ private fun UsageReading.fill(): Brush = when (level) {
 
 /** The limits above, the context below, in one small capsule that opens the numbers. */
 @Composable
-fun UsagePill(usage: AgentUsage?, context: ContextGauge?) {
+fun UsagePill(usage: Usage?, context: ContextGauge?) {
     var open by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(Unit) {
@@ -81,7 +81,7 @@ fun UsagePill(usage: AgentUsage?, context: ContextGauge?) {
             now = Instant.now()
         }
     }
-    val readings = remember(usage, now) { usage?.let { UsageReading.of(it, now) }.orEmpty() }
+    val readings = remember(usage, now) { UsageReading.of(usage?.capsule.orEmpty(), now) }
     if (readings.isEmpty() && context == null) return
     val spoken = readings.map { "${it.name}: ${it.percent?.let { used -> "$used% used" } ?: "not known"}" } +
         listOfNotNull(context?.let { "Context: ${it.share?.let(::percent)?.plus(" used") ?: "not reported"}" }, context?.tokensPerSecond?.let(::speed))
@@ -100,7 +100,7 @@ fun UsagePill(usage: AgentUsage?, context: ContextGauge?) {
             if (context != null) Box(Modifier.weight(1f).fillMaxWidth()) { Bar(context.share ?: 0.0, T.Gradient.dusk().horizontal(), Modifier.fillMaxHeight()) }
         }
     }
-    if (open) Sheet("Usage", { open = false }, title = usage?.let { if (it.agent == ChatAgent.CODEX) "Codex usage" else "Claude usage" } ?: "Usage") { UsageBody(readings, context, now) }
+    if (open) Sheet("Usage", { open = false }, title = usage?.let { if (it.agent == ChatAgent.CODEX) "Codex usage" else "Claude usage" } ?: "Usage") { UsageBody(UsageReading.of(usage?.limits.orEmpty(), now), context, now) }
 }
 
 @Composable

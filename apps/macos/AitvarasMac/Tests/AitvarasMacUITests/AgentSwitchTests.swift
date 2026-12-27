@@ -12,22 +12,38 @@ final class AgentSwitchTests: XCTestCase {
             everything: true, card: nil)
     }
 
+    /// The core words them; the menu gives each account its own.
     func testTheMenuSaysWhatSwitchingDoes() {
-        let agents: [ChatAgent] = [.claudeCode, .codex]
-        let resumes = AgentSwitch.of(
-            agents, running: .codex, sessions: [BackendSessionView(agent: .claudeCode, newMessages: 12)],
-            handover: nil)
-        XCTAssertEqual(resumes, [.claudeCode: AgentSwitch(hasSession: true, messages: 12)])
-        XCTAssertEqual(resumes[.claudeCode]?.summary, "Has a session, 12 new")
+        let options = AgentOption.all(ChatAgent.all, accounts: ComposerSection.accounts, models: [:]) + [.local]
+        let notes = AgentSwitch.notes(
+            options, current: "claude@work",
+            sessions: [BackendSessionView(agent: .claudeCode, newMessages: 12, account: "claude")], handover: nil)
+        XCTAssertEqual(notes["claude"]?.short, "12 new")
+        XCTAssertEqual(notes["claude"]?.full, "Has a session, 12 new")
+        XCTAssertNil(notes["claude@work"], "the account the chat runs on has none")
+        for other in ["codex", "codex@work", "pi"] { XCTAssertEqual(notes[other]?.short, "New here", other) }
+    }
 
-        let fresh = AgentSwitch.of(agents, running: .claudeCode, sessions: [], handover: nil)
-        XCTAssertEqual(fresh[.codex]?.summary, "Starts fresh", "unknown until it's picked")
-        let pending = AgentSwitch.of(agents, running: .claudeCode, sessions: [], handover: handover())
-        XCTAssertEqual(pending[.codex]?.summary, "Starts fresh, 212 messages")
-        XCTAssertEqual(resumes[.claudeCode]?.short, "12 new")
-        XCTAssertEqual(fresh[.codex]?.short, "Fresh")
-        XCTAssertEqual(AgentSwitch(hasSession: true, messages: 0).short, "Up to date")
-        XCTAssertNil(pending[.claudeCode], "the agent the chat runs on has no dot")
+    /// The first account was removed: the others keep their notes.
+    func testAnAdditionalAccountHasItsNoteWithoutTheFirst() {
+        let left = ComposerSection.accounts.filter { $0.id != "claude" }
+        let notes = AgentSwitch.notes(
+            AgentOption.all(ChatAgent.all, accounts: left, models: [:]), current: "codex", sessions: [],
+            handover: nil)
+        XCTAssertEqual(Set(notes.keys), ["claude@work", "codex@work"])
+    }
+
+    func testTheTitleNamesTheAccountInFull() {
+        let choice = ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high", account: "claude@work")
+        XCTAssertEqual(
+            choice.title(in: ComposerSection.models[.claudeCode] ?? [], account: "Claude Code (Work)"),
+            "Claude Code (Work), Sonnet, High")
+    }
+
+    func testAStopNamesItsLimit() {
+        let limit = UsageLimitOptions(autoContinue: false, continuesAtMs: nil, keepAwake: false, continueWith: [])
+        XCTAssertEqual(StopRow.limitTitle(limit, reason: "Weekly limit reached"), "Weekly limit reached.")
+        XCTAssertEqual(StopRow.limitTitle(limit, reason: ""), "Usage limit reached.")
     }
 
     func testTheCatchUpLineAndCardNameTheCount() {
