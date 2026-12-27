@@ -10313,6 +10313,13 @@ data class ChatModel (
      * Listed under "More" (older or less common models).
      */
     var `more`: kotlin.Boolean
+    , 
+    /**
+     * The name its CLI offers it under as the newest of a kind (#637). A
+     * default model in the settings is kept as this name, so an app finds
+     * a setting's model by its id or by this.
+     */
+    var `kind`: kotlin.String? = null 
     
 ){
     
@@ -10336,6 +10343,7 @@ public object FfiConverterTypeChatModel: FfiConverterRustBuffer<ChatModel> {
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -10346,7 +10354,8 @@ public object FfiConverterTypeChatModel: FfiConverterRustBuffer<ChatModel> {
             FfiConverterSequenceString.allocationSize(value.`efforts`) +
             FfiConverterOptionalString.allocationSize(value.`defaultEffort`) +
             FfiConverterBoolean.allocationSize(value.`isDefault`) +
-            FfiConverterBoolean.allocationSize(value.`more`)
+            FfiConverterBoolean.allocationSize(value.`more`) +
+            FfiConverterOptionalString.allocationSize(value.`kind`)
     )
 
     override fun write(value: ChatModel, buf: ByteBuffer) {
@@ -10357,6 +10366,7 @@ public object FfiConverterTypeChatModel: FfiConverterRustBuffer<ChatModel> {
             FfiConverterOptionalString.write(value.`defaultEffort`, buf)
             FfiConverterBoolean.write(value.`isDefault`, buf)
             FfiConverterBoolean.write(value.`more`, buf)
+            FfiConverterOptionalString.write(value.`kind`, buf)
     }
 }
 

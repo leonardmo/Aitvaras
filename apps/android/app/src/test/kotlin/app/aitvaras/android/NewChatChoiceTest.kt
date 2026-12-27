@@ -5,6 +5,7 @@ import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.SavedPick
 import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.chat.holding
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -317,6 +318,15 @@ class NewChatChoiceTest {
         val chat = session.on("a")
         chat.choose(ChatModel("large", "Large", "", listOf("low", "high"), null, true, false))
         assertEquals("large" to "", chat.model to chat.effort)
+    }
+
+    /** #637: a default model in the settings is kept as its kind's name; a chat's id comes first. */
+    @Test
+    fun aDefaultModelIsFoundByItsKind() {
+        val models = listOf(ChatModel("opus-6", "Opus 6", "", emptyList(), null, true, false, "opus"), ChatModel("opus-5", "Opus 5", "", emptyList(), null, false, true))
+        assertEquals("opus-6", models.holding("opus")?.id)
+        assertEquals("opus-5", models.holding("opus-5")?.id)
+        assertNull(models.holding("sonnet"))
     }
 
     /** Full access for one device isn't Full access for another. */

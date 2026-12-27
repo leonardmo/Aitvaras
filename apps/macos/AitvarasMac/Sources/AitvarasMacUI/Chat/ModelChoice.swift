@@ -22,7 +22,7 @@ struct ModelChoice: Equatable {
         agent: ChatAgent, model: String, effort: String, account: String? = nil, in models: [ChatModel]
     ) -> ModelChoice {
         guard !models.isEmpty else { return ModelChoice(agent: agent, model: "", effort: "", account: account) }
-        let info = models.first { $0.id == model } ?? models.first { $0.isDefault } ?? models[0]
+        let info = models.holding(model) ?? models.first { $0.isDefault } ?? models[0]
         return ModelChoice(agent: agent, model: info.id, effort: Self.effort(effort, for: info), account: account)
     }
 
@@ -64,7 +64,7 @@ struct ModelChoice: Equatable {
 
     /// The model is no longer in its CLI's list.
     func isRetired(in models: [ChatModel]) -> Bool {
-        !model.isEmpty && !models.isEmpty && !models.contains { $0.id == model }
+        !model.isEmpty && !models.isEmpty && models.holding(model) == nil
     }
 
     /// Send waits for another model. Not while the chat's device is out of
@@ -81,13 +81,13 @@ struct ModelChoice: Equatable {
 
     /// The model's name; `unnamed` stands for no model.
     func name(in models: [ChatModel], unnamed: String = Self.cliDefault) -> String {
-        models.first { $0.id == model }?.name ?? (model.isEmpty ? unnamed : model)
+        models.holding(model)?.name ?? (model.isEmpty ? unnamed : model)
     }
 
     /// The effort that applies: the chosen one, else the model's default
     /// (M2). Empty for a model without effort levels.
     func shownEffort(in models: [ChatModel]) -> String {
-        guard let info = models.first(where: { $0.id == model }), !info.efforts.isEmpty else { return effort }
+        guard let info = models.holding(model), !info.efforts.isEmpty else { return effort }
         return effort.isEmpty ? info.defaultEffort ?? "" : effort
     }
 
@@ -352,7 +352,7 @@ struct ModelColumns: View {
     private var localExtra: CGFloat { shown.agent == .pi ? Self.localExtra : 0 }
     /// The chosen model, when it's of the agent shown.
     private var picked: ChatModel? {
-        isChosen ? list.first { $0.id == choice.model } : nil
+        isChosen ? list.holding(choice.model) : nil
     }
 
     static let agentWidth: CGFloat = 256
@@ -584,5 +584,14 @@ struct EffortBars: View {
 
     private var filled: AnyShapeStyle {
         AnyShapeStyle(selected ? AitvarasTokens.Color.Text.primary : AitvarasTokens.Color.Text.secondary)
+    }
+}
+
+extension [ChatModel] {
+    /// The model a stored value means: a chat holds a model's id, a default
+    /// in the settings the name its CLI offers the newest of a kind under
+    /// (#637), which is another model after an update.
+    func holding(_ value: String) -> ChatModel? {
+        first { $0.id == value } ?? first { $0.kind == value }
     }
 }

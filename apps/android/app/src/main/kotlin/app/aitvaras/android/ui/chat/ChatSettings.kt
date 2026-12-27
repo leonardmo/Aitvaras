@@ -299,7 +299,13 @@ private fun rememberModels(settings: RunSettings): Result<List<ChatModel>> = rem
     if (device == null || agent == null || agent == ChatAgent.PI) Result.success(emptyList()) else runCatching { device.core.agentModels(agent) }
 }
 
-private fun RunSettings.chosen(models: List<ChatModel>) = models.firstOrNull { it.id == model } ?: models.firstOrNull { it.isDefault }.takeIf { model.isEmpty() }
+private fun RunSettings.chosen(models: List<ChatModel>) = models.holding(model) ?: models.firstOrNull { it.isDefault }.takeIf { model.isEmpty() }
+
+/**
+ * The model a stored value means: a chat holds a model's id, a default in the settings the name its CLI offers
+ * the newest of a kind under (#637), which is another model after an update.
+ */
+internal fun List<ChatModel>.holding(value: String): ChatModel? = firstOrNull { it.id == value } ?: firstOrNull { it.kind == value }
 
 /** "Opus, Medium". Without a model list it is the agent. */
 @Composable

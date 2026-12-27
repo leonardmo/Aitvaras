@@ -6943,6 +6943,12 @@ public struct ChatModel: Equatable, Hashable {
      * Listed under "More" (older or less common models).
      */
     public var more: Bool
+    /**
+     * The name its CLI offers it under as the newest of a kind (#637). A
+     * default model in the settings is kept as this name, so an app finds
+     * a setting's model by its id or by this.
+     */
+    public var kind: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6958,7 +6964,12 @@ public struct ChatModel: Equatable, Hashable {
          */isDefault: Bool, 
         /**
          * Listed under "More" (older or less common models).
-         */more: Bool) {
+         */more: Bool, 
+        /**
+         * The name its CLI offers it under as the newest of a kind (#637). A
+         * default model in the settings is kept as this name, so an app finds
+         * a setting's model by its id or by this.
+         */kind: String? = nil) {
         self.id = id
         self.name = name
         self.description = description
@@ -6966,6 +6977,7 @@ public struct ChatModel: Equatable, Hashable {
         self.defaultEffort = defaultEffort
         self.isDefault = isDefault
         self.more = more
+        self.kind = kind
     }
 
     
@@ -6990,7 +7002,8 @@ public struct FfiConverterTypeChatModel: FfiConverterRustBuffer {
                 efforts: FfiConverterSequenceString.read(from: &buf), 
                 defaultEffort: FfiConverterOptionString.read(from: &buf), 
                 isDefault: FfiConverterBool.read(from: &buf), 
-                more: FfiConverterBool.read(from: &buf)
+                more: FfiConverterBool.read(from: &buf), 
+                kind: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -7002,6 +7015,7 @@ public struct FfiConverterTypeChatModel: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.defaultEffort, into: &buf)
         FfiConverterBool.write(value.isDefault, into: &buf)
         FfiConverterBool.write(value.more, into: &buf)
+        FfiConverterOptionString.write(value.kind, into: &buf)
     }
 }
 
