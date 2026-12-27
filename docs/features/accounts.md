@@ -46,3 +46,45 @@ Decisions: D14, D18, D19.
   always needs confirmation.
 - **Briefings after time away** are assembled from typed counts and metadata.
   External text is never summarized into spoken output.
+
+## Lessons from the Swift app
+
+What it did or taught. Each becomes a test when its part is built.
+
+- **No links from mail,** from approved senders too: an account can be hacked.
+  Previews in the app show "[link removed]" (system alerts hold no content at
+  all), and a proposal made from mail that contains a web address is refused, so a
+  phishing link never reaches the calendar or a task.
+- **Who sent it:**
+  - A display name that looks like an address never replaces the real one in
+    the angle brackets.
+  - A sender that can't be parsed or has Unicode in its address can't be approved.
+  - A domain matches exactly: no subdomain, no longer name that ends like it.
+  - A message without a known sender is held.
+- **Taking in new mail is one step.** The activity entry, the mark against
+  duplicates, the position in the mailbox and the held sender are saved
+  together, so a crash repeats work instead of losing it. The first look at an
+  account only sets the position: a new account never alerts about its backlog.
+- **After sleep or time away** there is one recap instead of single alerts,
+  urgent mail first in it. It
+  says which source failed or was cut short, and mail that also came as a
+  system notification counts once.
+- **Her own items** carry a mark inside the item besides the provider's id. It
+  helps to find an item again after a lost database or an id the provider changed,
+  but it is no proof: anyone can put the same mark into an invitation. Such an item
+  stays read-only until the user confirms that it is hers.
+- **Dates:** models write `T24:00`, which is 00:00 on the next day. A due date without a time stays
+  all-day. Models get local time with its offset, never bare UTC. Changing or
+  deleting one occurrence of a series doesn't touch the others, and the card
+  says which one is meant.
+- **iCalendar, to get right:** folded lines, `VALUE=DATE`, UTC, `TZID` and floating times,
+  escaped commas, a quoted parameter that contains `:`, and recurrence. An unknown
+  time zone name must never silently become local time.
+- **Apple Mail:** ask only when Mail runs, and say so when macOS denied the
+  Automation permission. Dates go through a format that doesn't depend on
+  the system's language. A fixed look-back window loses mail when the app was
+  off for longer.
+
+**Not carried over:** when the user asked in a chat to read mail, the Swift app
+took away memory, history and most tools for the rest of that turn. Here the app
+warns instead (D2, D19, [dispatcher.md](dispatcher.md)).

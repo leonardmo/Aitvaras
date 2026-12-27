@@ -98,6 +98,25 @@ facts more often. The app offers them for work that fits and doesn't hide it.
   then a background job asks the local model once, without a harness. The
   Aitvaras chat isn't available in local-only mode until then, unless Pi's tool
   lockdown, which looks possible, proves itself first (#510).
+  What the Swift app's own loop taught, each a test when it is built:
+  - **"I'll add that" and then nothing.** Small models announce an action without
+    calling a tool. When no tool ran and the answer promises one, it gets one
+    more try: do it now, or say that you can't.
+  - **Limits with a visible stop:** 8 rounds of tools, 16 calls and 48,000 characters
+    of tool output per turn. An answer also ends at 64,000 characters, thinking
+    and tool arguments included, because small models can repeat themselves forever.
+  - **Untidy output:** thinking inside the answer, its tags cut in two or never closed,
+    a tool call written as text, JSON inside a sentence. A background job whose
+    answer can't be read has failed; it never keeps half a result.
+- **Not every harness behaves like Pi.** For opencode (#520) and ACP (#521), seen
+  in the Swift app:
+  - opencode names an MCP tool `server_tool`. Map it back before the policy sees
+    it, or it passes as another tool. A name that fits two servers is refused. Its own automatic approval has to be off.
+  - Events, even the end of a turn, can arrive before the message is confirmed.
+  - A request Aitvaras can't show is cancelled with a visible note and never leaves
+    the chat waiting. An unknown request gets an error as its answer.
+  - Over ACP, Stop before the first output has to end the process: the cancel
+    can overtake the message.
 
 ### Ask and Auto
 
@@ -507,6 +526,8 @@ Built in the core (#509).
   files get a warning.
 - **Recommended models** are data that can be updated, chosen with a small set
   of coding tasks, not from published scores.
+  Each one passes a short test with the real engine first: the right tool
+  with the right arguments, and no thinking in the visible answer.
 
 ### The engine Aitvaras installs
 
