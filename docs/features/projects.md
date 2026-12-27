@@ -41,7 +41,8 @@ Decisions: D2, D11, D22.
   Aitvaras' pick with **Automatic**. The user's choice always wins.
 - **New Project…** opens the same page, empty. It needs a name and a folder on
   at least one device; this Mac's is preset to `~/Aitvaras/Projects/<name>` and
-  created if missing. Nothing exists until **Create Project**, and leaving the
+  created if missing. It has the files, where new chats run and copies of chats,
+  too; Git is preselected when a chosen folder is a repository. Nothing exists until **Create Project**, and leaving the
   page keeps what was typed. If a setting fails after that, the project stays
   and the page shows what to set again.
 - **No folder yet:** a project without a folder on any device, for example one
@@ -67,7 +68,9 @@ Decisions: D2, D11, D22.
 | Lives on one device | files that should stay put (e.g. on the server) | browsed through the mesh | no Move: the chat can only run on that device; other devices drive it remotely |
 
 - **The storage mode** is set on the project page ("Files") and
-  replicated; new projects use a linked folder, and General always does.
+  replicated; a new project whose folder is a repository starts with Git,
+  any other with a linked folder ("I sync it myself" in the apps), and General
+  always uses that.
   A project that becomes one device's runs its chats only there: chats
   that began on another device stop taking messages there (and can't
   move) until the setting changes back.
