@@ -125,6 +125,19 @@ final class SubchatTests: XCTestCase {
         XCTAssertEqual(picks.move(99, to: "b"), 0)
     }
 
+    /// While a chat moves, both devices list it.
+    func testAParentOnTwoDevicesShowsItsSubchatsOnce() {
+        func row(_ id: String, on place: Place, parent: String? = nil) -> PlacedChat {
+            PlacedChat(place: place, chat: GallerySample.chat(id, id, "bug", .seen, parent: parent).chat)
+        }
+        let nodes = ChatNode.tree([
+            row("a", on: .device("server")), row("a", on: .mac), row("b", on: .mac, parent: "a"),
+            row("c", on: .device("laptop"), parent: "a"),
+        ])
+        XCTAssertEqual(nodes.map(\.chat.place), [.device("server"), .mac])
+        XCTAssertEqual(nodes.map { $0.subchats.map(\.chat.id) }, [["c"], ["b"]])
+    }
+
     func testANewSubchatStartsAsItsParentButNeverInFullAccess() {
         var parent = GallerySample.chat("a", "a", "bug", .seen).chat
         parent.agent = .codex

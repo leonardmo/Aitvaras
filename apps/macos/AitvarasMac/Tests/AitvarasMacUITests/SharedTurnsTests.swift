@@ -40,6 +40,7 @@ final class SharedTurnsTests: XCTestCase {
             let id: String
             let state: String
             let stuck: Bool?
+            let proposalWaits: Bool?
             let urgency: UInt32
         }
         let name: String
@@ -302,10 +303,12 @@ final class SharedTurnsTests: XCTestCase {
         XCTAssertFalse(strips.isEmpty)
         for strip in strips {
             let rows = try strip.subchats.map {
-                PlacedSubchat(
+                var chat = try chat($0.id, $0.state, stuck: $0.stuck ?? false).chat
+                chat.proposalWaits = $0.proposalWaits ?? false
+                return PlacedSubchat(
                     place: .mac,
                     row: SubchatRow(
-                        chat: try chat($0.id, $0.state, stuck: $0.stuck ?? false).chat, step: "", urgency: $0.urgency,
+                        chat: chat, step: "", urgency: $0.urgency,
                         sinceMs: nil, cards: [], approvals: [], proposals: []))
             }
             let model = SubchatStripModel(subchats: Subchats.merged(rows))

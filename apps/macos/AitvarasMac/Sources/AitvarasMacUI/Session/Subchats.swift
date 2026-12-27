@@ -77,11 +77,11 @@ struct SubchatStripModel {
 
     /// "3 subchats, 2 running, 1 needs you".
     var title: String {
-        let states = subchats.map(\.row.chat.state)
+        // One that waits for the user counts only as that.
         let needsYou = subchats.count { $0.row.chat.dot == .needsYou }
-        let running = subchats.count { $0.row.chat.state == .running && $0.row.chat.dot != .needsYou }
+        let states = subchats.map(\.row.chat).filter { $0.dot != .needsYou }.map(\.state)
         let parts = [
-            (running, "running"), (states.count { $0 == .finished }, "finished"),
+            (states.count { $0 == .running }, "running"), (states.count { $0 == .finished }, "finished"),
             (states.count { $0 == .failed }, "failed"), (needsYou, needsYou == 1 ? "needs you" : "need you"),
         ]
         return ([subchats.count == 1 ? "1 subchat" : "\(subchats.count) subchats"]
@@ -110,15 +110,22 @@ struct ChatNode: Identifiable {
     var runs: Bool { subchats.contains { $0.chat.state == .running || $0.chat.dot == .needsYou } }
 
     /// The chats of one box that aren't archived. A subchat whose parent isn't
-    /// among them stands alone.
+    /// among them stands alone. While a chat moves two devices may list it;
+    /// its subchats stand under one of its rows, that of their own device
+    /// where there is one.
     static func tree(_ chats: [PlacedChat]) -> [ChatNode] {
         let known = Set(chats.map(\.chat.id))
+        let tops = chats.filter { placed in
+            placed.chat.parent.map { !known.contains($0) || $0 == placed.chat.id } ?? true
+        }
+        let parents = Dictionary(grouping: tops, by: \.chat.id)
         func parent(_ placed: PlacedChat) -> String? {
-            placed.chat.parent.flatMap { known.contains($0) && $0 != placed.chat.id ? $0 : nil }
+            guard let id = placed.chat.parent, id != placed.chat.id, let rows = parents[id] else { return nil }
+            return (rows.first { $0.place == placed.place } ?? rows[0]).id
         }
         let children = Dictionary(grouping: chats.filter { parent($0) != nil }) { parent($0) ?? "" }
         return chats.filter { parent($0) == nil }.map { placed in
-            ChatNode(chat: placed, subchats: (children[placed.chat.id] ?? []).sorted { $0.chat.id < $1.chat.id })
+            ChatNode(chat: placed, subchats: (children[placed.id] ?? []).sorted { $0.chat.id < $1.chat.id })
         }
     }
 

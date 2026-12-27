@@ -735,3 +735,78 @@ async fn a_subchat_that_waits_at_a_handover_card_is_reported() {
     let ends: Vec<_> = p.reports().iter().map(outcome).collect();
     assert_eq!(ends, [Some(Outcome::Failed)]);
 }
+
+/// The database as a crash leaves it: copied while the turn runs, opened by a
+/// new service. No orderly quit.
+async fn crashed(p: &Pair) -> common::Setup {
+    let dir = tempfile::tempdir().unwrap();
+    for file in ["core.sqlite", "core.sqlite-wal"] {
+        let from = p.s.dir.path().join(file);
+        if from.exists() {
+            std::fs::copy(from, dir.path().join(file)).unwrap();
+        }
+    }
+    let store = common::open_store_at(dir.path(), p.s.ids.clone(), p.s.clock.clone());
+    common::reopen(
+        store,
+        p.s.ids.clone(),
+        p.s.inputs.clone(),
+        dir,
+        Arc::new(FakeLauncher::default()),
+    )
+    .await
+}
+
+/// The turn's record is stored.
+async fn recorded(p: &Pair) {
+    p.s.wait_until("the turn's record", |s| {
+        s.store
+            .read(|c| aitvaras_store::chats::edit_audit(c, p.child))
+            .unwrap()
+            .map(|_| ())
+    })
+    .await;
+}
+
+/// A crash in the user's own turn doesn't wake the parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_in_the_users_turn() {
+    let p = pair(Mode::Ask).await;
+    p.ends(TurnOutcome::Completed).await;
+    p.s.service.send(p.child, "And now?").await.unwrap();
+    p.s.wait_until("the turn", |s| {
+        (s.chat(p.child).status == ChatStatus::Running).then_some(())
+    })
+    .await;
+    recorded(&p).await;
+    let s = crashed(&p).await;
+    let kinds: Vec<_> = reports(&s).iter().map(|m| m.draft.kind).collect();
+    assert_eq!(kinds, [Kind::Request, Kind::Info]);
+}
+
+/// A crash in the brief's turn wakes the parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_in_the_brief() {
+    let p = pair(Mode::Ask).await;
+    recorded(&p).await;
+    let s = crashed(&p).await;
+    let kinds: Vec<_> = reports(&s).iter().map(|m| m.draft.kind).collect();
+    assert_eq!(kinds, [Kind::Request]);
+    let s = s.restart(Arc::new(FakeLauncher::default())).await;
+    assert_eq!(reports(&s).len(), 1);
+}
+
+/// The hung agent answers our stop with its lost connection: that isn't the
+/// end of the turn for the parent, which hears of the one that goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_during_our_own_restart_isnt_reported() {
+    let (mut p, network) = outage_pair(Mode::Ask).await;
+    p.agent.hangs_interrupt.store(true, SeqCst);
+    network.outage().await;
+    poll("our stop", || p.agent.interrupted.load(SeqCst)).await;
+    p.agent.emit(turn_ended(offline()));
+    went_on(&mut p, 3).await;
+    p.ends(TurnOutcome::Completed).await;
+    let ends: Vec<_> = p.reports().iter().map(outcome).collect();
+    assert_eq!(ends, [Some(Outcome::Finished)]);
+}

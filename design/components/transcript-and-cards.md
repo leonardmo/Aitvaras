@@ -92,7 +92,7 @@ A **well** is `surface.cardWell`, `radius.sm`.
 
 **Subchats.** Each proposed subchat is a card of its own ("Start a subchat?");
 several say "1 of 3". Started, it becomes the resolved line "Started: Check the
-migration" with Open. If the device can't start it: "Couldn't start. Its device,
+migration" with Open, which stays until the chat proposes another one. If the device can't start it: "Couldn't start. Its device,
 agent or model may no longer be available", with Dismiss. While the other device is
 away: "Waiting for Home server", with Cancel. The line below says on what it was to
 run.

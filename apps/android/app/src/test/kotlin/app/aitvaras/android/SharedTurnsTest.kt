@@ -221,7 +221,7 @@ class SharedTurnsTest {
         for (case in strips) {
             val name = case.getString("name")
             val rows = case.getJSONArray("subchats").map { it as JSONObject }.map {
-                val chat = chat(it.getString("id"), it.getString("state"), stuck = it.optBoolean("stuck"))
+                val chat = chat(it.getString("id"), it.getString("state"), stuck = it.optBoolean("stuck")).copy(proposalWaits = it.optBoolean("proposalWaits"))
                 PlacedSubchat(null, SubchatRow(chat, "", it.getInt("urgency").toUInt(), null, emptyList(), emptyList(), emptyList()))
             }
             val strip = SubchatStrip(Subchats.merged(rows))

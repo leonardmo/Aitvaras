@@ -271,6 +271,29 @@ final class DraftsTests: XCTestCase {
         await session.close()
     }
 
+    /// What was written for a subchat of a chat on a local model stays on it
+    /// when the parent changes to a cloud agent. Without text it follows.
+    func testASubchatsTextStaysOnItsParentsLocalModel() async throws {
+        let session = try await open()
+        let id = try await startChat(session, "One")
+        try await until("the chat") { session.chats.rows.contains { $0.id == id } }
+        func parent(on agent: ChatAgent, _ model: String) throws {
+            var row = try XCTUnwrap(session.chats.rows.first { $0.id == id })
+            (row.agent, row.model) = (agent, model)
+            session.chats.apply([.reset(chats: [row])])
+        }
+        try parent(on: .pi, "server/a")
+        let draft = session.drafts[.newSubchat(parent: id)]
+        // What a save does, without one: the core's own rows arrive meanwhile.
+        XCTAssertNil(session.drafts.kept(draft).choice)
+        draft.text = "Private notes"
+        XCTAssertEqual(session.drafts.kept(draft).choice?.agent, .pi)
+        try parent(on: .claudeCode, "opus")
+        XCTAssertEqual(draft.pick.choice?.agent, .pi)
+        XCTAssertEqual(draft.pick.choice?.model, "server/a")
+        await session.close()
+    }
+
     /// What was written for a local model doesn't go to a cloud agent
     /// because the app was closed in between.
     func testANewChatsPickSurvivesARestart() async throws {

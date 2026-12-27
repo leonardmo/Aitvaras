@@ -322,7 +322,7 @@ class Session(
         val project = projects.rows.firstOrNull { it.id == chat.projectId } ?: device.project(chat.projectId) ?: return
         val from = this.chat?.takeIf { it.id == chat.id }
         closeChat()
-        newChat = drafts[DraftPlace.NewSubchat(chat.id)].chat?.takeIf { it.device === device } ?: NewChat(this, project, NewChat.Parent(device, chat))
+        newChat = drafts[DraftPlace.NewSubchat(chat.id)].chat?.takeIf { it.goesOn && it.device === device } ?: NewChat(this, project, NewChat.Parent(device, chat))
         newChat?.backTo = from?.id
     }
 

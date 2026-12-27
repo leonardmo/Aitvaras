@@ -141,8 +141,9 @@ class NewChat(
         if (parent == null) choose(project) else asParent(parent)
     }
 
-    /** A new subchat starts with what its parent runs on. */
+    /** A new subchat starts with what its parent runs on, or with what was picked for the text it has already. */
     private fun asParent(parent: Parent) {
+        val pick = if (written.waits) written.pick else null
         written.chat = this
         device = parent.device
         val chat = parent.chat
@@ -152,6 +153,7 @@ class NewChat(
         chosenEffort = chat.effort
         localOn = parent.device.id.takeIf { chosenAgent == ChatAgent.PI }
         known = true
+        pick?.let(::restore)
     }
 
     /**
@@ -295,14 +297,15 @@ class NewChat(
     /** Its choices, for after Android ended the app. */
     val saved: SavedPick
         get() {
-            val home = if (onLocalDefault) modelHome else localOn
+            val home = if (onLocalDefault && parent == null) modelHome else localOn
             val model = if (onLocalDefault && home == null) "" else chosenModel
             return SavedPick(project.newChatPlace.project, device?.id, touched || onLocalDefault, chosenAgent.name, chosenAccount, model, chosenEffort, home, own.mode(agent)?.takeIf { it != ChatMode.FULL_ACCESS }?.name)
         }
 
     /** As it was when Android ended the app. Without its device, the user has to choose one. */
     private fun restore(saved: SavedPick) {
-        if (saved.device != null) device = session.devices.firstOrNull { it.id == saved.device }
+        // A subchat runs where its parent does.
+        if (saved.device != null && parent == null) device = session.devices.firstOrNull { it.id == saved.device }
         own = OwnMode(ChatMode.entries.firstOrNull { it.name == saved.mode })
         if (!saved.touched) return
         touched = true
@@ -310,7 +313,8 @@ class NewChat(
         chosenAccount = saved.account
         chosenModel = saved.model
         chosenEffort = saved.effort
-        localOn = saved.localOn
+        // A local model never becomes a cloud agent because the parent moved.
+        localOn = if (parent == null) saved.localOn else parent.device.id.takeIf { chosenAgent == ChatAgent.PI }
     }
 
     /** What is written for it goes on with everything chosen here, unless its device is gone. */

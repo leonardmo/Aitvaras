@@ -305,7 +305,7 @@ impl ChatService {
     /// What "Stop and continue" does, for an agent that lost its connection
     /// without noticing.
     async fn restart(self: &Arc<Self>, session: &Arc<Session>) {
-        let Some(_done) = Stopping::begin(session) else {
+        let Some(done) = Stopping::begin(session) else {
             return;
         };
         let background = session.agent().is_some_and(|a| a.works_in_background());
@@ -322,6 +322,12 @@ impl ChatService {
         }
         let _ = self.stop_then_go_on(session, true).await;
         lock(&session.pulse).outage.ours = false;
+        drop(done);
+        // The user's Stop came first, and the turn that ended in between left
+        // its report to us. Nothing waits after a stop of ours.
+        if lock(&session.pulse).outage.stopped {
+            self.settle_held(session.chat, -1).await;
+        }
     }
 
     async fn go_on_after(self: &Arc<Self>, session: &Arc<Session>) {

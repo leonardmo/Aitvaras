@@ -36,8 +36,7 @@ class Draft(val place: DraftPlace, val attachments: Attachments) {
     /** What was chosen for it before the app ended, until its device is known. */
     private var keptPick by mutableStateOf<SavedPick?>(null)
     var pick: SavedPick?
-        // A subchat's go with its parent's when the app ends.
-        get() = chat?.takeIf { it.device != null && it.parent == null }?.saved ?: keptPick
+        get() = chat?.takeIf { it.device != null }?.saved ?: keptPick
         set(value) {
             keptPick = value
         }
@@ -183,7 +182,9 @@ data class SavedPick(
         }
 
         fun of(place: DraftPlace, pick: DraftPick): SavedPick? {
-            val project = (place as? DraftPlace.NewChat ?: return null).project
+            if (place is DraftPlace.Chat) return null
+            // A subchat's project is its parent's.
+            val project = (place as? DraftPlace.NewChat)?.project
             val choice = pick.choice
             val localOn = (choice?.madeFor as? DraftDevice.Paired)?.id?.takeIf { choice.agent == ChatAgent.PI && choice.model.isNotEmpty() }
             return SavedPick(

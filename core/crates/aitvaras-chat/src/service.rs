@@ -4470,7 +4470,10 @@ impl ChatService {
             turn.goes_on = audit.goes_on;
             turn.held = lost
                 || (session.stopping.load(Ordering::SeqCst)
-                    && turn.outcome == aitvaras_model::conversation::Outcome::Stopped);
+                    && matches!(
+                        status,
+                        Some(ChatStatus::Stopped | ChatStatus::Failed) | None
+                    ));
             report = Some(turn);
             audit.entries(
                 rows,

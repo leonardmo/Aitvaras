@@ -162,7 +162,12 @@ public final class AppSession {
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
-        drafts.kept = { [weak self] in self?.keptPick($0) ?? $0.pick }
+        drafts.kept = { [weak self] draft in
+            guard let self else { return draft.pick }
+            // A subchat's parent may change at any time.
+            if case .newSubchat = draft.place { draft.pick = keptPick(draft) }
+            return keptPick(draft)
+        }
         drafts.load { try await core.drafts() } then: { [weak self] in self?.markLoaded(.drafts) }
         FilePreview.open = { [weak self] path in self?.preview(file: path) }
         FilePreview.watchSpace()
@@ -388,7 +393,17 @@ public final class AppSession {
             if case .chat(_, let now)? = find(chat: parent)?.selection {
                 select(.newSubchat(of: parent, on: now))
             } else {
-                select(.newChat(project: nil))
+                // While it moves, its new row may come a moment later.
+                let stale = selection
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    guard selection == stale, summary(of: parent, on: place) == nil else { return }
+                    if case .chat(_, let now)? = find(chat: parent)?.selection {
+                        select(.newSubchat(of: parent, on: now))
+                    } else {
+                        select(.newChat(project: nil))
+                    }
+                }
             }
             return
         default: return
@@ -752,7 +767,16 @@ public final class AppSession {
 
     /// The draft's pick. What was written for a local model as the default
     /// stays with it: no cloud agent gets it because the default changed.
+    /// The same for a subchat of a chat on a local model.
     func keptPick(_ draft: Draft) -> NewChatPick {
+        if case .newSubchat(let id) = draft.place {
+            guard draft.pick.choice == nil, draft.hasText || !draft.staged.isEmpty, let parent = find(chat: id),
+                  parent.chat.agent == .pi, case .chat(_, let place) = parent.selection
+            else { return draft.pick }
+            var pick = draft.pick
+            pick.pick(Self.subchatChoice(of: parent.chat), on: place)
+            return pick
+        }
         guard case .newChat(let project) = draft.place, draft.pick.choice == nil,
             draft.hasText || !draft.staged.isEmpty,
             let standard = newChatDefault(for: project), standard.agent == .pi

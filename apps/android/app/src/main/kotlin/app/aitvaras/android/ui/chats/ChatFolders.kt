@@ -65,12 +65,17 @@ data class ChatNode(val row: ChatOnDevice, val subchats: List<ChatOnDevice> = em
     }
 
     companion object {
-        /** A subchat whose parent isn't among [chats] stands alone. */
+        /**
+         * A subchat whose parent isn't among [chats] stands alone. While a chat moves two devices may list it; its
+         * subchats stand under one of its rows, that of their own device where there is one.
+         */
         fun tree(chats: List<ChatOnDevice>): List<ChatNode> {
             val known = chats.map { it.chat.id }.toSet()
-            val (below, alone) = chats.partition { it.chat.parent in known && it.chat.parent != it.chat.id }
-            val of = below.groupBy { it.chat.parent }
-            return alone.map { row -> ChatNode(row, of[row.chat.id].orEmpty().sortedBy { it.chat.id }) }
+            val parents = chats.filter { it.chat.parent !in known || it.chat.parent == it.chat.id }.groupBy { it.chat.id }
+            fun above(row: ChatOnDevice) = parents[row.chat.parent].takeIf { row.chat.parent != row.chat.id }
+            val (below, alone) = chats.partition { above(it) != null }
+            val of = below.groupBy { row -> above(row).orEmpty().let { rows -> rows.firstOrNull { it.device == row.device } ?: rows.first() } }
+            return alone.map { row -> ChatNode(row, of[row].orEmpty().sortedBy { it.chat.id }) }
         }
     }
 }

@@ -149,3 +149,32 @@ fn a_new_subchats_draft_goes_with_its_parent() {
     assert!(!kept);
     assert!(peer.store.read(drafts::list).unwrap().is_empty());
 }
+
+/// Filled drafts go through the rebuild unchanged.
+#[test]
+fn filled_drafts_survive_the_rebuild() {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    aitvaras_store::migrate_to(&mut conn, 42).unwrap();
+    conn.execute_batch(
+        "INSERT INTO drafts (kind, id, text, attachments, updated_ms, pick) VALUES \
+         ('chat', x'00000000000000000000000000000001', 'one', '[\"a\"]', 5, NULL), \
+         ('project', x'00000000000000000000000000000002', 'two', '[]', 6, '{\"p\":1}')",
+    )
+    .unwrap();
+    let all = |conn: &rusqlite::Connection| -> Vec<(String, Vec<u8>, String, String, i64, Option<String>)> {
+        conn.prepare("SELECT kind, id, text, attachments, updated_ms, pick FROM drafts ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let before = all(&conn);
+    aitvaras_store::migrate_to(&mut conn, 43).unwrap();
+    assert_eq!(before.len(), 2);
+    assert_eq!(all(&conn), before);
+    let ok: String = conn
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(ok, "ok");
+}

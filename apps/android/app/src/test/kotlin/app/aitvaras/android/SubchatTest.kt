@@ -1,5 +1,10 @@
 package app.aitvaras.android
 
+import app.aitvaras.android.ui.chats.chatFolders
+import app.aitvaras.android.ui.chats.ChatsScreen
+import app.aitvaras.android.ui.LocalDock
+import app.aitvaras.android.ui.DockState
+import app.aitvaras.android.session.NewChat
 import uniffi.aitvaras_viewmodels.ProposalServerView
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsEnabled
@@ -79,13 +84,21 @@ class SubchatTest {
         val context = RuntimeEnvironment.getApplication()
         shadowOf(context).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES")
         for (id in listOf("mac", "server")) phone.remotes[id] = SilentRemote()
-        val session = Session(phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined))
+        val session = Session(phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null })
         runBlocking { session.connect(NoKeys, java.io.File("peers"), "Phone", "0") }
         devices(DeviceLink.ONLINE)
         phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(ProjectRow("p", "P", true, null, null, null, null, null)))))
         phone.remotes["mac"]!!.chats!!.onPatches(listOf(ChatsPatch.Reset(chats.toList())))
         phone.remotes["server"]!!.chats!!.onPatches(listOf(ChatsPatch.Reset(emptyList())))
         return session
+    }
+
+    private fun chats(device: String, vararg rows: ChatSummary) = phone.remotes[device]!!.chats!!.onPatches(listOf(ChatsPatch.Reset(rows.toList())))
+
+    private fun Session.newSubchat(): NewChat {
+        val mac = devices.first()
+        startNewSubchat(mac, mac.chat("a")!!)
+        return newChat!!
     }
 
     private fun devices(server: DeviceLink?) = phone.devices.onPatches(listOf(DevicesPatch.Reset(
@@ -281,5 +294,80 @@ class SubchatTest {
         for (n in 0 until ChatSet.KEPT + 5) set.toggle("c$n")
         assertEquals(ChatSet.KEPT, set.ids.size)
         assertTrue("c0" !in set)
+    }
+
+    /** While a parent moves, both devices list it: its subchats show once, and the list doesn't crash. */
+    @Test
+    fun aParentOnTwoDevicesShowsItsSubchatsOnce() {
+        val session = session(chat("a"), chat("b", parent = "a"))
+        compose.setContent { CompositionLocalProvider(LocalDock provides DockState()) { ChatsScreen(session) } }
+        compose.waitForIdle()
+        chats("server", chat("a"))
+        compose.waitForIdle()
+        val rows = chatFolders(session.projects.rows, session.allChats).flatMap { it.all }.flatMap { listOf(it.row) + it.subchats }
+        assertEquals(1, rows.count { it.chat.id == "b" })
+        assertEquals(rows.distinctBy { it.device to it.chat.id }, rows)
+    }
+
+    /** Android ends the app: text for a local model must not go to the parent's cloud agent. */
+    @Test
+    fun whatWasPickedForASubchatSurvivesTheEndOfTheApp() {
+        val before = session(chat("a", agent = ChatAgent.CLAUDE_CODE))
+        before.newSubchat().run {
+            chooseLocal("server/a")
+            choose(ChatMode.ASK)
+            draft = "Private notes"
+        }
+        before.leaveNewChat()
+        before.drafts.flush()
+        val after = session(chat("a", agent = ChatAgent.CLAUDE_CODE))
+        runBlocking { after.drafts.load() }
+        val new = after.newSubchat()
+        assertEquals("Private notes", new.draft)
+        new.start()
+        val started = phone.remotes["mac"]!!.started.single()
+        assertEquals(Triple(ChatAgent.PI, "server/a", ChatMode.ASK), Triple(started.agent, started.model, started.mode))
+    }
+
+    /** The same where the local model was the parent's and nothing was picked. */
+    @Test
+    fun textUnderALocalParentStaysOnItsModel() {
+        val local = chat("a", agent = ChatAgent.PI).copy(model = "server/a")
+        val before = session(local)
+        before.newSubchat().draft = "Private notes"
+        before.leaveNewChat()
+        before.drafts.flush()
+        val after = session(chat("a", agent = ChatAgent.CLAUDE_CODE))
+        runBlocking { after.drafts.load() }
+        assertEquals(ChatAgent.PI to "server/a", after.newSubchat().let { it.agent to it.model })
+    }
+
+    @Test
+    fun theNextSubchatStartsAsItsParentAgain() {
+        val session = session(chat("a", agent = ChatAgent.CLAUDE_CODE))
+        session.newSubchat().run {
+            choose(ChatAgent.CODEX)
+            choose(ChatMode.ASK)
+            draft = "One"
+            start()
+        }
+        phone.remotes["mac"]!!.starts.complete("b")
+        val next = session.newSubchat()
+        assertEquals("", next.draft)
+        assertEquals(ChatAgent.CLAUDE_CODE to ChatMode.AUTO, next.agent to next.mode)
+        // Nothing was written, so it follows its parent.
+        session.backFromNewChat()
+        chats("mac", chat("a", agent = ChatAgent.PI).copy(model = "server/a"))
+        assertEquals(ChatAgent.PI, session.newSubchat().agent)
+    }
+
+    @Test
+    fun aDeviceThatDoesntLetThisPhoneInShowsNoCards() {
+        val session = session(chat("a"))
+        val question = TranscriptRow(1uL, TranscriptItem.Questions("q", emptyList(), false, true))
+        fun cards() = SubchatCard.waiting(listOf(PlacedSubchat(session.devices.first(), row(chat("b", ChatState.NEEDS_YOU), 0u, listOf(question)))))
+        assertEquals(1, cards().size)
+        phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "mac", true, DeviceLink.ONLINE, null, false, null, false)))))
+        assertEquals(0, cards().size)
     }
 }
