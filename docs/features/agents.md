@@ -154,6 +154,71 @@ Every agent process starts through one place (`ProcessSpec` in
   socket (the gateway's included, past the proxy). A new way
   out becomes a new attack there.
 
+## Aitvaras's own copies of the CLIs
+
+Decision: D37. Issue: #637.
+
+Aitvaras keeps its own copy of Claude Code and of Codex on every Mac and
+server, so it can update them safely and a chat never loses its CLI in the
+middle of a turn.
+
+- **Where.** `<state>/agents/<cli>/<version>/`, one folder per version, never
+  replaced in place: a running CLI reads its own program while it works.
+  `copies.json` next to them names the version in use and the one before.
+- **The user's installs stay untouched.** A CLI from npm, Homebrew or the
+  vendor's installer is never updated, changed or removed. Until the first own
+  copy is downloaded and tested, chats keep using it, found as before.
+  Sign-ins stay as they are: the copy runs with the same CLI home
+  (`~/.aitvaras/claude`, `~/.aitvaras/codex`, the accounts' folders).
+- **A device without the CLI** gets it the same way: "Add Agent…" downloads
+  and checks the copy, then the sign-in follows.
+- **Only the official source, checked before anything runs.** The addresses
+  are fixed in the code, HTTPS only, and a redirect to another host than the
+  ones listed there ends the download.
+
+  | CLI | From | Genuine when |
+  |---|---|---|
+  | Claude Code, Mac and Linux | Anthropic's release folder (`downloads.claude.ai`) | the release's manifest carries a valid signature of Anthropic's release key, which ships in Aitvaras by its fingerprint, and the program has the SHA-256 the manifest names. On a Mac the program's code signature also has to be Anthropic's. |
+  | Codex, Mac | the release on GitHub (`openai/codex`) | the program's code signature is OpenAI's Developer ID and Apple notarized it. |
+  | Codex, Linux | not downloaded | OpenAI documents no check; its releases carry Sigstore bundles, which Aitvaras can't verify yet. A server keeps the Codex installed there, and its page says "Update Codex on this server yourself". |
+
+  A newer version never comes from a file that fails a check, is larger than
+  the limit, or is older than the one in use.
+- **Tested before it is used.** In this order, each step with a time limit:
+  1. It starts and says it is the version that was downloaded.
+  2. It is signed in, for every account of that CLI on the device.
+  3. It lists its models.
+  4. It still asks before it acts: one short turn on its cheapest model, in
+     an empty folder, asks it to run a command. Aitvaras has to receive the
+     request for approval, and refuses it.
+
+  A device with no account for the CLI yet runs only step 1; the others run
+  with the next update.
+- **Then new chats use it.** A chat with a turn in progress finishes it on the
+  version it started with, and takes the new one with its next message. Idle
+  CLI processes end and resume their session on the new version.
+- **Go back.** The version before stays on the disk, and "Go back" makes it
+  the one in use again, after step 1. Older versions are deleted once no chat
+  runs on them.
+- **If a download or a test fails, nothing changes.** The files are deleted,
+  the version in use stays, and the page says which step failed and why.
+- **Their own updates are off.** A copy runs with `DISABLE_UPDATES=1` (Claude
+  Code) and without Codex's update check, so a version changes only this way.
+- **Agents run the copies but can't change them.** The folder is read-only in
+  the sandbox, for every agent and every mode that has one. The update is the
+  tool `agent.update` (`confirmable`, D14): fixed code that takes only the
+  CLI's name and "newest" or "previous", never an address, a version or a
+  path. An agent can suggest it through a proposal (D16); only the user
+  approves it, in Settings or on the card. A paired device that may use this
+  one can ask for it, and then its user sees and approves the card there.
+- **Looking for a newer version** asks the official source for its newest
+  version number: when the device's page opens, and at most once a day. It
+  sends nothing but the request.
+- **What the apps get** (the page and the cards are #637's third part): per
+  CLI the version in use, where it comes from (own copy or the user's
+  install), the newest version, the version to go back to, and a running
+  update's step or the last failure.
+
 ## Signing in from another device
 
 The server (or any peer) signs its CLIs in without anyone typing on it
