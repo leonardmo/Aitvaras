@@ -135,6 +135,9 @@ Decisions: D2, D11, D22.
     the whole branch goes as a bundle. It is the same clone, with the same
     rules for the address, as "The code on each device". A Move waits while
     the project's code is being downloaded there.
+    While it makes the repository in an empty folder, new messages there
+    wait until it's through, and it is refused while a chat works in it: a
+    Move that fails empties the folder again.
   - An existing clean checkout advertises its tip and recent refs. The
     source excludes shared history from the bundle and skips the bundle
     when the checkout already has the incoming tip. If the advertised

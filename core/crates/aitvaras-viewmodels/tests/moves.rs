@@ -3665,5 +3665,47 @@ async fn no_chat_starts_in_a_folder_that_a_move_may_empty_again() {
     eventually(|| queued_in(&server, &other) == 0).await;
 }
 
+/// A turn that works in the empty folder keeps it: a Move would replace the
+/// folder under it, and empty it if the Move failed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_leaves_the_empty_folder_of_a_running_turn_alone() {
+    let (server, mac, _net, project, chat, target) = new_git_project().await;
+    let early = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Begin")
+        .await
+        .unwrap();
+    eventually(|| server.status(&early) == Some(chats::ChatStatus::Running)).await;
+    let refused = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("is working"), "{refused}");
+
+    server.launcher.latest().await.end_turn();
+    eventually(|| server.status(&early) == Some(chats::ChatStatus::Idle)).await;
+    // Its agent goes on by itself after the Move was offered.
+    server.mesh.hold(Some("moveFetch"));
+    let moving = {
+        let (core, chat, to) = (mac.core.clone(), chat.clone(), server.id());
+        tokio::spawn(async move { core.move_chat(&chat, &to, MoveOptions::default()).await })
+    };
+    eventually(|| server.arriving(&chat)).await;
+    let working: ChatId = early.parse().unwrap();
+    server
+        .store()
+        .write(move |ctx| chats::set_status(ctx, working, chats::ChatStatus::Running, None))
+        .await
+        .unwrap();
+    std::fs::write(target.join(".DS_Store"), "").unwrap();
+    server.mesh.hold(None);
+    moving.await.unwrap().unwrap_err();
+    eventually(|| !server.arriving(&chat)).await;
+    assert!(target.join(".DS_Store").exists(), "the folder was replaced");
+    assert!(!target.join(".git").exists());
+    assert!(mac.owns(&chat));
+}
+
 #[path = "restricted/moves.rs"]
 mod restricted_chats;

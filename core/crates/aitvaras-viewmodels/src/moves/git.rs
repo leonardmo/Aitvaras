@@ -401,6 +401,10 @@ pub(crate) async fn receive_existing(
     Ok(())
 }
 
+/// Why an empty folder doesn't take a Move now.
+pub(crate) const WORKS_THERE: &str =
+    "A chat is working in the project's empty folder there. Try again when it's done.";
+
 fn refused(error: CloneError) -> GitError {
     GitError::Refused(error.to_string())
 }
@@ -466,6 +470,7 @@ pub(crate) async fn receive(
     tip: &str,
     remote: Option<&str>,
     busy: bool,
+    in_use: impl Future<Output = bool>,
 ) -> Result<bool, GitError> {
     check_bundle(id, bundle, tip).await?;
     let created = match inspect(folder).await {
@@ -496,6 +501,10 @@ pub(crate) async fn receive(
                     command.args(["init", "-q"]);
                     run(command, "init").await?;
                 }
+            }
+            // The folder is replaced, and emptied if the Move fails.
+            if in_use.await {
+                return Err(GitError::Refused(WORKS_THERE.into()));
             }
             staging.settle().await.map_err(refused)?;
             true
@@ -805,6 +814,7 @@ mod tests {
             &tip,
             None,
             false,
+            std::future::ready(false),
         )
         .await
         .unwrap();

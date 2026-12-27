@@ -42,7 +42,7 @@ use aitvaras_peer::PeerClient;
 use aitvaras_policy::{CallResult, ToolCall};
 use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_store::moves::{self as stored, ArrivingChat, MoveState, Role};
-use aitvaras_store::{Change, Store, ops, turns};
+use aitvaras_store::{Change, Store, ops, project_code, turns};
 use async_trait::async_trait;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -1485,7 +1485,10 @@ impl Mover {
                 // worktree, so its own changes don't matter.
                 let busy = !picked && self.checkout_busy(&check.project).await;
                 let refused = match layout {
-                    git::Folder::Empty => None,
+                    git::Folder::Empty => self
+                        .works_in(project, &folder)
+                        .await
+                        .then(|| git::WORKS_THERE.to_owned()),
                     git::Folder::Repo { clean: true } => None,
                     git::Folder::Repo { clean: false } if busy => None,
                     git::Folder::Repo { clean: false } => Some(
@@ -1903,12 +1906,23 @@ impl Mover {
                 .await?;
             drop(file);
             let busy = self.checkout_busy(&offer.project).await;
+            let at = PathBuf::from(&folder);
+            let project = offer.project.parse::<ProjectId>().ok();
+            let in_use = async {
+                match project {
+                    Some(project) => self.works_in(project, &at).await,
+                    None => true,
+                }
+            };
             let received =
-                git::receive(Path::new(&folder), &id, &path, tip, remote.as_deref(), busy).await;
+                git::receive(&at, &id, &path, tip, remote.as_deref(), busy, in_use).await;
             let _ = tokio::fs::remove_file(&path).await;
             arrival.created_repo = received.map_err(|e| invalid(e.to_string()))?;
             arrival.busy = busy;
             self.save(id, arrival).await?;
+            if let (true, Some(project), Ok(core)) = (arrival.created_repo, project, self.core()) {
+                core.chats().folder_replaced(project).await;
+            }
         }
         Ok(())
     }
@@ -1972,6 +1986,25 @@ impl Mover {
             .suggests_worktree(project)
             .await
             .unwrap_or(false)
+    }
+
+    /// Whether a chat works in `folder` itself, which is the project's.
+    async fn works_in(&self, project: ProjectId, folder: &Path) -> bool {
+        let read = self.read(move |conn| {
+            let at = chats::folder(conn, project)?;
+            Ok(at.filter(|_| project_code::in_use(conn, project).unwrap_or(true)))
+        });
+        match read.await {
+            Ok(at) => at.is_some_and(|at| git::same(Path::new(&at), folder)),
+            Err(_) => true,
+        }
+    }
+
+    /// A Move ended here: what waited for it goes on.
+    fn arrived_or_not(&self) {
+        if let Ok(core) = self.core() {
+            core.code().look_now();
+        }
     }
 
     /// Finishes a ready arrival after commit or after the user unpairs its source.
@@ -2232,6 +2265,7 @@ impl Mover {
         }
         if owned {
             self.store.announce(Change::Chats);
+            self.arrived_or_not();
         }
         owned
     }
@@ -2292,6 +2326,7 @@ impl Mover {
             .write(move |ctx| stored::drop_arriving(ctx, id))
             .await;
         let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
+        self.arrived_or_not();
     }
 
     // MARK: Messages
@@ -2350,6 +2385,7 @@ struct Incoming(Arc<Mover>, Uuid);
 impl Drop for Incoming {
     fn drop(&mut self) {
         lock(&self.0.incoming).remove(&self.1);
+        self.0.arrived_or_not();
     }
 }
 

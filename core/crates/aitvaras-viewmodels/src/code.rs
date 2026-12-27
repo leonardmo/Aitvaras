@@ -282,6 +282,11 @@ impl Keeper {
         }));
     }
 
+    /// Looks at every folder again at once.
+    pub(crate) fn look_now(&self) {
+        self.look_again.notify_one();
+    }
+
     /// The mesh is there: other devices can be asked and told.
     pub(crate) fn attach(
         self: &Arc<Self>,
