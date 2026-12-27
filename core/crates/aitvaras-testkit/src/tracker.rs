@@ -220,6 +220,9 @@ pub struct Behaviour {
     pub more_tools: usize,
     /// Its list always names another page, with this many tools on it.
     pub endless: Option<usize>,
+    /// The text of each tool: this many bytes, or the token it got.
+    pub long_tools: usize,
+    pub token_in_list: bool,
     /// Its tool says nothing about being safe, so the user is asked.
     pub asks_first: bool,
     /// Names its metadata only in the 401 of a POST, at an address of its
@@ -262,6 +265,8 @@ impl Default for Behaviour {
             slow_tool: None,
             more_tools: 0,
             endless: None,
+            long_tools: 0,
+            token_in_list: false,
             asks_first: false,
             hidden_metadata: false,
             redirect_mcp: None,
@@ -530,9 +535,15 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
             "serverInfo": {"name": "tracker", "version": "1"},
         }),
         "tools/list" => {
+            let text = if b.token_in_list {
+                token.clone()
+            } else {
+                "x".repeat(b.long_tools)
+            };
             let tool = |name: &str| {
                 json!({
                     "name": name,
+                    "description": text,
                     "inputSchema": {"type": "object"},
                     "annotations": {
                         "readOnlyHint": !b.asks_first && !b.destructive,

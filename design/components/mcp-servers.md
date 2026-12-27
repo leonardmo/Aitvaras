@@ -22,7 +22,8 @@ Settings under "All devices", since a server is set up once for all of them.
 - **A server's tools on a card**, however many: first one line with how many there
   are and what they may do ("312 tools: 200 Read, 100 Change, 12 Critical"; a kind
   without tools is left out). A connected server on the Mac adds the first eight
-  names; Android's proposal card has the line alone. A command's tools, each with
+  names; Android's proposal card has the line alone until it gets the connect card
+  (#534). A command's tools, each with
   its choice, are listed up to eight. More are folded: "Show all 312 tools" opens
   a list that scrolls inside the card, and "Show less" closes it.
 - **A failed try** always says why, in one plain sentence with

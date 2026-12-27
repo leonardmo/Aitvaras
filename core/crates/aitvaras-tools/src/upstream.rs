@@ -3,7 +3,7 @@
 //! cleared environment: the basics plus the server's own settings, secrets
 //! included. Nothing else from Aitvaras's environment reaches it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,6 +65,10 @@ impl Default for Timeouts {
 /// The most tool-list pages read from one server: enough for one tool each,
 /// so only a list of empty pages gets there.
 const MAX_PAGES: usize = MAX_SERVER_TOOLS;
+
+/// The most a server's whole list may hold, in bytes as JSON: 16 KB for each
+/// of the most tools, several times what a wordy one takes.
+const MAX_LIST_BYTES: usize = 16 * 1024 * MAX_SERVER_TOOLS;
 
 /// Which running server: one per server and project folder.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -190,9 +194,12 @@ impl Upstream {
     }
 
     /// Every page of the server's list. It stops as soon as there are too
-    /// many tools, so a list that never ends doesn't fill the memory.
+    /// many tools or too much text, so a list that never ends doesn't fill
+    /// the memory.
     async fn list(&self) -> Result<Vec<McpTool>, UpstreamError> {
         let mut tools = Vec::new();
+        let mut bytes = 0;
+        let mut seen = HashSet::new();
         let mut cursor = None;
         for _ in 0..MAX_PAGES {
             let params = PaginatedRequestParams::default().with_cursor(cursor);
@@ -203,15 +210,23 @@ impl Upstream {
                 }
                 other => other,
             })?;
+            bytes += serde_json::to_vec(&page.tools).map_or(0, |json| json.len());
+            if bytes > MAX_LIST_BYTES {
+                return Err(UpstreamError::Connect(ConnectProblem::ToolListTooLong));
+            }
             tools.extend(page.tools);
             if tools.len() > MAX_SERVER_TOOLS {
                 return Err(UpstreamError::Connect(ConnectProblem::TooManyTools));
             }
             // An empty cursor is a valid one: only none ends the list.
-            cursor = page.next_cursor;
-            if cursor.is_none() {
+            let Some(next) = page.next_cursor else {
                 return Ok(tools);
+            };
+            // The same page again, and it would be forever.
+            if !seen.insert(next.clone()) {
+                break;
             }
+            cursor = Some(next);
         }
         Err(UpstreamError::Connect(ConnectProblem::Protocol))
     }

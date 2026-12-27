@@ -59,6 +59,8 @@ pub enum ConnectProblem {
     Protocol,
     #[error("the server has more than 1,000 tools")]
     TooManyTools,
+    #[error("the server's list of tools is too long to read")]
+    ToolListTooLong,
     #[error(
         "this device's saved keys aren't open yet: open Add device in Settings and choose Try Again"
     )]

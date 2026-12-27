@@ -437,7 +437,44 @@ async fn a_server_may_have_up_to_1000_tools() {
     }
 }
 
-/// Settings and a running server count the same way.
+/// A few tools can hold a lot of text, on many pages.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_with_too_much_text_is_refused() {
+    for (long, status) in [(8 * 1024, "enabled"), (64 * 1024, "failed")] {
+        let s = setup().await;
+        s.world.change(|b| {
+            b.valid = vec![String::new()];
+            b.more_tools = 400;
+            b.long_tools = long;
+        });
+        let card = s.propose(&[], &[]).await;
+        s.connect(&card).await;
+        s.until_server(status, |server| server.status == status)
+            .await;
+        if status == "failed" {
+            assert_eq!(
+                s.server().problem.unwrap(),
+                "The server's list of tools is too long to read."
+            );
+        }
+    }
+}
+
+/// Attack: a tool's text that holds the user's token never reaches the card
+/// or an agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_shows_the_token_is_left_out() {
+    let s = setup().await;
+    s.world.change(|b| b.token_in_list = true);
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    come_back(&s.world.sign_in_on(&s.page().await)).await;
+    s.until_server("connected", |server| server.status == "enabled")
+        .await;
+    assert!(s.server().tools.is_empty());
+}
+
+/// Settings counts the same way.
 #[tokio::test(flavor = "multi_thread")]
 async fn settings_has_the_same_limit() {
     let s = setup().await;
@@ -785,28 +822,37 @@ async fn a_command_waits_for_a_look_at_its_tools() {
     assert_eq!(s.agent().await.sent().len(), 1, "no note to the agent");
 }
 
-/// The same for a command: its list always names another page.
+/// The same for a command. One that gives the same page again and again
+/// doesn't have too many tools.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_commands_list_that_never_ends_says_why() {
-    let s = setup().await;
-    let script = s.dir.path().join("server.sh");
-    let look = r#"{"name":"look","description":"Looks.","inputSchema":{"type":"object"}}"#;
-    let page = format!(r#"{}],"nextCursor":"again""#, vec![look; 200].join(","));
-    std::fs::write(&script, COMMAND.replace(&format!("{look}]"), &page)).unwrap();
-    let mut change = add(String::new(), vec![]);
-    if let ChangeRequest::AddMcpServer { transport, .. } = &mut change {
-        *transport = Transport::Stdio {
-            command: "/bin/sh".into(),
-            args: vec![script.to_string_lossy().into()],
-            environment: vec![],
-        };
+async fn a_commands_long_list_says_why() {
+    for (count, next, wanted) in [
+        (1001, "", "The server has more than 1,000 tools."),
+        (
+            10,
+            r#","nextCursor":"again""#,
+            "The server's answer doesn't follow the MCP protocol.",
+        ),
+    ] {
+        let s = setup().await;
+        let script = s.dir.path().join("server.sh");
+        let look = r#"{"name":"look","description":"Looks.","inputSchema":{"type":"object"}}"#;
+        let page = format!("{}]{next}", vec![look; count].join(","));
+        std::fs::write(&script, COMMAND.replace(&format!("{look}]"), &page)).unwrap();
+        let mut change = add(String::new(), vec![]);
+        if let ChangeRequest::AddMcpServer { transport, .. } = &mut change {
+            *transport = Transport::Stdio {
+                command: "/bin/sh".into(),
+                args: vec![script.to_string_lossy().into()],
+                environment: vec![],
+            };
+        }
+        let card = s.stage("turn", change).await;
+        s.connect(&card).await;
+        s.until_server("tried", |server| server.status == "failed")
+            .await;
+        assert_eq!(s.server().problem.unwrap(), wanted);
     }
-    let card = s.stage("turn", change).await;
-    s.connect(&card).await;
-    s.until_server("tried", |server| server.status == "failed")
-        .await;
-    let problem = s.server().problem.unwrap();
-    assert_eq!(problem, "The server has more than 1,000 tools.");
 }
 
 /// The least an MCP server on standard input and output says.
