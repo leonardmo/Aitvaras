@@ -2509,7 +2509,7 @@ async fn a_second_git_move_waits_while_one_is_arriving() {
 /// no download goes there: the folder is emptied if the Move fails.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn chats_and_downloads_wait_for_a_git_move_that_is_arriving() {
-    let (server, mac, _net, project) = pair_with(Duration::from_secs(2)).await;
+    let (server, mac, _net, project) = pair_with(Duration::from_secs(60)).await;
     set_storage(&mac, &server, &project, ProjectStorage::Git).await;
     let repo = mac_repo(&mac);
     mac.core
@@ -2518,6 +2518,7 @@ async fn chats_and_downloads_wait_for_a_git_move_that_is_arriving() {
         .unwrap();
     let chat = chat_on(&mac, &project).await;
     let target = folder(&server, "target");
+    // It lasts longer than this test, also on a busy machine.
     server.mesh.fail("moveReady", false, 1);
     server.mesh.fail("moveOutcome", false, 1000);
     let moving = {
@@ -2534,27 +2535,44 @@ async fn chats_and_downloads_wait_for_a_git_move_that_is_arriving() {
         let folder = Some(folder.to_string_lossy().into_owned());
         server.core.set_project_folder(&project, folder)
     };
-    set(target.clone()).await.unwrap();
+    let p: aitvaras_model::ProjectId = project.parse().unwrap();
     let launched = server.launcher.launched();
-    let other = server
-        .core
-        .start_chat(&project, ChatAgent::ClaudeCode, "Look around")
+
+    // Its folder is still empty, and nobody said yet where the code is.
+    let empty = folder(&server, "empty");
+    set(empty.clone()).await.unwrap();
+    server
+        .store()
+        .write(move |ctx| ctx.set_project_code(p, &aitvaras_model::ProjectCode::default()))
         .await
         .unwrap();
-    let id: ChatId = other.parse().unwrap();
-    let queued = |server: &Peer| {
+    let queued = |chat: &str| {
+        let id: ChatId = chat.parse().unwrap();
         let read = server
             .store()
             .read(|conn| aitvaras_store::turns::queue(conn, id));
         read.unwrap().len()
     };
-    assert_eq!(queued(&server), 1);
+    let early = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Begin")
+        .await
+        .unwrap();
+    assert_eq!(queued(&early), 1);
+    assert_eq!(server.launcher.launched(), launched);
+
+    set(target.clone()).await.unwrap();
+    let other = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Look around")
+        .await
+        .unwrap();
+    assert_eq!(queued(&other), 1);
     assert_eq!(server.launcher.launched(), launched);
 
     // Nor does a download start, wherever the folder is now.
     let elsewhere = folder(&server, "elsewhere");
     set(elsewhere.clone()).await.unwrap();
-    let p: aitvaras_model::ProjectId = project.parse().unwrap();
     eventually(|| {
         let row = server
             .store()
@@ -2564,14 +2582,14 @@ async fn chats_and_downloads_wait_for_a_git_move_that_is_arriving() {
     })
     .await;
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
-    moving.await.unwrap().unwrap_err();
-    server.mesh.rules.lock().unwrap().clear();
+    assert!(server.arriving(&chat));
+    moving.abort();
 }
 
 /// The folder is emptied when a Move fails, so its code is downloaded.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chat_that_waited_for_a_move_that_failed_starts_with_the_downloaded_code() {
-    let (server, mac, _net, project) = pair_with(Duration::from_secs(2)).await;
+    let (server, mac, _net, project) = pair_with(Duration::from_secs(5)).await;
     set_storage(&mac, &server, &project, ProjectStorage::Git).await;
     let repo = mac_repo(&mac);
     mac.core

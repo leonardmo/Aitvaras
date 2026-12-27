@@ -586,8 +586,15 @@ impl Keeper {
         let Ok(Some(look)) = self.look_after(project).await else {
             return CodeHere::Yes;
         };
+        // An empty folder may not be a new project's: a Move is about to
+        // fill it, and which device has the code may not have synced yet.
+        let arriving = match look.found {
+            Found::Arriving => true,
+            Found::New if look.git => self.git_arriving(project).await.unwrap_or(true),
+            _ => false,
+        };
         match look.found {
-            Found::Arriving => {
+            _ if arriving => {
                 // If the Move fails, the chat still waits for the code.
                 let kept = match self.core() {
                     Ok(core) => core
