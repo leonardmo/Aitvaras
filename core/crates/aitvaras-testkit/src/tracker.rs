@@ -220,6 +220,8 @@ pub struct Behaviour {
     pub more_tools: usize,
     /// Its list always names another page, with this many tools on it.
     pub endless: Option<usize>,
+    /// This many zeros come before its cursors.
+    pub long_cursors: usize,
     /// The text of each tool: this many bytes, or the token it got.
     pub long_tools: usize,
     pub token_in_list: bool,
@@ -265,6 +267,7 @@ impl Default for Behaviour {
             slow_tool: None,
             more_tools: 0,
             endless: None,
+            long_cursors: 0,
             long_tools: 0,
             token_in_list: false,
             asks_first: false,
@@ -570,7 +573,7 @@ fn mcp_server(base: &str, service: &str, shared: &Shared, request: &Request) -> 
             tools.extend((from..to).map(|n| tool(&format!("more_{n:0>99}"))));
             if to < end {
                 // Empty pages have different cursors, too.
-                json!({ "tools": tools, "nextCursor": to.max(from + 1).to_string() })
+                json!({ "tools": tools, "nextCursor": format!("{}{}", "0".repeat(b.long_cursors), to.max(from + 1)) })
             } else {
                 json!({ "tools": tools })
             }

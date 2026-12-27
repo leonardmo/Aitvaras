@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 
 use crate::MAX_TOOL_NAME;
 use crate::oauth::{Account, SECRET, SignInError, SignIns, wants_sign_in};
-use crate::problem::{Refusal, Sent, problem};
+use crate::problem::{Refusal, Sent, is_too_large, problem};
 use crate::secrets::McpSecrets;
 use crate::signed_in::ServerClient;
 
@@ -205,12 +205,16 @@ impl Upstream {
             let params = PaginatedRequestParams::default().with_cursor(cursor);
             let page = self.service.peer().list_tools(Some(params)).await;
             let page = page.map_err(|error| match self.failed(&error) {
+                UpstreamError::Call(_) if is_too_large(&error) => {
+                    UpstreamError::Connect(ConnectProblem::ToolListTooLong)
+                }
                 UpstreamError::Call(_) if self.is_http() => {
                     UpstreamError::Connect(problem(&error, self.sent))
                 }
                 other => other,
             })?;
             bytes += serde_json::to_vec(&page.tools).map_or(0, |json| json.len());
+            bytes += page.next_cursor.as_ref().map_or(0, String::len);
             if bytes > MAX_LIST_BYTES {
                 return Err(UpstreamError::Connect(ConnectProblem::ToolListTooLong));
             }

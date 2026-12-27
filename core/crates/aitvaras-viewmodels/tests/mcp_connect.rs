@@ -437,15 +437,23 @@ async fn a_server_may_have_up_to_1000_tools() {
     }
 }
 
-/// A few tools can hold a lot of text, on many pages.
+/// A few tools can hold a lot of text, on many pages or on one, and so can
+/// the pages' cursors.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_list_with_too_much_text_is_refused() {
-    for (long, status) in [(8 * 1024, "enabled"), (64 * 1024, "failed")] {
+    for (long, endless, cursors, status) in [
+        (8 * 1024, None, 0, "enabled"),
+        (64 * 1024, None, 0, "failed"),
+        (64 * 1024, Some(300), 0, "failed"),
+        (0, Some(0), 1 << 20, "failed"),
+    ] {
         let s = setup().await;
         s.world.change(|b| {
             b.valid = vec![String::new()];
             b.more_tools = 400;
             b.long_tools = long;
+            b.endless = endless;
+            b.long_cursors = cursors;
         });
         let card = s.propose(&[], &[]).await;
         s.connect(&card).await;
@@ -826,10 +834,18 @@ async fn a_command_waits_for_a_look_at_its_tools() {
 /// doesn't have too many tools.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_commands_long_list_says_why() {
-    for (count, next, wanted) in [
-        (1001, "", "The server has more than 1,000 tools."),
+    let long = "x".repeat(20 << 20);
+    for (count, text, next, wanted) in [
+        (1001, "Looks.", "", "The server has more than 1,000 tools."),
+        (
+            1,
+            &long,
+            "",
+            "The server's list of tools is too long to read.",
+        ),
         (
             10,
+            "Looks.",
             r#","nextCursor":"again""#,
             "The server's answer doesn't follow the MCP protocol.",
         ),
@@ -837,7 +853,8 @@ async fn a_commands_long_list_says_why() {
         let s = setup().await;
         let script = s.dir.path().join("server.sh");
         let look = r#"{"name":"look","description":"Looks.","inputSchema":{"type":"object"}}"#;
-        let page = format!("{}]{next}", vec![look; count].join(","));
+        let tool = look.replace("Looks.", text);
+        let page = format!("{}]{next}", vec![tool; count].join(","));
         std::fs::write(&script, COMMAND.replace(&format!("{look}]"), &page)).unwrap();
         let mut change = add(String::new(), vec![]);
         if let ChangeRequest::AddMcpServer { transport, .. } = &mut change {

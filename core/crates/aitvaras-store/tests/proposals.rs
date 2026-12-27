@@ -423,6 +423,27 @@ fn a_chat_an_agent_started_cannot_propose() {
     );
 }
 
+/// An agent may name marks for as many tools as a server can have.
+#[test]
+fn a_card_takes_marks_for_every_tool() {
+    let (_dir, store, chat) = fixture();
+    let hosted = |marks: usize| ChangeRequest::AddMcpServer {
+        name: "example".into(),
+        transport: Transport::Http {
+            url: "https://mcp.example.org/".into(),
+            headers: vec![],
+        },
+        tool_marks: (0..marks)
+            .map(|n| (format!("tool_{n}"), aitvaras_model::Risk::Confirmable))
+            .collect(),
+        runs_on: proposals::RunsOn::EveryDevice,
+        scope: Scope::AllProjects,
+    };
+    let most = aitvaras_model::MAX_SERVER_TOOLS;
+    assert!(stage(&store, chat, "first", vec![hosted(most + 1)]).is_err());
+    stage(&store, chat, "first", vec![hosted(most)]).unwrap();
+}
+
 /// A hosted server is tried without a key first. One is added only when the
 /// server turns out to have no browser sign-in, over HTTPS, and only the
 /// header's name is kept here.
