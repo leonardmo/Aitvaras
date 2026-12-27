@@ -706,6 +706,14 @@ impl AitvarasCore {
             .await
     }
 
+    /// The user lets cloud models read the chat again, after the app's
+    /// warning (`ChatSummary.restricted`). Refused during a turn.
+    pub async fn lift_restriction(&self, chat_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.lift_restriction(&chat_id).await })
+            .await
+    }
+
     /// Add an Hour: Full access in the chat lasts an hour longer.
     pub async fn add_full_access_hour(&self, chat_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
@@ -1934,6 +1942,13 @@ impl RemoteCore {
     pub async fn set_leaves_sandbox(&self, chat_id: String, leaves: bool) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.set_leaves_sandbox(&chat_id, leaves).await })
+            .await
+    }
+
+    /// Lets cloud models read the chat again, on the device that runs it.
+    pub async fn lift_restriction(&self, chat_id: String) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.lift_restriction(&chat_id).await })
             .await
     }
 

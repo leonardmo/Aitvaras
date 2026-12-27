@@ -806,6 +806,12 @@ public final class AppSession {
         run(target) { try await $0.rename(chat: chat, title: title) }
     }
 
+    /// The user lets cloud models read a restricted chat, after the warning.
+    func liftRestriction(_ chat: String, on place: Place) {
+        guard let target = target(place) else { return }
+        run(target) { try await $0.liftRestriction(chat: chat) }
+    }
+
     func setGlyph(_ glyph: String, for chat: String, on place: Place) {
         guard let target = target(place) else { return }
         run(target) { try await $0.setGlyph(chat: chat, glyph: glyph) }

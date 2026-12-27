@@ -177,10 +177,12 @@ final class SessionTests: XCTestCase {
         try await until("the chat shows") { shows(live) }
         session.draft.text = "Half a thought"
         try await until("the message shows") { message() == "Half a thought" }
+        XCTAssertNotNil(session.liftOpenChat)
 
         session.select(.mirror(id))
         let copy = try XCTUnwrap(session.openChat)
         XCTAssertTrue(copy.isMirror)
+        XCTAssertNil(session.liftOpenChat, "a copy's own device lifts its mark")
         try await until("the copy shows") { shows(copy) && !shows(live) }
 
         session.select(.activity)
