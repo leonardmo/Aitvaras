@@ -5,6 +5,8 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering::SeqCst;
+use std::time::Duration;
 
 use aitvaras_agents::{
     AgentEvent, AgentKind, Answer, FailureKind, RequestId, RequestKind, Role, ToolStatus,
@@ -454,6 +456,19 @@ async fn outage_pair(mode: Mode) -> (Pair, Arc<FakeNetwork>) {
     (p, network)
 }
 
+fn model(id: &str) -> aitvaras_agents::ModelInfo {
+    aitvaras_agents::ModelInfo {
+        id: id.into(),
+        aliases: Vec::new(),
+        name: id.into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default: true,
+        more: false,
+    }
+}
+
 fn offline() -> TurnOutcome {
     TurnOutcome::Failed(FailureKind::Offline)
 }
@@ -625,4 +640,98 @@ async fn a_turn_that_goes_on_counts_like_the_one_before() {
     p.ends(TurnOutcome::Completed).await;
     let kinds: Vec<_> = p.reports().iter().map(|m| m.draft.kind).collect();
     assert_eq!(kinds, [Kind::Info, Kind::Request, Kind::Info, Kind::Info]);
+}
+
+/// The app quits during a turn the user started in a subchat: neither that
+/// nor the turn that goes on with it wakes the parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_of_the_users_own_stays_theirs_after_a_restart() {
+    let p = pair(Mode::Ask).await;
+    p.ends(TurnOutcome::Completed).await;
+    p.s.service.send(p.child, "And now?").await.unwrap();
+    p.s.wait_until("the turn", |s| {
+        (s.chat(p.child).status == ChatStatus::Running).then_some(())
+    })
+    .await;
+    let s = p.s.restart(Arc::new(FakeLauncher::default())).await;
+    let kinds: Vec<_> = reports(&s).iter().map(|m| m.draft.kind).collect();
+    assert_eq!(kinds, [Kind::Request, Kind::Info]);
+}
+
+/// A hung CLI is restarted after an outage; the user's Stop comes meanwhile
+/// and is the one thing the parent hears.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_during_a_hung_restart_is_reported_once() {
+    let (p, network) = outage_pair(Mode::Ask).await;
+    p.agent.hangs_interrupt.store(true, SeqCst);
+    network.outage().await;
+    p.s.wait_until("our stop", |s| {
+        s.chat(p.child).automation_paused.then_some(())
+    })
+    .await;
+    let (service, child) = (p.s.service.clone(), p.child);
+    let stop = tokio::spawn(async move { service.stop(child).await });
+    p.s.wait_until("the report", |s| (!reports(s).is_empty()).then_some(()))
+        .await;
+    let _ = stop.await.unwrap();
+    tokio::time::sleep(WINDOW).await;
+    let ends: Vec<_> = p.reports().iter().map(outcome).collect();
+    assert_eq!(ends, [Some(Outcome::Stopped)]);
+    assert_eq!(p.fake.launched(), 2, "it didn't go on");
+}
+
+/// The user stops and continues a hung subchat: only the turn that goes on
+/// reports.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_and_continue_reports_once() {
+    let mut p = pair(Mode::Ask).await;
+    p.s.service.set_quiet_after(Duration::from_millis(200));
+    p.agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: "a".into(),
+    });
+    poll("silence", || p.s.service.live(p.child).stuck.is_some()).await;
+    p.agent.hangs_interrupt.store(true, SeqCst);
+    let (service, child) = (p.s.service.clone(), p.child);
+    let call = tokio::spawn(async move { service.stop_and_continue(child).await });
+    went_on(&mut p, 3).await;
+    call.await.unwrap().unwrap();
+    p.ends(TurnOutcome::Completed).await;
+    let mut ends: Vec<_> = p.reports().iter().map(outcome).collect();
+    // That it was silent may have been said before.
+    ends.retain(|outcome| *outcome != Some(Outcome::Silent));
+    assert_eq!(ends, [Some(Outcome::Finished)]);
+}
+
+/// Offline, and its next agent needs an answer at the handover card first:
+/// nothing goes on until then, so the parent hears of the failed turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subchat_that_waits_at_a_handover_card_is_reported() {
+    let (p, network) = outage_pair(Mode::Ask).await;
+    *p.fake.models.lock().unwrap() = vec![model("m-1")];
+    for kind in [AgentKind::Claude, AgentKind::Codex] {
+        p.s.service.refresh_models(kind, false).await.unwrap();
+    }
+    p.s.store
+        .write(|ctx| aitvaras_store::backends::save_window(ctx, "codex", "m-1", 2_000))
+        .await
+        .unwrap();
+    p.says(&"y".repeat(9_000));
+    network.set(0);
+    tokio::time::sleep(WINDOW).await;
+    p.ends(offline()).await;
+    p.s.service
+        .set_agent(p.child, AgentKind::Codex, "m-1", "")
+        .await
+        .unwrap();
+    assert_eq!(p.reports(), []);
+    network.set(1);
+    p.s.wait_until("the card", |s| {
+        (s.chat(p.child).status == ChatStatus::NeedsYou).then_some(())
+    })
+    .await;
+    p.s.wait_until("the report", |s| (!reports(s).is_empty()).then_some(()))
+        .await;
+    let ends: Vec<_> = p.reports().iter().map(outcome).collect();
+    assert_eq!(ends, [Some(Outcome::Failed)]);
 }

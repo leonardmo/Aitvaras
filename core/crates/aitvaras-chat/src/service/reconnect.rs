@@ -284,7 +284,10 @@ impl ChatService {
             holds
         };
         if !holds {
-            self.settle_held(session.chat, record.stop_revision).await;
+            // Our own stop, to go on: what follows it decides.
+            if !lock(&session.pulse).outage.ours {
+                self.settle_held(session.chat, record.stop_revision).await;
+            }
             return;
         }
         self.network_wanted.notify_one();
@@ -354,6 +357,13 @@ impl ChatService {
         }
         if let Ok(Some(stop)) = self.go_on(session, held.opened, held.revision, true).await {
             self.restate_stop(session, stop, true).await;
+            // Its message waits at a handover card, so nothing goes on yet.
+            let record = self.record(session.chat).await;
+            if let Ok(record) = record
+                && self.held_for_handover(&record).await.unwrap_or(false)
+            {
+                self.settle_held(session.chat, held.revision).await;
+            }
         } else {
             self.settle_held(session.chat, held.revision).await;
         }

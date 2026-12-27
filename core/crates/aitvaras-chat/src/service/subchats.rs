@@ -125,22 +125,25 @@ pub(super) fn turn_report(
             );
         }
     }
-    let opened_by_user = rows
-        .iter()
+    TurnReport {
+        outcome,
+        text,
+        by_user: opened_by_user(rows),
+        opening,
+        goes_on: false,
+        held: false,
+    }
+}
+
+/// Whether the user started the turn with these rows.
+pub(super) fn opened_by_user(rows: &[Row]) -> bool {
+    rows.iter()
         .find_map(|row| match row {
             Row::User { .. } | Row::Marker(Marker::Notice(_)) => Some(true),
             Row::Marker(Marker::Autonomous(_)) => Some(false),
             _ => None,
         })
-        .unwrap_or(false);
-    TurnReport {
-        outcome,
-        text,
-        by_user: opened_by_user,
-        opening,
-        goes_on: false,
-        held: false,
-    }
+        .unwrap_or(false)
 }
 
 fn reason(why: FailureKind) -> &'static str {
@@ -155,6 +158,42 @@ fn reason(why: FailureKind) -> &'static str {
     }
 }
 
+/// The turn's edits, and with a status its end. That write may be repeated
+/// when the app quits before it heard that it was stored: the chat's record
+/// of the turn goes with the first one, so the parent gets one report.
+pub(super) fn store_log(
+    ctx: &mut aitvaras_store::WriteCtx<'_>,
+    chat: ChatId,
+    log: super::PendingEditLog,
+) -> Result<(), StoreError> {
+    let ends = chats::edit_audit(ctx.conn(), chat)?.is_some();
+    crate::edit_audit::finish(ctx, chat, log.entries)?;
+    if let Some(status) = log.status {
+        chats::set_status(ctx, chat, status, Some(true))?;
+        store_turn_end(ctx, chat, status, log.report.as_ref().filter(|_| ends))?;
+        if status != ChatStatus::Idle {
+            aitvaras_store::turns::leave_turn(ctx, chat)?;
+        }
+    } else if let Some(report) = log.report.as_ref().filter(|_| ends) {
+        // The app quits: the next start reports the turn.
+        whose_turn(ctx, chat, report)?;
+    }
+    Ok(())
+}
+
+/// Stores whether the turn is the parent's, and says so.
+fn whose_turn(
+    ctx: &mut aitvaras_store::WriteCtx<'_>,
+    chat: ChatId,
+    report: &TurnReport,
+) -> Result<bool, StoreError> {
+    // The brief is the parent's, although it is stored as a message.
+    let brief =
+        report.opening && chats::get(ctx.conn(), chat)?.is_some_and(|record| !record.user_started);
+    let own = (!report.goes_on).then_some(brief || !report.by_user);
+    subchats::parents_turn(ctx, chat, own)
+}
+
 /// The end of a turn as its chat's parent and its own subchats need it. In
 /// the write that ends the turn, so neither happens alone. Does nothing for a
 /// chat that is neither.
@@ -167,11 +206,7 @@ pub(super) fn store_turn_end(
     // What its agent asked ends with the turn.
     subchats::close_asks(ctx, chat, Some(AskKind::Question))?;
     if let Some(report) = report {
-        // The brief is the parent's, although it is stored as a message.
-        let brief = report.opening
-            && chats::get(ctx.conn(), chat)?.is_some_and(|record| !record.user_started);
-        let own = (!report.goes_on).then_some(brief || !report.by_user);
-        let theirs = subchats::parents_turn(ctx, chat, own)?;
+        let theirs = whose_turn(ctx, chat, report)?;
         if report.held {
             let (outcome, text) = match report.outcome {
                 // To go on with it, not by the user.
@@ -421,13 +456,33 @@ impl ChatService {
             return Err(error);
         }
         let all: Vec<String> = (0..questions.len()).map(said).collect();
+        let by = self.parents_title(chat).await;
         let _ = self
-            .notice(
-                chat,
-                &format!("Answered by the parent chat: {}", all.join(" / ")),
-            )
+            .notice(chat, &format!("Answered by {by}: {}", all.join(" / ")))
             .await;
         Ok(true)
+    }
+
+    /// What the chat's parent is called, for a line in its own transcript.
+    async fn parents_title(&self, chat: ChatId) -> String {
+        let title = self
+            .read(move |store| {
+                store.read(|conn| {
+                    let Some(parent) = subchats::parent(conn, chat)? else {
+                        return Ok(None);
+                    };
+                    if let Some(record) = chats::get(conn, parent)? {
+                        return Ok(Some(record.title));
+                    }
+                    Ok(aitvaras_store::mirrors::get(conn, parent)?.map(|copy| copy.head.title))
+                })
+            })
+            .await;
+        let title = title.ok().flatten().unwrap_or_default();
+        match title.split_whitespace().collect::<Vec<_>>().join(" ") {
+            title if title.is_empty() => "the parent chat".into(),
+            title => title,
+        }
     }
 
     /// Questions and proposals a parent kept too long go to the user.
@@ -573,6 +628,46 @@ mod tests {
         assert!(report.by_user);
         assert!(report.text.contains("[Cut after 8 KB."));
         assert!(report.text.len() < aitvaras_model::conversation::TOPIC_LIMIT);
+    }
+
+    /// The app may quit before it hears that the end was stored, and write it
+    /// again: the parent gets one report.
+    #[test]
+    fn a_turn_end_written_twice_is_reported_once() {
+        use aitvaras_store::{Store, StoreConfig};
+        use aitvaras_testkit::{ManualClock, SequentialIds};
+        let dir = tempfile::tempdir().unwrap();
+        let ids = SequentialIds::new();
+        let store = Store::open(StoreConfig {
+            path: dir.path().join("core.sqlite"),
+            clock: ManualClock::new(),
+            ids: ids.clone(),
+            readers: 1,
+        })
+        .unwrap();
+        let (parent, child) = (ChatId::new(ids.as_ref()), ChatId::new(ids.as_ref()));
+        let project = aitvaras_model::ProjectId::GENERAL;
+        store
+            .write_blocking(move |ctx| {
+                for id in [parent, child] {
+                    chats::create(ctx, &chats::NewChat::by_user(id, project, "claude", "Chat"))?;
+                }
+                subchats::record(ctx, parent, child, None)?;
+                subchats::attach(ctx, child, parent, None, None)?;
+                chats::set_edit_audit(ctx, child, Some("{}"))
+            })
+            .unwrap();
+        for _ in 0..2 {
+            let log = super::super::PendingEditLog {
+                entries: Vec::new(),
+                status: Some(ChatStatus::Idle),
+                report: Some(report(&[user(), said("Done", false)], false)),
+            };
+            store
+                .write_blocking(move |ctx| store_log(ctx, child, log))
+                .unwrap();
+        }
+        assert_eq!(store.read(subchats::posts).unwrap().len(), 1);
     }
 
     #[test]
