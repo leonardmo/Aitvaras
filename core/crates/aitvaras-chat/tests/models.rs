@@ -207,6 +207,60 @@ async fn a_change_mid_chat_applies_from_the_next_turn() {
     assert_eq!(launcher.launched(), 2);
 }
 
+/// A newer copy of the CLI (D37) never interrupts a turn: the chat's agent
+/// goes on, and starts from the new one with the next message.
+#[tokio::test]
+async fn a_new_copy_of_the_cli_applies_from_the_next_message() {
+    let launcher = launcher();
+    *launcher.program.lock().unwrap() = Some("/copies/1.0.0/claude".into());
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "Hello", StartOptions::default())
+        .await
+        .unwrap();
+    s.wait_until("the launch", |_| (launcher.launched() > 0).then_some(()))
+        .await;
+    let first = launcher.latest();
+    first.emit(aitvaras_agents::AgentEvent::SessionStarted {
+        session: "native-1".into(),
+    });
+    // While the turn runs.
+    *launcher.program.lock().unwrap() = Some("/copies/1.1.0/claude".into());
+    assert_eq!(launcher.launched(), 1);
+    assert!(!first.shut_down.load(std::sync::atomic::Ordering::SeqCst));
+    first.end_turn();
+    s.finish_turn(chat, None).await;
+    assert!(
+        !first.shut_down.load(std::sync::atomic::Ordering::SeqCst),
+        "it ends with the next message"
+    );
+
+    s.service.send(chat, "Next").await.unwrap();
+    s.wait_until("a new launch", |_| (launcher.launched() == 2).then_some(()))
+        .await;
+    assert!(first.shut_down.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(
+        matches!(
+            launcher.starts.lock().unwrap().last(),
+            Some(aitvaras_agents::SessionStart::Resume { .. })
+        ),
+        "the conversation goes on"
+    );
+    // The same copy: the agent stays.
+    launcher.latest().end_turn();
+    s.finish_turn(chat, None).await;
+    s.service.send(chat, "Third").await.unwrap();
+    s.wait_until("the third message", |s| {
+        s.rows(chat)
+            .iter()
+            .any(|row| matches!(row, Row::User { text, .. } if text == "Third"))
+            .then_some(())
+    })
+    .await;
+    assert_eq!(launcher.launched(), 2);
+}
+
 #[tokio::test]
 async fn a_retired_model_holds_send_until_another_is_picked() {
     let launcher = launcher();

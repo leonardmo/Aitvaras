@@ -709,6 +709,10 @@ const INHERITED: &[&str] = &[
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM", "TZ",
 ];
 
+/// Claude Code's switches for its own updates: the background check, and
+/// every way it could update itself.
+pub const NO_UPDATES: [&str; 2] = ["DISABLE_AUTOUPDATER", "DISABLE_UPDATES"];
+
 /// The complete child environment for one launch.
 pub fn child_env(
     kind: AgentKind,
@@ -759,7 +763,13 @@ pub fn child_env(
     }
     // Last, so no profile variable can replace it.
     let own = [TOKEN_ENV, PROXY_ENV, crate::pi::MODEL_TOKEN_ENV];
-    env.retain(|(key, _)| !own.contains(&key.as_str()));
+    env.retain(|(key, _)| !own.contains(&key.as_str()) && !NO_UPDATES.contains(&key.as_str()));
+    if kind == AgentKind::Claude {
+        // A CLI Aitvaras runs never updates itself (D37): not the user's
+        // install, which stays as they left it, and not Aitvaras's own
+        // copy, which changes only through its checked update.
+        env.extend(NO_UPDATES.map(|key| (key.to_owned(), "1".to_owned())));
+    }
     if let Some(access) = spec.model_access.as_ref().filter(|_| kind == AgentKind::Pi) {
         let token = access.token.expose().to_owned();
         env.push((crate::pi::MODEL_TOKEN_ENV.to_owned(), token));

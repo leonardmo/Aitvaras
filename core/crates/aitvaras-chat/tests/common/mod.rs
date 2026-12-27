@@ -405,6 +405,8 @@ pub struct FakeLauncher {
     pub no_ack: std::sync::atomic::AtomicBool,
     /// Pi's models count as local.
     pub counts_local: std::sync::atomic::AtomicBool,
+    /// The program a launch runs now ([`Launcher::runs`]).
+    pub program: Mutex<Option<std::path::PathBuf>>,
     /// An agent starts before its model counts as local.
     pub early: std::sync::atomic::AtomicBool,
     /// The local model's server doesn't answer.
@@ -449,6 +451,10 @@ impl FakeLauncher {
 
 #[async_trait]
 impl Launcher for FakeLauncher {
+    fn runs(&self, _kind: AgentKind) -> Option<std::path::PathBuf> {
+        self.program.lock().unwrap().clone()
+    }
+
     async fn counts_as_local(&self, backend: &aitvaras_chat::Backend, model: &str) -> Option<bool> {
         if self.silent.load(Ordering::SeqCst) {
             return None;

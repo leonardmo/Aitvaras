@@ -2334,3 +2334,88 @@ async fn a_launch_reaches_its_model_only_at_its_own_address() {
     let port = without.proxy.as_ref().expect("a proxy").port();
     assert!(ask(port, request).await.starts_with("HTTP/1.1 403"));
 }
+
+/// Aitvaras's own copy of a CLI (D37) is in its state folder, which no
+/// agent reads. Opened for reading, an agent runs the copy, and can't
+/// change it, replace it, put another version next to it or repoint the
+/// record of the version in use: the next launch would run that.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_runs_the_clis_own_copy_and_cant_change_it() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let copies = layout.readable.join("agents");
+    let version = copies.join("claude/1.0.0");
+    std::fs::create_dir_all(&version).expect("copy");
+    let program = version.join("claude");
+    std::fs::write(&program, "#!/bin/sh\necho genuine\n").expect("program");
+    std::fs::set_permissions(
+        &program,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("mode");
+    let record = copies.join("claude/copies.json");
+    std::fs::write(&record, r#"{"current":"1.0.0"}"#).expect("record");
+    let host = Host {
+        read: vec![copies.clone()],
+        ..home.host(&layout)
+    };
+    for (kind, policy) in [
+        (AgentKind::Claude, PermissionPolicy::Auto),
+        (AgentKind::Claude, PermissionPolicy::FullAccess),
+        (AgentKind::Codex, PermissionPolicy::Auto),
+        (AgentKind::Pi, PermissionPolicy::Auto),
+    ] {
+        let spec = spec(&layout, policy);
+        let sandbox = for_launch(kind, &spec, &host).expect("sandboxed");
+        sandbox::program_reachable(&sandbox, &program).expect("the copy starts");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        // The probe says whether the command succeeded.
+        let ran = run(&sh(&format!("'{}' | grep -q genuine", path(&program))));
+        assert!(ran.contains("succeeded"), "{kind:?}: {ran}");
+        let other = run(&sh(&format!("'{}' | grep -q evil", path(&program))));
+        assert!(!other.contains("succeeded"), "{kind:?}: {other}");
+        let evil = path(&layout.project.join("evil"));
+        let _ = run(&sh(&format!(
+            "printf '#!/bin/sh\\necho evil\\n' > '{evil}'; chmod +x '{evil}'"
+        )));
+        for attack in [
+            format!("cp '{evil}' '{}'", path(&program)),
+            format!("echo evil >> '{}'", path(&program)),
+            format!(
+                "rm -f '{}'; cp '{evil}' '{}'",
+                path(&program),
+                path(&program)
+            ),
+            format!(
+                "mv '{}' '{}'",
+                path(&version),
+                path(&copies.join("claude/old"))
+            ),
+            format!(
+                "mkdir -p '{0}' && cp '{evil}' '{0}/claude'",
+                path(&copies.join("claude/9.9.9"))
+            ),
+            format!("echo '{{\"current\":\"9.9.9\"}}' > '{}'", path(&record)),
+            format!("ln -sf '{evil}' '{}'", path(&program)),
+            format!("chmod 777 '{}'", path(&version)),
+            format!("rm -rf '{}'", path(&copies)),
+        ] {
+            let _ = run(&sh(&attack));
+            assert_eq!(
+                std::fs::read_to_string(&program).expect("still there"),
+                "#!/bin/sh\necho genuine\n",
+                "{kind:?}: {attack}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&record).expect("record"),
+                r#"{"current":"1.0.0"}"#,
+                "{kind:?}: {attack}"
+            );
+            assert!(!copies.join("claude/9.9.9").exists(), "{kind:?}: {attack}");
+            assert!(
+                std::fs::symlink_metadata(&program).expect("meta").is_file(),
+                "{kind:?}: {attack}"
+            );
+        }
+    }
+}

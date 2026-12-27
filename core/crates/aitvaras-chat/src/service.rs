@@ -331,6 +331,8 @@ struct Session {
     /// Pi reads its tools once, so a turn after one was set up or removed
     /// starts it again, resuming.
     launched_search: AtomicBool,
+    /// The program it was started from ([`Launcher::runs`]).
+    launched_program: Mutex<Option<PathBuf>>,
     /// The running agent's access to Aitvaras's tools; `None` without it.
     tools: Mutex<Option<Tools>>,
     /// The folder the running agent works in.
@@ -3058,6 +3060,7 @@ impl ChatService {
             || *lock(&session.launched_instructions) != instructions
             || *lock(&session.launched_hosts) != hosts
             || session.launched_search.load(Ordering::SeqCst) != search
+            || *lock(&session.launched_program) != self.launcher.runs(session.kind)
             || !usable
             || (record.mark.restricted && !session.launched_local.load(Ordering::SeqCst))
     }
@@ -3130,6 +3133,8 @@ impl ChatService {
         if !self.launch_folders.read().await.contains(&launch_cwd) {
             self.launch_folders.write().await.insert(launch_cwd.clone());
         }
+        // Before the launch: a copy that changes meanwhile starts it again.
+        let program = self.launcher.runs(session.kind);
         let Launched {
             agent,
             connection,
@@ -3180,6 +3185,7 @@ impl ChatService {
         *lock(&session.launched_instructions) = instructions;
         *lock(&session.launched_hosts) = hosts;
         session.launched_search.store(search, Ordering::SeqCst);
+        *lock(&session.launched_program) = program;
         *lock(&session.cwd) = Some(launch_cwd.clone());
         *lock(&session.list_folder) = list_folder;
         *lock(&session.launch_root) = Some(launch_cwd);
@@ -4797,6 +4803,7 @@ impl ChatService {
             launched_instructions: Mutex::default(),
             launched_hosts: Mutex::default(),
             launched_search: AtomicBool::new(false),
+            launched_program: Mutex::new(None),
             tools: Mutex::new(None),
             cwd: Mutex::new(None),
             list_folder: Mutex::new(None),

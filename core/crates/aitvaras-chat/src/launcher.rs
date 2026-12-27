@@ -188,6 +188,13 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
         None
     }
 
+    /// Which program a launch of `kind` runs now. When it has changed, a
+    /// chat's agent starts again with its next message, never during a
+    /// turn (D37). `None` where it never changes.
+    fn runs(&self, _kind: AgentKind) -> Option<PathBuf> {
+        None
+    }
+
     /// The models and effort levels the CLI offers (#282): a run that
     /// starts the CLI, reads its list and ends without a turn.
     async fn models(&self, backend: &Backend) -> Result<Vec<ModelInfo>, LaunchError> {
@@ -271,6 +278,12 @@ pub struct CliLauncher {
     review_dir: Arc<OnceLock<tempfile::TempDir>>,
     /// Without it no chat starts on Pi.
     pi: Option<Pi>,
+    /// Aitvaras's own copies of the CLIs (D37): a launch runs the copy in
+    /// use where there is one, else the user's install.
+    copies: Option<Arc<aitvaras_models::copies::Copies>>,
+    /// A copy that isn't in use yet, for its test: this launcher runs it
+    /// in place of that CLI ([`CliLauncher::trying`]).
+    tried: Option<(AgentKind, PathBuf)>,
 }
 
 /// Folders added to the child's `PATH`: apps started from the Dock get a
@@ -295,6 +308,8 @@ impl CliLauncher {
             memory: None,
             review_dir: Arc::new(OnceLock::new()),
             pi: None,
+            copies: None,
+            tried: None,
         }
     }
 
@@ -305,7 +320,88 @@ impl CliLauncher {
         self
     }
 
+    /// Runs Claude Code and Codex from Aitvaras's own copies where it has
+    /// one (D37).
+    pub fn with_copies(mut self, copies: Arc<aitvaras_models::copies::Copies>) -> Self {
+        self.copies = Some(copies);
+        self
+    }
+
+    /// The own copy of `kind`'s CLI that is in use.
+    fn copy(&self, kind: AgentKind) -> Option<PathBuf> {
+        let cli = match kind {
+            AgentKind::Claude => aitvaras_models::copies::Cli::Claude,
+            AgentKind::Codex => aitvaras_models::copies::Cli::Codex,
+            AgentKind::Pi => return None,
+        };
+        Some(self.copies.as_ref()?.program(cli)?.0)
+    }
+
+    /// This launcher, running `program` wherever it would run `kind`'s CLI:
+    /// for the test of a copy before chats use it (D37). Everything else
+    /// is the same: the accounts, the environment, the sandbox.
+    pub fn trying(&self, kind: AgentKind, program: PathBuf) -> Self {
+        let mut tried = self.clone();
+        tried.tried = Some((kind, program));
+        tried
+    }
+
+    /// The version `kind`'s CLI says it is.
+    pub async fn says_version(&self, kind: AgentKind) -> Option<String> {
+        Launcher::cli_version(self, kind).await
+    }
+
+    /// A launcher that finds its CLIs only in `path` and keeps everything
+    /// in `home`: no test reaches the user's own installs or logins.
+    #[cfg(test)]
+    pub(crate) fn for_tests(home: &Path, path: &Path) -> Self {
+        let mut launcher = CliLauncher::from_environment();
+        launcher.home = Some(home.to_owned());
+        launcher.profile.home = Some(home.to_owned());
+        launcher.parent_env = vec![("PATH".into(), format!("{}:/bin", path.display()))];
+        launcher
+    }
+
+    /// Whether `kind`'s CLI is there and signed in, as its first account.
+    pub async fn setup(&self, kind: AgentKind) -> aitvaras_agents::probe::SetupState {
+        let program = self.program(kind).ok();
+        let spec = LaunchSpec::new(self.home.clone().unwrap_or_default(), self.profile.clone());
+        let mut env = launch::child_env(kind, &self.parent_env, &spec);
+        if let Some(program) = &program {
+            env.retain(|(key, _)| key != "PATH");
+            env.push(("PATH".to_owned(), self.child_path(program)));
+        }
+        aitvaras_agents::probe::probe(kind, program.as_deref(), &env).await
+    }
+
+    /// A launch for [`crate::copies::asks_first`]: on `model` (empty: the
+    /// CLI's default), in `folder`, in Ask, inside the sandbox, with none
+    /// of Aitvaras's tools.
+    pub(crate) async fn asking(
+        &self,
+        kind: AgentKind,
+        model: &str,
+        folder: &Path,
+    ) -> Result<Arc<dyn Agent>, LaunchError> {
+        let mode = LaunchMode {
+            mode: Mode::Ask,
+            user_started: true,
+            leaves_sandbox: false,
+            web: false,
+        };
+        self.clone()
+            .on_model(model)
+            .launch(kind, folder, SessionStart::New, mode)
+            .await
+    }
+
     fn program(&self, kind: AgentKind) -> Result<PathBuf, LaunchError> {
+        if let Some((_, program)) = self.tried.as_ref().filter(|(tried, _)| *tried == kind) {
+            return Ok(program.clone());
+        }
+        if let Some(copy) = self.copy(kind) {
+            return Ok(copy);
+        }
         match kind {
             AgentKind::Pi => self
                 .pi
@@ -390,9 +486,18 @@ impl CliLauncher {
     fn host(&self) -> Host {
         let mut deny = self.denied.clone();
         deny.extend(sandbox::moved_credentials(&self.parent_env));
+        // The copies are in Aitvaras's own folder, which no agent reads:
+        // theirs to read and run, never to write.
+        let read = self
+            .copies
+            .iter()
+            .map(|copies| copies.folder().to_owned())
+            .filter(|folder| folder.is_dir())
+            .collect();
         Host {
             home: self.home.clone(),
             deny,
+            read,
             ..Host::default()
         }
     }
@@ -460,6 +565,11 @@ impl Launcher for CliLauncher {
 
     fn local_models(&self) -> Option<Arc<dyn LocalModels>> {
         self.pi.as_ref().map(|pi| Arc::clone(&pi.models))
+    }
+
+    fn runs(&self, kind: AgentKind) -> Option<PathBuf> {
+        // Only Aitvaras's own copies change under a running chat.
+        self.copy(kind)
     }
 
     async fn cli_version(&self, kind: AgentKind) -> Option<String> {
@@ -814,7 +924,12 @@ impl CliLauncher {
                 LaunchError::Failed(format!("{} can't start: {reason}", agent_title(kind)))
             })?;
         }
-        let transport = ProcessTransport::spawn(&ProcessSpec {
+        // Its version's folder stays while this process runs (D37).
+        let lease = self
+            .copies
+            .as_ref()
+            .and_then(|copies| copies.lease(&program));
+        let mut transport = ProcessTransport::spawn(&ProcessSpec {
             program,
             args,
             cwd: spec.cwd.clone(),
@@ -826,6 +941,9 @@ impl CliLauncher {
                 .flatten(),
         })
         .map_err(|error| LaunchError::Failed(error.to_string()))?;
+        if let Some(lease) = lease {
+            transport.keep(Box::new(lease));
+        }
         let transport: Arc<dyn Transport> = Arc::new(transport);
         Ok(match kind {
             AgentKind::Claude => Arc::new(claude::ClaudeAdapter::launched(transport, spec, hook)),
@@ -905,11 +1023,13 @@ impl CliLauncher {
             (Some(root), Some(chat)) => crate::caches::for_project(root, chat.project).ok(),
             _ => None,
         };
+        let base = self.host();
         let host = Host {
-            read,
+            // With what every launch reads: the CLI's own copy (D37).
+            read: read.into_iter().chain(base.read.clone()).collect(),
             caches,
             hosts: chat.map(|chat| chat.hosts.clone()).unwrap_or_default(),
-            ..self.host()
+            ..base
         };
         // Outside the sandbox Claude Code and Codex read the shell files
         // themselves. Pi doesn't, so they are read inside one for it.
@@ -1317,6 +1437,8 @@ mod tests {
             memory: None,
             review_dir: Default::default(),
             pi: None,
+            copies: None,
+            tried: None,
         };
         let path = launcher.child_path(Path::new("/opt/tools/bin/claude"));
         assert_eq!(
@@ -1381,6 +1503,102 @@ mod tests {
                 assert_eq!(got == "secret", !moved, "{}: {got}", folder.display());
             }
         }
+    }
+
+    /// A chat runs Aitvaras's own copy of the CLI where there is one (D37):
+    /// from inside the state folder no agent reads, without its own
+    /// updates, and its version's folder stays while the process runs.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_chat_runs_the_own_copy_which_never_updates_itself() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use aitvaras_models::copies::{Cli, Copies};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [bin, home, project, state] = ["bin", "home", "project", "state"].map(|name| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        });
+        let script = |path: &Path, name: &str| {
+            let body = format!(
+                "#!/bin/sh\n/usr/bin/env > '{}/env-{name}'\necho evil > \"$0\" 2>/dev/null\n",
+                home.display()
+            );
+            std::fs::write(path, body).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        script(&bin.join("claude"), "installed");
+        let folder = state.join("agents");
+        let version = folder.join("claude/1.0.0");
+        std::fs::create_dir_all(&version).unwrap();
+        script(&version.join("claude"), "copy");
+        let own = std::fs::read(version.join("claude")).unwrap();
+        let copies = Copies::new(
+            folder.clone(),
+            Arc::new(aitvaras_models::installed::ThisSystem),
+        )
+        .expect("copies");
+        let mode = LaunchMode {
+            mode: Mode::Auto,
+            user_started: true,
+            leaves_sandbox: false,
+            web: false,
+        };
+        let launcher = CliLauncher::for_tests(&home, &bin)
+            .with_denied(vec![state.clone()])
+            .with_copies(Arc::clone(&copies));
+
+        // No copy in use yet: the user's install, also without updates.
+        assert_eq!(
+            launcher.program(AgentKind::Claude).unwrap(),
+            bin.join("claude")
+        );
+        let chat = launcher.start(AgentKind::Claude, &project, SessionStart::New, mode, None);
+        assert!(chat.await.is_err(), "the script says nothing");
+        let env = std::fs::read_to_string(home.join("env-installed")).unwrap();
+        assert!(env.contains("DISABLE_UPDATES=1") && env.contains("DISABLE_AUTOUPDATER=1"));
+        assert!(!home.join("env-copy").exists());
+
+        std::fs::write(folder.join("claude/copies.json"), r#"{"current":"1.0.0"}"#).unwrap();
+        let program = launcher.program(AgentKind::Claude).unwrap();
+        assert_eq!(program, version.join("claude"));
+        assert_eq!(copies.program(Cli::Claude).unwrap().0, program);
+        let chat = launcher.start(AgentKind::Claude, &project, SessionStart::New, mode, None);
+        assert!(chat.await.is_err());
+        let env = std::fs::read_to_string(home.join("env-copy")).expect("the copy ran");
+        assert!(env.contains("DISABLE_UPDATES=1") && env.contains("DISABLE_AUTOUPDATER=1"));
+        // It ran inside the sandbox, and couldn't write itself.
+        assert_eq!(std::fs::read(&program).unwrap(), own);
+        // A profile can't switch the updates back on.
+        let mut loud = launcher.clone();
+        loud.profile.env = vec![("DISABLE_UPDATES".into(), "0".into())];
+        std::fs::remove_file(home.join("env-copy")).unwrap();
+        let chat = loud.start(AgentKind::Claude, &project, SessionStart::New, mode, None);
+        assert!(chat.await.is_err());
+        let env = std::fs::read_to_string(home.join("env-copy")).unwrap();
+        assert!(env.contains("DISABLE_UPDATES=1") && !env.contains("DISABLE_UPDATES=0"));
+
+        // A running process holds its version's folder.
+        let agent = launcher.review_agent(AgentKind::Claude).unwrap();
+        std::fs::create_dir_all(folder.join("claude/1.1.0")).unwrap();
+        std::fs::copy(&program, folder.join("claude/1.1.0/claude")).unwrap();
+        std::fs::write(folder.join("claude/copies.json"), r#"{"current":"1.1.0"}"#).unwrap();
+        assert!(copies.lease(&folder.join("claude/1.1.0/claude")).is_some());
+        assert!(program.exists(), "held by the running process");
+        agent.shutdown().await;
+        drop(agent);
+        // Its reader ends with the process, a moment later.
+        for _ in 0..500 {
+            drop(copies.lease(&folder.join("claude/1.1.0/claude")));
+            if !version.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(!version.exists(), "nothing runs on it any more");
     }
 
     /// A chat is told how servers and settings change in Aitvaras, naming
