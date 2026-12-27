@@ -10,6 +10,8 @@ use crate::place::Place;
 use crate::ssh::{self, Calls};
 use crate::words::{self, Known, Word, children, descendants, program, stripped, text};
 
+/// Rewriting here-documents once is enough, unless the grammar misses some.
+const MAX_REWRITES: usize = 3;
 /// How deep scripts in scripts (`sh -c "sh -c …"`) are followed.
 const MAX_DEPTH: usize = 16;
 
@@ -26,6 +28,8 @@ pub(crate) struct Scan<'a> {
     found: BTreeSet<CommandWarning>,
     /// Words after redirects in the script being looked at.
     late: HashMap<usize, Vec<Word>>,
+    /// How often in a row its here-documents were rewritten.
+    rewrites: usize,
     /// It runs `ssh`, and also in what an `ssh` call runs.
     pub(crate) ssh: bool,
     pub(crate) ssh_within: bool,
@@ -70,6 +74,7 @@ impl<'a> Scan<'a> {
             downloads: BTreeSet::new(),
             found: BTreeSet::new(),
             late: HashMap::new(),
+            rewrites: 0,
             ssh: false,
             ssh_within: false,
             in_ssh: false,
@@ -171,6 +176,17 @@ impl<'a> Scan<'a> {
             return;
         };
         self.depth += 1;
+        // Besides the reading below, which also sees what a here-document
+        // itself runs.
+        if self.rewrites < MAX_REWRITES
+            && let Some(plain) = words::without_here_documents(tree.root_node(), source)
+        {
+            self.rewrites += 1;
+            let before = (self.cwd.clone(), self.downloads.clone());
+            self.script(&plain);
+            (self.cwd, self.downloads) = before;
+            self.rewrites -= 1;
+        }
         // Where the shell is by then isn't known yet.
         let known = Known {
             cwd: None,
@@ -218,11 +234,9 @@ impl<'a> Scan<'a> {
             "pipeline" => self.pipeline(node, source),
             "file_redirect" => {
                 self.redirect(node, source);
-                self.next_commands(node, source);
             }
             "redirected_statement" => self.redirected(node, source),
             "heredoc_redirect" => {
-                self.next_commands(node, source);
                 // `cat <<EOF | sh`: the rest of the line is in here.
                 let body = children(node)
                     .into_iter()
@@ -237,12 +251,6 @@ impl<'a> Scan<'a> {
                 }
             }
             _ => {}
-        }
-    }
-
-    fn next_commands(&mut self, redirect: Node<'_>, source: &str) {
-        if let Some(next) = words::next_commands(redirect, source) {
-            self.script(next);
         }
     }
 
@@ -300,7 +308,10 @@ impl<'a> Scan<'a> {
             && is_shell(program(name))
             && matches!(code(program(name), args), Some(Code::Input))
         {
+            // A script of its own, with its own here-documents.
+            let rewrites = std::mem::take(&mut self.rewrites);
             self.script(body);
+            self.rewrites = rewrites;
         }
     }
 
@@ -337,6 +348,12 @@ impl<'a> Scan<'a> {
                 [words] if matches!(words.first().map(program), Some("echo" | "printf")) => {
                     let text: Vec<&str> = words[1..].iter().map(|w| w.text.as_str()).collect();
                     Some(text.join(" "))
+                }
+                // `cat <<<"…" | sh`.
+                [words] if matches!(words.first().map(program), Some("cat" | "tee")) => {
+                    descendants(stage)
+                        .find(|node| node.kind() == "herestring_redirect")
+                        .map(|node| self.herestring(node, source))
                 }
                 _ => None,
             };

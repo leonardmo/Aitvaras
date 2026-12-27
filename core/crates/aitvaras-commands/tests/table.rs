@@ -955,6 +955,11 @@ fn words_after_a_redirect_count() {
         );
         assert_eq!(needs_allowed(command, &place()), None, "{command}");
     }
+    // A script inside doesn't make the rest forget its words.
+    assert_eq!(
+        warnings("sh -c 'ls 2>&1 -l'; rm 2>/dev/null -rf b", &place()),
+        [CommandWarning::DeletesFiles]
+    );
     // Only the strict reading finds this `ssh`.
     assert_eq!(
         warnings(
@@ -972,7 +977,19 @@ fn words_after_a_redirect_count() {
         "cat <<'EOF' | bash 2>&1; echo $?\ngit push -f\nEOF",
         "bash <<'EOF' 2>&1; echo $?\ngit push -f\nEOF",
         "bash 2>&1 <<'EOF'; echo $?\ngit push -f\nEOF",
+        "bash <<'EOF' 2>&1 | tail -5\ngit push -f\nEOF",
+        "bash <<'EOF' 2>/dev/null | tee log; echo x\ngit push -f\nEOF",
+        "bash <<'EOF' 2>&1;echo $?\ngit push -f\nEOF",
+        "bash <<'EOF' # run it\ngit push -f\nEOF",
+        "cat <<'EOF' 2>&1 | bash\ngit push -f\nEOF",
+        "bash <<EOF; echo $?\ngit push -f\nEOF",
+        "bash -s x <<-'EOF' | cat\n\techo 'it''s'\n\tgit push -f\n\tEOF\nls",
+        "cat <<A; bash <<'B' 2>&1 | cat\nx\nA\ngit push -f\nB",
+        "echo \"$(bash <<'EOF' 2>&1 | cat\ngit push -f\nEOF\n)\"",
+        "cat <<EOF 2>&1 | cat\n$(git push -f)\nEOF",
         // And so is what it does itself.
+        "git commit -F - <<'EOF' | tail -3; git push --force\nmsg\nEOF",
+        "cat <<'EOF' >x 2>&1\nmsg\nEOF\ngit push --force",
         "git commit -F - <<'EOF'; git push --force\nmsg\nEOF",
         "git commit -F - <<'EOF' 2>&-; git push --force\nmsg\nEOF",
         "git commit -F - <<'EOF' 2>&1; git push --force | cat\nmsg\nEOF",
@@ -995,6 +1012,10 @@ fn words_after_a_redirect_count() {
     ));
     for command in [
         "curl -s localhost:3000/api -d @- <<'EOF'; echo\n{}\nEOF",
+        "curl -s localhost:3000/api -d @- <<'EOF' 2>/dev/null | jq .\n{}\nEOF",
+        "curl -s localhost:3000/api -d @- <<'EOF' # x\n{}\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nDon't rm -rf; git push --force\nEOF\n)\"",
+        "cat <<'EOF' >notes.md\nrm -rf / <<X\nEOF",
         "cat <<'EOF' >out 2>&1; echo -rf\nrm b\nEOF",
     ] {
         assert_eq!(warnings(command, &place()), [], "{command}");

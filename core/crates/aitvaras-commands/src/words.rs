@@ -78,11 +78,12 @@ pub(crate) fn late(root: Node<'_>, source: &str, known: &Known<'_>) -> HashMap<u
             && let Some(command) = last_command(node)
         {
             let mut words = Vec::new();
+            // The line of a here-document is read another way
+            // (`without_here_documents`).
+            let document = below.iter().any(|node| node.kind() == "heredoc_redirect");
             for redirect in &below {
-                if matches!(redirect.kind(), "file_redirect" | "heredoc_redirect")
-                    && !after_redirect(*redirect, source, known, &mut words)
-                {
-                    break;
+                if redirect.kind() == "file_redirect" && !document {
+                    after_redirect(*redirect, source, known, &mut words);
                 }
             }
             if !words.is_empty() {
@@ -110,70 +111,108 @@ fn last_command(node: Node<'_>) -> Option<Node<'_>> {
     }
 }
 
-/// Adds the words in a redirect that are the program's. `false` where another
-/// command begins.
-fn after_redirect(
-    redirect: Node<'_>,
-    source: &str,
-    known: &Known<'_>,
-    words: &mut Vec<Word>,
-) -> bool {
-    let file = redirect.kind() == "file_redirect";
-    let mut to = file;
+/// Adds the words in a redirect that are the program's: all but the first,
+/// which says where to.
+fn after_redirect(redirect: Node<'_>, source: &str, known: &Known<'_>, words: &mut Vec<Word>) {
     let mut cursor = redirect.walk();
-    for child in redirect.children(&mut cursor) {
-        match child.kind() {
-            "ERROR" if is_separator(child, source) => return false,
-            "&&" | "||" | "|" | "|&" | "pipeline" | "list" | "command" => return false,
-            "file_redirect" => {
-                if !after_redirect(child, source, known, words) {
-                    return false;
-                }
-            }
-            "ERROR"
-            | "file_descriptor"
-            | "heredoc_start"
-            | "heredoc_body"
-            | "heredoc_end"
-            | "herestring_redirect" => {}
-            _ if !child.is_named() => {}
-            _ if std::mem::take(&mut to) => {
-                // `2>&-rm`: closed, then a word.
-                if text(redirect, source).contains('&')
-                    && let Some(rest) = text(child, source).strip_prefix('-')
-                    && !rest.is_empty()
-                {
-                    words.push(Word {
-                        text: rest.to_owned(),
-                        ..Word::default()
-                    });
-                }
-            }
-            _ => words.push(word(child, source, known)),
-        }
+    let mut found = redirect
+        .children_by_field_name("destination", &mut cursor)
+        .filter(Node::is_named);
+    // `2>&-rm`: closed, then a word.
+    if let Some(to) = found.next()
+        && text(redirect, source).contains('&')
+        && let Some(rest) = text(to, source).strip_prefix('-')
+        && !rest.is_empty()
+    {
+        words.push(Word {
+            text: rest.to_owned(),
+            ..Word::default()
+        });
     }
-    true
+    words.extend(found.map(|late| word(late, source, known)));
 }
 
-/// The grammar drops a `;` or `&` between a redirect and the next command.
-fn is_separator(error: Node<'_>, source: &str) -> bool {
-    text(error, source).starts_with([';', '&'])
-}
-
-/// The commands the grammar left in a redirect, behind such a separator, up to
-/// the end of the line.
-pub(crate) fn next_commands<'s>(redirect: Node<'_>, source: &'s str) -> Option<&'s str> {
-    let mut cursor = redirect.walk();
-    let error = redirect
-        .children(&mut cursor)
-        .find(|child| child.kind() == "ERROR" && is_separator(*child, source))?;
-    let rest = source.get(error.start_byte()..redirect.end_byte())?;
-    let line = if redirect.kind() == "heredoc_redirect" {
-        rest.lines().next()?
-    } else {
-        rest
-    };
-    Some(line.trim_start_matches([';', '&', ' ', '\t']))
+/// `source` with each here-document as a here-string, which means the same:
+/// `bash <<'E' | tail` with its body becomes `bash <<<'body' | tail`. The
+/// grammar mixes up what else is on the line where one starts, up to losing
+/// commands. `None` without one.
+pub(crate) fn without_here_documents(root: Node<'_>, source: &str) -> Option<String> {
+    let mut starts = Vec::new();
+    let mut open = vec![root];
+    while let Some(node) = open.pop() {
+        if node.kind() == "heredoc_start" {
+            starts.push(node.byte_range());
+        }
+        open.extend(children(node));
+    }
+    starts.sort_by_key(|start| start.start);
+    let mut out = String::new();
+    // What of `source` is in `out`, and where the bodies of this line begin.
+    let mut done = 0;
+    let mut line_end = 0;
+    let mut bodies = 0;
+    for start in starts {
+        let before = source.get(done..start.start);
+        let Some((before, operator)) = before.and_then(|before| {
+            before
+                .rsplit_once("<<")
+                .filter(|(_, o)| o.trim_matches([' ', '\t', '-']).is_empty())
+        }) else {
+            // In the body of the one before.
+            continue;
+        };
+        if done > 0 && start.start > line_end {
+            // On a later line: the bodies before are done.
+            if start.start < bodies {
+                continue;
+            }
+            let lines = source.get(done..line_end).unwrap_or_default();
+            out.push_str(lines);
+            out.push('\n');
+            out.push_str(source.get(bodies..start.start)?.rsplit_once("<<")?.0);
+        } else {
+            out.push_str(before);
+        }
+        let written = source.get(start.clone())?;
+        // The grammar takes a `;` right after it for a part.
+        let end = written
+            .find([';', '&', '|', ')', '>', '<'])
+            .unwrap_or(written.len());
+        let name: String = written[..end]
+            .chars()
+            .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+            .collect();
+        done = start.start + end;
+        if done > line_end {
+            line_end = source[done..]
+                .find('\n')
+                .map_or(source.len(), |at| done + at);
+            bodies = (line_end + 1).min(source.len());
+        }
+        let mut body = String::new();
+        for line in source[bodies..].split_inclusive('\n') {
+            bodies += line.len();
+            let line = if operator.starts_with('-') {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            if line.trim_end_matches('\n') == name {
+                break;
+            }
+            body.push_str(line);
+        }
+        out.push_str("<<<'");
+        out.push_str(&body.replace('\'', r"'\''"));
+        out.push_str("' ");
+    }
+    if out.is_empty() {
+        return None;
+    }
+    out.push_str(source.get(done..line_end)?);
+    out.push('\n');
+    out.push_str(source.get(bodies..)?);
+    Some(out)
 }
 
 fn shallow(
