@@ -15,7 +15,8 @@
 //! servers, tools and grants, never with how long the app is used.
 
 use aitvaras_model::{
-    DefinitionHash, Grant, MirrorSetting, Project, ProjectId, ProjectSettings, RunsOn, StorageMode,
+    DefinitionHash, Grant, MirrorSetting, Project, ProjectCode, ProjectId, ProjectSettings, RunsOn,
+    StorageMode,
 };
 use aitvaras_sync::{ClockError, DeviceId, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Params, params};
@@ -144,6 +145,7 @@ pub(crate) mod field {
     pub const STORAGE: &str = "storage";
     pub const RUNS_ON: &str = "runsOn";
     pub const CREATED_ON: &str = "createdOn";
+    pub const CODE: &str = "code";
     pub const MIRRORS: &str = "mirrors";
     pub const INSTRUCTIONS: &str = "instructions";
     /// The icon the user chose, and the one an agent picked. Two fields, so
@@ -438,6 +440,20 @@ impl WriteCtx<'_> {
         Ok(())
     }
 
+    /// Keeps where the project's files can come from.
+    pub fn set_project_code(
+        &mut self,
+        id: ProjectId,
+        code: &ProjectCode,
+    ) -> Result<(), StoreError> {
+        if !project_is_live(self.conn(), id)? {
+            return Err(StoreError::NotFound("project"));
+        }
+        let value = serde_json::to_value(code)?;
+        self.local_op(EntityKind::Project, id.0, field::CODE, value)?;
+        Ok(())
+    }
+
     /// Sets what every agent in the project is told (empty: nothing).
     pub fn set_project_instructions(
         &mut self,
@@ -695,7 +711,7 @@ pub fn presence_storage(
 pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSettings, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT field, value FROM registers WHERE kind = 'project' AND entity = ?1 \
-         AND field IN (?2, ?3, ?4, ?5, ?6)",
+         AND field IN (?2, ?3, ?4, ?5, ?6, ?7)",
     )?;
     let mut rows = statement.query(params![
         id.0.as_bytes().as_slice(),
@@ -703,7 +719,8 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
         field::RUNS_ON,
         field::MIRRORS,
         field::INSTRUCTIONS,
-        field::CREATED_ON
+        field::CREATED_ON,
+        field::CODE
     ])?;
     let mut settings = ProjectSettings::default();
     while let Some(row) = rows.next()? {
@@ -717,6 +734,8 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
             settings.instructions = serde_json::from_str(&value).unwrap_or_default();
         } else if name == field::CREATED_ON {
             settings.created_on = serde_json::from_str(&value).unwrap_or_default();
+        } else if name == field::CODE {
+            settings.code = serde_json::from_str(&value).unwrap_or_default();
         } else {
             settings.runs_on = serde_json::from_str(&value).unwrap_or_default();
         }
@@ -732,6 +751,9 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
         *device = devices::successor(conn, device)?;
     }
     if let Some(device) = &mut settings.created_on {
+        *device = devices::successor(conn, device)?;
+    }
+    if let Some(device) = &mut settings.code.on {
         *device = devices::successor(conn, device)?;
     }
     follow_keys(conn, &mut settings.mirrors)?;

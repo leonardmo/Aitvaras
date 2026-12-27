@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use aitvaras_model::{MirrorSetting, Project, ProjectId, RunsOn, StorageMode};
-use aitvaras_store::{Change, Store, StoreError, chats, drafts, ops};
+use aitvaras_store::{Change, Store, StoreError, chats, drafts, ops, project_code};
 use serde::{Deserialize, Serialize};
 
 use crate::chats::ChatMode;
@@ -66,6 +66,11 @@ pub struct ProjectRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub created_on: Option<String>,
+    /// How its folder on the device that has the row stands. Absent without
+    /// a folder there, and on older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub setup: Option<crate::ProjectSetup>,
 }
 
 /// A project as the project page creates it: everything at once, so a
@@ -216,6 +221,7 @@ impl From<&Project> for ProjectRow {
             glyph_chosen: false,
             local_mode: Some(ChatMode::Ask),
             created_on: None,
+            setup: None,
         }
     }
 }
@@ -278,6 +284,7 @@ impl Screen for ProjectsScreen {
                         storage: Some(settings.storage.into()),
                         runs_on: Some(settings.runs_on.into()),
                         created_on: settings.created_on,
+                        setup: project_code::get(conn, project.id)?.map(Into::into),
                         mirrors: Some(settings.mirrors.into()),
                         instructions: settings.instructions,
                         links: crate::links::of(conn, project.id)?,

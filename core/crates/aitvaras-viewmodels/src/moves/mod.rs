@@ -23,6 +23,7 @@ pub mod fingerprint;
 pub(crate) mod git;
 
 mod attachments;
+mod lend;
 
 use aitvaras_contain::{Caught, supervised};
 use std::collections::HashMap;
@@ -71,10 +72,13 @@ use crate::remote::attachments::{CHUNK, file_chunk, file_info};
 const MAX_TRANSCRIPT: u64 = 256 * 1024 * 1024;
 const MAX_BUNDLE: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_FINGERPRINT: u64 = 64 * 1024 * 1024;
-/// Moves arriving at once.
 /// Why a second git Move into a project waits.
 const ARRIVING: &str = "Another chat of this project is arriving here. Try again when it's done.";
 
+/// Why one waits for the project's code.
+const DOWNLOADING: &str = "The project's code is being downloaded there. Try again when it's done.";
+
+/// Moves arriving at once.
 const MAX_INCOMING: usize = 4;
 /// One request of a Move, at most.
 const CALL_DEADLINE: Duration = Duration::from_secs(30);
@@ -142,6 +146,8 @@ pub(crate) struct Mover {
     dir: PathBuf,
     timeout: Duration,
     outgoing: Mutex<HashMap<Uuid, Outgoing>>,
+    /// Code packed for devices that asked for a project's.
+    lent: Mutex<HashMap<(DeviceId, ProjectId), lend::Lending>>,
     source_commit: tokio::sync::Mutex<()>,
     /// Moves arriving here: who sends them, their project, and whether
     /// they bring a git repository.
@@ -332,6 +338,7 @@ impl Mover {
             dir,
             timeout,
             outgoing: Mutex::new(HashMap::new()),
+            lent: Mutex::default(),
             source_commit: tokio::sync::Mutex::new(()),
             incoming: Mutex::new(HashMap::new()),
             waiting: Mutex::new(std::collections::HashSet::new()),
@@ -466,7 +473,11 @@ impl Mover {
 
     fn expire(&self) {
         let now = tokio::time::Instant::now();
-        lock(&self.outgoing).retain(|_, out| out.done.is_some() || out.expires > now);
+        let mut outgoing = lock(&self.outgoing);
+        outgoing.retain(|_, out| out.done.is_some() || out.expires > now);
+        lock(&self.lent).retain(
+            |_, lending| !matches!(lending, lend::Lending::Ready { id, .. } if !outgoing.contains_key(id)),
+        );
     }
 
     // MARK: Source
@@ -1283,12 +1294,20 @@ impl Mover {
         part: MovePart,
         offset: u64,
     ) -> Result<Reply, CoreError> {
+        self.still_lent(from, id).await?;
         let found = {
-            let outgoing = lock(&self.outgoing);
+            let mut outgoing = lock(&self.outgoing);
             outgoing
-                .get(&id)
+                .get_mut(&id)
                 .filter(|out| out.to == from)
-                .and_then(|out| out.parts.get(&part).cloned())
+                .and_then(|out| {
+                    let part = out.parts.get(&part).cloned();
+                    // A big download takes as long as it goes on.
+                    if out.done.is_none() && matches!(part, Some(Part::File(..))) {
+                        out.expires = tokio::time::Instant::now() + self.timeout;
+                    }
+                    part
+                })
         };
         let part = found.ok_or_else(|| CoreError::not_found("move"))?;
         let total = part.len();
@@ -1337,7 +1356,7 @@ impl Mover {
 
     /// Whether a git Move into `project` is arriving here (in progress or
     /// stored and not yet owned).
-    async fn git_arriving(&self, project: ProjectId) -> Result<bool, CoreError> {
+    pub(crate) async fn git_arriving(&self, project: ProjectId) -> Result<bool, CoreError> {
         let in_progress = lock(&self.incoming)
             .values()
             .any(|(_, other, git)| *other == project && *git);
@@ -1345,6 +1364,14 @@ impl Mover {
             || self
                 .read(move |conn| stored::arriving_in(conn, project))
                 .await?)
+    }
+
+    /// Why a git Move into `project` has to wait here.
+    async fn code_arriving(&self, project: ProjectId) -> Result<Option<&'static str>, CoreError> {
+        if self.core()?.code().downloading(project) {
+            return Ok(Some(DOWNLOADING));
+        }
+        Ok(self.git_arriving(project).await?.then_some(ARRIVING))
     }
 
     async fn checked(&self, from: DeviceId, check: MoveCheck) -> Result<MoveChecked, CoreError> {
@@ -1380,9 +1407,11 @@ impl Mover {
         if project == ProjectId::GENERAL {
             return Ok(MoveChecked::default());
         }
-        if storage == StorageMode::Git && self.git_arriving(project).await? {
+        if storage == StorageMode::Git
+            && let Some(why) = self.code_arriving(project).await?
+        {
             return Ok(MoveChecked {
-                refused: Some(ARRIVING.into()),
+                refused: Some(why.into()),
                 ..MoveChecked::default()
             });
         }
@@ -2225,6 +2254,9 @@ impl Mover {
                 self.offered(from, *offer).await?;
                 Reply::Done
             }
+            AppMessage::CodeWanted { project } => Reply::Code {
+                answer: self.code_wanted(from, project).await?,
+            },
             AppMessage::MoveFetch { id, part, offset } => {
                 self.fetch(from, parse(&id)?, part, offset).await?
             }

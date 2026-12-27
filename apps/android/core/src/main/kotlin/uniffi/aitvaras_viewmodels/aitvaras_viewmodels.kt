@@ -13612,6 +13612,12 @@ data class ProjectRow (
      * use. Absent for General, older projects and older peers.
      */
     var `createdOn`: kotlin.String? = null 
+    , 
+    /**
+     * How its folder on the device that has the row stands. Absent without
+     * a folder there, and on older peers.
+     */
+    var `setup`: ProjectSetup? = null 
     
 ){
     
@@ -13643,6 +13649,7 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterOptionalUInt.read(buf),
             FfiConverterOptionalTypeChatMode.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeProjectSetup.read(buf),
         )
     }
 
@@ -13661,7 +13668,8 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterBoolean.allocationSize(value.`glyphChosen`) +
             FfiConverterOptionalUInt.allocationSize(value.`fullAccessMinutes`) +
             FfiConverterOptionalTypeChatMode.allocationSize(value.`localMode`) +
-            FfiConverterOptionalString.allocationSize(value.`createdOn`)
+            FfiConverterOptionalString.allocationSize(value.`createdOn`) +
+            FfiConverterOptionalTypeProjectSetup.allocationSize(value.`setup`)
     )
 
     override fun write(value: ProjectRow, buf: ByteBuffer) {
@@ -13680,6 +13688,51 @@ public object FfiConverterTypeProjectRow: FfiConverterRustBuffer<ProjectRow> {
             FfiConverterOptionalUInt.write(value.`fullAccessMinutes`, buf)
             FfiConverterOptionalTypeChatMode.write(value.`localMode`, buf)
             FfiConverterOptionalString.write(value.`createdOn`, buf)
+            FfiConverterOptionalTypeProjectSetup.write(value.`setup`, buf)
+    }
+}
+
+
+
+/**
+ * How a project's folder stands on the device that has the row.
+ */
+data class ProjectSetup (
+    var `state`: SetupState
+    , 
+    /**
+     * What is missing, for the user. Empty when nothing is.
+     */
+    var `problem`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProjectSetup: FfiConverterRustBuffer<ProjectSetup> {
+    override fun read(buf: ByteBuffer): ProjectSetup {
+        return ProjectSetup(
+            FfiConverterTypeSetupState.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProjectSetup) = (
+            FfiConverterTypeSetupState.allocationSize(value.`state`) +
+            FfiConverterString.allocationSize(value.`problem`)
+    )
+
+    override fun write(value: ProjectSetup, buf: ByteBuffer) {
+            FfiConverterTypeSetupState.write(value.`state`, buf)
+            FfiConverterString.write(value.`problem`, buf)
     }
 }
 
@@ -21742,6 +21795,67 @@ public object FfiConverterTypeSettingsPatch : FfiConverterRustBuffer<SettingsPat
 
 
 
+
+enum class SetupState {
+    
+    /**
+     * Chats can start.
+     */
+    READY,
+    DOWNLOADING,
+    /**
+     * The server that has the repository doesn't let the device read it.
+     */
+    NEEDS_SIGN_IN,
+    /**
+     * Empty, and nothing is on its way.
+     */
+    FOLDER_EMPTY,
+    /**
+     * Only another device has the code, and none that gives it is online.
+     */
+    WAITING_FOR_DEVICE,
+    /**
+     * Files that aren't the project's repository.
+     */
+    OTHER_FILES,
+    /**
+     * The folder lies in another project's repository. Chats can start.
+     */
+    INSIDE_REPOSITORY,
+    /**
+     * The download failed; it can be tried again.
+     */
+    FAILED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSetupState: FfiConverterRustBuffer<SetupState> {
+    override fun read(buf: ByteBuffer) = try {
+        SetupState.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: SetupState) = 4UL
+
+    override fun write(value: SetupState, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 /**
  * The CLIs a peer can sign in, as apps see them.
  */
@@ -24414,6 +24528,38 @@ public object FfiConverterOptionalTypeNetworkView: FfiConverterRustBuffer<Networ
         } else {
             buf.put(1)
             FfiConverterTypeNetworkView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeProjectSetup: FfiConverterRustBuffer<ProjectSetup?> {
+    override fun read(buf: ByteBuffer): ProjectSetup? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeProjectSetup.read(buf)
+    }
+
+    override fun allocationSize(value: ProjectSetup?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeProjectSetup.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ProjectSetup?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeProjectSetup.write(value, buf)
         }
     }
 }

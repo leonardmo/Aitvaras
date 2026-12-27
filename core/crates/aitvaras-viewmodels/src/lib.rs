@@ -26,6 +26,7 @@ pub mod app_update;
 pub mod approvals;
 pub mod changes;
 pub mod chats;
+pub mod code;
 mod core;
 pub mod demo;
 mod diff;
@@ -93,6 +94,7 @@ pub use chats::{
     ChatsListener, ChatsPatch, DraftChoice, DraftDevice, DraftPick, DraftPlace, MirrorsListener,
     MirrorsPatch,
 };
+pub use code::{ProjectSetup, SetupState};
 pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;
 pub use error::CoreError;

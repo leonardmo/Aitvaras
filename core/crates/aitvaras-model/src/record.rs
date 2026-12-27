@@ -91,6 +91,22 @@ pub struct ProjectSettings {
     /// its first folder. None for General and older projects.
     #[serde(default)]
     pub created_on: Option<String>,
+    #[serde(default)]
+    pub code: ProjectCode,
+}
+
+/// Where a project's files can come from: what lets a device tell a folder
+/// that is new from one that is empty although it shouldn't be.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCode {
+    /// The repository's address, without a password. It comes from another
+    /// device: parse it before use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// The device (mesh ID, hex) that had files in its folder first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
 }
 
 /// "Always allow in this project": an exact grant for one tool definition in

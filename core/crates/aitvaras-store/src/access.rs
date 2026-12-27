@@ -115,6 +115,20 @@ impl WriteCtx<'_> {
             self.conn()
                 .execute("DELETE FROM device_access WHERE mesh_id = ?1", params![id])?
         } > 0;
+        if !allow {
+            // Nor does it get any project's code from here, or bring any.
+            let ended = self.conn().execute(
+                "DELETE FROM project_code WHERE asked_by = ?1 AND wanted = 1",
+                params![id],
+            )?;
+            if ended > 0 {
+                self.changed(Change::Projects);
+            }
+            self.conn().execute(
+                "DELETE FROM project_code_shares WHERE device = ?1",
+                params![id],
+            )?;
+        }
         if changed {
             if allow {
                 crate::subchats::allowed_again(self, &id)?;

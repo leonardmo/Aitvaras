@@ -1,0 +1,811 @@
+//! A project's code on each device (#614), over the in-memory mesh and a
+//! git server on loopback: devices that get it by themselves, everything
+//! that can be missing, and the attacks on that path.
+#![allow(clippy::unwrap_used)]
+
+mod approving;
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use aitvaras_mesh::{DeviceIdentity, MemoryMesh, MemoryNetwork, MemorySecretStore, Mesh};
+use aitvaras_model::{ChatId, ProjectCode, ProjectId, StorageMode};
+use aitvaras_peer::protocol::{Envelope, Request, Response};
+use aitvaras_peer::{PeerHost, StatusReport};
+use aitvaras_store::{activity, chats, ops};
+use aitvaras_testkit::git_server::{Access, FakeGitServer, git};
+use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+use aitvaras_viewmodels::{
+    AgentSource, ChatAgent, Core, CoreConfig, CoreError, DeviceRole, MeshSetup, ProjectSetup,
+    ProjectStorage, SetupState,
+};
+use common::ProjectsMirror;
+use common::chat::FakeLauncher;
+
+#[derive(Debug)]
+struct Info(&'static str);
+
+impl PeerHost for Info {
+    fn app_version(&self) -> String {
+        "1.0.0".into()
+    }
+    fn status(&self) -> StatusReport {
+        StatusReport {
+            name: self.0.into(),
+            ..StatusReport::default()
+        }
+    }
+}
+
+struct Peer {
+    core: Arc<Core>,
+    mesh: MemoryMesh,
+    launcher: Arc<FakeLauncher>,
+    dir: tempfile::TempDir,
+}
+
+impl Peer {
+    fn id(&self) -> String {
+        self.mesh.local_id().to_hex()
+    }
+
+    fn folder(&self, name: &str) -> PathBuf {
+        let path = self.dir.path().canonicalize().unwrap().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    async fn use_folder(&self, project: &str, folder: &Path) {
+        let folder = Some(folder.to_string_lossy().into_owned());
+        self.core.set_project_folder(project, folder).await.unwrap();
+    }
+
+    fn settings(&self, project: &str) -> Option<aitvaras_model::ProjectSettings> {
+        let project: ProjectId = project.parse().unwrap();
+        self.core
+            .store()
+            .read(|conn| {
+                if !ops::project_is_live(conn, project)? {
+                    return Ok(None);
+                }
+                ops::project_settings(conn, project).map(Some)
+            })
+            .unwrap()
+    }
+
+    fn setup(&self, project: &str) -> Option<ProjectSetup> {
+        let project: ProjectId = project.parse().unwrap();
+        self.core
+            .store()
+            .read(|conn| aitvaras_store::project_code::get(conn, project))
+            .unwrap()
+            .map(Into::into)
+    }
+
+    async fn reaches(&self, project: &str, state: SetupState) -> String {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let now = self.setup(project);
+            if let Some(setup) = now.as_ref().filter(|setup| setup.state == state) {
+                return setup.problem.clone();
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{state:?} wanted, {now:?} there"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// The code entries of the activity log, with what they were given.
+    fn log(&self) -> Vec<String> {
+        let entries = self
+            .core
+            .store()
+            .read(|conn| activity::range(conn, 1, 1000))
+            .unwrap();
+        entries
+            .into_iter()
+            .filter(|entry| entry.tool.starts_with("project."))
+            .map(|entry| format!("{entry:?}"))
+            .collect()
+    }
+
+    /// Everything this device keeps, as text.
+    fn kept(&self) -> String {
+        let mut text = String::new();
+        for name in ["core.sqlite", "core.sqlite-wal"] {
+            if let Ok(bytes) = std::fs::read(self.dir.path().join(name)) {
+                text.push_str(&String::from_utf8_lossy(&bytes));
+            }
+        }
+        text
+    }
+}
+
+async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = Arc::new(FakeLauncher::default());
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.frame = Duration::from_millis(1);
+    config.clock = Some(ManualClock::new());
+    config.ids = Some(SequentialIds::with_prefix(u64::from(n)));
+    config.agents = AgentSource::Custom {
+        launcher: launcher.clone(),
+        input_ids: SequentialIds::with_prefix(100 + u64::from(n)),
+    };
+    config.home = Some(dir.path().join("home"));
+    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    let key = MemorySecretStore::default();
+    let (mesh, inbox) = net.join_identity(DeviceIdentity::load_or_create(&key).unwrap());
+    core.attach_mesh(MeshSetup {
+        network: Arc::new(mesh.clone()),
+        inbox,
+        peers_file: dir.path().join("peers.json"),
+        info: Arc::new(Info(name)),
+        role: if name == "Server" {
+            DeviceRole::Server
+        } else {
+            DeviceRole::Screen
+        },
+        serve_screens: true,
+    })
+    .unwrap();
+    Peer {
+        core,
+        mesh,
+        launcher,
+        dir,
+    }
+}
+
+/// The devices, all in one group that may use each other.
+async fn group(net: &MemoryNetwork, names: &[&'static str]) -> Vec<Peer> {
+    let mut peers: Vec<Peer> = Vec::new();
+    for (n, name) in names.iter().enumerate() {
+        let new = peer(net, n as u8 + 1, name).await;
+        if let Some(first) = peers.first() {
+            let link = first.mesh.open_pairing().encode();
+            new.core.pair(&link).await.unwrap();
+            let others: Vec<&Arc<Core>> = peers.iter().map(|peer| &peer.core).collect();
+            approving::let_in_by_any(&others, &new.core).await;
+        }
+        peers.push(new);
+    }
+    let cores: Vec<&Arc<Core>> = peers.iter().map(|peer| &peer.core).collect();
+    approving::may_use_each_other(&cores).await;
+    peers
+}
+
+async fn eventually(mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "timed out");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// A checkout with one commit, an ignored `.env` and unfinished work.
+fn checkout(peer: &Peer) -> PathBuf {
+    let site = peer.folder("site");
+    git(&site, &["init", "-q"]);
+    std::fs::write(site.join("index.html"), "<h1>hi</h1>").unwrap();
+    std::fs::write(site.join(".gitignore"), ".env\n").unwrap();
+    git(&site, &["add", "-A"]);
+    git(&site, &["commit", "-q", "-m", "First"]);
+    std::fs::write(site.join(".env"), "KEY=s3cret").unwrap();
+    std::fs::write(site.join("draft.html"), "not yet").unwrap();
+    site
+}
+
+/// A project on `on`, which every other device knows.
+async fn project(on: &Peer, others: &[&Peer]) -> String {
+    let project = on.core.create_project("Site").await.unwrap().id;
+    eventually(|| others.iter().all(|peer| peer.settings(&project).is_some())).await;
+    project
+}
+
+/// A git project whose repository is on `on` and, with `served`, on a
+/// server too. Every other device knows where.
+async fn git_project(
+    on: &Peer,
+    others: &[&Peer],
+    served: bool,
+) -> (String, PathBuf, Option<FakeGitServer>) {
+    let project = project(on, others).await;
+    let site = checkout(on);
+    let server = if served {
+        let server = FakeGitServer::start(&site).await;
+        let address = server.address_with("alex", "s3cret");
+        git(&site, &["remote", "add", "origin", &address]);
+        Some(server)
+    } else {
+        None
+    };
+    on.use_folder(&project, &site).await;
+    on.core
+        .set_project_storage(&project, ProjectStorage::Git)
+        .await
+        .unwrap();
+    let known = |peer: &Peer| {
+        let settings = peer.settings(&project).unwrap();
+        settings.storage == StorageMode::Git
+            && settings.code.on.is_some()
+            && settings.code.address.is_some() == served
+    };
+    eventually(|| known(on) && others.iter().all(|peer| known(peer))).await;
+    (project, site, server)
+}
+
+fn has_code(folder: &Path) -> bool {
+    std::fs::read_to_string(folder.join("index.html")).is_ok_and(|text| text == "<h1>hi</h1>")
+}
+
+/// Nothing the user would find in or beside the folder.
+fn untouched(folder: &Path) -> bool {
+    let beside = std::fs::read_dir(folder.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .any(|entry| {
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with(".aitvaras-download")
+        });
+    !beside && std::fs::read_dir(folder).unwrap().next().is_none()
+}
+
+async fn send_as(from: &MemoryMesh, to: &Peer, body: serde_json::Value) -> serde_json::Value {
+    let envelope = Envelope::new(Request::App { body });
+    let reply = from
+        .request(
+            to.mesh.local_id(),
+            envelope.encode(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+    let reply: Envelope<Response> = serde_json::from_slice(&reply).unwrap();
+    match reply.body {
+        Response::App { body } => body,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn status(peer: &Peer, chat: &str) -> (chats::ChatStatus, usize) {
+    let chat: ChatId = chat.parse().unwrap();
+    peer.core
+        .store()
+        .read(|conn| {
+            let queued = aitvaras_store::turns::queue(conn, chat)?.len();
+            Ok((chats::get(conn, chat)?.unwrap().status, queued))
+        })
+        .unwrap()
+}
+
+fn rows(peer: &Peer, chat: &str) -> String {
+    let chat: ChatId = chat.parse().unwrap();
+    peer.core
+        .store()
+        .read(|conn| {
+            let record = chats::get(conn, chat)?.unwrap();
+            chats::range(conn, chat, 1, record.rows)
+        })
+        .unwrap()
+        .into_iter()
+        .map(|row| row.json)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_git_project_comes_to_two_devices_added_at_once_and_the_password_to_none() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac", "Laptop"]).await;
+    let [server, mac, laptop] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _git) = git_project(mac, &[server, laptop], true).await;
+
+    let on_server = mac.core.on(&server.id()).unwrap();
+    let own = laptop.folder("site");
+    let (one, ()) = tokio::join!(
+        on_server.create_project_folder(&project),
+        laptop.use_folder(&project, &own)
+    );
+    one.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    laptop.reaches(&project, SetupState::Ready).await;
+    let there = server.dir.path().join("home/Aitvaras/Projects/Site");
+    for folder in [&there, &own] {
+        eventually(|| has_code(folder)).await;
+        assert!(!folder.join(".env").exists());
+        assert_eq!(git(folder, &["status", "--porcelain"]), "");
+    }
+
+    // Logged where it ran, with who asked.
+    let log = server.log();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(log[0].contains("project.download_code") && log[0].contains("127.0.0.1"));
+    assert!(log[0].contains(&format!("request from device {}", &mac.id()[..12])));
+    assert_eq!(laptop.log().len(), 1);
+    for peer in &peers {
+        assert!(!peer.kept().contains("s3cret"));
+    }
+    assert!(!git(&there, &["config", "--list", "--local"]).contains("s3cret"));
+
+    // Every device sees how its own folder stands.
+    let mirror = ProjectsMirror::new();
+    let _screen = on_server.subscribe_projects(mirror.clone());
+    eventually(|| {
+        let rows = mirror.rows.lock().unwrap();
+        rows.iter().any(|row| {
+            row.id == project
+                && row.setup.as_ref().map(|setup| setup.state) == Some(SetupState::Ready)
+        })
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_added_later_gets_the_code_while_the_first_device_is_off() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac", "Phone"]).await;
+    let [server, mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _git) = git_project(mac, &[server, phone], true).await;
+    net.set_online(mac.mesh.local_id(), false);
+    let there = phone.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(has_code(
+        &server.dir.path().join("home/Aitvaras/Projects/Site")
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn changing_to_git_brings_the_code_and_a_synced_folder_that_is_empty_starts_no_chat() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let project = project(mac, &[server]).await;
+    let site = checkout(mac);
+    let _git = FakeGitServer::start(&site).await;
+    git(&site, &["remote", "add", "origin", &_git.address()]);
+    mac.use_folder(&project, &site).await;
+    eventually(|| server.settings(&project).unwrap().code.on.is_some()).await;
+    let empty = server.folder("site");
+    server.use_folder(&project, &empty).await;
+    server.reaches(&project, SetupState::FolderEmpty).await;
+
+    let refused = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Fix it")
+        .await;
+    assert!(
+        matches!(&refused, Err(CoreError::Invalid { message }) if message.contains("empty here")),
+        "{refused:?}"
+    );
+    assert!(untouched(&empty) && _git.requests().is_empty());
+
+    mac.core
+        .set_project_storage(&project, ProjectStorage::Git)
+        .await
+        .unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(has_code(&empty));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_an_address_another_device_gives_what_is_committed() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, site, _) = git_project(mac, &[server], false).await;
+    net.set_online(mac.mesh.local_id(), false);
+    let folder = server.folder("site");
+    eventually(|| {
+        let devices = server.core.on(&mac.id());
+        devices.is_ok()
+    })
+    .await;
+    server.use_folder(&project, &folder).await;
+    let problem = server.reaches(&project, SetupState::WaitingForDevice).await;
+    assert!(problem.contains("Open Aitvaras there"), "{problem}");
+    assert!(untouched(&folder));
+
+    // It goes on by itself once the other one is back.
+    net.set_online(mac.mesh.local_id(), true);
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(has_code(&folder));
+    assert!(!folder.join(".env").exists() && !folder.join("draft.html").exists());
+    assert_eq!(
+        git(&folder, &["rev-parse", "HEAD"]),
+        git(&site, &["rev-parse", "HEAD"])
+    );
+    // The other one's folder is as it was, and its log says who got it.
+    assert_eq!(git(&site, &["status", "--porcelain"]), "?? draft.html");
+    let log = mac.log();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(log[0].contains("project.send_code"), "{log:?}");
+    assert!(log[0].contains(&server.id()[..12]), "{log:?}");
+    for peer in &peers {
+        let left = std::fs::read_dir(peer.dir.path().join("moves"));
+        let code = left.into_iter().flatten().flatten();
+        let code: Vec<_> = code.map(|entry| entry.file_name()).collect();
+        assert!(code.len() <= 1, "{code:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_access_another_device_helps_and_else_it_says_where_to_sign_in() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, web) = git_project(mac, &[server], true).await;
+    let web = web.unwrap();
+    web.set(Access::Refused);
+    let folder = server.folder("site");
+    server.use_folder(&project, &folder).await;
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(has_code(&folder));
+    let origin = git(&folder, &["remote", "get-url", "origin"]);
+    assert_eq!(origin, web.address(), "it can push once it's signed in");
+
+    net.set_online(mac.mesh.local_id(), false);
+    let other = server.folder("other");
+    server.use_folder(&project, &other).await;
+    let problem = server.reaches(&project, SetupState::NeedsSignIn).await;
+    assert!(problem.contains("Sign in to 127.0.0.1"), "{problem}");
+    assert!(untouched(&other));
+    web.set(Access::Open);
+    server.core.set_up_project(&project).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(has_code(&other));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_that_breaks_off_leaves_nothing_and_can_be_tried_again() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, web) = git_project(mac, &[server], true).await;
+    let web = web.unwrap();
+    net.set_online(mac.mesh.local_id(), false);
+    web.set(Access::CutOff);
+    let folder = server.folder("site");
+    server.use_folder(&project, &folder).await;
+    let problem = server.reaches(&project, SetupState::Failed).await;
+    assert!(!problem.is_empty());
+    assert!(untouched(&folder));
+    web.set(Access::Open);
+    server.core.set_up_project(&project).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(has_code(&folder));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_with_other_files_stays_as_it_is() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, web) = git_project(mac, &[server], true).await;
+    let folder = server.folder("site");
+    std::fs::write(folder.join("index.html"), "mine").unwrap();
+    server.use_folder(&project, &folder).await;
+    let problem = server.reaches(&project, SetupState::OtherFiles).await;
+    assert!(problem.contains("Nothing was changed"), "{problem}");
+    let refused = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Fix it")
+        .await;
+    assert!(matches!(refused, Err(CoreError::Invalid { .. })));
+    server.core.set_up_project(&project).await.unwrap();
+    assert_eq!(
+        server.setup(&project).unwrap().state,
+        SetupState::OtherFiles
+    );
+    let text = std::fs::read_to_string(folder.join("index.html")).unwrap();
+    assert_eq!(text, "mine");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    assert!(web.unwrap().requests().is_empty() && server.log().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_waits_for_the_code_and_then_starts_in_its_worktree() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, web) = git_project(mac, &[server], true).await;
+    let web = web.unwrap();
+    web.set(Access::Slow);
+    net.set_online(mac.mesh.local_id(), false);
+    let folder = server.folder("site");
+    server.use_folder(&project, &folder).await;
+    let chat = server
+        .core
+        .start_chat_with(
+            &project,
+            ChatAgent::ClaudeCode,
+            "Fix it",
+            None,
+            true,
+            &[],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    eventually(|| rows(server, &chat).contains("is being downloaded")).await;
+    server
+        .core
+        .send_message(&chat, "And test it")
+        .await
+        .unwrap();
+    assert_eq!(status(server, &chat), (chats::ChatStatus::Idle, 2));
+    assert_eq!(server.launcher.launched(), 0);
+    assert_eq!(
+        rows(server, &chat).matches("is being downloaded").count(),
+        1
+    );
+
+    web.set(Access::Open);
+    let agent = server.launcher.latest().await;
+    eventually(|| agent.sent().first().is_some_and(|text| text == "Fix it")).await;
+    assert!(has_code(&folder));
+    let id: ChatId = chat.parse().unwrap();
+    let worktree = server
+        .core
+        .store()
+        .read(|conn| aitvaras_store::worktrees::get(conn, id))
+        .unwrap()
+        .unwrap();
+    assert!(has_code(Path::new(&worktree.path)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_project_starts_in_its_empty_folder() {
+    let net = MemoryNetwork::new();
+    let mac = peer(&net, 1, "Mac").await;
+    let project = mac.core.create_project("Fresh").await.unwrap().id;
+    let folder = mac.folder("fresh");
+    mac.use_folder(&project, &folder).await;
+    mac.core
+        .set_project_storage(&project, ProjectStorage::Git)
+        .await
+        .unwrap();
+    assert_eq!(mac.setup(&project).unwrap().state, SetupState::Ready);
+    mac.core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Begin")
+        .await
+        .unwrap();
+    mac.launcher.latest().await;
+    assert!(untouched(&folder));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_inside_another_repository_is_noticed() {
+    let net = MemoryNetwork::new();
+    let mac = peer(&net, 1, "Mac").await;
+    let outer = checkout(&mac);
+    let project = mac.core.create_project("Notes").await.unwrap().id;
+    let inner = outer.join("notes");
+    std::fs::create_dir(&inner).unwrap();
+    std::fs::write(inner.join("todo.md"), "").unwrap();
+    mac.use_folder(&project, &inner).await;
+    let problem = mac.reaches(&project, SetupState::InsideRepository).await;
+    assert!(problem.contains(&*outer.to_string_lossy()), "{problem}");
+    mac.core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Sort them")
+        .await
+        .unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| !agent.catch_ups().is_empty()).await;
+    let facts = agent.catch_ups()[0].clone().unwrap();
+    assert!(facts.contains("not this project's"), "{facts}");
+
+    // One that repository tracks is a part of it.
+    git(&outer, &["add", "notes"]);
+    mac.core.set_up_project(&project).await.unwrap();
+    assert_eq!(mac.setup(&project).unwrap().state, SetupState::Ready);
+}
+
+// MARK: Attacks
+
+/// `peers[2]` may use none of the others from here on.
+async fn shut_out(peers: &[Peer]) {
+    let last = &peers[2];
+    for peer in &peers[..2] {
+        peer.core
+            .set_device_access(&last.id(), false, None)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_a_device_without_permission_syncs_starts_no_download() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac", "Box"]).await;
+    let [server, _mac, bad] = peers.as_slice() else {
+        panic!()
+    };
+    shut_out(&peers).await;
+    let project = project(bad, &[server]).await;
+    let folder = server.folder("site");
+    server.use_folder(&project, &folder).await;
+    let web = FakeGitServer::start(&checkout(bad)).await;
+    let (id, address) = (project.parse::<ProjectId>().unwrap(), web.address());
+    let on = bad.id();
+    bad.core
+        .store()
+        .write(move |ctx| {
+            ctx.set_project_storage(id, &StorageMode::Git)?;
+            let code = ProjectCode {
+                address: Some(address),
+                on: Some(on),
+            };
+            ctx.set_project_code(id, &code)
+        })
+        .await
+        .unwrap();
+    server.reaches(&project, SetupState::FolderEmpty).await;
+
+    // Nor may it ask for one, or say who gets code there.
+    for action in [
+        serde_json::json!({"type": "setUpProject", "project": project}),
+        serde_json::json!({"type": "shareProject", "project": project, "device": bad.id()}),
+        serde_json::json!({"type": "createProjectFolder", "project": project}),
+    ] {
+        let body = serde_json::json!({"type": "action", "action": action});
+        let answer = send_as(&bad.mesh, server, body).await;
+        assert!(answer.to_string().contains("notAllowed"), "{answer}");
+    }
+    assert_eq!(
+        server.setup(&project).unwrap().state,
+        SetupState::FolderEmpty
+    );
+    assert!(untouched(&folder) && web.requests().is_empty() && server.log().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_gets_code_only_from_one_it_may_use_or_that_its_user_put_the_project_on() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac", "Box"]).await;
+    let [_server, mac, new] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _) = git_project(mac, &[new], false).await;
+    shut_out(&peers).await;
+    let ask = serde_json::json!({"type": "codeWanted", "project": project});
+    let answer = send_as(&new.mesh, mac, ask.clone()).await;
+    assert!(answer.to_string().contains("notAllowed"), "{answer}");
+    let unknown = serde_json::json!({"type": "codeWanted", "project": uuid::Uuid::nil()});
+    assert_eq!(send_as(&new.mesh, mac, unknown).await, answer);
+    assert!(mac.log().is_empty());
+
+    // The user puts the project on it from the Mac: that is the permission.
+    let there = mac.core.on(&new.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    new.reaches(&project, SetupState::Ready).await;
+    assert!(has_code(
+        &new.dir.path().join("home/Aitvaras/Projects/Site")
+    ));
+
+    // It ends with the folder, for this project and for the pieces.
+    there.set_project_folder(&project, None).await.unwrap();
+    let answer = send_as(&new.mesh, mac, ask).await;
+    assert!(answer.to_string().contains("notAllowed"), "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn packed_code_goes_only_to_the_device_that_asked() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac", "Box"]).await;
+    let [server, mac, other] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _) = git_project(mac, &[server, other], false).await;
+    let ask = serde_json::json!({"type": "codeWanted", "project": project});
+    let id = loop {
+        let answer = send_as(&server.mesh, mac, ask.clone()).await;
+        if let Some(id) = answer.pointer("/answer/offer/id") {
+            break id.clone();
+        }
+        assert!(answer.to_string().contains("packing"), "{answer}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let fetch = serde_json::json!({"type": "moveFetch", "id": id, "part": "bundle", "offset": 0});
+    let theirs = send_as(&other.mesh, mac, fetch.clone()).await;
+    assert!(theirs.to_string().contains("notFound"), "{theirs}");
+    let own = send_as(&server.mesh, mac, fetch.clone()).await;
+    assert_eq!(own["type"], "chunk", "{own}");
+
+    // Taking the permission back ends a download that is under way.
+    mac.core
+        .set_device_access(&server.id(), false, None)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let after = send_as(&server.mesh, mac, fetch.clone()).await;
+        assert_ne!(after["type"], "chunk", "{after}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_address_made_to_run_a_command_reaches_no_git() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let project = project(mac, &[server]).await;
+    let id: ProjectId = project.parse().unwrap();
+    let folder = server.folder("site");
+    server.use_folder(&project, &folder).await;
+    let mark = server.dir.path().join("pwned");
+    for address in [
+        format!("ext::sh -c touch% {}", mark.display()),
+        format!("--upload-pack=touch {}", mark.display()),
+        format!("ssh://-oProxyCommand=touch%20{}/x", mark.display()),
+        format!("file://{}", mac.dir.path().display()),
+    ] {
+        let code = ProjectCode {
+            address: Some(address.clone()),
+            on: Some(mac.id()),
+        };
+        server
+            .core
+            .store()
+            .write(move |ctx| {
+                ctx.set_project_storage(id, &StorageMode::Git)?;
+                ctx.set_project_code(id, &code)
+            })
+            .await
+            .unwrap();
+        server.core.set_up_project(&project).await.unwrap();
+        let problem = server.reaches(&project, SetupState::WaitingForDevice).await;
+        assert!(!problem.contains(&address));
+    }
+    assert!(!mark.exists() && untouched(&folder));
+    assert!(server.log().is_empty(), "no git command ran");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_ends_when_its_device_may_no_longer_use_this_one() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, web) = git_project(mac, &[server], true).await;
+    let web = web.unwrap();
+    web.set(Access::Refused);
+    // It has no code to give either.
+    let away = mac.folder("away");
+    mac.use_folder(&project, &away).await;
+    let there = mac.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    server.reaches(&project, SetupState::NeedsSignIn).await;
+    server
+        .core
+        .set_device_access(&mac.id(), false, None)
+        .await
+        .unwrap();
+    web.set(Access::Open);
+    let before = web.requests().len();
+    server.reaches(&project, SetupState::FolderEmpty).await;
+    assert_eq!(web.requests().len(), before);
+}

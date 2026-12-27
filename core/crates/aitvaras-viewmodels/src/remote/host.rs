@@ -804,6 +804,14 @@ impl ScreenHost {
                 core.set_project_folder_for(&project, folder, &from).await?;
                 Reply::Done
             }
+            Action::SetUpProject { project } => {
+                core.project_became_git(&project, &from).await?;
+                Reply::Done
+            }
+            Action::ShareProject { project, device } => {
+                core.share_project(&project, &device).await?;
+                Reply::Done
+            }
             Action::ListFolder { path, hidden } => Reply::Folder {
                 listing: core.list_folder(path, hidden).await?,
             },

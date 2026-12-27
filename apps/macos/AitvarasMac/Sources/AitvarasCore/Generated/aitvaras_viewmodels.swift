@@ -11324,6 +11324,11 @@ public struct ProjectRow: Equatable, Hashable {
      * use. Absent for General, older projects and older peers.
      */
     public var createdOn: String?
+    /**
+     * How its folder on the device that has the row stands. Absent without
+     * a folder there, and on older peers.
+     */
+    public var setup: ProjectSetup?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11371,7 +11376,11 @@ public struct ProjectRow: Equatable, Hashable {
          * The device (mesh ID, hex) the project was started for. New chats
          * prefer it where [`ProjectRow::runs_on`] names no device the app can
          * use. Absent for General, older projects and older peers.
-         */createdOn: String? = nil) {
+         */createdOn: String? = nil, 
+        /**
+         * How its folder on the device that has the row stands. Absent without
+         * a folder there, and on older peers.
+         */setup: ProjectSetup? = nil) {
         self.id = id
         self.name = name
         self.isGeneral = isGeneral
@@ -11387,6 +11396,7 @@ public struct ProjectRow: Equatable, Hashable {
         self.fullAccessMinutes = fullAccessMinutes
         self.localMode = localMode
         self.createdOn = createdOn
+        self.setup = setup
     }
 
     
@@ -11419,7 +11429,8 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
                 glyphChosen: FfiConverterBool.read(from: &buf), 
                 fullAccessMinutes: FfiConverterOptionUInt32.read(from: &buf), 
                 localMode: FfiConverterOptionTypeChatMode.read(from: &buf), 
-                createdOn: FfiConverterOptionString.read(from: &buf)
+                createdOn: FfiConverterOptionString.read(from: &buf), 
+                setup: FfiConverterOptionTypeProjectSetup.read(from: &buf)
         )
     }
 
@@ -11439,6 +11450,7 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
         FfiConverterOptionUInt32.write(value.fullAccessMinutes, into: &buf)
         FfiConverterOptionTypeChatMode.write(value.localMode, into: &buf)
         FfiConverterOptionString.write(value.createdOn, into: &buf)
+        FfiConverterOptionTypeProjectSetup.write(value.setup, into: &buf)
     }
 }
 
@@ -11455,6 +11467,69 @@ public func FfiConverterTypeProjectRow_lift(_ buf: RustBuffer) throws -> Project
 #endif
 @Sendable public func FfiConverterTypeProjectRow_lower(_ value: ProjectRow) -> RustBuffer {
     return FfiConverterTypeProjectRow.lower(value)
+}
+
+
+/**
+ * How a project's folder stands on the device that has the row.
+ */
+public struct ProjectSetup: Equatable, Hashable {
+    public var state: SetupState
+    /**
+     * What is missing, for the user. Empty when nothing is.
+     */
+    public var problem: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(state: SetupState, 
+        /**
+         * What is missing, for the user. Empty when nothing is.
+         */problem: String) {
+        self.state = state
+        self.problem = problem
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProjectSetup: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProjectSetup: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProjectSetup {
+        return
+            try ProjectSetup(
+                state: FfiConverterTypeSetupState.read(from: &buf), 
+                problem: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProjectSetup, into buf: inout [UInt8]) {
+        FfiConverterTypeSetupState.write(value.state, into: &buf)
+        FfiConverterString.write(value.problem, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProjectSetup_lift(_ buf: RustBuffer) throws -> ProjectSetup {
+    return try FfiConverterTypeProjectSetup.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProjectSetup_lower(_ value: ProjectSetup) -> RustBuffer {
+    return FfiConverterTypeProjectSetup.lower(value)
 }
 
 
@@ -21179,6 +21254,135 @@ public func FfiConverterTypeSettingsPatch_lift(_ buf: RustBuffer) throws -> Sett
 
 
 
+
+public enum SetupState: Equatable, Hashable {
+    
+    /**
+     * Chats can start.
+     */
+    case ready
+    case downloading
+    /**
+     * The server that has the repository doesn't let the device read it.
+     */
+    case needsSignIn
+    /**
+     * Empty, and nothing is on its way.
+     */
+    case folderEmpty
+    /**
+     * Only another device has the code, and none that gives it is online.
+     */
+    case waitingForDevice
+    /**
+     * Files that aren't the project's repository.
+     */
+    case otherFiles
+    /**
+     * The folder lies in another project's repository. Chats can start.
+     */
+    case insideRepository
+    /**
+     * The download failed; it can be tried again.
+     */
+    case failed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SetupState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSetupState: FfiConverterRustBuffer {
+    typealias SwiftType = SetupState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SetupState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .ready
+        
+        case 2: return .downloading
+        
+        case 3: return .needsSignIn
+        
+        case 4: return .folderEmpty
+        
+        case 5: return .waitingForDevice
+        
+        case 6: return .otherFiles
+        
+        case 7: return .insideRepository
+        
+        case 8: return .failed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SetupState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .ready:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .downloading:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .needsSignIn:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .folderEmpty:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .waitingForDevice:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .otherFiles:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .insideRepository:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(8))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSetupState_lift(_ buf: RustBuffer) throws -> SetupState {
+    return try FfiConverterTypeSetupState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSetupState_lower(_ value: SetupState) -> RustBuffer {
+    return FfiConverterTypeSetupState.lower(value)
+}
+
+
+
 /**
  * The CLIs a peer can sign in, as apps see them.
  */
@@ -23435,6 +23639,30 @@ fileprivate struct FfiConverterOptionTypeNetworkView: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeNetworkView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeProjectSetup: FfiConverterRustBuffer {
+    typealias SwiftType = ProjectSetup?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeProjectSetup.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeProjectSetup.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

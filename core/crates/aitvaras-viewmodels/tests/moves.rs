@@ -2466,6 +2466,17 @@ async fn a_second_git_move_waits_while_one_is_arriving() {
         )
         .await
         .unwrap();
+    // Its code gets there by itself first.
+    let p: aitvaras_model::ProjectId = project.parse().unwrap();
+    eventually(|| {
+        let row = server
+            .store()
+            .read(|conn| aitvaras_store::project_code::get(conn, p));
+        let state = row.unwrap().map(|row| row.state);
+        state == Some(aitvaras_store::project_code::CodeState::Ready)
+            && server.dir.path().join("target/app.txt").exists()
+    })
+    .await;
     let first = chat_on(&mac, &project).await;
     let second = chat_on(&mac, &project).await;
     // The first one's Ready never arrives: it stays arriving there.

@@ -52,6 +52,8 @@ pub(crate) fn allows(message: &AppMessage) -> bool {
         | AppMessage::MoveOutcome { .. }
         | AppMessage::ClaimWorker { .. }
         | AppMessage::FetchMail { .. } => true,
+        // Only for a project the user put on that device; checked there.
+        AppMessage::CodeWanted { .. } => true,
         // Sync and read-only copies.
         AppMessage::OpsChanged
         | AppMessage::MirrorHeads { .. }

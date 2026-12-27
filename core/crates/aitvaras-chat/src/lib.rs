@@ -44,10 +44,10 @@ pub use local_models::{ServerModels, chosen as chosen_model, model_choice, unusa
 pub use network::{Network, Route, SystemNetwork};
 pub use service::{
     BRANCH_PREFIX, BackendSession, COMMIT_TOOL, CONTINUE_TEXT, Changes, ChatError, ChatService,
-    DISCARD_TOOL, Disagreement, Draft, FLAGGED, HandoverAnswer, HandoverCard, HandoverState, Live,
-    MAX_MESSAGE_BYTES, ModelState, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL, QueueHold, Returned,
-    Reviewing, RunningChat, SENSITIVE_TOOL, SendTiming, SensitiveQuestion, Sent, Sibling,
-    StartOptions, Stuck, StuckKind, ToolReview, TurnContext, Under, WorktreeRemoval,
+    CodeHere, DISCARD_TOOL, Disagreement, Draft, FLAGGED, HandoverAnswer, HandoverCard,
+    HandoverState, Live, MAX_MESSAGE_BYTES, ModelState, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL,
+    QueueHold, Returned, Reviewing, RunningChat, SENSITIVE_TOOL, SendTiming, SensitiveQuestion,
+    Sent, Sibling, StartOptions, Stuck, StuckKind, ToolReview, TurnContext, Under, WorktreeRemoval,
     backend_sessions, general_folder, handover_state, model_state, ordered_files, parse_agent,
     parse_backend, pin_choice, pin_default, short_id,
 };

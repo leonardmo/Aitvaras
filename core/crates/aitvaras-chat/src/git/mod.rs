@@ -12,7 +12,9 @@
 //! default hooks folder (read-only in the sandbox, D31) or a verified
 //! folder outside agent-writable project folders and worktrees.
 
+mod address;
 mod changes;
+mod clone;
 mod forge;
 mod hooks;
 mod worktree;
@@ -24,8 +26,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tokio::process::Command;
 use tokio::sync::OwnedMutexGuard;
 
+pub use address::RepoAddress;
 pub use changes::{
     BranchState, ChangedFile, FileChange, MAX_DIFF_BYTES, Status, check_branch_name,
+};
+pub use clone::{
+    CloneError, Contents, Staging, contents, foreign_repository, may_read, origin,
+    repository_around,
 };
 pub use forge::{Forge, ForgeKind, PullRequest};
 pub use hooks::{HookPolicy, HooksSnapshot};
