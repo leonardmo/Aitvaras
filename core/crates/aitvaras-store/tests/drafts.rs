@@ -150,6 +150,9 @@ fn a_new_subchats_draft_goes_with_its_parent() {
     assert!(peer.store.read(drafts::list).unwrap().is_empty());
 }
 
+/// A draft's row: kind, id, text, files, time and pick.
+type Stored = (String, Vec<u8>, String, String, i64, Option<String>);
+
 /// Filled drafts go through the rebuild unchanged.
 #[test]
 fn filled_drafts_survive_the_rebuild() {
@@ -161,10 +164,19 @@ fn filled_drafts_survive_the_rebuild() {
          ('project', x'00000000000000000000000000000002', 'two', '[]', 6, '{\"p\":1}')",
     )
     .unwrap();
-    let all = |conn: &rusqlite::Connection| -> Vec<(String, Vec<u8>, String, String, i64, Option<String>)> {
+    let all = |conn: &rusqlite::Connection| -> Vec<Stored> {
         conn.prepare("SELECT kind, id, text, attachments, updated_ms, pick FROM drafts ORDER BY id")
             .unwrap()
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap()
