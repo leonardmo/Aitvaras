@@ -44,6 +44,14 @@ use crate::title::{
     EditLabel, LabelEdit, has_title_text, local_name, name_prompt, parse_name, placeholder_title,
 };
 
+/// Aitvaras's own tools here that ask every time.
+pub(crate) fn tools_that_always_ask() -> impl Iterator<Item = aitvaras_model::ToolDefinition> {
+    changes::definitions()
+        .into_iter()
+        .chain([restricted::question_definition()])
+        .filter(|tool| tool.always_asks)
+}
+
 mod automation;
 mod changes;
 mod mail;
@@ -1008,6 +1016,7 @@ impl ChatService {
         self.store
             .write(move |ctx| {
                 ctx.ensure_general()?;
+                crate::grants::turn_off_useless(ctx)?;
                 // A Move this device was offering can't finish after a
                 // restart: the chat stays here, unfrozen.
                 moves::abort_offered(ctx)?;

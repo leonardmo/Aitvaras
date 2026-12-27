@@ -103,10 +103,10 @@ impl EditAudit {
             }
             commands += 1;
             for warning in warnings {
-                *counts.entry(*warning).or_default() += 1;
+                *counts.entry(warning.kind()).or_default() += 1;
             }
             if !warnings.is_empty() {
-                let labels: Vec<&str> = warnings.iter().map(|w| w.label()).collect();
+                let labels: Vec<_> = warnings.iter().map(|w| w.label()).collect();
                 flagged.push(format!("{}: {}", labels.join(", "), one_line(name, input)));
             }
         }

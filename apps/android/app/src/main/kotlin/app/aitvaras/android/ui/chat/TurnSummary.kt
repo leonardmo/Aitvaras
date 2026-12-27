@@ -95,7 +95,7 @@ private fun FactLine(fact: Fact) = Row(Modifier.semantics(mergeDescendants = tru
         RequestContent.visible(fact.text), Modifier.weight(1f, fill = false),
         color = when (fact.kind) {
             Fact.Kind.ALERT -> color
-            Fact.Kind.UNKNOWN, Fact.Kind.FILE, Fact.Kind.MEMORY -> T.Color.Text.secondary()
+            Fact.Kind.UNKNOWN, Fact.Kind.FILE, Fact.Kind.WARNED, Fact.Kind.MEMORY -> T.Color.Text.secondary()
             else -> T.Color.Text.primary()
         },
         // A path keeps its start and its name; the rest reads in full.
@@ -115,7 +115,7 @@ private fun symbolOf(kind: Fact.Kind): Int? = when (kind) {
     Fact.Kind.PASSED -> R.drawable.sym_check_circle
     Fact.Kind.FAILED -> R.drawable.sym_cancel
     Fact.Kind.UNKNOWN -> R.drawable.sym_help
-    Fact.Kind.ALERT -> R.drawable.sym_gpp_maybe
+    Fact.Kind.ALERT, Fact.Kind.WARNED -> R.drawable.sym_gpp_maybe
     // A ring, as a step still to do.
     Fact.Kind.OPEN -> null
     Fact.Kind.MEMORY -> R.drawable.sym_lightbulb

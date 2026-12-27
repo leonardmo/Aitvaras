@@ -16,6 +16,8 @@
 ^core/crates/aitvaras-agents/src/
 # The sandbox agents run in (D31)
 ^core/crates/aitvaras-sandbox/
+# The engine Aitvaras downloads and runs, and its models (#518)
+^core/crates/aitvaras-models/(engine|src/installed)/
 # The headless peer that listens on the network
 (^|/)aitvarasd/
 ^deploy/

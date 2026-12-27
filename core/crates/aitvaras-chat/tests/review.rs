@@ -332,6 +332,20 @@ async fn an_action_too_long_for_the_reviewer_is_a_card_unasked() {
     assert_eq!(agent.answers().len(), 1);
 }
 
+/// The rules read only a command's start, and the card shows only a few
+/// lines at first, so the card says it wasn't checked, in Ask as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_too_long_for_the_rules_says_so_in_ask() {
+    let (s, _fake, _chat, agent) = chat(Mode::Ask, Says::NoReviewer).await;
+    let command = format!("true {}\nrm -rf ~", "x".repeat(70_000));
+    request(&agent, "r1", "Bash", json!({ "command": command }));
+    let card = s.pending_card().await;
+    assert_eq!(
+        card.blocked.as_deref(),
+        Some(aitvaras_model::TOO_LONG_TO_REVIEW)
+    );
+}
+
 /// A project grant for the agent's shell never covers D30's fixed list or
 /// a command it can't read in Auto: they ask whatever was granted, and
 /// the reviewer never sees them, while an ordinary command still goes to
@@ -366,13 +380,20 @@ async fn a_shell_grant_never_covers_the_fixed_list() {
         let card = s.pending_card().await;
         assert_eq!(card.blocked, None, "{id}");
         assert_eq!(agent.answers().len(), before, "{id} ran by the grant");
+        // Such a card can't store another one either.
+        assert!(matches!(
+            s.engine
+                .approve(card.id, aitvaras_model::ApprovalScope::Project)
+                .await,
+            Err(aitvaras_policy::DecisionError::OnceOnly)
+        ));
         s.engine
-            .approve(card.id, aitvaras_model::ApprovalScope::Project)
+            .approve(card.id, aitvaras_model::ApprovalScope::Once)
             .await
             .unwrap();
         answered(&agent, before + 1).await;
     }
-    // A grant given on such a card covers nothing either.
+    // Allowed once, the same command asks again.
     request(
         &agent,
         "r6",

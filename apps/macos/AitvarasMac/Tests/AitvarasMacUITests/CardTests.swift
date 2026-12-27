@@ -16,7 +16,7 @@ final class CardTests: XCTestCase {
             "Bash", #"{"command":"npm test","description":"Run the tests","dangerouslyDisableSandbox":true}"#)
         XCTAssertEqual(content.title, "Run a command")
         XCTAssertEqual(content.command, "npm test")
-        XCTAssertEqual(content.reason, "Run the tests")
+        XCTAssertEqual(content.said, "Run the tests")
         XCTAssertEqual(content.detail, "dangerouslyDisableSandbox: true")
         XCTAssertFalse(content.risky)
     }
@@ -45,7 +45,7 @@ final class CardTests: XCTestCase {
         let content = request(title, detail, hosts: ["a.example.org"])
         XCTAssertEqual(content.title, "Run a command with access to a.example.org")
         XCTAssertEqual(content.command, "curl -O https://a.example.org/x")
-        XCTAssertEqual(content.reason, "The data set")
+        XCTAssertEqual(content.said, "The data set")
         XCTAssertEqual(content.detail, #"hosts: ["a.example.org"]"#)
         XCTAssertEqual(content.always, "Always allow this host")
         XCTAssertFalse(content.risky)
@@ -170,16 +170,18 @@ final class CardTests: XCTestCase {
         }
     }
 
-    /// A whole call the reviewer couldn't read is drawn in full.
+    /// A whole call the reviewer couldn't read is drawn in full once opened.
     func testAVeryLongCardIsMeasuredInFull() {
         for length in [4_000, 60_000, 250_000] {
             let line = "echo one more line of a long script\\n"
             let lines = length / line.count
             let content = CardContent(
                 request: request("Bash", "{\"command\":\"\(String(repeating: line, count: lines))\"}"), place: "", buttons: [])
-            let layout = RowLayout(parts: [.card(content, CardInputs())])
-            let height = layout.height(of: layout.parts[0], width: 700)
-            XCTAssertGreaterThan(height, CGFloat(lines) * 10)
+            let inputs = CardInputs()
+            let layout = RowLayout(parts: [.card(content, inputs)])
+            XCTAssertLessThan(layout.height(of: layout.parts[0], width: 700), 300)
+            inputs.showsAll = true
+            XCTAssertGreaterThan(layout.height(of: layout.parts[0], width: 700), CGFloat(lines) * 10)
         }
     }
 
@@ -251,6 +253,31 @@ final class CardTests: XCTestCase {
         XCTAssertNil(calm.stopped)
         XCTAssertEqual(calm.unreviewed, "Too long to check automatically.")
         XCTAssertNotEqual(note.tone, .risk)
+    }
+
+    /// Show all opens a long command in its row, which grows with it; the
+    /// warning shows before and after.
+    func testALongCommandOpensInItsRow() throws {
+        let command = (1...30).map { "step \($0)" }.joined(separator: "\n")
+        let input = try JSONSerialization.data(withJSONObject: ["command": command, "description": "Do it all"])
+        var toggled = 0
+        func layout(_ open: Bool) -> RowLayout {
+            TranscriptLayouts.layout(
+                .approval(
+                    request: "r", cardId: "c", tool: "Bash", summary: "", detail: String(decoding: input, as: UTF8.self),
+                    warnings: ["Deletes files"], canAllowForProject: false, answered: false, actionable: true,
+                    reviewing: nil, blocked: nil, unreviewed: nil),
+                actions: TranscriptActions(), expanded: open) { toggled += 1 }
+        }
+        XCTAssertGreaterThan(layout(true).height(width: 700), layout(false).height(width: 700) + 300)
+        guard case .card(let content, _) = layout(false).parts.first, case .request(let request) = content.body else {
+            return XCTFail("not a card")
+        }
+        XCTAssertEqual(request.shown(all: false).command, "step 1\nstep 2\nstep 3…")
+        XCTAssertEqual(request.warnings, ["Deletes files"])
+        XCTAssertEqual(content.title, "Run a command")
+        try XCTUnwrap(content.toggleAll)()
+        XCTAssertEqual(toggled, 1)
     }
 
     /// #543: the card says exactly what "Always allow" stores, even when the

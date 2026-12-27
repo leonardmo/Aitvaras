@@ -31,7 +31,7 @@ struct CardsSection: View {
                 let (content, inputs) = GallerySample.cards[index]
                 AskCard(content: content, inputs: inputs)
             }
-            ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil) { "8 of 8" }
+            ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil) { "11 of 11" }
         }
     }
 }
@@ -72,12 +72,17 @@ extension GallerySample {
             """)
         var first = request(
             "Bash", #"{"command":"npm run build && npm test","description":"Build the site and run its tests"}"#)
-        first.0.count = { "1 of 8" }
+        first.0.count = { "1 of 11" }
         return [
             first,
             request(
                 "Bash", #"{"command":"rm -rf target && git push --force","description":"Clean up and publish the branch"}"#,
                 ["Deletes files", "Rewrites git history"]),
+            // Cut after three lines; the warnings are about all of it.
+            request(
+                "Bash",
+                #"{"command":"ssh build.example 'cd site\nnpm ci\nnpm run build\nnpm test\nrm -r old-site'","description":"Build the site where it will run"}"#,
+                ["Deletes files", "Runs on another computer: build.example"]),
             request("run_outside_sandbox", #"{"command":"npm install","reason":"The tests need the network"}"#, always: false),
             // One command on Pi (#543): the button and the note name what is stored.
             (CardContent(

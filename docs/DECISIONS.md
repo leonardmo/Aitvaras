@@ -504,6 +504,11 @@ format (UUIDv7) and ownership and version fields from the start.
   the mark, so changing a mark or a mode never drops a grant. When a server
   changes a tool, only that tool loses its grant, and a "read" mark goes
   back to "change" until the user confirms it.
+- **Always allow shows only where it works.** A call that asks every time is
+  answered once, and the core refuses to store anything else for it. Entries
+  that let nothing run, stored before this rule or made useless by a later one,
+  are turned off when the core starts. So a click that did nothing never
+  becomes a permission when a later version asks less.
 - An agent CLI's tool has no definition Aitvaras can see, so Always allow
   covers that tool by name in the project (all of `claude.Bash`, say), not
   one command. Narrower grants push people to Full access or to clicking
@@ -566,8 +571,8 @@ format (UUIDv7) and ownership and version fields from the start.
 People who can't read shell commands still get approval cards, so each
 command comes with something they can judge.
 - **Warnings** come from fixed local rules: deletes files, runs something
-  downloaded, works outside the project folder, uses admin rights, rewrites
-  git history, sends data out. They're free and instant and show everywhere,
+  downloaded, works outside the project folder, runs on another computer, uses
+  admin rights, rewrites git history, sends data out. They're free and instant and show everywhere,
   in every mode, including Full access: on cards, on command rows and in the
   activity log.
 - **In Auto, warnings inform and the reviewer decides (D33).** A warning

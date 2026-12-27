@@ -51,6 +51,7 @@ import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.Surfaces
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
@@ -90,6 +91,8 @@ fun AskCard(
     ready: Boolean = true,
     /** Its head opens the chat it belongs to. */
     open: (() -> Unit)? = null,
+    /** The agent's reason: the largest text, always marked as the agent's (D19). */
+    said: String? = null,
     body: (@Composable () -> Unit)? = null,
 ) {
     LaunchedEffect(inputs.sent) {
@@ -112,8 +115,15 @@ fun AskCard(
             CardTile(symbol, tone)
             val count = LocalCardCount.current
             Column(Modifier.weight(1f)) {
-                Text(title, Modifier.semantics { heading() }, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold))
-                if (!subtitle.isNullOrEmpty()) Text(subtitle, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                if (said != null) {
+                    Text(
+                        listOf(title, subtitle.orEmpty()).filter { it.isNotEmpty() }.joinToString(". "), Modifier.semantics { heading() },
+                        color = if (tone == CardTone.Risk) T.Color.Risk.text() else T.Color.Text.secondary(), style = TypeRole.Footnote.style(T.FontWeight.medium),
+                    )
+                    Text("“$said”", color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold))
+                    Text("In the agent's words, not checked", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                } else Text(title, Modifier.semantics { heading() }, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold))
+                if (said == null && !subtitle.isNullOrEmpty()) Text(subtitle, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
             if (count != null) Text(count, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().steady())
         }
@@ -182,7 +192,7 @@ private fun Answers(buttons: List<CardButton>, inputs: CardInputs, ready: Boolea
 
 /** The exact request: the command in a terminal, the rest in a well, what makes it risky at the edges. */
 @Composable
-fun RequestBody(request: RequestContent) {
+fun RequestBody(request: RequestContent, showsAll: Boolean = false, toggleAll: () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch))) {
         request.stopped?.let { RiskLine(R.drawable.sym_back_hand, "The reviewer stopped this: $it", "The reviewer stopped this: $it") }
         request.unreviewed?.let { NoteLine(R.drawable.sym_visibility, it) }
@@ -192,13 +202,14 @@ fun RequestBody(request: RequestContent) {
             // It wraps instead of scrolling: nothing the user decides about may sit off-screen.
             SelectionContainer {
                 Column(Modifier.fillMaxWidth().then(well).padding(horizontal = 14.dp, vertical = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-                    request.command?.let { line ->
+                    request.shown(showsAll).first?.let { line ->
                         Text(command(line), style = monoText(CODE))
                     }
                     request.detail?.let { Text(it, color = if (terminal) T.Color.Text.terminal() else T.Color.Text.primary(), style = monoText(CODE)) }
                 }
             }
         }
+        request.more?.let { LineButton(if (showsAll) "Show less" else it, Modifier.fillMaxWidth().background(T.Color.Surface.cardWell()), toggleAll) }
         if (request.warnings.isNotEmpty()) {
             val text = request.warnings.joinToString(", ")
             RiskLine(R.drawable.sym_gpp_maybe, text, "Careful: $text")

@@ -25,6 +25,7 @@ pub mod caches;
 mod edit_audit;
 mod gateway;
 pub mod git;
+mod grants;
 pub mod handover;
 mod launcher;
 mod local_models;

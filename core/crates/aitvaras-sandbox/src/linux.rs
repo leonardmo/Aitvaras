@@ -40,7 +40,8 @@
 //!   project is the home folder), everything beside them can. A file where
 //!   such a folder would be is like the files beside it.
 //! - **TCP:** Landlock allows connecting only to the proxy's port and
-//!   binding nothing. It filters by port, not address, so a server
+//!   binding nothing; a server ([`Network::Serve`]) may bind its one port
+//!   and connect nowhere. It filters by port, not address, so a server
 //!   elsewhere listening on that same port is reachable too (D31 notes the
 //!   gap).
 //! - **Unix sockets:** seccomp refuses them (unnamed pairs still work): one
@@ -609,10 +610,13 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
             .add_rule(PathBeneath::new(fd, access))
             .map_err(|e| fail(&e))?;
     }
-    if let Network::Proxy { port } = policy.network {
-        created = created
-            .add_rule(NetPort::new(port, AccessNet::ConnectTcp))
-            .map_err(|e| fail(&e))?;
+    let port = match policy.network {
+        Network::Off => None,
+        Network::Proxy { port } => Some(NetPort::new(port, AccessNet::ConnectTcp)),
+        Network::Serve { port } => Some(NetPort::new(port, AccessNet::BindTcp)),
+    };
+    if let Some(port) = port {
+        created = created.add_rule(port).map_err(|e| fail(&e))?;
     }
     let status = created.restrict_self().map_err(|e| fail(&e))?;
     if status.ruleset != RulesetStatus::FullyEnforced || !status.no_new_privs {

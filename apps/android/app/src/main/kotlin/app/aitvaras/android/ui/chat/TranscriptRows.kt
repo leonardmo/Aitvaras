@@ -206,8 +206,8 @@ fun RequestCard(
         // Never "once" where the answer holds for longer.
         add(CardButton(if (forChat) "Allow in this chat" else if (conversation) "Allow between chats" else "Allow once", ButtonKind.Primary) { approve(false) })
     },
-    inputs, open = open,
-) { RequestBody(request) }
+    inputs, open = open, said = request.shown(inputs.showsAll).second,
+) { RequestBody(request, inputs.showsAll) { inputs.showsAll = !inputs.showsAll } }
 
 /** "Reviewing, quick check 0:03", counting up. */
 @Composable
