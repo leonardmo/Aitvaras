@@ -546,6 +546,22 @@ pub fn follow(
     Ok(())
 }
 
+/// The user changed only the chat's effort: the project's next chats start
+/// with it, on whatever model the project remembers.
+pub fn remember_effort(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
+    let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    let offered = crate::accounts::split(&chat.agent)
+        .is_some_and(|(kind, _)| aitvaras_model::settings::AGENTS.contains(&kind));
+    if chat.user_started && !chat.model.is_empty() && offered {
+        ctx.remember_choice(
+            chat.project,
+            aitvaras_model::settings::id::CHATS_EFFORT,
+            &chat.effort,
+        )?;
+    }
+    Ok(())
+}
+
 /// The kind each chat follows; chats on one version aren't in it.
 pub fn followed(
     conn: &Connection,

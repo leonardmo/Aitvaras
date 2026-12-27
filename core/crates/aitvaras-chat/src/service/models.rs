@@ -265,8 +265,17 @@ impl ChatService {
             true => self.kind_of(&backend, &model).await,
             false => String::new(),
         };
+        let same = record.user_started && model == record.model;
         self.store
             .write(move |ctx| {
+                if same {
+                    // The model wasn't chosen again, so it isn't what the
+                    // project's next chats start with: a chat the user
+                    // keeps on a version would make that version theirs.
+                    chats::set_model(ctx, chat, &model, &effort, false)?;
+                    chats::follow(ctx, chat, &kind, false)?;
+                    return chats::remember_effort(ctx, chat);
+                }
                 chats::set_model(ctx, chat, &model, &effort, true)?;
                 chats::follow(ctx, chat, &kind, true)
             })

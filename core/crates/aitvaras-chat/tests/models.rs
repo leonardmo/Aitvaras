@@ -666,6 +666,20 @@ async fn another_effort_keeps_the_offer_and_the_projects_kind() {
     let offer = s.service.newer_model(chat).await.unwrap();
     assert_eq!(offer.map(|model| model.id).as_deref(), Some("big-2"));
     assert_eq!(remembered(&s), "big");
+
+    // Also for a chat kept on its version, or one from before kinds: the
+    // version isn't what the project's next chats start with.
+    s.service.keep_model(chat).await.unwrap();
+    s.service.set_model(chat, "big-1", "low").await.unwrap();
+    assert_eq!(s.chat(chat).effort, "low");
+    assert_eq!(remembered(&s), "big");
+    assert!(s.service.newer_model(chat).await.unwrap().is_none());
+    let effort = s
+        .store
+        .read(|conn| aitvaras_store::settings::new_chat_defaults(conn, ProjectId::GENERAL))
+        .unwrap()
+        .effort;
+    assert_eq!(effort, "low", "the effort is still the project's");
 }
 
 /// A chat that follows a kind and loses its version goes to the kind's

@@ -520,7 +520,7 @@ struct ModelColumns: View {
             title: model.name,
             detail: [model.description, size.map { "\($0) tokens of context" }].compactMap { $0 }
                 .filter { !$0.isEmpty }.joined(separator: ". "),
-            selected: isChosen && choice.model == model.id,
+            selected: isChosen && list.holding(choice.model)?.id == model.id,
             trailing: size.map { AnyView(note($0).monospacedDigit()) }
         ) {
             let base = isChosen

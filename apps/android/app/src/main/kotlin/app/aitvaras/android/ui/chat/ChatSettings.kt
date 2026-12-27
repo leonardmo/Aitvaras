@@ -292,7 +292,8 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
         {
             session.act {
                 core.setChatModel(chat.id, row.model, it)
-                session.remember(row.projectId, row.agent, row.model, it)
+                // Only the effort: the chat's model wasn't chosen again, and may be a version it was kept on (#637).
+                session.remember(row.projectId, effort = it)
             }
         },
         {

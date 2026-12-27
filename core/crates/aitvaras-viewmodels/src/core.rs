@@ -3466,6 +3466,9 @@ async move {
             }
         }
         // A device without the CLIs (a phone) picks from another's list.
+        // Where the devices that list the model don't agree on its kind,
+        // it stays the version that was picked.
+        let mut kinds = std::collections::BTreeSet::new();
         if let Some(mesh) = self.link.get() {
             for device in mesh.client.paired() {
                 for kind in [
@@ -3474,12 +3477,15 @@ async move {
                 ] {
                     let offered = mesh.client.offered(&device, kind);
                     if let Some(info) = offered.models.iter().find(|info| info.id == model) {
-                        return info.kind().unwrap_or(model).to_owned();
+                        kinds.insert(info.kind().unwrap_or(model).to_owned());
                     }
                 }
             }
         }
-        model.to_owned()
+        match (kinds.pop_first(), kinds.is_empty()) {
+            (Some(kind), true) => kind,
+            _ => model.to_owned(),
+        }
     }
 
     pub fn subscribe_approvals(&self, listener: Arc<dyn ApprovalsListener>) -> Subscription {
