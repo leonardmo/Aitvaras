@@ -63,3 +63,25 @@ struct LocalModelNotice: View {
         }
     }
 }
+
+/// On top of the editor while the chat's CLI names a newer model of the
+/// kind the chat follows (#637; composer.md, "Newer model").
+struct NewerModelNotice: View {
+    /// The newer model's name, and the chat's own.
+    let newer: String
+    let current: String
+    let switchTo: () -> Void
+    let keep: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
+            Text("\(newer) is available.")
+                .font(.aitvaras(.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button("Keep \(current)", action: keep).buttonStyle(.aitvaras(.plain, size: .sm))
+            Button("Switch to \(newer)", action: switchTo).buttonStyle(.aitvaras(.secondary, size: .sm))
+        }
+    }
+}

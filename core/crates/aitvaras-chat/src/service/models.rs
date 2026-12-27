@@ -1,7 +1,7 @@
 //! The model and effort each chat runs with (#282). The lists come from
 //! the CLIs on this device; a chat stores a concrete model from them.
 
-use aitvaras_agents::models::{ModelInfo, effort_for, safe_value};
+use aitvaras_agents::models::{ModelInfo, effort_for, newest, safe_value};
 
 use super::*;
 use crate::launcher::Offer;
@@ -77,6 +77,28 @@ pub fn pin_default(
     pin_choice(kind, models, model, effort)
         .or_else(|_| pin_choice(kind, models, "", effort))
         .unwrap_or_default()
+}
+
+/// The model `kind` names in `models` now, when a chat that follows `kind`
+/// runs on another one (#637).
+pub fn newer<'a>(model: &str, kind: &str, models: &'a [ModelInfo]) -> Option<&'a ModelInfo> {
+    if kind.is_empty() || model.is_empty() {
+        return None;
+    }
+    newest(models, kind).filter(|info| info.id != model)
+}
+
+/// What `chat`, which follows `kind`, offers to switch to. Nothing while
+/// another agent waits for its turn: the chip is about that then.
+pub fn newer_for<'a>(
+    chat: &aitvaras_store::chats::ChatRecord,
+    kind: &str,
+    models: &'a [ModelInfo],
+) -> Option<&'a ModelInfo> {
+    if chat.switch_pending() {
+        return None;
+    }
+    newer(&chat.model, kind, models)
 }
 
 /// The state of a chat's stored model against `models`.
@@ -232,8 +254,71 @@ impl ChatService {
         let backend = parse_backend(&record.agent)?;
         let (model, effort) = self.pin(&backend, model, effort).await?;
         self.check_restricted(chat, &backend, &model).await?;
+        let kind = match record.user_started {
+            // Only the effort changes: the chat follows what it followed,
+            // also when its CLI names a newer model so by now. The user
+            // ends that with Keep, not by touching the effort.
+            true if model == record.model => {
+                self.read(move |store| store.read(|conn| chats::model_kind(conn, chat)))
+                    .await?
+            }
+            true => self.kind_of(&backend, &model).await,
+            false => String::new(),
+        };
+        let same = record.user_started && model == record.model;
         self.store
-            .write(move |ctx| chats::set_model(ctx, chat, &model, &effort, true))
+            .write(move |ctx| {
+                if same {
+                    // The model wasn't chosen again, so it isn't what the
+                    // project's next chats start with: a chat the user
+                    // keeps on a version would make that version theirs.
+                    chats::set_model(ctx, chat, &model, &effort, false)?;
+                    chats::follow(ctx, chat, &kind, false)?;
+                    return chats::remember_effort(ctx, chat);
+                }
+                chats::set_model(ctx, chat, &model, &effort, true)?;
+                chats::follow(ctx, chat, &kind, true)
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// The kind a choice of `model` follows on `backend` (#637): the name
+    /// its CLI offers it under as the newest of a kind now. Empty: one
+    /// version, a local model, or a CLI that listed nothing.
+    pub(super) async fn kind_of(&self, backend: &Backend, model: &str) -> String {
+        if model.is_empty() || self.local(backend).is_some() {
+            return String::new();
+        }
+        let models = self.agent_models(backend.clone()).await.unwrap_or_default();
+        models
+            .iter()
+            .find(|info| info.id == model)
+            .and_then(ModelInfo::kind)
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// The newer model a chat that follows a kind could switch to: the one
+    /// its CLI names so now, when that is no longer the chat's own. `None`
+    /// for a chat on one version, while another agent waits for its turn,
+    /// and where the CLI's list doesn't have it.
+    pub async fn newer_model(&self, chat: ChatId) -> Result<Option<ModelInfo>, ChatError> {
+        let record = self.record(chat).await?;
+        let kind = self
+            .read(move |store| store.read(|conn| chats::model_kind(conn, chat)))
+            .await?;
+        let backend = parse_backend(&record.agent)?;
+        let models = self.agent_models(backend).await?;
+        Ok(newer_for(&record, &kind, &models).cloned())
+    }
+
+    /// The user keeps the chat on its version: it follows no kind any more,
+    /// so nothing newer is offered. What the project remembers stays.
+    pub async fn keep_model(&self, chat: ChatId) -> Result<(), ChatError> {
+        self.record(chat).await?;
+        self.store
+            .write(move |ctx| chats::follow(ctx, chat, "", false))
             .await?;
         Ok(())
     }
@@ -267,10 +352,27 @@ impl ChatService {
                 "Choose a replacement model for this subchat before sending.".into(),
             ));
         }
-        let (model, effort) = pin_default(kind, &models, "", &record.effort);
+        // The newest of the kind the chat followed, where its CLI still
+        // names one (#637); else the CLI's default model.
+        let followed = self
+            .read(move |store| store.read(|conn| chats::model_kind(conn, chat)))
+            .await?;
+        let (model, effort, followed) = match newest(&models, &followed) {
+            Some(info) if !followed.is_empty() => {
+                let (model, effort) = pin_choice(kind, &models, &info.id, &record.effort)?;
+                (model, effort, followed)
+            }
+            _ => {
+                let (model, effort) = pin_default(kind, &models, "", &record.effort);
+                (model, effort, String::new())
+            }
+        };
         self.check_restricted(chat, &backend, &model).await?;
         self.store
-            .write(move |ctx| chats::set_model(ctx, chat, &model, &effort, false))
+            .write(move |ctx| {
+                chats::set_model(ctx, chat, &model, &effort, false)?;
+                chats::follow(ctx, chat, &followed, false)
+            })
             .await?;
         Ok(())
     }

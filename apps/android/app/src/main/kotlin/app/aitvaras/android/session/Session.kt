@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.selected
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.ui.chat.holding
 import app.aitvaras.android.ui.chats.ChatOnDevice
 import app.aitvaras.android.ui.chats.DeviceChats
 import app.aitvaras.android.ui.chats.Reach
@@ -348,7 +349,7 @@ class Session(
     fun modelName(here: PairedDevice, choice: WorkerChoice): String? {
         val device = devices.firstOrNull { it.id == choice.device } ?: here.takeIf { choice.device == "local" } ?: return null
         LocalModels.of(device, choice.agent, choice.model)?.let { return it.name }
-        return runCatching { device.core.agentModels(choice.agent) }.getOrDefault(emptyList()).firstOrNull { it.id == choice.model }?.name
+        return runCatching { device.core.agentModels(choice.agent) }.getOrDefault(emptyList()).holding(choice.model)?.name
     }
 
     /** Opens a chat known only by its id. */

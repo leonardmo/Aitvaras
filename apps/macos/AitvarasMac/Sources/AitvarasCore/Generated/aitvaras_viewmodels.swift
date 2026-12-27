@@ -6955,6 +6955,12 @@ public struct ChatModel: Equatable, Hashable {
      * Listed under "More" (older or less common models).
      */
     public var more: Bool
+    /**
+     * The name its CLI offers it under as the newest of a kind (#637). A
+     * default model in the settings is kept as this name, so an app finds
+     * a setting's model by its id or by this.
+     */
+    public var kind: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6970,7 +6976,12 @@ public struct ChatModel: Equatable, Hashable {
          */isDefault: Bool, 
         /**
          * Listed under "More" (older or less common models).
-         */more: Bool) {
+         */more: Bool, 
+        /**
+         * The name its CLI offers it under as the newest of a kind (#637). A
+         * default model in the settings is kept as this name, so an app finds
+         * a setting's model by its id or by this.
+         */kind: String? = nil) {
         self.id = id
         self.name = name
         self.description = description
@@ -6978,6 +6989,7 @@ public struct ChatModel: Equatable, Hashable {
         self.defaultEffort = defaultEffort
         self.isDefault = isDefault
         self.more = more
+        self.kind = kind
     }
 
     
@@ -7002,7 +7014,8 @@ public struct FfiConverterTypeChatModel: FfiConverterRustBuffer {
                 efforts: FfiConverterSequenceString.read(from: &buf), 
                 defaultEffort: FfiConverterOptionString.read(from: &buf), 
                 isDefault: FfiConverterBool.read(from: &buf), 
-                more: FfiConverterBool.read(from: &buf)
+                more: FfiConverterBool.read(from: &buf), 
+                kind: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -7014,6 +7027,7 @@ public struct FfiConverterTypeChatModel: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.defaultEffort, into: &buf)
         FfiConverterBool.write(value.isDefault, into: &buf)
         FfiConverterBool.write(value.more, into: &buf)
+        FfiConverterOptionString.write(value.kind, into: &buf)
     }
 }
 
@@ -7290,6 +7304,12 @@ public struct ChatSummary: Equatable, Hashable {
      * other chat and in a copy.
      */
     public var modeLimit: ChatMode?
+    /**
+     * The chat follows a kind of model ("the newest Opus") and its CLI
+     * names a newer one so now: the composer offers "Switch to" and
+     * "Keep" (#637). An older peer sends none.
+     */
+    public var newerModel: NewerModel?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7366,7 +7386,12 @@ public struct ChatSummary: Equatable, Hashable {
         /**
          * The highest mode a subchat can have now: its parent's. `None` in any
          * other chat and in a copy.
-         */modeLimit: ChatMode? = nil) {
+         */modeLimit: ChatMode? = nil, 
+        /**
+         * The chat follows a kind of model ("the newest Opus") and its CLI
+         * names a newer one so now: the composer offers "Switch to" and
+         * "Keep" (#637). An older peer sends none.
+         */newerModel: NewerModel? = nil) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -7395,6 +7420,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.stuck = stuck
         self.parent = parent
         self.modeLimit = modeLimit
+        self.newerModel = newerModel
     }
 
     
@@ -7440,7 +7466,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 proposalWaits: FfiConverterBool.read(from: &buf), 
                 stuck: FfiConverterOptionTypeStuckKind.read(from: &buf), 
                 parent: FfiConverterOptionString.read(from: &buf), 
-                modeLimit: FfiConverterOptionTypeChatMode.read(from: &buf)
+                modeLimit: FfiConverterOptionTypeChatMode.read(from: &buf), 
+                newerModel: FfiConverterOptionTypeNewerModel.read(from: &buf)
         )
     }
 
@@ -7473,6 +7500,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterOptionTypeStuckKind.write(value.stuck, into: &buf)
         FfiConverterOptionString.write(value.parent, into: &buf)
         FfiConverterOptionTypeChatMode.write(value.modeLimit, into: &buf)
+        FfiConverterOptionTypeNewerModel.write(value.newerModel, into: &buf)
     }
 }
 
@@ -11467,6 +11495,69 @@ public func FfiConverterTypeNewProject_lift(_ buf: RustBuffer) throws -> NewProj
 #endif
 @Sendable public func FfiConverterTypeNewProject_lower(_ value: NewProject) -> RustBuffer {
     return FfiConverterTypeNewProject.lower(value)
+}
+
+
+/**
+ * The newer model a chat could switch to (#637).
+ */
+public struct NewerModel: Equatable, Hashable {
+    /**
+     * What `set_chat_model` takes.
+     */
+    public var id: String
+    public var name: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * What `set_chat_model` takes.
+         */id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NewerModel: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNewerModel: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NewerModel {
+        return
+            try NewerModel(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NewerModel, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewerModel_lift(_ buf: RustBuffer) throws -> NewerModel {
+    return try FfiConverterTypeNewerModel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNewerModel_lower(_ value: NewerModel) -> RustBuffer {
+    return FfiConverterTypeNewerModel.lower(value)
 }
 
 
@@ -24201,6 +24292,30 @@ fileprivate struct FfiConverterOptionTypeNetworkView: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeNetworkView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeNewerModel: FfiConverterRustBuffer {
+    typealias SwiftType = NewerModel?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNewerModel.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNewerModel.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

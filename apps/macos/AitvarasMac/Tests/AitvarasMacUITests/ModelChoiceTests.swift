@@ -242,6 +242,20 @@ final class ModelChoiceTests: XCTestCase {
         XCTAssertFalse(ModelChoice(agent: .claudeCode, model: "big", effort: "").holdsSend(in: list, reachable: true))
     }
 
+    /// #637: a project's fixed model is kept as the name its CLI offers the
+    /// newest of a kind under. The page finds its model, and a chat's id
+    /// comes first.
+    func testADefaultModelIsFoundByItsKind() {
+        var newest = model("opus-6", efforts: ["low", "high"])
+        newest.kind = "opus"
+        let models = [newest, model("opus-5")]
+        let fixed = ModelChoice(agent: .claudeCode, model: "opus", effort: "high")
+        XCTAssertFalse(fixed.isRetired(in: models))
+        XCTAssertEqual(models.holding("opus")?.id, "opus-6")
+        XCTAssertEqual(models.holding("opus-5")?.id, "opus-5")
+        XCTAssertNil(models.holding("sonnet"))
+    }
+
     func testARetiredModel() {
         let choice = ModelChoice(agent: .claudeCode, model: "old", effort: "")
         XCTAssertTrue(choice.isRetired(in: list))

@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -291,7 +292,8 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
         {
             session.act {
                 core.setChatModel(chat.id, row.model, it)
-                session.remember(row.projectId, row.agent, row.model, it)
+                // Only the effort: the chat's model wasn't chosen again, and may be a version it was kept on (#637).
+                session.remember(row.projectId, effort = it)
             }
         },
         {
@@ -362,7 +364,13 @@ private fun rememberModels(settings: RunSettings): Result<List<ChatModel>> = rem
     if (own.isNotEmpty() || device == null || agent == null || agent == ChatAgent.PI) Result.success(own) else runCatching { device.core.agentModels(agent) }
 }
 
-private fun RunSettings.chosen(models: List<ChatModel>) = models.firstOrNull { it.id == model } ?: models.firstOrNull { it.isDefault }.takeIf { model.isEmpty() }
+private fun RunSettings.chosen(models: List<ChatModel>) = models.holding(model) ?: models.firstOrNull { it.isDefault }.takeIf { model.isEmpty() }
+
+/**
+ * The model a stored value means: a chat holds a model's id, a default in the settings the name its CLI offers
+ * the newest of a kind under (#637), which is another model after an update.
+ */
+internal fun List<ChatModel>.holding(value: String): ChatModel? = firstOrNull { it.id == value } ?: firstOrNull { it.kind == value }
 
 /** What answers, in its parts. Without a model list the model is the agent. */
 private class ModelWords(val model: String, val account: String?, val effort: String?)
@@ -624,6 +632,18 @@ internal fun LocalModelNotice(read: () -> Unit) = Row(
     LineButton("Got It", onClick = read)
 }
 
+/** Above the text field while the chat's CLI names a newer model of the kind the chat follows (#637; composer.md, "Newer model"). */
+@Composable
+internal fun NewerModelNotice(newer: String, current: String, switch: () -> Unit, keep: () -> Unit) = Column(
+    Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md),
+) {
+    Text("$newer is available.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+    Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
+        LineButton("Switch to $newer", onClick = switch)
+        LineButton("Keep $current", onClick = keep)
+    }
+}
+
 /** Two or three beside each other; more than that below each other. */
 @Composable
 private fun <Value> Choice(options: List<Option<Value>>, chosen: Value, pick: (Value) -> Unit) =
@@ -679,6 +699,12 @@ private fun Models(settings: RunSettings, result: Result<List<ChatModel>>) {
         }
         if (shown.size < models.size) Box(Modifier.padding(start = 6.dp)) { LineButton("More models") { all = true } }
     }
+    // A newer model this device can't offer, and why (#637).
+    val notes by produceState(emptyList<String>(), settings.device, settings.agent) {
+        val agent = settings.agent
+        value = if (agent == null || agent == ChatAgent.PI) emptyList() else runCatching { settings.device?.core?.modelUpdateNotes(agent) }.getOrNull().orEmpty()
+    }
+    for (note in notes) LocalNote(note)
     val efforts = model?.efforts.orEmpty()
     if (efforts.isEmpty()) return
     val chosen = settings.effort.ifEmpty { model?.defaultEffort.orEmpty() }

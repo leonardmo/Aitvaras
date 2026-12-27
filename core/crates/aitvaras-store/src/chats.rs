@@ -496,8 +496,9 @@ pub fn set_model(
     chosen: bool,
 ) -> Result<(), StoreError> {
     let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    // Who follows a kind says so afterwards ([`follow`]).
     ctx.conn().execute(
-        "UPDATE chats SET model = ?2, effort = ?3 WHERE id = ?1",
+        "UPDATE chats SET model = ?2, effort = ?3, model_kind = '' WHERE id = ?1",
         params![id.as_bytes().as_slice(), model, effort],
     )?;
     let offered = crate::accounts::split(&chat.agent)
@@ -513,6 +514,82 @@ pub fn set_model(
     ctx.changed(Change::Chats);
     ctx.changed(Change::Chat(id));
     Ok(())
+}
+
+/// The chat's model is the newest of `kind` and follows it (#637): the chat
+/// keeps the model, and offers the newer one when the CLI names another so.
+/// `chosen`: the user picked it, so the project's next chats start on
+/// whatever the CLI names so then. An empty `kind` keeps the chat on its
+/// version and leaves what the project remembers.
+pub fn follow(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    kind: &str,
+    chosen: bool,
+) -> Result<(), StoreError> {
+    let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    ctx.conn().execute(
+        "UPDATE chats SET model_kind = ?2 WHERE id = ?1",
+        params![id.as_bytes().as_slice(), kind],
+    )?;
+    let offered = crate::accounts::split(&chat.agent)
+        .is_some_and(|(kind, _)| aitvaras_model::settings::AGENTS.contains(&kind));
+    if chosen && chat.user_started && !kind.is_empty() && !chat.model.is_empty() && offered {
+        ctx.remember_choice(
+            chat.project,
+            aitvaras_model::settings::id::CHATS_MODEL,
+            kind,
+        )?;
+    }
+    ctx.changed(Change::Chats);
+    ctx.changed(Change::Chat(id));
+    Ok(())
+}
+
+/// The user changed only the chat's effort: the project's next chats start
+/// with it, on whatever model the project remembers.
+pub fn remember_effort(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
+    let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    let offered = crate::accounts::split(&chat.agent)
+        .is_some_and(|(kind, _)| aitvaras_model::settings::AGENTS.contains(&kind));
+    if chat.user_started && !chat.model.is_empty() && offered {
+        ctx.remember_choice(
+            chat.project,
+            aitvaras_model::settings::id::CHATS_EFFORT,
+            &chat.effort,
+        )?;
+    }
+    Ok(())
+}
+
+/// The kind each chat follows; chats on one version aren't in it.
+pub fn followed(
+    conn: &Connection,
+) -> Result<std::collections::HashMap<ChatId, String>, StoreError> {
+    let mut statement = conn.prepare("SELECT id, model_kind FROM chats WHERE model_kind != ''")?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut kinds = std::collections::HashMap::new();
+    for row in rows {
+        let (id, kind) = row?;
+        if let Some(id) = ChatId::from_slice(&id) {
+            kinds.insert(id, kind);
+        }
+    }
+    Ok(kinds)
+}
+
+/// The kind `id` follows; empty: one version.
+pub fn model_kind(conn: &Connection, id: ChatId) -> Result<String, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT model_kind FROM chats WHERE id = ?1",
+            [id.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_default())
 }
 
 /// The chat has no name yet: its turns offer the label tool until one of

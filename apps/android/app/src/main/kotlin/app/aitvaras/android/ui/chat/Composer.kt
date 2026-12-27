@@ -99,6 +99,16 @@ fun Composer(session: Session, chat: OpenChat) {
     var choosing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         if (session.showsLocalModelWarning && summary?.agent == ChatAgent.PI) LocalModelNotice(session::readLocalModelWarning)
+        summary?.newerModel?.let { newer ->
+            NewerModelNotice(
+                newer.name,
+                remember(device, summary.agent, summary.model) {
+                    summary.agent?.let { agent -> runCatching { device.core.agentModels(agent) }.getOrNull()?.firstOrNull { it.id == summary.model }?.name }
+                } ?: summary.model,
+                { session.act { device.core.setChatModel(chat.id, newer.id, summary.effort) } },
+                { session.act { device.core.keepChatModel(chat.id) } },
+            )
+        }
         Notes(session, chat, device)
         val subchats = chat.subchats.rows
         val opened = rememberChatSet(ChatSet.OPEN_STRIP)

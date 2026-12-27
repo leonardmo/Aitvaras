@@ -327,3 +327,44 @@ async fn notifications_follow_the_users_switches() {
     assert_eq!(silent, [false, true], "and none for the third");
     core.shutdown().await;
 }
+
+/// #637: a project's fixed model is kept as the name its CLI offers the
+/// newest model of a kind under. The list an app picks from names that
+/// kind per model, so the project page finds the setting's model again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_default_model_is_found_again_in_the_list() {
+    let h = open().await;
+    let project = h.core.create_project("Thesis").await.unwrap();
+    let models = serde_json::json!([
+        { "id": "big-1", "aliases": ["big"], "name": "Big 1", "more": false, "description": "", "efforts": [], "default_effort": null, "default": false },
+        { "id": "old-1", "aliases": [], "name": "Old 1", "more": true, "description": "", "efforts": [], "default_effort": null, "default": false },
+    ])
+    .to_string();
+    h.core
+        .store()
+        .write(move |ctx| aitvaras_store::agent_models::save(ctx, "claude", "", &models))
+        .await
+        .unwrap();
+    let listed = h
+        .core
+        .agent_models(aitvaras_viewmodels::chats::ChatAgent::ClaudeCode)
+        .await
+        .unwrap();
+    for (picked, kept) in [("big-1", "big"), ("old-1", "old-1")] {
+        let value = serde_json::Value::from(picked).to_string();
+        h.core
+            .set_setting(id::PROJECT_MODEL, Some(&project.id), Some(&value), None)
+            .await
+            .unwrap();
+        let rows = fresh(&h, Some(&project.id)).await;
+        let row = rows.iter().find(|row| row.id == id::PROJECT_MODEL).unwrap();
+        let stored: String = serde_json::from_str(&row.value_json).unwrap();
+        assert_eq!(stored, kept);
+        let found: Vec<_> = listed
+            .iter()
+            .filter(|model| model.id == stored || model.kind.as_deref() == Some(&stored))
+            .map(|model| model.id.as_str())
+            .collect();
+        assert_eq!(found, [picked]);
+    }
+}
