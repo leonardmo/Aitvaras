@@ -375,3 +375,16 @@ async fn only_a_brief_of_the_parent_wakes_it() {
         assert_eq!(p.reports()[0].draft.kind, kind, "{by_user}");
     }
 }
+
+/// Add an Hour in the parent counts for the running turn of its subchat too.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_hour_more_in_the_parent_reaches_a_running_subchat() {
+    let p = pair(Mode::Ask).await;
+    p.s.service.set_full_access(p.parent, false).await.unwrap();
+    p.s.service.set_mode(p.child, Mode::Auto).await.unwrap();
+    let first = p.s.chat(p.parent).full_access_until_ms.unwrap();
+    p.s.service.add_full_access_hour(p.parent).await.unwrap();
+    p.s.clock.advance_ms(first - p.s.store.now_ms() + 1);
+    p.ask("late");
+    poll("an answer", || p.allowed("late") == Some(true)).await;
+}

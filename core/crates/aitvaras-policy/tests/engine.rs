@@ -1873,7 +1873,7 @@ async fn a_subchats_calls_keep_to_the_end_of_its_parents_full_access() {
             _ => Risk::ReversibleWrite,
         };
         let tool = FakeTool::new("files.write", risk);
-        let s = setup(&[tool.clone()]).await;
+        let s = setup(std::slice::from_ref(&tool)).await;
         let chat = a_chat();
         let access = (made_in == Mode::FullAccess).then_some(FullAccess::Open);
         s.engine.set_full_access(chat, access);

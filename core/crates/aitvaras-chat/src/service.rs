@@ -2459,6 +2459,7 @@ impl ChatService {
             .write(move |ctx| chats::extend_full_access(ctx, chat))
             .await?;
         self.follow_mode(&session, &self.record(chat).await?);
+        self.follow_children(chat).await;
         Ok(ends)
     }
 
