@@ -5312,6 +5312,38 @@ async fn no_model_server_is_asked_for_a_device_once_its_access_is_gone() {
     }
 }
 
+/// A model server that never answers doesn't hold it up when the permission
+/// is taken away: the round ends, it isn't waited out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_silent_model_server_doesnt_hold_up_taking_access_away() {
+    let silent = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let address = format!("http://{}", silent.local_addr().unwrap());
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    server
+        .core
+        .add_model_server("Mine", &address, None)
+        .await
+        .unwrap();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let _page = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: Arc::default(),
+        tx,
+    }));
+    // The first one only looks whether it's there; the second one asks.
+    let _look = silent.accept().await.unwrap();
+    let _asks = silent.accept().await.unwrap();
+    // A round that is waited out takes eight seconds.
+    let mac_id = device(2).to_hex();
+    let taken = server.core.set_device_access(&mac_id, false, None);
+    tokio::time::timeout(Duration::from_secs(5), taken)
+        .await
+        .expect("it waited for the server's answer")
+        .unwrap();
+}
+
 /// The model servers of a paired device show on its page and change from
 /// here, its own user's word for one included (#511). A device that may not
 /// use it sees and changes none.

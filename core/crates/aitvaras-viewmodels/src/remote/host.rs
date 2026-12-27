@@ -66,7 +66,7 @@ struct Withdrawn {
     told: Notify,
     /// Held while the page's model servers are asked. Once it's free after
     /// `told`, nothing more is sent.
-    round: tokio::sync::Mutex<()>,
+    round: Arc<tokio::sync::Mutex<()>>,
 }
 
 struct Hosted {
@@ -488,6 +488,9 @@ impl ScreenHost {
             asks: Mutex::default(),
             told: Mutex::default(),
         });
+        // A page asks nothing before it's in the list, where a permission
+        // that is withdrawn finds it.
+        let mut opening = None;
         let handle = match screen {
             ScreenSpec::Projects => Handle::Plain(core.subscribe_projects(forward)),
             ScreenSpec::Chats => Handle::Plain(core.subscribe_chats(forward)),
@@ -505,6 +508,7 @@ impl ScreenHost {
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
             ScreenSpec::Device => {
                 let withdrawn = Arc::new(Withdrawn::default());
+                opening = withdrawn.round.clone().try_lock_owned().ok();
                 let told = withdrawn.clone();
                 let page = tokio::spawn(supervised({
                     let (logins, store) = (self.logins.clone(), core.store().clone());
@@ -543,6 +547,7 @@ impl ScreenHost {
                 forward: task,
             },
         );
+        drop(opening);
         Reply::Done
     }
 
