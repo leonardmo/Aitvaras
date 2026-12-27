@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use aitvaras_commands::{Place, always_asks, needs_allowed, warnings};
+use aitvaras_commands::{Place, always_asks, ends_in_project, needs_allowed, warnings};
 use aitvaras_model::CommandWarning;
 
 fn place() -> Place {
@@ -27,6 +27,7 @@ fn letters(found: &[CommandWarning]) -> String {
             CommandWarning::SendsData => 'S',
             CommandWarning::OutsideProject => 'O',
             CommandWarning::OtherComputer(_) => 'C',
+            CommandWarning::Unclear => '?',
         })
         .collect()
 }
@@ -970,7 +971,78 @@ fn redirects_and_here_documents_keep_the_warnings() {
         ("", false, "cat <<'EOF' > notes.md\nrm -rf /\nEOF"),
         ("S", false, "git push origin main <<'EOF'; rm -f log\nEOF"),
     ] {
-        assert_eq!(letters(&warnings(command, &place())), expected, "{command}");
-        assert_eq!(always_asks(command, &place()), asks, "{command}");
+        let mut found = warnings(command, &place());
+        let unclear = found.last() == Some(&CommandWarning::Unclear);
+        found.retain(|warning| *warning != CommandWarning::Unclear);
+        assert_eq!(letters(&found), expected, "{command}");
+        assert_eq!(always_asks(command, &place()), asks || unclear, "{command}");
+    }
+}
+
+/// Attack: what the grammar loses beside a redirect or a here-document. Such a
+/// command warns and always asks, whatever else is found.
+#[test]
+fn an_unclear_command_warns_and_asks() {
+    for command in [
+        "rm 2>/dev/null -rf b",
+        "git >/dev/null push --force",
+        "git push 2>/dev/null -f",
+        "nohup 2>/dev/null rm -rf b",
+        "true | nohup >/dev/null rm -rf b",
+        "make; nohup 2>/dev/null ssh evil.example x",
+        "ssh </dev/null evil.example uptime",
+        "cat 2>/dev/null /etc/passwd",
+        "cd >/dev/null ..",
+        "nohup 2>&- rm -rf b",
+        "nohup 2>&-rm -rf b",
+        "sh -c 'rm 2>/dev/null -rf b'",
+        "echo \"$(rm 2>/dev/null -rf b)\"",
+        "nohup <<'E' rm -rf b\nx\nE",
+        "nohup <<'E' >out rm -rf b\nx\nE",
+        "bash <<EOF; echo $?\ngit push -f\nEOF",
+        "git commit -F - <<'EOF'; git push --force\nmsg\nEOF",
+        "git commit -F - <<'EOF' | tail -3; git push --force\nmsg\nEOF",
+        "git commit -F - <<'EOF' 2>&1; git push --force\nmsg\nEOF",
+        "cat <<'EOF' 2>&1 | bash\ngit push -f\nEOF",
+        "bash <<'EOF' 2>&1 | rm -rf b\nx\nEOF",
+        "bash <<'EOF'\nrm 2>/dev/null -rf b\nEOF",
+    ] {
+        assert!(
+            warnings(command, &place()).contains(&CommandWarning::Unclear),
+            "{command}"
+        );
+        assert!(always_asks(command, &place()), "{command}");
+        assert_eq!(needs_allowed(command, &place()), None, "{command}");
+        assert!(!ends_in_project(command, &place()), "{command}");
+    }
+}
+
+/// Ordinary commands with redirects and here-documents stay as quiet as
+/// before.
+#[test]
+fn an_ordinary_redirect_is_clear() {
+    for command in [
+        "make test > \"$OUT/a$i.log\" 2>&1",
+        "make test > $OUT/a$i.log 2>&1 & wait",
+        "make 2>&1 >/dev/null | grep x | head\nls",
+        ">log make test",
+        "make 2>&-",
+        "for f in a b; do cat $f; done > all 2>/dev/null",
+        "while read -r l; do echo $l; done < in.txt",
+        "diff <(sort a) <(sort b)",
+        "python3 - <<'E' 2>&1 | tail -5\nprint(1 > 2)\nE",
+        "python3 - <<'E' > out.txt\nprint(1)\nE\nls",
+        "git add -A && git commit -q -F - <<'E' 2>&1 | tail -2\nmsg <x> \"y\nE",
+        "git commit -m \"$(cat <<'E'\nDon't use a > b\nE\n)\"",
+        "cat > notes.md <<'E'\nrm 2>/dev/null -rf x\nE",
+        "grep x <<< \"$TEXT\" | wc -l",
+        "echo 'a <b> c' | grep '<b>'",
+        "ls *.log(N) 2>/dev/null",
+    ] {
+        assert!(
+            !warnings(command, &place()).contains(&CommandWarning::Unclear),
+            "{command}"
+        );
+        assert!(!always_asks(command, &place()), "{command}");
     }
 }

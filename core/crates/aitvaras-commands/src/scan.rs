@@ -8,6 +8,7 @@ use tree_sitter::{Node, Parser};
 
 use crate::place::Place;
 use crate::ssh;
+use crate::unclear;
 use crate::words::{self, Known, Word, children, descendants, program, stripped, text};
 
 /// How deep scripts in scripts (`sh -c "sh -c …"`) are followed.
@@ -89,8 +90,11 @@ impl<'a> Scan<'a> {
             self.found.insert(CommandWarning::OtherComputer(computer));
         }
         Found {
+            // A `cd` may have lost its words.
+            cwd: self
+                .cwd
+                .filter(|_| !self.found.contains(&CommandWarning::Unclear)),
             warnings: self.found.into_iter().collect(),
-            cwd: self.cwd,
             always_asks: self.always_asks,
         }
     }
@@ -145,6 +149,10 @@ impl<'a> Scan<'a> {
         let Some(tree) = parser.parse(&ascii, None) else {
             return;
         };
+        if unclear::is_unclear(tree.root_node(), source) {
+            self.warn(CommandWarning::Unclear);
+            self.always_asks = true;
+        }
         self.depth += 1;
         // An explicit stack: a chain of commands nests one level per link,
         // and deep nesting must not exhaust the thread's stack.

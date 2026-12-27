@@ -572,7 +572,7 @@ People who can't read shell commands still get approval cards, so each
 command comes with something they can judge.
 - **Warnings** come from fixed local rules: deletes files, runs something
   downloaded, works outside the project folder, runs on another computer, uses
-  admin rights, rewrites git history, sends data out. They're free and instant and show everywhere,
+  admin rights, rewrites git history, sends data out, can't be fully checked. They're free and instant and show everywhere,
   in every mode, including Full access: on cards, on command rows and in the
   activity log.
 - **In Auto, warnings inform and the reviewer decides (D33).** A warning
@@ -580,7 +580,9 @@ command comes with something they can judge.
   doesn't ask: `rm -rf target/` in the project shouldn't need a card.
 - **A short fixed list always asks in Auto**, whatever the reviewer says,
   because it can't be undone and reaches past the device: force-pushing,
-  deleting a branch or tag on a remote, and pushing rewritten history. A
+  deleting a branch or tag on a remote, and pushing rewritten history. So does
+  a command that can't be fully checked: a redirect or a here-document in it is
+  written so that the rules could miss a part. They don't guess at it. A
   fixed rule never misses what it lists; the reviewer covers what no rule
   can see.
 - **With the reviewer turned off** Auto falls back to the rules: each part of a
