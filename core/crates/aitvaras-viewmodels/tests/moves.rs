@@ -3658,10 +3658,14 @@ async fn no_chat_starts_in_a_folder_that_a_move_may_empty_again() {
     assert_eq!(queued_in(&server, &other), 1);
     assert_eq!(server.launcher.launched(), launched);
 
-    // The Mac calls it off: the folder is empty again, and the chat starts.
+    // The user puts a file there, and the Mac calls it off: only what the
+    // Move wrote goes, and the chat goes on.
+    std::fs::write(target.join("mine.txt"), "mine").unwrap();
     moving.abort();
     server.mesh.rules.lock().unwrap().clear();
     eventually(|| !server.arriving(&chat)).await;
+    assert!(target.join("mine.txt").exists());
+    assert!(!target.join(".git").exists());
     eventually(|| queued_in(&server, &other) == 0).await;
 }
 

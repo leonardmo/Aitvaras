@@ -128,6 +128,8 @@ Decisions: D2, D11, D22.
   target checks the bundle (`git fsck` on fetch) and uncommits the WIP.
   Both devices hash the bundle in chunks, and the target writes chunks
   straight to disk.
+  Git checks every object that arrives with its strict rules; the user's own
+  exceptions (`fetch.fsck.…`) don't count here.
   Ignored files (build output, dependencies, `.env`) never move and are
   listed in the catch-up note. Git hooks never run during a Move.
   - A target without a clone clones from the remote with its own login,
@@ -137,7 +139,9 @@ Decisions: D2, D11, D22.
     the project's code is being downloaded there.
     While it makes the repository in an empty folder, new messages there
     wait until it's through, and it is refused while a chat works in it: a
-    Move that fails empties the folder again.
+    Move that fails takes the repository away again. It removes only what
+    it wrote itself. If somebody changed files or made commits meanwhile,
+    the repository stays.
   - An existing clean checkout advertises its tip and recent refs. The
     source excludes shared history from the bundle and skips the bundle
     when the checkout already has the incoming tip. If the advertised
