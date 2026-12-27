@@ -273,6 +273,12 @@ impl Proposal {
         })
     }
 
+    fn has_declined(&self) -> bool {
+        self.servers
+            .iter()
+            .any(|server| server.check == ServerCheck::Declined)
+    }
+
     /// Whether the user may enter a key now: the server wants one, or it
     /// failed otherwise and one could be why.
     pub fn takes_key(&self, server: &ServerReview) -> bool {
@@ -345,6 +351,8 @@ pub enum ServerCheck {
     Failed,
     Ready(BTreeMap<String, StoredMark>),
     Enabled,
+    /// The user declined it before it was connected, and it was removed.
+    Declined,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1099,6 +1107,12 @@ fn stage_from(
                     "This proposal was rejected in this chat.",
                 ));
             }
+            // With other changes in it, which stay.
+            Status::Approved if same_request && previous.has_declined() => {
+                return Err(StoreError::Refused(
+                    "The user declined a server of this proposal in this chat.",
+                ));
+            }
             _ if previous.provenance.input.as_deref() == Some(turn) => {
                 return Err(StoreError::Refused("This turn already has a proposal."));
             }
@@ -1198,8 +1212,9 @@ pub fn shown(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreErro
         // Nothing to tell about servers that were removed since.
         let mut gone = !proposal.servers.is_empty();
         for server in &proposal.servers {
-            gone &= server.check == ServerCheck::Enabled
-                && crate::mcp::get_mcp_server(conn, server.id)?.is_none();
+            gone &= server.check == ServerCheck::Declined
+                || server.check == ServerCheck::Enabled
+                    && crate::mcp::get_mcp_server(conn, server.id)?.is_none();
         }
         if !gone {
             shown.push(proposal);
@@ -1672,6 +1687,50 @@ pub fn activate(
     save(ctx, &proposal)
 }
 
+/// The user declines a server they approved, before it is connected: it goes,
+/// and with it everything only it had. Saying so twice changes nothing.
+pub fn decline_server(
+    ctx: &mut WriteCtx<'_>,
+    proposal_id: Uuid,
+    server_id: Uuid,
+) -> Result<(), StoreError> {
+    let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
+    require_stable_chat(ctx.conn(), &proposal)?;
+    let review = proposal
+        .servers
+        .iter_mut()
+        .find(|server| server.id == server_id)
+        .ok_or(StoreError::NotFound("proposal server"))?;
+    if review.check == ServerCheck::Declined {
+        return Ok(());
+    }
+    // One that is gone already was removed in Settings.
+    if let Some(record) = mcp::get_mcp_server(ctx.conn(), server_id)? {
+        if review.check == ServerCheck::Enabled || !record.pending_review {
+            return Err(StoreError::Refused(
+                "This server is connected already. You can remove it in Settings.",
+            ));
+        }
+        ctx.delete_mcp_server(server_id)?;
+    }
+    review.check = ServerCheck::Declined;
+    review.asks = None;
+    review.problem = None;
+    // Nothing of it is left: the same as a no to the whole card.
+    if proposal
+        .requests
+        .iter()
+        .all(|request| matches!(request, ChangeRequest::AddMcpServer { .. }))
+        && proposal
+            .servers
+            .iter()
+            .all(|server| server.check == ServerCheck::Declined)
+    {
+        proposal.status = Status::Rejected;
+    }
+    save(ctx, &proposal)
+}
+
 /// The server turned out to have no browser sign-in: its card asks for a
 /// key instead.
 pub fn ask_for_key(
@@ -1797,11 +1856,10 @@ pub fn waiting_for(conn: &Connection, server: Uuid) -> Result<Option<Proposal>, 
     let texts = query.query_map([server.to_string()], |row| row.get::<_, String>(0))?;
     for text in texts {
         let proposal: Proposal = serde_json::from_str(&text?)?;
-        if proposal
-            .servers
-            .iter()
-            .any(|review| review.id == server && review.check != ServerCheck::Enabled)
-        {
+        if proposal.servers.iter().any(|review| {
+            review.id == server
+                && !matches!(review.check, ServerCheck::Enabled | ServerCheck::Declined)
+        }) {
             return Ok(Some(proposal));
         }
     }

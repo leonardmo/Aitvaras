@@ -78,4 +78,4 @@ fun place(rows: List<TranscriptRow>, open: Set<ULong>, found: ULong? = null): Li
 fun cardCount(index: Int, total: Int): String? = if (total > 1) "${index + 1} of $total" else null
 
 /** Whether a proposal still needs the user: servers that are all on only tell so. */
-val ProposalView.waits get() = status == "pending" || servers.isEmpty() || servers.any { it.status != "enabled" }
+val ProposalView.waits get() = status == "pending" || status == "approved" && (servers.isEmpty() || servers.any { it.status != "enabled" })

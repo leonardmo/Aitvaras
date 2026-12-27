@@ -384,22 +384,48 @@ pub fn list_mcp_servers(conn: &Connection) -> Result<Vec<McpServerRecord>, Store
     Ok(servers)
 }
 
-/// Servers that were deleted, here or on another device.
-pub fn deleted_mcp_servers(conn: &Connection) -> Result<Vec<Uuid>, StoreError> {
-    let mut gone: Vec<Uuid> = entities(conn, EntityKind::McpServer)?
+/// Servers that were deleted, here or on another device, each with the names
+/// of the secrets it used.
+pub fn deleted_mcp_servers(conn: &Connection) -> Result<Vec<(Uuid, Vec<String>)>, StoreError> {
+    let mut gone: Vec<_> = entities(conn, EntityKind::McpServer)?
         .into_iter()
         .filter(|(_, fields)| field_value(fields, field::DELETED) == Some(&Value::Bool(true)))
-        .map(|(id, _)| id)
+        .map(|(id, fields)| {
+            // One this version can't read has no names it could know.
+            let definition = field_value(&fields, field::DEFINITION)
+                .and_then(|definition| serde_json::from_value(definition.clone()).ok());
+            (
+                id,
+                definition.as_ref().map(secret_names).unwrap_or_default(),
+            )
+        })
         .collect();
-    let mut local = conn.prepare("SELECT server FROM local_mcp_definition WHERE deleted = 1")?;
+    let mut local =
+        conn.prepare("SELECT server, definition FROM local_mcp_definition WHERE deleted = 1")?;
     let mut rows = local.query([])?;
     while let Some(row) = rows.next()? {
         let id: Vec<u8> = row.get(0)?;
-        gone.push(
-            Uuid::from_slice(&id).map_err(|_| StoreError::Corrupt("local server ID".into()))?,
-        );
+        let id =
+            Uuid::from_slice(&id).map_err(|_| StoreError::Corrupt("local server ID".into()))?;
+        let definition = serde_json::from_str(&row.get::<_, String>(1)?).ok();
+        gone.push((
+            id,
+            definition.as_ref().map(secret_names).unwrap_or_default(),
+        ));
     }
     Ok(gone)
+}
+
+fn secret_names(definition: &McpServerDefinition) -> Vec<String> {
+    let settings = match &definition.transport {
+        McpTransport::Http { headers, .. } => headers,
+        McpTransport::Stdio { env, .. } => env,
+    };
+    settings
+        .iter()
+        .filter(|setting| setting.value == SettingValue::Secret)
+        .map(|setting| setting.name.clone())
+        .collect()
 }
 
 pub fn get_mcp_server(conn: &Connection, id: Uuid) -> Result<Option<McpServerRecord>, StoreError> {

@@ -89,6 +89,15 @@ struct ConnectActions {
     /// Not now, or stops the sign-in that runs. Without it there is no
     /// such button.
     var cancel: (() -> Void)?
+    /// Declines a proposal's server at any step before it is connected, also
+    /// while something runs. It takes the place of `cancel`.
+    var decline: Decline?
+
+    struct Decline {
+        /// The word of the card's first step.
+        let title: String
+        let run: () -> Void
+    }
 }
 
 /// The one card that connects a hosted server (settings-and-proposals.md,
@@ -175,7 +184,7 @@ struct ConnectSteps: View {
             details
             if let message = Self.message(step, error: error, busy: busy) { ConnectProblemLine(text: message) }
             fields
-            foot.disabled(busy)
+            foot
         }
         .onChange(of: step) {
             keys = [:]
@@ -261,13 +270,14 @@ struct ConnectSteps: View {
 
     @ViewBuilder private var foot: some View {
         switch step {
-        case .connected, .elsewhere:
+        case .connected:
             EmptyView()
+        case .elsewhere:
+            if actions.decline != nil { buttons("Not Now") {} }
         case .connecting:
             HStack(spacing: AitvarasTokens.Space.sm) {
                 ProgressView().controlSize(.small)
-                Spacer(minLength: 0)
-                Button("Try Again", action: actions.retry).buttonStyle(.aitvaras(.plain))
+                buttons("Not Now") { Button("Try Again", action: actions.retry).buttonStyle(.aitvaras(.plain)) }
             }
         case .ask:
             buttons("Not Now") { Button("Connect", action: actions.connect).buttonStyle(.aitvaras(.primary)) }
@@ -305,10 +315,12 @@ struct ConnectSteps: View {
     private func buttons(_ cancel: String, @ViewBuilder _ primary: () -> some View) -> some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
             Spacer(minLength: 0)
-            if let stop = actions.cancel {
-                Button(cancel, action: stop).buttonStyle(.aitvaras(.secondary))
+            if let decline = actions.decline {
+                Button(decline.title, action: decline.run).buttonStyle(.aitvaras(.secondary))
+            } else if let stop = actions.cancel {
+                Button(cancel, action: stop).buttonStyle(.aitvaras(.secondary)).disabled(busy)
             }
-            primary()
+            primary().disabled(busy)
         }
     }
 

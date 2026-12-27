@@ -22,10 +22,11 @@ use aitvaras_store::mcp::McpServerRecord;
 use aitvaras_store::proposals::{
     self, Asks, ChangeRequest, Decision, Proposal, ServerCheck, Status, Transport,
 };
-use aitvaras_store::{Store, StoreError, activity, mcp, ops, settings};
+use aitvaras_store::{Change, Store, StoreError, activity, mcp, ops, settings};
 use aitvaras_tools::{AitvarasTool, Gateway, LaunchContext, McpSecrets};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -503,6 +504,20 @@ impl From<Proposal> for ProposalView {
             .iter()
             .map(|server| (proposal.takes_key(server), proposal.has_key(server)))
             .collect();
+        // The details would say that it was added.
+        let mut diff = proposal.diff;
+        for (request, change) in proposal.requests.iter().zip(&mut diff) {
+            if let ChangeRequest::AddMcpServer { name, .. } = request
+                && proposal
+                    .servers
+                    .iter()
+                    .any(|server| server.name == *name && server.check == ServerCheck::Declined)
+            {
+                change.after = "Not added: declined before it was connected".into();
+                change.warning = None;
+                change.connect = None;
+            }
+        }
         Self {
             id: proposal.id.to_string(),
             revision: proposal.revision,
@@ -517,6 +532,7 @@ impl From<Proposal> for ProposalView {
                 .servers
                 .into_iter()
                 .zip(keyed)
+                .filter(|(server, _)| server.check != ServerCheck::Declined)
                 .map(|(server, (takes_key, has_key))| {
                     let problem = problem_shown(&server);
                     let (keys, other_keys) = match server.asks {
@@ -538,6 +554,7 @@ impl From<Proposal> for ProposalView {
                         ServerCheck::Failed => ("failed", Vec::new()),
                         ServerCheck::Ready(tools) => ("ready", views(tools)),
                         ServerCheck::Enabled => ("enabled", views(server.tools)),
+                        ServerCheck::Declined => ("declined", Vec::new()),
                     };
                     ProposalServerView {
                         id: server.id.to_string(),
@@ -581,8 +598,7 @@ impl From<Proposal> for ProposalView {
             } else {
                 Vec::new()
             },
-            changes: proposal
-                .diff
+            changes: diff
                 .into_iter()
                 .map(|change| ProposalChangeView {
                     label: change.label,
@@ -871,6 +887,10 @@ pub(crate) enum ServerStep {
         /// The device the user entered it on, if not this one.
         from: Option<String>,
     },
+    /// Removes a server that isn't connected yet.
+    Decline {
+        from: Option<String>,
+    },
 }
 
 impl ServerStep {
@@ -980,6 +1000,18 @@ impl Tool for ServerAction {
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
         let proposal = self.proposal.id;
         let server = self.server;
+        if let ServerStep::Decline { .. } = &self.step {
+            self.store
+                .write(move |ctx| proposals::decline_server(ctx, proposal, server))
+                .await
+                .map_err(|error| ToolError::Failed(error.to_string()))?;
+            // Its open sign-in ends here, too.
+            self.gateway.forget_removed().await;
+            return Ok(ToolOutput {
+                summary: self.definition.title.clone(),
+                detail: None,
+            });
+        }
         if let ServerStep::Keys { values: keys, .. } = &self.step {
             let (keys, secrets) = (keys.clone(), self.secrets.clone());
             self.store
@@ -1004,6 +1036,7 @@ impl Tool for ServerAction {
                 .await
                 .map_err(|error| ToolError::Failed(error.to_string()))?;
         } else {
+            let mut changes = self.store.subscribe();
             let store = self.store.clone();
             let review = self.proposal.clone();
             let target = tokio::task::spawn_blocking(move || {
@@ -1027,7 +1060,15 @@ impl Tool for ServerAction {
             };
             let result = match self.chats.folder(place).await {
                 Ok(folder) => {
-                    let checked = self.gateway.check_server(&target.record, &folder).await;
+                    let checked = tokio::select! {
+                        checked = self.gateway.check_server(&target.record, &folder) => checked,
+                        () = removed(&self.store, server, &mut changes) => {
+                            self.failed.store(true, Ordering::Relaxed);
+                            return Err(ToolError::Failed(
+                                "The server was declined during the check.".into(),
+                            ));
+                        }
+                    };
                     checked.map_err(|error| error.problem())
                 }
                 Err(_) => Err(ConnectProblem::Folder),
@@ -1068,6 +1109,24 @@ impl Tool for ServerAction {
     }
 }
 
+/// Returns once the server is gone.
+async fn removed(store: &Store, server: Uuid, changes: &mut broadcast::Receiver<Change>) {
+    loop {
+        match changes.recv().await {
+            Ok(Change::McpServers) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Ok(_) => continue,
+            Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
+        }
+        let store = store.clone();
+        let found = tokio::task::spawn_blocking(move || {
+            store.read(|conn| aitvaras_store::mcp::get_mcp_server(conn, server))
+        });
+        if matches!(found.await, Ok(Ok(None))) {
+            return;
+        }
+    }
+}
+
 /// Both server actions pass the owning peer's policy. The initial check
 /// follows the explicit approval of the definition. Turning the server on
 /// requires a separate native control after tool discovery.
@@ -1079,15 +1138,28 @@ pub(crate) async fn review_server(
     step: ServerStep,
 ) -> Result<Reviewed, CoreError> {
     let invalid = |message: String| CoreError::Invalid { message };
+    let from_device = |from: &Option<String>| {
+        from.as_ref()
+            .map(|device| format!(" from device {device}"))
+            .unwrap_or_default()
+    };
     let title = match &step {
         ServerStep::Check => "Check approved MCP server".to_owned(),
         ServerStep::TurnOn(_) => "Turn on approved MCP server".to_owned(),
-        ServerStep::Keys { from, .. } => format!(
-            "Save the key of an approved MCP server{}",
-            from.as_ref()
-                .map(|device| format!(" from device {device}"))
-                .unwrap_or_default()
-        ),
+        ServerStep::Keys { from, .. } => {
+            format!(
+                "Save the key of an approved MCP server{}",
+                from_device(from)
+            )
+        }
+        ServerStep::Decline { from } => {
+            let name = proposal.servers.iter().find(|review| review.id == server);
+            format!(
+                "Remove the unfinished MCP server {}{}",
+                name.map(|review| review.name.as_str()).unwrap_or_default(),
+                from_device(from)
+            )
+        }
     };
     let mut provenance = proposal.provenance.clone();
     provenance.trigger = Trigger::User;

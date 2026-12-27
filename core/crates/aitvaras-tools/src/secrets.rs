@@ -25,6 +25,15 @@ pub trait McpSecrets: Send + Sync + fmt::Debug {
     fn save(&self, _server: Uuid, _setting: &str, _value: &str) -> Result<(), SecretWriteError> {
         Err(SecretWriteError)
     }
+    /// Drops the value. The app's stores can't delete, so an empty one is
+    /// what's left. Nothing is written where nothing was kept.
+    fn forget(&self, server: Uuid, setting: &str) -> Result<(), SecretWriteError> {
+        match self.get(server, setting) {
+            Some(value) if !value.is_empty() => self.save(server, setting, ""),
+            None if self.locked() => Err(SecretWriteError),
+            _ => Ok(()),
+        }
+    }
     /// True while the store may not be read yet (the user hasn't let the
     /// app open it), so callers can say that instead of "not entered".
     fn locked(&self) -> bool {

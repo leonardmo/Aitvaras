@@ -768,6 +768,10 @@ pub enum Action {
         server: String,
         keys: Vec<crate::proposals::ProposalCredential>,
     },
+    DeclineProposalServer {
+        proposal: String,
+        server: String,
+    },
 }
 
 impl Action {

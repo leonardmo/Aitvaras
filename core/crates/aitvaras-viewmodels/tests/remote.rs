@@ -193,6 +193,10 @@ async fn peer_with(
     config.logins = runner;
     config.login_window = window;
     config.home = Some(dir.path().join("home"));
+    config.gateway_helper = Some(aitvaras_viewmodels::GatewayHelper {
+        program: "/nonexistent/aitvaras-mcp".into(),
+        args: vec![],
+    });
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
     if !models.is_empty() {
         *launcher.models.lock().unwrap() = models;
@@ -2288,6 +2292,83 @@ async fn an_offline_proposal_decision_requires_a_fresh_click() {
         .await
         .unwrap();
     assert_eq!(status(), Status::Approved);
+}
+
+/// The user declines a server from another device. A device that isn't paired,
+/// or may no longer use this one, can't.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_of_the_users_devices_can_decline_a_server() {
+    use aitvaras_model::{ChatId, ProjectId, Provenance, Trigger};
+    use aitvaras_store::chats::{self, NewChat};
+    use aitvaras_store::mcp::list_mcp_servers;
+    use aitvaras_store::proposals::{self, ChangeRequest, RunsOn, Scope, Status, Transport};
+    use serde_json::json;
+
+    let (server, mac, net) = pair(None, Duration::from_secs(30)).await;
+    let store = server.core.store();
+    let chat = ChatId::new(store.ids().as_ref());
+    let card = store
+        .write(move |ctx| {
+            ctx.ensure_general()?;
+            chats::create(
+                ctx,
+                &NewChat::by_user(chat, ProjectId::GENERAL, "codex", "Connect the tracker."),
+            )?;
+            let provenance = Provenance {
+                chat: Some(chat),
+                input: Some("example".into()),
+                trigger: Trigger::Agent,
+                ..Provenance::default()
+            };
+            let change = ChangeRequest::AddMcpServer {
+                name: "tracker".into(),
+                transport: Transport::Http {
+                    url: "https://127.0.0.1:9/mcp".into(),
+                    headers: vec![],
+                },
+                scope: Scope::AllProjects,
+                runs_on: RunsOn::EveryDevice,
+                tool_marks: Default::default(),
+            };
+            proposals::stage(ctx, chat, ProjectId::GENERAL, provenance, vec![change])
+        })
+        .await
+        .unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    remote
+        .decide_proposal(card.to_string(), 1, true, vec![])
+        .await
+        .unwrap();
+    let proposal = || {
+        store
+            .read(|conn| proposals::get(conn, card))
+            .unwrap()
+            .unwrap()
+    };
+    let added = proposal().servers[0].id;
+    let action = json!({"type": "action", "action": {
+        "type": "declineProposalServer", "proposal": card, "server": added
+    }});
+    let body = Envelope::new(Request::App { body: action }).encode();
+    let (stranger, _inbox) = net.join(device(9));
+    let refused = stranger.request(device(1), body, Duration::from_secs(1));
+    assert!(refused.await.is_err());
+    let decline = || remote.decline_proposal_server(card.to_string(), added.to_string());
+    let mac_id = device(2).to_hex();
+    let access = |on| server.core.set_device_access(&mac_id, on, None);
+    access(false).await.unwrap();
+    assert!(decline().await.is_err());
+    assert_eq!(proposal().status, Status::Approved);
+    assert_eq!(store.read(list_mcp_servers).unwrap().len(), 1);
+
+    access(true).await.unwrap();
+    decline().await.unwrap();
+    decline().await.unwrap();
+    assert_eq!(proposal().status, Status::Rejected);
+    assert!(store.read(list_mcp_servers).unwrap().is_empty());
+    let log = store.read(|c| aitvaras_store::activity::range(c, 1, 100));
+    let log = format!("{:?}", log.unwrap());
+    assert!(log.contains("Remove the unfinished MCP server tracker from device "));
 }
 
 /// A server whose Claude Code CLI is found and lists models.
