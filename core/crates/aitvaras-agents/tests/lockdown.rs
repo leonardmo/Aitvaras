@@ -13,6 +13,13 @@ use aitvaras_testkit::Sink;
 use aitvaras_testkit::scenario::{PROJECT, input_id};
 use serde_json::{Value, json};
 
+/// The adapter as a launch makes it.
+fn claude(sink: &Arc<Sink>, policy: PermissionPolicy) -> ClaudeAdapter {
+    let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
+    spec.policy = policy;
+    ClaudeAdapter::launched(sink.clone(), &spec, None)
+}
+
 fn claude_cli() -> Arc<Sink> {
     Arc::new(Sink::new(|frame| match frame["type"].as_str() {
         Some("control_request") => vec![json!({
@@ -69,8 +76,7 @@ fn responses(sent: &[Value]) -> Vec<(String, String)> {
 #[tokio::test(start_paused = true)]
 async fn claude_lockdown_declines_outside_tools() {
     let sink = claude_cli();
-    let agent =
-        ClaudeAdapter::new(sink.clone(), PROJECT, None).with_policy(PermissionPolicy::Lockdown);
+    let agent = claude(&sink, PermissionPolicy::Lockdown);
     agent.start(SessionStart::New).await.unwrap();
     agent
         .send(TurnInput::text(input_id(1), "go"))
@@ -108,7 +114,7 @@ async fn claude_lockdown_declines_outside_tools() {
 #[tokio::test(start_paused = true)]
 async fn claude_without_lockdown_asks() {
     let sink = claude_cli();
-    let agent = ClaudeAdapter::new(sink.clone(), PROJECT, None).with_policy(PermissionPolicy::Auto);
+    let agent = claude(&sink, PermissionPolicy::Auto);
     agent.start(SessionStart::New).await.unwrap();
     agent
         .send(TurnInput::text(input_id(1), "go"))
@@ -219,8 +225,7 @@ async fn codex_lockdown_declines_shell_edits_permissions_and_leaving_the_sandbox
 #[tokio::test(start_paused = true)]
 async fn lockdown_cant_be_left_in_a_running_session() {
     let sink = claude_cli();
-    let claude =
-        ClaudeAdapter::new(sink.clone(), PROJECT, None).with_policy(PermissionPolicy::Lockdown);
+    let claude = claude(&sink, PermissionPolicy::Lockdown);
     claude.start(SessionStart::New).await.unwrap();
     for policy in [
         PermissionPolicy::Auto,

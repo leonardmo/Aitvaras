@@ -9,6 +9,7 @@ use std::sync::Arc;
 use aitvaras_agents::AgentKind::{Claude, Codex};
 use aitvaras_agents::claude::ClaudeAdapter;
 use aitvaras_agents::codex::CodexAdapter;
+use aitvaras_agents::launch::{LaunchSpec, Profile};
 use aitvaras_agents::transcript::{Row, ToolState};
 use aitvaras_agents::{
     Agent, AgentEvent, AgentKind, CatchUp, PermissionPolicy, SessionStart, ToolStatus, TurnInput,
@@ -419,10 +420,11 @@ async fn context_additions_count_the_utf8_sent_to_each_cli() {
     let catch_up = "Résumé.";
     for kind in [Claude, Codex] {
         let agent: Box<dyn Agent> = match kind {
-            Claude => Box::new(
-                ClaudeAdapter::new(claude_sink(), PROJECT, None)
-                    .with_instructions(Some(instructions)),
-            ),
+            Claude => {
+                let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
+                spec.instructions = Some(instructions.into());
+                Box::new(ClaudeAdapter::launched(claude_sink(), &spec, None))
+            }
             Codex => {
                 let mut spec = codex_spec(PermissionPolicy::Auto);
                 spec.instructions = Some(instructions.into());

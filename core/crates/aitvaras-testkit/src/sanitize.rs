@@ -36,15 +36,11 @@ const IDENTITY_KEYS: &[(&str, &str)] = &[
     ("userId", "user-example"),
     ("user_id", "user-example"),
     ("accountId", "account-example"),
-    ("account_id", "account-example"),
     ("account_uuid", "account-example"),
     ("chatgptAccountId", "account-example"),
     ("organization_uuid", "org-example"),
     ("subscriptionType", "subscription"),
-    ("subscription_type", "subscription"),
-    ("rate_limit_tier", "subscription"),
     ("planType", "subscription"),
-    ("plan_type", "subscription"),
 ];
 
 impl Sanitizer {

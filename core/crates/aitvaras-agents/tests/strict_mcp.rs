@@ -78,7 +78,8 @@ async fn only_a_chat_asks_for_its_limits() {
 
 async fn claude_toggled(reach: McpReach) -> Vec<String> {
     let sink = claude_sink();
-    let agent = ClaudeAdapter::new(sink.clone(), PROJECT, None).with_mcp_reach(reach);
+    let spec = spec(PermissionPolicy::Auto, reach);
+    let agent = ClaudeAdapter::launched(sink.clone(), &spec, None);
     agent.start(SessionStart::New).await.expect("start");
     agent.shutdown().await;
     let sent = sink.sent();

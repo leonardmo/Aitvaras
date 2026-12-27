@@ -19,7 +19,7 @@ use aitvaras_agents::{
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::fixture::{Entry, Fixture};
+use crate::fixture::{Entry, Fixture, is_aside};
 use crate::sanitize::Sanitizer;
 use crate::scenario::{self, Scenario};
 use crate::scripted_model::ScriptedModel;
@@ -61,6 +61,10 @@ impl Recording {
     }
 
     fn push(&self, entry: Entry) {
+        let (Entry::Send(frame) | Entry::Recv(frame)) = &entry;
+        if is_aside(frame) {
+            return;
+        }
         self.log
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -328,11 +332,7 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
             let transport = Arc::new(transport);
             let recording = Arc::new(Recording::with_log(transport, log));
             let agent: Box<dyn Agent> = match kind {
-                AgentKind::Claude => Box::new(
-                    ClaudeAdapter::new(recording, spec.cwd.clone(), spec.profile.home.clone())
-                        .with_policy(spec.policy)
-                        .with_mcp_reach(spec.mcp_reach()),
-                ),
+                AgentKind::Claude => Box::new(ClaudeAdapter::launched(recording, &spec, None)),
                 AgentKind::Codex => Box::new(CodexAdapter::new(recording, spec)),
                 AgentKind::Pi => Box::new(PiAdapter::new(recording, spec)),
             };
@@ -401,5 +401,33 @@ pub fn meta_name(kind: AgentKind) -> &'static str {
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
         AgentKind::Pi => "pi",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Sink;
+    use serde_json::json;
+
+    /// The answer tells of the user's account, and recordings are public.
+    #[tokio::test]
+    async fn a_recording_leaves_out_the_usage_limits() {
+        let sink = Arc::new(Sink::new(|frame| {
+            vec![json!({ "type": "control_response",
+                "response": { "request_id": frame["request_id"], "response": {} } })]
+        }));
+        let recording = Recording::new(sink);
+        let ask = |id: &str, subtype: &str| {
+            json!({ "type": "control_request", "request_id": id,
+                "request": { "subtype": subtype } })
+        };
+        for frame in [ask("aitvaras-usage-1", "get_usage"), ask("1", "initialize")] {
+            recording.send_line(&frame.to_string()).await.unwrap();
+            assert!(recording.recv_line().await.unwrap().is_some());
+        }
+        let log = recording.log.lock().unwrap();
+        assert_eq!(log.len(), 2);
+        assert!(matches!(&log[0], Entry::Send(sent) if sent["request_id"] == "1"));
     }
 }

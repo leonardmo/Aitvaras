@@ -74,7 +74,7 @@ fn main() -> ExitCode {
                         return ExitCode::SUCCESS;
                     };
                     let actual = serde_json::from_str(&line).unwrap_or(serde_json::Value::Null);
-                    if !is_aside(&actual, Some(expected)) {
+                    if !is_aside(&actual) {
                         break actual;
                     }
                 };

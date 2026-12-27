@@ -101,14 +101,10 @@ impl Transport for Replay {
         }
         let actual: Value = serde_json::from_str(line)
             .map_err(|_| TransportError::Unexpected(format!("not JSON: {line}")))?;
-        let index = state.next_send;
-        let expected = match self.entries.get(index) {
-            Some(Entry::Send(expected)) => Some(expected),
-            _ => None,
-        };
-        if is_aside(&actual, expected) {
+        if is_aside(&actual) {
             return Ok(());
         }
+        let index = state.next_send;
         let result = match self.entries.get(index) {
             Some(Entry::Send(expected)) => matches(expected, &actual)
                 .map_err(|diff| format!("{diff}\n  expected {expected}\n  sent     {actual}")),

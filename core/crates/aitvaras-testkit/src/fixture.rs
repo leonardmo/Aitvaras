@@ -100,12 +100,15 @@ pub fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
 }
 
-/// A question for the usage limits where the recording expects something
-/// else. It is asked on the side, at any time, and never needed, so a
-/// recording without it leaves the question open.
-pub fn is_aside(actual: &Value, expected: Option<&Value>) -> bool {
-    let asks = |frame: &Value| frame["request"]["subtype"] == "get_usage";
-    asks(actual) && !expected.is_some_and(asks)
+/// Claude Code's question for the usage limits, or its answer. It is asked
+/// on the side, by the clock, and the answer is about the account, so
+/// recordings leave both out and a replay leaves the question open.
+pub fn is_aside(frame: &Value) -> bool {
+    let answered = &frame["response"]["request_id"];
+    frame["request"]["subtype"] == "get_usage"
+        || answered
+            .as_str()
+            .is_some_and(|id| id.starts_with("aitvaras-usage-"))
 }
 
 /// Whether `actual` contains everything `expected` lists. On a mismatch,
