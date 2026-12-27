@@ -117,6 +117,12 @@ extension AppSession {
             agent: parent.agent ?? .claudeCode, model: parent.model, effort: parent.effort, account: parent.account)
     }
 
+    /// What a subchat of a chat on a local model runs on. A copy doesn't say
+    /// which model that is; the device's own row, `lastKnown`, does.
+    static func localChoice(of parent: ChatSummary, lastKnown: ChatSummary?) -> ModelChoice {
+        subchatChoice(of: lastKnown.flatMap { $0.agent == .pi ? $0 : nil } ?? parent)
+    }
+
     /// The mode it starts in: the `picked` one if its parent still allows it,
     /// else its parent's, though never Full access.
     static func subchatMode(of parent: ChatSummary, agent: ChatAgent, picked: ChatMode? = nil) -> ChatMode {

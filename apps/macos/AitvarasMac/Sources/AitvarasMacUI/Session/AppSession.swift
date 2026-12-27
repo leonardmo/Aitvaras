@@ -783,7 +783,7 @@ public final class AppSession {
                 return draft.pick
             }
             var pick = draft.pick
-            pick.pick(Self.subchatChoice(of: parent.chat), on: place)
+            pick.pick(Self.localChoice(of: parent.chat, lastKnown: summary(of: id, on: place)), on: place)
             return pick
         }
         guard case .newChat(let project) = draft.place, draft.pick.choice == nil,

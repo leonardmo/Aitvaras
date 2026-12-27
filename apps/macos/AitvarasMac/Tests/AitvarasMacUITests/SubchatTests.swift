@@ -155,7 +155,7 @@ final class SubchatTests: XCTestCase {
         // Picked, and the parent was lowered since.
         for (mode, picked, expected) in [
             (ChatMode.auto, ChatMode.auto, ChatMode.auto), (.ask, .auto, .ask), (.fullAccess, .ask, .ask),
-            (.fullAccess, .auto, .auto),
+            (.fullAccess, .auto, .auto), (.fullAccess, .fullAccess, .auto),
         ] {
             parent.mode = mode
             XCTAssertEqual(AppSession.subchatMode(of: parent, agent: .codex, picked: picked), expected)
