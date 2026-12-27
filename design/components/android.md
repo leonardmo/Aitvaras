@@ -283,8 +283,15 @@ The one entry for everything the user wants done.
   tap opens a sheet or a dialog with the choice.
 - **Folders** has a row per device; the phone itself has none. A tap browses the
   folders of that device.
-- A new project needs a name and a folder on one device. The first one that can
-  be reached gets its default folder unless the user changes it.
+- **How a folder stands** is a line under its path in the device's row, with the
+  words of the Mac (`pages.md`, "Project"). Its button is at the end of the row
+  in place of the arrow; a tap on the row still browses the folders.
+- A new project is a sheet: the name, a row per device with its folder, and
+  Files, New chats run on and Copies of chats as on the page. A row opens its
+  choice in the same sheet, with **Back**. The first device that can be reached
+  gets its default folder unless the user changes it; **Leave Out** takes a
+  device off again. Instructions, the agent and MCP servers are on the page
+  afterwards: a phone starts a project with as little typing as possible.
 - A device without a folder for the project says so in a new chat, with
   **Choose Folder…**.
 - **Worktree folder** is set on the device it belongs to, not on the phone.

@@ -64,7 +64,9 @@ import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.NewChatsRunOn
 import uniffi.aitvaras_viewmodels.ProjectMirrors
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectSetup
 import uniffi.aitvaras_viewmodels.ProjectStorage
+import uniffi.aitvaras_viewmodels.SetupState
 
 /** A project's page (projects.md, "One home for project settings"). Every change counts at once, on every device. */
 @Composable
@@ -135,12 +137,18 @@ private fun Folders(session: Session, project: ProjectRow) {
     if (session.devices.isEmpty()) return
     Group(title = "Folders") {
         for (device in session.devices) {
-            val folder = device.project(project.id)?.folder
+            val row = device.project(project.id)
+            val folder = row?.folder
+            val setup = row?.setup?.takeIf { device.takesChats }
+            val git = project.storage == ProjectStorage.Git
+            val again = setup?.let { SetupWords.again(it.state, git) }
             ListRow(
                 device.row.name, if (device.takesChats) folder ?: if (project.isGeneral) "Aitvaras's own" else "No folder yet" else device.reachText, symbol = device.row.symbol,
-                online = device.isOnline, onClick = if (device.takesChats) ({ picking = device }) else null,
+                online = device.isOnline, onClick = if (device.takesChats) ({ picking = device }) else null, below = { SetupLine(setup, git) },
             ) {
                 when {
+                    again != null -> AitvarasButton(again, small = true) { actions.setUp(device, project.id) }
+                    setup?.state == SetupState.OTHER_FILES -> AitvarasButton("Choose…", small = true) { picking = device }
                     device.isOnline && device.isBlocked -> AitvarasButton("Allow…", small = true) { session.showDevice(device) }
                     !device.takesChats -> {}
                     folder != null || project.isGeneral -> Next()
@@ -229,68 +237,123 @@ private fun Links(session: Session, project: ProjectRow) {
     }
 }
 
-/** How the files reach other devices, where new chats start, and copies of chats (projects.md, "Storage modes"). */
+/** How a folder stands, under its path (pages.md, "How a folder stands"). */
+@Composable
+private fun SetupLine(setup: ProjectSetup?, git: Boolean) {
+    val line = setup?.let { SetupWords.line(it, git) } ?: return
+    Text(line, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+}
+
+object SetupWords {
+    fun word(state: SetupState) = when (state) {
+        SetupState.READY -> "Ready"
+        SetupState.DOWNLOADING -> "Downloading"
+        SetupState.NEEDS_SIGN_IN -> "Needs sign-in"
+        SetupState.FOLDER_EMPTY -> "Folder empty"
+        SetupState.WAITING_FOR_DEVICE -> "Waiting for another device"
+        SetupState.OTHER_FILES -> "Other files in the folder"
+        SetupState.INSIDE_REPOSITORY -> "Inside another repository"
+        SetupState.FAILED -> "Didn't work"
+    }
+
+    /** The core's sentence stays whole. */
+    fun line(setup: ProjectSetup, git: Boolean): String? = when {
+        setup.state == SetupState.READY -> if (git) word(setup.state) else null
+        setup.problem.isEmpty() -> word(setup.state)
+        else -> "${word(setup.state)}. ${setup.problem}"
+    }
+
+    /** The button that gets the code or looks again; with other files, another folder is what helps. */
+    fun again(state: SetupState, git: Boolean): String? = when (state) {
+        SetupState.NEEDS_SIGN_IN, SetupState.WAITING_FOR_DEVICE, SetupState.FAILED -> "Try Again"
+        SetupState.FOLDER_EMPTY -> if (git) "Get the Code" else "Check Again"
+        SetupState.READY, SetupState.DOWNLOADING, SetupState.OTHER_FILES, SetupState.INSIDE_REPOSITORY -> null
+    }
+}
+
+/** An existing project's files: every change counts at once. */
 @Composable
 private fun Files(session: Session, project: ProjectRow) {
     val core = session.core
-    var choosing by remember { mutableStateOf<String?>(null) }
-    val storage = project.storage ?: ProjectStorage.LinkedFolder
-    val runsOn = project.runsOn ?: NewChatsRunOn.ThisDevice
-    val mirrors = project.mirrors ?: ProjectMirrors.AllDevices
-    fun name(id: String) = session.devices.firstOrNull { it.id == id }?.row?.name ?: if (id == core.deviceId()) "This phone" else "Another device"
-    Group(title = "Files and devices") {
-    ListRow(
-        "Files",
-        when (storage) {
-            is ProjectStorage.LinkedFolder -> "Linked folder: one per device, which you keep in sync."
-            is ProjectStorage.Git -> "Git: each device has its own clone. A chat's branch moves with it."
-            is ProjectStorage.OneDevice -> "Only on ${name(storage.device)}"
-        },
-        onClick = { choosing = "files" },
-    ) { Next() }
-    ListRow("New chats run on", (runsOn as? NewChatsRunOn.Device)?.let { name(it.device) } ?: "The device you start them on", onClick = { choosing = "runs" }) { Next() }
-    ListRow("Copies of chats", ProjectWords.mirrors(mirrors), onClick = { choosing = "copies" }) { Next() }
-    }
-    when (choosing) {
-        "files" -> Sheet("Files", { choosing = null }) {
-            OptionList(
-                listOf<Option<ProjectStorage>>(Option(ProjectStorage.LinkedFolder, "Linked folder"), Option(ProjectStorage.Git, "Git")) +
-                    session.devices.map { Option(ProjectStorage.OneDevice(it.id), "Only on ${it.row.name}") },
-                storage,
-            ) {
-                choosing = null
-                if (it != storage) session.act { core.setProjectStorage(project.id, it) }
-            }
-        }
-        "runs" -> Sheet("New chats run on", { choosing = null }) {
-            OptionList(
-                listOf<Option<NewChatsRunOn>>(Option(NewChatsRunOn.ThisDevice, "The device you start them on", "From this phone: the device the project was created on.")) +
-                    session.devices.map { Option(NewChatsRunOn.Device(it.id), it.row.name) },
-                runsOn,
-            ) {
-                choosing = null
-                if (it != runsOn) session.act { core.setProjectRunsOn(project.id, it) }
-            }
-        }
-        "copies" -> Sheet("Copies of chats", { choosing = null }) {
-            AskText("Read-only, for when the device that runs them is offline.", Modifier.padding(start = 10.dp, end = 10.dp, bottom = T.Space.md))
-            fun set(to: ProjectMirrors) = session.act { core.setProjectMirrors(project.id, to) }
-            val selected = (mirrors as? ProjectMirrors.Selected)?.devices
-            OptionList(listOf<Option<ProjectMirrors>>(Option(ProjectMirrors.AllDevices, "On all devices"), Option(ProjectMirrors.Off, "Off")), mirrors) { set(it) }
-            SheetGroupTitle("Only on")
-            // Also a device that is no longer paired, so it can be taken off.
-            val ids = listOf(core.deviceId()).filterNotNull() + session.devices.map { it.id }
-            Group {
-                for (id in (ids + selected.orEmpty()).distinct()) SwitchRow(name(id), "", selected?.contains(id) ?: false) { on ->
-                    set(ProjectWords.toggled(selected.orEmpty(), id, on))
-                }
-            }
-            if (selected != null && selected.size < 2) GroupNote("Include a device that's always on, like the server, so copies reach the others.")
+    var choosing by remember { mutableStateOf<FilesChoice?>(null) }
+    val values = FilesValues(project.storage ?: ProjectStorage.LinkedFolder, project.runsOn ?: NewChatsRunOn.ThisDevice, project.mirrors ?: ProjectMirrors.AllDevices)
+    FilesGroup(session, values) { choosing = it }
+    choosing?.let { open ->
+        Sheet(open.title, { choosing = null }) {
+            FilesOptions(
+                session, open, values, session.devices,
+                setStorage = {
+                    choosing = null
+                    if (it != values.storage) session.act { core.setProjectStorage(project.id, it) }
+                },
+                setRunsOn = {
+                    choosing = null
+                    if (it != values.runsOn) session.act { core.setProjectRunsOn(project.id, it) }
+                },
+                setMirrors = { session.act { core.setProjectMirrors(project.id, it) } },
+            )
         }
     }
 }
 
+enum class FilesChoice(val title: String) { Storage("Files"), RunsOn("New chats run on"), Copies("Copies of chats") }
+
+class FilesValues(val storage: ProjectStorage, val runsOn: NewChatsRunOn, val mirrors: ProjectMirrors)
+
+private fun Session.deviceName(id: String) = devices.firstOrNull { it.id == id }?.row?.name ?: if (id == core.deviceId()) "This phone" else "Another device"
+
+/** How the files reach other devices, where new chats start, and copies of chats (projects.md, "Storage modes"). */
+@Composable
+fun FilesGroup(session: Session, values: FilesValues, choose: (FilesChoice) -> Unit) = Group(title = "Files and devices") {
+    val runsOn = values.runsOn
+    ListRow("Files", ProjectWords.files(values.storage, session::deviceName), onClick = { choose(FilesChoice.Storage) }) { Next() }
+    ListRow("New chats run on", if (runsOn is NewChatsRunOn.Device) session.deviceName(runsOn.device) else "The device you start them on", onClick = { choose(FilesChoice.RunsOn) }) { Next() }
+    ListRow("Copies of chats", ProjectWords.mirrors(values.mirrors), onClick = { choose(FilesChoice.Copies) }) { Next() }
+}
+
+/** The options of one row of [FilesGroup], inside a sheet. [devices] can have the files. */
+@Composable
+fun FilesOptions(
+    session: Session, choice: FilesChoice, values: FilesValues, devices: List<PairedDevice>, setStorage: (ProjectStorage) -> Unit, setRunsOn: (NewChatsRunOn) -> Unit,
+    setMirrors: (ProjectMirrors) -> Unit,
+) = when (choice) {
+    FilesChoice.Storage -> OptionList(
+        listOf<Option<ProjectStorage>>(Option(ProjectStorage.Git, "Git", ProjectWords.GIT), Option(ProjectStorage.LinkedFolder, "I sync it myself", ProjectWords.LINKED)) +
+            devices.map { Option(ProjectStorage.OneDevice(it.id), "Only on ${it.row.name}", ProjectWords.ONE_DEVICE) },
+        values.storage, setStorage,
+    )
+    FilesChoice.RunsOn -> OptionList(
+        listOf<Option<NewChatsRunOn>>(Option(NewChatsRunOn.ThisDevice, "The device you start them on", "From this phone: the device the project was created on.")) +
+            devices.map { Option(NewChatsRunOn.Device(it.id), it.row.name) },
+        values.runsOn, setRunsOn,
+    )
+    FilesChoice.Copies -> Column {
+        AskText("Read-only, for when the device that runs them is offline.", Modifier.padding(start = 10.dp, end = 10.dp, bottom = T.Space.md))
+        val selected = (values.mirrors as? ProjectMirrors.Selected)?.devices
+        OptionList(listOf<Option<ProjectMirrors>>(Option(ProjectMirrors.AllDevices, "On all devices"), Option(ProjectMirrors.Off, "Off")), values.mirrors, setMirrors)
+        SheetGroupTitle("Only on")
+        // Also a device that is no longer paired, so it can be taken off.
+        val ids = listOf(session.core.deviceId()).filterNotNull() + session.devices.map { it.id }
+        Group {
+            for (id in (ids + selected.orEmpty()).distinct()) SwitchRow(session.deviceName(id), "", selected?.contains(id) ?: false) { on ->
+                setMirrors(ProjectWords.toggled(selected.orEmpty(), id, on))
+            }
+        }
+        if (selected != null && selected.size < 2) GroupNote("Include a device that's always on, like the server, so copies reach the others.")
+    }
+}
+
 object ProjectWords {
+    const val GIT = "Each device downloads the code by itself. Unpushed work and ignored files such as .env don't come along."
+    const val LINKED = "A folder per device. Aitvaras copies nothing."
+    const val ONE_DEVICE = "Chats run only there."
+
+    fun files(storage: ProjectStorage, name: (String) -> String) = when (storage) {
+        is ProjectStorage.Git -> "Git"
+        is ProjectStorage.LinkedFolder -> "I sync it myself"
+        is ProjectStorage.OneDevice -> "Only on ${name(storage.device)}"
+    }
+
     fun mirrors(mirrors: ProjectMirrors) = when (mirrors) {
         is ProjectMirrors.AllDevices -> "On all devices"
         is ProjectMirrors.Off -> "Off"

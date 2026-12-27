@@ -144,11 +144,21 @@ private struct FolderRow<Actions: View>: View {
     let name: String
     let path: String?
     var note = "No folder"
+    /// How it stands there (pages.md, "How a folder stands").
+    var state: String?
+    var downloading = false
     @ViewBuilder let actions: Actions
 
+    private var hint: String {
+        [path.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? note, state].compactMap(\.self).joined(separator: "\n")
+    }
+
     var body: some View {
-        SettingsRow(label: name, hint: path.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? note) {
-            HStack(spacing: AitvarasTokens.Space.sm) { actions }
+        SettingsRow(label: name, hint: hint) {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                if downloading { ProgressView().controlSize(.small) }
+                actions
+            }
                 .buttonStyle(.aitvaras(.secondary, size: .sm))
         }
         .help(path ?? note)
@@ -212,7 +222,10 @@ private struct NewProjectGroups: View {
                     Button("Use Default") { draft.macFolder = .standard }
                 }
                 if draft.macFolder != .none {
-                    Button("Remove") { draft.macFolder = .none }
+                    Button("Remove") {
+                        draft.macFolder = .none
+                        draft.leaveOut(session.deviceId(of: .mac))
+                    }
                 }
             }
             ForEach(session.devices.filter { draft.deviceFolders.keys.contains($0.id) }) { device in
@@ -220,9 +233,9 @@ private struct NewProjectGroups: View {
                 FolderRow(name: device.name, path: path ?? "~/Aitvaras/Projects/\(draft.trimmedName)") {
                     Button("Choose…") { choose(device) }
                     if path != nil {
-                        Button("Use Default") { draft.deviceFolders[device.id] = .some(nil) }
+                        Button("Use Default") { draft.setFolder(nil, isGit: false, on: device.id) }
                     }
-                    Button("Remove") { draft.deviceFolders[device.id] = nil }
+                    Button("Remove") { draft.leaveOut(device.id) }
                 }
             }
             let others = session.devices.filter { $0.takesChats && !draft.deviceFolders.keys.contains($0.id) }
@@ -245,6 +258,9 @@ private struct NewProjectGroups: View {
             guard !Task.isCancelled else { return }
             standard = try? await session.core.defaultProjectFolder(name: name)
         }
+        FilesGroup(
+            storage: draft.files, runsOn: draft.runsOn, mirrors: draft.mirrors, session: session, devices: chosen,
+            setStorage: { draft.storage = $0 }, setRunsOn: { draft.runsOn = $0 }, setMirrors: { draft.mirrors = $0 }) {}
         let servers = session.settings.mcpServers.rows
         if !servers.isEmpty {
             SettingsGroup(title: "MCP servers") {
@@ -265,6 +281,13 @@ private struct NewProjectGroups: View {
             .task { last = await session.newChatModel(in: nil) }
     }
 
+    /// The devices that get a folder.
+    private var chosen: [NamedDevice] {
+        NamedDevice.all(session).filter {
+            $0.id == session.deviceId(of: .mac) ? draft.macFolder != .none : draft.deviceFolders.keys.contains($0.id)
+        }
+    }
+
     private var macPath: String? {
         switch draft.macFolder {
         case .standard: standard
@@ -277,7 +300,7 @@ private struct NewProjectGroups: View {
         session.pickingFolder = FolderRequest(
             name: draft.trimmedName.isEmpty ? "the project" : draft.trimmedName, device: device,
             start: draft.deviceFolders[device.id] ?? nil
-        ) { draft.deviceFolders[device.id] = .some($0) }
+        ) { draft.setFolder($0, isGit: $1, on: device.id) }
     }
 }
 
@@ -366,7 +389,14 @@ private struct ProjectGroups: View {
 
     private var folders: some View {
         SettingsGroup(title: "Folders") {
-            FolderRow(name: "This Mac", path: project.folder, note: project.isGeneral ? "Aitvaras's own" : "No folder") {
+            let git = project.storage == .git
+            FolderRow(
+                name: "This Mac", path: project.folder, note: project.isGeneral ? "Aitvaras's own" : "No folder",
+                state: project.setup?.line(git: git), downloading: project.setup?.state == .downloading
+            ) {
+                if let again = project.setup?.state.again(git: git) {
+                    Button(again) { session.setUp(project.id, on: .mac) }
+                }
                 Button("Choose…") { session.chooseFolder(for: project.id, on: .mac) }
                 if let folder = project.folder {
                     Button("Show") {
@@ -381,13 +411,18 @@ private struct ProjectGroups: View {
             ForEach(session.devices) { device in
                 let folder = device.folder(for: project.id)
                 let blocked = device.isOnline && device.isBlocked
+                let setup = device.takesChats ? device.projects.rows.first { $0.id == project.id }?.setup : nil
                 FolderRow(
                     name: device.name, path: device.isOnline && !blocked ? folder : nil,
-                    note: blocked ? "Not allowed" : device.isOnline ? "No folder" : device.row.status
+                    note: blocked ? "Not allowed" : device.isOnline ? "No folder" : device.row.status,
+                    state: setup?.line(git: git), downloading: setup?.state == .downloading
                 ) {
                     if blocked {
                         Button("Allow…") { session.showDevice(.device(device.id)) }
                     } else if device.isOnline {
+                        if let again = setup?.state.again(git: git) {
+                            Button(again) { session.setUp(project.id, on: .device(device.id)) }
+                        }
                         Button("Choose…") { session.chooseFolder(for: project.id, on: .device(device.id)) }
                         if folder == nil {
                             Button("Use Default") { session.createDefaultFolder(for: project.id, on: device) }
@@ -462,65 +497,79 @@ private struct ProjectGroups: View {
     }
 }
 
-/// How the project's files reach other devices, where new chats start,
-/// worktrees and copies of chats (projects.md, "Storage modes").
+/// A device by the ID other devices know.
+private struct NamedDevice {
+    let id: String
+    let name: String
+
+    /// This Mac and every paired device.
+    @MainActor static func all(_ session: AppSession) -> [NamedDevice] {
+        ([.mac] + session.devices.map { Place.device($0.id) }).compactMap { place in
+            session.deviceId(of: place).map { NamedDevice(id: $0, name: session.name(of: place)) }
+        }
+    }
+}
+
+extension ProjectSetup {
+    /// What the row says under the path; the core's sentence stays whole.
+    func line(git: Bool) -> String? {
+        if state == .ready { return git ? state.word : nil }
+        return problem.isEmpty ? state.word : "\(state.word). \(problem)"
+    }
+}
+
+extension SetupState {
+    var word: String {
+        switch self {
+        case .ready: "Ready"
+        case .downloading: "Downloading"
+        case .needsSignIn: "Needs sign-in"
+        case .folderEmpty: "Folder empty"
+        case .waitingForDevice: "Waiting for another device"
+        case .otherFiles: "Other files in the folder"
+        case .insideRepository: "Inside another repository"
+        case .failed: "Didn't work"
+        }
+    }
+
+    /// The button that gets the code or looks again; with other files, the
+    /// row's Choose… is the one that helps.
+    func again(git: Bool) -> String? {
+        switch self {
+        case .needsSignIn, .waitingForDevice, .failed: "Try Again"
+        case .folderEmpty: git ? "Get the Code" : "Check Again"
+        case .ready, .downloading, .otherFiles, .insideRepository: nil
+        }
+    }
+}
+
+/// An existing project's files: every change counts at once.
 private struct ProjectFilesGroup: View {
     let session: AppSession
     let project: ProjectRow
 
-    private var storage: ProjectStorage { project.storage ?? .linkedFolder }
-    private var runsOn: NewChatsRunOn { project.runsOn ?? .thisDevice }
-    private var mirrors: ProjectMirrors { project.mirrors ?? .allDevices }
-
-    /// This Mac and every paired device, by the id other devices know.
-    private var devices: [(id: String, name: String)] {
-        ([.mac] + session.devices.map { Place.device($0.id) }).compactMap { place in
-            session.deviceId(of: place).map { ($0, session.name(of: place)) }
-        }
-    }
-
     var body: some View {
-        SettingsGroup(title: "Files and devices") {
-            SettingsRow(label: "Files", hint: storageHint) {
-                Picker("Files", selection: Binding(
-                    get: { storage }, set: { session.setStorage($0, for: project.id) })
-                ) {
-                    Text("Linked folder").tag(ProjectStorage.linkedFolder)
-                    Text("Git").tag(ProjectStorage.git)
-                    ForEach(devices, id: \.id) { Text("Only on \($0.name)").tag(ProjectStorage.oneDevice(device: $0.id)) }
-                }
-                .labelsHidden()
-                .fixedSize()
-            }
-            SettingsRow(label: "New chats run on") {
-                Picker("New chats run on", selection: Binding(
-                    get: { runsOn }, set: { session.setRunsOn($0, for: project.id) })
-                ) {
-                    Text("The device you start them on").tag(NewChatsRunOn.thisDevice)
-                    ForEach(devices, id: \.id) { Text($0.name).tag(NewChatsRunOn.device(device: $0.id)) }
-                }
-                .labelsHidden()
-                .fixedSize()
-            }
-            if storage == .git { worktrees }
-            SettingsRow(label: "Copies of chats", hint: "Read-only, for when the device that runs them is offline.") {
-                mirrorsMenu
-            }
+        let storage = project.storage ?? .linkedFolder
+        FilesGroup(
+            storage: storage, runsOn: project.runsOn ?? .thisDevice, mirrors: project.mirrors ?? .allDevices,
+            session: session, devices: NamedDevice.all(session),
+            setStorage: { session.setStorage($0, for: project.id) },
+            setRunsOn: { session.setRunsOn($0, for: project.id) },
+            setMirrors: { session.setMirrors($0, for: project.id) }
+        ) {
+            if storage == .git { WorktreesRow(session: session, project: project) }
         }
         .task(id: storage) { if storage == .git { session.refreshUnownedWorktrees() } }
     }
+}
 
-    private var storageHint: String {
-        switch storage {
-        case .linkedFolder: "A folder per device, which you keep in sync."
-        case .git: "Each device has its own clone. A chat's branch moves with it."
-        case .oneDevice: "Chats run only there."
-        }
-    }
+private struct WorktreesRow: View {
+    let session: AppSession
+    let project: ProjectRow
 
     /// Where chats' own worktrees go, and the ones no chat uses. Those are
     /// listed, never removed.
-    @ViewBuilder private var worktrees: some View {
+    var body: some View {
         let unowned = session.unownedWorktrees[project.id] ?? []
         SettingsRow(
             label: "Worktrees", hint: unowned.isEmpty ? "Every worktree belongs to a chat." : "No chat uses \(unowned.count) of them."
@@ -545,6 +594,58 @@ private struct ProjectFilesGroup: View {
             .fixedSize()
         }
     }
+}
+
+/// How the project's files reach other devices, where new chats start,
+/// worktrees and copies of chats (projects.md, "Storage modes").
+private struct FilesGroup<Worktrees: View>: View {
+    let storage: ProjectStorage
+    let runsOn: NewChatsRunOn
+    let mirrors: ProjectMirrors
+    let session: AppSession
+    /// Where the files or new chats can be.
+    let devices: [NamedDevice]
+    let setStorage: (ProjectStorage) -> Void
+    let setRunsOn: (NewChatsRunOn) -> Void
+    let setMirrors: (ProjectMirrors) -> Void
+    @ViewBuilder let worktrees: Worktrees
+
+    /// Copies can be on every device, with or without a folder.
+    private var everyDevice: [NamedDevice] { NamedDevice.all(session) }
+
+    var body: some View {
+        SettingsGroup(title: "Files and devices") {
+            SettingsRow(label: "Files", hint: storageHint) {
+                Picker("Files", selection: Binding(get: { storage }, set: setStorage)) {
+                    Text("Git").tag(ProjectStorage.git)
+                    Text("I sync it myself").tag(ProjectStorage.linkedFolder)
+                    ForEach(devices, id: \.id) { Text("Only on \($0.name)").tag(ProjectStorage.oneDevice(device: $0.id)) }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            SettingsRow(label: "New chats run on") {
+                Picker("New chats run on", selection: Binding(get: { runsOn }, set: setRunsOn)) {
+                    Text("The device you start them on").tag(NewChatsRunOn.thisDevice)
+                    ForEach(devices, id: \.id) { Text($0.name).tag(NewChatsRunOn.device(device: $0.id)) }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            worktrees
+            SettingsRow(label: "Copies of chats", hint: "Read-only, for when the device that runs them is offline.") {
+                mirrorsMenu
+            }
+        }
+    }
+
+    private var storageHint: String {
+        switch storage {
+        case .linkedFolder: "A folder per device. Aitvaras copies nothing."
+        case .git: "Each device downloads the code by itself. Unpushed work and ignored files such as .env don't come along."
+        case .oneDevice: "Chats run only there."
+        }
+    }
 
     private var selected: [String]? {
         if case .selected(let ids) = mirrors { ids } else { nil }
@@ -560,19 +661,19 @@ private struct ProjectFilesGroup: View {
 
     private var mirrorsMenu: some View {
         Menu(mirrorsTitle) {
-            Button("On All Devices") { session.setMirrors(.allDevices, for: project.id) }
+            Button("On All Devices") { setMirrors(.allDevices) }
             Section("Only On") {
-                ForEach(devices, id: \.id) { device in toggle(device.id, device.name) }
+                ForEach(everyDevice, id: \.id) { device in toggle(device.id, device.name) }
                 // Named, but not paired with this Mac (anymore): listed so
                 // it can be taken off.
-                ForEach((selected ?? []).filter { id in !devices.contains { $0.id == id } }, id: \.self) { id in
+                ForEach((selected ?? []).filter { id in !everyDevice.contains { $0.id == id } }, id: \.self) { id in
                     toggle(id, session.ownerName(ofDevice: id))
                 }
                 if let selected, selected.count < 2 {
                     Text("Include a device that's always on, like the server, so copies reach the others.")
                 }
             }
-            Button("Off") { session.setMirrors(.off, for: project.id) }
+            Button("Off") { setMirrors(.off) }
         }
         .fixedSize()
     }
@@ -581,8 +682,7 @@ private struct ProjectFilesGroup: View {
         Toggle(name, isOn: Binding(
             get: { selected?.contains(id) ?? false },
             set: {
-                session.setMirrors(
-                    ProjectHeaderMirrors.setting(toggling: id, in: selected ?? [], on: $0), for: project.id)
+                setMirrors(ProjectHeaderMirrors.setting(toggling: id, in: selected ?? [], on: $0))
             }))
     }
 }

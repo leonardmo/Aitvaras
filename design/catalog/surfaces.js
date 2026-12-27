@@ -406,7 +406,8 @@ export function addSurfaces(helpers) {
 
   section('project', 'Project page', 'One page for everything about a project, in the main window. Opens from the project’s menu.', () => one(() => mainWindow(`${header(`${ic('folder')}Website`)}<div class="s-page s-scroll"><div class="s-col">
     ${group('', row('Name', '', field('Website')), row('Instructions', 'Sent to agents with every chat', btn('Edit…')))}
-    ${group('Files', row('Kind', 'How files reach your other devices', popup('Git')), row('On This Mac', '~/website', btn('Change…')), row('On Home server', 'Not set yet', btn('Choose…')))}
+    ${group('Folders', row('This Mac', '~/website<br>Ready', btn('Choose…')), row('Home server', '~/Aitvaras/Projects/Website<br>Downloading', btn('Choose…')), row('Mac mini', '~/website<br>Needs sign-in. This device can’t read the project’s repository on git.example.com.', btn('Try Again') + btn('Choose…')))}
+    ${group('Files and devices', row('Files', 'Each device downloads the code by itself. Unpushed work and ignored files such as .env don’t come along.', popup('Git')))}
     ${group('Chats', row('New chats start with', '', popup('Last used')), row('New chats run on', '', popup('This Mac')), row('Copies on', 'Lets other devices read these chats', popup('All devices')))}
     ${group('Worktrees', row('Folder', '~/Aitvaras/Worktrees/Website', btn('Change…')), row('aitvaras/chat-21bc', 'No chat uses it anymore', btn('Show in Finder')))}
     ${group('What agents may use', row('Skills and instructions in this folder', '4 found', btn('Show', 'plain')), row('MCP servers', 'Calendar, Issue tracker', btn('Change…')))}

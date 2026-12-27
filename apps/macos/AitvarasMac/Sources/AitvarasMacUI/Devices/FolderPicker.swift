@@ -92,7 +92,7 @@ struct FolderPicker: View {
 
             HStack(spacing: AitvarasTokens.Space.sm) {
                 Button("Use Default") {
-                    request.choose(nil)
+                    request.choose(nil, false)
                     done()
                 }
                 .buttonStyle(.aitvaras(.plain))
@@ -103,7 +103,7 @@ struct FolderPicker: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Use “\(chosenName)”") {
                     guard let path = selected ?? listing?.path else { return }
-                    request.choose(path)
+                    request.choose(path, isGit(path))
                     done()
                 }
                 .buttonStyle(.aitvaras(.primary))
@@ -121,6 +121,10 @@ struct FolderPicker: View {
     private var chosenName: String {
         guard let path = selected ?? listing?.path else { return "Folder" }
         return (path as NSString).lastPathComponent
+    }
+
+    private func isGit(_ path: String) -> Bool {
+        listing?.path == path ? listing?.isGit ?? false : listing?.folders.first { $0.path == path }?.isGit ?? false
     }
 
     private func open(_ path: String?) {

@@ -203,6 +203,47 @@ final class AgentsAndProjectsTests: XCTestCase {
         XCTAssertNil(draft.missing, "one on another device is enough")
     }
 
+    func testARepositoryPreselectsGitUntilTheUserPicks() throws {
+        let draft = ProjectDraft()
+        XCTAssertEqual(draft.files, .linkedFolder)
+        let path = try folder("repo")
+        draft.macFolder = .existing(path)
+        XCTAssertEqual(draft.files, .linkedFolder)
+        try FileManager.default.createDirectory(atPath: path + "/.git", withIntermediateDirectories: true)
+        XCTAssertEqual(draft.files, .git)
+        draft.macFolder = .standard
+        draft.setFolder("/srv/repo", isGit: true, on: "server")
+        XCTAssertEqual(draft.files, .git)
+        draft.setFolder(nil, isGit: false, on: "server")
+        XCTAssertEqual(draft.files, .linkedFolder)
+
+        // Nothing can be only on a device that is left out.
+        draft.storage = .oneDevice(device: "server")
+        draft.runsOn = .device(device: "server")
+        draft.leaveOut("server")
+        XCTAssertEqual(draft.files, .linkedFolder)
+        XCTAssertEqual(draft.runsOn, .thisDevice)
+        draft.storage = .linkedFolder
+        draft.setFolder("/srv/repo", isGit: true, on: "server")
+        XCTAssertEqual(draft.files, .linkedFolder, "what the user picked stays")
+    }
+
+    func testAFolderSaysHowItStandsAndWhatHelps() {
+        let empty = ProjectSetup(state: .folderEmpty, problem: "The code isn't here.")
+        XCTAssertEqual(empty.line(git: true), "Folder empty. The code isn't here.")
+        XCTAssertEqual(empty.state.again(git: true), "Get the Code")
+        XCTAssertEqual(empty.state.again(git: false), "Check Again")
+        XCTAssertEqual(ProjectSetup(state: .downloading, problem: "").line(git: true), "Downloading")
+        XCTAssertEqual(ProjectSetup(state: .ready, problem: "").line(git: true), "Ready")
+        XCTAssertNil(ProjectSetup(state: .ready, problem: "").line(git: false))
+        for state in [SetupState.needsSignIn, .waitingForDevice, .failed] {
+            XCTAssertEqual(state.again(git: true), "Try Again")
+        }
+        for state in [SetupState.ready, .downloading, .otherFiles, .insideRepository] {
+            XCTAssertNil(state.again(git: true))
+        }
+    }
+
     func testCreateProjectSetsEverythingAndOpensAChat() async throws {
         session.startNewProject()
         XCTAssertEqual(session.selection, .newProject)
@@ -213,6 +254,8 @@ final class AgentsAndProjectsTests: XCTestCase {
         draft.macFolder = .existing(path)
         draft.agent = ModelChoice(agent: .codex, model: "", effort: "")
         draft.mode = .ask
+        draft.storage = .git
+        draft.mirrors = .off
 
         // Looking elsewhere keeps what was typed.
         session.select(.activity)
@@ -226,6 +269,10 @@ final class AgentsAndProjectsTests: XCTestCase {
         XCTAssertEqual(session.selection, .newChat(project: project.id))
         XCTAssertEqual(project.folder, path)
         XCTAssertEqual(project.instructions, "Use metric units.")
+        try await until("its files") {
+            let row = session.projects.rows.first { $0.id == project.id }
+            return row?.storage == .git && row?.mirrors == .off
+        }
 
         // The same values on its settings page.
         let own = ProjectSettings(project: project.id, core: session.core)

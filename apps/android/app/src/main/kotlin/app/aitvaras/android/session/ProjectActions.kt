@@ -3,13 +3,17 @@ package app.aitvaras.android.session
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.aitvaras_ffi.ProjectDeletionListener
+import uniffi.aitvaras_viewmodels.NewChatsRunOn
 import uniffi.aitvaras_viewmodels.NewProject
 import uniffi.aitvaras_viewmodels.NewProjectFolder
+import uniffi.aitvaras_viewmodels.ProjectMirrors
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStorage
 
 /** The core's question before a project is deleted. */
 class ProjectDeletion(val card: String, val name: String, val memories: UInt) {
@@ -47,28 +51,46 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
         page = null
     }
 
-    /** Creates it and opens a new chat in it. Its folder follows once the project has synced to its device. */
+    /** Creates it and opens a new chat in it. Its folders follow once the project has synced to their devices. */
     fun create(new: ProjectDraft) {
-        val device = new.device
-        if (new.name.isBlank() || device == null || new.creating) return
+        // New chats prefer the device listed first.
+        val first = session.devices.firstOrNull { it.id in new.folders }?.id
+        if (new.name.isBlank() || first == null || new.creating) return
         new.creating = true
         session.act {
+            val core = session.core
             val id = try {
-                session.core.createProjectWith(NewProject(new.name.trim(), "", NewProjectFolder.Elsewhere, device)).id
+                core.createProjectWith(NewProject(new.name.trim(), "", NewProjectFolder.Elsewhere, first)).id
             } finally {
                 new.creating = false
             }
-            folderOnceSynced(id, device, new.path)
+            // The project is there from here on: what fails now can be set again on its page.
+            val files = new.files
+            var filesSet = false
+            try {
+                // Before the folders, which are set up by it.
+                if (files != ProjectStorage.LinkedFolder) core.setProjectStorage(id, files)
+                filesSet = true
+                if (new.runsOn != NewChatsRunOn.ThisDevice) core.setProjectRunsOn(id, new.runsOn)
+                if (new.mirrors != ProjectMirrors.AllDevices) core.setProjectMirrors(id, new.mirrors)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                session.lastError = error.words()
+            }
+            for ((device, path) in new.folders) folderOnceSynced(id, device, path, files.takeIf { filesSet })
             repeat(50) { if (session.projects.rows.none { it.id == id }) delay(20) }
             if (draft === new) draft = null
             session.startNewChat(id)
         }
     }
 
-    private fun folderOnceSynced(project: String, device: String, path: String?) = main.launch {
+    /** [files] has to be there as well: the folder is set up by it. */
+    private fun folderOnceSynced(project: String, device: String, path: String?, files: ProjectStorage?) = main.launch {
         repeat(150) {
             val there = session.devices.firstOrNull { it.id == device } ?: return@launch
-            if (there.project(project) != null) {
+            val row = there.project(project)
+            if (row != null && (files == null || row.storage == files)) {
                 setFolder(there, project, path)
                 return@launch
             }
@@ -77,6 +99,9 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
         val name = session.devices.firstOrNull { it.id == device }?.row?.name ?: "The device"
         session.lastError = "$name hasn't got the project yet. Choose its folder there on the project's page."
     }
+
+    /** Gets the project's code into its folder there, or looks again. */
+    fun setUp(device: PairedDevice, project: String) = session.act { device.core.setUpProject(project) }
 
     /** Null is the default folder there, created if missing. */
     fun setFolder(device: PairedDevice, project: String, path: String?) = session.act {

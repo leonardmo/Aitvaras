@@ -1,9 +1,9 @@
 package app.aitvaras.android.ui.projects
 
 import app.aitvaras.android.ui.settings.symbol
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -13,74 +13,102 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.ProjectDraft
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.AskText
 import app.aitvaras.android.ui.ButtonKind
-import app.aitvaras.android.ui.Option
-import app.aitvaras.android.ui.OptionList
-import app.aitvaras.android.ui.Segments
+import app.aitvaras.android.ui.Group
+import app.aitvaras.android.ui.ListRow
+import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.SheetGroupTitle
-import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.WellField
-import app.aitvaras.android.ui.chat.SheetLine
-import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.rememberField
 import app.aitvaras.tokens.AitvarasTokens as T
 
-/** A name and a folder on one device; everything else has a default and can change later on the project's page. */
+/** What the sheet shows instead of the form, until something is chosen. */
+private sealed interface Step {
+    data class Folder(val device: String) : Step
+    data class Files(val choice: FilesChoice) : Step
+}
+
+/** A name, folders, and how the files get around (android.md, "Projects"); the rest is on the project's page later. */
 @Composable
 fun NewProjectSheet(session: Session, draft: ProjectDraft) {
     val close = { session.projectActions.draft = null }
+    var step by remember { mutableStateOf<Step?>(null) }
+    val back = { step = null }
     val devices = session.devices.filter { it.takesChats }
-    val device = devices.firstOrNull { it.id == draft.device }
-    var choosing by remember { mutableStateOf(false) }
-    Sheet("New project", close, title = if (choosing) "Folder on ${device?.row?.name}" else "New project") {
-        if (choosing && device != null) {
-            FolderBrowser(device, draft.path) {
-                draft.path = it
-                choosing = false
-            }
-            return@Sheet
-        }
-        var name by rememberField(draft.name)
-        val focus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { if (draft.name.isEmpty()) focus.requestFocus() }
-        WellField(name, "Name", Modifier.focusRequester(focus)) {
-            name = if (it.text.length <= 200) it else name
-            draft.name = name.text
-        }
-        if (devices.isEmpty()) {
-            Note("No device can take chats right now. A project needs a folder on one of them.")
-        } else {
-            SheetGroupTitle("Folder on")
-            val options = devices.map { Option(it.id, it.row.name, symbol = it.row.symbol) }
-            val pick = { id: String ->
-                if (id != draft.device) {
-                    draft.device = id
-                    draft.path = null
+    val open = step
+    val device = (open as? Step.Folder)?.let { folder -> devices.firstOrNull { it.id == folder.device } }
+    val title = when {
+        device != null -> "Folder on ${device.row.name}"
+        open is Step.Files -> open.choice.title
+        else -> "New project"
+    }
+    Sheet("New project", close, title = title) {
+        when {
+            device != null -> {
+                var git = false
+                FolderBrowser(device, draft.folders[device.id], { git = it }) {
+                    draft.setFolder(device.id, it, git)
+                    back()
                 }
+                if (device.id in draft.folders) StepButton("Leave Out") {
+                    draft.leaveOut(device.id)
+                    back()
+                }
+                StepButton("Back", back)
             }
-            if (options.size <= 3) Segments(options, draft.device ?: "", pick = pick) else OptionList(options, draft.device ?: "", pick)
-            SheetLine {
-                Text(
-                    draft.path ?: "~/Aitvaras/Projects/${draft.name.trim()}", Modifier.weight(1f), color = T.Color.Text.primary(), maxLines = 2, overflow = TextOverflow.MiddleEllipsis,
-                    style = TypeRole.Body.style(),
+            open is Step.Files -> {
+                FilesOptions(
+                    session, open.choice, FilesValues(draft.files, draft.runsOn, draft.mirrors), session.devices.filter { it.id in draft.folders },
+                    setStorage = {
+                        draft.storage = it
+                        back()
+                    },
+                    setRunsOn = {
+                        draft.runsOn = it
+                        back()
+                    },
+                    setMirrors = { draft.mirrors = it },
                 )
-                AitvarasButton("Choose…") { choosing = true }
+                StepButton("Back", back)
             }
+            else -> Form(session, draft, devices) { step = it }
         }
-        AitvarasButton(
-            if (draft.creating) "Creating…" else "Create", Modifier.fillMaxWidth().padding(top = 14.dp), ButtonKind.Primary,
-            enabled = draft.name.isNotBlank() && device != null && !draft.creating,
-        ) { session.projectActions.create(draft) }
     }
 }
 
 @Composable
-private fun Note(text: String) = AskText(text, Modifier.padding(start = 10.dp, end = 10.dp, top = T.Space.md))
+private fun StepButton(text: String, press: () -> Unit) = AitvarasButton(text, Modifier.fillMaxWidth().padding(top = T.Space.sm), onClick = press)
+
+@Composable
+private fun Form(session: Session, draft: ProjectDraft, devices: List<PairedDevice>, open: (Step) -> Unit) {
+    var name by rememberField(draft.name)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (draft.name.isEmpty()) focus.requestFocus() }
+    WellField(name, "Name", Modifier.focusRequester(focus)) {
+        name = if (it.text.length <= 200) it else name
+        draft.name = name.text
+    }
+    if (devices.isEmpty()) {
+        AskText("No device can take chats right now. A project needs a folder on one of them.", Modifier.padding(start = 10.dp, end = 10.dp, top = T.Space.md))
+    } else {
+        SheetGroupTitle("Folders")
+        Group {
+            for (device in devices) {
+                val hint = if (device.id in draft.folders) draft.folders[device.id] ?: "~/Aitvaras/Projects/${draft.name.trim()}" else "Not on this device"
+                ListRow(device.row.name, hint, symbol = device.row.symbol, online = device.isOnline, onClick = { open(Step.Folder(device.id)) }) { Next() }
+            }
+        }
+        Box(Modifier.padding(top = T.Space.xl)) { FilesGroup(session, FilesValues(draft.files, draft.runsOn, draft.mirrors)) { open(Step.Files(it)) } }
+    }
+    AitvarasButton(
+        if (draft.creating) "Creating…" else "Create", Modifier.fillMaxWidth().padding(top = 14.dp), ButtonKind.Primary,
+        enabled = draft.name.isNotBlank() && devices.any { it.id in draft.folders } && !draft.creating,
+    ) { session.projectActions.create(draft) }
+}

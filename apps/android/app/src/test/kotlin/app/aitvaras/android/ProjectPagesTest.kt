@@ -2,10 +2,12 @@ package app.aitvaras.android
 
 import app.aitvaras.android.session.AgentChoice
 import app.aitvaras.android.session.ProjectDeletion
+import app.aitvaras.android.session.ProjectDraft
 import app.aitvaras.android.session.ProjectStart
 import app.aitvaras.android.session.SignIns
 import app.aitvaras.android.ui.chats.MoveWords
 import app.aitvaras.android.ui.projects.ProjectWords
+import app.aitvaras.android.ui.projects.SetupWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,8 +21,11 @@ import uniffi.aitvaras_viewmodels.FolderDifferences
 import uniffi.aitvaras_viewmodels.LoginRow
 import uniffi.aitvaras_viewmodels.LoginStage
 import uniffi.aitvaras_viewmodels.MovePreview
+import uniffi.aitvaras_viewmodels.NewChatsRunOn
 import uniffi.aitvaras_viewmodels.ProjectMirrors
+import uniffi.aitvaras_viewmodels.ProjectSetup
 import uniffi.aitvaras_viewmodels.ProjectStorage
+import uniffi.aitvaras_viewmodels.SetupState
 import uniffi.aitvaras_viewmodels.SignInCli
 
 @RunWith(RobolectricTestRunner::class)
@@ -46,6 +51,41 @@ class ProjectPagesTest {
         assertEquals(ProjectMirrors.Off, ProjectWords.toggled(listOf("a"), "a", false))
         assertEquals(ProjectMirrors.Selected(listOf("a", "b")), ProjectWords.toggled(listOf("a"), "b", true))
         assertEquals(ProjectMirrors.Selected(listOf("a")), ProjectWords.toggled(listOf("a"), "a", true))
+    }
+
+    @Test
+    fun aRepositoryPreselectsGitUntilTheUserPicks() {
+        val draft = ProjectDraft("server")
+        assertEquals(mapOf<String, String?>("server" to null), draft.folders)
+        assertEquals(ProjectStorage.LinkedFolder, draft.files)
+        draft.setFolder("server", "/srv/repo", isGit = true)
+        assertEquals(ProjectStorage.Git, draft.files)
+        draft.setFolder("server", null, isGit = true)
+        assertEquals("the default folder is a new one", ProjectStorage.LinkedFolder, draft.files)
+
+        draft.storage = ProjectStorage.OneDevice("server")
+        draft.runsOn = NewChatsRunOn.Device("server")
+        draft.leaveOut("server")
+        assertTrue(draft.folders.isEmpty())
+        assertEquals(ProjectStorage.LinkedFolder, draft.files)
+        assertEquals(NewChatsRunOn.ThisDevice, draft.runsOn)
+
+        draft.storage = ProjectStorage.LinkedFolder
+        draft.setFolder("server", "/srv/repo", isGit = true)
+        assertEquals("what the user picked stays", ProjectStorage.LinkedFolder, draft.files)
+    }
+
+    @Test
+    fun aFolderSaysHowItStandsAndWhatHelps() {
+        val empty = ProjectSetup(SetupState.FOLDER_EMPTY, "The code isn't here.")
+        assertEquals("Folder empty. The code isn't here.", SetupWords.line(empty, git = true))
+        assertEquals("Get the Code", SetupWords.again(empty.state, git = true))
+        assertEquals("Check Again", SetupWords.again(empty.state, git = false))
+        assertEquals("Downloading", SetupWords.line(ProjectSetup(SetupState.DOWNLOADING, ""), git = true))
+        assertEquals("Ready", SetupWords.line(ProjectSetup(SetupState.READY, ""), git = true))
+        assertNull(SetupWords.line(ProjectSetup(SetupState.READY, ""), git = false))
+        for (state in listOf(SetupState.NEEDS_SIGN_IN, SetupState.WAITING_FOR_DEVICE, SetupState.FAILED)) assertEquals("Try Again", SetupWords.again(state, git = true))
+        for (state in listOf(SetupState.READY, SetupState.DOWNLOADING, SetupState.OTHER_FILES, SetupState.INSIDE_REPOSITORY)) assertNull(SetupWords.again(state, git = true))
     }
 
     @Test

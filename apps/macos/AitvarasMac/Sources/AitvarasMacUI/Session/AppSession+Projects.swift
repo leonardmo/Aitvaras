@@ -26,7 +26,38 @@ final class ProjectDraft {
     /// `nil` leaves it to what was used last.
     var agent: ModelChoice?
     var mode: ChatMode?
+    /// How the files reach other devices, once the user picked it.
+    var storage: ProjectStorage?
+    var runsOn: NewChatsRunOn = .thisDevice
+    var mirrors: ProjectMirrors = .allDevices
+    /// Other devices whose chosen folder is a repository.
+    var gitFolders: Set<String> = []
     var creating = false
+
+    /// Git for a folder that is a repository, until the user picks.
+    var files: ProjectStorage { storage ?? (hasRepository ? .git : .linkedFolder) }
+
+    private var hasRepository: Bool {
+        if !gitFolders.isEmpty { return true }
+        guard case .existing(let path) = macFolder else { return false }
+        // A file in a worktree or a submodule.
+        return FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent(".git"))
+    }
+
+    /// The folder on another device: `nil` for the default one there.
+    func setFolder(_ path: String?, isGit: Bool, on device: String) {
+        deviceFolders[device] = .some(path)
+        if path != nil, isGit { gitFolders.insert(device) } else { gitFolders.remove(device) }
+    }
+
+    /// The device `id` gets no folder, so nothing can be only there.
+    func leaveOut(_ id: String?) {
+        guard let id else { return }
+        deviceFolders[id] = nil
+        gitFolders.remove(id)
+        if storage == .oneDevice(device: id) { storage = nil }
+        if runsOn == .device(device: id) { runsOn = .thisDevice }
+    }
 
     /// Of the devices that get a folder, the one listed first.
     func firstDevice(among devices: [String]) -> String? { devices.first { deviceFolders[$0] != nil } }
@@ -77,7 +108,14 @@ extension AppSession {
         }
         // The project is there from here on: what fails now can be set again
         // on its page.
+        let files = draft.files
+        var filesSet = false
         do {
+            // Before the folders on other devices, which then get the code.
+            if files != .linkedFolder { try await core.setProjectStorage(projectId: id, storage: files) }
+            filesSet = true
+            if draft.runsOn != .thisDevice { try await core.setProjectRunsOn(projectId: id, runsOn: draft.runsOn) }
+            if draft.mirrors != .allDevices { try await core.setProjectMirrors(projectId: id, mirrors: draft.mirrors) }
             for server in settings.mcpServers.rows {
                 guard let on = draft.servers[server.id], on != server.allProjects else { continue }
                 try await core.setMcpServerOn(serverId: server.id, projectId: id, on: on)
@@ -88,7 +126,9 @@ extension AppSession {
         } catch {
             lastError = Self.describe(error)
         }
-        for (device, path) in draft.deviceFolders { setFolderOnceSynced(path, for: id, on: device) }
+        for (device, path) in draft.deviceFolders {
+            setFolderOnceSynced(path, for: id, files: filesSet ? files : nil, on: device)
+        }
         for _ in 0..<50 where !projects.rows.contains(where: { $0.id == id }) {
             try? await Task.sleep(for: .milliseconds(20))
         }
@@ -110,11 +150,12 @@ extension AppSession {
         return out
     }
 
-    private func setFolderOnceSynced(_ path: String?, for project: String, on id: String) {
+    /// `files` has to be there as well: the folder is set up by it.
+    private func setFolderOnceSynced(_ path: String?, for project: String, files: ProjectStorage?, on id: String) {
         Task {
             for _ in 0..<150 {
                 guard let device = device(id) else { return }
-                if device.projects.rows.contains(where: { $0.id == project }) {
+                if device.projects.rows.contains(where: { $0.id == project && (files == nil || $0.storage == files) }) {
                     if let path {
                         setFolder(path, for: project, on: .device(id))
                     } else {
@@ -165,7 +206,7 @@ extension AppSession {
     }
 
     func folderRequest(for project: ProjectRow, on device: PairedDevice) -> FolderRequest {
-        FolderRequest(name: project.name, device: device, start: device.folder(for: project.id)) { [weak self] path in
+        FolderRequest(name: project.name, device: device, start: device.folder(for: project.id)) { [weak self] path, _ in
             if let path {
                 self?.setFolder(path, for: project.id, on: .device(device.id))
             } else {
@@ -183,6 +224,12 @@ extension AppSession {
             try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
             try await core.setProjectFolder(projectId: id, folder: path)
         }
+    }
+
+    /// Gets the project's code into its folder there, or looks again.
+    func setUp(_ project: String, on place: Place) {
+        guard let target = target(place) else { return }
+        run(target) { try await $0.setUp(project: project) }
     }
 
     func rename(_ project: String, to name: String) {
@@ -228,7 +275,8 @@ struct FolderRequest: Identifiable {
     let name: String
     let device: PairedDevice
     var start: String?
-    let choose: @MainActor (String?) -> Void
+    /// The folder, `nil` for the default one, and whether it is a repository.
+    let choose: @MainActor (String?, Bool) -> Void
     var id: String { "\(device.id)/\(name)" }
 }
 
