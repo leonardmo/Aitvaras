@@ -71,7 +71,10 @@ pub use crate::core::{
     AgentSource, Core, CoreConfig, LoginRequest, MAX_PROJECT_NAME, MAX_SEARCH_HITS, MeshSetup,
     QuestionAnswer, RemoteDevice, UpdateWishes,
 };
-pub use access::{ACCESS_TOOL, AccessRow};
+pub use access::{
+    ACCESS_TOOL, AccessAsk, AccessAskCard, AccessAskLine, AccessLine, AccessRow, access_ask_card,
+    access_lines,
+};
 pub use accounts::{
     ACCOUNTS_TOOL, AgentAccount, AgentPick, AgentsListener, AgentsView, BundledPi, pi_notices,
     ships_pi,

@@ -1,5 +1,10 @@
 package app.aitvaras.android
 
+import app.aitvaras.android.ui.settings.AccessAskCardView
+import app.aitvaras.android.ui.settings.AccessGroup
+import uniffi.aitvaras_viewmodels.AccessLine
+import uniffi.aitvaras_viewmodels.AccessAskLine
+import uniffi.aitvaras_viewmodels.AccessAskCard
 import app.aitvaras.android.ui.chat.CardSource
 import app.aitvaras.android.ui.chat.LocalCardSource
 import app.aitvaras.android.ui.chat.WorkerStart
@@ -173,6 +178,14 @@ class LayoutTest {
         Segments(listOf(Option(1, "Claude Code"), Option(2, "Codex")), 1) {}
         Group(title = "Devices") { ListRow("Server", "Online, 2 chats running", symbol = R.drawable.sym_dns, online = true, onClick = {}) { Next("Opus, Medium") } }
         GlassButton("Unpair…") {}
+        AccessGroup("May use Home server", listOf(AccessLine(
+            "me", "This phone", "Can sync and read chat copies, but can't run anything.", allowed = false, canChange = false,
+            ask = AccessAskLine("Allow this phone on Home server with the command below.", "7KQM-X4TD", "Ask on My Devices", "aitvarasd allow " + "ab".repeat(32)),
+        )), ready = true, ask = {}) { _, _ -> }
+        AccessAskCardView(
+            AccessAskCard("Let “A laptop with a rather long name” use Home server?", "It asks to run chats.", "7KQM-X4TD", "Only if it shows this code."),
+            CardInputs(), ready = true,
+        ) {}
         UnsandboxedChip()
         RestrictedChip(restricted(), lift = {})
         ChatRow(ChatOnDevice("server", "Server", restricted())) {}

@@ -276,47 +276,6 @@ struct NameSheet: View {
     }
 }
 
-/// "May use this device" (D35): the other devices, each Always or Never.
-struct AccessGroup: View {
-    let session: AppSession
-    let place: Place
-    let rows: [AccessRow]
-    /// After a change on this Mac, whose rows are read, not sent.
-    var changed: () -> Void = {}
-
-    var body: some View {
-        if !rows.isEmpty {
-            SettingsGroup(title: place == .mac ? "May use this Mac" : "May use this device") {
-                ForEach(rows, id: \.device) { row in
-                    let mine = row.device == session.deviceId
-                    SettingsRow(label: mine ? "This Mac" : row.name, hint: hint(row, mine: mine)) {
-                        SegmentedControl(
-                            label: "\(row.name) may use it", options: [(true, "Always"), (false, "Never")],
-                            selection: Binding(get: { row.allowed }, set: { set(row, $0) }))
-                            .fixedSize()
-                            .disabled(!row.allowed && !row.canAllow)
-                    }
-                }
-            }
-        }
-    }
-
-    private func hint(_ row: AccessRow, mine: Bool) -> String {
-        if !row.allowed, !row.canAllow {
-            return "Allow it on \(place == .mac ? "this Mac" : session.name(of: place)) or on another device with a screen."
-        }
-        return row.allowed ? "Runs chats, changes settings and answers questions there." : "Syncs, and reads copies of chats."
-    }
-
-    private func set(_ row: AccessRow, _ allowed: Bool) {
-        guard allowed != row.allowed else { return }
-        Task {
-            await session.setAccess(row, allowed: allowed, on: place)
-            changed()
-        }
-    }
-}
-
 /// "Reachable on" and "Port" (D9): the device's addresses, each with what
 /// it is, and the port it answers on.
 struct NetworkGroup: View {

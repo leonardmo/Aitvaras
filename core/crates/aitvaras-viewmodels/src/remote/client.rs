@@ -130,6 +130,9 @@ pub struct RemoteClient {
     /// Whether this device rests: only what can turn into a notification
     /// is watched then.
     rests: watch::Sender<bool>,
+    /// The requests to use a device that the user heard of here, by that
+    /// device and the asking one, with their time.
+    told_asks: Mutex<HashMap<(DeviceId, String), u64>>,
     /// Counts up when every subscription should ask its device now.
     nudge: watch::Sender<u64>,
 }
@@ -182,7 +185,34 @@ impl RemoteClient {
             ask_again: Notify::new(),
             rests: watch::channel(false).0,
             nudge: watch::channel(0).0,
+            told_asks: Mutex::default(),
         })
+    }
+
+    /// Tells the user, once each, which devices ask to use `used` and could
+    /// be allowed here, as its page says.
+    pub(crate) fn tell_asks(&self, used: DeviceId, details: &super::devices::DeviceDetails) {
+        let mut waiting = HashMap::new();
+        for row in &details.access {
+            if let (true, Some(crate::AccessAsk::Waits { asked_ms })) = (row.can_allow, row.ask) {
+                waiting.insert((used, row.device.clone()), (asked_ms, row));
+            }
+        }
+        let new: Vec<_> = {
+            let mut told = self.told_asks.lock().unwrap_or_else(|e| e.into_inner());
+            told.retain(|key, _| key.0 != used || waiting.contains_key(key));
+            waiting
+                .into_iter()
+                .filter(|(key, (at, _))| told.insert(key.clone(), *at) != Some(*at))
+                .map(|(_, (_, row))| row)
+                .collect()
+        };
+        let Some(core) = self.core.upgrade() else {
+            return;
+        };
+        for row in new {
+            core.notify(super::news::asks(&used.to_hex(), Some(&details.name), row));
+        }
     }
 
     fn routes(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Route>> {
@@ -323,7 +353,8 @@ impl RemoteClient {
                 return false;
             };
             let before = (row.name.clone(), row.has_screen);
-            if row.name == UNNAMED {
+            // While it's online it says its name itself.
+            if row.name == UNNAMED || (name != UNNAMED && row.link != DeviceLink::Online) {
                 row.name.clone_from(&name);
             }
             row.has_screen = has_screen.or(row.has_screen);

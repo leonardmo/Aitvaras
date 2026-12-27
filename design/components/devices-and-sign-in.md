@@ -10,7 +10,10 @@ window goes away.
 
 Groups, top to bottom, each only where it applies:
 
-1. **Version:** an update and its button, "Update on its own".
+1. **Name:** what the user's devices call it. Empty: the name it has in its
+   system's settings, never a model number where there is a better one. A new
+   name reaches every device with the next sync.
+   **Version:** an update and its button, "Update on its own".
 2. **Agents:** each CLI with its version, and Sign In… when signed out. With
    none, "No agents yet" says that chats need one, unless a local model there
    can run them or a model server just doesn't answer.
@@ -21,11 +24,48 @@ Groups, top to bottom, each only where it applies:
    it carries no Pi; a server keeps them in a file next to its own.
 3. **Model servers** and **Web search:** see below.
 4. **Notifications.**
-5. **Other devices:** whether they may use this one, and where it is reachable.
+5. **May use “Home server”** ("May use this Mac" there): see below. Then where it
+   is reachable.
 6. **Activity:** how long entries are kept, Clear….
 7. **Unpair…** (destructive, asks first); not on this Mac.
 
 Offline: a bar says since when, and its settings are greyed.
+
+## May use this device
+
+Which of the user's devices may run something there (D35). One row per device,
+this one first and named "This Mac" or "This phone", with Always or Never (a
+switch on the phone). The words are the core's, the same in both apps.
+
+- **Always:** "Can run chats, change settings and answer questions there."
+- **Never:** "Can sync and read chat copies, but can't run anything."
+- **A greyed-out Never says where to go, by name:** "Allow this Mac on Phone or
+  Tablet: Settings → Home server." It names only devices that can say yes. A
+  Mac that is used can always say yes itself: "on Work Mac itself". For a server
+  without any such device: "Allow this Mac on Home server with the command
+  below.", and `aitvarasd allow` with this device's ID to copy.
+- **Why,** in the same place: "So a new or hacked device can't give itself
+  access."
+- **Ask on Phone** (with several devices that can say yes: **Ask on My
+  Devices**), below this device's own row. It sends the request, nothing else.
+  The row then says "Asked on Phone. Say yes there if it shows this code." with
+  the code in a well, until someone answers. A no: "Turned down." and where the
+  user can still allow it; it can ask again a day later. A request nobody
+  answered ends after a day.
+- **On the devices that can say yes:** a notification, "“Mac” wants to use Home
+  server", which only opens the app, and a card that needs the user
+  (`transcript-and-cards.md`) where a waiting device's card is:
+  - **Title:** "Let “Mac” use Home server?". Below it: "It asks to run chats,
+    change settings and answer questions there."
+  - **The code** both devices show, after "Only if you just asked for this, and
+    it shows this code." When another device has the same name, a second
+    sentence says so.
+  - **Foot:** Don't Allow and Allow… (Touch ID, fingerprint or the password).
+  - Answered, ended or taken back anywhere, the card and the notification go
+    away everywhere, and a late yes to it is refused.
+- **Names are other devices' words.** They are one line, without quotation marks
+  and shortened, so a name can't end its quotation marks and go on as a part
+  of the card. The code is what tells two devices apart.
 
 ## Model servers
 

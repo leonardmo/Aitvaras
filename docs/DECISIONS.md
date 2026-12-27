@@ -1438,6 +1438,9 @@ background process, or a job that runs on a schedule or a trigger.
   in (D9): any device can remove the others and then let in a second key, so
   otherwise a hacked one could help itself. A server never can. Any device
   with a screen can switch it off.
+- **A device can ask** (#624). The used device keeps one request per device and
+  shows it to those that may say yes. Asking gives nothing: the yes is the same
+  switch, checked in the same place, and never the asking device's own.
 - **The used device decides.** It keeps the list in its own database, never in
   the synced log, and checks it for every request. What a device without the
   yes still gets is a short list in one place in the code, plus what a subchat the user started

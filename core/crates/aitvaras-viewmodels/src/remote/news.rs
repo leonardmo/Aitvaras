@@ -35,6 +35,28 @@ pub(crate) fn waiting_id(device: &str) -> String {
     format!("device-waiting-{device}")
 }
 
+/// The notification for a device that asks to use another one; the app
+/// takes it back once the request ended.
+pub(crate) fn asks_id(used: &str, device: &str) -> String {
+    format!("device-asks-{used}-{device}")
+}
+
+/// What the user hears of `row`'s request to use `used`, called `host`
+/// (`None`: this device).
+pub(crate) fn asks(used: &str, host: Option<&str>, row: &crate::AccessRow) -> Notification {
+    Notification {
+        id: asks_id(used, &row.device),
+        title: crate::access::wants_to_use(row, host),
+        body: format!(
+            "Allow it only if you asked for this and it shows the code {}.",
+            row.code
+        ),
+        kind: NotificationKind::NeedsYou,
+        chat: None,
+        silent: false,
+    }
+}
+
 fn called(name: &str) -> String {
     if name.is_empty() {
         "A device".into()

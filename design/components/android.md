@@ -298,7 +298,12 @@ The one entry for everything the user wants done.
   code instead.
 - **Access:** pairing alone only syncs and gives copies. "This phone" on a
   device's page is the switch to use it (D35); the chat, the new chat and the
-  copy lead there with **Allow…**.
+  copy lead there with **Allow…**. Asking, the card and its words are
+  `devices-and-sign-in.md`, "May use this device"; the card is on top of
+  Settings, where a waiting device's card is, and a line above the chats leads
+  there.
+- **This phone** starts with its name; empty, it is the phone's name in Android's
+  settings.
 
 ## Sheets and dialogs
 

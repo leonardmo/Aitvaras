@@ -9,6 +9,7 @@ use aitvaras_store::accepted::{self, DeviceRole};
 use aitvaras_store::{Change, Store, StoreError};
 use serde::{Deserialize, Serialize};
 
+use crate::access::{AccessAsk, AccessRow};
 use crate::remote::Network;
 use crate::remote::join::{GroupState, WaitingDevice, state_of, waiting_at};
 use crate::subscription::Screen;
@@ -22,6 +23,10 @@ pub struct GroupView {
     pub waiting: Vec<WaitingDevice>,
     /// The link this device shows still works.
     pub pairing_open: bool,
+    /// The devices that ask to use this one (D35), for the user here.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub asks: Vec<AccessRow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,7 +95,10 @@ impl Screen for GroupScreen {
     ) -> Result<(GroupView, Vec<GroupPatch>), StoreError> {
         let (me, role) = (self.network.local_id().to_hex(), self.role);
         let pairing_open = request.pairing_open;
+        let now = store.now_ms();
         let group = store.read(move |conn| {
+            let mut asks = crate::access::rows(conn, &me, None, now)?;
+            asks.retain(|row| matches!(row.ask, Some(AccessAsk::Waits { .. })));
             let own = accepted::accepted(conn, &me)?
                 .map(|d| d.name)
                 .unwrap_or_default();
@@ -98,6 +106,7 @@ impl Screen for GroupScreen {
                 state: state_of(conn, &me)?,
                 waiting: waiting_at(conn, &me, &own, role)?,
                 pairing_open,
+                asks,
             })
         })?;
         let patches = if previous == Some(&group) {

@@ -40,6 +40,9 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     /** A device that asked to join doesn't wait any more. The core names the notification this way. */
     fun withdrawWaiting(device: String) = manager.cancel("device-waiting-$device", 0)
 
+    /** [asker]'s request to use [device] was answered or ended. The core names the notification this way. */
+    fun withdrawAsk(device: String, asker: String) = manager.cancel("device-asks-$device-$asker", 0)
+
     /** News of a chat on a paired device. [quietIfShown]: no second alert when the notification is still there. */
     fun post(device: String, deviceName: String, chat: ChatSummary, quietIfShown: Boolean = false) {
         val text = when (chat.state) {

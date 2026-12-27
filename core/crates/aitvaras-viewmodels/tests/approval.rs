@@ -17,7 +17,7 @@ use aitvaras_store::devices::{self, Standing};
 use aitvaras_store::ops::{self, EntityKind};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::{
-    AgentSource, Core, CoreConfig, DeviceLink, DeviceRole, DeviceRow, DevicesListener,
+    AccessAsk, AgentSource, Core, CoreConfig, DeviceLink, DeviceRole, DeviceRow, DevicesListener,
     DevicesPatch, GroupListener, GroupPatch, GroupState, GroupView, MeshSetup, Network,
     WaitingDevice,
 };
@@ -45,6 +45,7 @@ struct Peer {
     dir: Arc<tempfile::TempDir>,
     name: &'static str,
     notes: Arc<RecordingNotifier>,
+    clock: Arc<ManualClock>,
 }
 
 static STARTS: AtomicU64 = AtomicU64::new(1);
@@ -68,7 +69,8 @@ async fn start_with(
 ) -> Peer {
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.frame = Duration::from_millis(1);
-    config.clock = Some(ManualClock::new());
+    let clock = ManualClock::new();
+    config.clock = Some(clock.clone());
     let run = STARTS.fetch_add(1, Ordering::SeqCst);
     config.ids = Some(SequentialIds::with_prefix(run));
     config.agents = AgentSource::Disabled;
@@ -113,6 +115,7 @@ async fn start_with(
         dir,
         name,
         notes,
+        clock,
     }
 }
 
@@ -132,6 +135,14 @@ impl Peer {
 
     fn standing(&self, of: &Peer) -> Standing {
         let id = of.id();
+        self.core
+            .store()
+            .read(move |conn| devices::standing(conn, &id))
+            .unwrap()
+    }
+
+    fn standing_of(&self, id: &str) -> Standing {
+        let id = id.to_owned();
         self.core
             .store()
             .read(move |conn| devices::standing(conn, &id))
@@ -2126,7 +2137,9 @@ async fn a_device_that_wasnt_allowed_can_run_nothing() {
     for message in requests() {
         let kind = message["type"].as_str().unwrap().to_owned();
         let own_page = message.pointer("/screen/type") == Some(&"device".into());
-        let switch = message.pointer("/action/type") == Some(&"setAccess".into());
+        let switch = ["setAccess", "askAccess"]
+            .iter()
+            .any(|&action| message.pointer("/action/type") == Some(&action.into()));
         let got = answer(&mac, &server, message.clone()).await;
         if passes.contains(&kind.as_str()) || own_page || switch {
             assert_ne!(got, Err(NOT_ALLOWED.into()), "{message}");
@@ -2335,4 +2348,424 @@ async fn a_second_key_doesnt_let_a_device_in_either() {
         .unwrap();
     allow(&phone, &second).await.unwrap();
     assert!(may(&second, &server).await);
+}
+
+// Asking to use a device (#624). Asking gives nothing; the yes stays the
+// switch, given by another device.
+
+/// What `viewer` sees of `used`'s page, as its app does.
+#[derive(Default)]
+struct Page(std::sync::Mutex<Option<aitvaras_viewmodels::DeviceDetails>>);
+
+impl aitvaras_viewmodels::DeviceListener for Page {
+    fn on_patches(&self, patches: Vec<aitvaras_viewmodels::DevicePatch>) {
+        for patch in patches {
+            let aitvaras_viewmodels::DevicePatch::Reset { details } = patch;
+            *self.0.lock().unwrap() = Some(details);
+        }
+    }
+}
+
+impl Page {
+    fn row(&self, of: &Peer) -> Option<aitvaras_viewmodels::AccessRow> {
+        let details = self.0.lock().unwrap();
+        let rows = details.as_ref().map(|d| d.access.clone())?;
+        rows.into_iter().find(|row| row.device == of.id())
+    }
+
+    fn ask(&self, of: &Peer) -> Option<AccessAsk> {
+        self.row(of).and_then(|row| row.ask)
+    }
+
+    async fn shows(&self, of: &Peer, wanted: impl Fn(Option<AccessAsk>) -> bool) {
+        eventually(async || self.row(of).is_some() && wanted(self.ask(of))).await;
+    }
+
+    async fn waits(&self, of: &Peer) -> u64 {
+        self.shows(of, |ask| matches!(ask, Some(AccessAsk::Waits { .. })))
+            .await;
+        match self.ask(of) {
+            Some(AccessAsk::Waits { asked_ms }) => asked_ms,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn watch(viewer: &Peer, used: &Peer) -> (Arc<Page>, aitvaras_viewmodels::Subscription) {
+    let page = Arc::new(Page::default());
+    let on = viewer.core.on(&used.id()).unwrap();
+    (page.clone(), on.subscribe_device(page))
+}
+
+fn access_log(used: &Peer) -> usize {
+    used.core
+        .store()
+        .read(|conn| aitvaras_store::activity::range(conn, 1, 500))
+        .unwrap()
+        .iter()
+        .filter(|e| e.tool == aitvaras_viewmodels::ACCESS_TOOL)
+        .count()
+}
+
+/// A server, a Mac that may use it, and a new user that may not.
+async fn asking(net: &MemoryNetwork) -> (Peer, Peer, Peer) {
+    let (server, user, new) = three(net).await;
+    server
+        .core
+        .set_device_access(&user.id(), true, None)
+        .await
+        .unwrap();
+    (server, user, new)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_request_and_one_yes_let_a_device_in() {
+    let net = MemoryNetwork::new();
+    let (server, user, new) = asking(&net).await;
+    let (on_user, _a) = watch(&user, &server);
+    let (on_new, _b) = watch(&new, &server);
+    on_new
+        .shows(&new, |ask| ask == Some(AccessAsk::CanAsk))
+        .await;
+    let row = on_new.row(&new).unwrap();
+    assert_eq!(row.allow_on, ["Mac"], "the device named Mac here is `user`");
+    assert!(!row.can_allow && !row.allow_there);
+
+    let ask = new.core.on(&server.id()).unwrap();
+    ask.ask_access().await.unwrap();
+    let asked = on_user.waits(&new).await;
+    on_new.waits(&new).await;
+    assert!(!may(&new, &server).await, "asking gives nothing");
+    let code = accepted::short_code(&new.id());
+    assert_eq!(on_user.row(&new).unwrap().code, code);
+    let notes = || {
+        let mut all = user.notes.posted();
+        all.retain(|n| n.id.starts_with("device-asks-"));
+        all
+    };
+    eventually(async || notes().len() == 1).await;
+    let note = notes().remove(0);
+    assert_eq!(note.title, "\u{201c}Phone\u{201d} wants to use Server");
+    assert!(note.body.contains(&code));
+    assert_eq!(note.id, format!("device-asks-{}-{}", server.id(), new.id()));
+    assert!(!new.said().iter().any(|t| t.contains("wants to use")));
+
+    user.core
+        .on(&server.id())
+        .unwrap()
+        .change_access(&new.id(), true, Some(asked))
+        .await
+        .unwrap();
+    assert!(may(&new, &server).await);
+    on_user.shows(&new, |ask| ask.is_none()).await;
+    eventually(async || on_new.row(&new).is_some_and(|row| row.allowed)).await;
+}
+
+/// The attack: a device answers its own request, in every way there is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_cant_answer_its_own_request() {
+    let net = MemoryNetwork::new();
+    let (server, user, new) = asking(&net).await;
+    let (on_user, _a) = watch(&user, &server);
+    let on = new.core.on(&server.id()).unwrap();
+    on.ask_access().await.unwrap();
+    let asked = on_user.waits(&new).await;
+    for time in [None, Some(asked), Some(0)] {
+        assert!(on.change_access(&new.id(), true, time).await.is_err());
+    }
+    // Naming another device in the request changes nothing: it has no field
+    // for one, and what is sent along is dropped.
+    let posing = serde_json::json!({"type": "action", "action": {
+        "type": "askAccess", "device": user.id(), "allowed": true,
+    }});
+    let _ = answer(&new, &server, posing).await;
+    assert!(!may(&new, &server).await);
+    // It can't take its request back and ask anew either, to be heard twice.
+    on.set_access(&new.id(), false).await.unwrap();
+    on.ask_access().await.unwrap();
+    assert_eq!(on_user.waits(&new).await, asked);
+}
+
+/// Who may answer is the rule of the switch: not a server, and not a device
+/// that may not use this one once a screen was removed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_a_device_that_may_allow_answers_a_request() {
+    let net = MemoryNetwork::new();
+    let (server, user, new) = asking(&net).await;
+    let tablet = peer(&net, "Tablet").await;
+    tablet.core.pair(&server.link()).await.unwrap();
+    let_in(&user.core, &tablet.core).await;
+    let gone = peer(&net, "Gone").await;
+    gone.core.pair(&server.link()).await.unwrap();
+    let_in(&user.core, &gone.core).await;
+    user.core.unpair(&gone.id()).await.unwrap();
+    eventually(async || {
+        server.catch_up().await;
+        server.accepts(&tablet) && server.standing(&gone) == Standing::Removed
+    })
+    .await;
+    let (on_user, _a) = watch(&user, &server);
+    let (on_tablet, _b) = watch(&tablet, &server);
+    new.core
+        .on(&server.id())
+        .unwrap()
+        .ask_access()
+        .await
+        .unwrap();
+    let asked = on_user.waits(&new).await;
+    // The tablet may not use the server: it isn't asked, hears nothing, and
+    // its yes doesn't count.
+    eventually(async || on_tablet.row(&new).is_some()).await;
+    assert_eq!(on_tablet.ask(&new), None);
+    let refused = tablet
+        .core
+        .on(&server.id())
+        .unwrap()
+        .change_access(&new.id(), true, Some(asked))
+        .await;
+    assert!(refused.is_err());
+    assert!(!may(&new, &server).await);
+    assert!(!tablet.said().iter().any(|t| t.contains("wants to use")));
+    // A server asks for nothing.
+    let ask = serde_json::json!({"type": "action", "action": {"type": "askAccess"}});
+    assert!(answer(&server, &user, ask).await.is_err());
+    assert_eq!(access_log(&user), 1, "refused, and in the log");
+}
+
+/// Many requests are one: one card, one notification, one line in the log.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn many_requests_from_one_device_are_one() {
+    let net = MemoryNetwork::new();
+    let (server, user, new) = asking(&net).await;
+    let (on_user, _a) = watch(&user, &server);
+    let on = new.core.on(&server.id()).unwrap();
+    let before = access_log(&server);
+    on.ask_access().await.unwrap();
+    let asked = on_user.waits(&new).await;
+    for _ in 0..20 {
+        server.clock.advance_ms(1_000);
+        on.ask_access().await.unwrap();
+    }
+    assert_eq!(access_log(&server), before + 1);
+
+    // A no ends it, and holds for a day however often it asks.
+    let answer = user.core.on(&server.id()).unwrap();
+    answer
+        .change_access(&new.id(), false, Some(asked))
+        .await
+        .unwrap();
+    on_user.shows(&new, |ask| ask.is_none()).await;
+    let logged = access_log(&server);
+    for _ in 0..5 {
+        let error = on.ask_access().await.unwrap_err().to_string();
+        assert!(error.contains("tomorrow"), "{error}");
+    }
+    assert_eq!(access_log(&server), logged);
+    let heard = |peer: &Peer| {
+        let said = peer.said();
+        said.iter().filter(|t| t.contains("wants to use")).count()
+    };
+    assert_eq!(heard(&user), 1);
+
+    server
+        .clock
+        .advance_ms(aitvaras_store::access::ASK_LASTS_MS);
+    on.ask_access().await.unwrap();
+    eventually(async || on_user.waits(&new).await > asked).await;
+    eventually(async || heard(&user) == 2).await;
+    // The switch works all the time.
+    answer.set_access(&new.id(), true).await.unwrap();
+    assert!(may(&new, &server).await);
+}
+
+/// A late yes: to a request that ended, was answered elsewhere, or was
+/// replaced by a newer one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_to_an_old_request_counts_for_nothing() {
+    let net = MemoryNetwork::new();
+    let (server, user, new) = asking(&net).await;
+    let (on_user, _a) = watch(&user, &server);
+    let on = new.core.on(&server.id()).unwrap();
+    let yes = async |asked: u64| {
+        user.core
+            .on(&server.id())
+            .unwrap()
+            .change_access(&new.id(), true, Some(asked))
+            .await
+    };
+    on.ask_access().await.unwrap();
+    let first = on_user.waits(&new).await;
+    server
+        .clock
+        .advance_ms(aitvaras_store::access::ASK_LASTS_MS);
+    let error = yes(first).await.unwrap_err().to_string();
+    assert!(error.contains("no longer waits"), "{error}");
+
+    on.ask_access().await.unwrap();
+    eventually(async || on_user.waits(&new).await != first).await;
+    let second = on_user.waits(&new).await;
+    assert!(yes(first).await.is_err(), "the older one");
+    // Turned down at the server meanwhile.
+    server
+        .core
+        .set_device_access(&new.id(), false, None)
+        .await
+        .unwrap();
+    assert!(yes(second).await.is_err());
+    assert!(!may(&new, &server).await);
+}
+
+/// A device that was removed after it asked, and one that comes back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_devices_request_is_gone() {
+    let net = MemoryNetwork::new();
+    let (server, user, new) = asking(&net).await;
+    let (on_user, _a) = watch(&user, &server);
+    new.core
+        .on(&server.id())
+        .unwrap()
+        .ask_access()
+        .await
+        .unwrap();
+    let asked = on_user.waits(&new).await;
+    let old = new.id();
+    user.core.unpair(&old).await.unwrap();
+    eventually(async || {
+        server.catch_up().await;
+        server.standing_of(&old) == Standing::Removed
+    })
+    .await;
+    eventually(async || on_user.row(&new).is_none()).await;
+    let late = user
+        .core
+        .on(&server.id())
+        .unwrap()
+        .change_access(&old, true, Some(asked))
+        .await;
+    assert!(late.is_err());
+    // It may not even ask any more.
+    let ask = serde_json::json!({"type": "action", "action": {"type": "askAccess"}});
+    assert!(answer(&new, &server, ask).await.is_err());
+    assert!(!may(&new, &server).await);
+}
+
+/// A Mac can say yes itself: it shows the request on its own screen, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mac_shows_who_asks_to_use_it() {
+    let net = MemoryNetwork::new();
+    let (_server, mac, phone) = three(&net).await;
+    let (on_phone, _a) = watch(&phone, &mac);
+    on_phone
+        .shows(&phone, |ask| ask == Some(AccessAsk::CanAsk))
+        .await;
+    assert!(on_phone.row(&phone).unwrap().allow_there);
+    let on = phone.core.on(&mac.id()).unwrap();
+    on.ask_access().await.unwrap();
+    mac.says("\u{201c}Phone\u{201d} wants to use this device")
+        .await;
+    let rows = mac.core.device_access().await.unwrap();
+    let row = rows.iter().find(|row| row.device == phone.id()).unwrap();
+    let Some(AccessAsk::Waits { asked_ms }) = row.ask else {
+        panic!("{row:?}");
+    };
+    mac.core
+        .change_access(&phone.id(), true, Some(asked_ms), None)
+        .await
+        .unwrap();
+    assert!(may(&phone, &mac).await);
+    let said = mac.said();
+    assert_eq!(
+        said.iter().filter(|t| t.contains("wants to use")).count(),
+        1
+    );
+}
+
+/// A name the user chose reaches a device that never meets this one, in a
+/// record this one signed; nobody else can rename it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_name_reaches_every_device() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let called = |at: &Peer, of: &str| {
+        let of = of.to_owned();
+        at.core
+            .store()
+            .read(move |conn| accepted::accepted(conn, &of))
+            .unwrap()
+            .unwrap()
+            .name
+    };
+    let rename = async |name: &str| {
+        let json = serde_json::to_string(name).unwrap();
+        phone
+            .core
+            .set_setting(aitvaras_model::settings::id::NAME, None, Some(&json), None)
+            .await
+            .unwrap();
+    };
+    let arrives = async |name: &str| {
+        eventually(async || {
+            phone.catch_up().await;
+            server.catch_up().await;
+            mac.catch_up().await;
+            called(&server, &phone.id()) == name && called(&mac, &phone.id()) == name
+        })
+        .await;
+    };
+    rename("Kitchen tablet").await;
+    arrives("Kitchen tablet").await;
+    rename("Hall tablet").await;
+    arrives("Hall tablet").await;
+
+    // The attack: another device signs a name for it, or replays its old one.
+    let id = phone.id();
+    let forged = server.signs(RecordKind::Role, &id, DeviceRole::Screen);
+    let old: Vec<Signed> = {
+        let id = id.clone();
+        phone
+            .core
+            .store()
+            .read(move |conn| accepted::proofs_about(conn, &id))
+            .unwrap()
+    };
+    let mut changed = old
+        .iter()
+        .find(|r| r.kind == RecordKind::Role)
+        .unwrap()
+        .clone();
+    changed.name = "Mac".into();
+    changed.at_ms += 1;
+    server.plant(vec![forged, changed]).await;
+    nobody_accepts(&[&server, &mac], &"cd".repeat(32)).await;
+    assert_eq!(called(&mac, &id), "Hall tablet");
+    assert_eq!(called(&server, &id), "Hall tablet");
+
+    // Empty again: what the system calls it.
+    rename("").await;
+    arrives("Phone").await;
+}
+
+/// Two devices with one name: the row says so wherever it's answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_named_like_another_one_is_marked() {
+    let net = MemoryNetwork::new();
+    let (server, user, new) = asking(&net).await;
+    let json = serde_json::to_string("m\u{200b}A c").unwrap();
+    new.core
+        .set_setting(aitvaras_model::settings::id::NAME, None, Some(&json), None)
+        .await
+        .unwrap();
+    let (on_user, _a) = watch(&user, &server);
+    new.core
+        .on(&server.id())
+        .unwrap()
+        .ask_access()
+        .await
+        .unwrap();
+    eventually(async || {
+        new.catch_up().await;
+        on_user.row(&new).is_some_and(|row| row.same_name)
+    })
+    .await;
+    assert_eq!(on_user.row(&new).unwrap().name, "mA c");
 }

@@ -232,10 +232,21 @@ public final class AppSession {
         await firstContentGate.wait(within: limit)
     }
 
+    /// Takes along the notifications of requests that were answered, here or
+    /// on another device, or ended. One of an offline device may still wait.
+    private func followAsks() {
+        let waits = Set(accessAsks.compactMap { $0.notification(me: deviceId) })
+        let offline = devices.filter { !$0.isOnline }.map { "device-asks-\($0.id)-" }
+        let ended = shownAsks.filter { id in !waits.contains(id) && !offline.contains { id.hasPrefix($0) } }
+        notifier.withdraw(Array(ended))
+        shownAsks = shownAsks.subtracting(ended).union(waits)
+        refreshBadge()
+    }
+
     /// The Dock shows how many cards wait, on this Mac and paired devices,
     /// the ones of new devices too.
     private func refreshBadge() {
-        let count = allApprovals.count + devicesToLetIn.count
+        let count = allApprovals.count + devicesToLetIn.count + accessAsks.count
         NSApp?.dockTile.badgeLabel = count == 0 ? nil : "\(count)"
     }
 
@@ -1375,7 +1386,7 @@ public final class AppSession {
             } else if let remote = try? core.device(device: row.id) {
                 let device = PairedDevice(row: row, remote: remote)
                 device.onChange = { [weak self] in
-                    self?.refreshBadge()
+                    self?.followAsks()
                     self?.markOpenChatSeen()
                     self?.followSelection()
                 }
@@ -1385,7 +1396,7 @@ public final class AppSession {
         let gone = devices.filter { old in !next.contains { $0 === old } }
         devices = next
         followSubchats()
-        refreshBadge()
+        followAsks()
         followSelection()
         for device in gone {
             if openChat?.place == .device(device.id) { select(.devices) }
@@ -1400,8 +1411,11 @@ public final class AppSession {
         // Answered, here or on another device: its notification is stale.
         let answered = before.subtracting(group.waiting.map(\.id))
         notifier.withdraw(answered.map { "device-waiting-\($0)" })
-        refreshBadge()
+        followAsks()
     }
+
+    /// The notifications of the requests in `accessAsks`.
+    @ObservationIgnored private var shownAsks: Set<String> = []
 
     /// The waiting devices the user can let in on this Mac.
     public var devicesToLetIn: [WaitingDevice] { group.waiting.filter(\.canApprove) }

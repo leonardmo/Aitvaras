@@ -826,9 +826,18 @@ impl ScreenHost {
                 core.rename_agent(&account, &name, Some(&from)).await?;
                 Reply::Done
             }
-            Action::SetAccess { device, allowed } => {
-                core.set_device_access(&device, allowed, Some(&from))
+            Action::SetAccess {
+                device,
+                allowed,
+                asked_ms,
+            } => {
+                core.change_access(&device, allowed, asked_ms, Some(&from))
                     .await?;
+                Reply::Done
+            }
+            // Only ever for the device that sent it.
+            Action::AskAccess => {
+                core.ask_access(&from).await?;
                 Reply::Done
             }
             Action::RemoveAgent { account } => {
@@ -1083,7 +1092,7 @@ async fn device_screen(
                         .read(|conn| aitvaras_store::access::may_use(conn, &viewer))
                         .unwrap_or(false),
                     store
-                        .read(|conn| crate::access::rows(conn, &me, Some(&viewer)))
+                        .read(|conn| crate::access::rows(conn, &me, Some(&viewer), store.now_ms()))
                         .unwrap_or_default(),
                 )
             })

@@ -97,6 +97,10 @@ struct SidebarView: View {
         if let waiting = session.devicesToLetIn.first {
             return SidebarNotice(kind: .waitingDevice(waiting.id), text: "\(waiting.name) wants to join", button: "Review")
         }
+        if let ask = session.accessAsks.first {
+            let on = ask.place == .mac ? "this Mac" : session.name(of: ask.place)
+            return SidebarNotice(kind: .settings(ask.location), text: "\(ask.row.name) wants to use \(on)", button: "Review")
+        }
         if let outdated = session.devices.first(where: { $0.row.link == .updateNeeded }) {
             return SidebarNotice(kind: .device(outdated.id), text: "\(outdated.name) needs an update", button: "Open")
         }
@@ -110,6 +114,9 @@ struct SidebarView: View {
         switch notice.kind {
         case .waitingDevice(let id):
             session.settings.location = .waitingDevice(id)
+            session.select(.settings)
+        case .settings(let location):
+            session.settings.location = location
             session.select(.settings)
         case .device(let id):
             session.settings.location = .device(id)
@@ -247,6 +254,7 @@ struct SidebarHeader<Buttons: View>: View {
 struct SidebarNotice: Equatable {
     enum Kind: Equatable {
         case waitingDevice(String)
+        case settings(SettingsLocation)
         case device(String)
         case update
     }

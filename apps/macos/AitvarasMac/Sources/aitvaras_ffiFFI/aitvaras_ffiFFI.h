@@ -403,6 +403,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_allow_command(uint64_t ptr, 
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_allow_proposal_again(uint64_t ptr, RustBuffer id, uint32_t revision
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_DEVICE_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_DEVICE_ACCESS
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_device_access(uint64_t ptr, RustBuffer device, int8_t allowed, uint64_t asked_ms
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_HANDOVER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_HANDOVER
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_handover(uint64_t ptr, RustBuffer chat_id, RustBuffer choice
@@ -1289,6 +1294,11 @@ RustBuffer uniffi_aitvaras_ffi_fn_method_remotecore_agent_models(uint64_t ptr, R
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_allow_proposal_again(uint64_t ptr, RustBuffer id, uint32_t revision
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ANSWER_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ANSWER_ACCESS
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_answer_access(uint64_t ptr, RustBuffer device, int8_t allowed, uint64_t asked_ms
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ANSWER_PLAN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ANSWER_PLAN
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_answer_plan(uint64_t ptr, RustBuffer chat_id, RustBuffer request, int8_t approve, RustBuffer feedback
@@ -1307,6 +1317,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_approve(uint64_t ptr, RustBuff
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_PAIR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_PAIR
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(uint64_t ptr, RustBuffer card_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ASK_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ASK_ACCESS
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_ask_access(uint64_t ptr
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_CANCEL_LOGIN
@@ -1980,6 +1995,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_command(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ALLOW_PROPOSAL_AGAIN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ALLOW_PROPOSAL_AGAIN
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_proposal_again(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ANSWER_DEVICE_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ANSWER_DEVICE_ACCESS
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_device_access(void
     
 );
 #endif
@@ -2931,6 +2952,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_allow_proposal_again(voi
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ANSWER_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ANSWER_ACCESS
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_answer_access(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ANSWER_PLAN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ANSWER_PLAN
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_answer_plan(void
@@ -2952,6 +2979,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_approve(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_PAIR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_PAIR
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ASK_ACCESS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ASK_ACCESS
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_ask_access(void
     
 );
 #endif
