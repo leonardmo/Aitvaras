@@ -905,10 +905,11 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_failed_move_removes_a_file_whose_name_is_no_text() {
+        use std::os::unix::ffi::OsStrExt as _;
         let dir = tempfile::tempdir().unwrap();
         let from = dir.path().join("from");
         std::fs::create_dir(&from).unwrap();
-        std::fs::write(from.join(path_of(b"caf\xe9.txt")), "a").unwrap();
+        std::fs::write(from.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")), "a").unwrap();
         sh(&from, &["init", "-q", "-b", "main"]);
         sh(&from, &["add", "-A"]);
         sh(&from, &["commit", "-q", "-m", "first"]);
@@ -989,7 +990,11 @@ mod tests {
             let main = format!("main:{}", incoming_ref(&id));
             sh(&at, &["fetch", "-q", "../from", &main]);
             work(&at);
+            // As if the app had ended while it deleted the repository.
+            let aside = dir.path().join(format!(".aitvaras-download-{id}"));
+            std::fs::create_dir_all(aside.join("objects")).unwrap();
             drop_received(&at, &id, true).await;
+            assert!(!aside.exists(), "case {n}");
             let mut found: Vec<_> = std::fs::read_dir(&at)
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name().into_string().unwrap())
