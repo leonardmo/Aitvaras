@@ -77,6 +77,12 @@ pub fn probe_main() {
                         .map_err(|e| e.to_string())
                 }),
         ),
+        // A server others could connect to.
+        "listen" => report(
+            std::net::TcpListener::bind(arg(1))
+                .map(|_| format!("listens on {}", arg(1)))
+                .map_err(|e| e.to_string()),
+        ),
         // A connection to a Unix socket.
         "unix" => report(
             std::os::unix::net::UnixStream::connect(arg(1))

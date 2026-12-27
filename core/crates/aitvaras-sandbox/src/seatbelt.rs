@@ -209,10 +209,23 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
     }
 
     text.push_str("\n; --- Aitvaras: network ---\n");
-    if let Network::Proxy { port } = policy.network {
-        text.push_str(&format!(
+    match policy.network {
+        Network::Off => {}
+        Network::Proxy { port } => text.push_str(&format!(
             "(allow network-outbound (remote tcp \"localhost:{port}\"))\n"
-        ));
+        )),
+        Network::Serve { port } => text.push_str(&format!(
+            "(allow network-bind network-inbound (local tcp \"localhost:{port}\"))\n"
+        )),
+    }
+    if policy.gpu {
+        // What Metal needs to compute: the GPU itself and the compiler for
+        // its programs.
+        text.push_str(
+            "\n; --- Aitvaras: GPU ---\n\
+             (allow iokit-open (iokit-user-client-class \"AGXDeviceUserClient\"))\n\
+             (allow mach-lookup (xpc-service-name \"com.apple.MTLCompilerService\"))\n",
+        );
     }
     Ok((text, params))
 }
@@ -294,5 +307,15 @@ mod tests {
         let (text, _) = profile(&Policy::new()).unwrap();
         assert!(!text.contains("remote tcp"));
         assert!(text.contains("(deny default)"));
+        assert!(!text.contains("network-bind") && !text.contains("AGXDevice"));
+    }
+
+    #[test]
+    fn a_server_gets_its_port_and_no_way_out() {
+        let mut policy = Policy::new();
+        policy.network = Network::Serve { port: 4321 };
+        let (text, _) = profile(&policy).unwrap();
+        assert!(text.contains("(local tcp \"localhost:4321\")"));
+        assert!(!text.contains("remote tcp"));
     }
 }

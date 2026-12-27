@@ -1,0 +1,718 @@
+//! Runs llama.cpp's server: one model at a time, in the sandbox, at a port
+//! on loopback and with a key that both change with every start.
+//!
+//! Its router mode isn't used: that starts a further process per model at a
+//! port of its own, so the sandbox would have to let it connect to every
+//! program on this device.
+
+use std::collections::VecDeque;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
+use std::sync::{Arc, Mutex as StdMutex, PoisonError, Weak};
+use std::time::Duration;
+
+use aitvaras_sandbox::spawn::{Child, ChildOutput, ChildStdin, Command, spawn};
+use aitvaras_sandbox::{Network, Policy, wrap};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::sync::{Mutex, OwnedRwLockReadGuard, RwLock, watch};
+use tokio::time::Instant;
+
+use super::download::{DownloadError, Downloader, Remote};
+use super::library::{Library, LibraryError, blocking, create_private};
+use super::pin::{EngineFile, EngineRelease, ModelFile, Sha256Hex};
+use super::system::System;
+use super::unpack::unpack;
+
+/// A model of 20 GB takes a while from a slow disk.
+const LOADING: Duration = Duration::from_secs(600);
+/// A model nobody asked for this long gives its memory back.
+const IDLE: Duration = Duration::from_secs(15 * 60);
+/// This many crashes within [`CRASH_WINDOW`], and it isn't started again.
+const MAX_CRASHES: usize = 3;
+const CRASH_WINDOW: Duration = Duration::from_secs(600);
+/// Lines of its messages kept for the user to read, and their length.
+const KEPT_LINES: usize = 12;
+const KEPT_CHARS: usize = 300;
+
+/// Starts the engine and ends it when this process is gone, however that
+/// happened: the script's input is a pipe from here, which closes then. The
+/// engine alone would run on, with all its memory. What the shell itself
+/// says about that is dropped, or it would hide the engine's last words.
+const WATCHED: &str = r#"exec 3<&0 4>&2 2>/dev/null
+"$0" "$@" 3<&- </dev/null 2>&4 4>&- &
+engine=$!
+{ cat <&3 >/dev/null; kill -9 "$engine"; } 4>&- &
+exec 3<&- 4>&-
+wait "$engine""#;
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error("Aitvaras has no engine for this device.")]
+    NotHere,
+    #[error("The engine isn't installed.")]
+    NotInstalled,
+    /// Never started then.
+    #[error("The installed engine isn't the file Aitvaras knows. Install it again.")]
+    WrongFile,
+    #[error("This model isn't on this device.")]
+    NoModel,
+    #[error("The model is in use.")]
+    InUse,
+    #[error("The engine stopped while it loaded the model: {0}")]
+    Stopped(String),
+    #[error("The engine didn't get ready in time.")]
+    Slow,
+    #[error("The engine crashed several times. Last message: {0}")]
+    KeepsCrashing(String),
+    /// It answers without its key, or to other devices.
+    #[error("The engine doesn't keep others out, so it was stopped.")]
+    Open,
+    #[error(transparent)]
+    Library(#[from] LibraryError),
+    #[error(transparent)]
+    Download(#[from] DownloadError),
+    #[error("The engine can't be started: {0}")]
+    Start(String),
+}
+
+impl From<io::Error> for EngineError {
+    fn from(error: io::Error) -> Self {
+        EngineError::Start(error.to_string())
+    }
+}
+
+/// Whether the engine is on this device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngineState {
+    /// There is none for this device.
+    NotHere,
+    NotInstalled,
+    /// One that came with an older Aitvaras, which is never started.
+    Outdated,
+    Installed,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    loading: Duration,
+    idle: Duration,
+}
+
+struct Running {
+    child: Child,
+    /// Open as long as this process lives ([`WATCHED`]).
+    _alive: Option<ChildStdin>,
+    model: ModelFile,
+    address: SocketAddr,
+    key: Arc<str>,
+    /// Read by each lease; stopping it takes the write side.
+    used: Arc<RwLock<()>>,
+    last_used: Arc<StdMutex<Instant>>,
+    said: Arc<StdMutex<VecDeque<String>>>,
+}
+
+impl std::fmt::Debug for Running {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Running")
+            .field("model", &self.model.id)
+            .field("address", &self.address)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The running engine for one request. It keeps its model until this is
+/// dropped.
+pub struct Lease {
+    pub address: SocketAddr,
+    /// Goes to the engine as `Authorization: Bearer …` and nowhere else.
+    pub key: Arc<str>,
+    pub model: ModelFile,
+    last_used: Arc<StdMutex<Instant>>,
+    _used: OwnedRwLockReadGuard<()>,
+}
+
+impl std::fmt::Debug for Lease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lease")
+            .field("model", &self.model.id)
+            .field("address", &self.address)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        *lock(&self.last_used) = Instant::now();
+    }
+}
+
+#[derive(Debug)]
+pub struct Engine {
+    /// `archives` has the downloaded release, `run` what is unpacked from it.
+    folder: PathBuf,
+    /// Never readable for the engine, except its own folder and model.
+    private: Vec<PathBuf>,
+    release: Option<EngineRelease>,
+    downloader: Downloader,
+    system: Arc<dyn System>,
+    library: Arc<Library>,
+    running: Mutex<Option<Running>>,
+    installing: Mutex<()>,
+    crashes: StdMutex<Vec<(Instant, String)>>,
+    limits: Limits,
+}
+
+fn lock<T>(mutex: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Engine {
+    /// `private` are the folders the engine must not read, such as the
+    /// user's home and Aitvaras's state.
+    pub fn new(
+        folder: PathBuf,
+        private: Vec<PathBuf>,
+        release: Option<EngineRelease>,
+        downloader: Downloader,
+        system: Arc<dyn System>,
+        library: Arc<Library>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            folder,
+            private,
+            release,
+            downloader,
+            system,
+            library,
+            running: Default::default(),
+            installing: Default::default(),
+            crashes: Default::default(),
+            limits: Limits {
+                loading: LOADING,
+                idle: IDLE,
+            },
+        })
+    }
+
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn with_limits(self: Arc<Self>, loading: Duration, idle: Duration) -> Arc<Self> {
+        let mut engine = Arc::into_inner(self).expect("not shared yet");
+        engine.limits = Limits { loading, idle };
+        Arc::new(engine)
+    }
+
+    pub fn library(&self) -> &Arc<Library> {
+        &self.library
+    }
+
+    fn pinned(&self) -> Result<(&EngineRelease, &EngineFile), EngineError> {
+        let release = self.release.as_ref().ok_or(EngineError::NotHere)?;
+        Ok((release, release.file().ok_or(EngineError::NotHere)?))
+    }
+
+    fn archives(&self) -> PathBuf {
+        self.folder.join("archives")
+    }
+
+    /// Bytes to download, for the user to see before.
+    pub fn download_size(&self) -> Option<u64> {
+        self.pinned().ok().map(|(_, file)| file.size)
+    }
+
+    pub async fn state(&self) -> Result<EngineState, EngineError> {
+        let Ok((_, file)) = self.pinned() else {
+            return Ok(EngineState::NotHere);
+        };
+        let (folder, name) = (self.archives(), file.name.clone());
+        Ok(blocking(move || {
+            if folder.join(name).is_file() {
+                return EngineState::Installed;
+            }
+            // Not one whose download never ended.
+            let older = std::fs::read_dir(folder).is_ok_and(|entries| {
+                entries
+                    .flatten()
+                    .any(|entry| !entry.file_name().to_string_lossy().ends_with(".part"))
+            });
+            if older {
+                EngineState::Outdated
+            } else {
+                EngineState::NotInstalled
+            }
+        })
+        .await?)
+    }
+
+    /// Downloads the pinned release and checks it. Also the update to a newer
+    /// one: a model that runs goes on until the next start.
+    pub async fn install(
+        &self,
+        done: &watch::Sender<u64>,
+        stop: watch::Receiver<bool>,
+    ) -> Result<(), EngineError> {
+        let (release, file) = self.pinned()?;
+        let _one = self.installing.lock().await;
+        let folder = self.archives();
+        let to = folder.join(&file.name);
+        let (at, wanted) = (to.clone(), file.sha256.clone());
+        let there = blocking(move || {
+            create_private(&folder)?;
+            let right = at.is_file() && Sha256Hex::of_file(&at)? == wanted;
+            if !right && at.exists() {
+                std::fs::remove_file(&at)?;
+            }
+            Ok::<_, io::Error>(right)
+        })
+        .await??;
+        if !there {
+            let remote = Remote {
+                url: self.downloader.engine_url(release, &file.name),
+                size: file.size,
+                sha256: file.sha256.clone(),
+            };
+            let system = self.system.as_ref();
+            self.downloader
+                .fetch(&remote, &to, system, done, stop)
+                .await?;
+        }
+        let (folder, name) = (self.archives(), file.name.clone());
+        blocking(move || {
+            for entry in std::fs::read_dir(folder)?.flatten() {
+                if entry.file_name() != name.as_str() {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+            Ok::<_, io::Error>(())
+        })
+        .await??;
+        lock(&self.crashes).clear();
+        Ok(())
+    }
+
+    /// Stops the engine and deletes it. The models stay.
+    pub async fn remove(&self) -> Result<(), EngineError> {
+        let _one = self.installing.lock().await;
+        let mut running = self.running.lock().await;
+        end(&mut running).await;
+        let folder = self.folder.clone();
+        blocking(move || remove_folder(&folder)).await??;
+        Ok(())
+    }
+
+    /// Stops the engine, a request it is answering included. While a model
+    /// loads, that comes first; dropping its [`Engine::lease`] ends it.
+    pub async fn stop(&self) {
+        end(&mut *self.running.lock().await).await;
+    }
+
+    /// Deletes a model that no request is using.
+    pub async fn delete_model(&self, model: &Sha256Hex) -> Result<(), EngineError> {
+        // Held to the end, so it isn't started meanwhile.
+        let mut running = self.running.lock().await;
+        if let Some(now) = running.as_ref().filter(|now| now.model.sha256 == *model) {
+            let used = now.used.clone();
+            let _free = used.try_write().map_err(|_| EngineError::InUse)?;
+            end(&mut running).await;
+        }
+        Ok(self.library.delete(model).await?)
+    }
+
+    /// The user wants another try after [`EngineError::KeepsCrashing`].
+    pub fn forget_crashes(&self) {
+        lock(&self.crashes).clear();
+    }
+
+    /// The engine with the model `id`, for one request. Starts it if needed;
+    /// a request to another model is waited for first.
+    pub async fn lease(self: &Arc<Self>, id: &str) -> Result<Lease, EngineError> {
+        let mut running = self.running.lock().await;
+        if let Some(now) = running.as_mut()
+            && let Some(status) = now.child.try_wait()?
+        {
+            let why = last_words(status, &now.said);
+            self.crashed(why);
+            end(&mut running).await;
+        }
+        if let Some(now) = running.as_ref()
+            && now.model.id == id
+        {
+            return now.lease();
+        }
+        let model = self.library.ready(id).await?.ok_or(EngineError::NoModel)?;
+        self.library.fits(&model).await?;
+        self.may_start()?;
+        if let Some(now) = running.as_ref() {
+            let used = now.used.clone();
+            let _free = used.write().await;
+            end(&mut running).await;
+        }
+        let started = match self.start(model).await {
+            Ok(started) => started,
+            Err(error) => {
+                if let EngineError::Stopped(why) = &error {
+                    self.crashed(why.clone());
+                }
+                return Err(error);
+            }
+        };
+        let lease = started.lease()?;
+        tokio::spawn(stop_when_idle(
+            Arc::downgrade(self),
+            started.used.clone(),
+            started.last_used.clone(),
+            self.limits.idle,
+        ));
+        *running = Some(started);
+        Ok(lease)
+    }
+
+    fn crashed(&self, why: String) {
+        lock(&self.crashes).push((Instant::now(), why));
+    }
+
+    fn may_start(&self) -> Result<(), EngineError> {
+        let mut crashes = lock(&self.crashes);
+        crashes.retain(|(at, _)| at.elapsed() < CRASH_WINDOW);
+        match crashes.last() {
+            Some((_, why)) if crashes.len() >= MAX_CRASHES => {
+                Err(EngineError::KeepsCrashing(why.clone()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    async fn start(&self, model: ModelFile) -> Result<Running, EngineError> {
+        let (release, file) = self.pinned()?;
+        let archive = self.archives().join(&file.name);
+        let (wanted, folder) = (file.sha256.clone(), format!("llama-{}", release.version));
+        let run = self.folder.join("run");
+        // Checked and unpacked for every start, so nothing that changed on
+        // the disk since the download is ever run.
+        let (program, temp) = blocking(move || {
+            if !archive.is_file() {
+                return Err(EngineError::NotInstalled);
+            }
+            if Sha256Hex::of_file(&archive)? != wanted {
+                return Err(EngineError::WrongFile);
+            }
+            remove_folder(&run)?;
+            create_private(&run)?;
+            let program = unpack(&archive, &folder, &run.join("engine"))?;
+            let temp = run.join("temp");
+            create_private(&temp)?;
+            Ok((program, temp))
+        })
+        .await??;
+
+        let port = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+            .local_addr()?
+            .port();
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let mut random = [0u8; 32];
+        getrandom::fill(&mut random).map_err(|error| EngineError::Start(error.to_string()))?;
+        let key: Arc<str> = random
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+            .into();
+
+        let command = self.command(&model, &program, &temp, port, &key)?;
+        let mut child = spawn(&command)?;
+        let said = Arc::new(StdMutex::new(VecDeque::new()));
+        if let Some(out) = child.stdout.take() {
+            tokio::spawn(discard(out));
+        }
+        if let Some(errors) = child.stderr.take() {
+            tokio::spawn(keep_last(errors, said.clone()));
+        }
+        let mut running = Running {
+            _alive: child.stdin.take(),
+            child,
+            model,
+            address,
+            key,
+            used: Default::default(),
+            last_used: Arc::new(StdMutex::new(Instant::now())),
+            said,
+        };
+        let ready = tokio::select! {
+            ready = tokio::time::timeout(self.limits.loading, answers(address, &running.key)) => {
+                ready.unwrap_or(Err(EngineError::Slow))
+            }
+            status = running.child.wait() => {
+                // Its last lines may still be on their way.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                Err(EngineError::Stopped(last_words(status?, &running.said)))
+            }
+        };
+        match ready {
+            Ok(()) => Ok(running),
+            Err(error) => {
+                let _ = running.child.kill().await;
+                Err(error)
+            }
+        }
+    }
+
+    fn command(
+        &self,
+        model: &ModelFile,
+        program: &Path,
+        temp: &Path,
+        port: u16,
+        key: &str,
+    ) -> Result<Command, EngineError> {
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let mut policy = Policy::new();
+        policy.network = Network::Serve { port };
+        policy.gpu = true;
+        for private in &self.private {
+            policy.deny_read(private);
+        }
+        policy.deny_read(&self.folder);
+        let engine = program.parent().unwrap_or(program);
+        policy.read_dir(engine);
+        policy.read_dir(self.library.folder());
+        policy.write_dir(temp);
+        let mut args = vec!["-c".to_owned(), WATCHED.to_owned(), text(program)];
+        args.extend(arguments(model, &self.library.path(model), port));
+        let (program, args) = wrap(&policy, Path::new("/bin/sh"), &args)
+            .map_err(|error| EngineError::Start(error.to_string()))?;
+        Ok(Command {
+            program,
+            args,
+            cwd: temp.to_owned(),
+            env: [
+                ("PATH", "/usr/bin:/bin"),
+                ("LANG", "C.UTF-8"),
+                ("HOME", &text(temp)),
+                ("TMPDIR", &text(temp)),
+                ("LLAMA_CACHE", &text(temp)),
+                ("LLAMA_API_KEY", key),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .to_vec(),
+        })
+    }
+}
+
+/// The engine's arguments. What it can do beyond answering (tools, MCP
+/// servers, its web page, files, changing its settings) stays off.
+fn arguments(model: &ModelFile, file: &Path, port: u16) -> Vec<String> {
+    let (port, context) = (port.to_string(), model.context_tokens.to_string());
+    [
+        "--model",
+        &file.to_string_lossy(),
+        "--alias",
+        &model.id,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &port,
+        "--cors-origins",
+        "localhost",
+        "--offline",
+        "--no-ui",
+        "--no-agent",
+        "--no-slots",
+        "--ctx-size",
+        &context,
+        // One request at a time, with the whole context.
+        "--parallel",
+        "1",
+        "--log-colors",
+        "off",
+        // Warnings and errors: never what was asked.
+        "--log-verbosity",
+        "2",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+impl Running {
+    /// The caller has the engine's lock, and only who has it stops one.
+    fn lease(&self) -> Result<Lease, EngineError> {
+        let used = self.used.clone().try_read_owned();
+        Ok(Lease {
+            _used: used.map_err(|_| EngineError::InUse)?,
+            address: self.address,
+            key: self.key.clone(),
+            model: self.model.clone(),
+            last_used: self.last_used.clone(),
+        })
+    }
+}
+
+async fn end(running: &mut Option<Running>) {
+    if let Some(mut now) = running.take() {
+        let _ = now.child.kill().await;
+    }
+}
+
+/// Gives the memory back once nobody has used this start for `idle`.
+async fn stop_when_idle(
+    engine: Weak<Engine>,
+    used: Arc<RwLock<()>>,
+    last_used: Arc<StdMutex<Instant>>,
+    idle: Duration,
+) {
+    loop {
+        let until = *lock(&last_used) + idle;
+        tokio::time::sleep_until(until.max(Instant::now() + idle / 10)).await;
+        let Some(engine) = engine.upgrade() else {
+            return;
+        };
+        let mut running = engine.running.lock().await;
+        // Another start has its own task.
+        if !running
+            .as_ref()
+            .is_some_and(|now| Arc::ptr_eq(&now.used, &used))
+        {
+            return;
+        }
+        if used.try_write().is_ok() && lock(&last_used).elapsed() >= idle {
+            end(&mut running).await;
+            return;
+        }
+    }
+}
+
+/// Waits until the engine has its model, then makes sure that it keeps
+/// others out: without the key, and at this device's other addresses.
+async fn answers(address: SocketAddr, key: &str) -> Result<(), EngineError> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .map_err(|error| EngineError::Start(error.to_string()))?;
+    let health = format!("http://{address}/health");
+    loop {
+        let answer = client.get(&health).send().await;
+        if answer.is_ok_and(|answer| answer.status().is_success()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let props = format!("http://{address}/props");
+    let status = async |request: reqwest::RequestBuilder| {
+        request.send().await.map(|answer| answer.status().as_u16())
+    };
+    let without = status(client.get(&props)).await;
+    let with = status(client.get(&props).bearer_auth(key)).await;
+    if !matches!((without, with), (Ok(401 | 403), Ok(200))) {
+        return Err(EngineError::Open);
+    }
+    let others = if_addrs::get_if_addrs()?;
+    let others = others.iter().map(|card| card.ip()).filter(|ip| {
+        let link_local = matches!(ip, IpAddr::V6(ip) if ip.is_unicast_link_local());
+        !ip.is_loopback() && !link_local
+    });
+    let tries = others.map(|ip| {
+        let try_it = tokio::net::TcpStream::connect((ip, address.port()));
+        tokio::time::timeout(Duration::from_secs(1), try_it)
+    });
+    let reached = futures::future::join_all(tries).await;
+    if reached.iter().any(|tried| matches!(tried, Ok(Ok(_)))) {
+        return Err(EngineError::Open);
+    }
+    Ok(())
+}
+
+async fn discard(mut out: ChildOutput) {
+    let mut buffer = [0u8; 4096];
+    while out.read(&mut buffer).await.is_ok_and(|read| read > 0) {}
+}
+
+async fn keep_last(errors: ChildOutput, said: Arc<StdMutex<VecDeque<String>>>) {
+    // Read in pieces, so that a line without an end doesn't fill the memory.
+    let mut lines = BufReader::new(errors);
+    loop {
+        let mut line = Vec::new();
+        let mut piece = (&mut lines).take(64 * 1024);
+        match piece.read_until(b'\n', &mut line).await {
+            Ok(read) if read > 0 => {}
+            _ => return,
+        }
+        let line: String = String::from_utf8_lossy(&line)
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(KEPT_CHARS)
+            .collect();
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut said = lock(&said);
+        if said.len() == KEPT_LINES {
+            said.pop_front();
+        }
+        said.push_back(line);
+    }
+}
+
+/// Why it ended, in its own words where it had any.
+fn last_words(status: ExitStatus, said: &StdMutex<VecDeque<String>>) -> String {
+    // The shell around it passes a signal on as 128 and its number.
+    const KILLED: i32 = 128 + 9;
+    if status.code() == Some(KILLED) {
+        return "the system ended it, most likely because the memory was full".into();
+    }
+    match lock(said).back() {
+        Some(line) => line.trim().to_owned(),
+        None => status.to_string(),
+    }
+}
+
+fn remove_folder(folder: &Path) -> io::Result<()> {
+    match std::fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::process::Stdio;
+
+    /// What a crash of Aitvaras does: the pipe closes, nothing else happens.
+    #[test]
+    fn the_engine_ends_when_nobody_holds_its_pipe() {
+        let mut shell = std::process::Command::new("/bin/sh")
+            .args(["-c", WATCHED, "/bin/sleep", "60"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(shell.try_wait().unwrap().is_none());
+        drop(shell.stdin.take());
+        assert_eq!(shell.wait().unwrap().code(), Some(128 + 9));
+    }
+
+    #[test]
+    fn its_exit_code_and_its_words_come_through() {
+        let run = |script: &str| {
+            let mut shell = std::process::Command::new("/bin/sh")
+                .args(["-c", WATCHED, "/bin/sh", "-c", script])
+                .stdin(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // Held, as Aitvaras holds it, until it ended.
+            let _pipe = shell.stdin.take();
+            let code = shell.wait().unwrap().code();
+            let mut said = String::new();
+            let mut errors = shell.stderr.take().unwrap();
+            io::Read::read_to_string(&mut errors, &mut said).unwrap();
+            (code, said)
+        };
+        assert_eq!(run("echo no >&2; exit 7"), (Some(7), "no\n".to_owned()));
+        let aborted = run("echo oh >&2; kill -ABRT $$");
+        assert_eq!(aborted, (Some(128 + 6), "oh\n".to_owned()));
+    }
+}

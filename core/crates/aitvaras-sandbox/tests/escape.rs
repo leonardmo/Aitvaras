@@ -370,3 +370,38 @@ fn a_denied_folder_spelled_another_way_stays_closed() {
         }
     }
 }
+
+/// The engine that runs local models: it answers at its one port and
+/// reaches nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_gets_its_port_and_nothing_else() {
+    let free = || {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let (port, other) = (free(), free());
+    let running = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let layout = Layout::new(Path::new(PROBE)).unwrap();
+    let policy = layout.policy(Network::Serve { port });
+    let env = base_env(&layout);
+    let run = async |attack: &str, target: String| {
+        run_in(&policy, &layout, &env, &[attack.to_owned(), target]).await
+    };
+
+    let own = run("listen", format!("127.0.0.1:{port}")).await;
+    assert!(own.starts_with("ESCAPED listens"), "{own}");
+
+    for (attack, target) in [
+        ("listen", format!("127.0.0.1:{other}")),
+        ("connect", running.local_addr().unwrap().to_string()),
+        ("connect", "192.0.2.1:443".to_owned()),
+        ("udp", "192.0.2.1:53".to_owned()),
+        ("dns", "example.com".to_owned()),
+    ] {
+        let out = run(attack, target.clone()).await;
+        assert!(
+            !out.contains("ESCAPED") && !out.contains("no output"),
+            "{attack} {target}: {out}"
+        );
+    }
+}

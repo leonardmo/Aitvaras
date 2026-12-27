@@ -17,6 +17,11 @@ pub enum Network {
     /// Only the launch's proxy on loopback at this port. The proxy decides
     /// which hosts are reachable ([`crate::proxy`]).
     Proxy { port: u16 },
+    /// It answers at this port and connects to nothing: the engine that
+    /// runs local models. Neither system can hold it to loopback, only to
+    /// the port (macOS lets a server on `0.0.0.0` pass as `localhost`), so
+    /// whoever starts it has to choose loopback and check it.
+    Serve { port: u16 },
 }
 
 /// Files and network for one sandboxed process and everything it starts.
@@ -86,6 +91,9 @@ pub struct Policy {
     #[serde(default)]
     pub on_the_way: Vec<PathBuf>,
     pub network: Network,
+    /// It may compute on the GPU (macOS: Metal). It never opens a window.
+    #[serde(default)]
+    pub gpu: bool,
 }
 
 /// Whether this process runs in a container that asked for container
@@ -154,6 +162,7 @@ impl Policy {
             locked: Vec::new(),
             on_the_way: Vec::new(),
             network: Network::Off,
+            gpu: false,
         }
     }
 
