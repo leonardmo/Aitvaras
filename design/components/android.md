@@ -286,6 +286,8 @@ The one entry for everything the user wants done.
 - **How a folder stands** is a line under its path in the device's row, with the
   words of the Mac (`pages.md`, "Project"). Its button is at the end of the row
   in place of the arrow; a tap on the row still browses the folders.
+- **Files on *device*** opens a sheet with the project's files there; a file
+  opens in the app the phone has for it.
 - A new project is a sheet: the name, a row per device with its folder, and
   Files, New chats run on and Copies of chats as on the page. A row opens its
   choice in the same sheet, with **Back**. The first device that can be reached

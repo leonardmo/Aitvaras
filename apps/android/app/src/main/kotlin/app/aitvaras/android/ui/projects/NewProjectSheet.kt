@@ -44,6 +44,8 @@ fun NewProjectSheet(session: Session, draft: ProjectDraft) {
     val devices = session.devices.filter { it.takesChats }
     val open = step
     val device = (open as? Step.Folder)?.let { folder -> devices.firstOrNull { it.id == folder.device } }
+    // A device that went away closes its list, which doesn't open again by itself.
+    LaunchedEffect(open, device) { if (open is Step.Folder && device == null) step = null }
     val title = when {
         device != null -> "Folder on ${device.row.name}"
         open is Step.Files -> open.choice.title

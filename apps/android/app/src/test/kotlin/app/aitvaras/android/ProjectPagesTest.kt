@@ -7,6 +7,7 @@ import app.aitvaras.android.session.ProjectStart
 import app.aitvaras.android.session.SignIns
 import app.aitvaras.android.ui.chats.MoveWords
 import app.aitvaras.android.ui.projects.ProjectWords
+import app.aitvaras.android.ui.projects.FileWords
 import app.aitvaras.android.ui.projects.SetupWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +25,7 @@ import uniffi.aitvaras_viewmodels.MovePreview
 import uniffi.aitvaras_viewmodels.NewChatsRunOn
 import uniffi.aitvaras_viewmodels.ProjectMirrors
 import uniffi.aitvaras_viewmodels.ProjectSetup
+import uniffi.aitvaras_viewmodels.ProjectFile
 import uniffi.aitvaras_viewmodels.ProjectStorage
 import uniffi.aitvaras_viewmodels.SetupState
 import uniffi.aitvaras_viewmodels.SignInCli
@@ -131,5 +133,31 @@ class ProjectPagesTest {
         assertFalse(SignIns.busy(first, SignInCli.CLAUDE_CODE, "work"))
         assertFalse(SignIns.busy(first, SignInCli.CODEX, "codex"))
         assertFalse(SignIns.busy(listOf(login(null, LoginStage.EXPIRED)), SignInCli.CLAUDE_CODE, "claude"))
+    }
+
+    @Test
+    fun theOneDeviceAProjectLivesOnOffersToCopyItsFiles() {
+        assertEquals("Copy Files", SetupWords.again(SetupState.FOLDER_EMPTY, git = false, copies = true))
+        assertEquals("Check Again", SetupWords.again(SetupState.FOLDER_EMPTY, git = false))
+        assertEquals("Try Again", SetupWords.again(SetupState.WAITING_FOR_DEVICE, git = false, copies = true))
+        assertNull(SetupWords.again(SetupState.DOWNLOADING, git = false, copies = true))
+    }
+
+    @Test
+    fun theWayUpEndsAtTheProjectsFolder() {
+        assertNull(FileWords.above(""))
+        assertEquals("", FileWords.above("docs"))
+        assertEquals("docs", FileWords.above("docs/plans"))
+    }
+
+    @Test
+    fun aFileSaysItsSizeAndDateAndAFolderNeither() {
+        val file = ProjectFile("Plan.md", "docs/Plan.md", false, 1536uL, 0uL)
+        assertEquals("1.5 KB, then", FileWords.detail(file) { "then" })
+        assertEquals("", FileWords.detail(ProjectFile("docs", "docs", true, 0uL, 0uL)))
+        assertEquals("12 bytes", FileWords.size(12uL))
+        assertEquals("400 MB", FileWords.size(400_000_000uL))
+        assertEquals("*/*", FileWords.type("Makefile"))
+        assertEquals("image/png", FileWords.type("logo.png"))
     }
 }

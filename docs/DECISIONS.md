@@ -1202,7 +1202,7 @@ Each project chooses one storage mode:
   code from.
 - **Linked folder:** a path per device, kept in sync by the user's own tool;
   Aitvaras copies nothing.
-- **Lives on one device:** other devices browse it through the mesh.
+- **Lives on one device:** other devices view its files over the mesh, read-only. Files that are still elsewhere are copied there when the user asks.
 
 A download is a side effect of the device it runs on: its user, a device that
 may use it (D35) or a chat starting there begins it, never a synced change.

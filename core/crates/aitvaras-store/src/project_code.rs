@@ -66,6 +66,9 @@ pub struct Code {
     /// The download was asked for and isn't done.
     pub wanted: bool,
     pub asked_by: Option<String>,
+    /// What was asked for is a copy of the files from the device that has
+    /// them, not a git download.
+    pub files: bool,
 }
 
 fn project_of(bytes: &[u8]) -> Result<ProjectId, StoreError> {
@@ -77,7 +80,7 @@ fn project_of(bytes: &[u8]) -> Result<ProjectId, StoreError> {
 pub fn get(conn: &Connection, project: ProjectId) -> Result<Option<Code>, StoreError> {
     Ok(conn
         .prepare_cached(
-            "SELECT state, problem, wanted, asked_by FROM project_code WHERE project = ?1",
+            "SELECT state, problem, wanted, asked_by, files FROM project_code WHERE project = ?1",
         )?
         .query_row([project.as_bytes().as_slice()], |row| {
             Ok(Code {
@@ -85,6 +88,7 @@ pub fn get(conn: &Connection, project: ProjectId) -> Result<Option<Code>, StoreE
                 problem: row.get(1)?,
                 wanted: row.get(2)?,
                 asked_by: row.get(3)?,
+                files: row.get(4)?,
             })
         })
         .optional()?)
@@ -134,21 +138,25 @@ pub fn progress(
     Ok(())
 }
 
-/// The user here, or `by`, which may use this device, wants the code here.
+/// The user here, or `by`, which may use this device, wants the code here;
+/// with `files`, a copy of the files from the device that has them.
 pub fn want(
     ctx: &mut WriteCtx<'_>,
     project: ProjectId,
     by: Option<&str>,
+    files: bool,
 ) -> Result<(), StoreError> {
     ctx.conn().execute(
-        "INSERT INTO project_code (project, state, wanted, asked_by) VALUES (?1, ?2, 1, ?3) \
+        "INSERT INTO project_code (project, state, wanted, asked_by, files) \
+         VALUES (?1, ?2, 1, ?3, ?4) \
          ON CONFLICT (project) DO UPDATE SET state = excluded.state, problem = '', wanted = 1, \
-         asked_by = CASE WHEN wanted = 1 AND asked_by IS NULL THEN NULL \
-         ELSE excluded.asked_by END",
+         asked_by = CASE WHEN wanted = 1 AND files = excluded.files AND asked_by IS NULL \
+         THEN NULL ELSE excluded.asked_by END, files = excluded.files",
         params![
             project.as_bytes().as_slice(),
             CodeState::Downloading.as_str(),
-            by
+            by,
+            files
         ],
     )?;
     ctx.changed(Change::Projects);
@@ -249,7 +257,39 @@ pub(crate) fn unshare_all(ctx: &mut WriteCtx<'_>, device: &str) -> Result<(), St
         "INSERT OR IGNORE INTO project_code_barred (device) VALUES (?1)",
         [device],
     )?;
+    ctx.conn().execute(
+        "DELETE FROM project_files_shares WHERE device = ?1",
+        [device],
+    )?;
     Ok(())
+}
+
+/// The user of this device says that the project is to live on `device`,
+/// which may then have every file of it from here; `None` takes that back.
+pub fn give_files(
+    ctx: &mut WriteCtx<'_>,
+    project: ProjectId,
+    device: Option<&str>,
+) -> Result<(), StoreError> {
+    match device {
+        Some(device) => ctx.conn().execute(
+            "INSERT OR REPLACE INTO project_files_shares (project, device) VALUES (?1, ?2)",
+            params![project.as_bytes().as_slice(), device],
+        )?,
+        None => ctx.conn().execute(
+            "DELETE FROM project_files_shares WHERE project = ?1",
+            [project.as_bytes().as_slice()],
+        )?,
+    };
+    Ok(())
+}
+
+/// The device this one's user said the project is to live on.
+pub fn files_go_to(conn: &Connection, project: ProjectId) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .prepare_cached("SELECT device FROM project_files_shares WHERE project = ?1")?
+        .query_row([project.as_bytes().as_slice()], |row| row.get(0))
+        .optional()?)
 }
 
 /// `device` may use this one again, so what is said about it counts again.
@@ -264,6 +304,7 @@ pub(crate) fn allowed_again(ctx: &mut WriteCtx<'_>, device: &str) -> Result<(), 
 /// This device has a new key: what its old one agreed with others is gone.
 pub(crate) fn forget_devices(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
     ctx.conn().execute("DELETE FROM project_code_shares", [])?;
+    ctx.conn().execute("DELETE FROM project_files_shares", [])?;
     ctx.conn().execute("DELETE FROM project_code_barred", [])?;
     ctx.conn().execute("DELETE FROM project_code_asks", [])?;
     ctx.conn().execute(

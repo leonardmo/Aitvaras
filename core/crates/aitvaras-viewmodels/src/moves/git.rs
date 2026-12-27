@@ -135,6 +135,38 @@ fn object_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Puts back the links the checked-out commit has and `folder` lacks: a
+/// copy of a folder's files leaves links out, and without this every tracked
+/// one would count as deleted. Nothing that is there is replaced.
+pub(crate) async fn restore_links(folder: &Path) {
+    let mut command = git(folder);
+    command.args(["ls-files", "-s", "-z"]);
+    let Some(listed) = answer(command).await else {
+        return;
+    };
+    let missing: Vec<PathBuf> = listed
+        .split(|byte| *byte == 0)
+        .filter(|entry| entry.starts_with(b"120000 "))
+        .filter_map(|entry| {
+            let tab = entry.iter().position(|byte| *byte == b'\t')?;
+            Some(path_of(&entry[tab + 1..]))
+        })
+        .filter(|path| folder.join(path).symlink_metadata().is_err())
+        .collect();
+    for some in missing.chunks(200) {
+        let mut command = git(folder);
+        command.args(["checkout-index", "--"]).args(some);
+        let _ = ok(command).await;
+    }
+}
+
+/// Whether the repository in `folder` has a commit checked out.
+pub(crate) async fn has_commit(folder: &Path) -> bool {
+    let mut command = git(folder);
+    command.args(["rev-parse", "--verify", "-q", "HEAD^{commit}"]);
+    ok(command).await
+}
+
 async fn has_full_history(folder: &Path) -> bool {
     let mut command = git(folder);
     command.args(["rev-parse", "--is-shallow-repository"]);
@@ -686,6 +718,19 @@ pub(crate) async fn apply(
     branch: &str,
     wip: bool,
 ) -> Result<String, GitError> {
+    apply_as(folder, id, branch, wip, true).await
+}
+
+/// The same; without `worktree` the branch becomes the current one and its
+/// files are in the index only, so nothing of the repository (a filter such
+/// as LFS, a link) touches the folder.
+pub(crate) async fn apply_as(
+    folder: &Path,
+    id: &uuid::Uuid,
+    branch: &str,
+    wip: bool,
+    worktree: bool,
+) -> Result<String, GitError> {
     if inspect(folder).await != (Folder::Repo { clean: true }) {
         return Err(GitError::Refused(
             "The project's folder here changed during the Move.".into(),
@@ -715,9 +760,22 @@ pub(crate) async fn apply(
         }
         name = format!("{branch}-moved-{n}");
     }
-    let mut command = git(folder);
-    command.args(["checkout", "-q", "-B", &name, &incoming, "--"]);
-    run(command, "checkout").await?;
+    if worktree {
+        let mut command = git(folder);
+        command.args(["checkout", "-q", "-B", &name, &incoming, "--"]);
+        run(command, "checkout").await?;
+    } else {
+        let head = format!("refs/heads/{name}");
+        let mut command = git(folder);
+        command.args(["update-ref", &head, &incoming]);
+        run(command, "update-ref").await?;
+        let mut command = git(folder);
+        command.args(["symbolic-ref", "HEAD", &head]);
+        run(command, "symbolic-ref").await?;
+        let mut command = git(folder);
+        command.args(["read-tree", "HEAD"]);
+        run(command, "read-tree").await?;
+    }
     if wip {
         let mut command = git(folder);
         command.args(["reset", "-q", "--mixed", "HEAD~1", "--"]);
