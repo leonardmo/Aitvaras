@@ -284,7 +284,10 @@ impl ChatService {
             holds
         };
         if !holds {
-            self.settle_held(session.chat, record.stop_revision).await;
+            // Our own stop, to go on: what follows it decides.
+            if !lock(&session.pulse).outage.ours {
+                self.settle_held(session.chat, record.stop_revision).await;
+            }
             return;
         }
         self.network_wanted.notify_one();
@@ -302,7 +305,7 @@ impl ChatService {
     /// What "Stop and continue" does, for an agent that lost its connection
     /// without noticing.
     async fn restart(self: &Arc<Self>, session: &Arc<Session>) {
-        let Some(_done) = Stopping::begin(session) else {
+        let Some(done) = Stopping::begin(session) else {
             return;
         };
         let background = session.agent().is_some_and(|a| a.works_in_background());
@@ -319,6 +322,12 @@ impl ChatService {
         }
         let _ = self.stop_then_go_on(session, true).await;
         lock(&session.pulse).outage.ours = false;
+        drop(done);
+        // The user's Stop came first, and the turn that ended in between left
+        // its report to us. Nothing waits after a stop of ours.
+        if lock(&session.pulse).outage.stopped {
+            self.settle_held(session.chat, -1).await;
+        }
     }
 
     async fn go_on_after(self: &Arc<Self>, session: &Arc<Session>) {
@@ -354,6 +363,13 @@ impl ChatService {
         }
         if let Ok(Some(stop)) = self.go_on(session, held.opened, held.revision, true).await {
             self.restate_stop(session, stop, true).await;
+            // Its message waits at a handover card, so nothing goes on yet.
+            let record = self.record(session.chat).await;
+            if let Ok(record) = record
+                && self.held_for_handover(&record).await.unwrap_or(false)
+            {
+                self.settle_held(session.chat, held.revision).await;
+            }
         } else {
             self.settle_held(session.chat, held.revision).await;
         }

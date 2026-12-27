@@ -1,5 +1,7 @@
 package app.aitvaras.android
 
+import uniffi.aitvaras_viewmodels.TranscriptListener
+import uniffi.aitvaras_viewmodels.SubchatsListener
 import kotlinx.coroutines.CompletableDeferred
 import uniffi.aitvaras_ffi.AitvarasCore
 import uniffi.aitvaras_ffi.MemoryScreenSubscription
@@ -36,6 +38,11 @@ internal class SilentSubscription : ScreenSubscription(NoHandle) {
     override suspend fun end() = Unit
 }
 
+internal class SilentWindow : WindowScreenSubscription(NoHandle) {
+    override suspend fun end() = Unit
+    override fun setWindow(window: WindowRequest) = Unit
+}
+
 /** A device that sends only what the test tells it to. */
 internal class SilentRemote : RemoteCore(NoHandle) {
     var chats: ChatsListener? = null
@@ -54,6 +61,24 @@ internal class SilentRemote : RemoteCore(NoHandle) {
         started += Started(agent, model, account, mode)
         return starts.await()
     }
+    /** Whom each subchat was started for, with the same rest. */
+    val parents = mutableListOf<String>()
+    override suspend fun startSubchat(
+        parentId: String, projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Boolean, attachments: List<String>, model: String?, effort: String?, account: String?,
+    ): String {
+        parents += parentId
+        started += Started(agent, model, account, mode)
+        return starts.await()
+    }
+
+    /** The devices "Stop all" doesn't reach. */
+    var unreached = emptyList<String>()
+    override suspend fun stopAll(chatId: String) = unreached
+
+    /** Each open chat asks for its subchats. */
+    val subchats = mutableMapOf<String, SubchatsListener>()
+    override fun subscribeSubchats(parentId: String, listener: SubchatsListener) = SilentSubscription().also { subchats[parentId] = listener }
+    override fun subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow()
     override fun subscribeApprovals(listener: ApprovalsListener) = SilentSubscription()
     override fun subscribeChats(listener: ChatsListener) = SilentSubscription().also { chats = listener }
     override fun subscribeDevice(listener: DeviceListener) = SilentSubscription().also { details = listener }

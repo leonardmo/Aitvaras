@@ -160,8 +160,14 @@ enum ChatTarget: @unchecked Sendable {
 
     func startChat(
         project: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool = false,
-        attachments: [String] = [], model: String? = nil, effort: String? = nil, account: String? = nil
+        attachments: [String] = [], model: String? = nil, effort: String? = nil, account: String? = nil,
+        parent: String? = nil
     ) async throws -> String {
+        if let parent {
+            return try await startSubchat(
+                of: parent, project: project, agent: agent, text: text, mode: mode, worktree: worktree,
+                attachments: attachments, model: model, effort: effort, account: account)
+        }
         switch self {
         // The model comes from the lists of the device that runs the chat,
         // which checks it again against its own.
@@ -176,6 +182,38 @@ enum ChatTarget: @unchecked Sendable {
             return try await r.startChatWith(
                 projectId: project, agent: agent, text: text, mode: mode, model: model, effort: effort,
                 account: account)
+        }
+    }
+
+    private func startSubchat(
+        of parent: String, project: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool,
+        attachments: [String], model: String?, effort: String?, account: String?
+    ) async throws -> String {
+        switch self {
+        case .mac(let c):
+            return try await c.startSubchat(
+                parentId: parent, projectId: project, agent: agent, text: text, mode: mode, worktree: worktree,
+                attachments: attachments, model: model, effort: effort, account: account)
+        case .device(let r):
+            return try await r.startSubchat(
+                parentId: parent, projectId: project, agent: agent, text: text, mode: mode, worktree: worktree,
+                attachments: attachments, model: model, effort: effort, account: account)
+        }
+    }
+
+    /// Stops the chat and its subchats; the names of the devices that
+    /// couldn't be reached.
+    func stopAll(chat: String) async throws -> [String] {
+        switch self {
+        case .mac(let c): try await c.stopAll(chatId: chat)
+        case .device(let r): try await r.stopAll(chatId: chat)
+        }
+    }
+
+    func decideStart(of card: WorkerCard, _ edit: WorkerEdit?) async throws {
+        switch self {
+        case .mac(let c): try await c.decideWorker(creator: card.creator, id: card.id, edit: edit)
+        case .device(let r): try await r.decideWorker(creator: card.creator, id: card.id, edit: edit)
         }
     }
 

@@ -108,9 +108,9 @@ final class MirrorRowsTests: XCTestCase {
 
     func testTheSelectedCopyStaysVisibleBeyondTheRecentFive() {
         let rows = (0..<8).map { PlacedChat(place: .device("x"), chat: chat("c\($0)"), mirror: mirror("c\($0)", of: "x")) }
-        let shown = SidebarView.visible(rows, showAll: false, selected: .mirror("c7"))
+        let shown = ChatNode.visible(ChatNode.tree(rows), showAll: false, selected: .mirror("c7"))
         XCTAssertEqual(shown.count, 6)
-        XCTAssertEqual(shown.last?.selection, .mirror("c7"))
+        XCTAssertEqual(shown.last?.chat.selection, .mirror("c7"))
     }
 
     func testNamingDevicesForCopies() {

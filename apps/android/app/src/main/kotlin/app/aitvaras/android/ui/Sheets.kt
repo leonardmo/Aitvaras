@@ -121,13 +121,13 @@ fun MenuRow(text: String, @DrawableRes symbol: Int, danger: Boolean = false, onC
     }
 }
 
-class Option<Value>(val value: Value, val title: String, val hint: String = "", @param:DrawableRes val symbol: Int? = null, val risky: Boolean = false)
+class Option<Value>(val value: Value, val title: String, val hint: String = "", @param:DrawableRes val symbol: Int? = null, val risky: Boolean = false, val enabled: Boolean = true)
 
 /** One choice of a list. The chosen one has a fill, a ring and a check mark. */
 @Composable
 fun <Value> OptionList(options: List<Option<Value>>, chosen: Value, pick: (Value) -> Unit) =
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (option in options) OptionTile(option.title, option.hint, option.value == chosen, Modifier.fillMaxWidth(), option.symbol, option.risky) { pick(option.value) }
+        for (option in options) OptionTile(option.title, option.hint, option.value == chosen, Modifier.fillMaxWidth(), option.symbol, option.risky, enabled = option.enabled) { pick(option.value) }
     }
 
 @Composable

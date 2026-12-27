@@ -559,7 +559,8 @@ issues from that app that are still wanted.
 
 What is written and not sent yet belongs to its chat, with its attached files.
 
-- **One per chat**, and one per project for a new chat. Switching away keeps
+- **One per chat**, one per project for a new chat, and one per chat for a new
+  subchat of it. Switching away keeps
   it, switching back shows it again; a chat without one has an empty field.
   A chat's copy from another device and the chat itself share one, and a
   chat that moves keeps it.
@@ -575,7 +576,7 @@ What is written and not sent yet belongs to its chat, with its attached files.
   in a copy, moved along with a chat or logged. (Syncing them is a later
   idea.)
 - **Archiving** a chat keeps its draft. **Deleting** a chat or project
-  deletes its draft and the draft's files, also when another device deleted
+  deletes its draft, that of its new subchat, and the drafts' files, also when another device deleted
   it, as soon as this one hears of it.
 - The sidebar, on the phone the list of chats, shows a pencil on a chat with a
   draft.
@@ -1023,9 +1024,8 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
 
 A chat can hand parts of its work to **subchats**. A subchat is a chat of its
 own, with its own agent, device and transcript, that stands under its **parent**
-and reports back by itself. The core does all of
-this section except what the Plan toggle adds, which waits for #133; the apps
-show it from #595's last part on.
+and reports back by itself. All of this
+section is built except what the Plan toggle adds, which waits for #133.
 
 **Where they stand.** Subchats are indented under their parent in every chat
 list, on every device that shows the chats, copies included

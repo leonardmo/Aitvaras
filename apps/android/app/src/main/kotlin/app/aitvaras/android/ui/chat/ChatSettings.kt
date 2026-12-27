@@ -1,5 +1,6 @@
 package app.aitvaras.android.ui.chat
 
+import app.aitvaras.android.session.ModeLimit
 import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.Ask
@@ -129,6 +130,10 @@ class RunSettings(
     val addServer: (() -> Unit)? = null,
     /** Set in a restricted chat, which only local models may read: the way to a cloud model is a new chat without this one's text. */
     val newChat: (() -> Unit)? = null,
+    /** Only local models may read it: a restricted chat, or a subchat for one. */
+    val restricted: Boolean = newChat != null,
+    /** The modes a subchat may have. */
+    val modeLimit: ModeLimit? = null,
 )
 
 /** How long Full access lasts, and what changes that. */
@@ -193,7 +198,7 @@ class FullAccess(
 private fun PairedDevice.fullAccessMinutes(project: String) = project(project)?.fullAccessMinutes?.toInt() ?: 60
 
 fun runSettings(session: Session, chat: NewChat) = RunSettings(
-    chat.device, session.devices, chat.agent, chat.shownModel, chat.effort, chat.mode,
+    chat.device, if (chat.parent == null) session.devices else emptyList(), chat.agent, chat.shownModel, chat.effort, chat.mode,
     { chat.device = it }, { chat.choose(it) }, { chat.choose(it) }, { chat.effort = it }, { chat.choose(it) },
     fullAccess = FullAccess(
         open = chat.fullAccessOpen,
@@ -202,7 +207,7 @@ fun runSettings(session: Session, chat: NewChat) = RunSettings(
         end = chat::endFullAccess,
     ),
     setLocal = { chat.chooseLocal(it) }, local = LocalModels.of(chat.device, chat.agent, chat.shownModel),
-    addServer = chat.device?.let { { session.showDevice(it) } },
+    addServer = chat.device?.let { { session.showDevice(it) } }, restricted = chat.parent?.chat?.restricted == true, modeLimit = chat.modeLimit,
 )
 
 /** `null` until the chat's row has arrived. */
@@ -264,6 +269,7 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
             session.startNewChat(row.projectId)
             session.closeChat()
         }) else null,
+        modeLimit = ModeLimit.of(row),
     )
 }
 
@@ -391,7 +397,7 @@ internal fun SettingsBody(settings: RunSettings) {
     }
     SheetGroupTitle("Model", first = settings.onlyAgent)
     // Local models only show theirs: which one runs the chat is chosen there.
-    val restricted = settings.newChat != null
+    val restricted = settings.restricted
     var browsing by remember(settings.agent, settings.device, restricted) { mutableStateOf(restricted || settings.agent == ChatAgent.PI) }
     // An agent nobody set up there isn't offered; a chat that has one keeps it.
     val cloud = if (restricted || LocalModels.only(settings.device?.details) && settings.agent == ChatAgent.PI) emptyList() else listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)
@@ -418,7 +424,8 @@ internal fun SettingsBody(settings: RunSettings) {
     OptionList(
         ChatMode.entries.map {
             val line = if (local) LocalModelWarnings.line(it, full.outside) else null
-            Option(it, it.title, line ?: it.hint, it.symbol, it == ChatMode.FULL_ACCESS)
+            val allowed = settings.modeLimit?.allows(it) != false
+            Option(it, it.title, if (allowed) line ?: it.hint else settings.modeLimit?.reason.orEmpty(), it.symbol, it == ChatMode.FULL_ACCESS, allowed)
         },
         settings.mode,
     ) {

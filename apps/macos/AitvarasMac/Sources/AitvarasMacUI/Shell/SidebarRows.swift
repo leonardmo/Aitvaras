@@ -11,6 +11,10 @@ enum ProjectBox {
     static let radius = AitvarasTokens.Radius.sm + inset
     /// Where the project's name starts, and below it its chats' glyphs.
     static let indent = AitvarasTokens.Space.sm + AitvarasTokens.Icon.frameMd + AitvarasTokens.Space.s
+    /// A subchat's glyph starts where its parent's title does.
+    static let subchatIndent = indent + AitvarasTokens.Icon.frameMd + AitvarasTokens.Space.sm
+    /// A parent's chevron and the number of its subchats.
+    static let foldWidth: CGFloat = 28
 }
 
 /// How many of a project's chats run or wait for the user, beside its name.
@@ -122,12 +126,16 @@ struct ChatRowLabel: View {
     let placed: PlacedChat
     let marks: RowMarks
     let now: Date
+    /// What a folded parent shows for its subchats, instead of its own.
+    var status: ProjectStatus?
 
     private var chat: ChatSummary { placed.chat }
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
-            GlyphIcon(name: chat.glyph, state: chat.dot)
+            GlyphIcon(
+                AitvarasGlyph(rawValue: chat.glyph) ?? .fallback, state: status.map { DotState($0.kind) } ?? chat.dot,
+                label: status?.text)
             Text(chat.title)
                 .truncationMode(.tail)
                 .contentTransition(.opacity)

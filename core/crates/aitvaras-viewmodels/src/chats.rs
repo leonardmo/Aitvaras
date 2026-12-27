@@ -120,6 +120,10 @@ pub enum DraftPlace {
     NewChat {
         project: Option<String>,
     },
+    /// A subchat of `parent` not started yet.
+    NewSubchat {
+        parent: String,
+    },
 }
 
 impl From<drafts::Place> for DraftPlace {
@@ -130,6 +134,9 @@ impl From<drafts::Place> for DraftPlace {
             },
             drafts::Place::NewChat(project) => DraftPlace::NewChat {
                 project: (project != ProjectId::GENERAL).then(|| project.to_string()),
+            },
+            drafts::Place::NewSubchat(parent) => DraftPlace::NewSubchat {
+                parent: parent.to_string(),
             },
         }
     }

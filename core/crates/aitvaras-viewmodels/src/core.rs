@@ -3975,6 +3975,7 @@ async move {
     ) -> Result<(), CoreError> {
         let place = match place {
             DraftPlace::Chat { id } => drafts::Place::Chat(chat_id(&id)?),
+            DraftPlace::NewSubchat { parent } => drafts::Place::NewSubchat(chat_id(&parent)?),
             DraftPlace::NewChat { project: None } => drafts::Place::NewChat(ProjectId::GENERAL),
             DraftPlace::NewChat { project: Some(id) } => {
                 drafts::Place::NewChat(id.parse().map_err(|_| CoreError::not_found("project"))?)

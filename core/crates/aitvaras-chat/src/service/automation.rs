@@ -37,7 +37,8 @@ impl Tool for Automation {
             .upgrade()
             .ok_or_else(|| ToolError::Failed("Chat unavailable".into()))?;
         let result = match self.action {
-            Action::Pause | Action::Reconnect => service.pause_automation(self.chat).await,
+            Action::Pause => service.pause_automation(self.chat, false).await,
+            Action::Reconnect => service.pause_automation(self.chat, true).await,
             Action::Resume => service.resume_automation(self.chat).await,
             Action::Wake(id) => {
                 let start = TurnStart {

@@ -150,6 +150,7 @@ struct ConfigurationProposalCard: View {
     var settings: SettingsModel?
     var device = "the other device"
     var count: @MainActor () -> String? = { nil }
+    @Environment(\.cardSource) private var source
     @State private var credentials: [ProposalFieldView: String] = [:]
     @State private var submitting = false
     @State private var error: String?
@@ -206,7 +207,8 @@ struct ConfigurationProposalCard: View {
         }
         .background { CardSurface(tone: tone) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(proposal.waits ? "Needs you: configuration changes" : "Configuration changes")
+        .accessibilityLabel(proposal.waits
+            ? CardSource.label(waits: true, from: source, "configuration changes") : "Configuration changes")
         .onChange(of: proposal.status) { credentials.removeAll() }
     }
 

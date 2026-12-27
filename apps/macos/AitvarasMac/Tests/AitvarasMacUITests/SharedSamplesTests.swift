@@ -54,14 +54,21 @@ final class SharedSamplesTests: XCTestCase {
         all["cards-proposal"] = (
             AnyView(ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil) { nil }), 760)
         all["cards-handover"] = (AnyView(ComposerSection.card(blocked: nil, summarizing: false)), 760)
-        all["chats-list"] = (
-            AnyView(
-                SidebarContent(
-                    model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance,
-                    projectMenu: { _, _ in EmptyView() }, collapsed: [])
-                    .frame(width: AitvarasTokens.Layout.sidebarWidth, height: 640)
-                    .background { SidebarBackdrop(gradient: AitvarasTokens.Backdrop.dusk) }),
-            AitvarasTokens.Layout.sidebarWidth + 2 * AitvarasTokens.Space.lg)
+        for (name, model) in ["list": GallerySample.sidebar, "subchats": GallerySample.subchatSidebar] {
+            all["chats-\(name)"] = (
+                AnyView(
+                    SidebarContent(
+                        model: model, actions: SidebarActions(), appearance: GallerySample.appearance,
+                        folded: GallerySample.folded, projectMenu: { _, _ in EmptyView() }, collapsed: [])
+                        .frame(width: AitvarasTokens.Layout.sidebarWidth, height: name == "list" ? 640 : 400)
+                        .background { SidebarBackdrop(gradient: AitvarasTokens.Backdrop.dusk) }),
+                AitvarasTokens.Layout.sidebarWidth + 2 * AitvarasTokens.Space.lg)
+        }
+        all["cards-start-subchat"] = (AnyView(GallerySample.startCard), 760)
+        all["cards-start-states"] = (AnyView(GallerySample.startStates), 760)
+        all["cards-from-subchat"] = (AnyView(GallerySample.cardFromSubchat), 760)
+        all["composer-subchats"] = (AnyView(GallerySample.strip(folded: false)), 700)
+        all["composer-subchats-folded"] = (AnyView(GallerySample.strip(folded: true)), 700)
         all["composer-row"] = (AnyView(ComposerSection().row), 700)
         return all
     }

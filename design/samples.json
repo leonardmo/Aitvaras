@@ -23,15 +23,25 @@
       "question": "A question, one answer picked",
       "plan": "A plan",
       "proposal": "Configuration changes",
-      "handover": "Catch-up over budget"
+      "handover": "Catch-up over budget",
+      "start-subchat": "A subchat to start",
+      "start-states": "A subchat that waits for its device, started or couldn't",
+      "from-subchat": "A subchat's request in its parent"
     }
   },
   "chats": {
     "title": "Chat list", "catalog": ["shell", "phone-home"], "spec": "shell-and-sidebar.md",
-    "states": { "list": "Projects with chats in every state" }
+    "states": {
+      "list": "Projects with chats in every state",
+      "subchats": "Subchats under their parent, open and folded"
+    }
   },
   "composer": {
     "title": "Composer", "catalog": ["composer", "phone-composer"], "spec": "composer.md",
-    "states": { "row": "The controls, with usage and context" }
+    "states": {
+      "row": "The controls, with usage and context",
+      "subchats": "The strip of subchats, its most urgent rows and the rest behind “1 more”",
+      "subchats-folded": "The strip of subchats, folded"
+    }
   }
 }

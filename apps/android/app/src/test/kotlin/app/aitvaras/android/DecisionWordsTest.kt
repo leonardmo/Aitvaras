@@ -2,7 +2,7 @@ package app.aitvaras.android
 
 import app.aitvaras.android.ui.chat.HandoverWords
 import app.aitvaras.android.ui.chat.ToolMarks
-import app.aitvaras.android.ui.chat.WorkerWords
+import app.aitvaras.android.session.SubchatStart
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import uniffi.aitvaras_viewmodels.ChatAgent
@@ -18,8 +18,8 @@ class DecisionWordsTest {
     fun devicesWithTheSameNameCanBeToldApart() {
         val all = listOf(choice("abcdefg1"), choice("abcdefg2"), choice("x", "Mac", online = false))
         assertEquals(
-            listOf("Codex model High on Server (abcdefg1)", "Codex model High on Server (abcdefg2)", "Codex model High on Mac (offline)"),
-            all.map { WorkerWords.choice(it, all) },
+            listOf("Server (abcdefg1)", "Server (abcdefg2)", "Mac"),
+            all.map { SubchatStart.deviceLabel(it, all) },
         )
     }
 

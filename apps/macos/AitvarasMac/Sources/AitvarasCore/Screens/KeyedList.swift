@@ -140,3 +140,14 @@ extension MemoryPatch: KeyedListPatch {
         }
     }
 }
+
+extension SubchatsPatch: KeyedListPatch {
+    public var edit: ListEdit<SubchatRow> {
+        switch self {
+        case .reset(let rows): .reset(rows)
+        case .insert(let index, let row): .insert(Int(index), row)
+        case .remove(let index): .remove(Int(index))
+        case .update(let index, let row): .update(Int(index), row)
+        }
+    }
+}

@@ -16587,6 +16587,11 @@ public enum DraftPlace: Equatable, Hashable {
      */
     case newChat(project: String?
     )
+    /**
+     * A subchat of `parent` not started yet.
+     */
+    case newSubchat(parent: String
+    )
 
 
 
@@ -16614,6 +16619,9 @@ public struct FfiConverterTypeDraftPlace: FfiConverterRustBuffer {
         case 2: return .newChat(project: try FfiConverterOptionString.read(from: &buf)
         )
         
+        case 3: return .newSubchat(parent: try FfiConverterString.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -16630,6 +16638,11 @@ public struct FfiConverterTypeDraftPlace: FfiConverterRustBuffer {
         case let .newChat(project):
             writeInt(&buf, Int32(2))
             FfiConverterOptionString.write(project, into: &buf)
+            
+        
+        case let .newSubchat(parent):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(parent, into: &buf)
             
         }
     }

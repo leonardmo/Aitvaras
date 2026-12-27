@@ -1,5 +1,10 @@
 package app.aitvaras.android.session
 
+import uniffi.aitvaras_viewmodels.WorkerChoice
+import uniffi.aitvaras_ffi.foldedStatus
+import uniffi.aitvaras_viewmodels.ProjectStatus
+import uniffi.aitvaras_viewmodels.SubchatSignal
+import uniffi.aitvaras_viewmodels.ChatSignal
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -84,6 +89,8 @@ enum class Place { Chats, Memory, Activity, Settings }
  */
 class Session(
     val core: AitvarasCore, private val notifier: PhoneNotifier, val files: SharedFiles, private val main: CoroutineScope,
+    /** What a folded parent shows instead of its own status. The core decides, so every app shows the same. */
+    val foldedStatus: (ChatSignal, List<SubchatSignal>) -> ProjectStatus? = ::foldedStatus,
 ) {
     val projects = KeyedList<ProjectRow>()
 
@@ -310,6 +317,40 @@ class Session(
         drafts.flush()
     }
 
+    /** Writes a new subchat of [chat], which is on [device]. Back leads to [chat] when it was open. */
+    fun startNewSubchat(device: PairedDevice, chat: ChatSummary) {
+        val project = projects.rows.firstOrNull { it.id == chat.projectId } ?: device.project(chat.projectId) ?: return
+        val from = this.chat?.takeIf { it.id == chat.id }
+        closeChat()
+        newChat = drafts[DraftPlace.NewSubchat(chat.id)].chat?.takeIf { it.goesOn && it.device === device } ?: NewChat(this, project, NewChat.Parent(device, chat))
+        newChat?.backTo = from?.id
+    }
+
+    /** The user goes back from the start page. */
+    fun backFromNewChat() {
+        val left = newChat
+        leaveNewChat()
+        left?.backTo?.let { open(left.device, it) }
+    }
+
+    /** Stops [chat] and all of its subchats, and says which devices it couldn't reach. */
+    fun stopAll(device: PairedDevice, chat: String) = act {
+        notStopped(device.core.stopAll(chat))?.let { lastError = it }
+    }
+
+    /** The name of a start card's model, where its device has told it. [here] is the parent's device. */
+    fun modelName(here: PairedDevice, choice: WorkerChoice): String? {
+        val device = devices.firstOrNull { it.id == choice.device } ?: here.takeIf { choice.device == "local" } ?: return null
+        LocalModels.of(device, choice.agent, choice.model)?.let { return it.name }
+        return runCatching { device.core.agentModels(choice.agent) }.getOrDefault(emptyList()).firstOrNull { it.id == choice.model }?.name
+    }
+
+    /** Opens a chat known only by its id. */
+    fun openChat(id: String) {
+        val row = allChats.firstOrNull { it.chat.id == id }
+        if (row == null) lastError = "That chat isn't on this phone, and its device can't be reached." else open(row)
+    }
+
     fun set(setting: SettingRow, json: String) = act { core.setSetting(setting.id, null, json) }
 
     private val subscriptions = mutableListOf<ScreenSubscription>()
@@ -449,6 +490,7 @@ class Session(
         devicesLoaded = true
         openWanted()
         if (chat?.device?.row?.id in gone) closeChat()
+        chat?.followSubchats()
         followChat()
         for (id in gone) main.launch { known.getValue(id).close() }
     }
@@ -488,6 +530,14 @@ class Session(
     companion object {
         private const val AWAY_MS = 4_000L
         const val STAY_CONNECTED = "device.stayConnected"
+
+        /** "Couldn't reach Home server and Laptop. Subchats there may still run." */
+        fun notStopped(devices: List<String>): String? = when (devices.size) {
+            0 -> null
+            1 -> devices[0]
+            2 -> "${devices[0]} and ${devices[1]}"
+            else -> devices.dropLast(1).joinToString(", ") + ", and ${devices.last()}"
+        }?.let { "Couldn't reach $it. Subchats there may still run." }
 
         /** The text of the message the card is about. */
         fun waitingText(live: TranscriptLive): String? =

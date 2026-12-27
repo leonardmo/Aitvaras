@@ -6,7 +6,7 @@ import SwiftUI
 /// data. The catalog (`make catalog`) has the same sections; the snapshot
 /// tests render each one in light and dark. Sample content is fictional.
 enum GallerySection: String, CaseIterable, Identifiable {
-    case sidebar, composer, attachments, changes, cards, devices, signIn, connect, activity, rows, buttons, controls, states, glyphs, colors, text, radii, launch
+    case sidebar, composer, subchats, attachments, changes, cards, devices, signIn, connect, activity, rows, buttons, controls, states, glyphs, colors, text, radii, launch
 
     var id: Self { self }
 
@@ -14,6 +14,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         switch self {
         case .sidebar: "sidebar.left"
         case .composer: "text.cursor"
+        case .subchats: "bubble.left.and.bubble.right"
         case .attachments: "paperclip"
         case .changes: "arrow.triangle.branch"
         case .cards: "rectangle.on.rectangle"
@@ -37,6 +38,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         switch self {
         case .sidebar: "Sidebar"
         case .composer: "Composer"
+        case .subchats: "Subchats"
         case .attachments: "Attachments"
         case .changes: "Changes"
         case .cards: "Cards"
@@ -60,6 +62,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         switch self {
         case .sidebar: SidebarSection()
         case .composer: ComposerSection()
+        case .subchats: SubchatSection()
         case .attachments: AttachmentsSection()
         case .changes: ChangesSection()
         case .cards: CardsSection()
@@ -97,7 +100,7 @@ struct GallerySectionView: View {
 }
 
 /// Small secondary text beside a sample.
-private struct Caption: View {
+struct Caption: View {
     let text: String
     init(_ text: String) { self.text = text }
 
@@ -122,7 +125,7 @@ private struct SidebarSection: View {
             VStack(spacing: 0) {
                 SidebarContent(
                     model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance,
-                    projectMenu: { _, _ in EmptyView() }, collapsed: ["recipes", "photos", "travel"])
+                    folded: GallerySample.folded, projectMenu: { _, _ in EmptyView() }, collapsed: ["recipes", "photos", "travel"])
                 SidebarBottomRow(
                     model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance)
             }

@@ -9,6 +9,12 @@ Notable changes per release. The format follows
 
 ### Added
 
+- **Subchats:** a chat can hand parts of its work to subchats, on any of your
+  devices. The agent proposes one and you change its text, device, agent and model
+  before it starts, or you start one yourself with New Subchat. They stand under
+  their parent in the list. The parent shows how far each one is, its approvals and
+  questions can be answered there too, and its result arrives by itself. Stop All
+  stops the chat with all of its subchats.
 - **Local models in chats:** pick a model of your own model server, such as
   Ollama, in a chat's Model chip. **Pi** runs it; it comes with Aitvaras on the
   Mac and the server, and the Agents page shows its version and its licenses.

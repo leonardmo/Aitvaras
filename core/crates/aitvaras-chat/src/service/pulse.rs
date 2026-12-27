@@ -387,7 +387,17 @@ impl ChatService {
         let before = self.record(chat).await?;
         // The user's Stop sets this before it counts, so one of the two
         // shows it.
-        if lost && (lock(&session.pulse).outage.stopped || before.status != ChatStatus::Running) {
+        if lost && lock(&session.pulse).outage.stopped {
+            return Ok(());
+        }
+        if lost && before.status != ChatStatus::Running {
+            // It ended just now, which left its report to us unless the chat
+            // goes on by itself. That is known once its end is through.
+            drop(session.sending.lock().await);
+            let goes_on = lock(&session.pulse).outage.held.is_some();
+            if !goes_on {
+                self.settle_held(chat, before.stop_revision).await;
+            }
             return Ok(());
         }
         let status = before.status;

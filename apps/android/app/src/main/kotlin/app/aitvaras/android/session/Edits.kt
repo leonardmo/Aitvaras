@@ -1,5 +1,7 @@
 package app.aitvaras.android.session
 
+import uniffi.aitvaras_viewmodels.SubchatRow
+import uniffi.aitvaras_viewmodels.SubchatsPatch
 import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.ApprovalsPatch
 import uniffi.aitvaras_viewmodels.ChatSummary
@@ -31,6 +33,13 @@ fun ChatsPatch.edit(): ListEdit<ChatSummary> = when (this) {
     is ChatsPatch.Insert -> ListEdit.Insert(index.toInt(), chat)
     is ChatsPatch.Remove -> ListEdit.Remove(index.toInt())
     is ChatsPatch.Update -> ListEdit.Update(index.toInt(), chat)
+}
+
+fun SubchatsPatch.edit(): ListEdit<SubchatRow> = when (this) {
+    is SubchatsPatch.Reset -> ListEdit.Reset(subchats)
+    is SubchatsPatch.Insert -> ListEdit.Insert(index.toInt(), subchat)
+    is SubchatsPatch.Remove -> ListEdit.Remove(index.toInt())
+    is SubchatsPatch.Update -> ListEdit.Update(index.toInt(), subchat)
 }
 
 fun ApprovalsPatch.edit(): ListEdit<ApprovalCardView> = when (this) {

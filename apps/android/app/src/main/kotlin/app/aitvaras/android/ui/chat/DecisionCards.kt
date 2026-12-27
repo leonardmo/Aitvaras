@@ -1,5 +1,14 @@
 package app.aitvaras.android.ui.chat
 
+import androidx.compose.ui.semantics.selected
+import uniffi.aitvaras_viewmodels.ChatAgent
+import app.aitvaras.tokens.AitvarasGlyph
+import app.aitvaras.android.ui.LineButton
+import app.aitvaras.android.ui.Chip
+import app.aitvaras.android.session.SubchatStart
+import app.aitvaras.android.session.SubchatCard
+import app.aitvaras.android.session.StartPicks
+import app.aitvaras.android.session.PlacedSubchat
 import androidx.compose.runtime.CompositionLocalProvider
 import app.aitvaras.android.session.cardCount
 import app.aitvaras.android.session.waits
@@ -82,13 +91,13 @@ import uniffi.aitvaras_viewmodels.WorkerEdit
 import uniffi.aitvaras_viewmodels.WorkerState
 
 /**
- * What the chat waits for apart from its transcript: a worker to start,
- * configuration changes, Aitvaras's own tools, a catch-up over budget. They scroll in
+ * What the chat waits for apart from its transcript: subchats to start,
+ * configuration changes, Aitvaras's own tools, what waits in its subchats, a catch-up over budget. They scroll in
  * the room they get, so the composer stays reachable.
  */
 @Composable
-fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcript: Transcript) {
-    val counted = countedBelow(device, chat, transcript)
+fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcript: Transcript, subchats: List<PlacedSubchat>) {
+    val counted = countedBelow(device, chat, transcript, subchats)
     val above = transcript.waiting.size
 
     /** Its place among all cards that wait here, after those in the transcript. */
@@ -101,89 +110,160 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
     val core = device.core
     val overBudget = live?.handover?.takeIf { it.card != null }
     // Another chat's subchat is decided there.
-    val subchats = live?.workers.orEmpty().filter { it.creator == chat }
+    val starts = live?.workers.orEmpty().filter { it.creator == chat }
     val waiting = Approvals.outsideTranscript(device.waitingCards, chat, transcript.rows)
     val proposals = live?.proposals.orEmpty()
-    if (subchats.isEmpty() && proposals.isEmpty() && waiting.isEmpty() && overBudget == null) return
+    val passedOn = SubchatCard.waiting(subchats)
+    if (starts.isEmpty() && passedOn.isEmpty() && proposals.isEmpty() && waiting.isEmpty() && overBudget == null) return
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = T.Space.sm),
         verticalArrangement = Arrangement.spacedBy(T.Space.sm),
     ) {
-        for (card in subchats) key(card.id) { Counted(card.id) { WorkerStart(card) { session.act { core.decideWorker(card.creator, card.id, it) } } } }
+        for (card in starts) key(card.id) {
+            Counted(card.id) {
+                WorkerStart(card, session.allChats.firstOrNull { it.chat.id == card.id }?.chat?.title, { session.modelName(device, it) }, { session.openChat(card.id) }) {
+                    session.act { core.decideWorker(card.creator, card.id, it) }
+                }
+            }
+        }
         for (proposal in proposals) key(proposal.id, proposal.revision) { Counted(proposal.id) { Proposal(session, core, proposal) } }
         for (card in waiting) key(card.id) { Counted(card.id) { WaitingCardView(session, device, card, remember { CardInputs() }) } }
+        for (card in passedOn) key(card.id) { Counted(card.id) { FromSubchat(session, card) } }
         if (live != null) overBudget?.let { Handover(it) { choice -> session.answerHandover(device, chat, live, choice) } }
     }
 }
 
 /** The cards below the transcript that count, in their order. The catch-up belongs to the message beside it. */
-internal fun countedBelow(device: PairedDevice, chat: String, transcript: Transcript): List<String> {
+internal fun countedBelow(device: PairedDevice, chat: String, transcript: Transcript, subchats: List<PlacedSubchat>): List<String> {
     val live = transcript.live
     return live?.workers.orEmpty().filter { it.creator == chat && it.state == WorkerState.DRAFT }.map { it.id } +
-        live?.proposals.orEmpty().filter { it.waits }.map { it.id } + Approvals.outsideTranscript(device.waitingCards, chat, transcript.rows).map { it.id }
+        live?.proposals.orEmpty().filter { it.waits }.map { it.id } + Approvals.outsideTranscript(device.waitingCards, chat, transcript.rows).map { it.id } +
+        SubchatCard.waiting(subchats).map { it.id }
 }
 
-object WorkerWords {
-    fun title(state: WorkerState) = when (state) {
-        WorkerState.DRAFT -> "Start a subchat?"
-        WorkerState.WAITING -> "Waiting for its device"
-        WorkerState.STARTING -> "Starting subchat…"
-        WorkerState.STARTED -> "Subchat started"
-        WorkerState.FAILED -> "Couldn't start. Ask for a new proposal."
-    }
-
-    /** "Codex gpt-5 High on Server (offline)". Devices with the same name get the start of their id. */
-    fun choice(choice: WorkerChoice, among: List<WorkerChoice>): String {
-        val effort = if (choice.effort.isEmpty()) "" else " " + choice.effort.replaceFirstChar { it.uppercase() }
-        return "${choice.agent.title} ${choice.model}$effort on ${device(choice, among)}" + if (choice.online) "" else " (offline)"
-    }
-
-    private fun device(choice: WorkerChoice, among: List<WorkerChoice>): String {
-        val others = among.filter { it.name == choice.name && it.device != choice.device }
-        if (others.isEmpty()) return choice.name
-        var length = 6
-        while (length < choice.device.length && others.any { it.device.take(length) == choice.device.take(length) }) length++
-        return "${choice.name} (${choice.device.take(length)})"
-    }
-}
-
-/** The draft stays editable until the owner starts exactly this. */
+/** The draft stays editable until the user presses Start, which counts for this one subchat only. */
 @Composable
-private fun WorkerStart(card: WorkerCard, decide: (WorkerEdit?) -> Unit) {
+internal fun WorkerStart(card: WorkerCard, subchat: String?, modelName: (WorkerChoice) -> String?, open: () -> Unit, decide: (WorkerEdit?) -> Unit) {
+    val start = SubchatStart(card, subchat)
+    if (!start.waits) return Started(card, start, modelName, open) { decide(null) }
     var edit by remember { mutableStateOf(card.edit) }
-    var choosing by remember { mutableStateOf(false) }
-    val inputs = remember(card.state) { CardInputs() }
+    val inputs = remember { CardInputs() }
     val choice = card.choices.getOrNull(edit.choice.toInt())
-    val draft = card.state == WorkerState.DRAFT
-    val done = card.state == WorkerState.STARTED || card.state == WorkerState.FAILED
+    val tooLong = edit.brief.encodeToByteArray().size > SubchatStart.BRIEF_BYTES
     AskCard(
-        R.drawable.sym_group, WorkerWords.title(card.state), if (draft) card.reason else choice?.let { WorkerWords.choice(it, card.choices) },
-        if (draft) CardTone.NeedsYou else CardTone.Quiet,
-        listOfNotNull(
-            if (card.state == WorkerState.STARTING) null else CardButton(if (done) "Dismiss" else "Cancel", ButtonKind.Secondary) { decide(null) },
-            if (draft && choice != null && edit.brief.isNotBlank()) CardButton("Start", ButtonKind.Primary) { decide(edit) } else null,
+        R.drawable.sym_group, start.title, card.reason, CardTone.NeedsYou,
+        listOf(
+            CardButton("Don't start", ButtonKind.Secondary, needsReady = false) { decide(null) },
+            CardButton("Start", ButtonKind.Primary) { decide(edit) },
         ),
-        inputs,
-        body = if (!draft) null else ({
+        inputs, ready = choice != null && edit.brief.isNotBlank() && !tooLong,
+        body = {
             Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
                 var brief by rememberField(edit.brief)
-                WellField(brief, "Subchat brief", lines = 2, maxLines = 6) {
+                WellField(brief, "What the subchat should do", lines = 2, maxLines = 10) {
                     brief = it
                     edit = edit.copy(brief = it.text)
                 }
-                WellRow("Run on", choice?.let { WorkerWords.choice(it, card.choices) } ?: "None") { choosing = true }
-                if (card.allowAuto) WellSwitch("Auto permissions", "Off: it asks you each time.", edit.mode == ChatMode.AUTO) {
-                    edit = edit.copy(mode = if (it) ChatMode.AUTO else ChatMode.ASK)
+                if (choice != null) StartChips(card, choice, edit, modelName) { edit = it }
+                val note = when {
+                    tooLong -> "This text is too long for a subchat. Shorten it to start."
+                    choice?.online == false -> "${choice.name} is offline. The subchat starts when it is back."
+                    else -> null
                 }
-                if (choice?.worktrees == true) WellSwitch("Own worktree", "", edit.worktree) { edit = edit.copy(worktree = it) }
-                Text("Start connects this chat and the subchat for two-way messages.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                if (note != null) Text(note, color = if (tooLong) T.Color.Risk.text() else T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
-        }),
+        },
     )
-    if (choosing) Sheet("Run on", { choosing = false }) {
-        OptionList(card.choices.mapIndexed { i, one -> Option(i.toUInt(), WorkerWords.choice(one, card.choices)) }, edit.choice) {
-            edit = edit.copy(choice = it, worktree = edit.worktree && card.choices[it.toInt()].worktrees)
-            choosing = false
+}
+
+private enum class Pick(val title: String) { Device("Runs on"), Model("Agent and model"), Effort("Effort"), Mode("Permissions") }
+
+private fun effort(choice: WorkerChoice) = choice.effort.replaceFirstChar { it.uppercase() }
+
+private fun agentAndModel(choice: WorkerChoice, modelName: (WorkerChoice) -> String?) =
+    "${if (choice.agent == ChatAgent.PI) "Local" else choice.agent.title}, ${modelName(choice) ?: choice.model}"
+
+@Composable
+private fun StartChips(card: WorkerCard, choice: WorkerChoice, edit: WorkerEdit, modelName: (WorkerChoice) -> String?, change: (WorkerEdit) -> Unit) {
+    var choosing by remember { mutableStateOf<Pick?>(null) }
+    val picks = remember(card.choices) { StartPicks(card.choices) }
+    val efforts = picks.efforts(choice)
+
+    fun agent(of: WorkerChoice) = if (of.agent == ChatAgent.PI) R.drawable.sym_memory else R.drawable.sym_cloud
+
+    @Composable
+    fun Choice(pick: Pick, text: String, symbol: Int) = Chip(text, Modifier.semantics { contentDescription = "${pick.title}: $text" }, symbol) { choosing = pick }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.s)) {
+        Choice(Pick.Device, SubchatStart.deviceLabel(choice, card.choices), R.drawable.sym_dns)
+        Choice(Pick.Model, agentAndModel(choice, modelName), agent(choice))
+        if (efforts.size > 1) Choice(Pick.Effort, effort(choice), R.drawable.sym_tune)
+        Choice(Pick.Mode, edit.mode.title, edit.mode.symbol)
+        if (choice.worktrees) Chip("Own worktree", Modifier.semantics { selected = edit.worktree }, R.drawable.sym_fork_right, on = edit.worktree) { change(edit.copy(worktree = !edit.worktree)) }
+    }
+    val pick = choosing ?: return
+    val close = { choosing = null }
+    fun choose(index: Int) {
+        change(edit.copy(choice = index.toUInt(), worktree = edit.worktree && card.choices[index].worktrees))
+        close()
+    }
+    Sheet(pick.title, close) {
+        when (pick) {
+            Pick.Device -> OptionList(
+                picks.devices.map { card.choices[it] }.map { Option(it.device, SubchatStart.deviceLabel(it, card.choices), if (it.online) "" else "Offline", R.drawable.sym_dns) }, choice.device,
+            ) { choose(picks.move(edit.choice.toInt(), it)) }
+            Pick.Model -> {
+                val models = picks.models(choice.device)
+                val chosen = models.firstOrNull { card.choices[it].agent == choice.agent && card.choices[it].model == choice.model }
+                OptionList(models.map { Option<Int?>(it, agentAndModel(card.choices[it], modelName), "", agent(card.choices[it])) }, chosen) { it?.let(::choose) }
+            }
+            Pick.Effort -> OptionList(efforts.map { Option(it, effort(card.choices[it])) }, efforts.firstOrNull { card.choices[it].effort == choice.effort } ?: 0, ::choose)
+            Pick.Mode -> OptionList(
+                listOf(ChatMode.ASK, ChatMode.AUTO).map {
+                    val allowed = it == ChatMode.ASK || card.allowAuto
+                    Option(it, it.title, if (allowed) it.hint else "The parent chat is in Ask", it.symbol, enabled = allowed)
+                },
+                edit.mode,
+            ) {
+                change(edit.copy(mode = it))
+                close()
+            }
+        }
+    }
+}
+
+/** Decided: one quiet line, and below it on what it was to run. */
+@Composable
+private fun Started(card: WorkerCard, start: SubchatStart, modelName: (WorkerChoice) -> String?, open: () -> Unit, dismiss: () -> Unit) {
+    val symbol = when (card.state) {
+        WorkerState.DRAFT, WorkerState.WAITING -> R.drawable.sym_schedule
+        WorkerState.STARTING -> R.drawable.sym_arrow_upward
+        WorkerState.STARTED -> R.drawable.sym_check
+        WorkerState.FAILED -> R.drawable.sym_error
+    }
+    Row(Modifier.heightIn(min = T.Control.touch), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            QuietLine(symbol, start.title, wraps = true, tint = if (card.state == WorkerState.FAILED) T.Color.State.failed() else T.Color.Text.secondary())
+            val choice = start.choice
+            if (card.state != WorkerState.STARTED && choice != null) Text(
+                listOf(agentAndModel(choice, modelName), effort(choice)).filter { it.isNotEmpty() }.joinToString(", "), Modifier.padding(start = INDENT),
+                color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+            )
+        }
+        start.action?.let { LineButton(it.title) { if (it == SubchatStart.Action.Open) open() else dismiss() } }
+    }
+}
+
+/** A card of a subchat. It is answered on the subchat's own device, so the answer counts in both chats. */
+@Composable
+private fun FromSubchat(session: Session, card: SubchatCard) {
+    val device = card.subchat.device ?: return
+    val chat = card.subchat.row.chat
+    val source = CardSource(AitvarasGlyph.of(chat.glyph).drawable, chat.title) { session.open(device, chat.id) }
+    CompositionLocalProvider(LocalCardSource provides source) {
+        when (card) {
+            is SubchatCard.Row -> TranscriptRowView(card.row, { session.cardInputs(chat.id, it) }, remember(device, chat.id) { Actions(session, chat.id, device) })
+            is SubchatCard.Approval -> WaitingCardView(session, device, card.card, session.cardInputs(chat.id, card.card.id))
+            is SubchatCard.Proposal -> Proposal(session, device.core, card.proposal)
         }
     }
 }
@@ -191,9 +271,6 @@ private fun WorkerStart(card: WorkerCard, decide: (WorkerEdit?) -> Unit) {
 /** A row on a card that opens something. */
 @Composable
 private fun WellRow(label: String, hint: String, open: () -> Unit) = well { ListRow(label, hint, onClick = open) { Next() } }
-
-@Composable
-private fun WellSwitch(label: String, hint: String, on: Boolean, change: (Boolean) -> Unit) = well { SwitchRow(label, hint, on, change = change) }
 
 @Composable
 private fun well(content: @Composable () -> Unit) = Box(Modifier.clip(RoundedCornerShape(T.Radius.smTouch)).background(T.Color.Surface.cardWell())) { content() }

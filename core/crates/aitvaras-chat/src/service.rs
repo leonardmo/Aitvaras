@@ -250,6 +250,16 @@ impl Live {
             .any(|open| open.reviewing.is_none() && open.with_parent.is_none())
     }
 
+    /// The parent doesn't have the question any more. False when it isn't
+    /// open.
+    fn leave_to_user(&mut self, ask: Uuid) -> bool {
+        let open = self
+            .open_requests
+            .iter_mut()
+            .find(|open| open.with_parent == Some(ask));
+        open.map(|open| open.with_parent = None).is_some()
+    }
+
     /// The open request a transcript row shows, if it is still open.
     pub fn open_request(&self, seq: u64) -> Option<&OpenRequest> {
         self.open_requests.iter().find(|r| r.seq == Some(seq))
@@ -1081,12 +1091,20 @@ impl ChatService {
                     let record =
                         chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
                     turns::leave_turn(ctx, chat)?;
+                    let mut by_user = false;
+                    // Without the turn's record the app quit in order, and
+                    // stored whose turn it was.
+                    let mut goes_on = true;
+                    let mut opening = false;
                     if let Some(json) = chats::edit_audit(ctx.conn(), chat)? {
                         let audit: EditAudit = serde_json::from_str(&json)?;
                         let rows = chats::range(ctx.conn(), chat, audit.first_seq, record.rows)?
                             .into_iter()
                             .map(|row| serde_json::from_str(&row.json))
                             .collect::<Result<Vec<Row>, _>>()?;
+                        by_user = subchats::opened_by_user(&rows);
+                        goes_on = audit.goes_on;
+                        opening = audit.first_seq == 1;
                         // The agent the turn ran on, also with a switch pending.
                         let kind = parse_agent(record.running_agent())
                             .map_err(|error| StoreError::Corrupt(error.to_string()))?;
@@ -1100,9 +1118,9 @@ impl ChatService {
                     let report = subchats::TurnReport {
                         outcome: aitvaras_model::conversation::Outcome::Failed,
                         text: "Aitvaras was restarted while its turn ran.".into(),
-                        by_user: false,
-                        opening: false,
-                        goes_on: false,
+                        by_user,
+                        opening,
+                        goes_on,
                         held: false,
                     };
                     subchats::store_turn_end(ctx, chat, ChatStatus::Stopped, Some(&report))?;
@@ -1894,7 +1912,8 @@ impl ChatService {
     }
 
     /// Pause future automation even when there is no turn to interrupt.
-    async fn pause_automation(&self, chat: ChatId) -> Result<(), ChatError> {
+    /// `ours`: to go on after an outage, not by the user.
+    async fn pause_automation(&self, chat: ChatId, ours: bool) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         let session = self.session(&record, parse_agent(&record.agent)?);
         // Before any write, which can take a while: an approval that comes
@@ -1911,8 +1930,11 @@ impl ChatService {
             .store
             .write(move |ctx| {
                 turns::pause_automation(ctx, chat, true)?;
-                // One that waited for the network stays stopped.
-                aitvaras_store::subchats::send_held(ctx, chat, true)?;
+                // One that waited for the network stays stopped. For ours
+                // `settle_held` decides, once it went on or didn't.
+                if !ours {
+                    aitvaras_store::subchats::send_held(ctx, chat, true)?;
+                }
                 // Nobody here answers its subchats until it goes on.
                 aitvaras_store::subchats::pass_on_open(ctx, chat, true)
             })
@@ -2609,7 +2631,7 @@ impl ChatService {
                 if record.status == ChatStatus::Moving {
                     return Err(StoreError::Refused("the chat is already moving"));
                 }
-                let drafted = drafts::forget(ctx, drafts::Place::Chat(chat))?;
+                let drafted = drafts::forget_chat(ctx, chat)?;
                 let children = aitvaras_store::subchats::here(ctx.conn(), chat)?;
                 aitvaras_store::mirrors::delete_own(ctx, chat)?;
                 Ok((drafted, children))
@@ -3666,8 +3688,8 @@ impl ChatService {
                     _ => None,
                 };
                 let with_parent = match kind {
-                    RequestKind::Questions { questions } => {
-                        self.ask_parent(session, questions).await
+                    RequestKind::Questions { .. } if self.asks_parent(session).await => {
+                        Some(self.store.ids().new_uuid())
                     }
                     _ => None,
                 };
@@ -3685,11 +3707,19 @@ impl ChatService {
                     reviewing,
                     with_parent,
                 });
+                // Only now: its answer may come at once, and has to find the
+                // question here.
+                let with_parent = match (with_parent, kind) {
+                    (Some(ask), RequestKind::Questions { questions }) => {
+                        self.ask_parent(session, ask, questions).await
+                    }
+                    _ => false,
+                };
                 // A call the reviewer judges waits for it, not for the
                 // user: a block's card makes the chat wait (`watch_cards`).
                 // One that just runs waits for nobody.
                 let runs = prepared.as_ref().is_some_and(|policy| policy.runs);
-                if reviewing.is_none() && with_parent.is_none() && !runs {
+                if reviewing.is_none() && !with_parent && !runs {
                     let _ = self.set_status(chat, ChatStatus::NeedsYou, None).await;
                 } else {
                     self.store.announce(Change::Chat(chat));
@@ -4447,21 +4477,22 @@ impl ChatService {
         let entries = state.edit_turn.take().map_or_else(Vec::new, |audit| {
             let first = (audit.first_seq - state.base - 1) as usize;
             let rows = &state.transcript.rows()[first..];
-            if let Some(status) = status {
-                let began = state.started.get(&first).copied();
-                let mut turn = subchats::turn_report(
-                    rows,
-                    session.kind,
-                    status,
-                    audit.first_seq == 1,
-                    began.map(|began| self.store.now_ms().saturating_sub(began)),
-                );
-                turn.goes_on = audit.goes_on;
-                turn.held = lost
-                    || (session.stopping.load(Ordering::SeqCst)
-                        && turn.outcome == aitvaras_model::conversation::Outcome::Stopped);
-                report = Some(turn);
-            }
+            let began = state.started.get(&first).copied();
+            let mut turn = subchats::turn_report(
+                rows,
+                session.kind,
+                status.unwrap_or(ChatStatus::Stopped),
+                audit.first_seq == 1,
+                began.map(|began| self.store.now_ms().saturating_sub(began)),
+            );
+            turn.goes_on = audit.goes_on;
+            turn.held = lost
+                || (session.stopping.load(Ordering::SeqCst)
+                    && matches!(
+                        status,
+                        Some(ChatStatus::Stopped | ChatStatus::Failed) | None
+                    ));
+            report = Some(turn);
             audit.entries(
                 rows,
                 session.chat,
@@ -4581,19 +4612,7 @@ impl ChatService {
                     turns::dequeue(ctx, chat, id)?;
                 }
                 if let Some(log) = activity {
-                    // Its record goes with the write that ends the turn. That
-                    // one may be repeated when the app quits before it heard
-                    // that it was stored: the parent gets one report.
-                    let ends = chats::edit_audit(ctx.conn(), chat)?.is_some();
-                    edit_audit::finish(ctx, chat, log.entries)?;
-                    if let Some(status) = log.status {
-                        chats::set_status(ctx, chat, status, Some(true))?;
-                        let report = log.report.as_ref().filter(|_| ends);
-                        subchats::store_turn_end(ctx, chat, status, report)?;
-                        if status != ChatStatus::Idle {
-                            turns::leave_turn(ctx, chat)?;
-                        }
-                    }
+                    subchats::store_log(ctx, chat, log)?;
                 }
                 if let Some((start, text)) = &turn_start {
                     start.store(ctx, chat, text)?;

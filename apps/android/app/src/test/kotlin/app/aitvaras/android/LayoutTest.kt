@@ -1,5 +1,18 @@
 package app.aitvaras.android
 
+import app.aitvaras.android.ui.chat.CardSource
+import app.aitvaras.android.ui.chat.LocalCardSource
+import app.aitvaras.android.ui.chat.WorkerStart
+import app.aitvaras.android.ui.chat.Subchats
+import app.aitvaras.android.ui.chats.SubchatFold
+import app.aitvaras.android.session.PlacedSubchat
+import uniffi.aitvaras_viewmodels.ProjectStatusKind
+import uniffi.aitvaras_viewmodels.ProjectStatus
+import uniffi.aitvaras_viewmodels.WorkerState
+import uniffi.aitvaras_viewmodels.WorkerEdit
+import uniffi.aitvaras_viewmodels.WorkerChoice
+import uniffi.aitvaras_viewmodels.WorkerCard
+import uniffi.aitvaras_viewmodels.SubchatRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -191,6 +204,25 @@ class LayoutTest {
         assertTargets()
         // A file's name is shortened in the middle on purpose.
         assertEquals(emptyList<String>(), cutOff(setOf("a-long-name-of-a-file.pdf")))
+    }
+
+    @Test
+    fun subchatsFitAtTwiceTheTextSize() {
+        fun chat(id: String, title: String, state: ChatState) = restricted(state, restricted = false).copy(id = id, title = title, unseen = state == ChatState.FINISHED)
+        fun subchat(chat: ChatSummary, step: String, since: ULong? = null) = PlacedSubchat(null, SubchatRow(chat, step, 0u, since, emptyList(), emptyList(), emptyList()))
+        val choice = WorkerChoice("server", "Home server", ChatAgent.CODEX, "a-model", "medium", worktrees = true, online = false)
+        fun card(state: WorkerState) = WorkerCard(
+            "s", "a", "p", "It can run meanwhile.", listOf(choice, choice.copy(effort = "high")), WorkerEdit("Check the migration", 0u, ChatMode.AUTO, true), state, true,
+        )
+        val waits = chat("s1", "Check the migration", ChatState.NEEDS_YOU)
+        show(2f) {
+            for (state in WorkerState.entries) WorkerStart(card(state), "Check the migration", { null }, {}) {}
+            Subchats(listOf(subchat(waits, "Wants to run a command", 0uL), subchat(chat("s2", "Docs", ChatState.FINISHED), "Finished")), true, {}, {}, {}) {}
+            CompositionLocalProvider(LocalCardSource provides CardSource(R.drawable.sym_group, "Check the migration") {}) { RequestCard(request, null, true, CardInputs(), deny = {}, approve = {}) }
+            ChatRow(ChatOnDevice("server", "Server", waits), fold = SubchatFold(2, true, ProjectStatus(ProjectStatusKind.NEEDS_YOU, "Subchat needs you: Docs"))) {}
+        }
+        assertTargets()
+        assertEquals(emptyList<String>(), cutOff())
     }
 
     /** A page of its own height, so it isn't one of [Everything]. */

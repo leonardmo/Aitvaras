@@ -1,5 +1,6 @@
 package app.aitvaras.android.ui.chats
 
+import uniffi.aitvaras_viewmodels.ChatState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -73,6 +74,16 @@ fun ChatMenu(session: Session, device: PairedDevice, chat: ChatSummary, close: (
 
 @Composable
 private fun Menu(session: Session, device: PairedDevice, chat: ChatSummary, close: () -> Unit, ask: (Asking) -> Unit) {
+    if (chat.parent == null && !chat.archived) {
+        if (chat.state != ChatState.MOVING) MenuRow("New subchat", R.drawable.sym_edit_square) {
+            close()
+            session.startNewSubchat(device, chat)
+        }
+        if (ChatNode(ChatOnDevice(device.id, device.row.name, chat), session.allChats.filter { it.chat.parent == chat.id }).runs) MenuRow("Stop all", R.drawable.sym_cancel) {
+            close()
+            session.stopAll(device, chat.id)
+        }
+    }
     MenuRow("Rename", R.drawable.sym_edit) { ask(Asking.Name) }
     MenuRow("Choose glyph", R.drawable.sym_auto_awesome) { ask(Asking.Glyph) }
     if (session.moveTargets(device).isNotEmpty()) MenuRow("Move to…", R.drawable.sym_swap_horiz) { ask(Asking.Move) }

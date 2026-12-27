@@ -20,6 +20,9 @@ import uniffi.aitvaras_viewmodels.TranscriptPatch
  */
 class OpenChat(val id: String, val device: PairedDevice?, private val session: Session, main: CoroutineScope) {
     private var subscription: WindowScreenSubscription? = null
+
+    /** A copy has none: they show with the chat itself. */
+    val subchats = Subchats(id, main)
     val transcript = Transcript { subscription?.setWindow(it) }
 
     /** The match to scroll to. A new object each time, so the same row can be asked for twice. */
@@ -90,12 +93,19 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
         }
         subscription = if (device != null) device.core.subscribeTranscript(id, Transcript.tail, listener)
         else session.core.subscribeMirrorTranscript(id, Transcript.tail, listener)
+        followSubchats()
+    }
+
+    /** Called again when the paired devices change: each has its own part of the subchats. */
+    fun followSubchats() {
+        if (device != null) subchats.follow(session.devices)
     }
 
     /** The session keeps them: the chat is opened anew when its device goes away and comes back. */
     fun inputs(request: String): CardInputs = session.cardInputs(id, request)
 
     suspend fun close() {
+        subchats.close()
         subscription?.end()
         subscription = null
     }

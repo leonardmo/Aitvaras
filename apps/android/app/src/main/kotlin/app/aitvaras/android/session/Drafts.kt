@@ -182,7 +182,9 @@ data class SavedPick(
         }
 
         fun of(place: DraftPlace, pick: DraftPick): SavedPick? {
-            val project = (place as? DraftPlace.NewChat ?: return null).project
+            if (place is DraftPlace.Chat) return null
+            // A subchat's project is its parent's.
+            val project = (place as? DraftPlace.NewChat)?.project
             val choice = pick.choice
             val localOn = (choice?.madeFor as? DraftDevice.Paired)?.id?.takeIf { choice.agent == ChatAgent.PI && choice.model.isNotEmpty() }
             return SavedPick(

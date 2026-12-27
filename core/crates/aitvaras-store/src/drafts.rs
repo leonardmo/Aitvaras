@@ -16,6 +16,8 @@ pub enum Place {
     Chat(ChatId),
     /// A new chat in this project.
     NewChat(ProjectId),
+    /// A new subchat of this chat.
+    NewSubchat(ChatId),
 }
 
 impl Place {
@@ -23,6 +25,7 @@ impl Place {
         match self {
             Place::Chat(chat) => ("chat", chat.0),
             Place::NewChat(project) => ("project", project.0),
+            Place::NewSubchat(parent) => ("subchat", parent.0),
         }
     }
 }
@@ -59,10 +62,10 @@ pub fn list(conn: &Connection) -> Result<Vec<Draft>, StoreError> {
             continue;
         };
         out.push(Draft {
-            place: if kind == "chat" {
-                Place::Chat(ChatId(id))
-            } else {
-                Place::NewChat(ProjectId(id))
+            place: match kind.as_str() {
+                "chat" => Place::Chat(ChatId(id)),
+                "subchat" => Place::NewSubchat(ChatId(id)),
+                _ => Place::NewChat(ProjectId(id)),
             },
             text: row.get(2)?,
             attachments: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
@@ -118,12 +121,19 @@ pub fn forget(ctx: &mut WriteCtx<'_>, place: Place) -> Result<Vec<Uuid>, StoreEr
     Ok(files)
 }
 
-/// Removes the chat's draft if the chat is known to be deleted. Returns
-/// its staged attachments, for the caller to remove.
+/// [`forget`] for all that isn't sent yet in a chat: its own message and its
+/// next subchat's.
+pub fn forget_chat(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<Vec<Uuid>, StoreError> {
+    let mut files = forget(ctx, Place::Chat(chat))?;
+    files.extend(forget(ctx, Place::NewSubchat(chat))?);
+    Ok(files)
+}
+
+/// Removes the chat's drafts if the chat is known to be deleted. Returns
+/// their staged attachments, for the caller to remove.
 pub fn forget_deleted(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<Vec<Uuid>, StoreError> {
-    let place = Place::Chat(chat);
-    if is_gone(ctx.conn(), place)? {
-        forget(ctx, place)
+    if is_gone(ctx.conn(), Place::Chat(chat))? {
+        forget_chat(ctx, chat)
     } else {
         Ok(Vec::new())
     }
@@ -156,7 +166,7 @@ pub fn prune(ctx: &mut WriteCtx<'_>) -> Result<Vec<Uuid>, StoreError> {
 /// a device that keeps no copies here.
 fn is_gone(conn: &Connection, place: Place) -> Result<bool, StoreError> {
     match place {
-        Place::Chat(chat) => Ok(conn.query_row(
+        Place::Chat(chat) | Place::NewSubchat(chat) => Ok(conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM chat_tombstones WHERE id = ?1) \
              AND NOT EXISTS(SELECT 1 FROM chats WHERE id = ?1) \
              AND NOT EXISTS(SELECT 1 FROM mirrors WHERE id = ?1)",

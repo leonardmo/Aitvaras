@@ -56,6 +56,7 @@ class FollowTest {
         override fun cancelMessage(id: String) {}
         override fun undoMemory(change: MemoryUndoView) {}
         override fun openMemory() {}
+        override val openChat: (String) -> Unit = {}
         override fun forgetMemory(memory: MemoryRow) {}
         override fun editMemory(memory: MemoryRow) {}
         override val allowProposalAgain: ((String, UInt) -> Unit)? = null

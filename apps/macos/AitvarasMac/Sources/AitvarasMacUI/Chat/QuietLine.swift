@@ -23,6 +23,8 @@ struct QuietLine {
     var ticking: Ticking?
     /// A plain button after the text, such as a memory line's Undo.
     var button: RowButton?
+    /// Another after it, such as Open beside Show.
+    var second: RowButton?
 
     struct Ticking: Equatable {
         var words: String
@@ -53,6 +55,7 @@ struct QuietLine {
         let used = Self.glyphWidth + Self.gap + (trailing.map { TextMeasure.width(of: $0) + Self.gap } ?? 0)
             + (ticking.map { $0.width + Self.gap } ?? 0)
             + (button.map { Self.buttonWidth($0.title) + Self.gap } ?? 0)
+            + (second.map { Self.buttonWidth($0.title) + Self.gap } ?? 0)
         return max(20, width - used)
     }
 
@@ -109,6 +112,7 @@ final class QuietLineView: NSView {
     private let trailing: NSTextField?
     private let ticking: NSView?
     private let button: NSButton?
+    private let second: NSButton?
 
     override var isFlipped: Bool { true }
 
@@ -135,13 +139,15 @@ final class QuietLineView: NSView {
         }
         trailing = line.trailing.map { NSTextField(labelWithAttributedString: $0) }
         ticking = line.ticking.map { NSHostingView(rootView: TickingNote(ticking: $0)) }
-        button = line.button.map { spec in
+        func make(_ spec: RowButton) -> NSButton {
             let button = NSButton(title: spec.title, target: nil, action: nil)
             button.isBordered = false
             button.attributedTitle = QuietLine.buttonTitle(spec.title)
             button.setAccessibilityLabel(spec.title)
             return button
         }
+        button = line.button.map(make)
+        second = line.second.map(make)
         super.init(frame: .zero)
         addSubview(mark)
         addSubview(label)
@@ -152,7 +158,14 @@ final class QuietLineView: NSView {
             button.action = #selector(pressed)
             addSubview(button)
         }
+        if let second {
+            second.target = self
+            second.action = #selector(pressedSecond)
+            addSubview(second)
+        }
     }
+
+    @objc private func pressedSecond() { line.second?.action() }
 
     @objc private func pressed() {
         // Once: the line changes when the core has the answer.
@@ -175,7 +188,7 @@ final class QuietLineView: NSView {
         // One line sits on the glyph's center; more start there too.
         label.frame = NSRect(
             x: x, y: max(0, (bounds.height - height) / 2),
-            width: line.trailing == nil && line.ticking == nil && line.button == nil
+            width: line.trailing == nil && line.ticking == nil && line.button == nil && line.second == nil
                 ? width : min(width, TextMeasure.width(of: line.text)),
             height: height)
         if let ticking, let note = line.ticking {
@@ -197,6 +210,13 @@ final class QuietLineView: NSView {
         if let button, let spec = line.button {
             let height = min(QuietLine.minHeight, ceil(button.intrinsicContentSize.height))
             button.frame = NSRect(
+                x: ceil(next), y: floor((QuietLine.minHeight - height) / 2),
+                width: QuietLine.buttonWidth(spec.title), height: height)
+            next = button.frame.maxX + QuietLine.gap
+        }
+        if let second, let spec = line.second {
+            let height = min(QuietLine.minHeight, ceil(second.intrinsicContentSize.height))
+            second.frame = NSRect(
                 x: ceil(next), y: floor((QuietLine.minHeight - height) / 2),
                 width: QuietLine.buttonWidth(spec.title), height: height)
         }

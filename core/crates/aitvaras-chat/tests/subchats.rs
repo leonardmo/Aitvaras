@@ -5,6 +5,8 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering::SeqCst;
+use std::time::Duration;
 
 use aitvaras_agents::{
     AgentEvent, AgentKind, Answer, FailureKind, RequestId, RequestKind, Role, ToolStatus,
@@ -72,6 +74,22 @@ impl Pair {
             kind: RequestKind::Approval {
                 tool: "Write".into(),
                 input: json!({"file_path": "notes.md", "content": "x"}),
+            },
+        });
+    }
+
+    fn question(&self, id: &str) {
+        self.agent.emit(AgentEvent::Request {
+            id: RequestId(id.into()),
+            call: None,
+            kind: RequestKind::Questions {
+                questions: vec![aitvaras_agents::Question {
+                    id: "one".into(),
+                    prompt: "Which one?".into(),
+                    options: Vec::new(),
+                    multiple: false,
+                    free_text: true,
+                }],
             },
         });
     }
@@ -454,6 +472,19 @@ async fn outage_pair(mode: Mode) -> (Pair, Arc<FakeNetwork>) {
     (p, network)
 }
 
+fn model(id: &str) -> aitvaras_agents::ModelInfo {
+    aitvaras_agents::ModelInfo {
+        id: id.into(),
+        aliases: Vec::new(),
+        name: id.into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default: true,
+        more: false,
+    }
+}
+
 fn offline() -> TurnOutcome {
     TurnOutcome::Failed(FailureKind::Offline)
 }
@@ -563,19 +594,7 @@ async fn a_subchat_that_gives_up_after_an_outage_is_reported() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_outage_restarts_nobody_who_waits_for_the_other() {
     let (p, network) = outage_pair(Mode::Ask).await;
-    p.agent.emit(AgentEvent::Request {
-        id: RequestId("q".into()),
-        call: None,
-        kind: RequestKind::Questions {
-            questions: vec![aitvaras_agents::Question {
-                id: "one".into(),
-                prompt: "Which one?".into(),
-                options: Vec::new(),
-                multiple: false,
-                free_text: true,
-            }],
-        },
-    });
+    p.question("q");
     let service = p.s.service.clone();
     poll("the question", || {
         !service.live(p.child).open_requests.is_empty()
@@ -625,4 +644,247 @@ async fn a_turn_that_goes_on_counts_like_the_one_before() {
     p.ends(TurnOutcome::Completed).await;
     let kinds: Vec<_> = p.reports().iter().map(|m| m.draft.kind).collect();
     assert_eq!(kinds, [Kind::Info, Kind::Request, Kind::Info, Kind::Info]);
+}
+
+/// The app quits during a turn the user started in a subchat: neither that
+/// nor the turn that goes on with it wakes the parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_of_the_users_own_stays_theirs_after_a_restart() {
+    let p = pair(Mode::Ask).await;
+    p.ends(TurnOutcome::Completed).await;
+    p.s.service.send(p.child, "And now?").await.unwrap();
+    p.s.wait_until("the turn", |s| {
+        (s.chat(p.child).status == ChatStatus::Running).then_some(())
+    })
+    .await;
+    let s = p.s.restart(Arc::new(FakeLauncher::default())).await;
+    let kinds: Vec<_> = reports(&s).iter().map(|m| m.draft.kind).collect();
+    assert_eq!(kinds, [Kind::Request, Kind::Info]);
+}
+
+/// A hung CLI is restarted after an outage; the user's Stop comes meanwhile
+/// and is the one thing the parent hears.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_during_a_hung_restart_is_reported_once() {
+    let (p, network) = outage_pair(Mode::Ask).await;
+    p.agent.hangs_interrupt.store(true, SeqCst);
+    network.outage().await;
+    p.s.wait_until("our stop", |s| {
+        s.chat(p.child).automation_paused.then_some(())
+    })
+    .await;
+    let (service, child) = (p.s.service.clone(), p.child);
+    let stop = tokio::spawn(async move { service.stop(child).await });
+    p.s.wait_until("the report", |s| (!reports(s).is_empty()).then_some(()))
+        .await;
+    let _ = stop.await.unwrap();
+    tokio::time::sleep(WINDOW).await;
+    let ends: Vec<_> = p.reports().iter().map(outcome).collect();
+    assert_eq!(ends, [Some(Outcome::Stopped)]);
+    assert_eq!(p.fake.launched(), 2, "it didn't go on");
+}
+
+/// The user stops and continues a hung subchat: only the turn that goes on
+/// reports.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_and_continue_reports_once() {
+    let mut p = pair(Mode::Ask).await;
+    p.s.service.set_quiet_after(Duration::from_millis(200));
+    p.agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: "a".into(),
+    });
+    poll("silence", || p.s.service.live(p.child).stuck.is_some()).await;
+    p.agent.hangs_interrupt.store(true, SeqCst);
+    let (service, child) = (p.s.service.clone(), p.child);
+    let call = tokio::spawn(async move { service.stop_and_continue(child).await });
+    went_on(&mut p, 3).await;
+    call.await.unwrap().unwrap();
+    p.ends(TurnOutcome::Completed).await;
+    let mut ends: Vec<_> = p.reports().iter().map(outcome).collect();
+    // That it was silent may have been said before.
+    ends.retain(|outcome| *outcome != Some(Outcome::Silent));
+    assert_eq!(ends, [Some(Outcome::Finished)]);
+}
+
+/// Offline, and its next agent needs an answer at the handover card first:
+/// nothing goes on until then, so the parent hears of the failed turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subchat_that_waits_at_a_handover_card_is_reported() {
+    let (p, network) = outage_pair(Mode::Ask).await;
+    *p.fake.models.lock().unwrap() = vec![model("m-1")];
+    for kind in [AgentKind::Claude, AgentKind::Codex] {
+        p.s.service.refresh_models(kind, false).await.unwrap();
+    }
+    p.s.store
+        .write(|ctx| aitvaras_store::backends::save_window(ctx, "codex", "m-1", 2_000))
+        .await
+        .unwrap();
+    p.says(&"y".repeat(9_000));
+    network.set(0);
+    tokio::time::sleep(WINDOW).await;
+    p.ends(offline()).await;
+    p.s.service
+        .set_agent(p.child, AgentKind::Codex, "m-1", "")
+        .await
+        .unwrap();
+    assert_eq!(p.reports(), []);
+    network.set(1);
+    p.s.wait_until("the card", |s| {
+        (s.chat(p.child).status == ChatStatus::NeedsYou).then_some(())
+    })
+    .await;
+    p.s.wait_until("the report", |s| (!reports(s).is_empty()).then_some(()))
+        .await;
+    let ends: Vec<_> = p.reports().iter().map(outcome).collect();
+    assert_eq!(ends, [Some(Outcome::Failed)]);
+}
+
+/// The database as a crash leaves it: copied while the turn runs, opened by a
+/// new service. No orderly quit.
+async fn crashed(p: &Pair) -> common::Setup {
+    let dir = tempfile::tempdir().unwrap();
+    for file in ["core.sqlite", "core.sqlite-wal"] {
+        let from = p.s.dir.path().join(file);
+        if from.exists() {
+            std::fs::copy(from, dir.path().join(file)).unwrap();
+        }
+    }
+    let store = common::open_store_at(dir.path(), p.s.ids.clone(), p.s.clock.clone());
+    common::reopen(
+        store,
+        p.s.ids.clone(),
+        p.s.inputs.clone(),
+        dir,
+        Arc::new(FakeLauncher::default()),
+    )
+    .await
+}
+
+/// The turn's record is stored.
+async fn recorded(p: &Pair) {
+    p.s.wait_until("the turn's record", |s| {
+        s.store
+            .read(|c| aitvaras_store::chats::edit_audit(c, p.child))
+            .unwrap()
+            .map(|_| ())
+    })
+    .await;
+}
+
+/// A crash in the user's own turn doesn't wake the parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_in_the_users_turn() {
+    let p = pair(Mode::Ask).await;
+    p.ends(TurnOutcome::Completed).await;
+    p.s.service.send(p.child, "And now?").await.unwrap();
+    p.s.wait_until("the turn", |s| {
+        (s.chat(p.child).status == ChatStatus::Running).then_some(())
+    })
+    .await;
+    recorded(&p).await;
+    let s = crashed(&p).await;
+    let kinds: Vec<_> = reports(&s).iter().map(|m| m.draft.kind).collect();
+    assert_eq!(kinds, [Kind::Request, Kind::Info]);
+}
+
+/// A crash in the brief's turn wakes the parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_in_the_brief() {
+    let p = pair(Mode::Ask).await;
+    recorded(&p).await;
+    let s = crashed(&p).await;
+    let kinds: Vec<_> = reports(&s).iter().map(|m| m.draft.kind).collect();
+    assert_eq!(kinds, [Kind::Request]);
+    let s = s.restart(Arc::new(FakeLauncher::default())).await;
+    assert_eq!(reports(&s).len(), 1);
+}
+
+/// The hung agent answers our stop with its lost connection: that isn't the
+/// end of the turn for the parent, which hears of the one that goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_during_our_own_restart_isnt_reported() {
+    let (mut p, network) = outage_pair(Mode::Ask).await;
+    p.agent.hangs_interrupt.store(true, SeqCst);
+    network.outage().await;
+    poll("our stop", || p.agent.interrupted.load(SeqCst)).await;
+    p.agent.emit(turn_ended(offline()));
+    went_on(&mut p, 3).await;
+    p.ends(TurnOutcome::Completed).await;
+    let ends: Vec<_> = p.reports().iter().map(outcome).collect();
+    assert_eq!(ends, [Some(Outcome::Finished)]);
+}
+
+/// The hung agent answers "Stop and continue" with a usage limit, which
+/// doesn't wake the parent there either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_usage_limit_during_stop_and_continue_doesnt_wake_the_parent() {
+    let p = pair(Mode::Ask).await;
+    p.s.service.set_quiet_after(Duration::from_millis(200));
+    p.agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: "a".into(),
+    });
+    poll("silence", || p.s.service.live(p.child).stuck.is_some()).await;
+    p.agent.hangs_interrupt.store(true, SeqCst);
+    let (service, child) = (p.s.service.clone(), p.child);
+    let call = tokio::spawn(async move { service.stop_and_continue(child).await });
+    poll("our stop", || p.agent.interrupted.load(SeqCst)).await;
+    p.ends(TurnOutcome::UsageLimit { resets_at: None }).await;
+    call.await.unwrap().unwrap();
+    let mut all: Vec<_> = p
+        .reports()
+        .iter()
+        .map(|message| (outcome(message), message.draft.kind))
+        .collect();
+    // That it was silent may have been said before.
+    all.retain(|(outcome, _)| *outcome != Some(Outcome::Silent));
+    assert_eq!(all, [(Some(Outcome::UsageLimit), Kind::Info)]);
+}
+
+/// The parent answers a question, or passes it on, the moment it has it: the
+/// question is open here by then, so it is answered or the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parent_as_fast_as_can_be_finds_the_question() {
+    let p = pair(Mode::Ask).await;
+    let child = p.child;
+    for round in 0..40 {
+        p.question(&format!("q{round}"));
+        let (store, service) = (p.s.store.clone(), p.s.service.clone());
+        // Not woken by the store: that would be later than a parent can be.
+        let (ask, open) = tokio::task::spawn_blocking(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            loop {
+                let asks = store.read(|c| subchats::asks(c, child)).unwrap();
+                if let Some(ask) = asks.first() {
+                    let live = service.live(child).open_requests;
+                    break (ask.ask, live.iter().any(|r| r.with_parent == Some(ask.ask)));
+                }
+                assert!(std::time::Instant::now() < deadline, "no question");
+            }
+        })
+        .await
+        .unwrap();
+        assert!(open, "{round}: the question isn't open yet");
+        if round % 2 == 0 {
+            let answers = ["This one".to_owned()];
+            let given =
+                p.s.service
+                    .parent_answers(child, ask, &answers, false)
+                    .await;
+            assert!(given.unwrap(), "{round}");
+        } else {
+            p.s.service.ask_user(child, ask).await.unwrap();
+            assert_eq!(p.s.chat(child).status, ChatStatus::NeedsYou, "{round}");
+            p.agent.emit(AgentEvent::RequestResolved {
+                id: RequestId(format!("q{round}")),
+            });
+        }
+        p.s.wait_until("the turn goes on", |s| {
+            (s.chat(child).status == ChatStatus::Running
+                && s.service.live(child).open_requests.is_empty())
+            .then_some(())
+        })
+        .await;
+    }
 }

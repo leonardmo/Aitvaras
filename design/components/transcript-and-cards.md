@@ -87,14 +87,15 @@ A **well** is `surface.cardWell`, `radius.sm`.
 | Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
 | Memory: one quiet line in the turn's details (Saved, Changed, Moved to trash) with Undo; in Ask an approval card first; the full card shows the fact and where it came from | Forget (plain), Edit (secondary) |
 | Result: what changed, then file chips | none |
-| Start a subchat: the reason as the secondary line, then the brief as the well itself, editable, and chips for device, agent and model, permissions and Own worktree | Don't start (secondary), Start (primary) |
+| Start a subchat: the reason as the secondary line, then the brief as the well itself, editable, and chips for device, agent and model, effort, permissions and Own worktree | Don't start (secondary), Start (primary) |
 | Catch-up over budget, below the waiting message: "Codex hasn't seen 212 messages (about 80k tokens), more than the 50k it takes at once." | Cancel (plain; the message goes back into the editor), Shorten (secondary), Send everything (secondary; only when it fits), Summarize with Claude Code (primary; greyed with its reason when that agent can't run) |
 
 **Subchats.** Each proposed subchat is a card of its own ("Start a subchat?");
 several say "1 of 3". Started, it becomes the resolved line "Started: Check the
-migration" with Open. If the device can't start it: "Couldn't start. The model is
-no longer available there", with Dismiss. While the other device is away: "Waiting
-for Home server", with Cancel.
+migration" with Open, which stays until the chat proposes another one. If the device can't start it: "Couldn't start. Its device,
+agent or model may no longer be available", with Dismiss. While the other device is
+away: "Waiting for Home server", with Cancel. The line below says on what it was to
+run.
 
 **A subchat's card in its parent** is the same card, with the same buttons and
 tone. Its secondary line starts with the subchat's glyph and name as a link,
