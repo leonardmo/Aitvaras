@@ -310,6 +310,9 @@ pub struct Core {
     pub(crate) keeper: Arc<crate::code::Keeper>,
     pub(crate) attachment_reads: crate::remote::attachments::ReadLeases,
     pub(crate) attachment_receives: tokio::sync::Semaphore,
+    /// Files of projects that other devices open now.
+    pub(crate) file_leases:
+        Arc<std::sync::Mutex<std::collections::HashMap<uuid::Uuid, crate::files::FileLease>>>,
 }
 
 /// What the user set for a device's updates (D32).
@@ -842,6 +845,7 @@ impl Core {
             move_retry,
             attachment_reads: Default::default(),
             attachment_receives: tokio::sync::Semaphore::new(4),
+            file_leases: Arc::default(),
         });
         core.chats
             .set_context(Arc::new(DeviceFacts(Arc::downgrade(&core))));
@@ -4974,13 +4978,23 @@ pub struct LoginRequest {
     pub card: String,
 }
 
-fn unexpected() -> CoreError {
+pub(crate) fn unexpected() -> CoreError {
     CoreError::Unreachable {
         message: "The other device gave an unexpected answer.".into(),
     }
 }
 
 impl RemoteDevice {
+    pub(crate) fn device(&self) -> DeviceId {
+        self.device
+    }
+
+    pub(crate) fn local(&self) -> Result<Arc<Core>, CoreError> {
+        self.core
+            .upgrade()
+            .ok_or_else(|| CoreError::not_found("device"))
+    }
+
     pub fn id(&self) -> String {
         self.device.to_hex()
     }
@@ -5173,7 +5187,7 @@ impl RemoteDevice {
         WindowSubscription::new(Subscription::from_task(task), sender)
     }
 
-    async fn act(&self, action: Action) -> Result<Reply, CoreError> {
+    pub(crate) async fn act(&self, action: Action) -> Result<Reply, CoreError> {
         let client = self.client.clone();
         let device = self.device;
         self.runtime
@@ -5703,6 +5717,7 @@ impl RemoteDevice {
     pub async fn set_up_project(&self, project: &str) -> Result<(), CoreError> {
         self.done(Action::SetUpProject {
             project: project.to_owned(),
+            asked: true,
         })
         .await?;
         // Trying again means that it's to be there: a word that arrived too

@@ -31,13 +31,18 @@ use tokio::time::Instant;
 use crate::DeviceLink;
 use crate::core::Core;
 use crate::error::CoreError;
-use crate::moves::{Asked, Mover};
-use crate::remote::wire::{Action, CodeOffer};
+use crate::moves::{Asked, AskedFiles, Mover};
+use crate::remote::wire::{Action, CodeOffer, FilesOffer};
 
 /// The policy's name for getting a project's code onto this device.
 pub const DOWNLOAD_CODE_TOOL: &str = "project.download_code";
 /// The policy's name for giving it to another device.
 pub const SEND_CODE_TOOL: &str = "project.send_code";
+/// The policy's name for copying a project's files to this device, the one
+/// it is to live on.
+pub const COPY_FILES_TOOL: &str = "project.copy_files";
+/// The policy's name for giving them to that device.
+pub const SEND_FILES_TOOL: &str = "project.send_files";
 
 /// A server that can't be reached is tried again after this, then twice as
 /// long, up to [`RETRY_SLOWEST`].
@@ -117,6 +122,13 @@ const MOVING: &str = "Another chat of this project is arriving here with the pro
 const IN_USE: &str = "A chat is still working in the project's folder. The code comes once it's \
                       done.";
 const NO_CODE: &str = "The project's code isn't on this device yet.";
+const COPYING: &str = "This project's files are being copied to this device.";
+
+fn files_on(name: &str) -> String {
+    format!(
+        "This project's files are on {name}. Copy them here, or choose the folder that has them."
+    )
+}
 
 /// What the folder holds, compared with what it should.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +156,22 @@ struct Look {
     row: Option<Code>,
     contents: Contents,
     found: Found,
+    /// The project is to live only here, its folder is empty, and this
+    /// other device has the files.
+    copy_from: Option<DeviceId>,
+}
+
+impl Look {
+    /// What was asked for, if it still fits the project: a change that
+    /// synced never turns a copy into a download or the other way round.
+    fn wanted(&self) -> Option<&Code> {
+        let row = self.row.as_ref()?;
+        (row.wanted && row.files == self.copy_from.is_some()).then_some(row)
+    }
+
+    fn fetches(&self) -> bool {
+        self.git || self.copy_from.is_some()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -369,12 +397,21 @@ impl Keeper {
             .and_then(RepoAddress::parse);
         let folder = folder.map(PathBuf::from);
         let git = settings.storage == StorageMode::Git;
-        let here = match &settings.storage {
-            StorageMode::OneDevice { device } => Some(device) == me.as_ref(),
-            _ => true,
-        };
-        let (contents, found) = match folder.as_ref().filter(|_| here) {
+        let only_here = matches!(
+            &settings.storage,
+            StorageMode::OneDevice { device } if Some(device) == me.as_ref()
+        );
+        let here = only_here || !matches!(settings.storage, StorageMode::OneDevice { .. });
+        let (contents, found) = match folder.as_ref() {
             None => (Contents::Empty, Found::NoFolder),
+            // Nothing to set up here, but it may be where the files are.
+            Some(folder) if !here => {
+                let at = folder.clone();
+                let contents = tokio::task::spawn_blocking(move || git::contents(&at))
+                    .await
+                    .map_err(|error| CoreError::from(Caught::from(error)))?;
+                (contents, Found::NoFolder)
+            }
             Some(folder) => {
                 let at = folder.clone();
                 let (is_dir, contents) =
@@ -409,6 +446,12 @@ impl Keeper {
             _ => false,
         };
         let found = if arriving { Found::Arriving } else { found };
+        let copy_from = settings
+            .code
+            .on
+            .as_deref()
+            .filter(|_| only_here && elsewhere && found == Found::Missing)
+            .and_then(DeviceId::from_hex);
         Ok(Some(Look {
             git,
             code: settings.code,
@@ -417,6 +460,7 @@ impl Keeper {
             row,
             contents,
             found,
+            copy_from,
         }))
     }
 
@@ -424,7 +468,8 @@ impl Keeper {
     /// first time this one knows.
     async fn remember(&self, project: ProjectId, look: &Look) -> Result<(), CoreError> {
         if matches!(look.contents, Contents::Empty | Contents::Unreadable)
-            || matches!(look.found, Found::NoFolder | Found::Arriving)
+            || look.folder.is_none()
+            || look.found == Found::Arriving
         {
             return Ok(());
         }
@@ -485,13 +530,13 @@ impl Keeper {
             return Ok(None);
         };
         self.remember(project, &look).await?;
-        let wanted = look.row.as_ref().is_some_and(|row| row.wanted);
+        let wanted = look.wanted().is_some();
         let text;
         let state = match &look.found {
             Found::NoFolder => None,
             Found::Ready => Some((CodeState::Ready, "", false)),
             Found::New => Some((CodeState::Ready, "", look.git && wanted)),
-            Found::Missing if look.git && wanted => {
+            Found::Missing if look.fetches() && wanted => {
                 let due = lock(&self.due).get(&project).map(|(at, _)| *at);
                 if due.is_none_or(|at| at <= Instant::now()) {
                     self.fetch(project, Source::Anywhere);
@@ -499,6 +544,10 @@ impl Keeper {
                 return Ok(Some(look));
             }
             Found::Missing if look.git => Some((CodeState::FolderEmpty, NO_CODE, false)),
+            Found::Missing if let Some(from) = &look.copy_from => {
+                text = files_on(&self.core()?.device_name(from));
+                Some((CodeState::FolderEmpty, text.as_str(), false))
+            }
             Found::Missing => Some((CodeState::FolderEmpty, NOT_SYNCED, false)),
             Found::OtherFiles => Some((CodeState::OtherFiles, OTHER_FILES, false)),
             Found::Inside(around) => {
@@ -578,6 +627,18 @@ impl Keeper {
         project: ProjectId,
         by: Option<DeviceId>,
     ) -> Result<(), CoreError> {
+        self.set_up_with(project, by, false).await
+    }
+
+    /// With `copy`, they asked for it in so many words: only that copies
+    /// the files of a project that is to live here. A folder that was just
+    /// chosen doesn't.
+    pub(crate) async fn set_up_with(
+        self: &Arc<Self>,
+        project: ProjectId,
+        by: Option<DeviceId>,
+        copy: bool,
+    ) -> Result<(), CoreError> {
         let Some(look) = self.look(project).await? else {
             return if project == ProjectId::GENERAL {
                 Ok(())
@@ -585,12 +646,13 @@ impl Keeper {
                 Err(CoreError::not_found("project"))
             };
         };
-        if look.git && matches!(look.found, Found::Missing | Found::New) {
+        let copies = copy && look.copy_from.is_some();
+        if copies || (look.git && matches!(look.found, Found::Missing | Found::New)) {
             lock(&self.due).remove(&project);
             let by = by.map(|by| by.to_hex());
             self.core()?
                 .store()
-                .write(move |ctx| project_code::want(ctx, project, by.as_deref()))
+                .write(move |ctx| project_code::want(ctx, project, by.as_deref(), copies))
                 .await?;
             self.try_after(project);
         }
@@ -609,7 +671,7 @@ impl Keeper {
                 let kept = match self.core() {
                     Ok(core) => core
                         .store()
-                        .write(move |ctx| project_code::want(ctx, project, None))
+                        .write(move |ctx| project_code::want(ctx, project, None, false))
                         .await
                         .map_err(CoreError::from),
                     Err(error) => Err(error),
@@ -623,8 +685,18 @@ impl Keeper {
             Found::Ready | Found::New if self.downloading(project) => {
                 CodeHere::Coming(COMING.into())
             }
+            // A copy is never begun by a chat: the user asks for it.
+            Found::Missing if look.copy_from.is_some() => match (look.wanted(), &look.copy_from) {
+                (Some(row), _) if !row.problem.is_empty() => CodeHere::Coming(row.problem.clone()),
+                (Some(_), _) => CodeHere::Coming(COPYING.into()),
+                (None, Some(from)) => match self.core() {
+                    Ok(core) => CodeHere::Missing(files_on(&core.device_name(from))),
+                    Err(_) => CodeHere::Missing(NOT_SYNCED.into()),
+                },
+                (None, None) => CodeHere::Missing(NOT_SYNCED.into()),
+            },
             Found::Missing if look.git => {
-                match look.row.filter(|row| row.wanted) {
+                match look.wanted().cloned() {
                     Some(row) if !row.problem.is_empty() => {
                         return CodeHere::Coming(row.problem);
                     }
@@ -779,7 +851,10 @@ impl Keeper {
                 Some(device) => {
                     let project = ask.project.to_string();
                     let action = if ask.about == ask.device {
-                        Action::SetUpProject { project }
+                        Action::SetUpProject {
+                            project,
+                            asked: false,
+                        }
                     } else {
                         Action::ShareProject {
                             project,
@@ -883,10 +958,11 @@ impl Keeper {
         let Some(look) = self.look(project).await? else {
             return Ok(());
         };
-        let (Some(folder), Some(row)) = (look.folder, look.row.filter(|row| row.wanted)) else {
+        let row = look.wanted().cloned();
+        let (Some(folder), Some(row)) = (look.folder, row) else {
             return Ok(());
         };
-        if !look.git || look.found != Found::Missing {
+        if !(look.git || look.copy_from.is_some()) || look.found != Found::Missing {
             return Ok(());
         }
         let asker = Asker(Arc::downgrade(&core), row.asked_by.clone());
@@ -912,6 +988,9 @@ impl Keeper {
                 .await;
         }
         let mover = self.mover.get().and_then(Weak::upgrade);
+        if let Some(from) = look.copy_from {
+            return self.copy(project, from, folder, &row, asker, mover).await;
+        }
         let address = look.address;
         let reference = row
             .asked_by
@@ -1036,6 +1115,126 @@ impl Keeper {
         let wanted = state != CodeState::OtherFiles;
         self.progress(project, state, problem, wanted).await
     }
+}
+
+impl Keeper {
+    /// Copies the project's files from `from`, the device that has them, to
+    /// this one, where the project is to live.
+    async fn copy(
+        self: &Arc<Self>,
+        project: ProjectId,
+        from: DeviceId,
+        folder: PathBuf,
+        row: &Code,
+        asker: Asker,
+        mover: Option<Arc<Mover>>,
+    ) -> Result<(), CoreError> {
+        let core = self.core()?;
+        let name = core.device_name(&from);
+        let rarely = Some(RETRY_SLOWEST);
+        self.progress(project, CodeState::Downloading, String::new(), true)
+            .await?;
+        let asked = match &mover {
+            Some(mover) => tokio::select! {
+                biased;
+                () = asker.lost() => {
+                    return self
+                        .progress(project, CodeState::FolderEmpty, files_on(&name), false)
+                        .await;
+                }
+                asked = mover.ask_for_files(from, project) => asked,
+            },
+            None => AskedFiles::Unreachable,
+        };
+        let failed = match (asked, mover) {
+            (AskedFiles::Offer(offer), Some(mover)) => {
+                let input = serde_json::json!({
+                    "project": project,
+                    "from": from.to_hex(),
+                    "fromName": name,
+                    "folder": folder,
+                });
+                let title = format!("Copy the project's files from {name}");
+                let work = receive_files(mover, from, offer, folder, project, asker);
+                let tool = CodeTool::new(COPY_FILES_TOOL, title, work);
+                let reference = row
+                    .asked_by
+                    .as_deref()
+                    .map(|by| format!("request from device {}", by.get(..12).unwrap_or(by)));
+                match core.run_code_tool(tool, input, project, reference).await {
+                    Ok(()) => {
+                        core.chats().folder_replaced(project).await;
+                        return Ok(());
+                    }
+                    Err(CloneError::NoSpace) => (
+                        CodeState::Failed,
+                        "There isn't enough space on this device for the project's files.".into(),
+                        rarely,
+                    ),
+                    Err(CloneError::Unreachable) => (
+                        CodeState::WaitingForDevice,
+                        format!("{name} can't be reached any more. The copy goes on once it is."),
+                        None,
+                    ),
+                    Err(CloneError::Files) => (
+                        CodeState::Failed,
+                        "Files appeared in the folder meanwhile. Nothing was changed.".into(),
+                        rarely,
+                    ),
+                    Err(error) => (
+                        CodeState::Failed,
+                        format!("The copy didn't work: {error}"),
+                        rarely,
+                    ),
+                }
+            }
+            (AskedFiles::Nothing, _) => (
+                CodeState::Failed,
+                format!("{name} has no files in this project's folder that it can read."),
+                rarely,
+            ),
+            (AskedFiles::Refused, _) => (
+                CodeState::Failed,
+                format!(
+                    "{name} doesn't give this project's files to this device. Let this device \
+                     use {name}, or start the copy on {name}."
+                ),
+                // Asked for on that device, its word may be a moment behind.
+                match lock(&self.due).get(&project) {
+                    Some((_, tries)) if *tries > 0 => rarely,
+                    _ => Some(RETRY_BUSY),
+                },
+            ),
+            (AskedFiles::Unreachable | AskedFiles::Offer(_), _) => (
+                CodeState::WaitingForDevice,
+                format!(
+                    "{name} has this project's files and can't be reached. Open Aitvaras there."
+                ),
+                rarely,
+            ),
+        };
+        let (state, problem, wait) = failed;
+        let tries = lock(&self.due).get(&project).map_or(0, |(_, tries)| *tries);
+        let wait = wait.unwrap_or(RETRY_FIRST * 2u32.saturating_pow(tries.min(9)));
+        self.again_in(project, wait.min(RETRY_SLOWEST));
+        self.progress(project, state, problem, true).await
+    }
+}
+
+async fn receive_files(
+    mover: Arc<Mover>,
+    device: DeviceId,
+    offer: FilesOffer,
+    folder: PathBuf,
+    project: ProjectId,
+    asker: Asker,
+) -> Result<(), CloneError> {
+    // Not stopped halfway: its folder would stay behind.
+    let staging = Staging::new(&folder, project.0).await?;
+    asker
+        .while_allowed(mover.fetch_files(device, &offer, &staging))
+        .await?;
+    asker.settle(project, staging).await
 }
 
 fn keep(
@@ -1234,9 +1433,12 @@ impl<T: Send + 'static> CodeTool<T> {
             definition: ToolDefinition {
                 name: name.to_owned(),
                 title,
-                description: "Gets a git project's code from its repository or between the \
-                              user's devices."
-                    .to_owned(),
+                description: if [COPY_FILES_TOOL, SEND_FILES_TOOL].contains(&name) {
+                    "Copies a project's files to the one device of the user it is to live on."
+                } else {
+                    "Gets a git project's code from its repository or between the user's devices."
+                }
+                .to_owned(),
                 risk: Risk::ReversibleWrite,
                 input_schema: serde_json::json!({"type": "object"}),
                 annotations: None,
@@ -1325,7 +1527,7 @@ impl Core {
         let project = project
             .parse()
             .map_err(|_| CoreError::not_found("project"))?;
-        self.keeper.set_up(project, by.copied()).await
+        self.keeper.set_up_with(project, by.copied(), true).await
     }
 
     /// `by` changed the project to git: its code comes here if it has a

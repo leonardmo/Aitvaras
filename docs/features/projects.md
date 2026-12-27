@@ -75,11 +75,15 @@ Decisions: D2, D11, D22.
   that began on another device stop taking messages there (and can't
   move) until the setting changes back.
 - **Copying the files to the one device** (#614). If that device's folder is
-  empty and another device has the files, its row offers **Copy Files**. It
-  never starts by itself, also not after a restart.
+  empty and another device has the files, its row offers **Copy Files**.
+  Only the user's word starts it, there or from a device that may use it:
+  not a folder that was just chosen, not a chat, not a synced change. Once
+  asked for, it goes on like a download, also after a restart and when the
+  device with the files comes back.
   - **From:** the device known to have the files, and only that one. It gives
     them to the device they are to live on, if that one may use it (D35) or
-    its user put the project there, and only while the setting says so.
+    its user put the project there, and only while the setting says so. It
+    lists the folder anew for each try.
   - **What comes:** every file, hidden and ignored ones such as `.env`
     included, with its time and whether it can be run. Of a git repository the
     branch that is checked out comes with its history and address, and work

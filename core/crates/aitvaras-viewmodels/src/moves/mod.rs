@@ -23,8 +23,9 @@ pub mod fingerprint;
 pub(crate) mod git;
 
 mod attachments;
+mod files;
 mod lend;
-pub(crate) use lend::Asked;
+pub(crate) use lend::{Asked, AskedFiles};
 
 use aitvaras_contain::{Caught, supervised};
 use std::collections::HashMap;
@@ -148,7 +149,7 @@ pub(crate) struct Mover {
     timeout: Duration,
     outgoing: Mutex<HashMap<Uuid, Outgoing>>,
     /// Code packed for devices that asked for a project's.
-    lent: Mutex<HashMap<(DeviceId, ProjectId), lend::Lending>>,
+    lent: Mutex<HashMap<(DeviceId, ProjectId, lend::What), lend::Lending>>,
     source_commit: tokio::sync::Mutex<()>,
     /// Moves arriving here: who sends them, their project, and whether
     /// they bring a git repository.
@@ -2350,6 +2351,9 @@ impl Mover {
             }
             AppMessage::CodeWanted { project } => Reply::Code {
                 answer: self.code_wanted(from, project).await?,
+            },
+            AppMessage::FilesWanted { project, again } => Reply::Files {
+                answer: self.files_wanted(from, project, again).await?,
             },
             AppMessage::MoveFetch { id, part, offset } => {
                 self.fetch(from, parse(&id)?, part, offset).await?

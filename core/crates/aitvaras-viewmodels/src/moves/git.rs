@@ -135,6 +135,13 @@ fn object_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Whether the repository in `folder` has a commit checked out.
+pub(crate) async fn has_commit(folder: &Path) -> bool {
+    let mut command = git(folder);
+    command.args(["rev-parse", "--verify", "-q", "HEAD^{commit}"]);
+    ok(command).await
+}
+
 async fn has_full_history(folder: &Path) -> bool {
     let mut command = git(folder);
     command.args(["rev-parse", "--is-shallow-repository"]);
