@@ -149,6 +149,10 @@ struct ChatPane: View {
             let local = session.summary(of: chat.id, on: chat.place)?.agent == .pi
             return !local && session.needsAgent(on: chat.place) ? chat.place : nil
         }
+        // A subchat starts where its parent runs.
+        if case .newSubchat(_, let place) = session.selection {
+            return session.draft.pick.choice?.agent != .pi && session.needsAgent(on: place) ? place : nil
+        }
         // A local model picked before waits for its server, which the chip says.
         guard case .newChat(let project) = session.selection, session.draft.pick.choice?.agent != .pi,
               session.needsAgent(for: project)

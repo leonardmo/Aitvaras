@@ -241,6 +241,10 @@ cargo-deny`) to run exactly what CI runs.
     way): the same CLIs queue a message during a turn, pause the queue on
     Stop, Continue once from a double click with the queue still paused,
     send the queued message on Resume, and Retry a stopped turn. Both share `tests/live_common/`.
+  - `live_two_subchats` in `aitvaras-viewmodels` (`src/core/live_workers.rs`, its
+    header says how): a real parent runs two subchats, one of them on another device
+    and with another agent. Their approvals are answered from the parent, and both
+    results reach it by themselves (#595).
 - **A removed device coming back** (D11) runs in
   `aitvaras-viewmodels/tests/rejoin.rs` (in-memory mesh): a Mac and a server
   with new keys, copies and settings that follow, the key swap breaking off
