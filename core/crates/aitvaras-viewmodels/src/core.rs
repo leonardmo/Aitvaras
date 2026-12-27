@@ -2618,7 +2618,7 @@ async move {
             .await?;
         if !allowed && let Some(host) = &mesh.host {
             // What it watches here ends now, not at its next request.
-            host.forget_use(&id);
+            host.forget_use(&id).await;
         }
         // It asks for its status again and learns it.
         let client = mesh.client.clone();

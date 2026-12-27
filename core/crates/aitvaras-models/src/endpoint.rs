@@ -204,13 +204,14 @@ impl Checked {
             .or(self.model.max_context_tokens.filter(|_| elsewhere))
     }
 
-    fn post(
+    async fn post(
         &self,
         path: &str,
         silence: Duration,
         body: String,
     ) -> reqwest::Result<reqwest::RequestBuilder> {
-        Ok(probe::client(&self.server.address, &self.reached, silence)?
+        Ok(probe::client(&self.server.address, &self.reached, silence)
+            .await?
             .post(self.server.address.at(path))
             .header(CONTENT_TYPE, "application/json")
             .body(body))
@@ -229,7 +230,7 @@ impl Checked {
                 }),
             ),
         };
-        let request = self.post(path, LOADING, body.to_string());
+        let request = self.post(path, LOADING, body.to_string()).await;
         let answer = request.map_err(|_| NoModel::NotLoaded)?.send().await;
         match answer {
             Ok(answer) if answer.status().is_success() => {
@@ -477,7 +478,7 @@ impl Route {
             Ok(checked) => checked,
             Err(error) => return refused(StatusCode::BAD_GATEWAY, &error.to_string()),
         };
-        let sent = match checked.post("/v1/chat/completions", SILENCE, body) {
+        let sent = match checked.post("/v1/chat/completions", SILENCE, body).await {
             Ok(request) => request.send().await,
             Err(error) => Err(error),
         };
