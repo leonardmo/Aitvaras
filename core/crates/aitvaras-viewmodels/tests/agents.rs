@@ -656,6 +656,13 @@ async fn a_new_account_offers_its_own_models_after_another_was_removed() {
             })
             .await;
         assert_eq!(d.core.agent_models(agent).await.unwrap(), models);
+        // New chats go on with the same agent, on a model it has.
+        let defaults = d.core.new_chat_defaults(&general).await.unwrap();
+        assert!(
+            ["", "second-a"].contains(&defaults.model.as_str()),
+            "{}",
+            defaults.model
+        );
         for model in &models {
             assert!(model.id.starts_with("second-"), "{}", model.id);
             d.start(&general, pick(), &model.id).await.unwrap();

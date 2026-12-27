@@ -163,6 +163,9 @@ class AccountChoice(
 ) {
     val account get() = all.firstOrNull { it.id == chosen }
 
+    /** What the chosen one's own CLI listed, never another account's; null where the device named no accounts. */
+    val models get() = if (all.isEmpty()) null else account?.models.orEmpty()
+
     /** Tiles, one per account: a segment has no room for what switching does. */
     val tiles get() = running != null || all.groupBy { it.agent }.any { it.value.size > 1 }
 
@@ -355,13 +358,16 @@ private fun minutesLeft(settings: RunSettings): Int? {
     return minutesLeft(ends, now)
 }
 
-/** The models of the chosen agent there. */
+/** No model named: the CLI's own default. */
+private val DEFAULT_MODEL = ChatModel("", "Default model", "", emptyList(), null, isDefault = true, more = false)
+
+/** The models of the chosen account there: only what its own CLI listed, or the agent's where the device named no accounts. */
 @Composable
-private fun rememberModels(settings: RunSettings): Result<List<ChatModel>> = remember(settings.device, settings.agent, settings.accounts.account?.models) {
+private fun rememberModels(settings: RunSettings): Result<List<ChatModel>> = remember(settings.device, settings.agent, settings.accounts.models) {
     val device = settings.device
     val agent = settings.agent
-    val own = settings.accounts.account?.models.orEmpty()
-    if (own.isNotEmpty() || device == null || agent == null || agent == ChatAgent.PI) Result.success(own) else runCatching { device.core.agentModels(agent) }
+    val own = settings.accounts.models
+    if (own != null || device == null || agent == null || agent == ChatAgent.PI) Result.success(own.orEmpty()) else runCatching { device.core.agentModels(agent) }
 }
 
 private fun RunSettings.chosen(models: List<ChatModel>) = models.holding(model) ?: models.firstOrNull { it.isDefault }.takeIf { model.isEmpty() }
@@ -684,10 +690,14 @@ private fun Models(settings: RunSettings, result: Result<List<ChatModel>>) {
     val models = result.getOrDefault(emptyList())
     val model = settings.chosen(models)
     var all by remember(settings.agent) { mutableStateOf(false) }
-    if (models.isEmpty()) return Text(
-        (result.exceptionOrNull() as? Exception)?.words() ?: "This device hasn't sent its models yet.", Modifier.padding(horizontal = TILE_TEXT, vertical = T.Space.md),
-        color = T.Color.Text.secondary(), style = TypeRole.Body.style(),
-    )
+    if (models.isEmpty()) return Column(Modifier.padding(top = T.Space.sm).selectableGroup()) {
+        // Without a list only the CLI's own default can be picked, also in place of a model from before.
+        if (settings.device != null && settings.agent != null) OptionTile(DEFAULT_MODEL.name, "", settings.model.isEmpty(), Modifier.fillMaxWidth(), compact = true) { settings.setModel(DEFAULT_MODEL) }
+        Text(
+            (result.exceptionOrNull() as? Exception)?.words() ?: "This account hasn't listed its models yet.", Modifier.padding(horizontal = TILE_TEXT, vertical = T.Space.md),
+            color = T.Color.Text.secondary(), style = TypeRole.Body.style(),
+        )
+    }
     val first = models.filterNot { it.more }.ifEmpty { models }
     // The chosen one is always in view.
     val shown = if (all) models else first + listOfNotNull(model?.takeIf { it !in first })

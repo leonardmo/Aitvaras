@@ -770,13 +770,24 @@ public final class AppSession {
         }
     }
 
-    /// The models each agent offers on `place`: this Mac's lists, or the
-    /// ones a paired device last reported.
+    /// The models each agent offers on `place` where no account is named:
+    /// its main account's, else this Mac's lists or the ones a paired device
+    /// last reported.
     func agentModels(on place: Place) -> [ChatAgent: [ChatModel]] {
-        switch place {
+        if let accounts = accounts(on: place), !accounts.isEmpty {
+            return Dictionary(accounts.map { ($0.agent, $0.models) }) { main, _ in main }
+        }
+        return switch place {
         case .mac: agentModels
         case .device(let id): device(id)?.agentModels ?? [:]
         }
+    }
+
+    /// The models `account` offers on `place`: only its own list, where the
+    /// device's accounts are known.
+    func models(of agent: ChatAgent, account: String?, on place: Place) -> [ChatModel] {
+        guard let accounts = accounts(on: place), !accounts.isEmpty else { return agentModels(on: place)[agent] ?? [] }
+        return accounts.first { $0.id == account ?? agent.backend }?.models ?? []
     }
 
     /// The model and effort new chats in the project start with, from

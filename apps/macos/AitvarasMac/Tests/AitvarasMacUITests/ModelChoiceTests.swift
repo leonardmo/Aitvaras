@@ -337,7 +337,7 @@ final class ModelChoiceTests: XCTestCase {
         // This Mac's default is no reason to fail on a device without local models.
         let work = AgentAccount(
             id: "claude", agent: .claudeCode, title: "Claude Code", name: "", state: .signedIn, problem: nil,
-            version: nil, models: [])
+            version: nil, models: [], modelsProblem: nil)
         func runs(
             _ agent: ChatAgent, elsewhere: Bool = true, accounts: [AgentAccount]? = [work],
             found: Bool = true, servers: [ModelServerRow]? = []

@@ -86,7 +86,7 @@ fun AgentRows(session: Session, device: PairedDevice) {
         for (account in details.accounts) ListRow(
             account.title,
             when (account.state) {
-                SignInState.SIGNED_IN -> "Signed in"
+                SignInState.SIGNED_IN -> account.modelsProblem ?: "Signed in"
                 SignInState.SIGNED_OUT -> "Not signed in"
                 SignInState.API_KEY -> "Signed in with an API key. Sign In switches to your subscription."
                 SignInState.MISSING -> "Not installed"
@@ -94,7 +94,7 @@ fun AgentRows(session: Session, device: PairedDevice) {
                 SignInState.UNKNOWN -> account.problem ?: "Checking…"
             },
             symbol = R.drawable.sym_cloud, onClick = { options = account },
-        ) { SignInStatus(account.state, account.problem != null, signIns, signIns.isBusy(account.agent.cli, account.id)) { signIns.start(account.agent.cli, account.id) } }
+        ) { SignInStatus(account.state, account.checksAgain, signIns, signIns.isBusy(account.agent.cli, account.id)) { signIns.start(account.agent.cli, account.id) } }
         details.clis.firstOrNull { it.cli == SignInCli.GIT_HUB && it.state != SignInState.MISSING }?.let { gitHub ->
             ListRow(gitHub.title, gitHub.problem ?: "For pull requests and private repositories", symbol = R.drawable.sym_commit) {
                 SignInStatus(gitHub.state, gitHub.problem != null, signIns, signIns.isBusy(SignInCli.GIT_HUB, null)) { signIns.start(SignInCli.GIT_HUB, null) }
@@ -137,6 +137,9 @@ fun AgentRows(session: Session, device: PairedDevice) {
     }
     if (adding) AddAgent(session, device) { adding = false }
 }
+
+/** Its CLI couldn't say whether it is signed in, or which models it has: Try Again asks it again. */
+internal val AgentAccount.checksAgain get() = problem != null || state == SignInState.SIGNED_IN && modelsProblem != null
 
 /** Only what can be done; the row says how it stands. */
 @Composable

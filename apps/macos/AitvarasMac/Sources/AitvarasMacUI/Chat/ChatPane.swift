@@ -1021,7 +1021,7 @@ struct Composer: View {
         guard let source = usageSource else { return [] }
         let model = session.openChat == nil ? newChoice.model : openSummary?.model ?? ""
         guard !model.isEmpty else { return [] }
-        let known = session.agentModels(on: source.place)[source.agent]?.first { $0.id == model }
+        let known = session.models(of: source.agent, account: source.account, on: source.place).first { $0.id == model }
         return [model, known?.name].compactMap { $0 }
     }
 
@@ -1190,9 +1190,7 @@ struct Composer: View {
     /// runs there (#282).
     private func openChoice(_ chat: OpenChat) -> (choice: ModelChoice, models: [ChatModel])? {
         guard let summary = openSummary, let agent = summary.agent else { return nil }
-        let own = session.accounts(on: chat.place)?.first { $0.id == summary.account ?? agent.backend }
-        let models = own.map(\.models).flatMap { $0.isEmpty ? nil : $0 }
-            ?? session.agentModels(on: chat.place)[agent] ?? []
+        let models = session.models(of: agent, account: summary.account, on: chat.place)
         let choice = ModelChoice(
             agent: agent, model: summary.model, effort: summary.effort, account: summary.account)
         if accountGone(chat) || agent == .pi || session.runsLocalModels(on: chat.place) { return (choice, models) }

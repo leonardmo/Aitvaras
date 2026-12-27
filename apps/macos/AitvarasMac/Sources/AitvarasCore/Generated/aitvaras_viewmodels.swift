@@ -5843,6 +5843,11 @@ public struct AgentAccount: Equatable, Hashable {
      * The models it offers, once read.
      */
     public var models: [ChatModel]
+    /**
+     * Why they couldn't be read the last time, in a sentence. Not while the
+     * account isn't signed in: that is the reason then.
+     */
+    public var modelsProblem: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5861,7 +5866,11 @@ public struct AgentAccount: Equatable, Hashable {
          */version: String?, 
         /**
          * The models it offers, once read.
-         */models: [ChatModel]) {
+         */models: [ChatModel], 
+        /**
+         * Why they couldn't be read the last time, in a sentence. Not while the
+         * account isn't signed in: that is the reason then.
+         */modelsProblem: String?) {
         self.id = id
         self.agent = agent
         self.title = title
@@ -5870,6 +5879,7 @@ public struct AgentAccount: Equatable, Hashable {
         self.problem = problem
         self.version = version
         self.models = models
+        self.modelsProblem = modelsProblem
     }
 
     
@@ -5895,7 +5905,8 @@ public struct FfiConverterTypeAgentAccount: FfiConverterRustBuffer {
                 state: FfiConverterTypeSignInState.read(from: &buf), 
                 problem: FfiConverterOptionString.read(from: &buf), 
                 version: FfiConverterOptionString.read(from: &buf), 
-                models: FfiConverterSequenceTypeChatModel.read(from: &buf)
+                models: FfiConverterSequenceTypeChatModel.read(from: &buf), 
+                modelsProblem: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -5908,6 +5919,7 @@ public struct FfiConverterTypeAgentAccount: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.problem, into: &buf)
         FfiConverterOptionString.write(value.version, into: &buf)
         FfiConverterSequenceTypeChatModel.write(value.models, into: &buf)
+        FfiConverterOptionString.write(value.modelsProblem, into: &buf)
     }
 }
 

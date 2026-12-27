@@ -170,6 +170,21 @@ pub(crate) fn load(
     Ok(rows)
 }
 
+/// The accounts in use here, and with `unset` also each agent nobody set up:
+/// its CLI's own login.
+pub(crate) fn backends(
+    conn: &rusqlite::Connection,
+    unset: bool,
+) -> Result<Vec<Backend>, StoreError> {
+    let mut ids: Vec<String> = accounts::active(conn)?.into_iter().map(|a| a.id).collect();
+    if unset {
+        for &kind in aitvaras_agents::AgentKind::ALL {
+            ids.extend(accounts::main(conn, agent_name(kind))?.filter(|main| !ids.contains(main)));
+        }
+    }
+    Ok(ids.iter().filter_map(|id| Backend::parse(id)).collect())
+}
+
 /// The list of the account that stands for an agent (`accounts::main`):
 /// never a removed one's.
 pub(crate) fn main_models(
