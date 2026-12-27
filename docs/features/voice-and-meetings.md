@@ -66,8 +66,8 @@ What was learned by using it. The numbers are its values on a Mac: starting
 points, not requirements.
 
 **Voice**
-- **Speakers and barge-in.** The system's echo cancellation stopped working
-  after audio sessions restarted, without an error. So on speakers it listened only while
+- **Speakers and barge-in.** With the system's echo cancellation on, the
+  microphone went silent after audio sessions restarted, without an error. So on speakers it listened only while
   silent, and interrupting worked with headphones only. This needs a real test
   before barge-in is promised on speakers.
 - **Turns:** 1.2 s of silence ended a turn; shorter cut into natural pauses. An
@@ -102,8 +102,9 @@ points, not requirements.
   mode and a recording don't use the microphone at the same time.
 - **Language:** Apple's recognizer takes one language per session, so detecting
   it per segment needs a way of its own.
-- **Precise pass:** a second version next to the live text, never over it. Mix all
-  channels, or speech on the second one is lost. Skip silence, where models
+- **Precise pass:** a second version next to the live text, never over it. Mix the
+  channels of one source, or speech on the second is lost, but keep microphone and
+  system audio apart. Skip silence, where models
   invent text. Don't run it next to a chat or voice model.
 - **Kept audio:** off, 7 days, or until deleted; about 0.35 GB per hour for
   a mono source, twice that for stereo. Keeping it longer asks for consent again. What a crash left behind stays

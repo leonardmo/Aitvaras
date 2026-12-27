@@ -56,7 +56,8 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
     again button.
   - **Signed out:** offer inline sign-in.
     To build: the message that ran into it goes out by itself after the sign-in,
-    once, within 5 minutes, and not if the chat or its account changed
+    once, within 5 minutes, only if the agent never took it (otherwise the user gets
+    Continue or Retry, or commands could run twice), and not if the chat or its account changed
     meanwhile. After that it stays in the composer.
   - **Incompatible version:** say so (older than the version the adapter
     was recorded against).
