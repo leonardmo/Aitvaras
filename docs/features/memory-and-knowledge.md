@@ -149,15 +149,28 @@ After M1, in no fixed order:
   profiles. Once a day, at the first good opportunity after an early morning
   window: on the server when one is paired; on a laptop only when it's awake
   and on power or charged enough. It is never a wake alarm.
+  Rules from the Swift app, each a test when built:
+  - It learns only from what the user said and what they approved, rejected or
+    corrected, never from mail, web pages, notifications, files or tool output.
+  - It counts a day as done only when the result is saved. Unusable output is a
+    visible failure and is tried again. Unknown memory ids are skipped, and
+    one run changes at most 20 memories.
+  - Starting values: from 04:00, 10 minutes after start or wake, from 20%
+    battery; an unreadable battery level means wait. An episode is written for a chat with at least two user turns.
 - **Review digest.** A periodic "what I learned" list. Corrections count as
   the strongest signal for the next consolidation.
 - **Questions** she can't answer from memory go into a small queue. She asks
   them at most about once a day unprompted, or when the user opens the queue.
   Unanswered ones decay, and dismissed ones never return.
+  The Swift app kept at most 20 open, for 14 days.
 - **Hybrid search:** embeddings plus keyword index, fused. Filtered
   **before** ranking by scope, state and sensitive flag, so excluded items
   never reach a model. Embeddings are computed per device with that device's
   model and never synced.
+  - **While the embedding model is off,** search uses keywords only, and the
+    embeddings are added later. A document gets all of its embeddings or none.
+  - **To compare for German and English** before choosing: Qwen3-Embedding-0.6B and
+    bge-m3.
 - **Markdown export,** an optional read-only folder that other note apps can
   open. The sync log stays the source of truth.
 - **"Correct in chat":** opens a chat prefilled with the memory.
@@ -177,3 +190,17 @@ another project's files: [projects.md](projects.md), "Linked projects".
   through the mesh.
 - **Memory and knowledge stay separate.** Agents get separate tools for each,
   on the same search infrastructure.
+- **From the Swift app,** each a test when built:
+  - **A folder that can't be read is not empty.** A drive that isn't connected, or a
+    scan that was stopped, never removes anything from the index.
+  - **Nothing outside the chosen folder** gets in, also not through a symlink or
+    a folder whose name only begins the same.
+  - **What was left out is said:** scanned PDFs without text, unreadable
+    encodings, files that are too large.
+  - **Excluded results are filtered before the best ones are picked,** or they
+    push out the allowed ones.
+  - **Changes while Aitvaras was closed** are found by a scan at the start. When
+    the file watcher can't start, it scans every few minutes.
+  - **Starting values:** pieces of about 1,200 characters with their headings as
+    context; code without known symbols in windows of 60 lines, 10 of them
+    shared; the top 20 of each search, fused by rank (k = 60).

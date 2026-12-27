@@ -124,7 +124,7 @@ marked `→ #n` moved into a new issue for the rewrite.
   agent and profile, strict by default; agent-own servers come over through a
   one-time card or "use for all". Reach view per server, agent, profile and
   device.
-- [ ] **Copilot gaps** (#97): approvals, plan mode and token usage as far as
+- → #648 **Copilot gaps** (#97): approvals, plan mode and token usage as far as
   ACP allows. Anything it can't do is marked unsupported in the table.
 - [ ] **Background jobs as one-shot isolated runs** (#98): no tools, a temp
   folder deleted afterwards, the job's chosen backend and account profile.
@@ -231,6 +231,24 @@ marked `→ #n` moved into a new issue for the rewrite.
 - [ ] **Minigame while waiting** (#101): only after ~20 s of a running turn
   or while a model loads, never while the chat needs the user. Inline above
   the composer, off in focus sessions, original game.
+
+## From the Swift app's code
+
+Read once more before it was removed. What wasn't written down anywhere is now
+in the feature docs, in the section it belongs to:
+
+| Where | What |
+|---|---|
+| [accounts.md](features/accounts.md), "Lessons from the Swift app" | senders, links, dates, taking in mail |
+| [voice-and-meetings.md](features/voice-and-meetings.md), "Lessons from the Swift app" | turns, speakers, recordings that are never lost |
+| [local-models.md](features/local-models.md), "Harnesses" | small models in our own loop, opencode, ACP |
+| [memory-and-knowledge.md](features/memory-and-knowledge.md), "Later" and "Knowledge" | consolidation, folder index |
+| [chat.md](features/chat.md), "Git, worktrees, forge" and "Later ideas" | PR Auto-fix, side questions |
+| [settings-and-proposals.md](features/settings-and-proposals.md), "Home and attention" | held and urgent notifications |
+| [IDEAS.md](IDEAS.md) | shortcuts, companion, focus coach, notifications of other apps |
+
+New issues: #647 (pushed branch in a single-branch clone), #648 (Copilot), #649
+(recordings of stopped and signed-out sessions), #650 (memory search in German).
 
 ## Regression checks (from fixed Swift-app bugs)
 

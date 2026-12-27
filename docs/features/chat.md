@@ -1285,6 +1285,21 @@ are deferred.
 - **PR Auto-fix (opt-in per PR, after M1).** The watcher batches new failing checks, a
   new merge conflict, and new comments and reviews into one autonomous turn
   in the owning chat. It runs best on the server.
+  Rules from the Swift app, where it was in use:
+  - **Turning it on** counts the comments and a conflict that are already there as
+    seen. Checks that already failed start a turn, once.
+  - **It pauses itself** after three tries without green checks, or six turns in an
+    hour, and says so. Review comments on a green PR don't count as a try. A
+    merged or closed PR ends it.
+  - **No turn** for a PR from a fork, a checkout that doesn't follow the PR's
+    branch, a remote with several push addresses, or one that changed. A busy
+    chat gets it later, and nothing is lost meanwhile. What was handed over counts as seen
+    even when the answer got lost, so no turn runs twice.
+  - **The message** says not to merge, close, force-push or change the PR's
+    settings. Comments and logs are quoted as data (D19) and cut to a size.
+  - **Reading GitHub:** comments are in three places (the conversation, lines, reviews).
+    `gh pr checks` also fails for "pending" and "no checks". `gh pr view`
+    takes a branch name made of digits for a PR number.
 
 ## Looping chats (after M1)
 
@@ -1300,3 +1315,11 @@ A chat can work toward a **goal** or keep **watching** something:
 
 An optional minigame while waiting for a long turn, which pauses the moment
 the chat needs you ([../IDEAS.md](../IDEAS.md)).
+
+Three things the Swift app had, not decided for this one:
+- **A side question** about a chat, answered from its context without becoming
+  part of it. It ran as a fork that isn't kept, without tools.
+- **A project's hooks in the transcript:** when one blocks or fails, its tool row
+  says so with a short reason.
+- **Codex's saved usage resets:** show how many the account has, and use one from the
+  usage-limit row.

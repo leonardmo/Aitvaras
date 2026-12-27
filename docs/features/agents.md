@@ -55,6 +55,8 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
   - **CLI missing:** show the official install instructions and a Check
     again button.
   - **Signed out:** offer inline sign-in.
+    To build: the message that ran into it goes out by itself after the sign-in,
+    once, and not if the chat or its account changed meanwhile.
   - **Incompatible version:** say so (older than the version the adapter
     was recorded against).
   - The check runs only the CLI's own `--version` and login-status
@@ -222,6 +224,8 @@ title generation, routine review, drafting a proposal, and the like.
   the built-in agent.
 - **The run** asks once, gets one answer, uses no tools, and works in a
   temporary folder that's deleted afterwards.
+  An answer in the wrong shape is a failure, also when the CLI reports success.
+  A finished run is never repeated because saving its usage failed.
 - **Choosing a cloud backend for a job shows what leaves the device**, for
   example "conversation summaries and relevant facts".
 - **Background work on local models is throttled** so the fans stay off: one
@@ -417,6 +421,8 @@ title generation, routine review, drafting a proposal, and the like.
   - **When it runs out,** or the server wants more access than it granted,
     the agent's call returns an error that says the user has to sign in, and
     the server's state becomes "sign in again".
+  - **A tool call that was sent is never sent again** when its answer is lost or
+    the sign-in changes meanwhile: it may have run.
   - **Not possible yet:** services that take only apps registered by hand or
     named by a client ID document, servers on another device or on a private
     address behind a name, and a server with its own `Authorization` header,
