@@ -1084,9 +1084,10 @@ pub(crate) async fn run_subscription<P, F>(
     F: Fn(Vec<P>) + Send + Sync + 'static,
 {
     const RETRY_FIRST: Duration = Duration::from_millis(250);
-    // Chats are what notifications come from. Everything else is only for
+    // Notifications come from chats, and from who asks to use the device,
+    // which its page says. Everything else is only for
     // the screen, and starts over with a fresh Reset when it's back.
-    let always = matches!(spec, ScreenSpec::Chats);
+    let always = matches!(spec, ScreenSpec::Chats | ScreenSpec::Device);
     // Both senders live in `client`, which this task holds.
     let mut rests = client.rests.subscribe();
     let mut nudge = client.nudge.subscribe();

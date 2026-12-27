@@ -2615,6 +2615,90 @@ async fn an_answer_to_an_old_request_counts_for_nothing() {
     assert!(!may(&new, &server).await);
 }
 
+/// The phone in a pocket: a request reaches it while it rests, and nothing
+/// else of the page does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_reaches_a_resting_phone() {
+    let net = MemoryNetwork::new();
+    let (server, user, new) = asking(&net).await;
+    let (on_user, _a) = watch(&user, &server);
+    eventually(async || on_user.row(&new).is_some()).await;
+    user.core.set_resting(true);
+    let id = DeviceId::from_hex(&user.id()).unwrap();
+    let rests = || server.mesh.resting().borrow().contains(&id);
+    eventually(async || rests()).await;
+    let on = new.core.on(&server.id()).unwrap();
+    on.ask_access().await.unwrap();
+    user.says("\u{201c}Phone\u{201d} wants to use Server").await;
+    let asked = on_user.waits(&new).await;
+    assert!(rests(), "still in the pocket");
+    // Answered elsewhere: the phone takes its notification back.
+    server
+        .core
+        .change_access(&new.id(), false, Some(asked), None)
+        .await
+        .unwrap();
+    on_user.shows(&new, |ask| ask.is_none()).await;
+}
+
+/// A no is on the page of the device that asked at once, and so is the end
+/// of a permission.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_device_that_asked_sees_the_answer_at_once() {
+    let net = MemoryNetwork::new();
+    let (server, user, new) = asking(&net).await;
+    let (on_user, _a) = watch(&user, &server);
+    let (on_new, _b) = watch(&new, &server);
+    new.core
+        .on(&server.id())
+        .unwrap()
+        .ask_access()
+        .await
+        .unwrap();
+    let asked = on_user.waits(&new).await;
+    on_new.waits(&new).await;
+    let answer = user.core.on(&server.id()).unwrap();
+    // Well below the 15 s after which a dropped screen starts over.
+    let soon = Duration::from_secs(5);
+    answer
+        .change_access(&new.id(), false, Some(asked))
+        .await
+        .unwrap();
+    let no = on_new.shows(&new, |ask| ask == Some(AccessAsk::TurnedDown));
+    tokio::time::timeout(soon, no).await.unwrap();
+    for allowed in [true, false] {
+        answer.set_access(&new.id(), allowed).await.unwrap();
+        let shown = eventually(async || on_new.row(&new).is_some_and(|r| r.allowed == allowed));
+        tokio::time::timeout(soon, shown).await.unwrap();
+    }
+}
+
+/// Nobody answered for a day: the card on the Mac that was asked goes away
+/// by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_nobody_answered_leaves_the_mac() {
+    let net = MemoryNetwork::new();
+    let (_server, mac, phone) = three(&net).await;
+    let on_mac = Arc::new(Groups::default());
+    let _group = mac.core.subscribe_group(on_mac.clone());
+    phone
+        .core
+        .on(&mac.id())
+        .unwrap()
+        .ask_access()
+        .await
+        .unwrap();
+    let asks = || on_mac.last().map(|group| group.asks.len());
+    eventually(async || asks() == Some(1)).await;
+    mac.clock.advance_ms(aitvaras_store::access::ASK_LASTS_MS);
+    // Any change makes it look at its devices, which it also does each minute.
+    mac.core
+        .set_setting("device.notifications", None, Some("false"), None)
+        .await
+        .unwrap();
+    eventually(async || asks() == Some(0)).await;
+}
+
 /// A device that was removed after it asked, and one that comes back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_removed_devices_request_is_gone() {

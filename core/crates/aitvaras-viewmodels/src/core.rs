@@ -1252,6 +1252,7 @@ async move {
         };
         let listens = self.listen_if_needed().await;
         let told = self.tell_addrs().await;
+        let ended = self.store.write(|ctx| ctx.end_asks()).await;
         let said = self.announce_devices().await;
         settled
             .map(drop)
@@ -1260,6 +1261,7 @@ async move {
             .and(reach)
             .and(listens)
             .and(told)
+            .and(ended.map_err(CoreError::from))
             .and(said)?;
         Ok(waiting)
     }
@@ -2589,7 +2591,7 @@ async move {
             .await?;
         if !allowed && let Some(host) = &mesh.host {
             // What it watches here ends now, not at its next request.
-            host.forget(&id);
+            host.forget_use(&id);
         }
         // It asks for its status again and learns it.
         let client = mesh.client.clone();

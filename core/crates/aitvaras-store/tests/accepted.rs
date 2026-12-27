@@ -699,6 +699,12 @@ fn only_a_devices_own_newest_word_names_it() {
     arrive(&mac, &[called("Travel phone", PHONE, Screen, PHONE, 20)]);
     assert_eq!(shown(PHONE).0, "Travel phone");
 
+    // One by one, and often: they are read in no fixed order.
+    for at_ms in 0..20 {
+        arrive(&mac, &[called("My phone", PHONE, Screen, PHONE, at_ms)]);
+        assert_eq!(shown(PHONE).0, "Travel phone", "after {at_ms}");
+    }
+
     let mut changed = called("Travel phone", PHONE, Screen, PHONE, 30);
     changed.name = "Work Mac".to_owned();
     arrive(

@@ -175,6 +175,21 @@ impl WriteCtx<'_> {
         Ok(true)
     }
 
+    /// Forgets the requests and the noes that no longer count, so that
+    /// every screen takes them away.
+    pub fn end_asks(&mut self) -> Result<(), StoreError> {
+        let now = self.now_ms();
+        let ended = self.conn().execute(
+            "DELETE FROM access_asks \
+             WHERE coalesce(declined_ms, asked_ms) NOT BETWEEN ?1 AND ?2",
+            params![stored((now + 1).saturating_sub(ASK_LASTS_MS)), stored(now)],
+        )?;
+        if ended > 0 {
+            self.changed(Change::Devices);
+        }
+        Ok(())
+    }
+
     /// The requests the user at this device wasn't told about, noted as
     /// told now.
     pub fn asks_to_say(&mut self) -> Result<Vec<String>, StoreError> {
@@ -264,6 +279,34 @@ impl WriteCtx<'_> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// A request holds for a day by this device's clock, also when that was
+    /// set back.
+    #[test]
+    fn a_request_counts_for_a_day_and_never_from_the_future() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::migrate::migrate_to(&mut conn, 44).unwrap();
+        let id = "aa".repeat(32);
+        conn.execute(
+            "INSERT INTO accepted_devices (mesh_id, role) VALUES (?1, 'screen')",
+            [&id],
+        )
+        .unwrap();
+        let asked_ms = 5 * ASK_LASTS_MS;
+        conn.execute(
+            "INSERT INTO access_asks (mesh_id, asked_ms) VALUES (?1, ?2)",
+            params![id, stored(asked_ms)],
+        )
+        .unwrap();
+        let at = |now| ask(&conn, &id, now).unwrap();
+        assert_eq!(at(asked_ms), Some(Ask::Waits { asked_ms }));
+        assert_eq!(
+            at(asked_ms + ASK_LASTS_MS - 1),
+            Some(Ask::Waits { asked_ms })
+        );
+        assert_eq!(at(asked_ms + ASK_LASTS_MS), None);
+        assert_eq!(at(asked_ms - 1), None);
+    }
 
     #[test]
     fn devices_paired_before_the_rule_stay_allowed_and_new_ones_arent() {

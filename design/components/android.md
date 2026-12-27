@@ -377,7 +377,7 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
   (**Connection**). Switched off, notifications stop soon after the user
   leaves the app.
 - Off the screen for 10 seconds, or with the screen dark, the phone rests
-  (D9): only changes of a chat's state reach it. The open screens keep what
+  (D9): only changes of a chat's state and requests to use a device reach it. The open screens keep what
   they show and catch up when the app is back. It looks for its devices
   after a change of network and about every 15 minutes.
 - Android lets the network through to a sleeping phone for a service like
