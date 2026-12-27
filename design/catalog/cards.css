@@ -11,6 +11,8 @@
 .ask-title b { font-size: var(--text-title3); line-height: 20px; font-weight: var(--font-weight-semibold); }
 .ask-title span, .ask-title code { font-size: var(--text-footnote); line-height: 16px; color: var(--color-text-secondary); }
 .ask-title code { font-family: var(--font-mono); background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-title .ask-wants { font-weight: var(--font-weight-medium); }
+.card.ask.risky .ask-wants { color: var(--color-risk-text); }
 .ask-body { padding: 0 16px 14px; display: grid; gap: 10px; }
 .ask-body > p { margin: 0; }
 .ask-body .ask-lead { font-size: var(--text-body); line-height: 20px; }
@@ -23,6 +25,7 @@
 .ask-risk { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: var(--text-footnote); line-height: 16px; font-weight: var(--font-weight-medium); color: var(--color-risk-text); background: var(--color-risk-fill); }
 .ask-note { display: flex; gap: 8px; padding: 8px 12px; margin-top: 6px; border-radius: var(--radius-sm); font-size: var(--text-footnote); line-height: 16px; color: var(--color-text-secondary); background: var(--color-surface-card-well); }
 .ask-cmd .ask-risk { border-radius: 0; }
+.ask-more { padding: 2px 4px; background: var(--color-surface-card-well); }
 
 .ask-changes { display: flex; flex-wrap: wrap; gap: 8px; }
 .ask-change { flex: 1 1 200px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--color-surface-card-well); }

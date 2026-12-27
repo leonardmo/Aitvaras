@@ -13454,10 +13454,15 @@ public struct TurnActivity: Equatable, Hashable {
      */
     public var commands: UInt32
     /**
-     * What deserved a second look (D30, D33): one line per call that ran
-     * with a warning.
+     * What needs a look (D30, D33): a call the reviewer would have stopped,
+     * and commands with a warning that failed.
      */
     public var alerts: [String]
+    /**
+     * The other commands with a warning, counted in one line: "2 commands
+     * deleted files, 1 ran on another computer".
+     */
+    public var warned: String?
     /**
      * Memories it saved, changed or moved to the trash.
      */
@@ -13512,9 +13517,13 @@ public struct TurnActivity: Equatable, Hashable {
          * Commands it ran.
          */commands: UInt32 = UInt32(0), 
         /**
-         * What deserved a second look (D30, D33): one line per call that ran
-         * with a warning.
+         * What needs a look (D30, D33): a call the reviewer would have stopped,
+         * and commands with a warning that failed.
          */alerts: [String] = [], 
+        /**
+         * The other commands with a warning, counted in one line: "2 commands
+         * deleted files, 1 ran on another computer".
+         */warned: String? = nil, 
         /**
          * Memories it saved, changed or moved to the trash.
          */memories: UInt32 = UInt32(0), 
@@ -13538,6 +13547,7 @@ public struct TurnActivity: Equatable, Hashable {
         self.checks = checks
         self.commands = commands
         self.alerts = alerts
+        self.warned = warned
         self.memories = memories
         self.stuck = stuck
     }
@@ -13575,6 +13585,7 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
                 checks: FfiConverterSequenceTypeCheckResult.read(from: &buf), 
                 commands: FfiConverterUInt32.read(from: &buf), 
                 alerts: FfiConverterSequenceString.read(from: &buf), 
+                warned: FfiConverterOptionString.read(from: &buf), 
                 memories: FfiConverterUInt32.read(from: &buf), 
                 stuck: FfiConverterOptionTypeTurnStuck.read(from: &buf)
         )
@@ -13598,6 +13609,7 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
         FfiConverterSequenceTypeCheckResult.write(value.checks, into: &buf)
         FfiConverterUInt32.write(value.commands, into: &buf)
         FfiConverterSequenceString.write(value.alerts, into: &buf)
+        FfiConverterOptionString.write(value.warned, into: &buf)
         FfiConverterUInt32.write(value.memories, into: &buf)
         FfiConverterOptionTypeTurnStuck.write(value.stuck, into: &buf)
     }

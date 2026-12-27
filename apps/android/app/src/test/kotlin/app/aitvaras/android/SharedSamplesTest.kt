@@ -201,7 +201,7 @@ class SharedSamplesTest {
         val failed = turn(TurnPhase.FINISHED, narration = "Finished: The change is in, but one test still fails.").copy(
             changes = (1..6).map { FileChange("src/module_$it/very_long_file_name_$it.rs", 10u, 2u) }, files = 6u,
             checks = listOf(CheckResult("cargo clippy", null), CheckResult("cargo test", false)),
-            alerts = listOf("rm -rf target: Deletes files"), commands = 1u, memories = 1u,
+            alerts = listOf("1 command with a warning failed: Deletes files"), warned = "2 commands ran on another computer", commands = 3u, memories = 1u,
         )
         return mapOf(
             "activity-working" to { TurnPanel(turn(TurnPhase.WORKING, entries = entries + running), starts = true) },
@@ -273,6 +273,10 @@ class SharedSamplesTest {
             "cards-risky" to request(
                 "Bash", """{"command":"rm -rf target && git push --force","description":"Clean up and publish the branch"}""",
                 listOf("Deletes files", "Rewrites git history"),
+            ),
+            "cards-long" to request(
+                "Bash", """{"command":"ssh build.example 'cd site\nnpm ci\nnpm run build\nnpm test\nrm -r old-site'","description":"Build the site where it will run"}""",
+                listOf("Deletes files", "Runs on another computer: build.example"),
             ),
             "cards-outside-sandbox" to request("run_outside_sandbox", """{"command":"npm install","reason":"The tests need the network"}""", always = false),
             "cards-stopped-by-reviewer" to request(

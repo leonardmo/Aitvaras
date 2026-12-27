@@ -67,6 +67,14 @@ Notable changes per release. The format follows
 - The Auto reviewer reads actions of up to 60,000 bytes (8,000 characters
   before). A longer one comes to you with a note instead of "The reviewer
   stopped this", and its card shows the whole call.
+- A card for a command starts with the agent's reason, marked as the agent's own
+  words that nobody checked. Long commands show their first three lines, with
+  **Show all**; what makes a command risky always shows.
+- The summary of a finished turn counts commands with a warning in one quiet
+  line and no longer lists them. Red is only what the reviewer would have
+  stopped, and a command with a warning that failed.
+- A command that runs over `ssh` says "Runs on another computer", with its name
+  when the command is a plain `ssh host …`, instead of "Works outside the project folder".
 
 ### Fixed
 
@@ -83,6 +91,9 @@ Notable changes per release. The format follows
 - A configuration proposal you accepted or declined goes away and stays gone.
 - The agent's closing sentence shows once and in full.
 - Web searches and other tool calls show in plain words instead of JSON.
+- "Always allow" showed on cards that ask every time, where it did nothing. It
+  no longer does, and what such clicks stored is removed from Settings,
+  Permissions.
 
 ### Security
 

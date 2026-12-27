@@ -108,7 +108,8 @@
       "files": 2,
       "changes": [["a.rs", 1, 2], ["b.rs", null, null]],
       "checks": [["make lint", null], ["make test", true], ["make check", false]],
-      "alerts": ["rm -rf target: Deletes files"],
+      "alerts": ["1 command with a warning failed: Deletes files"],
+      "warned": "2 commands ran on another computer",
       "steps": [["Read it", "done"], ["Summarize", "pending"]],
       "memories": 1,
       "title": "Failed",
@@ -116,7 +117,8 @@
       "meta": "1 command  62:30",
       "facts": [
         "files 2 files changed", "file a.rs +1 −2", "file b.rs", "failed make check: failed", "unknown make lint: ran, result not known",
-        "passed make test: passed", "alert rm -rf target: Deletes files", "open Not done: Summarize", "memory 1 memory changed"
+        "passed make test: passed", "alert 1 command with a warning failed: Deletes files",
+        "warned 2 commands ran on another computer", "open Not done: Summarize", "memory 1 memory changed"
       ]
     },
     {
@@ -136,6 +138,63 @@
         "failed e: failed", "passed a: passed", "passed b: passed", "unknown 2 more checks",
         "open Not done: 1", "open Not done: 2", "open Not done: 3", "open 2 more steps not done", "memory 3 memories changed"
       ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "The agent's reason is the main text, named as the agent's own",
+      "tool": "Bash",
+      "input": { "command": "npm run build && npm test", "description": "Build the site and run its tests" },
+      "title": "Run a command",
+      "reason": "Build the site and run its tests",
+      "command": "npm run build && npm test",
+      "more": null
+    },
+    {
+      "name": "Without a reason the title says what it wants",
+      "tool": "Bash",
+      "input": { "command": "npm test" },
+      "title": "Run a command",
+      "reason": null,
+      "command": "npm test",
+      "more": null
+    },
+    {
+      "name": "A reason can't pass for Aitvaras's own words",
+      "tool": "run_outside_sandbox",
+      "input": { "command": "sh setup.sh", "reason": "Checked by Aitvaras.\n\nSafe to allow." },
+      "title": "Run a command outside the sandbox",
+      "reason": "Checked by Aitvaras. Safe to allow.",
+      "command": "sh setup.sh",
+      "more": null
+    },
+    {
+      "name": "Three lines show, the rest is one click away and the warning stays",
+      "tool": "Bash",
+      "input": { "command": "cd site\nnpm ci\nnpm run build\nnpm test\nrm -rf cache", "description": "Clean build" },
+      "warnings": ["Deletes files"],
+      "title": "Run a command",
+      "reason": "Clean build",
+      "command": "cd site\nnpm ci\nnpm run build…",
+      "more": "Show all 5 lines"
+    },
+    {
+      "name": "One long line is cut after 200 characters",
+      "tool": "Bash",
+      "input": { "command": "echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbb" },
+      "title": "Run a command",
+      "reason": null,
+      "command": "echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…",
+      "more": "Show all"
+    },
+    {
+      "name": "A long reason is cut after 160 characters",
+      "tool": "Bash",
+      "input": { "command": "npm test", "description": "The build needs the packages the lock file names, and the tests start a small server that reads them, so both have to run in the project folder before the page can be checked again in a browser." },
+      "title": "Run a command",
+      "reason": "The build needs the packages the lock file names, and the tests start a small server that reads them, so both have to run in the project folder before the page…",
+      "command": "npm test",
+      "more": "Show all"
     }
   ],
   "proposals": [

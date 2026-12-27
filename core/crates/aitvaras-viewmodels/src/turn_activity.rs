@@ -18,10 +18,10 @@ use aitvaras_store::chats::StoredRow;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::approvals::labels;
 use crate::transcript::{ToolRowState, label, one_line};
 use crate::turn_facts::{self, Check, CheckResult, FileChange, Lines};
 use crate::window::Range;
+use aitvaras_model::CommandWarning;
 
 /// Entries sent per panel, the newest.
 const MAX_ENTRIES: usize = 200;
@@ -167,11 +167,16 @@ pub struct TurnActivity {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default = 0))]
     pub commands: u32,
-    /// What deserved a second look (D30, D33): one line per call that ran
-    /// with a warning.
+    /// What needs a look (D30, D33): a call the reviewer would have stopped,
+    /// and commands with a warning that failed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default = []))]
     pub alerts: Vec<String>,
+    /// The other commands with a warning, counted in one line: "2 commands
+    /// deleted files, 1 ran on another computer".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub warned: Option<String>,
     /// Memories it saved, changed or moved to the trash.
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default = 0))]
@@ -252,7 +257,8 @@ struct Call {
     /// Stays a row of its own on a screen without a list of details: a
     /// warning (D30) or a memory operation.
     visible: bool,
-    alert: Option<String>,
+    warnings: Vec<CommandWarning>,
+    flagged: Option<String>,
     checks: Vec<Check>,
     /// The folder its command left Claude's shell in.
     moved_to: Option<String>,
@@ -260,6 +266,66 @@ struct Call {
     went_back: bool,
     /// It changed a memory.
     remembers: bool,
+}
+
+/// A turn's commands with a warning, counted for its summary.
+#[derive(Default)]
+struct Warned {
+    ran: BTreeMap<CommandWarning, u32>,
+    failed: u32,
+    failed_kinds: BTreeSet<CommandWarning>,
+}
+
+impl Warned {
+    fn add(&mut self, warnings: &[CommandWarning], failed: bool) {
+        if warnings.is_empty() {
+            return;
+        }
+        let kinds: BTreeSet<_> = warnings.iter().map(CommandWarning::kind).collect();
+        if failed {
+            self.failed += 1;
+            self.failed_kinds.extend(kinds);
+        } else {
+            for kind in kinds {
+                *self.ran.entry(kind).or_default() += 1;
+            }
+        }
+    }
+
+    fn ran(&self) -> Option<String> {
+        let mut first = true;
+        let mut noun = |count: u32| match (std::mem::take(&mut first), count) {
+            (false, _) => "",
+            (true, 1) => " command",
+            (true, _) => " commands",
+        };
+        let parts: Vec<_> = self
+            .ran
+            .iter()
+            .map(|(kind, count)| format!("{count}{} {}", noun(*count), kind.past()))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
+    fn failed(&self) -> Option<String> {
+        let noun = if self.failed == 1 {
+            "command"
+        } else {
+            "commands"
+        };
+        let labels: Vec<_> = self
+            .failed_kinds
+            .iter()
+            .map(CommandWarning::label)
+            .collect();
+        (self.failed > 0).then(|| {
+            format!(
+                "{} {noun} with a warning failed: {}",
+                self.failed,
+                labels.join(", ")
+            )
+        })
+    }
 }
 
 /// One file of an edit.
@@ -624,6 +690,7 @@ impl Turn<'_> {
         let mut folder: Option<String> = None;
         let (mut commands, mut memories) = (0u32, 0u32);
         let mut alerts = Vec::new();
+        let mut warned = Warned::default();
         let mut narration = None;
         let mut waited = 0;
         let mut waiting_since = None;
@@ -716,8 +783,17 @@ impl Turn<'_> {
                             .any(|tool| call.name.eq_ignore_ascii_case(tool));
                     commands += u32::from(ran && command);
                     memories += u32::from(call.remembers && call.state == ToolRowState::Succeeded);
-                    if ran && alerts.len() < MAX_FACTS {
-                        alerts.extend(call.alert.clone());
+                    if ran {
+                        // One line per call: the reviewer's says more.
+                        match &call.flagged {
+                            Some(why) if alerts.len() < MAX_FACTS => {
+                                alerts.push(format!("The reviewer would have stopped this: {why}"))
+                            }
+                            Some(_) => {}
+                            None => {
+                                warned.add(&call.warnings, call.state == ToolRowState::Failed);
+                            }
+                        }
                     }
                     entries.push(ActivityEntry {
                         seq: *seq,
@@ -776,6 +852,7 @@ impl Turn<'_> {
                 | Brief::Other => {}
             }
         }
+        alerts.extend(warned.failed());
         let file_count = u32::try_from(files.len()).unwrap_or(u32::MAX);
         files.truncate(MAX_FACTS);
         let mut checks = turn_facts::shown(&checks);
@@ -832,6 +909,7 @@ impl Turn<'_> {
                 checks,
                 commands,
                 alerts,
+                warned: warned.ran(),
                 memories,
                 stuck: now
                     .filter(|_| phase == TurnPhase::Working)
@@ -1006,13 +1084,6 @@ fn brief(row: Row) -> Brief {
                 // Not over, or it never ran.
                 _ => Vec::new(),
             };
-            let alert = flagged
-                .as_ref()
-                .map(|why| format!("The reviewer would have stopped this: {why}"))
-                .or_else(|| {
-                    let labels = labels(&warnings).join(", ");
-                    (!labels.is_empty()).then(|| format!("{labels}: {text}"))
-                });
             let memory = is_memory_call(&name, &input);
             let called = format!("{name} {} {}", input["name"], input["tool"]);
             Brief::Call(Call {
@@ -1024,7 +1095,8 @@ fn brief(row: Row) -> Brief {
                 detail,
                 result,
                 visible: !warnings.is_empty() || flagged.is_some() || memory,
-                alert,
+                warnings,
+                flagged,
                 checks,
                 moved_to: Some(())
                     .filter(|()| kind == ActivityKind::Terminal)
@@ -1949,6 +2021,8 @@ mod tests {
         };
         let mut warned = tool("Bash", "succeeded", "scp a b:");
         warned["flagged"] = json!("It copies the database.");
+        // Its red line says it all: not counted again.
+        warned["warnings"] = json!(["sends_data"]);
         let mut looks_risky = tool("Bash", "succeeded", "rm -rf build");
         looks_risky["warnings"] = json!(["deletes_files"]);
         let mut goes_on = tool("Bash", "succeeded", "make check");
@@ -2001,10 +2075,51 @@ mod tests {
         assert_eq!((panel.commands, panel.memories), (5, 1));
         assert_eq!(
             panel.alerts,
-            [
-                "Deletes files: rm -rf build",
-                "The reviewer would have stopped this: It copies the database."
-            ]
+            ["The reviewer would have stopped this: It copies the database."]
+        );
+        assert_eq!(panel.warned.as_deref(), Some("1 command deleted files"));
+    }
+
+    /// The summary counts the commands with a warning and never shows them;
+    /// only one that failed stands out.
+    #[test]
+    fn commands_with_a_warning_are_counted_not_listed() {
+        let run = |state: &str, warnings: Value| {
+            let mut row = tool("Bash", state, "ssh build.example 'rm -r /srv/old'");
+            row["warnings"] = warnings;
+            row
+        };
+        let facts = |rows: &[Value]| {
+            let rows: Vec<_> = std::iter::once(user())
+                .chain(rows.iter().cloned())
+                .collect();
+            let panel = place(&rows, false)[&1].activity.clone().unwrap();
+            (panel.warned, panel.alerts)
+        };
+        let remote = json!(["other_computer build.example"]);
+        let both = json!(["deletes_files", "other_computer other.example"]);
+        assert_eq!(
+            facts(&[
+                run("succeeded", remote.clone()),
+                run("succeeded", both.clone()),
+                run("succeeded", json!([])),
+            ]),
+            (
+                Some("1 command deleted files, 2 ran on another computer".into()),
+                vec![]
+            )
+        );
+        let mut denied = run("failed", both.clone());
+        denied["state"] = json!({"denied": {"reason": "no"}});
+        assert_eq!(
+            facts(&[run("succeeded", json!([])), run("failed", both), denied]),
+            (
+                None,
+                vec![
+                    "1 command with a warning failed: Deletes files, Runs on another computer"
+                        .to_owned()
+                ]
+            )
         );
     }
 

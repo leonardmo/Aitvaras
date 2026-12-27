@@ -6,7 +6,7 @@ import uniffi.aitvaras_viewmodels.TurnActivity
 
 /** A line of a turn's summary (activity-panel.md, "Summary"), the same as the Mac's `TurnSummary.Fact`. */
 data class Fact(val kind: Kind, val text: String, val added: UInt? = null, val removed: UInt? = null) {
-    enum class Kind { FILES, FILE, PASSED, FAILED, UNKNOWN, ALERT, OPEN, MEMORY }
+    enum class Kind { FILES, FILE, PASSED, FAILED, UNKNOWN, ALERT, WARNED, OPEN, MEMORY }
 }
 
 object TurnFacts {
@@ -14,7 +14,9 @@ object TurnFacts {
     private const val MOST = 4
 
     fun of(activity: TurnActivity): List<Fact> = files(activity) + checks(activity) +
-        cut(activity.alerts.map { Fact(Fact.Kind.ALERT, it) }, Fact(Fact.Kind.ALERT, "with a warning")) +
+        cut(activity.alerts.map { Fact(Fact.Kind.ALERT, it) }, Fact(Fact.Kind.ALERT, "need a look")) +
+        // Allowed by the user, so counted in one quiet line; which ones is in the details.
+        listOfNotNull(activity.warned?.let { Fact(Fact.Kind.WARNED, it) }) +
         cut(
             activity.steps.filter { it.state != ActivityStepState.DONE }.map { Fact(Fact.Kind.OPEN, "Not done: ${it.text}") },
             Fact(Fact.Kind.OPEN, "steps not done"),

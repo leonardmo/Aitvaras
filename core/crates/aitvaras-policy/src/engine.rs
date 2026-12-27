@@ -635,7 +635,8 @@ impl Engine {
             _ => {}
         }
         // The reviewer, where the rule uses its verdict (D33).
-        let mut blocked = (mode == Mode::Auto).then(|| tool.unreviewed()).flatten();
+        // A call too long to check says so in every mode.
+        let mut blocked = tool.unreviewed();
         // A released call isn't reviewed: its answer is taken already.
         let review =
             match reviewer.filter(|_| !released && reviews(mode, definition.risk, always_asks)) {
@@ -697,7 +698,7 @@ impl Engine {
                     detail: serde_json::to_string_pretty(&call.input).unwrap_or_default(),
                     warnings,
                     blocked,
-                    once_only: stricter || left_outside,
+                    once_only: stricter || left_outside || !tool.remembers(),
                     provenance,
                     created_ms: self.store.now_ms(),
                     state: CardState::Pending,
@@ -1107,7 +1108,7 @@ fn log_once(ctx: &mut WriteCtx<'_>, entry: NewActivity) -> Result<bool, StoreErr
 fn labels(warnings: &[CommandWarning]) -> Vec<String> {
     warnings
         .iter()
-        .map(|warning| warning.label().to_owned())
+        .map(|warning| warning.label().into_owned())
         .collect()
 }
 

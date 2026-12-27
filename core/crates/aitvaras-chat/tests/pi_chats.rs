@@ -286,8 +286,13 @@ async fn a_compound_command_needs_every_part_on_the_list() {
     ask(&pi, "one", "bash", json!({ "command": both }));
     let card = s.pending_card().await;
     assert_eq!(AllowedCommand::from_tool(&card.tool), None);
+    // No entry would let both run, so there is nothing to allow for good.
+    assert!(matches!(
+        s.engine.approve(card.id, ApprovalScope::Project).await,
+        Err(aitvaras_policy::DecisionError::OnceOnly)
+    ));
     s.engine
-        .approve(card.id, ApprovalScope::Project)
+        .approve(card.id, ApprovalScope::Once)
         .await
         .unwrap();
     answered(&pi, 0).await;
@@ -302,7 +307,7 @@ async fn a_compound_command_needs_every_part_on_the_list() {
         .approve(card.id, ApprovalScope::Project)
         .await
         .unwrap();
-    s.wait_until("both entries", |s| (grants(s).len() == 3).then_some(()))
+    s.wait_until("both entries", |s| (grants(s).len() == 2).then_some(()))
         .await;
     answered(&pi, 3).await;
     assert!(runs(&s, &pi, both).await);
@@ -962,5 +967,42 @@ async fn an_unnamed_model_is_asked_for_and_never_in_the_cloud() {
         assert_eq!(s.chat(named).model, last);
         let unnamed = start(None).await.unwrap();
         assert_eq!(s.chat(unnamed).model, expected);
+    }
+}
+
+/// #563: entries stored by a click that never did anything are gone after a
+/// start, so nothing a later version allows can bring them back. The ones
+/// that work stay, also a second time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_turns_off_entries_that_do_nothing() {
+    let s = setup(Arc::new(FakeLauncher::default())).await;
+    let listed = |command: &str| {
+        AllowedCommand {
+            command: command.into(),
+            folder: "/work/site".into(),
+        }
+        .grant(ProjectId::GENERAL)
+    };
+    let named = |tool: &str| Grant {
+        tool: tool.into(),
+        ..listed("x")
+    };
+    let useless = [named("pi.bash"), named("pi.powershell"), listed("rm a")];
+    let works = [listed("npm test"), named("claude.Bash"), named("pi.write")];
+    let all = [useless.clone(), works.clone()].concat();
+    s.store
+        .write(move |ctx| {
+            for grant in &all {
+                ctx.set_grant(grant, true)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        s.service.recover().await.unwrap();
+        let left = grants(&s);
+        assert_eq!(left.len(), works.len());
+        assert!(works.iter().all(|grant| left.contains(grant)));
     }
 }

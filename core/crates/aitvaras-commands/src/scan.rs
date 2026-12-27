@@ -3,10 +3,11 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use aitvaras_model::CommandWarning;
+use aitvaras_model::{CommandWarning, Computer};
 use tree_sitter::{Node, Parser};
 
 use crate::place::Place;
+use crate::ssh;
 use crate::words::{self, Known, Word, children, descendants, program, stripped, text};
 
 /// How deep scripts in scripts (`sh -c "sh -c …"`) are followed.
@@ -23,6 +24,12 @@ pub(crate) struct Scan<'a> {
     /// Files this command downloaded so far.
     downloads: BTreeSet<PathBuf>,
     found: BTreeSet<CommandWarning>,
+    /// The computer the whole command goes to, if that is certain.
+    host: Option<String>,
+    /// It runs on another computer: once, or in a way that has no name.
+    on_other: Option<Computer>,
+    /// Inside a command another computer runs.
+    pub(crate) elsewhere: bool,
     /// It does something on D30's fixed list, which always asks in Auto.
     pub(crate) always_asks: bool,
     depth: usize,
@@ -53,12 +60,15 @@ enum Step<'t> {
 }
 
 impl<'a> Scan<'a> {
-    pub(crate) fn new(place: &'a Place) -> Self {
+    pub(crate) fn new(place: &'a Place, host: Option<String>) -> Self {
         Scan {
             place,
             cwd: place.start(),
             downloads: BTreeSet::new(),
             found: BTreeSet::new(),
+            host,
+            on_other: None,
+            elsewhere: false,
             always_asks: false,
             depth: 0,
             programs: 0,
@@ -75,6 +85,9 @@ impl<'a> Scan<'a> {
             self.warn(CommandWarning::OutsideProject);
         }
         self.script(command);
+        if let Some(computer) = self.on_other.take() {
+            self.found.insert(CommandWarning::OtherComputer(computer));
+        }
         Found {
             warnings: self.found.into_iter().collect(),
             cwd: self.cwd,
@@ -82,7 +95,31 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// Counts an `ssh` call, before what it runs. Returns what `elsewhere`
+    /// was.
+    pub(crate) fn enter_ssh(&mut self) -> bool {
+        let before = self.elsewhere;
+        // Taken by the first call: one inside it is another.
+        let host = self.host.take();
+        if host.as_deref().is_some_and(ssh::is_here) {
+            self.warn(CommandWarning::OutsideProject);
+            return before;
+        }
+        self.elsewhere = true;
+        if self.place.folder.is_some() {
+            self.on_other = Some(match self.on_other {
+                None => Computer::new(host.as_deref()),
+                Some(_) => Computer::default(),
+            });
+        }
+        before
+    }
+
     pub(crate) fn warn(&mut self, warning: CommandWarning) {
+        // Files a command on another computer touches aren't this one's.
+        if self.elsewhere && warning == CommandWarning::OutsideProject {
+            return;
+        }
         self.found.insert(warning);
     }
 

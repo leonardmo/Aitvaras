@@ -181,12 +181,7 @@ fn definition(name: &str, title: &str, description: &str, risk: Risk) -> ToolDef
     }
 }
 
-pub(super) fn tools(
-    store: &Store,
-    git: &Arc<Git>,
-    forge: &Arc<Mutex<Forge>>,
-    launch_folders: &LaunchFolders,
-) -> Vec<Arc<dyn Tool>> {
+pub(super) fn definitions() -> [ToolDefinition; 4] {
     [
         definition(
             COMMIT_TOOL,
@@ -214,17 +209,26 @@ pub(super) fn tools(
             Risk::Confirmable,
         ),
     ]
-    .into_iter()
-    .map(|definition| {
-        Arc::new(ChangesTool {
-            definition,
-            store: store.clone(),
-            git: Arc::clone(git),
-            forge: Arc::clone(forge),
-            launch_folders: Arc::clone(launch_folders),
-        }) as Arc<dyn Tool>
-    })
-    .collect()
+}
+
+pub(super) fn tools(
+    store: &Store,
+    git: &Arc<Git>,
+    forge: &Arc<Mutex<Forge>>,
+    launch_folders: &LaunchFolders,
+) -> Vec<Arc<dyn Tool>> {
+    definitions()
+        .into_iter()
+        .map(|definition| {
+            Arc::new(ChangesTool {
+                definition,
+                store: store.clone(),
+                git: Arc::clone(git),
+                forge: Arc::clone(forge),
+                launch_folders: Arc::clone(launch_folders),
+            }) as Arc<dyn Tool>
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]

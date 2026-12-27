@@ -22,7 +22,7 @@ class RequestContentTest {
         val content = request("Bash", """{"command":"npm test","description":"Run the tests","dangerouslyDisableSandbox":true}""")
         assertEquals("Run a command", content.title)
         assertEquals("npm test", content.command)
-        assertEquals("Run the tests", content.reason)
+        assertEquals("Run the tests", content.said)
         assertEquals("dangerouslyDisableSandbox: true", content.detail)
         assertFalse(content.risky)
     }
@@ -50,7 +50,7 @@ class RequestContentTest {
         val content = request(title, listOf("a.example.org"))
         assertEquals("Run a command with access to a.example.org", content.title)
         assertEquals("curl -O https://a.example.org/x", content.command)
-        assertEquals("The data set", content.reason)
+        assertEquals("The data set", content.said)
         assertTrue(content.detail!!.startsWith("hosts: "))
         assertEquals("Always allow this host", content.always)
         assertFalse(content.risky)
