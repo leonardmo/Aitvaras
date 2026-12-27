@@ -126,6 +126,29 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "agentCopies",
+      "look": true
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "updateAgent",
+      "agent": "claudeCode",
+      "to": "newest"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "updateAgent",
+      "agent": "codex",
+      "to": "previous"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "addAgent",
       "agent": "codex",
       "name": "Work"

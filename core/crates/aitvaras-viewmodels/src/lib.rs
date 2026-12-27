@@ -59,6 +59,7 @@ pub mod transcript;
 pub mod turn_activity;
 mod turn_facts;
 pub mod turn_flow;
+pub mod updates;
 pub mod usage;
 pub mod web_search;
 mod window;
@@ -156,6 +157,7 @@ pub use turn_flow::{
     HandoverChoice, QueuedMessage, ReturnedMessage, SendTiming, StopActions, TurnAction,
     UsageLimitOptions,
 };
+pub use updates::{AgentCopy, UPDATE_TOOL, UpdateStep, UpdateTo};
 pub use usage::{AgentUsage, UsageLimitView, UsageListener, UsagePatch, capsule_limits};
 pub use web_search::{
     SearchServiceChoice, SearchServiceKind, WEB_SEARCH_SERVICE_TOOL, WebSearchInput,

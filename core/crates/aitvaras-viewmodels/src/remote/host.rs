@@ -881,6 +881,12 @@ impl ScreenHost {
                     card: request.card,
                 }
             }
+            Action::AgentCopies { look } => Reply::AgentCopies {
+                copies: core.agent_copies(look).await,
+            },
+            Action::UpdateAgent { agent, to } => Reply::Created {
+                id: core.ask_update(from.to_hex(), agent, to).await?,
+            },
             Action::AddAgent { agent, name } => {
                 core.add_agent(agent, &name, Some(&from)).await?;
                 Reply::Done

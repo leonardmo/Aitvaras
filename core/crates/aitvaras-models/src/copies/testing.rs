@@ -125,3 +125,36 @@ impl Default for Signer {
         Self::new()
     }
 }
+
+/// A test every copy passes, and a code check that finds every program
+/// genuine: for tests of what is around an update.
+#[derive(Debug, Default)]
+pub struct Passes;
+
+#[async_trait::async_trait]
+impl super::Trial for Passes {
+    async fn starts(
+        &self,
+        _cli: super::Cli,
+        _program: &std::path::Path,
+        _version: &Version,
+    ) -> Result<(), super::TrialFailed> {
+        Ok(())
+    }
+
+    async fn all(
+        &self,
+        _cli: super::Cli,
+        _program: &std::path::Path,
+        _version: &Version,
+        _step: &(dyn Fn(super::Step) + Send + Sync),
+    ) -> Result<(), super::TrialFailed> {
+        Ok(())
+    }
+}
+
+impl super::code::CodeCheck for Passes {
+    fn genuine(&self, _cli: super::Cli, _program: &std::path::Path) -> Result<(), String> {
+        Ok(())
+    }
+}
