@@ -955,6 +955,50 @@ fn words_after_a_redirect_count() {
         );
         assert_eq!(needs_allowed(command, &place()), None, "{command}");
     }
+    // Only the strict reading finds this `ssh`.
+    assert_eq!(
+        warnings(
+            "true; timeout 5 2>/dev/null ssh -F cfg evil.example x",
+            &place()
+        )
+        .len(),
+        1
+    );
+    // Behind the start of a here-document, the next command is its own: the
+    // body is still the first one's.
+    for command in [
+        "bash <<'EOF'; echo \"exit $?\"\ngit push --force\nEOF",
+        "sudo bash <<'EOF' & wait\ngit push -f\nEOF",
+        "cat <<'EOF' | bash 2>&1; echo $?\ngit push -f\nEOF",
+        "bash <<'EOF' 2>&1; echo $?\ngit push -f\nEOF",
+        "bash 2>&1 <<'EOF'; echo $?\ngit push -f\nEOF",
+        // And so is what it does itself.
+        "git commit -F - <<'EOF'; git push --force\nmsg\nEOF",
+        "git commit -F - <<'EOF' 2>&-; git push --force\nmsg\nEOF",
+        "git commit -F - <<'EOF' 2>&1; git push --force | cat\nmsg\nEOF",
+        "git commit -F - <<'EOF' && git push --force\nmsg\nEOF",
+    ] {
+        assert!(always_asks(command, &place()), "{command}");
+        assert_eq!(needs_allowed(command, &place()), None, "{command}");
+    }
+    assert!(
+        warnings("bash <<'EOF'; ls\nrm -rf b\nEOF", &place())
+            .contains(&CommandWarning::DeletesFiles)
+    );
+    assert!(
+        warnings("nohup <<'EOF' >out rm -rf b\nx\nEOF", &place())
+            .contains(&CommandWarning::DeletesFiles)
+    );
+    assert!(!always_asks(
+        "git push origin main <<'EOF'; rm -f log\nEOF",
+        &place()
+    ));
+    for command in [
+        "curl -s localhost:3000/api -d @- <<'EOF'; echo\n{}\nEOF",
+        "cat <<'EOF' >out 2>&1; echo -rf\nrm b\nEOF",
+    ] {
+        assert_eq!(warnings(command, &place()), [], "{command}");
+    }
     // What follows belongs to the next command.
     assert_eq!(warnings("echo rm >/dev/null; echo -rf build", &place()), []);
 }

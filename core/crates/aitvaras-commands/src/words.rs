@@ -1,5 +1,6 @@
 //! A command's words, as the shell would pass them on.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use tree_sitter::Node;
@@ -62,53 +63,117 @@ pub(crate) fn descendants<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> 
 
 /// The words of a `command` node: its name, then its arguments.
 pub(crate) fn of_command(command: Node<'_>, source: &str, known: &Known<'_>) -> Vec<Word> {
-    let mut words = shallow(command, source, known, word);
-    words.extend(late(command, source, known));
-    words
+    shallow(command, source, known, word)
 }
 
-/// Words that follow a redirect (`rm 2>/dev/null -rf x`): the program's, but
-/// the grammar puts them into the redirect.
-fn late(command: Node<'_>, source: &str, known: &Known<'_>) -> Vec<Word> {
-    let mut words = Vec::new();
-    let mut node = command;
-    // A redirect behind several commands is the last one's.
-    while let Some(parent) = node.parent() {
-        match parent.kind() {
-            "redirected_statement" => {
-                let body = parent.child_by_field_name("body");
-                if body.is_none_or(|body| body.end_byte() != node.end_byte()) {
+/// Words that follow a redirect (`rm 2>/dev/null -rf x`), by the `command`
+/// node they belong to: they are the program's, but the grammar puts them into
+/// the redirect. Found once for the whole tree, so long input stays cheap.
+pub(crate) fn late(root: Node<'_>, source: &str, known: &Known<'_>) -> HashMap<usize, Vec<Word>> {
+    let mut found: HashMap<usize, Vec<Word>> = HashMap::new();
+    let mut open = vec![root];
+    while let Some(node) = open.pop() {
+        let below = children(node);
+        if node.kind() == "redirected_statement"
+            && let Some(command) = last_command(node)
+        {
+            let mut words = Vec::new();
+            for redirect in &below {
+                if matches!(redirect.kind(), "file_redirect" | "heredoc_redirect")
+                    && !after_redirect(*redirect, source, known, &mut words)
+                {
                     break;
                 }
-                for redirect in children(parent) {
-                    let (field, own) = match redirect.kind() {
-                        "file_redirect" => ("destination", 1),
-                        "heredoc_redirect" => ("argument", 0),
-                        _ => continue,
-                    };
-                    let mut cursor = redirect.walk();
-                    let mut found = redirect.children_by_field_name(field, &mut cursor);
-                    for to in found.by_ref().take(own) {
-                        // `2>&-rm`: closed, then a word.
-                        if text(redirect, source).contains('&')
-                            && let Some(rest) = text(to, source).strip_prefix('-')
-                            && !rest.is_empty()
-                        {
-                            words.push(Word {
-                                text: rest.to_owned(),
-                                ..Word::default()
-                            });
-                        }
-                    }
-                    words.extend(found.map(|late| word(late, source, known)));
+            }
+            if !words.is_empty() {
+                // An outer redirect comes first here, but later in the text.
+                let entry = found.entry(command.id()).or_default();
+                words.append(entry);
+                *entry = words;
+            }
+        }
+        open.extend(below);
+    }
+    found
+}
+
+/// The command a redirect behind `node` belongs to: the last one.
+fn last_command(node: Node<'_>) -> Option<Node<'_>> {
+    let mut node = node;
+    loop {
+        node = match node.kind() {
+            "command" => return Some(node),
+            "redirected_statement" => node.child_by_field_name("body")?,
+            "pipeline" | "list" | "negated_command" => children(node).pop()?,
+            _ => return None,
+        };
+    }
+}
+
+/// Adds the words in a redirect that are the program's. `false` where another
+/// command begins.
+fn after_redirect(
+    redirect: Node<'_>,
+    source: &str,
+    known: &Known<'_>,
+    words: &mut Vec<Word>,
+) -> bool {
+    let file = redirect.kind() == "file_redirect";
+    let mut to = file;
+    let mut cursor = redirect.walk();
+    for child in redirect.children(&mut cursor) {
+        match child.kind() {
+            "ERROR" if is_separator(child, source) => return false,
+            "&&" | "||" | "|" | "|&" | "pipeline" | "list" | "command" => return false,
+            "file_redirect" => {
+                if !after_redirect(child, source, known, words) {
+                    return false;
                 }
             }
-            "pipeline" | "list" | "negated_command" if parent.end_byte() == node.end_byte() => {}
-            _ => break,
+            "ERROR"
+            | "file_descriptor"
+            | "heredoc_start"
+            | "heredoc_body"
+            | "heredoc_end"
+            | "herestring_redirect" => {}
+            _ if !child.is_named() => {}
+            _ if std::mem::take(&mut to) => {
+                // `2>&-rm`: closed, then a word.
+                if text(redirect, source).contains('&')
+                    && let Some(rest) = text(child, source).strip_prefix('-')
+                    && !rest.is_empty()
+                {
+                    words.push(Word {
+                        text: rest.to_owned(),
+                        ..Word::default()
+                    });
+                }
+            }
+            _ => words.push(word(child, source, known)),
         }
-        node = parent;
     }
-    words
+    true
+}
+
+/// The grammar drops a `;` or `&` between a redirect and the next command.
+fn is_separator(error: Node<'_>, source: &str) -> bool {
+    text(error, source).starts_with([';', '&'])
+}
+
+/// The commands the grammar left in a redirect, behind such a separator, up to
+/// the end of the line.
+pub(crate) fn next_commands<'s>(redirect: Node<'_>, source: &'s str) -> Option<&'s str> {
+    let mut cursor = redirect.walk();
+    let error = redirect
+        .children(&mut cursor)
+        .find(|child| child.kind() == "ERROR" && is_separator(*child, source))?;
+    let rest = source.get(error.start_byte()..redirect.end_byte())?;
+    let line = if redirect.kind() == "heredoc_redirect" {
+        rest.lines().next()?
+    } else {
+        rest
+    };
+    Some(line.trim_start_matches([';', '&', ' ', '\t']))
 }
 
 fn shallow(

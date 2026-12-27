@@ -1,6 +1,6 @@
 //! Walks a parsed command and applies the rules to every program it runs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use aitvaras_model::{CommandWarning, Computers};
@@ -24,6 +24,8 @@ pub(crate) struct Scan<'a> {
     /// Files this command downloaded so far.
     downloads: BTreeSet<PathBuf>,
     found: BTreeSet<CommandWarning>,
+    /// Words after redirects in the script being looked at.
+    late: HashMap<usize, Vec<Word>>,
     /// It runs `ssh`, and also in what an `ssh` call runs.
     pub(crate) ssh: bool,
     pub(crate) ssh_within: bool,
@@ -67,6 +69,7 @@ impl<'a> Scan<'a> {
             cwd: place.start(),
             downloads: BTreeSet::new(),
             found: BTreeSet::new(),
+            late: HashMap::new(),
             ssh: false,
             ssh_within: false,
             in_ssh: false,
@@ -168,6 +171,13 @@ impl<'a> Scan<'a> {
             return;
         };
         self.depth += 1;
+        // Where the shell is by then isn't known yet.
+        let known = Known {
+            cwd: None,
+            ..self.known()
+        };
+        let late = words::late(tree.root_node(), source, &known);
+        let late = std::mem::replace(&mut self.late, late);
         // An explicit stack: a chain of commands nests one level per link,
         // and deep nesting must not exhaust the thread's stack.
         let mut steps = vec![Step::Visit(tree.root_node())];
@@ -189,6 +199,7 @@ impl<'a> Scan<'a> {
                 }
             }
         }
+        self.late = late;
         self.depth -= 1;
     }
 
@@ -205,9 +216,13 @@ impl<'a> Scan<'a> {
                 self.command(&words);
             }
             "pipeline" => self.pipeline(node, source),
-            "file_redirect" => self.redirect(node, source),
+            "file_redirect" => {
+                self.redirect(node, source);
+                self.next_commands(node, source);
+            }
             "redirected_statement" => self.redirected(node, source),
             "heredoc_redirect" => {
+                self.next_commands(node, source);
                 // `cat <<EOF | sh`: the rest of the line is in here.
                 let body = children(node)
                     .into_iter()
@@ -225,8 +240,16 @@ impl<'a> Scan<'a> {
         }
     }
 
+    fn next_commands(&mut self, redirect: Node<'_>, source: &str) {
+        if let Some(next) = words::next_commands(redirect, source) {
+            self.script(next);
+        }
+    }
+
     fn words(&self, command: Node<'_>, source: &str) -> Vec<Word> {
-        words::of_command(command, source, &self.known())
+        let mut words = words::of_command(command, source, &self.known());
+        words.extend(self.late.get(&command.id()).into_iter().flatten().cloned());
+        words
     }
 
     fn known(&self) -> Known<'_> {
