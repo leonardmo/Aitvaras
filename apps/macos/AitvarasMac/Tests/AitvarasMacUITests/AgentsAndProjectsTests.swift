@@ -245,6 +245,32 @@ final class AgentsAndProjectsTests: XCTestCase {
         }
     }
 
+    func testTheOneDeviceAProjectLivesOnOffersToCopyItsFiles() {
+        XCTAssertEqual(SetupState.folderEmpty.again(git: false, copies: true), "Copy Files")
+        XCTAssertEqual(SetupState.waitingForDevice.again(git: false, copies: true), "Try Again")
+        XCTAssertNil(SetupState.downloading.again(git: false, copies: true))
+    }
+
+    func testANewProjectIsCreatedOnADeviceThatCanBeReachedAndLosesAnUnpairedOne() {
+        let draft = ProjectDraft()
+        draft.setFolder(nil, isGit: false, on: "server")
+        draft.setFolder("/srv/repo", isGit: true, on: "box")
+        draft.storage = .oneDevice(device: "box")
+        XCTAssertEqual(draft.firstDevice(among: ["server", "box"], reachable: ["server", "box"]), "server")
+        XCTAssertEqual(draft.firstDevice(among: ["server", "box"], reachable: ["box"]), "box")
+        XCTAssertEqual(draft.firstDevice(among: ["server", "box"], reachable: []), "server")
+        draft.keepOnly(paired: ["server"])
+        XCTAssertEqual(Array(draft.deviceFolders.keys), ["server"])
+        XCTAssertEqual(draft.files, .linkedFolder, "nothing can be only on a device that is gone")
+    }
+
+    func testTheWayUpInAProjectsFilesEndsAtItsFolder() {
+        XCTAssertNil(projectFolderAbove(""))
+        XCTAssertEqual(projectFolderAbove("docs"), "")
+        XCTAssertEqual(projectFolderAbove("docs/plans"), "docs")
+        XCTAssertEqual(ProjectFile(name: "docs", path: "docs", isFolder: true, bytes: 0, modifiedMs: 0).detail, "")
+    }
+
     func testCreateProjectSetsEverythingAndOpensAChat() async throws {
         session.startNewProject()
         XCTAssertEqual(session.selection, .newProject)

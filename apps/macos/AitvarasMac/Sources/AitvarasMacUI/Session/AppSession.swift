@@ -54,6 +54,8 @@ public final class AppSession {
     let drafts: Drafts
     /// The folder being picked on a paired device.
     var pickingFolder: FolderRequest?
+    /// The project whose files on another device are looked at.
+    var viewingFiles: FilesRequest?
     /// The project being created, kept while the user looks elsewhere.
     var projectDraft: ProjectDraft?
     /// The device Add Agent… is open for.

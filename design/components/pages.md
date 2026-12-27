@@ -70,8 +70,10 @@ that it can't be reached, and can still be removed. The project is created on
 a device that can be reached, else on the first one with a folder. One that is
 no longer paired leaves the draft.
 
-**View Files.** With "Only on" another device, the group has a row
-**Files on *device*** below Files. It opens that project's folder there: a list
+**View Files.** With "Only on" another device that can be used now, the group
+has a row **Files on *device*** below Files, with the hint "Look through them
+and open a copy." and the button **View Files…** (on the phone the row itself
+is the button). It opens that project's folder there in a sheet: a list
 of folders first, then files with size and date, a way up that ends at the
 project's folder, and **Show Hidden Files**. A file opens in the system's
 viewer (Quick Look on the Mac) as a copy; nothing here changes a file. While a

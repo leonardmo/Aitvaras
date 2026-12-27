@@ -113,6 +113,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeNewProject
 import uniffi.aitvaras_viewmodels.FfiConverterTypeOpenError
 import uniffi.aitvaras_viewmodels.FfiConverterTypePairingOffer
 import uniffi.aitvaras_viewmodels.FfiConverterTypePermissionsListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeProjectFiles
 import uniffi.aitvaras_viewmodels.FfiConverterTypeProjectMirrors
 import uniffi.aitvaras_viewmodels.FfiConverterTypeProjectRow
 import uniffi.aitvaras_viewmodels.FfiConverterTypeProjectStatus
@@ -165,6 +166,7 @@ import uniffi.aitvaras_viewmodels.NewProject
 import uniffi.aitvaras_viewmodels.OpenException
 import uniffi.aitvaras_viewmodels.PairingOffer
 import uniffi.aitvaras_viewmodels.PermissionsListener
+import uniffi.aitvaras_viewmodels.ProjectFiles
 import uniffi.aitvaras_viewmodels.ProjectMirrors
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectStatus
@@ -241,6 +243,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferNewProject
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferOpenError
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPairingOffer
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPermissionsListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProjectFiles
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProjectMirrors
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProjectRow
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProjectStatus
@@ -1468,11 +1471,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_list_folder(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_list_project_files(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_mark_chat_seen(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_move_chat(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_open_attachment(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_open_project_file(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_paste_login_code(
     ): Int
@@ -2023,11 +2030,15 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_list_folder(`ptr`: Long,`path`: RustBuffer.ByValue,`hidden`: Byte,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_list_project_files(`ptr`: Long,`projectId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`hidden`: Byte,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_mark_chat_seen(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_move_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`options`: RustBufferMoveOptions.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_open_attachment(`ptr`: Long,`chatId`: RustBuffer.ByValue,`seq`: Long,`attachmentId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_open_project_file(`ptr`: Long,`projectId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_paste_login_code(`ptr`: Long,`login`: RustBuffer.ByValue,`code`: RustBuffer.ByValue,
     ): Long
@@ -2835,6 +2846,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_list_folder() and 0xFFFF) != 14900) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_list_project_files() and 0xFFFF) != 28406) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_mark_chat_seen() and 0xFFFF) != 32763) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2842,6 +2856,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_open_attachment() and 0xFFFF) != 15474) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_open_project_file() and 0xFFFF) != 41752) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_paste_login_code() and 0xFFFF) != 46685) {
@@ -10626,6 +10643,12 @@ public interface RemoteCoreInterface {
      */
     suspend fun `listFolder`(`path`: kotlin.String?, `hidden`: kotlin.Boolean): FolderListing
     
+    /**
+     * One folder of the project's files there; `path` is relative to the
+     * project's folder, empty for the folder itself.
+     */
+    suspend fun `listProjectFiles`(`projectId`: kotlin.String, `path`: kotlin.String, `hidden`: kotlin.Boolean): ProjectFiles
+    
     suspend fun `markChatSeen`(`chatId`: kotlin.String)
     
     /**
@@ -10634,6 +10657,12 @@ public interface RemoteCoreInterface {
     suspend fun `moveChat`(`chatId`: kotlin.String, `device`: kotlin.String, `options`: MoveOptions): MoveStarted
     
     suspend fun `openAttachment`(`chatId`: kotlin.String, `seq`: kotlin.ULong, `attachmentId`: kotlin.String): kotlin.String
+    
+    /**
+     * Gets a read-only copy of one of the project's files there, to show
+     * it. Returns where the copy is on this device.
+     */
+    suspend fun `openProjectFile`(`projectId`: kotlin.String, `path`: kotlin.String): kotlin.String
     
     suspend fun `pasteLoginCode`(`login`: kotlin.String, `code`: kotlin.String)
     
@@ -11517,6 +11546,34 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     }
 
     
+    /**
+     * One folder of the project's files there; `path` is relative to the
+     * project's folder, empty for the folder itself.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `listProjectFiles`(`projectId`: kotlin.String, `path`: kotlin.String, `hidden`: kotlin.Boolean) : ProjectFiles {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_list_project_files(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`projectId`),
+        FfiConverterString.lower(`path`),
+        FfiConverterBoolean.lower(`hidden`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation).let { RustBufferProjectFiles.create(it.capacity.toULong(), it.len.toULong(), it.data) } },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeProjectFiles.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `markChatSeen`(`chatId`: kotlin.String) {
@@ -11578,6 +11635,33 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         FfiConverterString.lower(`chatId`),
         FfiConverterULong.lower(`seq`),
         FfiConverterString.lower(`attachmentId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Gets a read-only copy of one of the project's files there, to show
+     * it. Returns where the copy is on this device.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `openProjectFile`(`projectId`: kotlin.String, `path`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_open_project_file(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`projectId`),
+        FfiConverterString.lower(`path`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -13995,6 +14079,8 @@ public object FfiConverterSequenceTypeSubchatSignal: FfiConverterRustBuffer<List
         }
     }
 }
+
+
 
 
 

@@ -240,6 +240,13 @@ impl Core {
                 })
         };
         let (path, bytes) = found.ok_or_else(no_file)?;
+        // Still the file itself, not a link put in its place since.
+        let same = path.clone();
+        on_disk(move || match same.canonicalize() {
+            Ok(real) if real == same => Ok(()),
+            _ => Err(no_file()),
+        })
+        .await?;
         file_chunk(&path, bytes, offset).await
     }
 }

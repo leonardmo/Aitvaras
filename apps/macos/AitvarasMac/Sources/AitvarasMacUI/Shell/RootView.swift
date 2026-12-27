@@ -68,6 +68,9 @@ public struct RootView: View {
             }
         }
         .sheet(item: $session.addingAgent) { AddAgentSheet(session: session, place: $0.place) }
+        .sheet(item: $session.viewingFiles) { request in
+            ProjectFilesSheet(session: session, request: request) { session.viewingFiles = nil }
+        }
         .sheet(item: $session.pickingFolder) { request in
             FolderPicker(session: session, request: request) {
                 session.pickingFolder = nil
