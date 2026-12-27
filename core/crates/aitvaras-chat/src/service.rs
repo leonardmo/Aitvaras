@@ -500,6 +500,14 @@ struct Shell {
     overlap: bool,
 }
 
+impl Shell {
+    /// Whether a call that starts now may run elsewhere: one still running
+    /// may move the shell before it.
+    fn maybe_moved(&self) -> bool {
+        self.moved.maybe || self.calls.values().any(|moved| moved.maybe)
+    }
+}
+
 #[derive(Debug, Default)]
 struct PendingApprovals {
     accepting: bool,
@@ -673,17 +681,19 @@ impl Session {
     /// The warnings for a tool call of this chat's agent (D30).
     fn warnings(&self, tool: &str, input: &serde_json::Value) -> Vec<CommandWarning> {
         let cwd = lock(&self.cwd).clone();
-        let moved = lock(&self.shell).moved.seen;
+        let shell = lock(&self.shell);
+        let moved = Moved {
+            seen: shell.moved.seen,
+            maybe: shell.maybe_moved(),
+        };
+        drop(shell);
         command_warnings(self.kind, tool, input, cwd.as_deref(), moved)
     }
 
     /// What one request of this chat's agent is, for the policy (D14).
     fn judge(&self, tool: &str, input: &serde_json::Value) -> Judged {
         let cwd = lock(&self.cwd).clone();
-        let shell = lock(&self.shell);
-        // A call still running may move it before this one starts.
-        let moved = shell.moved.maybe || shell.calls.values().any(|moved| moved.maybe);
-        drop(shell);
+        let moved = lock(&self.shell).maybe_moved();
         crate::bridge::judge(self.kind, tool, input, cwd.as_deref(), moved)
     }
 

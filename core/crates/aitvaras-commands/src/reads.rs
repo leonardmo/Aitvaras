@@ -200,12 +200,19 @@ const GIT_WRITING: &[&str] = &["--output", "--ext-diff", "--open-files-in-pager"
 
 /// Whether `command` only reads, run from `place`.
 pub fn is_read(command: &str, place: &Place) -> bool {
+    read(command, place).is_some()
+}
+
+/// For a command that only reads, whether a word of it may lead outside the
+/// project. `None` for any other command.
+pub(crate) fn read(command: &str, place: &Place) -> Option<bool> {
     let mut reads = Reads {
         place,
         moved: false,
         depth: 0,
+        outside: false,
     };
-    reads.script(command)
+    reads.script(command).then_some(reads.outside)
 }
 
 /// Like [`is_read`], for a command given as separate arguments. A shell
@@ -380,6 +387,7 @@ pub(crate) fn needs(command: &str, place: &Place) -> Option<Vec<String>> {
         place,
         moved: false,
         depth: 1,
+        outside: false,
     };
     let mut needed = Vec::new();
     let mut before = End::Next;
@@ -583,6 +591,8 @@ struct Reads<'a> {
     moved: bool,
     /// Shells in shells so far.
     depth: usize,
+    /// A word may lead outside the project.
+    outside: bool,
 }
 
 impl Reads<'_> {
@@ -613,6 +623,8 @@ impl Reads<'_> {
         if !name.is_fixed() {
             return false;
         }
+        let files = command.redirects.iter().map(|redirect| &redirect.to);
+        self.outside |= words.iter().chain(files).any(|word| self.leaves(word));
         let args: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
         // A shell running one script, as Codex sends every command
         // (`/bin/zsh -lc '…'`): judged by the script.
@@ -632,6 +644,8 @@ impl Reads<'_> {
         match name.text.as_str() {
             "cd" | "pushd" | "popd" => {
                 self.moved = true;
+                // Home, or a folder from before.
+                self.outside |= args.iter().all(|arg| arg.starts_with(['-', '+']));
                 true
             }
             "grep" | "egrep" | "fgrep" => words.iter().all(grep_allows),
@@ -646,9 +660,50 @@ impl Reads<'_> {
             }),
             "sort" => args.iter().all(|arg| sort_allows(arg)),
             "rg" => !args.iter().any(|arg| long_option(arg, RG_RUNS)),
-            "git" => self.git(&args),
+            "git" => {
+                self.outside |= args
+                    .iter()
+                    .any(|arg| matches!(*arg, "--global" | "--system"));
+                self.git(&args)
+            }
             _ => false,
         }
+    }
+
+    /// Whether `word` may be a path outside the project, on the safe side:
+    /// it isn't known which words are paths.
+    fn leaves(&self, word: &Word) -> bool {
+        if self.place.folder.is_none() {
+            return false;
+        }
+        let text = word.text.as_str();
+        // `{/etc,x}`, or `.*`, which may be `..`.
+        if word.path
+            || (word.brace && text.contains(['/', '~']))
+            || (word.glob && text.split('/').any(|part| part.starts_with('.')))
+        {
+            return true;
+        }
+        // `--file=../x` and `-f../x` too.
+        let value = text.split_once('=').map(|(_, value)| value);
+        let attached = text
+            .strip_prefix('-')
+            .and_then(|option| option.find(['/', '.']).map(|at| &option[at..]));
+        let start = self.place.start();
+        [Some(text), value, attached]
+            .into_iter()
+            .flatten()
+            .any(|text| {
+                (self.moved && text.split('/').any(|part| part == ".."))
+                    || self.place.leaves(
+                        &crate::words::Word {
+                            text: text.to_owned(),
+                            literal: true,
+                            ..Default::default()
+                        },
+                        start.as_deref(),
+                    )
+            })
     }
 
     fn git(&self, args: &[&str]) -> bool {
