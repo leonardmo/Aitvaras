@@ -586,7 +586,7 @@ struct Composer: View {
 
     /// Why the new chat can't start where the user wants it.
     private var placeProblem: String? {
-        session.openChat == nil ? session.newChatProblem(draft.pick, in: newChatProject) : nil
+        session.openChat == nil ? session.newChatNotice(draft.pick, in: newChatProject) : nil
     }
 
     /// A turn is in progress: Stop is offered, and Send gives the message to
@@ -731,7 +731,7 @@ struct Composer: View {
                 }
             }
             if let placeProblem {
-                Text("\(placeProblem) The message waits; you can also choose another device.")
+                Text(verbatim: placeProblem)
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

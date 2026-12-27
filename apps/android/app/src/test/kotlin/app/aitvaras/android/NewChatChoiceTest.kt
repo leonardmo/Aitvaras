@@ -204,6 +204,121 @@ class NewChatChoiceTest {
         assertEquals(ChatMode.ASK, session.on("b").mode)
     }
 
+    /** Full access was for the first device; the Ask from before it still counts on the next one. */
+    @Test
+    fun askComesBackWhenFullAccessStaysBehind() {
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.FULL_ACCESS)
+        val session = session(listOf(account("claude")), listOf(account("claude")))
+        session.startNewChat("general")
+        session.on("a").choose(ChatMode.ASK)
+        session.newChat!!.choose(ChatMode.FULL_ACCESS)
+        assertEquals(ChatMode.FULL_ACCESS, session.newChat!!.mode)
+        assertEquals(ChatMode.ASK, session.on("b").mode)
+    }
+
+    /** The default's account isn't on the device: the same agent there, not one nobody set up. */
+    @Test
+    fun aMissingAccountFallsBackToTheSameAgent() {
+        phone.defaults = NewChatDefaultsView("claude", "claude:work", "", "", ChatMode.AUTO)
+        val lab = account("claude:lab")
+        val codex = account("codex", ChatAgent.CODEX)
+        val session = session(listOf(codex, lab), listOf(codex))
+        session.startNewChat("general")
+        assertEquals(SilentRemote.Started(ChatAgent.CLAUDE_CODE, null, "claude:lab", ChatMode.AUTO), session.starts("a"))
+        session.startNewChat("general")
+        assertEquals(SilentRemote.Started(ChatAgent.CODEX, null, null, ChatMode.AUTO), session.starts("b"))
+    }
+
+    /** Text without a choice follows the defaults, also ones changed while the user looked at something else. */
+    @Test
+    fun whatWasntChosenFollowsChangedDefaults() {
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.AUTO)
+        val session = session(listOf(account("claude"), account("codex", ChatAgent.CODEX)), emptyList())
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.draft = "Plan the garden"
+        session.leaveNewChat()
+        phone.defaults = NewChatDefaultsView("codex", null, "", "", ChatMode.ASK)
+        session.startNewChat()
+        assertEquals("the same chat goes on", chat, session.newChat)
+        assertEquals(ChatAgent.CODEX to ChatMode.ASK, chat.agent to chat.mode)
+
+        // What the user chose stays.
+        chat.choose(ChatAgent.CLAUDE_CODE)
+        session.leaveNewChat()
+        session.startNewChat()
+        assertEquals(ChatAgent.CLAUDE_CODE, chat.agent)
+    }
+
+    /** An effort alone is a choice, too; it isn't one for the agent a device has instead. */
+    @Test
+    fun theEffortStaysWithWhatItWasChosenFor() {
+        phone.defaults = NewChatDefaultsView("claude", null, "opus", "high", ChatMode.AUTO)
+        val session = session(listOf(account("claude")), listOf(account("codex", ChatAgent.CODEX)))
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.draft = "Plan the garden"
+        assertEquals("high", chat.effort)
+        assertEquals("", session.on("b").effort)
+        session.on("a").effort = "low"
+        session.leaveNewChat()
+        session.startNewChat()
+        assertEquals("opus" to "low", chat.model to chat.effort)
+    }
+
+    /** Written while a local model was the default: a cloud agent as the new one doesn't get it. */
+    @Test
+    fun textForALocalDefaultStaysLocal() {
+        phone.defaults = NewChatDefaultsView("pi", null, "server/a", "", ChatMode.ASK)
+        val session = session(listOf(account("claude")), emptyList(), listOf(modelServer(serverModel("a"))))
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.draft = "Plan the garden"
+        session.leaveNewChat()
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.FULL_ACCESS)
+        session.startNewChat()
+        assertEquals(ChatAgent.PI to "server/a", chat.agent to chat.model)
+        assertEquals(ChatMode.ASK, chat.mode)
+        // Nor when its server is removed.
+        phone.remotes["a"]!!.details!!.onPatches(listOf(DevicePatch.Reset(session.devices.first { it.id == "a" }.details!!.copy(modelServers = emptyList()))))
+        assertEquals(ChatAgent.PI, chat.agent)
+    }
+
+    /** The same when the app ended before the default changed. A mode chosen for it comes back, too. */
+    @Test
+    fun textForALocalDefaultStaysLocalAfterARestart() {
+        phone.defaults = NewChatDefaultsView("pi", null, "server/a", "", ChatMode.AUTO)
+        val servers = listOf(modelServer(serverModel("a")))
+        val before = session(listOf(account("claude")), emptyList(), servers)
+        before.startNewChat("general")
+        before.on("a").draft = "Plan the garden"
+        before.newChat!!.choose(ChatMode.ASK)
+        before.drafts.flush()
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.FULL_ACCESS)
+        val after = session(listOf(account("claude")), emptyList(), servers)
+        after.startNewChat("general")
+        val chat = after.newChat!!
+        assertEquals("Plan the garden", chat.draft)
+        assertEquals(ChatAgent.PI to "server/a", chat.agent to chat.model)
+        assertEquals(ChatMode.ASK, chat.mode)
+        // What isn't written for it follows the default.
+        chat.draft = ""
+        after.leaveNewChat()
+        after.startNewChat("general")
+        assertEquals(ChatAgent.CLAUDE_CODE, after.newChat!!.agent)
+    }
+
+    /** The default's effort was for its own agent, also where the other one knows the same level. */
+    @Test
+    fun aModelOfAnotherAgentStartsAtItsOwnEffort() {
+        phone.defaults = NewChatDefaultsView("claude", null, "opus", "high", ChatMode.AUTO)
+        val session = session(listOf(account("codex", ChatAgent.CODEX)), emptyList())
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.choose(ChatModel("large", "Large", "", listOf("low", "high"), null, true, false))
+        assertEquals("large" to "", chat.model to chat.effort)
+    }
+
     /** Full access for one device isn't Full access for another. */
     @Test
     fun chosenFullAccessIsForOneDevice() {

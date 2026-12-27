@@ -179,6 +179,12 @@ struct AgentOption: Identifiable, Equatable {
 
     static let local = AgentOption(agent: .pi, title: "Local models", models: [])
 
+    /// What a new chat starts on where the account may not exist: the same
+    /// agent under another account, before another agent.
+    static func start(_ agent: ChatAgent, account: String?, in options: [AgentOption]) -> AgentOption? {
+        options.first { $0.id == account ?? agent.backend } ?? options.first { $0.agent == agent } ?? options.first
+    }
+
     /// The accounts of `agents` where they are known, else one row each.
     static func all(
         _ agents: [ChatAgent], accounts: [AgentAccount], models: [ChatAgent: [ChatModel]]

@@ -13,10 +13,10 @@ final class Draft {
     var staged: [StagedAttachment] = [] { didSet { if staged != oldValue { changed(self) } } }
     /// Where and on what a new chat's first message goes.
     var pick = NewChatPick() { didSet { if pick != oldValue { changed(self) } } }
-    /// The mode chosen for a new chat. It goes when the app closes. Read only
-    /// through `mode(on:onPi:)`: what it was chosen for may have changed while
-    /// the user looked at something else.
-    private var chosenMode: NewChatMode?
+    /// The mode chosen for a new chat. Read only through `mode(on:onPi:)`:
+    /// what it was chosen for may have changed while the user looked at
+    /// something else.
+    private var chosenMode: NewChatMode? { didSet { if chosenMode != oldValue { changed(self) } } }
     /// Send is on its way.
     var sending = false
     /// The chat's draft this one went into when its chat started.
@@ -53,6 +53,20 @@ final class Draft {
     /// good, also when the user changes back.
     func settleMode(on place: Place, onPi: Bool) {
         chosenMode = chosenMode?.kept(on: place, onPi: onPi)
+    }
+
+    /// What the core keeps of `pick` and the mode; `nil` while nothing is
+    /// chosen. Full access goes when the app closes and is chosen again.
+    func stored(_ pick: NewChatPick) -> DraftPick? {
+        let mode = chosenMode?.choice.mode
+        return pick.stored(mode: mode == .fullAccess ? nil : mode)
+    }
+
+    /// Something chosen before this arrived counts.
+    func restore(_ stored: DraftPick) {
+        if pick == NewChatPick() { pick = NewChatPick(stored) }
+        // It holds on any device and agent.
+        if chosenMode == nil, let mode = stored.mode, mode != .fullAccess { choose(.mode(mode), on: .mac, onPi: false) }
     }
 
     /// A mode chosen for a new chat stays with what is written. Without that,
@@ -116,6 +130,9 @@ final class Drafts {
     /// The last read or write of the core. Each waits for the one before,
     /// so an older text never lands on a newer one.
     @ObservationIgnored private var last: Task<Void, Never>?
+    /// What is kept as a draft's pick; more than the user picked where it was
+    /// written for a local model as the default.
+    @ObservationIgnored var kept: (Draft) -> NewChatPick = { $0.pick }
     @ObservationIgnored var report: (Error) -> Void = { _ in }
 
     typealias Save = @Sendable (DraftPlace, String, [String], DraftPick?) async throws -> Void
@@ -163,8 +180,7 @@ final class Drafts {
                     draft.staged = stored.attachments.map {
                         StagedAttachment(name: $0.name, state: .ready($0))
                     } + draft.staged
-                    // Something picked before this arrived counts.
-                    if draft.pick == NewChatPick(), let pick = stored.pick { draft.pick = NewChatPick(pick) }
+                    if let pick = stored.pick { draft.restore(pick) }
                 }
             } catch {
                 report(error)
@@ -173,7 +189,7 @@ final class Drafts {
         }
     }
 
-    private func changed(_ draft: Draft) {
+    func changed(_ draft: Draft) {
         if case .chat(let id) = draft.place {
             let unsent = draft.hasText || !draft.ready.isEmpty
             if unsent != chats.contains(id) {
@@ -201,7 +217,7 @@ final class Drafts {
             await before?.value
             for draft in changed {
                 do {
-                    try await save(draft.place, draft.text, draft.ready, draft.pick.stored)
+                    try await save(draft.place, draft.text, draft.ready, draft.stored(kept(draft)))
                 } catch {
                     // Tried again with the next change, and on quitting.
                     unsaved.insert(draft.place)
