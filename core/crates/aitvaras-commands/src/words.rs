@@ -62,7 +62,53 @@ pub(crate) fn descendants<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> 
 
 /// The words of a `command` node: its name, then its arguments.
 pub(crate) fn of_command(command: Node<'_>, source: &str, known: &Known<'_>) -> Vec<Word> {
-    shallow(command, source, known, word)
+    let mut words = shallow(command, source, known, word);
+    words.extend(late(command, source, known));
+    words
+}
+
+/// Words that follow a redirect (`rm 2>/dev/null -rf x`): the program's, but
+/// the grammar puts them into the redirect.
+fn late(command: Node<'_>, source: &str, known: &Known<'_>) -> Vec<Word> {
+    let mut words = Vec::new();
+    let mut node = command;
+    // A redirect behind several commands is the last one's.
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            "redirected_statement" => {
+                let body = parent.child_by_field_name("body");
+                if body.is_none_or(|body| body.end_byte() != node.end_byte()) {
+                    break;
+                }
+                for redirect in children(parent) {
+                    let (field, own) = match redirect.kind() {
+                        "file_redirect" => ("destination", 1),
+                        "heredoc_redirect" => ("argument", 0),
+                        _ => continue,
+                    };
+                    let mut cursor = redirect.walk();
+                    let mut found = redirect.children_by_field_name(field, &mut cursor);
+                    for to in found.by_ref().take(own) {
+                        // `2>&-rm`: closed, then a word.
+                        if text(redirect, source).contains('&')
+                            && let Some(rest) = text(to, source).strip_prefix('-')
+                            && !rest.is_empty()
+                        {
+                            words.push(Word {
+                                text: rest.to_owned(),
+                                ..Word::default()
+                            });
+                        }
+                    }
+                    words.extend(found.map(|late| word(late, source, known)));
+                }
+            }
+            "pipeline" | "list" | "negated_command" if parent.end_byte() == node.end_byte() => {}
+            _ => break,
+        }
+        node = parent;
+    }
+    words
 }
 
 fn shallow(

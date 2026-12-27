@@ -125,6 +125,9 @@ Notable changes per release. The format follows
   Gradle's settings. If Aitvaras was started with a variable that moves the
   credentials of npm, pip, cargo, Gradle or gh, or the whole `~/.config`
   folder, they stay hidden there too.
+- Words after a redirect in the middle of a command (`rm 2>/dev/null -rf x`) were
+  not checked: such a command showed no warning, and a force push written like
+  that was left to the Auto reviewer instead of always asking.
 
 ### Fixed
 

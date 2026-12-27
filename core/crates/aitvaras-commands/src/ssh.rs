@@ -110,6 +110,16 @@ pub(crate) fn connects_nowhere(args: &[&str]) -> bool {
     matches!(args.first(), Some(&("-V" | "-Q")))
 }
 
+/// The `ssh` calls in a command, as the strict reading finds them.
+pub(crate) enum Calls {
+    /// All of them, each with a certain name.
+    Certain(Vec<Certain>),
+    /// There are some, but where they go isn't certain.
+    Unsure,
+    /// Something isn't understood, or could change what `ssh` does.
+    Unknown,
+}
+
 /// One call that is certain.
 pub(crate) struct Certain {
     /// `None` for this machine itself.
@@ -118,41 +128,43 @@ pub(crate) struct Certain {
     pub(crate) command: String,
 }
 
-/// The `ssh` calls in `command`. `None` when any part of it isn't
-/// understood or could change what one of them does.
-pub(crate) fn calls(command: &str) -> Option<Vec<Certain>> {
+/// Reads the `ssh` calls in `command`.
+pub(crate) fn calls(command: &str) -> Calls {
     let mut found = Vec::new();
-    for command in split::commands(command)? {
-        if !command.redirects.iter().all(is_harmless) {
-            return None;
-        }
-        let words = without_wrapper(&command);
-        let (name, args) = words.split_first()?;
-        if !name.is_fixed() {
-            return None;
+    let Some(commands) = split::commands(command) else {
+        return Calls::Unknown;
+    };
+    for command in commands {
+        let Some((name, args)) = without_wrapper(&command).split_first() else {
+            return Calls::Unknown;
+        };
+        if !name.is_fixed() || !command.redirects.iter().all(is_harmless) {
+            return Calls::Unknown;
         }
         if HARMLESS.contains(&name.text.as_str()) {
             continue;
         }
         if !matches!(name.text.as_str(), "ssh" | "/usr/bin/ssh") {
-            return None;
+            return Calls::Unknown;
         }
         let text: Vec<&str> = args.iter().map(|arg| arg.text.as_str()).collect();
         if connects_nowhere(&text) {
             continue;
         }
-        let call = Call::read(&text)?;
+        let Some(call) = Call::read(&text) else {
+            return Calls::Unsure;
+        };
         // The words up to the first one of what runs there: later ones can't
         // be options any more.
         if !call.same || !args.iter().take(call.command + 1).all(is_certain) {
-            return None;
+            return Calls::Unsure;
         }
         found.push(Certain {
             computer: (!call.is_here()).then(|| call.host.to_owned()),
             command: text[call.command..].join(" "),
         });
     }
-    Some(found)
+    Calls::Certain(found)
 }
 
 /// Whether `ssh` gets this word as it is written. `~/key` becomes a path,

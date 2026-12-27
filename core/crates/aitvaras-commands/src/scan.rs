@@ -7,7 +7,7 @@ use aitvaras_model::{CommandWarning, Computers};
 use tree_sitter::{Node, Parser};
 
 use crate::place::Place;
-use crate::ssh;
+use crate::ssh::{self, Calls};
 use crate::words::{self, Known, Word, children, descendants, program, stripped, text};
 
 /// How deep scripts in scripts (`sh -c "sh -c …"`) are followed.
@@ -109,8 +109,10 @@ impl<'a> Scan<'a> {
         if self.place.folder.is_none() {
             return Vec::new();
         }
-        let Some(calls) = whole.then(|| ssh::calls(command)).flatten() else {
-            return self.ssh.then_some(None).into_iter().collect();
+        let calls = match ssh::calls(command) {
+            Calls::Certain(calls) if whole => calls,
+            Calls::Unsure => return vec![None],
+            _ => return self.ssh.then_some(None).into_iter().collect(),
         };
         let mut computers = Vec::new();
         for call in calls {
@@ -152,10 +154,16 @@ impl<'a> Scan<'a> {
         // The grammar's scanner calls C's `isdigit` on any character after a
         // `{`, which reads out of bounds for non-ASCII ones on Linux. It
         // gets a copy without them; all text comes from `source`.
-        let ascii: Vec<u8> = source
+        let mut ascii: Vec<u8> = source
             .bytes()
             .map(|byte| if byte.is_ascii() { byte } else { b'x' })
             .collect();
+        // It reads at most one word after `2>&-`, but all after `2>&1`.
+        for at in 2..ascii.len() {
+            if ascii[at] == b'-' && ascii[at - 1] == b'&' && matches!(ascii[at - 2], b'<' | b'>') {
+                ascii[at] = b'1';
+            }
+        }
         let Some(tree) = parser.parse(&ascii, None) else {
             return;
         };
