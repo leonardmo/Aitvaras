@@ -4687,8 +4687,9 @@ async fn a_resting_device_is_left_alone_except_when_a_device_is_removed() {
     server.core.rename_chat(&chat, "New name").await.unwrap();
     mac.core.create_project("Kitchen").await.unwrap();
     // And this changes the server's page.
-    let agent = server.core.add_agent(ChatAgent::ClaudeCode, "Work", None);
-    agent.await.unwrap();
+    let other = device(3).to_hex();
+    let no = server.core.change_access(&other, false, None, None);
+    no.await.unwrap();
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let sent: Vec<String> = requests
         .lock()
