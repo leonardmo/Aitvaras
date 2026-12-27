@@ -1711,6 +1711,20 @@ pub fn decline_server(
                 "This server is connected already. You can remove it in Settings.",
             ));
         }
+        // A key that was saved before another one failed isn't in the
+        // definition, whose names say what to forget.
+        let mut definition = record.definition;
+        if let McpTransport::Http { headers, .. } = &mut definition.transport {
+            for name in &review.keys {
+                if !headers.iter().any(|header| header.name == *name) {
+                    headers.push(Setting {
+                        name: name.clone(),
+                        value: SettingValue::Secret,
+                    });
+                }
+            }
+        }
+        ctx.redefine_reserved(server_id, &definition)?;
         ctx.delete_mcp_server(server_id)?;
     }
     review.check = ServerCheck::Declined;

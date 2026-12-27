@@ -1017,12 +1017,18 @@ impl Tool for ServerAction {
             self.store
                 .write(move |ctx| {
                     proposals::add_keys(ctx, proposal, server, &|id, _, fields| {
-                        for field in fields {
-                            let value = keys
-                                .get(&field.name)
-                                .filter(|value| is_credential(value))
-                                .ok_or(StoreError::Refused("Enter the server's key."))?;
-                            save_credential(secrets.as_ref(), id, &field.name, value)?;
+                        // All of them before the first is saved.
+                        let values: Vec<_> = fields
+                            .iter()
+                            .map(|field| {
+                                keys.get(&field.name)
+                                    .filter(|value| is_credential(value))
+                                    .map(|value| (&field.name, value))
+                                    .ok_or(StoreError::Refused("Enter the server's key."))
+                            })
+                            .collect::<Result<_, _>>()?;
+                        for (name, value) in values {
+                            save_credential(secrets.as_ref(), id, name, value)?;
                         }
                         Ok(())
                     })

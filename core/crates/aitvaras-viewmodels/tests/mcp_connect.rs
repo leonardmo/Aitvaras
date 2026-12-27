@@ -1863,3 +1863,34 @@ async fn a_server_can_be_declined_after_a_restart_with_the_keys_still_closed() {
     closed.1.store(false, std::sync::atomic::Ordering::SeqCst);
     until(core.store(), "the key goes", || kept().is_empty()).await;
 }
+
+/// Of two keys, one is saved and the other isn't: no key stays behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_saved_before_another_one_failed_goes_too() {
+    let s = setup().await;
+    let headers = vec![field("X-A-Key", None), field("X-B-Key", None)];
+    let card = s.stage("turn", add(UNREACHABLE.into(), headers)).await;
+    s.connect(&card).await;
+    s.until_server("tried", |server| server.status == "failed")
+        .await;
+    s.fails(&card, ConnectProblem::KeyMissing).await;
+    let server = s.server().id;
+    let id = server.parse().unwrap();
+    let keys = [("X-A-Key", "first-key"), ("X-B-Key", "second\nkey")].map(|(name, value)| {
+        ProposalCredential {
+            server: "tracker".into(),
+            field: name.into(),
+            value: value.into(),
+        }
+    });
+    let entered = s.core.enter_server_key(&card, &server, keys.to_vec());
+    assert!(entered.await.is_err());
+    assert!(s.secrets.get(id, "X-A-Key").is_none());
+    // As if the secret store had refused the second one.
+    s.secrets.save(id, "X-A-Key", "first-key").unwrap();
+    s.core
+        .decline_proposal_server(&card, &server)
+        .await
+        .unwrap();
+    assert!(s.secrets.get(id, "X-A-Key").unwrap().is_empty());
+}
