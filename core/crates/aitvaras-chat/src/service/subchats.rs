@@ -299,7 +299,7 @@ impl ChatService {
     /// Whether a question or proposal of the chat goes to its parent first:
     /// not to one that is archived, nor one whose text its own model may not
     /// have.
-    async fn asks_parent(&self, session: &Session) -> bool {
+    pub(super) async fn asks_parent(&self, session: &Session) -> bool {
         let Ok(record) = self.record(session.chat).await else {
             return false;
         };
@@ -309,22 +309,25 @@ impl ChatService {
         })
     }
 
-    /// Gives the agent's questions to the parent. `None`: the user has them.
+    /// Gives the agent's questions, which are open as `ask` already, to the
+    /// parent. False: the user has them.
     pub(super) async fn ask_parent(
         &self,
         session: &Session,
+        ask: Uuid,
         questions: &[Question],
-    ) -> Option<Uuid> {
-        if !self.asks_parent(session).await {
-            return None;
-        }
-        let (chat, ask) = (session.chat, self.store.ids().new_uuid());
+    ) -> bool {
+        let chat = session.chat;
         let text = question_text(questions);
         let asked = self
             .store
             .write(move |ctx| subchats::ask(ctx, chat, ask, AskKind::Question, text))
             .await;
-        matches!(asked, Ok(true)).then_some(ask)
+        let asked = matches!(asked, Ok(true));
+        if !asked {
+            lock(&session.live).leave_to_user(ask);
+        }
+        asked
     }
 
     /// The user has the question from now on: the parent passed it on, or
@@ -351,16 +354,7 @@ impl ChatService {
     async fn question_waits(&self, chat: ChatId, ask: Uuid) {
         let session = lock(&self.sessions).get(&chat).cloned();
         let Some(session) = session else { return };
-        let found = {
-            let mut live = lock(&session.live);
-            live.open_requests
-                .iter_mut()
-                .filter(|open| open.with_parent == Some(ask))
-                .map(|open| open.with_parent = None)
-                .count()
-                > 0
-        };
-        if !found {
+        if !lock(&session.live).leave_to_user(ask) {
             return;
         }
         let _ = self

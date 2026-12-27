@@ -78,6 +78,22 @@ impl Pair {
         });
     }
 
+    fn question(&self, id: &str) {
+        self.agent.emit(AgentEvent::Request {
+            id: RequestId(id.into()),
+            call: None,
+            kind: RequestKind::Questions {
+                questions: vec![aitvaras_agents::Question {
+                    id: "one".into(),
+                    prompt: "Which one?".into(),
+                    options: Vec::new(),
+                    multiple: false,
+                    free_text: true,
+                }],
+            },
+        });
+    }
+
     fn allowed(&self, id: &str) -> Option<bool> {
         let answers = self.agent.answers();
         let (_, answer) = answers.iter().find(|(request, _)| request == id)?;
@@ -578,19 +594,7 @@ async fn a_subchat_that_gives_up_after_an_outage_is_reported() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_outage_restarts_nobody_who_waits_for_the_other() {
     let (p, network) = outage_pair(Mode::Ask).await;
-    p.agent.emit(AgentEvent::Request {
-        id: RequestId("q".into()),
-        call: None,
-        kind: RequestKind::Questions {
-            questions: vec![aitvaras_agents::Question {
-                id: "one".into(),
-                prompt: "Which one?".into(),
-                options: Vec::new(),
-                multiple: false,
-                free_text: true,
-            }],
-        },
-    });
+    p.question("q");
     let service = p.s.service.clone();
     poll("the question", || {
         !service.live(p.child).open_requests.is_empty()
@@ -836,4 +840,51 @@ async fn a_usage_limit_during_stop_and_continue_doesnt_wake_the_parent() {
     // That it was silent may have been said before.
     all.retain(|(outcome, _)| *outcome != Some(Outcome::Silent));
     assert_eq!(all, [(Some(Outcome::UsageLimit), Kind::Info)]);
+}
+
+/// The parent answers a question, or passes it on, the moment it has it: the
+/// question is open here by then, so it is answered or the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parent_as_fast_as_can_be_finds_the_question() {
+    let p = pair(Mode::Ask).await;
+    let child = p.child;
+    for round in 0..40 {
+        p.question(&format!("q{round}"));
+        let (store, service) = (p.s.store.clone(), p.s.service.clone());
+        // Not woken by the store: that would be later than a parent can be.
+        let (ask, open) = tokio::task::spawn_blocking(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            loop {
+                let asks = store.read(|c| subchats::asks(c, child)).unwrap();
+                if let Some(ask) = asks.first() {
+                    let live = service.live(child).open_requests;
+                    break (ask.ask, live.iter().any(|r| r.with_parent == Some(ask.ask)));
+                }
+                assert!(std::time::Instant::now() < deadline, "no question");
+            }
+        })
+        .await
+        .unwrap();
+        assert!(open, "{round}: the question isn't open yet");
+        if round % 2 == 0 {
+            let answers = ["This one".to_owned()];
+            let given =
+                p.s.service
+                    .parent_answers(child, ask, &answers, false)
+                    .await;
+            assert!(given.unwrap(), "{round}");
+        } else {
+            p.s.service.ask_user(child, ask).await.unwrap();
+            assert_eq!(p.s.chat(child).status, ChatStatus::NeedsYou, "{round}");
+            p.agent.emit(AgentEvent::RequestResolved {
+                id: RequestId(format!("q{round}")),
+            });
+        }
+        p.s.wait_until("the turn goes on", |s| {
+            (s.chat(child).status == ChatStatus::Running
+                && s.service.live(child).open_requests.is_empty())
+            .then_some(())
+        })
+        .await;
+    }
 }

@@ -250,6 +250,16 @@ impl Live {
             .any(|open| open.reviewing.is_none() && open.with_parent.is_none())
     }
 
+    /// The parent doesn't have the question any more. False when it isn't
+    /// open.
+    fn leave_to_user(&mut self, ask: Uuid) -> bool {
+        let open = self
+            .open_requests
+            .iter_mut()
+            .find(|open| open.with_parent == Some(ask));
+        open.map(|open| open.with_parent = None).is_some()
+    }
+
     /// The open request a transcript row shows, if it is still open.
     pub fn open_request(&self, seq: u64) -> Option<&OpenRequest> {
         self.open_requests.iter().find(|r| r.seq == Some(seq))
@@ -3678,8 +3688,8 @@ impl ChatService {
                     _ => None,
                 };
                 let with_parent = match kind {
-                    RequestKind::Questions { questions } => {
-                        self.ask_parent(session, questions).await
+                    RequestKind::Questions { .. } if self.asks_parent(session).await => {
+                        Some(self.store.ids().new_uuid())
                     }
                     _ => None,
                 };
@@ -3697,11 +3707,19 @@ impl ChatService {
                     reviewing,
                     with_parent,
                 });
+                // Only now: its answer may come at once, and has to find the
+                // question here.
+                let with_parent = match (with_parent, kind) {
+                    (Some(ask), RequestKind::Questions { questions }) => {
+                        self.ask_parent(session, ask, questions).await
+                    }
+                    _ => false,
+                };
                 // A call the reviewer judges waits for it, not for the
                 // user: a block's card makes the chat wait (`watch_cards`).
                 // One that just runs waits for nobody.
                 let runs = prepared.as_ref().is_some_and(|policy| policy.runs);
-                if reviewing.is_none() && with_parent.is_none() && !runs {
+                if reviewing.is_none() && !with_parent && !runs {
                     let _ = self.set_status(chat, ChatStatus::NeedsYou, None).await;
                 } else {
                     self.store.announce(Change::Chat(chat));
