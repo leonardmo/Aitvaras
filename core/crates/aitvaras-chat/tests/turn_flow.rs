@@ -81,6 +81,7 @@ async fn usage_limit(s: &Setup, chat: ChatId, agent: &FakeAgent) -> (u64, u64) {
     let resets_at = s.store.now_ms() / 1000 + 3600;
     agent.emit(turn_ended(TurnOutcome::UsageLimit {
         resets_at: Some(resets_at),
+        limit: Some("Weekly limit".into()),
     }));
     idle(s, chat, ChatStatus::Stopped).await;
     let seq = s.chat(chat).rows;

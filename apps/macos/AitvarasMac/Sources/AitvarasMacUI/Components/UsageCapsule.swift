@@ -3,7 +3,9 @@ import AitvarasTokens
 import SwiftUI
 
 /// One usage limit as the capsule shows it (composer.md, "Usage capsule").
-struct UsageReading: Equatable {
+struct UsageReading: Equatable, Identifiable {
+    /// Two limits may have the same name.
+    let id: String
     /// "5h", small before the number.
     let short: String
     /// "5 hours", in the details.
@@ -23,18 +25,21 @@ struct UsageReading: Equatable {
 
     var text: String { percent.map { "\($0)%" } ?? "–" }
 
-    /// The limits `usage` has, at `now`.
-    static func readings(_ usage: AgentUsage, now: Date) -> [UsageReading] {
-        func reading(_ window: UsageWindow?, _ short: String, _ name: String) -> UsageReading? {
-            window.map { window in
-                let resets = window.resetsMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
-                let outdated = resets.map { $0 <= now } ?? false
-                return UsageReading(
-                    short: short, name: name, percent: outdated ? nil : Int(window.usedPercent),
-                    resets: outdated ? nil : resets, length: window.lengthMs.map { Double($0) / 1000 })
-            }
+    /// All of `limits` at `now`, for the details.
+    static func readings(_ limits: [UsageLimitView], now: Date) -> [UsageReading] {
+        limits.map { limit in
+            let resets = limit.resetsMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
+            let outdated = resets.map { $0 <= now } ?? false
+            return UsageReading(
+                id: limit.id, short: limit.short, name: limit.title, percent: outdated ? nil : Int(limit.usedPercent),
+                resets: outdated ? nil : resets, length: limit.lengthMs.map { Double($0) / 1000 })
         }
-        return [reading(usage.fiveHour, "5h", "5 hours"), reading(usage.weekly, "W", "Week")].compactMap { $0 }
+    }
+
+    /// The ones the capsule has room for. `model`: the id and the name of
+    /// the chosen model, for a limit of its own.
+    static func capsule(_ usage: AgentUsage, model: [String] = [], now: Date) -> [UsageReading] {
+        readings(capsuleLimits(limits: usage.limits, model: model), now: now)
     }
 
     /// "Resets at 16:00", or with the day when that isn't today.
@@ -131,7 +136,7 @@ extension View {
     }
 }
 
-/// How much of the 5-hour and the weekly limit is used.
+/// How much of the account's windows and of the model's own limit is used.
 struct UsageCapsule: View {
     let readings: [UsageReading]
 
@@ -177,7 +182,7 @@ struct MiniUsageCapsule: View {
         VStack(spacing: 0) {
             if !readings.isEmpty {
                 HStack(spacing: 0) {
-                    ForEach(readings, id: \.short) { $0.fill }
+                    ForEach(readings) { $0.fill }
                 }
             }
             if let context {
@@ -229,7 +234,7 @@ struct UsageDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
             Text("\(agent) usage").fontWeight(AitvarasTokens.FontWeight.semibold)
-            ForEach(readings, id: \.short) { reading in
+            ForEach(readings) { reading in
                 MeterRow(
                     name: reading.name, value: reading.text,
                     fraction: Double(reading.percent ?? 0) / 100,

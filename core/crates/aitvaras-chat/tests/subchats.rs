@@ -197,7 +197,11 @@ async fn a_failure_wakes_the_parent_and_a_usage_limit_does_not() {
     assert_eq!(failed[0].draft.kind, Kind::Request);
 
     let p = pair(Mode::Ask).await;
-    p.ends(TurnOutcome::UsageLimit { resets_at: None }).await;
+    p.ends(TurnOutcome::UsageLimit {
+        resets_at: None,
+        limit: None,
+    })
+    .await;
     let limited = p.reports();
     assert_eq!(outcome(&limited[0]), Some(Outcome::UsageLimit));
     assert_eq!(limited[0].draft.kind, Kind::Info);
@@ -630,7 +634,11 @@ async fn a_turn_that_goes_on_counts_like_the_one_before() {
         .await;
         p.agent = fake.latest();
     };
-    p.ends(TurnOutcome::UsageLimit { resets_at: None }).await;
+    p.ends(TurnOutcome::UsageLimit {
+        resets_at: None,
+        limit: None,
+    })
+    .await;
     let last = p.s.chat(p.child).rows;
     p.s.service.continue_turn(p.child, last).await.unwrap();
     sent(&mut p, aitvaras_chat::CONTINUE_TEXT).await;
@@ -830,7 +838,11 @@ async fn a_usage_limit_during_stop_and_continue_doesnt_wake_the_parent() {
     let (service, child) = (p.s.service.clone(), p.child);
     let call = tokio::spawn(async move { service.stop_and_continue(child).await });
     poll("our stop", || p.agent.interrupted.load(SeqCst)).await;
-    p.ends(TurnOutcome::UsageLimit { resets_at: None }).await;
+    p.ends(TurnOutcome::UsageLimit {
+        resets_at: None,
+        limit: None,
+    })
+    .await;
     call.await.unwrap().unwrap();
     let mut all: Vec<_> = p
         .reports()

@@ -32,15 +32,31 @@ Carry-over: #35.
 
 ## Usage capsule
 
-One capsule, two segments: the 5-hour window and the weekly window, each with
-its gauge gradient (low, elevated, high) under one gloss, divided by a straight
-full-height line (no rounded inner corners). In each segment the window name is
-small and medium weight ("5h", "W"), the number is bold with tabular digits.
+One capsule with a segment per limit: the 5-hour window, the weekly window, and
+the chosen model's own limit if it has one. Each has its gauge gradient (low,
+elevated, high) under one gloss, divided by a straight full-height line (no
+rounded inner corners). In each segment the limit's name is small and medium
+weight ("5h", "W", "Opus"), the number is bold with tabular digits.
 Both stay tight (6 pt beside the divider, 10 pt at the round ends, 3 pt between
 name and number) and there is no chevron: the whole capsule opens the details.
 Low is below 50%, high from 85%.
 
 A limit the CLI doesn't report has no segment.
+
+**Which limits there are** is what the CLI says, not a fixed list:
+
+- An account's window is named by its length: "5h", "W", "3 days". The shortest
+  comes first.
+- A limit for one model carries the CLI's name for it. The capsule has only the
+  one of the model the chat uses; with several windows for that model, the
+  fullest. Another model's limit is in the usage details alone.
+- A limit Aitvaras doesn't know is in the usage details under the CLI's name,
+  never left out. Such a name is outside text: one plain line, at most 40
+  characters, in the capsule 12.
+- The capsule has at most two windows, the 5-hour and the weekly one before
+  others. An account with other limits only has its fullest one there, so that
+  the details can always be opened.
+- A device with an older version tells the 5-hour and the weekly window only.
 
 It shows the limits of the account the Model chip would use, from the last
 numbers that CLI reported. A limit whose reset time has passed since shows "–"
@@ -53,8 +69,9 @@ Where the row folds, the mini capsule shows the context alone, and the speed is
 in its tooltip and in the details ("42 tokens per second"). An answer too short
 to measure keeps the last figure.
 
-Pressing it opens **usage details**: per window the share used, a bar in its
-gauge gradient and when it resets. The mini capsule opens the same with the
+Pressing it opens **usage details**: every limit of the account, the account's
+windows first, each with the share used, a bar in its gauge gradient and when it
+resets. A model's limit has its window after the name ("Opus, week"). The mini capsule opens the same with the
 context below.
 
 A **pace marker** on each bar, a tick (2 × 11 pt, primary text color), stands
@@ -73,11 +90,12 @@ line. The details update every minute while they are open.
 
 The **context pill** (44 pt) fills from the left with the share of the context
 window used. The **mini capsule** (64 × 28 pt, the chip height) shows both in
-one: the two windows on top, the context fill below.
+one: the capsule's limits on top, the context fill below.
 
 ## When the row runs out of room
 
-First the spacer gives way. Then the device's and the model's name are
+First the spacer gives way. Then the Model chip drops its effort, then the
+account's name. Then the device's and the model's name are
 shortened with an ellipsis, only as much as needed and never below
 `composer.nameMin` (64 pt); the tooltip has the full name. Nothing else in the
 row shrinks. When it still doesn't fit, it steps down to the first layout that
@@ -131,10 +149,11 @@ chip says what they are); arrow keys and Return work in them.
   models"): the agent is the category, its models are what is chosen. The CLI's
   default model and the default effort say "Default"; an effort level has its
   bars; a model without levels leaves "No levels" in the last column. In a running
-  chat every other agent (later each account) says after its name what
-  switching to it does: "12 new" or "Up to date" when it has a session here,
-  "Fresh" when it starts one; the tooltip has it in full ("Starts fresh, 212
-  messages"). An agent that is "Not installed" or "Signed out" on the
+  chat every row but the running one says after its name what switching to it
+  does, each account by itself: "12 new" or "Up to date" when it has a session
+  here, "New here" when it starts one; the tooltip has it in full ("Starts
+  fresh, 212 messages"). A device with an older version knows its sessions per
+  agent only, so there additional accounts have no note. An agent that is "Not installed" or "Signed out" on the
   chat's device says that in place of its usage; every device, this one
   included, reports it through the core's one check. A model's context size ("200k", "1M")
   stands at the end of its row once a turn on it reported one; the CLIs don't
@@ -151,6 +170,18 @@ chip says what they are); arrow keys and Return work in them.
     Claude Code update for Opus 6". It is there when another of the user's
     devices has a newer version of the same CLI that names a model this one
     doesn't list. One line per model, at most two; it can't be picked.
+- **The Model chip names the account** where a device has several of one agent
+  and the chat uses an additional one: "Opus 5.6 · Work", then the effort, both
+  in secondary text. It is the name the user gave it, never "Claude Code
+  (Work)", and cut with an ellipsis after
+  `composer.accountMax` (96 pt). The agent's main account adds
+  nothing, so no name means the main one. With one account left there is
+  nothing to tell apart and no name, also when the main one was removed. The
+  tooltip and VoiceOver always have all of it: agent with account, model,
+  effort. The same for new chats, running chats, subchats and a project's
+  default model. That default is an agent, not an account, because accounts
+  belong to a device and the setting to all of them: it names an account only
+  while it shows what was used last.
 - **Local models** are one row in the agent column, after the cloud agents, with
   the chip glyph instead of the cloud. It is there wherever Pi came with
   Aitvaras; the user picks a model, never "Pi".

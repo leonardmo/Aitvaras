@@ -284,12 +284,15 @@ expression: later
           "summarizeBlocked": null,
           "summarizing": false,
           "failed": null
-        }
+        },
+        "fromAccount": "claude",
+        "toAccount": "codex"
       },
       "sessions": [
         {
           "agent": "claudeCode",
-          "newMessages": 12
+          "newMessages": 12,
+          "account": "claude@work"
         }
       ]
     }

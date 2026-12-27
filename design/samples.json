@@ -40,6 +40,9 @@
     "title": "Composer", "catalog": ["composer", "phone-composer"], "spec": "composer.md",
     "states": {
       "row": "The controls, with usage and context",
+      "accounts": "A chat of an additional account: with room, then without the effort, then without the name",
+      "switch": "The agents of a running chat where the device has several accounts, each with what switching does",
+      "usage": "The usage details, with the limit of a single model",
       "subchats": "The strip of subchats, its most urgent rows and the rest behind “1 more”",
       "subchats-folded": "The strip of subchats, folded",
       "newer-model": "A newer model of the chat’s kind: switch to it or keep this one"

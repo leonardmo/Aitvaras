@@ -69,6 +69,11 @@ final class SharedSamplesTests: XCTestCase {
         all["cards-from-subchat"] = (AnyView(GallerySample.cardFromSubchat), 760)
         all["composer-subchats"] = (AnyView(GallerySample.strip(folded: false)), 700)
         all["composer-subchats-folded"] = (AnyView(GallerySample.strip(folded: true)), 700)
+        all["composer-accounts"] = (
+            AnyView(VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) { ComposerSection().accountRows }
+                .frame(maxWidth: .infinity, alignment: .leading)), 760)
+        all["composer-switch"] = (AnyView(ComposerSection.accountsPicker.frame(maxWidth: .infinity, alignment: .leading)), 760)
+        all["composer-usage"] = (AnyView(ComposerSection.details.frame(maxWidth: .infinity)), 280)
         all["composer-row"] = (AnyView(ComposerSection().row), 700)
         all["composer-newer-model"] = (AnyView(GallerySample.newerModel), 700)
         all["access-can-ask"] = (AnyView(GallerySample.accessRows(.canAsk)), 760)

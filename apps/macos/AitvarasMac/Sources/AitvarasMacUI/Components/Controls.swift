@@ -20,12 +20,19 @@ struct Chip: View {
     var detail: String?
     /// The detail's own color, for a countdown that turns urgent.
     var detailColor: Color?
+    /// Tells an additional account apart, between the text and the detail
+    /// ("Opus · Work High").
+    var account: String?
+    /// The detail is the first to go when the composer's row gets narrow.
+    var detailGives = false
     /// Small (22 pt) in headers, medium in the composer.
     var small = false
     /// The text is a name that may be long: in the composer's row it's cut
     /// before anything folds. The chip's tooltip has it in full.
     var shortens = false
     @Environment(\.chipNamesShorten) private var namesShorten
+    @Environment(\.chipEffortHidden) private var effortHidden
+    @Environment(\.chipAccountHidden) private var accountHidden
     @Environment(\.chipLabelsHidden) private var labelHidden
     @Environment(\.chipInPill) private var inPill
 
@@ -38,7 +45,7 @@ struct Chip: View {
                 .frame(width: AitvarasTokens.Control.heightMd, height: AitvarasTokens.Control.heightMd)
                 .contentShape(.rect)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel([text, detail].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityLabel([text, account, detail].compactMap { $0 }.joined(separator: ", "))
         } else {
             capsule
         }
@@ -59,7 +66,12 @@ struct Chip: View {
                 } else {
                     Text(text).fixedSize()
                 }
-                if let detail {
+                if let account, !accountHidden {
+                    AtMost(width: AitvarasTokens.Composer.accountMax) { Text("· \(account)").truncationMode(.tail) }
+                        .fontWeight(AitvarasTokens.FontWeight.regular)
+                        .foregroundStyle(dim)
+                }
+                if let detail, !(detailGives && effortHidden) {
                     Text(detail)
                         .fixedSize()
                         .fontWeight(AitvarasTokens.FontWeight.regular)
@@ -88,7 +100,7 @@ struct Chip: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([text, detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([text, account, detail].compactMap { $0 }.joined(separator: ", "))
     }
 
     private var label: Color {

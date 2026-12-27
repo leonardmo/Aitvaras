@@ -8,8 +8,9 @@ import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
-import uniffi.aitvaras_viewmodels.AgentUsage
-import uniffi.aitvaras_viewmodels.UsageWindow
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.UsageLimitView
+import uniffi.aitvaras_viewmodels.capsuleLimits
 
 /** One usage limit (composer.md, "Usage capsule"), read at a moment. */
 data class UsageReading(
@@ -59,13 +60,12 @@ data class UsageReading(
     }
 
     companion object {
-        fun of(usage: AgentUsage, now: Instant): List<UsageReading> =
-            listOfNotNull(usage.fiveHour?.reading("5 hours", now), usage.weekly?.reading("Week", now))
+        fun of(limits: List<UsageLimitView>, now: Instant): List<UsageReading> = limits.map { it.reading(now) }
 
-        private fun UsageWindow.reading(name: String, now: Instant): UsageReading {
+        private fun UsageLimitView.reading(now: Instant): UsageReading {
             val resets = resetsMs?.let { Instant.ofEpochMilli(it.toLong()) }
             val outdated = resets != null && !resets.isAfter(now)
-            return UsageReading(name, if (outdated) null else usedPercent.toInt(), resets.takeUnless { outdated }, lengthMs?.let { Duration.ofMillis(it.toLong()) })
+            return UsageReading(title, if (outdated) null else usedPercent.toInt(), resets.takeUnless { outdated }, lengthMs?.let { Duration.ofMillis(it.toLong()) })
         }
 
         /** "at 16:00", or "on Friday at 16:00" when that isn't today. */
@@ -74,6 +74,20 @@ data class UsageReading(
             val time = "$word ${local.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))}"
             if (local.toLocalDate() == now.atZone(zone).toLocalDate()) return time
             return "on ${local.dayOfWeek.getDisplayName(TextStyle.FULL, locale)} $time"
+        }
+    }
+}
+
+/** The limits of the account a chat runs on, and the ones its small capsule has room for. */
+class Usage(val agent: ChatAgent, val limits: List<UsageLimitView>, val capsule: List<UsageLimitView>) {
+    companion object {
+        /** [model]: the chosen one, for a limit of its own. */
+        fun of(device: PairedDevice?, agent: ChatAgent?, account: String?, model: String): Usage? {
+            val usage = device?.details?.usage?.firstOrNull { it.agent == agent && it.account == account } ?: return null
+            if (usage.limits.isEmpty()) return null
+            // A limit names its model in words, so the name helps as well as the id.
+            val name = if (model.isEmpty()) null else runCatching { device.core.agentModels(usage.agent) }.getOrNull()?.firstOrNull { it.id == model }?.name
+            return Usage(usage.agent, usage.limits, capsuleLimits(usage.limits, listOfNotNull(model.ifEmpty { null }, name)))
         }
     }
 }

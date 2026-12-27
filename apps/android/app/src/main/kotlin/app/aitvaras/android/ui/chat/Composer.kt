@@ -57,6 +57,7 @@ import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.Usage
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.ButtonKind
@@ -119,7 +120,7 @@ fun Composer(session: Session, chat: OpenChat) {
             chat.draft, { chat.draft = it }, chat.turnSend?.hint ?: "Message", chat.attachments, { AttachButton(session, chat.attachments) },
             { settings?.let { ModelChip(it) { choosing = true } } },
         ) {
-            UsagePill(device.details?.usage?.firstOrNull { it.agent == summary?.agent && it.account == summary.account }, live?.context)
+            UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context)
             settings?.let { ModeChip(it) { choosing = true } }
         }
     }
@@ -427,7 +428,7 @@ private fun StopRow(stop: StopActions, turn: (TurnAction) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.xs), itemVerticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.padding(end = T.Space.xs), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
             Symbol(if (limit == null) R.drawable.sym_pause else R.drawable.sym_hourglass_empty, tint = T.Color.State.stopped(), size = T.Icon.frameSm)
-            Text(if (limit == null) stop.reason.ifEmpty { "Stopped by you" } else limitTitle(limit), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            Text(if (limit == null) stop.reason.ifEmpty { "Stopped by you" } else limitTitle(limit, stop.reason), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
         }
         if (limit == null) {
             if (stop.canRetry) LineButton("Retry") { turn(TurnAction.Retry(stop.afterSeq)) }
@@ -441,7 +442,9 @@ private fun StopRow(stop: StopActions, turn: (TurnAction) -> Unit) {
     }
 }
 
-fun limitTitle(limit: UsageLimitOptions): String {
-    val at = limit.continuesAtMs ?: return "Usage limit reached."
-    return "Usage limit reached. It resets at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at.toLong()))}."
+/** "Weekly limit reached. It resets at 16:00." */
+fun limitTitle(limit: UsageLimitOptions, reason: String): String {
+    val reached = reason.ifEmpty { "Usage limit reached" }
+    val at = limit.continuesAtMs ?: return "$reached."
+    return "$reached. It resets at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at.toLong()))}."
 }

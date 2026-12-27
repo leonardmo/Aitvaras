@@ -8,9 +8,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use aitvaras_model::{LimitWindow, UsageLimits};
+use aitvaras_model::{UsageLimit, UsageLimits};
 use async_trait::async_trait;
 use base64::Engine;
 use serde_json::{Map, Value, json};
@@ -686,6 +686,7 @@ impl Agent for CodexAdapter {
         };
         self.link.with(|p| {
             p.thread = Some(thread.clone());
+            p.model = result["model"].as_str().map(String::from);
             p.commands = commands;
         });
         self.link.emit([
@@ -967,6 +968,10 @@ struct Turn {
 
 #[derive(Debug, Default)]
 struct CodexProtocol {
+    /// What this process reported so far, to name the one a turn stops at.
+    limits: UsageLimits,
+    /// The model it runs, by what the CLI said at the start.
+    model: Option<String>,
     thread: Option<String>,
     /// The thread the CLI named last, which may not be `thread` yet.
     named: Option<String>,
@@ -1401,9 +1406,19 @@ impl CodexProtocol {
             Some("interrupted") => TurnOutcome::Interrupted,
             _ => {
                 let error = &turn["error"];
+                let now = SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs());
+                let limit = |resets_at: Option<u64>| {
+                    let reached = self.limits.reached(resets_at, self.model.as_deref(), now);
+                    TurnOutcome::UsageLimit {
+                        resets_at: resets_at.or(reached.and_then(|limit| limit.resets_at)),
+                        limit: reached.map(UsageLimit::stop_name),
+                    }
+                };
                 match (usage_limit(error), current.usage_limit, current.failure) {
-                    (Some(resets_at), ..) => TurnOutcome::UsageLimit { resets_at },
-                    (None, Some(resets_at), _) => TurnOutcome::UsageLimit { resets_at },
+                    (Some(resets_at), ..) => limit(resets_at),
+                    (None, Some(resets_at), _) => limit(resets_at),
                     (None, None, Some(failure)) => TurnOutcome::Failed(failure),
                     (None, None, None) => TurnOutcome::Failed(failure_kind(error)),
                 }
@@ -1671,8 +1686,11 @@ impl CodexProtocol {
                 }
             }
             "account/rateLimits/updated" => {
-                out.events
-                    .extend(rate_limits(params).map(AgentEvent::RateLimit));
+                for limit in rate_limits(params) {
+                    let known = std::mem::take(&mut self.limits);
+                    self.limits = known.updated(limit.limits.clone(), 0);
+                    out.events.push(AgentEvent::RateLimit(limit));
+                }
             }
             "error" => {
                 if params["willRetry"] == true {
@@ -1847,50 +1865,58 @@ fn failure_kind(error: &Value) -> FailureKind {
     }
 }
 
-/// One event per limit. The limits of single models (another `limitId`)
-/// are no part of the usage figures.
+/// One event per window. `limitId` says whose they are: the account's, or
+/// those of a single model.
 fn rate_limits(params: &Value) -> impl Iterator<Item = RateLimit> + '_ {
     let snapshot = &params["rateLimits"];
-    let account = matches!(snapshot["limitId"].as_str(), None | Some("codex"));
+    let model = snapshot["limitId"]
+        .as_str()
+        .filter(|id| *id != "codex")
+        .map(|id| snapshot["limitName"].as_str().unwrap_or(id));
     ["primary", "secondary"]
         .into_iter()
         .filter(|name| snapshot[*name].is_object())
         .map(move |name| {
             let window = &snapshot[name];
             let resets_at = window["resetsAt"].as_u64();
-            let minutes = window["windowDurationMins"].as_u64();
+            let length = window["windowDurationMins"]
+                .as_u64()
+                .filter(|minutes| *minutes > 0)
+                .map(|minutes| minutes.saturating_mul(60));
+            // By length, not by place: an account with only a weekly limit
+            // has it first.
             let used = window["usedPercent"]
                 .as_f64()
-                .filter(|_| account)
-                .and_then(|percent| LimitWindow::new(percent, resets_at))
-                .map(|used| match minutes {
-                    Some(minutes) => used.lasting(minutes.saturating_mul(60)),
-                    None => used,
+                .and_then(|percent| match (model, length) {
+                    (Some(model), _) => UsageLimit::of_model(model, percent, resets_at, length),
+                    (None, Some(length)) => UsageLimit::window(length, percent, resets_at),
+                    (None, None) => {
+                        let name = snapshot["limitName"].as_str().unwrap_or(match name {
+                            "primary" => "First limit",
+                            _ => "Second limit",
+                        });
+                        UsageLimit::named(name, percent, resets_at)
+                    }
                 });
-            let mut limits = UsageLimits::default();
-            // By length: an account with only a weekly limit has it first.
-            match minutes {
-                Some(300) => limits.five_hour = used,
-                Some(10_080) => limits.weekly = used,
-                _ => {}
-            }
             RateLimit {
                 window: Some(name.to_owned()),
                 rejected: false,
                 resets_at,
-                limits,
+                limits: used.into_iter().collect(),
             }
         })
 }
 
 #[cfg(test)]
 mod tests {
+    use aitvaras_model::WEEK;
+
     use super::*;
 
     fn limits(rate_limits_frame: Value) -> UsageLimits {
         rate_limits(&json!({ "rateLimits": rate_limits_frame }))
             .fold(UsageLimits::default(), |all, limit| {
-                all.updated(limit.limits)
+                all.updated(limit.limits, 0)
             })
     }
 
@@ -1903,20 +1929,80 @@ mod tests {
         });
         assert_eq!(
             limits(weekly_first),
-            UsageLimits {
-                five_hour: None,
-                weekly: LimitWindow::new(63.0, Some(5)).map(|w| w.lasting(7 * 86_400)),
-            }
+            UsageLimit::window(WEEK, 63.0, Some(5))
+                .into_iter()
+                .collect()
         );
+        let odd = json!({
+            "primary": { "usedPercent": 5, "windowDurationMins": 4320, "resetsAt": 5 },
+            "secondary": { "usedPercent": 6 },
+        });
+        let titles: Vec<_> = limits(odd).limits.iter().map(UsageLimit::title).collect();
+        assert_eq!(titles, ["3 days", "Second limit"]);
+        let garbage = json!({
+            "limitId": 7,
+            "primary": { "usedPercent": "much", "windowDurationMins": 300 },
+            "secondary": "none",
+        });
+        assert!(limits(garbage).is_empty());
     }
 
     #[test]
-    fn a_single_models_limits_are_no_usage_figures() {
-        let model = json!({
+    fn a_single_models_limits_are_its_own() {
+        let mut model = json!({
             "limitId": "codex_other",
+            "limitName": "Spark",
             "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 5 },
         });
-        assert!(limits(model).is_empty());
+        assert_eq!(limits(model.clone()).limits[0].title(), "Spark, 5 hours");
+        model["limitName"] = Value::Null;
+        assert_eq!(
+            limits(model).limits[0].model.as_deref(),
+            Some("codex_other")
+        );
+    }
+
+    /// The error itself seldom says which limit it was.
+    #[test]
+    fn a_stop_names_the_limit_that_is_used_up() {
+        let stopped = |weekly: u8| {
+            let mut protocol = CodexProtocol::default();
+            let mut out = Out::default();
+            protocol.turn = Some(Turn::default());
+            protocol.on_frame(
+                json!({ "method": "account/rateLimits/updated", "params": { "rateLimits": {
+                    "limitId": "codex",
+                    "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 4_000_000_050_u64 },
+                    "secondary": { "usedPercent": weekly, "windowDurationMins": 10_080, "resetsAt": 4_000_000_090_u64 },
+                } } }),
+                &mut out,
+            );
+            protocol.on_frame(
+                json!({ "method": "turn/completed", "params": { "turn": {
+                    "status": "failed", "error": { "codexErrorInfo": "usageLimitExceeded" },
+                } } }),
+                &mut out,
+            );
+            out.events.into_iter().find_map(|event| match event {
+                AgentEvent::TurnEnded { outcome, .. } => Some(outcome),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            stopped(40),
+            Some(TurnOutcome::UsageLimit {
+                resets_at: Some(4_000_000_050),
+                limit: Some("5-hour limit".into())
+            })
+        );
+        assert_eq!(
+            stopped(100),
+            Some(TurnOutcome::UsageLimit {
+                resets_at: None,
+                limit: None
+            }),
+            "either could be it"
+        );
     }
 
     #[test]

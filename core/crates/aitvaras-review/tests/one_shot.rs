@@ -58,7 +58,10 @@ async fn a_run_that_goes_wrong_is_an_error() {
         // Usage limit, failure, interruption, exit.
         vec![
             message("ALLOW", false),
-            turn_ended(TurnOutcome::UsageLimit { resets_at: None }),
+            turn_ended(TurnOutcome::UsageLimit {
+                resets_at: None,
+                limit: None,
+            }),
         ],
         vec![
             message("ALLOW", false),

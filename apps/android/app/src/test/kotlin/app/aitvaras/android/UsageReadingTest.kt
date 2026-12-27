@@ -7,9 +7,7 @@ import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import uniffi.aitvaras_viewmodels.AgentUsage
-import uniffi.aitvaras_viewmodels.ChatAgent
-import uniffi.aitvaras_viewmodels.UsageWindow
+import uniffi.aitvaras_viewmodels.UsageLimitView
 
 class UsageReadingTest {
     private val now = Instant.parse("2026-03-04T12:00:00Z")
@@ -17,7 +15,18 @@ class UsageReadingTest {
 
     private fun fiveHour(percent: Int, resetsInHours: Double?): UsageReading {
         val resets = resetsInHours?.let { now.plusMillis((it * 3_600_000).toLong()).toEpochMilli().toULong() }
-        return UsageReading.of(AgentUsage(ChatAgent.CLAUDE_CODE, null, UsageWindow(percent.toUByte(), resets, 5uL * hour), null), now).single()
+        return UsageReading.of(listOf(limit("5 hours", percent, resets, 5uL * hour)), now).single()
+    }
+
+    private fun limit(title: String, percent: Int, resets: ULong? = null, length: ULong? = null) =
+        UsageLimitView(title, title, title, null, false, percent.toUByte(), resets, length)
+
+    /** Also one Aitvaras doesn't know, under its own name, and two of the same name. */
+    @Test
+    fun theDetailsHaveEveryLimit() {
+        val names = listOf("5 hours", "Week", "Opus, week", "Night shift", "Night shift")
+        assertEquals(names, UsageReading.of(names.map { limit(it, 1) }, now).map { it.name })
+        assertEquals(emptyList<UsageReading>(), UsageReading.of(emptyList(), now))
     }
 
     private fun reset(reading: UsageReading) = reading.resetText(now, ZoneOffset.UTC, Locale.GERMANY)

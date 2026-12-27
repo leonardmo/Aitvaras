@@ -9,8 +9,8 @@ use aitvaras_chat::{StartOptions, Under, pin_choice};
 use aitvaras_contain::supervised;
 use aitvaras_mesh::DeviceId;
 use aitvaras_model::{
-    ChatId, InvocationId, Mode, ProjectId, Provenance, Risk, StorageMode, Tool, ToolDefinition,
-    ToolError, ToolOutput, Trigger,
+    ChatId, FIVE_HOURS, InvocationId, Mode, ProjectId, Provenance, Risk, StorageMode, Tool,
+    ToolDefinition, ToolError, ToolOutput, Trigger, WEEK,
 };
 use aitvaras_policy::{CallResult, ToolCall};
 use aitvaras_store::restricted::{self, Mark};
@@ -304,13 +304,22 @@ impl Core {
                     continue;
                 };
                 let usage = d.usage.iter().find(|u| u.agent == agent);
-                let window = |w: Option<crate::usage::UsageWindow>| match w {
+                let window = |w: Option<&crate::usage::UsageLimitView>| match w {
                     None => json!({"state":"unknown"}),
                     Some(w) => {
                         json!({"usedPercent":w.used_percent,"resetsMs":w.resets_ms,"state":match w.resets_ms{Some(t) if t<=now=>"stale",_ if !choice.online=>"stale",None=>"unknown",_=>"last reported"}})
                     }
                 };
-                observations.push(json!({"device":choice.device,"fiveHour":window(usage.and_then(|u|u.five_hour)),"weekly":window(usage.and_then(|u|u.weekly))}));
+                let usual = |length| usage.and_then(|u| u.window(length));
+                let (five_hour, weekly) = (usual(FIVE_HOURS), usual(WEEK));
+                // The limits of single models, and what else the CLI names.
+                let others: Vec<_> = usage
+                    .iter()
+                    .flat_map(|u| &u.limits)
+                    .filter(|l| [five_hour, weekly].iter().all(|known| *known != Some(*l)))
+                    .map(|l| json!({"name":l.title,"limit":window(Some(l))}))
+                    .collect();
+                observations.push(json!({"device":choice.device,"fiveHour":window(five_hour),"weekly":window(weekly),"others":others}));
             }
             if !observations.is_empty() {
                 subscriptions.push(json!({"agent":agent,"accountMatch":"unknown; may share a subscription, never add these observations","observations":observations}));

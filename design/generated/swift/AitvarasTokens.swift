@@ -251,6 +251,8 @@ public enum AitvarasTokens {
         public static let sendSize: CGFloat = 40
         /// How far a long device or model name in the row is shortened before the usage folds.
         public static let nameMin: CGFloat = 64
+        /// How long an additional account's name in the Model chip may be.
+        public static let accountMax: CGFloat = 96
         /// The compact usage figure (mini capsule).
         public static let usageMiniWidth: CGFloat = 64
         /// Lower bound of the auto-grow limit (small windows).

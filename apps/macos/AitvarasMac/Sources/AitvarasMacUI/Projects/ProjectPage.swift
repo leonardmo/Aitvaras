@@ -176,6 +176,7 @@ private struct StartGroup: View {
                     ModelChip(
                         choice: agent ?? last ?? ModelChoice(agent: .claudeCode, model: "", effort: ""),
                         models: session.agentModels(on: .mac), agents: session.agents(on: .mac),
+                        accounts: session.accounts(on: .mac) ?? [], picksAccount: false,
                         local: session.localModels(on: .mac)
                     ) { setAgent($0) }
                 }

@@ -42,12 +42,13 @@ struct ComposerSection: View {
     ])
 
     var body: some View {
-        sample("Usage: low, elevated and high, after a reset, one limit only") {
+        sample("Usage: low, elevated and high, after a reset, one limit only, the model's own") {
             HStack(spacing: AitvarasTokens.Space.sm) {
                 UsageCapsule(readings: calm)
                 UsageCapsule(readings: busy)
                 UsageCapsule(readings: outdated)
                 UsageCapsule(readings: [busy[1]])
+                UsageCapsule(readings: calm + [Self.reading("Opus", "Opus, week", 88)])
             }
         }
         sample("Context, and both in one") {
@@ -115,6 +116,10 @@ struct ComposerSection: View {
                           models: Self.models, agents: [.codex]) { _ in }
             }
         }
+        sample("An additional account: with room, then the effort goes, then the name; and several accounts in the picker") {
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) { accountRows }
+            Self.accountsPicker
+        }
         sample("The three pickers, open") {
             HStack(alignment: .bottom, spacing: AitvarasTokens.Space.md) {
                 Self.panel(PickerList(title: "Runs on", options: [
@@ -129,7 +134,7 @@ struct ComposerSection: View {
             Self.panel(ModelColumns(
                 choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
                 options: AgentOption.all(ChatAgent.all, accounts: [], models: Self.models),
-                switching: [.codex: AgentSwitch(hasSession: true, messages: 12)],
+                switching: ["codex": Self.note("codex", "12 new", "Has a session, 12 new")],
                 usage: ["claude": busy, "codex": calm],
                 sizes: [.claudeCode: ["sonnet": 1_000_000, "haiku": 200_000]]) { _, _ in })
             Self.panel(ModelColumns(
@@ -188,9 +193,7 @@ struct ComposerSection: View {
         }
         sample("Usage details: ahead of pace, and within it") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
-                UsageDetails(agent: "Claude", readings: Self.paced, now: Self.noon)
-                    .environment(\.calendar, Self.utc)
-                    .environment(\.locale, Locale(identifier: "en_GB"))
+                Self.details
                 MeterRow(
                     name: "Context", value: "72%", fraction: 0.72, gradient: AitvarasTokens.Gradient.dusk,
                     note: "Aitvaras added 4 KB since the last reset")
@@ -232,21 +235,65 @@ struct ComposerSection: View {
 
     var row: some View { row(device: "This Mac", model: "sonnet") }
 
+    /// One chat of an additional account, at three widths.
+    @ViewBuilder var accountRows: some View {
+        ForEach([700, 600, 480] as [CGFloat], id: \.self) { width in
+            row(device: "This Mac", model: "sonnet", account: "claude@work").frame(width: width)
+        }
+    }
+
+    private static func note(_ account: String, _ short: String, _ full: String) -> SwitchNote {
+        SwitchNote(account: account, short: short, full: full)
+    }
+
+    private static func account(_ id: String, _ agent: ChatAgent, _ title: String, _ name: String) -> AgentAccount {
+        AgentAccount(
+            id: id, agent: agent, title: title, name: name, state: .signedIn, problem: nil, version: nil, models: [])
+    }
+
+    static let accounts = [
+        account("claude", .claudeCode, "Claude Code", ""),
+        account("claude@work", .claudeCode, "Claude Code (Work)", "Work"),
+        account("codex", .codex, "Codex", ""),
+        account("codex@work", .codex, "Codex (Work)", "Work"),
+    ]
+
+    /// A running chat on an additional account, with a note on every other.
+    static var accountsPicker: some View {
+        panel(ModelColumns(
+            choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high", account: "claude@work"),
+            options: AgentOption.all(ChatAgent.all, accounts: accounts, models: models),
+            switching: [
+                "claude": note("claude", "12 new", "Has a session, 12 new"),
+                "codex": note("codex", "Up to date", "Has a session, 0 new"),
+                "codex@work": note("codex@work", "New here", "Starts fresh"),
+            ],
+            usage: ["claude": [reading("5h", "5 hours", 22)], "claude@work": [reading("5h", "5 hours", 64)]]) { _, _ in })
+    }
+
+    /// The account's windows, then the limits of single models.
+    static var details: some View {
+        UsageDetails(agent: "Claude", readings: paced, now: noon)
+            .environment(\.calendar, utc)
+            .environment(\.locale, Locale(identifier: "en_GB"))
+    }
+
     private var longNames: some View {
         row(device: "Studio computer", model: "long")
     }
 
-    private func row(device: String, model: String) -> some View {
+    private func row(device: String, model: String, account: String? = nil) -> some View {
         ComposerControls {
             Image(systemName: "paperclip")
                 .frame(width: AitvarasTokens.Control.heightSm, height: AitvarasTokens.Control.heightSm)
         } chips: {
             Chip(text: device, symbol: "laptopcomputer", opensMenu: true, shortens: true)
-            ModelChip(choice: ModelChoice(agent: .claudeCode, model: model, effort: "high"),
-                      models: Self.longNamed, agents: ChatAgent.all) { _ in }
+            ModelChip(choice: ModelChoice(agent: .claudeCode, model: model, effort: "high", account: account),
+                      models: Self.longNamed, agents: ChatAgent.all,
+                      accounts: account == nil ? [] : Self.accounts) { _ in }
             Chip(text: "Auto", symbol: "sparkle", opensMenu: true)
         } meters: { fold in
-            if fold == .full {
+            if fold.hasWholeUsage {
                 ContextPill(used: 0.35)
                 UsageCapsule(readings: busy)
             } else {
@@ -286,13 +333,16 @@ struct ComposerSection: View {
     /// 2 of 5 hours and 3 of 7 days passed.
     private static let paced = [
         UsageReading(
-            short: "5h", name: "5 hours", percent: 64, resets: noon.addingTimeInterval(3 * 3600), length: 5 * 3600),
+            id: "5h", short: "5h", name: "5 hours", percent: 64, resets: noon.addingTimeInterval(3 * 3600), length: 5 * 3600),
         UsageReading(
-            short: "W", name: "Week", percent: 13, resets: noon.addingTimeInterval(4 * 86_400), length: 7 * 86_400),
+            id: "W", short: "W", name: "Week", percent: 13, resets: noon.addingTimeInterval(4 * 86_400), length: 7 * 86_400),
+        UsageReading(
+            id: "opus", short: "Opus", name: "Opus, week", percent: 38, resets: noon.addingTimeInterval(4 * 86_400),
+            length: 7 * 86_400),
     ]
 
     private static func reading(_ short: String, _ name: String, _ percent: Int?) -> UsageReading {
-        UsageReading(short: short, name: name, percent: percent, resets: nil)
+        UsageReading(id: name, short: short, name: name, percent: percent, resets: nil)
     }
 
     private func sample(_ caption: String, @ViewBuilder content: () -> some View) -> some View {

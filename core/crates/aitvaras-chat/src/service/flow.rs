@@ -744,7 +744,7 @@ impl ChatService {
         match outcome {
             TurnOutcome::Completed => self.kick_queue(chat),
             // Auto-continue is on by default for a usage-limit stop.
-            TurnOutcome::UsageLimit { resets_at } => {
+            TurnOutcome::UsageLimit { resets_at, .. } => {
                 let resets_at = resets_at.or(*lock(&session.last_reset));
                 let _ = self.add_auto_continue(chat, last_seq, resets_at).await;
             }
@@ -785,7 +785,7 @@ impl ChatService {
                 store.read(|conn| aitvaras_store::conversation::last_turn_row(conn, chat))
             })
             .await?;
-        let Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { resets_at })) =
+        let Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { resets_at, .. })) =
             self.stopped_row(chat, after_seq).await?
         else {
             return Err(ChatError::NotStopped);

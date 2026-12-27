@@ -26,7 +26,9 @@ import uniffi.aitvaras_viewmodels.ProjectStatus
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -59,8 +61,14 @@ import app.aitvaras.android.ui.LocalDock
 import app.aitvaras.android.ui.chat.AttachButton
 import app.aitvaras.android.ui.chat.Handover
 import app.aitvaras.android.ui.chat.ModeChip
+import app.aitvaras.android.ui.chat.AccountChoice
 import app.aitvaras.android.ui.chat.ModelChip
 import app.aitvaras.android.ui.chat.NewerModelNotice
+import app.aitvaras.android.ui.chat.SettingsBody
+import app.aitvaras.android.ui.chat.UsageBody
+import app.aitvaras.android.session.Usage
+import app.aitvaras.android.session.UsageReading
+import java.time.Instant
 import app.aitvaras.android.ui.chat.Proposal
 import app.aitvaras.android.ui.chat.RowActions
 import app.aitvaras.android.ui.chat.RunSettings
@@ -89,7 +97,8 @@ import uniffi.aitvaras_viewmodels.ActivityEntry
 import uniffi.aitvaras_viewmodels.ActivityKind
 import uniffi.aitvaras_viewmodels.ActivityStep
 import uniffi.aitvaras_viewmodels.ActivityStepState
-import uniffi.aitvaras_viewmodels.AgentUsage
+import uniffi.aitvaras_viewmodels.AgentAccount
+import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
@@ -127,7 +136,9 @@ import uniffi.aitvaras_viewmodels.TranscriptRow
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
 import uniffi.aitvaras_viewmodels.TurnStuck
-import uniffi.aitvaras_viewmodels.UsageWindow
+import uniffi.aitvaras_viewmodels.SignInState
+import uniffi.aitvaras_viewmodels.SwitchNote
+import uniffi.aitvaras_viewmodels.UsageLimitView
 
 /**
  * The states of design/samples.json, which every app draws, so they can be
@@ -176,6 +187,19 @@ class SharedSamplesTest {
     private fun samples(): Map<String, @Composable () -> Unit> = activity() + cards() + subchats() + access() + mapOf(
         "chats-list" to { ChatList() },
         "composer-row" to { ComposerRow() },
+        "composer-accounts" to {
+            Column(Modifier.background(T.Color.Surface.content()), verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+                for (width in listOf(390, 365, 290)) Box(Modifier.width(width.dp)) { ComposerRow(accounts) }
+            }
+        },
+        "composer-switch" to {
+            Column(Modifier.background(T.Color.Surface.card()).padding(T.Space.lg)) {
+                SettingsBody(RunSettings(null, emptyList(), ChatAgent.CLAUDE_CODE, "Sonnet", "high", ChatMode.AUTO, {}, {}, {}, {}, {}, accounts = accounts))
+            }
+        },
+        "composer-usage" to {
+            Column(Modifier.background(T.Color.Surface.card()).padding(vertical = T.Space.lg)) { UsageBody(UsageReading.of(usage.limits, Instant.now()), null, Instant.now()) }
+        },
     )
 
     /** "May use this device" (devices-and-sign-in.md), in the core's words. */
@@ -463,14 +487,35 @@ class SharedSamplesTest {
         override suspend fun discard(id: String) = Unit
     }
 
+    private fun limit(title: String, percent: Int, days: Double, length: Double) = UsageLimitView(
+        title, title, title, null, false, percent.toUByte(), (now + days * 86_400_000).toULong(), (length * 86_400_000).toULong(),
+    )
+
+    private val usage = listOf(limit("5 hours", 64, 0.125, 5.0 / 24), limit("Week", 13, 4.0, 7.0), limit("Opus, week", 38, 4.0, 7.0)).let {
+        Usage(ChatAgent.CLAUDE_CODE, it, it.take(2))
+    }
+
+    private fun account(id: String, agent: ChatAgent, title: String, name: String = "", models: List<ChatModel> = emptyList()) = AgentAccount(id, agent, title, name, SignInState.SIGNED_IN, null, null, models)
+
+    private val models = listOf("Opus" to "Strongest", "Sonnet" to "Faster", "Haiku" to "Quick tasks").map { (name, hint) ->
+        ChatModel(name, name, hint, listOf("low", "medium", "high"), null, name == "Sonnet", false)
+    }
+
+    /** A running chat on an additional account. */
+    private val accounts = AccountChoice(
+        listOf(
+            account("claude", ChatAgent.CLAUDE_CODE, "Claude Code"), account("claude@work", ChatAgent.CLAUDE_CODE, "Claude Code (Work)", "Work", models),
+            account("codex", ChatAgent.CODEX, "Codex"), account("codex@work", ChatAgent.CODEX, "Codex (Work)", "Work"),
+        ),
+        "claude@work", "Work", "claude@work",
+        listOf(SwitchNote("claude", "12 new", "Has a session, 12 new"), SwitchNote("codex", "Up to date", "Has a session, 0 new"), SwitchNote("codex@work", "New here", "Starts fresh")),
+    )
+
     @Composable
-    private fun ComposerRow() {
+    private fun ComposerRow(accounts: AccountChoice = AccountChoice()) {
         val session = session(SilentCore())
         val files = Attachments(NoStage, SharedFiles(RuntimeEnvironment.getApplication()), CoroutineScope(Dispatchers.Unconfined))
-        val settings = RunSettings(null, emptyList(), ChatAgent.CLAUDE_CODE, "Sonnet", "high", ChatMode.AUTO, {}, {}, {}, {}, {})
-        val usage = AgentUsage(
-            ChatAgent.CLAUDE_CODE, null, UsageWindow(64u, (now + 3 * 3_600_000).toULong(), 18_000_000u), UsageWindow(88u, (now + 4 * 86_400_000L).toULong(), 604_800_000u),
-        )
+        val settings = RunSettings(null, emptyList(), ChatAgent.CLAUDE_CODE, "Sonnet", "high", ChatMode.AUTO, {}, {}, {}, {}, {}, accounts = accounts)
         Row(Modifier.background(T.Color.Surface.card())) {
             Writer("Run it 20 times", {}, "Message", files, { AttachButton(session, files) }, { ModelChip(settings) {} }) {
                 UsagePill(usage, ContextGauge(70_000u, 200_000u, 0u, false, false, null))

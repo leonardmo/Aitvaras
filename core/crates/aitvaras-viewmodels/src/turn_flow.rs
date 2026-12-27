@@ -271,7 +271,7 @@ fn stop_actions(
     };
     let stopped = matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed);
     let usage_limit = match row {
-        Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { resets_at })) => {
+        Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { resets_at, .. })) => {
             let auto = triggers.iter().find(
                 |t| matches!(t.kind, TriggerKind::AutoContinue { after_seq } if after_seq == seq),
             );

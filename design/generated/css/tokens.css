@@ -109,6 +109,7 @@
   --composer-editor-min: 38px;
   --composer-send-size: 40px;
   --composer-name-min: 64px;
+  --composer-account-max: 96px;
   --composer-usage-mini-width: 64px;
   --composer-auto-grow-min: 94px;
   --composer-auto-grow-max: 320px;
