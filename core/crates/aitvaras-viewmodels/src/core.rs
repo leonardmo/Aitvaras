@@ -3364,6 +3364,15 @@ async move {
             })?,
             None => serde_json::Value::Null,
         };
+        // A default model follows its kind, like a remembered one (#637).
+        let value = match (setting, value.as_str()) {
+            (
+                aitvaras_model::settings::id::CHATS_MODEL
+                | aitvaras_model::settings::id::PROJECT_MODEL,
+                Some(model),
+            ) => serde_json::Value::from(self.followed_name(model).await),
+            _ => value,
+        };
         let input = serde_json::json!({
             "setting": setting,
             "project": project,
@@ -3555,11 +3564,51 @@ async move {
         value: &str,
     ) -> Result<(), CoreError> {
         let project = project_id(project)?;
-        let (setting, value) = (setting.to_owned(), value.to_owned());
+        let value = match setting == aitvaras_model::settings::id::CHATS_MODEL {
+            true => self.followed_name(value).await,
+            false => value.to_owned(),
+        };
+        let setting = setting.to_owned();
         self.store
             .write(move |ctx| ctx.remember_choice(project, &setting, &value))
             .await?;
         Ok(())
+    }
+
+    /// What a remembered or default model is kept as (#637): the name its
+    /// CLI offers it under as the newest of a kind, so the choice moves on
+    /// with the CLI; a model without one, or one no list here has, as it is.
+    async fn followed_name(&self, model: &str) -> String {
+        for kind in [
+            aitvaras_agents::AgentKind::Claude,
+            aitvaras_agents::AgentKind::Codex,
+        ] {
+            let models = self.chats.agent_models(kind).await.unwrap_or_default();
+            if let Some(info) = models.iter().find(|info| info.id == model) {
+                return info.kind().unwrap_or(model).to_owned();
+            }
+        }
+        // A device without the CLIs (a phone) picks from another's list.
+        // Where the devices that list the model don't agree on its kind,
+        // it stays the version that was picked.
+        let mut kinds = std::collections::BTreeSet::new();
+        if let Some(mesh) = self.link.get() {
+            for device in mesh.client.paired() {
+                for kind in [
+                    aitvaras_agents::AgentKind::Claude,
+                    aitvaras_agents::AgentKind::Codex,
+                ] {
+                    let offered = mesh.client.offered(&device, kind);
+                    if let Some(info) = offered.models.iter().find(|info| info.id == model) {
+                        kinds.insert(info.kind().unwrap_or(model).to_owned());
+                    }
+                }
+            }
+        }
+        match (kinds.pop_first(), kinds.is_empty()) {
+            (Some(kind), true) => kind,
+            _ => model.to_owned(),
+        }
     }
 
     pub fn subscribe_approvals(&self, listener: Arc<dyn ApprovalsListener>) -> Subscription {
@@ -4278,6 +4327,56 @@ async move {
         effort: &str,
     ) -> Result<(), CoreError> {
         Ok(self.chats.set_model(chat_id(chat)?, model, effort).await?)
+    }
+
+    /// The chat stays on its model's version: the newer one its CLI names
+    /// is no longer offered there (#637).
+    pub async fn keep_chat_model(&self, chat: &str) -> Result<(), CoreError> {
+        Ok(self.chats.keep_model(chat_id(chat)?).await?)
+    }
+
+    /// `agent`'s CLI on this device: its version and the list last read.
+    pub(crate) async fn offered_here(
+        &self,
+        kind: aitvaras_agents::AgentKind,
+    ) -> Result<crate::remote::models::Offered, CoreError> {
+        let store = self.store.clone();
+        let name = aitvaras_chat::agent_name(kind);
+        let stored = tokio::task::spawn_blocking(move || {
+            store.read(|conn| aitvaras_store::agent_models::get(conn, name))
+        })
+        .await
+        .map_err(|error| CoreError::from(Caught::from(error)))??;
+        Ok(stored
+            .map(|stored| crate::remote::models::Offered {
+                version: aitvaras_agents::models::version_numbers(&stored.version),
+                models: serde_json::from_str(&stored.models).unwrap_or_default(),
+            })
+            .unwrap_or_default())
+    }
+
+    /// Why this device can't offer a model another of the user's devices
+    /// has, one sentence per model: "Mac needs a Claude Code update for
+    /// Opus 6" (#637). Empty when nothing says so.
+    pub async fn model_update_notes(&self, agent: ChatAgent) -> Result<Vec<String>, CoreError> {
+        let kind = agent.kind();
+        let Some(mesh) = self.link.get() else {
+            return Ok(Vec::new());
+        };
+        let here = self.offered_here(kind).await?;
+        let others: Vec<_> = mesh
+            .client
+            .paired()
+            .iter()
+            .map(|device| mesh.client.offered(device, kind))
+            .collect();
+        let name = mesh.joiner.own_name().await;
+        Ok(crate::remote::models::update_notes(
+            &name,
+            aitvaras_chat::agent_title(kind),
+            &here,
+            &others,
+        ))
     }
 
     /// Switches the chat to another agent from its next turn (#282): the
@@ -5118,7 +5217,11 @@ impl RemoteDevice {
     }
 
     pub fn subscribe_chats(&self, listener: Arc<dyn ChatsListener>) -> Subscription {
-        self.plain::<ChatsPatch, _>(ScreenSpec::Chats, listener, |l, p| l.on_patches(p))
+        // The other device's text (D19): what it offers to switch to is
+        // checked like its model lists.
+        self.plain::<ChatsPatch, _>(ScreenSpec::Chats, listener, |l, p| {
+            l.on_patches(p.into_iter().map(ChatsPatch::received).collect());
+        })
     }
 
     /// The device's subchats of `parent` (#595).
@@ -5432,6 +5535,38 @@ impl RemoteDevice {
             .into_iter()
             .map(ChatModel::from)
             .collect()
+    }
+
+    /// Why that device can't offer a model another of the user's devices
+    /// has ([`Core::model_update_notes`]), from its last status report.
+    pub async fn model_update_notes(&self, agent: ChatAgent) -> Result<Vec<String>, CoreError> {
+        let kind = agent.kind();
+        let Some(core) = self.core.upgrade() else {
+            return Ok(Vec::new());
+        };
+        let here = self.client.offered(&self.device, kind);
+        let mut others = vec![core.offered_here(kind).await?];
+        others.extend(
+            self.client
+                .paired()
+                .iter()
+                .filter(|device| **device != self.device)
+                .map(|device| self.client.offered(device, kind)),
+        );
+        Ok(crate::remote::models::update_notes(
+            &core.device_name(&self.device),
+            aitvaras_chat::agent_title(kind),
+            &here,
+            &others,
+        ))
+    }
+
+    /// Keeps a chat there on its model's version ([`Core::keep_chat_model`]).
+    pub async fn keep_chat_model(&self, chat: &str) -> Result<(), CoreError> {
+        self.done(Action::KeepChatModel {
+            chat: chat.to_owned(),
+        })
+        .await
     }
 
     /// Changes a chat's model and effort there from its next turn; refused

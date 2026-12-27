@@ -229,6 +229,11 @@ pub struct ToolProbe {
     /// again (#282). Added in 1.7.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ToolModel>,
+    /// The CLI's version as it prints it, from the read of `models`, so
+    /// another device can tell which of two CLIs is newer (#637). An older
+    /// peer sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// One model an agent CLI offers on a peer.
@@ -251,6 +256,10 @@ pub struct ToolModel {
     /// Listed under "More".
     #[serde(default)]
     pub more: bool,
+    /// The name under which the CLI offers it as the newest of a kind
+    /// (`opus`), if it does (#637). An older peer sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

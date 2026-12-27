@@ -301,6 +301,45 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub mode_limit: Option<ChatMode>,
+    /// The chat follows a kind of model ("the newest Opus") and its CLI
+    /// names a newer one so now: the composer offers "Switch to" and
+    /// "Keep" (#637). An older peer sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub newer_model: Option<NewerModel>,
+}
+
+/// The newer model a chat could switch to (#637).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct NewerModel {
+    /// What `set_chat_model` takes.
+    pub id: String,
+    pub name: String,
+}
+
+/// The longest name of a model kept from another device.
+const MAX_MODEL_NAME: usize = 80;
+
+impl NewerModel {
+    /// As another device sent it: a value a chat could pass to a CLI, and
+    /// one plain line as its name. The owning device checks the model
+    /// against its own list again when it is chosen.
+    pub(crate) fn checked(self) -> Option<Self> {
+        if self.id.len() > 128 || !aitvaras_agents::models::safe_value(&self.id) {
+            return None;
+        }
+        let name = crate::remote::models::clean(&self.name, MAX_MODEL_NAME);
+        Some(NewerModel {
+            name: if name.is_empty() {
+                self.id.clone()
+            } else {
+                name
+            },
+            id: self.id,
+        })
+    }
 }
 
 /// One model an agent CLI offers on this device (#282), for the Model chip.
@@ -319,11 +358,18 @@ pub struct ChatModel {
     pub is_default: bool,
     /// Listed under "More" (older or less common models).
     pub more: bool,
+    /// The name its CLI offers it under as the newest of a kind (#637). A
+    /// default model in the settings is kept as this name, so an app finds
+    /// a setting's model by its id or by this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub kind: Option<String>,
 }
 
 impl From<aitvaras_agents::ModelInfo> for ChatModel {
     fn from(model: aitvaras_agents::ModelInfo) -> Self {
         ChatModel {
+            kind: model.kind().map(str::to_owned),
             id: model.id,
             name: model.name,
             description: model.description,
@@ -450,7 +496,48 @@ impl From<&ChatRecord> for ChatSummary {
             stuck: None,
             parent: record.parent.as_ref().map(|parent| parent.chat.to_string()),
             mode_limit: None,
+            newer_model: None,
         }
+    }
+}
+
+/// What tells whether a chat's CLI names a newer model than the chat's own
+/// (#637): the kind each chat follows and each agent's list, read once per
+/// update of a screen.
+pub(crate) struct Newer {
+    kinds: std::collections::HashMap<aitvaras_model::ChatId, String>,
+    lists: std::collections::HashMap<String, Vec<aitvaras_agents::ModelInfo>>,
+}
+
+impl Newer {
+    pub(crate) fn load(conn: &rusqlite::Connection) -> Result<Self, StoreError> {
+        Ok(Newer {
+            kinds: chats::followed(conn)?,
+            lists: std::collections::HashMap::new(),
+        })
+    }
+
+    pub(crate) fn of(
+        &mut self,
+        conn: &rusqlite::Connection,
+        record: &ChatRecord,
+    ) -> Result<Option<NewerModel>, StoreError> {
+        let Some(kind) = self.kinds.get(&record.id) else {
+            return Ok(None);
+        };
+        if !self.lists.contains_key(&record.agent) {
+            let models = aitvaras_store::agent_models::get(conn, &record.agent)?
+                .and_then(|stored| serde_json::from_str(&stored.models).ok())
+                .unwrap_or_default();
+            self.lists.insert(record.agent.clone(), models);
+        }
+        let models = self.lists.get(&record.agent).map_or(&[][..], Vec::as_slice);
+        Ok(
+            aitvaras_chat::newer_for(record, kind, models).map(|model| NewerModel {
+                id: model.id.clone(),
+                name: model.name.clone(),
+            }),
+        )
     }
 }
 
@@ -467,6 +554,31 @@ pub enum ChatsPatch {
     Insert { index: u32, chat: ChatSummary },
     Remove { index: u32 },
     Update { index: u32, chat: ChatSummary },
+}
+
+impl ChatsPatch {
+    /// A patch another device sent, with what it offers checked
+    /// ([`NewerModel::checked`]).
+    pub(crate) fn received(self) -> Self {
+        let checked = |mut chat: ChatSummary| {
+            chat.newer_model = chat.newer_model.and_then(NewerModel::checked);
+            chat
+        };
+        match self {
+            ChatsPatch::Reset { chats } => ChatsPatch::Reset {
+                chats: chats.into_iter().map(checked).collect(),
+            },
+            ChatsPatch::Insert { index, chat } => ChatsPatch::Insert {
+                index,
+                chat: checked(chat),
+            },
+            ChatsPatch::Update { index, chat } => ChatsPatch::Update {
+                index,
+                chat: checked(chat),
+            },
+            remove @ ChatsPatch::Remove { .. } => remove,
+        }
+    }
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
@@ -544,6 +656,7 @@ impl Screen for ChatsScreen {
                 .map(|w| (w.chat, w))
                 .collect();
             let awake = turns::keep_awake_chats(conn)?;
+            let mut newer = Newer::load(conn)?;
             chats::list(conn)?
                 .into_iter()
                 .map(|record| {
@@ -551,6 +664,7 @@ impl Screen for ChatsScreen {
                     let mut row = summary(conn, &self.service, &record)?;
                     row.worktree = worktrees.get(&record.id).map(ChatWorktree::from);
                     row.keep_awake = awake.contains(&record.id);
+                    row.newer_model = newer.of(conn, &record)?;
                     Ok(row)
                 })
                 .collect()
@@ -648,5 +762,33 @@ impl Screen for MirrorsScreen {
 
     fn deliver(&self, patches: Vec<MirrorsPatch>) {
         self.listener.on_patches(patches);
+    }
+}
+
+#[cfg(test)]
+mod newer_model_tests {
+    use super::*;
+
+    fn offer(id: &str, name: &str) -> Option<NewerModel> {
+        NewerModel {
+            id: id.into(),
+            name: name.into(),
+        }
+        .checked()
+    }
+
+    /// What another device offers to switch to is its text (D19): only a
+    /// value a CLI could take, under one short plain line.
+    #[test]
+    fn another_devices_offer_is_a_plain_model() {
+        let kept = offer("big-2", "Big 2").unwrap();
+        assert_eq!((kept.id.as_str(), kept.name.as_str()), ("big-2", "Big 2"));
+        for id in ["", "--dangerously-skip", "a b", "a;b", &"m".repeat(129)] {
+            assert_eq!(offer(id, "Model"), None, "{id:?}");
+        }
+        let long = offer("big-2", &format!("Big\n2\t\u{202e}{}", "x".repeat(500))).unwrap();
+        assert!(!long.name.contains(['\n', '\t', '\u{202e}']));
+        assert_eq!(long.name.chars().count(), 80);
+        assert_eq!(offer("big-2", " \n ").unwrap().name, "big-2");
     }
 }

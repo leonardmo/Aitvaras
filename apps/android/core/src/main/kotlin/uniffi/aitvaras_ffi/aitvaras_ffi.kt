@@ -1196,6 +1196,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_lift_restriction(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_list_folder(
@@ -1215,6 +1217,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_memory_history(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_metrics(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_model_update_notes(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat(
     ): Int
@@ -1476,11 +1480,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_id(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_keep_chat_model(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_lift_restriction(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_list_folder(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_mark_chat_seen(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_model_update_notes(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_move_chat(
     ): Int
@@ -1721,6 +1729,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`listener`: Long,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_keep_chat_model(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_lift_restriction(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_list_folder(`ptr`: Long,`path`: RustBuffer.ByValue,`hidden`: Byte,
@@ -1741,6 +1751,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_metrics(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferMetricsSnapshot.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_model_update_notes(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_move_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`options`: RustBufferMoveOptions.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_network(`ptr`: Long,
@@ -2039,11 +2051,15 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_id(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_keep_chat_model(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_lift_restriction(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_list_folder(`ptr`: Long,`path`: RustBuffer.ByValue,`hidden`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_mark_chat_seen(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_model_update_notes(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_move_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`options`: RustBufferMoveOptions.ByValue,
     ): Long
@@ -2440,6 +2456,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() and 0xFFFF) != 26714) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model() and 0xFFFF) != 52695) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_lift_restriction() and 0xFFFF) != 21690) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2468,6 +2487,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_metrics() and 0xFFFF) != 62130) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_model_update_notes() and 0xFFFF) != 16488) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat() and 0xFFFF) != 50634) {
@@ -2860,6 +2882,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_id() and 0xFFFF) != 20622) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_keep_chat_model() and 0xFFFF) != 28536) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_lift_restriction() and 0xFFFF) != 32989) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2867,6 +2892,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_mark_chat_seen() and 0xFFFF) != 32763) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_model_update_notes() and 0xFFFF) != 52209) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_move_chat() and 0xFFFF) != 28380) {
@@ -4074,6 +4102,12 @@ public interface AitvarasCoreInterface {
     suspend fun `eraseMemory`(`memoryId`: kotlin.String, `listener`: MemoryEraseListener): kotlin.Boolean
     
     /**
+     * Keeps the chat on its model's version: the newer one is no longer
+     * offered there (#637).
+     */
+    suspend fun `keepChatModel`(`chatId`: kotlin.String)
+    
+    /**
      * The user lets cloud models read the chat again, after the app's
      * warning (`ChatSummary.restricted`). Refused during a turn.
      */
@@ -4123,6 +4157,12 @@ public interface AitvarasCoreInterface {
     suspend fun `memoryHistory`(`memoryId`: kotlin.String): List<MemoryChangeRow>
     
     fun `metrics`(): MetricsSnapshot
+    
+    /**
+     * Why this device can't offer a model another of the user's devices
+     * has, one sentence per model (#637).
+     */
+    suspend fun `modelUpdateNotes`(`agent`: ChatAgent): List<kotlin.String>
     
     /**
      * Moves a chat of this device to `device`.
@@ -5968,6 +6008,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Keeps the chat on its model's version: the newer one is no longer
+     * offered there (#637).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `keepChatModel`(`chatId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_keep_chat_model(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`chatId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * The user lets cloud models read the chat again, after the app's
      * warning (`ChatSummary.restricted`). Refused during a turn.
      */
@@ -6209,6 +6276,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     )
     }
     
+
+    
+    /**
+     * Why this device can't offer a model another of the user's devices
+     * has, one sentence per model (#637).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `modelUpdateNotes`(`agent`: ChatAgent) : List<kotlin.String> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_model_update_notes(
+                uniffiHandle,
+                
+        FfiConverterTypeChatAgent.lower(`agent`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
 
     
     /**
@@ -10726,6 +10819,11 @@ public interface RemoteCoreInterface {
     fun `id`(): kotlin.String
     
     /**
+     * Keeps a chat there on its model's version (#637).
+     */
+    suspend fun `keepChatModel`(`chatId`: kotlin.String)
+    
+    /**
      * Lets cloud models read the chat again, on the device that runs it.
      */
     suspend fun `liftRestriction`(`chatId`: kotlin.String)
@@ -10736,6 +10834,12 @@ public interface RemoteCoreInterface {
     suspend fun `listFolder`(`path`: kotlin.String?, `hidden`: kotlin.Boolean): FolderListing
     
     suspend fun `markChatSeen`(`chatId`: kotlin.String)
+    
+    /**
+     * Why that device can't offer a model another of the user's devices
+     * has, one sentence per model (#637).
+     */
+    suspend fun `modelUpdateNotes`(`agent`: ChatAgent): List<kotlin.String>
     
     /**
      * Moves one of that device's chats to `device`.
@@ -11606,6 +11710,32 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
 
     
     /**
+     * Keeps a chat there on its model's version (#637).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `keepChatModel`(`chatId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_keep_chat_model(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`chatId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Lets cloud models read the chat again, on the device that runs it.
      */
     @Throws(CoreException::class)
@@ -11674,6 +11804,32 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Why that device can't offer a model another of the user's devices
+     * has, one sentence per model (#637).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `modelUpdateNotes`(`agent`: ChatAgent) : List<kotlin.String> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_model_update_notes(
+                uniffiHandle,
+                
+        FfiConverterTypeChatAgent.lower(`agent`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceString.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )

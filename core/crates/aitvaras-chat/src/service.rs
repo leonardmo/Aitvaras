@@ -130,7 +130,7 @@ mod flow;
 mod models;
 mod subchats;
 mod switch;
-pub use models::{ModelState, model_state, pin_choice, pin_default};
+pub use models::{ModelState, model_state, newer, newer_for, pin_choice, pin_default};
 pub use switch::{
     BackendSession, HandoverAnswer, HandoverCard, HandoverState, Returned, backend_sessions,
     handover_state,
@@ -1301,6 +1301,11 @@ impl ChatService {
         } else {
             text
         };
+        // A subchat runs on the one model its start named.
+        let kind = match creator.is_none() {
+            true => self.kind_of(&backend, &model).await,
+            false => String::new(),
+        };
         let mut chat = NewChat::by_user(id, project, backend.name(), title);
         chat.user_started = creator.is_none();
         chat.mode = mode;
@@ -1320,6 +1325,10 @@ impl ChatService {
                     return Err(StoreError::NotFound("project"));
                 }
                 chats::create(ctx, &chat)?;
+                // Like `create`: a start on a second account isn't the
+                // project's choice.
+                let plain = aitvaras_model::settings::AGENTS.contains(&chat.agent.as_str());
+                chats::follow(ctx, id, &kind, plain)?;
                 aitvaras_store::restricted::inherit(ctx, id, mark)?;
                 chats::request_initial_title(ctx, id)?;
                 let queued = if let Some((Under { parent, at }, brief)) = brief {

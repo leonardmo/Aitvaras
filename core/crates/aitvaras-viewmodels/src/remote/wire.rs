@@ -597,6 +597,11 @@ pub enum Action {
         model: String,
         effort: String,
     },
+    /// The chat stays on its model's version (#637). A tag of its own, so
+    /// an older owner refuses it.
+    KeepChatModel {
+        chat: String,
+    },
     /// Switches a chat to another agent from its next turn, with a model
     /// from the owner's list for it (#282). A tag of its own, so an older
     /// owner refuses it.

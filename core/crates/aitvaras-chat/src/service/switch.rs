@@ -375,6 +375,7 @@ impl ChatService {
         self.check_account(&backend).await?;
         let (model, effort) = self.pin(&backend, model, effort).await?;
         self.check_restricted(chat, &backend, &model).await?;
+        let kind = self.kind_of(&backend, &model).await;
         let name = backend.name();
         // Serialized with the card's answers and with turn starts: an
         // answer stored after the release would leave a card with no
@@ -392,6 +393,7 @@ impl ChatService {
             .store
             .write(move |ctx| {
                 backends::pick(ctx, chat, &name, &model, &effort)?;
+                chats::follow(ctx, chat, &kind, true)?;
                 // Back to the agent it runs on: no switch, so no card. A
                 // message held for one goes as it is.
                 let before = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
@@ -1105,11 +1107,13 @@ impl ChatService {
             .new_chat_model(record.project, &backend, &StartOptions::default())
             .await?;
         self.check_restricted(chat, &backend, &model).await?;
+        let kind = self.kind_of(&backend, &model).await;
         let name = backend.name();
         let (_session, sending) = self.locked_session(chat).await?;
         self.store
             .write(move |ctx| {
                 backends::pick(ctx, chat, &name, &model, &effort)?;
+                chats::follow(ctx, chat, &kind, true)?;
                 // Back to the agent the chat runs on: no switch, so no
                 // card, as when that agent is picked (#443). The message
                 // it held goes after the continued turn, as it is.

@@ -29,11 +29,47 @@ pub struct ModelInfo {
     pub more: bool,
 }
 
+/// The kind of a CLI's default model, where the CLI names no kinds itself.
+pub const DEFAULT_KIND: &str = "default";
+
 impl ModelInfo {
-    /// `name` is this model's id or one of its aliases.
+    /// `name` is this model's id, one of its aliases or its kind.
     pub fn is(&self, name: &str) -> bool {
-        self.id == name || self.aliases.iter().any(|alias| alias == name)
+        self.id == name
+            || self.aliases.iter().any(|alias| alias == name)
+            || self.kind() == Some(name)
     }
+
+    /// The name under which the CLI offers the newest model of a kind, when
+    /// this is that model now (#637): its first alias (`opus`), or
+    /// [`DEFAULT_KIND`] for the default model of a CLI without aliases. A
+    /// choice that follows the kind moves on when the CLI names a newer
+    /// model so; a model without a kind is one version.
+    pub fn kind(&self) -> Option<&str> {
+        match self.aliases.first() {
+            Some(alias) => Some(alias),
+            None => self.default.then_some(DEFAULT_KIND),
+        }
+    }
+}
+
+/// The model `kind` names in `models` now.
+pub fn newest<'a>(models: &'a [ModelInfo], kind: &str) -> Option<&'a ModelInfo> {
+    models.iter().find(|model| model.kind() == Some(kind))
+}
+
+/// The numbers of a CLI's version ("2.1.211 (Claude Code)", "codex-cli
+/// 0.180.0"), for telling which of two is newer. `None`: no version in it.
+pub fn version_numbers(text: &str) -> Option<Vec<u64>> {
+    let start = text
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .find(|part| part.contains('.') && part.starts_with(|c: char| c.is_ascii_digit()))?;
+    let numbers: Option<Vec<u64>> = start
+        .split('.')
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse().ok())
+        .collect();
+    numbers.filter(|numbers| numbers.len() >= 2 && numbers.len() <= 6)
 }
 
 /// A value a chat may pass to a CLI: plain text that can't be read as an
@@ -207,6 +243,49 @@ mod tests {
         assert!(models[2].efforts.is_empty());
         assert!(models[0].is("opus") && models[1].is("haiku"));
         assert!(!models[0].is("default") && !models[0].is("haiku"));
+        assert_eq!(models[0].kind(), Some("opus"));
+        assert_eq!(models[2].kind(), None, "one version");
+        assert_eq!(
+            newest(&models, "haiku").map(|m| m.id.as_str()),
+            Some("claude-haiku-5-5")
+        );
+        assert!(newest(&models, "default").is_none());
+    }
+
+    #[test]
+    fn a_cli_without_aliases_has_its_default_as_the_only_kind() {
+        let page = json!({ "data": [
+            { "model": "gpt-a", "isDefault": true },
+            { "model": "gpt-b" }
+        ]});
+        let models = from_codex_page(&page);
+        assert_eq!(models[0].kind(), Some(DEFAULT_KIND));
+        assert!(models[0].is(DEFAULT_KIND));
+        assert_eq!(models[1].kind(), None);
+        assert_eq!(
+            newest(&models, DEFAULT_KIND).map(|m| m.id.as_str()),
+            Some("gpt-a")
+        );
+    }
+
+    #[test]
+    fn versions_compare_by_their_numbers() {
+        assert_eq!(
+            version_numbers("2.1.211 (Claude Code)"),
+            Some(vec![2, 1, 211])
+        );
+        assert_eq!(version_numbers("codex-cli 0.180.0"), Some(vec![0, 180, 0]));
+        assert!(version_numbers("2.1.89") < version_numbers("2.1.211"));
+        for none in [
+            "",
+            "unknown",
+            "v2",
+            "1.x.3",
+            "1.2.3.4.5.6.7",
+            "99999999999999999999999.1",
+        ] {
+            assert_eq!(version_numbers(none), None, "{none:?}");
+        }
     }
 
     #[test]

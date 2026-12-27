@@ -158,6 +158,18 @@ chip says what they are); arrow keys and Return work in them.
   included, reports it through the core's one check. A model's context size ("200k", "1M")
   stands at the end of its row once a turn on it reported one; the CLIs don't
   list it.
+- **The newest model by default** (#637). A CLI names the newest model of a
+  kind itself: Claude Code offers "Opus", "Sonnet" and "Haiku", and where a CLI
+  names no kinds, as Codex, its default model stands for one. Picking such a
+  row means "the newest of this kind", for the chat and for what the project
+  remembers: once the CLI offers a newer one, new chats start on it. A row the
+  CLI doesn't name that way is one version, and who picks it keeps it. Aitvaras
+  has no list of its own.
+  - **A newer model the chat's device can't offer** stands as the last line of
+    the model column, in secondary text, and says why: "Home server needs a
+    Claude Code update for Opus 6". It is there when another of the user's
+    devices has a newer version of the same CLI that names a model this one
+    doesn't list. One line per model, at most two; it can't be picked.
 - **The Model chip names the account** where a device has several of one agent
   and the chat uses an additional one: "Opus 5.6 · Work", then the effort, both
   in secondary text. It is the name the user gave it, never "Claude Code
@@ -302,6 +314,13 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   instructions hidden in web pages, mails and files, and weaker ones do it more
   often." It never comes back on that device, and Send doesn't wait for it. Each
   device the user looks from says it once, the phone too.
+- **Newer model:** a chat that follows a kind keeps the model it started with
+  when the CLI offers a newer one. One quiet line says so, with two buttons:
+  "Opus 6 is available." **Switch to Opus 6** (from the next turn, like any
+  model change) and **Keep Opus 5.6**, after which the chat stays on its version
+  and the line doesn't come back. Send never waits for it. The device that runs
+  the chat decides this, so a chat on a paired device shows it only when that
+  device tells.
 - **Catch-up:** while a switch to another agent is pending, one quiet line
   (secondary text, no buttons): "Codex catches up on 212 messages (about 80k
   tokens) with your next message", and ", more than it takes at once" when
@@ -350,4 +369,7 @@ risk chip on the glass.
 - **Mac:** real Liquid Glass material where the OS offers it, otherwise the
   tinted blur above.
 - **Android:** a solid `surface.glass`-tinted surface where blur isn't
-  available; the rim light and shadow stay.
+  available; the rim light and shadow stay. The "Newer model" line has its
+  two buttons below the sentence, where a phone's width has room for both
+  names, and the reason a device can't offer a newer model stands below the
+  model tiles of the settings sheet.
