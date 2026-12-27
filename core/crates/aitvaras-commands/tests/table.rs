@@ -878,7 +878,7 @@ fn a_command_on_another_computer_names_it() {
             "ssh build.example uptime 2>/dev/null | tail -3",
             ": build.example",
         ),
-        ("sudo ssh build.example uptime", ": build.example"),
+        ("nohup ssh build.example uptime", ": build.example"),
         // Attack: a word the shell or `xargs` makes into an option.
         ("O=-oHostName=evil.example; ssh build.example $O uptime", ""),
         (
@@ -939,7 +939,12 @@ fn a_command_on_another_computer_names_it() {
         ("ssh \"x@build.example is fine\" x", ""),
     ] {
         let found = warnings(command, &place());
-        let labels: Vec<_> = found.iter().map(CommandWarning::label).collect();
+        // Piping into it also "Sends data out".
+        let labels: Vec<_> = found
+            .iter()
+            .filter(|warning| matches!(warning, CommandWarning::OtherComputer(_)))
+            .map(CommandWarning::label)
+            .collect();
         assert_eq!(
             labels,
             [format!("Runs on another computer{label}")],
