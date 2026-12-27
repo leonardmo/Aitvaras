@@ -15,11 +15,12 @@ enum HostedState: Equatable {
     init(signIn: McpSignIn?, connection: McpConnection?, connecting: Bool, problem: String?) {
         if connecting {
             self = .busy
+        } else if case .needsKey(let reason) = connection {
+            // Also when a key couldn't be saved: the field stays.
+            self = .step(.keys(["Authorization"], problem: problem ?? reason))
+        } else if case .failed(let reason, let hasKey) = connection {
+            self = .step(.failed(problem ?? reason, keys: hasKey ? ["Authorization"] : [], saved: hasKey))
         } else if let problem {
-            self = .step(.failed(problem))
-        } else if connection == .needsKey {
-            self = .step(.keys(["Authorization"]))
-        } else if case .failed(let problem) = connection {
             self = .step(.failed(problem))
         } else if let signIn, signIn.status != .signedIn {
             self = .step(ConnectStep(signIn))

@@ -438,9 +438,12 @@ issues from that app that are still wanted.
   - Always after the turn: a message that starts with `/` (a command needs a
     turn of its own), any message once the user picked another agent or model
     during the turn or ended a Full access that runs outside the sandbox, one in
-    a restricted chat whose turn runs on a cloud model or with web access
+    a restricted chat whose turn runs on a cloud model, or with web access and
+    without the user's yes to that
     ([local-models.md](local-models.md), "Restricted chats"), and
-    messages for an agent that takes none during a turn. The old model or the
+    messages for an agent that takes none during a turn. A message sent into
+    the turn before the chat became restricted goes in after a yes; one sent
+    between that and the yes stays after the turn. The old model or the
     process outside the sandbox never gets what was sent for the next one. In
     all but the first case the composer says that it queues.
   - What the agents do (tested live with Claude Code 2.1.358, Codex 0.172.0,
@@ -572,11 +575,15 @@ What is written and not sent yet belongs to its chat, with its attached files.
 - **Archiving** a chat keeps its draft. **Deleting** a chat or project
   deletes its draft and the draft's files, also when another device deleted
   it, as soon as this one hears of it.
-- The sidebar shows a pencil on a chat with a draft.
+- The sidebar, on the phone the list of chats, shows a pencil on a chat with a
+  draft.
 
-The Mac app does all of this. The Android app keeps one text per chat only
-while it runs. When Android ends it in the background, the open chat's text
-and the new chat's come back, the latter with what was picked for it.
+Both apps do all of this. On the phone the project of a new chat is chosen next
+to its text, so what is written goes along to the project the user chooses, in
+front of a draft that is there already, and what was picked for that one then
+counts for both. With an empty field, the project's own draft shows. The start
+page opens with a draft if there is one: the last one, or after the app ended
+that of the project used last.
 
 ## Turns, activity and cards
 

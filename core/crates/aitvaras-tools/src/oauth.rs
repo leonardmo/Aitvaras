@@ -39,7 +39,6 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::secrets::McpSecrets;
-use crate::signed_in::SignedInClient;
 use crate::upstream::UpstreamError;
 
 /// How long a sign-in waits for the browser.
@@ -397,20 +396,8 @@ impl Account {
         self.renewing.lock().await
     }
 
-    /// What sends requests with this sign-in, or `None` without one.
-    pub(crate) async fn client(
-        self: &Arc<Self>,
-        url: &str,
-        http: &reqwest::Client,
-    ) -> Result<Option<SignedInClient>, SignInError> {
-        Ok(self
-            .manager(url)
-            .await?
-            .map(|manager| SignedInClient::new(http.clone(), self.clone(), manager)))
-    }
-
     /// The `rmcp` client side for this sign-in, or `None` without one.
-    async fn manager(
+    pub(crate) async fn manager(
         self: &Arc<Self>,
         url: &str,
     ) -> Result<Option<AuthorizationManager>, SignInError> {
@@ -515,7 +502,7 @@ impl CredentialStore for Tokens {
 }
 
 /// A server's refusal that a sign-in answers.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Wanted {
     /// What the server said it wants (`WWW-Authenticate`).
     challenge: Option<String>,
@@ -554,22 +541,22 @@ pub(crate) fn wants_sign_in(error: &(dyn std::error::Error + 'static)) -> Option
 }
 
 /// The status of a refusal that doesn't say what the server wants (no
-/// `WWW-Authenticate`): `rmcp` has it only as text.
+/// `WWW-Authenticate`).
 pub(crate) fn refused(error: &(dyn std::error::Error + 'static)) -> Option<u16> {
-    let Some(StreamableHttpError::UnexpectedServerResponse(text)) =
-        error.downcast_ref::<StreamableHttpError<reqwest::Error>>()
-    else {
-        return None;
-    };
-    [401, 403]
-        .into_iter()
-        .find(|status| text.starts_with(&format!("HTTP {status}")))
+    status(error).filter(|status| matches!(status, 401 | 403))
 }
 
-/// Whether `error` says the server doesn't take the key it got, or wants one.
-pub(crate) fn wants_key(error: &(dyn std::error::Error + 'static)) -> bool {
-    std::iter::successors(Some(error), |error| error.source())
-        .any(|error| refused(error).is_some() || error.is::<AuthRequiredError>())
+/// The HTTP status `error` stands for. `rmcp` has most of them only as text,
+/// which it writes itself.
+pub(crate) fn status(error: &(dyn std::error::Error + 'static)) -> Option<u16> {
+    match error.downcast_ref::<StreamableHttpError<reqwest::Error>>()? {
+        StreamableHttpError::HttpStatus(error) => Some(error.status),
+        StreamableHttpError::SessionExpired => Some(404),
+        StreamableHttpError::UnexpectedServerResponse(text) => {
+            text.strip_prefix("HTTP ")?.get(..3)?.parse().ok()
+        }
+        _ => None,
+    }
 }
 
 struct Flow {

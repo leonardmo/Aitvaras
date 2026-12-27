@@ -8,6 +8,7 @@ import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.LocalModelState
 import uniffi.aitvaras_viewmodels.NewChatDefaultsView
 import uniffi.aitvaras_viewmodels.NewChatsRunOn
@@ -27,8 +28,13 @@ class NewChat(private val session: Session, project: ProjectRow) {
             own = (if (same) own else own.elsewhere(agent)).on(agent)
         }
 
-    /** The session keeps it, also when the user looks at something else first. */
-    var draft by session::newDraft
+    /** The project's draft. The session keeps it, also when the user looks at something else first. */
+    private var written by mutableStateOf(session.drafts[project.newChatPlace])
+    var draft
+        get() = written.text
+        set(text) {
+            written.text = text
+        }
     private var chosenAgent by mutableStateOf(ChatAgent.CLAUDE_CODE)
 
     /** The device a local model was picked on; a default has none. */
@@ -66,7 +72,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
     val usage get() = device?.details?.usage?.firstOrNull { it.agent == agent && it.account == account }
 
     /** The files of its first message, kept like its text. */
-    val attachments get() = session.newAttachments
+    val attachments get() = written.attachments
 
     /** A git project's chat can work in a folder and on a branch of its own. */
     val offersWorktree get() = project.storage is ProjectStorage.Git
@@ -91,8 +97,23 @@ class NewChat(private val session: Session, project: ProjectRow) {
         choose(project)
     }
 
-    /** Another project brings its own defaults (settings-and-empty-states.md, "New chats"). */
+    /**
+     * Another project brings its own defaults (settings-and-empty-states.md, "New chats"), or what was picked for the draft
+     * it has already. What is written goes along, except a message that is on its way.
+     */
     fun choose(project: ProjectRow) {
+        val before = written
+        written = session.drafts[project.newChatPlace]
+        val pick = if (written.waits) written.pick else null
+        if (before.chat === this) {
+            // As it is now, should its text stay there.
+            before.pick = before.pick
+            before.chat = null
+        }
+        if (!before.starting && !written.starting) session.drafts.move(before, written)
+        written.pick = pick
+        written.chat = this
+        session.newPlace = project.newChatPlace
         this.project = project
         touched = false
         known = false
@@ -106,6 +127,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
             val defaults = session.core.newChatDefaults(project.id)
             if (this.project.id == project.id) use(defaults)
         }
+        pick?.let(::restore)
     }
 
     /** Why it can't start now. */
@@ -122,7 +144,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
         }
 
     /** Files that are still being added go along, so it waits for them. */
-    val canStart get() = (draft.isNotBlank() || attachments.ready.isNotEmpty()) && !attachments.adding && !starting && (known || touched) && problem == null
+    val canStart get() = written.waits && !attachments.adding && !starting && (known || touched) && problem == null
 
     /** It says that it has none. One that is away or doesn't let this phone in says nothing. */
     private fun lacksFolder(device: PairedDevice) = !hasFolder(device) && device.project(project.id) != null
@@ -194,11 +216,11 @@ class NewChat(private val session: Session, project: ProjectRow) {
     val shownModel get() = if (localOn != device?.id && LocalModels.of(device, agent, model)?.state == LocalModelState.GONE) "" else model
 
     /** Its choices, for after Android ended the app. */
-    val saved get() = SavedPick(project.id, device?.id, touched, chosenAgent.name, chosenAccount, chosenModel, effort, localOn, own.mode(agent)?.takeIf { it != ChatMode.FULL_ACCESS }?.name)
+    val saved get() = SavedPick(project.newChatPlace.project, device?.id, touched, chosenAgent.name, chosenAccount, chosenModel, effort, localOn, own.mode(agent)?.takeIf { it != ChatMode.FULL_ACCESS }?.name)
 
     /** As it was when Android ended the app. Without its device, the user has to choose one. */
-    fun restore(saved: SavedPick) {
-        device = session.devices.firstOrNull { it.id == saved.device }
+    private fun restore(saved: SavedPick) {
+        if (saved.device != null) device = session.devices.firstOrNull { it.id == saved.device }
         own = OwnMode(ChatMode.entries.firstOrNull { it.name == saved.mode })
         if (!saved.touched) return
         touched = true
@@ -209,8 +231,8 @@ class NewChat(private val session: Session, project: ProjectRow) {
         localOn = saved.localOn
     }
 
-    /** What is written for it goes on with everything chosen here, unless it is for another project or its device is gone. */
-    fun goesOn(project: String?) = (draft.isNotBlank() || attachments.ready.isNotEmpty()) && (project == null || project == this.project.id) && session.devices.any { it === device }
+    /** What is written for it goes on with everything chosen here, unless its device is gone. */
+    val goesOn get() = written.waits && session.devices.any { it === device }
 
     fun start() {
         val text = draft.trim()
@@ -224,16 +246,20 @@ class NewChat(private val session: Session, project: ProjectRow) {
         val open = fullAccessOpen
         val files = attachments.ready.map { it.id }
         if (!canStart) return
+        val sent = written
+        sent.starting = true
         session.startingChat = true
         session.act {
             try {
                 val id = target.core.startChatWith(chosen.project, chosen.agent, text, chosen.mode, chosen.model.ifEmpty { null }, chosen.effort.ifEmpty { null }, account, ownFolder, files)
                 // It started with the usual limit, which stays if this fails.
                 if (open) session.act { target.core.setFullAccess(id, true) }
-                attachments.sent(files.toSet())
-                if (draft.trim() == text) draft = ""
+                sent.attachments.sent(files.toSet())
+                if (sent.text.trim() == text) sent.text = ""
                 // Not over what the user went to meanwhile.
-                if (session.newChat === this@NewChat) {
+                if (session.newChat === this@NewChat && written === sent) {
+                    // What was added meanwhile goes along into its field.
+                    session.drafts.move(sent, session.drafts[DraftPlace.Chat(id)])
                     session.leaveNewChat()
                     session.open(target, id)
                 }
@@ -241,6 +267,7 @@ class NewChat(private val session: Session, project: ProjectRow) {
                 if (asChosen) session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode.takeIf { !open })
                 if (open && chosen.agent != ChatAgent.PI) session.forgetFullAccess(chosen.project)
             } finally {
+                sent.starting = false
                 session.startingChat = false
             }
         }

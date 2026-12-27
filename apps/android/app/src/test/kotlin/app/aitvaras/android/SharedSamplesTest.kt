@@ -76,6 +76,7 @@ import uniffi.aitvaras_viewmodels.CheckResult
 import uniffi.aitvaras_viewmodels.ContextGauge
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
+import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.DevicesPatch
 import uniffi.aitvaras_viewmodels.FileChange
 import uniffi.aitvaras_viewmodels.HandoverCardView
@@ -107,8 +108,8 @@ import uniffi.aitvaras_viewmodels.UsageWindow
 /**
  * The states of design/samples.json, which every app draws, so they can be
  * looked at side by side (`make samples`). The contents are those of the Mac's
- * gallery (GallerySample), whose chat list also has a selected chat and a
- * draft. Nothing is compared here: that is for the eye.
+ * gallery (GallerySample), whose chat list also has a selected chat. Nothing
+ * is compared here: that is for the eye.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -316,6 +317,7 @@ class SharedSamplesTest {
             chat(7, "garden", "Plan the week", "calendar", ChatState.FINISHED), chat(8, "garden", "Usage chart for the dashboard", "chart", ChatState.FAILED),
             chat(9, "garden", "Migrate build script", "terminal", ChatState.STOPPED), chat(10, "recipes", "Import recipes", "food", ChatState.NEEDS_YOU),
         ))))
+        session.drafts[DraftPlace.Chat("c3")].text = "Also the old ones"
         session
     }
 

@@ -2783,7 +2783,9 @@ async move {
             return self.check_proposed(gateway, proposal.id, server).await;
         };
         let step = crate::proposals::ServerStep::turn_on(picks)?;
-        crate::proposals::review_server(self, gateway, proposal, server, step).await
+        crate::proposals::review_server(self, gateway, proposal, server, step)
+            .await
+            .map(drop)
     }
 
     pub fn subscribe_projects(&self, listener: Arc<dyn ProjectsListener>) -> Subscription {
