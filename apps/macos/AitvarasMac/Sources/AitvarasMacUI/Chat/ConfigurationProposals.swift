@@ -11,7 +11,9 @@ extension ProposalView {
     }
 
     /// Servers that just connected only tell so.
-    var waits: Bool { status == "pending" || servers.isEmpty || servers.contains { $0.status != "enabled" } }
+    var waits: Bool {
+        status == "pending" || status == "approved" && (servers.isEmpty || servers.contains { $0.status != "enabled" })
+    }
 }
 
 extension ChatTarget {
@@ -30,6 +32,13 @@ extension ChatTarget {
         switch self {
         case .mac(let core): try await core.reviewProposalServer(proposal: proposal, server: server, picks: picks)
         case .device(let core): try await core.reviewProposalServer(proposal: proposal, server: server, picks: picks)
+        }
+    }
+
+    func decline(proposal: String, server: String) async throws {
+        switch self {
+        case .mac(let core): try await core.declineProposalServer(proposal: proposal, server: server)
+        case .device(let core): try await core.declineProposalServer(proposal: proposal, server: server)
         }
     }
 
@@ -107,7 +116,7 @@ struct ConnectProposal: View {
             actions.cancel = { run { try await target.decide(proposal, approve: false) } }
         }
         if let server {
-            actions.follow(server, of: proposal.id, target: target, settings: settings, step: step, run: run)
+            actions.follow(server, of: proposal.id, target: target, settings: settings, decline: "Not Now", run: run)
         }
         return actions
     }
@@ -127,7 +136,7 @@ extension ConnectActions {
     @MainActor
     mutating func follow(
         _ server: ProposalServerView, of proposal: String, target: ChatTarget, settings: SettingsModel,
-        step: ConnectStep, run: @escaping (@escaping () async throws -> Void) -> Void
+        decline title: String, run: @escaping (@escaping () async throws -> Void) -> Void
     ) {
         // Through the card's own check: it notices when the server has no
         // browser sign-in after all, and asks for a key.
@@ -136,7 +145,7 @@ extension ConnectActions {
         retry = check
         openPage = settings.openSignIn
         enterKeys = { keys in run { try await target.enterKeys(proposal: proposal, server: server, keys: keys) } }
-        if case .open = step { cancel = { settings.cancelSignIn(server.id) } }
+        decline = Decline(title: title) { run { try await target.decline(proposal: proposal, server: server.id) } }
     }
 }
 
@@ -276,8 +285,11 @@ private struct ConfigurationServerReview: View {
 
     private var actions: ConnectActions {
         var actions = ConnectActions()
-        guard let target, let settings else { return actions }
-        actions.follow(server, of: proposal, target: target, settings: settings, step: step, run: run)
+        guard let target, let settings else {
+            actions.decline = .init(title: "Reject") {}
+            return actions
+        }
+        actions.follow(server, of: proposal, target: target, settings: settings, decline: "Reject", run: run)
         return actions
     }
 
@@ -289,19 +301,31 @@ private struct ConfigurationServerReview: View {
                 Label("Server is on", systemImage: "checkmark.circle")
             case "ready":
                 tools
-                Button("Turn On Server") {
-                    submit(choices.map { name, mark in
-                        ProposalToolChoice(name: name, risk: riskName(mark))
-                    })
+                foot {
+                    Button("Turn On Server") {
+                        submit(choices.map { name, mark in
+                            ProposalToolChoice(name: name, risk: riskName(mark))
+                        })
+                    }
+                    .buttonStyle(.aitvaras(.primary))
                 }
-                .buttonStyle(.aitvaras(.primary))
-                .disabled(working)
             default:
                 if server.status != "failed" { Text("Waiting for a connection check.") }
-                Button(server.status == "failed" ? "Try Again" : "Check Connection") { submit(nil) }
-                    .buttonStyle(.aitvaras(.secondary))
-                    .disabled(working)
+                foot {
+                    Button(server.status == "failed" ? "Try Again" : "Check Connection") { submit(nil) }
+                        .buttonStyle(.aitvaras(.primary))
+                }
             }
+    }
+
+    /// Reject stays usable while a check runs.
+    private func foot(@ViewBuilder _ primary: () -> some View) -> some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            Spacer(minLength: 0)
+            Button("Reject") { run { try await target?.decline(proposal: proposal, server: server.id) } }
+                .buttonStyle(.aitvaras(.secondary))
+            primary().disabled(working)
+        }
     }
 
     /// How many a card shows at once; more are folded behind their counts.

@@ -1154,6 +1154,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_decide_worker(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_decline_proposal_server(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_default_project_folder(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat(
@@ -1442,6 +1444,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_decide_worker(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_decline_proposal_server(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_deny(
@@ -1656,6 +1660,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_decide_proposal(`ptr`: Long,`id`: RustBuffer.ByValue,`revision`: Int,`approve`: Byte,`credentials`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_decide_worker(`ptr`: Long,`creator`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`edit`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_decline_proposal_server(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_default_project_folder(`ptr`: Long,`name`: RustBuffer.ByValue,
     ): Long
@@ -1982,6 +1988,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_decide_proposal(`ptr`: Long,`id`: RustBuffer.ByValue,`revision`: Int,`approve`: Byte,`credentials`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_decide_worker(`ptr`: Long,`creator`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`edit`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_decline_proposal_server(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_delete_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
@@ -2334,6 +2342,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_decide_worker() and 0xFFFF) != 13180) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_decline_proposal_server() and 0xFFFF) != 23372) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_default_project_folder() and 0xFFFF) != 50837) {
@@ -2766,6 +2777,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_decide_worker() and 0xFFFF) != 21684) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_decline_proposal_server() and 0xFFFF) != 40512) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat() and 0xFFFF) != 37377) {
@@ -3906,6 +3920,11 @@ public interface AitvarasCoreInterface {
      * Stops the running turn.
      */
     suspend fun `decideWorker`(`creator`: kotlin.String, `id`: kotlin.String, `edit`: WorkerEdit?)
+    
+    /**
+     * The user declines a server they approved, before it is connected.
+     */
+    suspend fun `declineProposalServer`(`proposal`: kotlin.String, `server`: kotlin.String)
     
     /**
      * The folder a new project of this name gets by default.
@@ -5395,6 +5414,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         FfiConverterString.lower(`creator`),
         FfiConverterString.lower(`id`),
         FfiConverterOptionalTypeWorkerEdit.lower(`edit`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The user declines a server they approved, before it is connected.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `declineProposalServer`(`proposal`: kotlin.String, `server`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_decline_proposal_server(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`proposal`),
+        FfiConverterString.lower(`server`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -10434,6 +10480,11 @@ public interface RemoteCoreInterface {
     suspend fun `decideWorker`(`creator`: kotlin.String, `id`: kotlin.String, `edit`: WorkerEdit?)
     
     /**
+     * The user declines a server they approved, before it is connected.
+     */
+    suspend fun `declineProposalServer`(`proposal`: kotlin.String, `server`: kotlin.String)
+    
+    /**
      * Asks that device to delete one of its chats; returns the approval
      * card that waits there.
      */
@@ -11084,6 +11135,33 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         FfiConverterString.lower(`creator`),
         FfiConverterString.lower(`id`),
         FfiConverterOptionalTypeWorkerEdit.lower(`edit`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The user declines a server they approved, before it is connected.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `declineProposalServer`(`proposal`: kotlin.String, `server`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_decline_proposal_server(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`proposal`),
+        FfiConverterString.lower(`server`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },

@@ -200,6 +200,20 @@ impl Core {
         proposal: Uuid,
         server: Uuid,
     ) -> Result<(), CoreError> {
+        let result = self.try_proposed(gateway, proposal, server).await;
+        if result.is_err() && self.stands(proposal, server, ServerCheck::Declined).await {
+            // The user declined it meanwhile: nothing failed.
+            return Ok(());
+        }
+        result
+    }
+
+    async fn try_proposed(
+        self: &Arc<Self>,
+        gateway: Arc<Gateway>,
+        proposal: Uuid,
+        server: Uuid,
+    ) -> Result<(), CoreError> {
         let approved = self.load_proposal(&proposal.to_string()).await?;
         let checked =
             review_server(self, gateway.clone(), approved, server, ServerStep::Check).await;
@@ -219,7 +233,7 @@ impl Core {
                 let asked = approved.provenance.trigger == Trigger::Agent;
                 let step = ServerStep::TurnOn(Default::default());
                 let on = review_server(self, gateway, approved, server, step).await;
-                if on.is_err() && self.is_on(proposal, server).await {
+                if on.is_err() && self.stands(proposal, server, ServerCheck::Enabled).await {
                     // Another check was faster, and told the agent.
                     return Ok(());
                 }
@@ -293,6 +307,40 @@ impl Core {
         };
         review_server(self, gateway.clone(), approved, server, step).await?;
         self.check_proposed(gateway, id, server).await
+    }
+
+    /// The user declines a server they approved, at any step before it is
+    /// connected: it goes, with its keys and its sign-in on this device. No
+    /// gateway tool exposes this action.
+    pub async fn decline_proposal_server(
+        &self,
+        proposal: &str,
+        server: &str,
+    ) -> Result<(), CoreError> {
+        self.decline_proposal_server_for(proposal, server, None)
+            .await
+    }
+
+    pub(crate) async fn decline_proposal_server_for(
+        &self,
+        proposal: &str,
+        server: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let approved = self.load_proposal(proposal).await?;
+        let server = super::mcp_server_id(server)?;
+        if self
+            .stands(approved.id, server, ServerCheck::Declined)
+            .await
+        {
+            return Ok(());
+        }
+        let step = ServerStep::Decline {
+            from: requested_by.map(|device| device.to_hex().chars().take(12).collect()),
+        };
+        review_server(self, self.running_gateway()?, approved, server, step)
+            .await
+            .map(drop)
     }
 
     /// The names of the servers this chat's project lists in its own
@@ -485,14 +533,14 @@ impl Core {
         }));
     }
 
-    async fn is_on(&self, proposal: Uuid, server: Uuid) -> bool {
+    async fn stands(&self, proposal: Uuid, server: Uuid, check: ServerCheck) -> bool {
         self.load_proposal(&proposal.to_string())
             .await
             .is_ok_and(|proposal| {
                 proposal
                     .servers
                     .iter()
-                    .any(|review| review.id == server && review.check == ServerCheck::Enabled)
+                    .any(|review| review.id == server && review.check == check)
             })
     }
 

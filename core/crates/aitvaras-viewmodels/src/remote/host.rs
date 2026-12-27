@@ -774,6 +774,11 @@ impl ScreenHost {
                     .await?;
                 Reply::Done
             }
+            Action::DeclineProposalServer { proposal, server } => {
+                core.decline_proposal_server_for(&proposal, &server, Some(&from))
+                    .await?;
+                Reply::Done
+            }
             Action::StopAll { chat } => Reply::Stopped {
                 unreachable: core.stop_all(&chat).await?,
             },

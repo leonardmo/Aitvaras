@@ -631,6 +631,34 @@ async fn a_removed_servers_tokens_go_once_the_store_opens() {
     );
 }
 
+/// The key of a server that was in use goes with it on this device, and only
+/// that one. A store that refuses is asked again with the next change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_servers_key_goes() {
+    let s = setup().await;
+    let header = || aitvaras_model::Setting {
+        name: "Authorization".into(),
+        value: aitvaras_model::SettingValue::Secret,
+    };
+    let url = "https://127.0.0.1:9/mcp";
+    let gone = s.add("gone", url, vec![header()]).await.id;
+    let stays = s.add("stays", url, vec![header()]).await.id;
+    for (server, key) in [(gone, "key-gone"), (stays, "key-stays")] {
+        s.keys.save(server, "Authorization", key).unwrap();
+    }
+    *s.keys.broken.lock().unwrap() = true;
+    s.store
+        .write(move |ctx| ctx.delete_mcp_server(gone))
+        .await
+        .unwrap();
+    s.gateway.forget_removed().await;
+    assert!(s.keys.everything().contains("key-gone"));
+    *s.keys.broken.lock().unwrap() = false;
+    s.gateway.forget_removed().await;
+    assert!(!s.keys.everything().contains("key-gone"));
+    assert!(s.keys.everything().contains("key-stays"));
+}
+
 /// The user signs in again while a call waits for their approval: the old
 /// connection's refusal says nothing about the new sign-in.
 #[tokio::test(flavor = "multi_thread")]

@@ -1467,6 +1467,17 @@ impl AitvarasCore {
             .await
     }
 
+    /// The user declines a server they approved, before it is connected.
+    pub async fn decline_proposal_server(
+        &self,
+        proposal: String,
+        server: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.decline_proposal_server(&proposal, &server).await })
+            .await
+    }
+
     pub async fn enter_server_key(
         &self,
         proposal: String,
@@ -2178,6 +2189,17 @@ impl RemoteCore {
     pub async fn allow_proposal_again(&self, id: String, revision: u32) -> Result<(), CoreError> {
         let core = self.remote.clone();
         self.run(async move { core.allow_proposal_again(id, revision).await })
+            .await
+    }
+
+    /// The user declines a server they approved, before it is connected.
+    pub async fn decline_proposal_server(
+        &self,
+        proposal: String,
+        server: String,
+    ) -> Result<(), CoreError> {
+        let core = self.remote.clone();
+        self.run(async move { core.decline_proposal_server(proposal, server).await })
             .await
     }
 
