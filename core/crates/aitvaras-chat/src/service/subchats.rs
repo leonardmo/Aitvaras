@@ -203,6 +203,27 @@ impl ChatService {
         }
     }
 
+    /// The parent's Full access is about to end: calls of its subchats here
+    /// count as after it from now on, so none slips through between the write
+    /// that ends it and [`ChatService::follow_children`], which has to follow
+    /// also when the write failed.
+    pub async fn end_childrens_full_access(&self, parent: ChatId) {
+        let children = self
+            .read(move |store| store.read(|conn| subchats::here(conn, parent)))
+            .await
+            .unwrap_or_default();
+        for child in children {
+            let Some(session) = lock(&self.sessions).get(&child).cloned() else {
+                continue;
+            };
+            {
+                let mut live = lock(&session.mode);
+                *live = live.without_full_access();
+            }
+            self.apply_mode(&session);
+        }
+    }
+
     /// The chat's calls go by what this device knows about its parent now.
     pub async fn follow_parent(&self, child: ChatId) {
         let Ok(mut record) = self.record(child).await else {

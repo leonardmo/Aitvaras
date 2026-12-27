@@ -2105,6 +2105,16 @@ impl Mover {
         let Ok(row) = serde_json::to_string(&Row::Marker(Marker::Notice(row_text))) else {
             return false;
         };
+        // A Move ends the chat's Full access, also for its subchats here.
+        let store = self.store.clone();
+        let moved = tokio::task::spawn_blocking(move || store.read(|c| stored::get(c, id)));
+        let arrives = match moved.await {
+            Ok(Ok(Some(record))) => Some(recovered_as.unwrap_or(record.chat)),
+            _ => None,
+        };
+        if let (Some(chat), Ok(core)) = (arrives, self.core()) {
+            core.chats().end_childrens_full_access(chat).await;
+        }
         let owned = self
             .store
             .write(move |ctx| {
@@ -2128,14 +2138,11 @@ impl Mover {
             })
             .await
             .unwrap_or(false);
+        // They go by the chat beside them now, or as before.
+        if let (Some(chat), Ok(core)) = (arrives, self.core()) {
+            core.chats().follow_children(chat).await;
+        }
         if owned {
-            // Its subchats here go by the chat beside them now.
-            let store = self.store.clone();
-            let moved = tokio::task::spawn_blocking(move || store.read(|c| stored::get(c, id)));
-            if let (Ok(Ok(Some(record))), Ok(core)) = (moved.await, self.core()) {
-                let chat = recovered_as.unwrap_or(record.chat);
-                core.chats().follow_children(chat).await;
-            }
             self.store.announce(Change::Chats);
         }
         owned

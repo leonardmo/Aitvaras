@@ -426,6 +426,20 @@ impl LiveMode {
         }
     }
 
+    /// The same once Full access, its own and its parent's, is over.
+    fn without_full_access(mut self) -> Self {
+        if self.mode == Mode::FullAccess {
+            (self.mode, self.until) = (self.after, None);
+        }
+        if let Some(parent) = &mut self.parent
+            && parent.mode == Mode::FullAccess
+        {
+            (parent.until_ms, parent.open) = (None, false);
+            parent.mode = parent.mode_at(u64::MAX);
+        }
+        self
+    }
+
     /// When a parent's Full access ends, and what its subchats have at most
     /// then.
     fn limit(self) -> Option<(u64, Mode)> {
