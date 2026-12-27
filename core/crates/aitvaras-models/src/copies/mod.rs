@@ -466,13 +466,15 @@ impl Copies {
                 .and_then(|text| Version::parse(text.trim()))
                 .ok_or_else(|| UpdateError::Source("its newest version isn't a version".into()))
         };
+        // Noted before asking: a caller that stops waiting, as a page
+        // does, has still asked.
+        lock(&self.live).entry(cli).or_default().unanswered = Some(Instant::now());
         let answer = asked.await;
-        self.set(cli, |live| match &answer {
-            Ok(version) => {
+        self.set(cli, |live| {
+            if let Ok(version) = &answer {
                 live.newest = Some((Instant::now(), version.clone()));
                 live.unanswered = None;
             }
-            Err(_) => live.unanswered = Some(Instant::now()),
         });
         answer
     }
@@ -691,6 +693,12 @@ impl Copies {
     /// update that passed, also what earlier ones left half done; an
     /// interrupted download's part stays until then.
     fn prune(&self, cli: Cli, staged: bool) {
+        // A record that is there and can't be read says nothing about
+        // what is in use: then nothing is deleted.
+        let written = std::fs::read(self.home(cli).join(RECORD)).ok();
+        if written.is_some_and(|text| serde_json::from_slice::<Record>(&text).is_err()) {
+            return;
+        }
         let record = self.record(cli);
         let keep: Vec<&str> = [&record.current, &record.previous]
             .into_iter()

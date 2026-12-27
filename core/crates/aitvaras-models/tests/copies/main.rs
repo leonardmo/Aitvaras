@@ -453,9 +453,31 @@ async fn going_back_takes_the_version_before_after_it_started() {
         Ok(v("1.1.0"))
     );
     assert_eq!(s.server.requests().len(), before);
-    // Update from the older one: the source's newest is installed already.
+    // Update from the older one: the source's newest is on the disk
+    // already. It is tested again, in full, and not downloaded.
     s.copies.go_back(Cli::Claude, &s.tried).await.unwrap();
+    *s.tried.fails.lock().unwrap() = Some(Step::Approval);
+    assert!(matches!(
+        s.update().await,
+        Err(UpdateError::Trial {
+            step: Step::Approval,
+            ..
+        })
+    ));
+    assert_eq!(s.current().as_deref(), Some("1.0.0"));
+    assert_eq!(
+        s.folders(),
+        ["1.0.0", "1.1.0", "copies.json"],
+        "it stays to go on"
+    );
+    *s.tried.fails.lock().unwrap() = None;
+    let before = s.server.requests().len();
     assert_eq!(s.update().await, Ok(v("1.1.0")));
+    assert_eq!(
+        s.server.requests().len(),
+        before + 1,
+        "only the version is asked"
+    );
 }
 
 /// Codex's downloads can't be checked here yet: nothing is asked for.
@@ -515,6 +537,10 @@ async fn only_an_ordinary_program_of_a_real_version_is_used() {
         std::fs::write(home.join("copies.json"), record).unwrap();
         assert_eq!(s.copies.program(Cli::Claude), None, "{record}");
     }
+    // A record that can't be read deletes nothing when a CLI ends.
+    std::fs::write(home.join("copies.json"), "not json").unwrap();
+    drop(s.copies.lease(&home.join("1.0.0/claude")));
+    assert!(home.join("1.0.0/claude").exists());
     std::fs::write(home.join("copies.json"), r#"{"current":"1.0.0"}"#).unwrap();
     assert!(s.copies.program(Cli::Claude).is_some());
     #[cfg(unix)]
@@ -660,4 +686,17 @@ async fn looking_for_a_newer_version_asks_the_source_rarely() {
     assert_eq!(s.server.requests().len(), 2, "known for today");
     assert_eq!(s.copies.state(Cli::Claude).newest, Some(v("1.0.0")));
     assert_eq!(s.update().await, Ok(v("1.1.0")));
+}
+
+/// A page that stops waiting for a source that doesn't answer has still
+/// asked: the next look leaves the source alone.
+#[tokio::test]
+async fn a_source_that_never_answers_is_asked_once() {
+    let s = Setup::new().await;
+    s.server.next([Answer::Hang(0)]);
+    for _ in 0..3 {
+        let look = s.copies.newest(Cli::Claude, false);
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(150), look).await;
+    }
+    assert_eq!(s.server.requests().len(), 1);
 }

@@ -109,8 +109,8 @@ impl Trial for CliTrial {
                     None => Err(failed(
                         Step::SignedIn,
                         format!(
-                            "This version isn't signed in, and the {title} in use didn't say \
-                             whether it is."
+                            "This version isn't signed in, and the {title} installed here \
+                             didn't say whether it is. Update or remove that one, then try again."
                         ),
                     )),
                 };
