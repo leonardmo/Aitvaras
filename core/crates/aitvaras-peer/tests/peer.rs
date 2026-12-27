@@ -115,7 +115,7 @@ async fn accept(node: &Node, other: &Node) {
     node.store
         .write(move |ctx| {
             ctx.accept_device(&id, None, "", false)?;
-            ctx.set_access(&me, None, &id, true)
+            ctx.set_access(&me, None, &id, true, None)
         })
         .await
         .expect("accept");

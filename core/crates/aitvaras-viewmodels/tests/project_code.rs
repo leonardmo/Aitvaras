@@ -949,7 +949,8 @@ async fn a_running_download_puts_nothing_down_once_its_device_lost_its_permissio
         .set_device_access(&mac.id(), false, None)
         .await
         .unwrap();
-    web.set(Access::Open);
+    // At once, although the git server still holds everything back.
+    eventually(|| web.held() == 0).await;
     eventually(|| server.log().iter().any(|entry| entry.contains("Failed"))).await;
     assert!(untouched(
         &server.dir.path().join("home/Aitvaras/Projects/Site")
@@ -1357,4 +1358,55 @@ async fn a_device_that_heard_it_was_taken_away_shares_it_nowhere_else() {
     back_online(&net, mac, &[server, phone]).await;
     eventually(|| !waits(phone)).await;
     assert!(refused_code(server, mac, &project).await);
+}
+
+/// Asking for access gives nothing, the yes lets the code come, and its
+/// end stops the download that is running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_starts_with_the_yes_to_a_request_and_stops_with_its_end() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    server
+        .core
+        .set_device_access(&mac.id(), false, None)
+        .await
+        .unwrap();
+    let (project, _, web) = git_project(mac, &[server], true).await;
+    let web = web.unwrap();
+    web.set(Access::Slow);
+    let there = mac.core.on(&server.id()).unwrap();
+    there.ask_access().await.unwrap();
+    let id = mac.id();
+    let ask = server
+        .core
+        .store()
+        .read(|conn| aitvaras_store::access::ask(conn, &id, server.core.store().now_ms()));
+    let Some(aitvaras_store::access::Ask::Waits { asked_ms }) = ask.unwrap() else {
+        panic!("no request waits")
+    };
+
+    let site = server.dir.path().join("home/Aitvaras/Projects/Site");
+    assert!(there.create_project_folder(&project).await.is_err());
+    assert!(there.set_up_project(&project).await.is_err());
+    assert!(refused_code(mac, server, &project).await);
+    assert!(!site.exists());
+    assert!(web.requests().is_empty(), "{:?}", web.requests());
+
+    server
+        .core
+        .change_access(&mac.id(), true, Some(asked_ms), None)
+        .await
+        .unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    eventually(|| web.held() > 0).await;
+    server
+        .core
+        .set_device_access(&mac.id(), false, None)
+        .await
+        .unwrap();
+    eventually(|| web.held() == 0).await;
+    eventually(|| untouched(&site)).await;
 }

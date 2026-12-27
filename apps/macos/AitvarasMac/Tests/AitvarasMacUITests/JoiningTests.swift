@@ -94,6 +94,49 @@ final class JoiningTests: XCTestCase {
         return (first, second, third)
     }
 
+    /// One press on the new Mac and one confirmation on a Mac that may
+    /// (#624): the request, its card, a cancelled check, and the yes.
+    func testAMacAsksToUseAnotherAndIsLetInThere() async throws {
+        let first = try await mac("First")
+        let second = try await mac("Second")
+        let paired = await second.session.pair(link: try await link(from: first))
+        XCTAssertEqual(paired, .paired, second.session.lastError ?? "")
+        try await until("both online") {
+            first.session.devices.first?.isOnline == true && second.session.devices.first?.isOnline == true
+        }
+        let me = try XCTUnwrap(second.session.deviceId)
+        let used = try XCTUnwrap(second.session.devices.first)
+        let place = Place.device(used.id)
+        func own() -> AccessRow? { used.details?.access.first { $0.device == me } }
+        try await until("that it can ask") { own()?.ask == .canAsk }
+
+        await second.session.askAccess(to: place)
+        XCTAssertNil(second.session.lastError)
+        try await until("the card on the first Mac") { first.session.accessAsks.count == 1 }
+        let request = try XCTUnwrap(first.session.accessAsks.first)
+        XCTAssertEqual(request.place, .mac)
+        XCTAssertEqual(request.row.device, me)
+        XCTAssertEqual(request.notification(me: first.session.deviceId), "device-asks-\(used.id)-\(me)")
+        // The Mac that asks sees that it waits, and gets no card itself.
+        try await until("that it waits") { if case .waits = own()?.ask { true } else { false } }
+        XCTAssertTrue(second.session.accessAsks.isEmpty)
+
+        first.check.answer = .cancelled
+        await first.session.answer(request, allowed: true)
+        XCTAssertEqual(first.session.accessAsks, [request])
+        XCTAssertEqual(own()?.allowed, false)
+
+        first.check.answer = .confirmed
+        await first.session.answer(request, allowed: true)
+        XCTAssertNil(first.session.lastError)
+        XCTAssertEqual(first.check.asked.last, "let “Second” use this Mac")
+        try await until("the yes") { own()?.allowed == true && first.session.accessAsks.isEmpty }
+        // The same answer again counts for nothing.
+        await first.session.answer(request, allowed: false)
+        XCTAssertNotNil(first.session.lastError)
+        XCTAssertEqual(own()?.allowed, true)
+    }
+
     /// Without the user's check nothing reaches the core: no link, no
     /// pairing, no new key.
     func testNothingIsPairedWithoutTheUserCheck() async throws {

@@ -52,6 +52,9 @@ import app.aitvaras.android.ui.chat.hint
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.tokens.AitvarasTokens as T
 
+/** From a group's edge to what its rows say. */
+internal val ROW_INSET = 14.dp
+
 private val GROUP_RADIUS = T.Radius.lgTouch
 
 @Composable
@@ -62,7 +65,7 @@ fun GroupTitle(text: String, modifier: Modifier = Modifier) = Text(
 
 /** What a group says about itself, below it. */
 @Composable
-fun GroupNote(text: String) = Text(text, Modifier.padding(horizontal = 14.dp), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+fun GroupNote(text: String) = Text(text, Modifier.padding(horizontal = ROW_INSET), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
 
 /** Rows on one piece of glass, with a hairline between them. */
 @Composable
@@ -153,7 +156,7 @@ fun ListRow(
             onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
             else -> Modifier
         },
-    ).heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = 14.dp, vertical = T.Space.xs),
+    ).heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = ROW_INSET, vertical = T.Space.xs),
     horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
 ) {
     if (lead != null) lead() else if (symbol != null) Tile(symbol, online = online)
@@ -173,7 +176,7 @@ fun SwitchRow(label: String, hint: String, on: Boolean, enabled: Boolean = true,
 /** A row that only says something. */
 @Composable
 fun TextRow(text: String) = Text(
-    text, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = T.Space.lg), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+    text, Modifier.fillMaxWidth().padding(horizontal = ROW_INSET, vertical = T.Space.lg), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
 )
 
 /** A button as wide as a group, on glass of its own: red and link text is too weak on the bare backdrop. */

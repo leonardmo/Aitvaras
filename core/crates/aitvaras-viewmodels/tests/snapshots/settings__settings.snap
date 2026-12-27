@@ -187,6 +187,21 @@ expression: rows
     "isDefault": true
   },
   {
+    "id": "device.name",
+    "name": "Name",
+    "hint": "What your other devices call it. Empty: its name in the system settings.",
+    "page": "device",
+    "group": "Name",
+    "scope": "thisDevice",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "text",
+      "maxLength": 40
+    },
+    "valueJson": "\"\"",
+    "isDefault": true
+  },
+  {
     "id": "device.updates.check",
     "name": "Check for updates automatically",
     "hint": "Once a day. Installs nothing by itself.",

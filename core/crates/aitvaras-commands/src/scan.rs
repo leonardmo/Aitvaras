@@ -7,6 +7,7 @@ use aitvaras_model::{CommandWarning, Computer};
 use tree_sitter::{Node, Parser};
 
 use crate::place::Place;
+use crate::reads;
 use crate::ssh;
 use crate::unclear;
 use crate::words::{self, Known, Word, children, descendants, program, stripped, text};
@@ -90,7 +91,8 @@ impl<'a> Scan<'a> {
 
     /// What the command does: its warnings, the folder the shell is in
     /// afterwards, and whether it is on the fixed list.
-    pub(crate) fn run(mut self, command: &str) -> Found {
+    /// `whole`: `command` isn't cut off.
+    pub(crate) fn run(mut self, command: &str, whole: bool) -> Found {
         if !command.trim().is_empty()
             && let Some(cwd) = self.cwd.clone()
             && self.place.is_outside(&cwd)
@@ -100,6 +102,22 @@ impl<'a> Scan<'a> {
         self.script(command);
         let cwd = self.cwd.take();
         self.glued_lines();
+        // The strict check for reads knows every word of what it accepts, so
+        // nothing is hidden there, whatever the grammar made of it: it takes
+        // the `rm` of `ls 2>&- a rm b` for a program. Paths still count, also
+        // those it lost.
+        if whole
+            && self.found.contains(&CommandWarning::Unclear)
+            && let Some(outside) = reads::read(command, self.place)
+        {
+            self.found
+                .retain(|warning| *warning == CommandWarning::OutsideProject);
+            self.on_other = None;
+            self.always_asks = false;
+            if outside {
+                self.found.insert(CommandWarning::OutsideProject);
+            }
+        }
         if let Some(computer) = self.on_other.take() {
             self.found.insert(CommandWarning::OtherComputer(computer));
         }

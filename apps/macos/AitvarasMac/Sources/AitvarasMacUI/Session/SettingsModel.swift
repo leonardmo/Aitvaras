@@ -11,6 +11,8 @@ public enum SettingsLocation: Hashable, Sendable {
     case device(String)
     /// A device that waits for the user's OK.
     case waitingDevice(String)
+    /// A device that asks to use this Mac (`on` is nil) or a paired one.
+    case accessAsk(on: String?, by: String)
     case addDevice
 }
 
@@ -347,6 +349,7 @@ public final class SettingsModel {
 
 /// The registry's ids the window uses itself.
 enum SettingIds {
+    static let name = "device.name"
     static let appearanceMode = "appearance.mode"
     static let backdrop = "appearance.backdrop"
     static let backdropColors = "appearance.backdropColors"

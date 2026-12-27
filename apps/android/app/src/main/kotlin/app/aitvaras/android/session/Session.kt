@@ -77,6 +77,8 @@ import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsPatch
 import uniffi.aitvaras_viewmodels.TranscriptLive
 import uniffi.aitvaras_viewmodels.TurnAction
+import uniffi.aitvaras_viewmodels.AccessAsk
+import uniffi.aitvaras_viewmodels.AccessRow
 import uniffi.aitvaras_viewmodels.WaitingDevice
 
 /** The four places of the navigation bar (android.md, "Shape"). */
@@ -283,6 +285,10 @@ class Session(
     /** Devices this phone can let in. */
     val devicesToLetIn: List<WaitingDevice> get() = group.waiting.filter { it.canApprove }
 
+    /** Devices that ask to use another one (D35), where that one says this phone can answer. */
+    val accessAsks: List<AccessRequest>
+        get() = devices.filter { it.isOnline }.flatMap { device -> device.asks.map { (row, askedMs) -> AccessRequest(device, row, askedMs) } }
+
     /** The page of Settings that is open; none shows the list. */
     var settingsPage by mutableStateOf<String?>(null)
 
@@ -483,7 +489,9 @@ class Session(
         val gone = known.keys - rows.map { it.id }.toSet()
         devices = rows.mapNotNull { row ->
             known[row.id]?.also { it.row = row }
-                ?: runCatching { PairedDevice(core.device(row.id), row, main, ::tell) }
+                ?: runCatching { PairedDevice(core.device(row.id), row, main, { before, now ->
+                    if (before == null) notifier.withdrawEndedAsks(row.id, now) else for (asker in before - now) notifier.withdrawAsk(row.id, asker)
+                }, ::tell) }
                     .onFailure { lastError = (it as? Exception)?.words() }
                     .getOrNull()
         }
@@ -492,7 +500,10 @@ class Session(
         if (chat?.device?.row?.id in gone) closeChat()
         chat?.followSubchats()
         followChat()
-        for (id in gone) main.launch { known.getValue(id).close() }
+        for (id in gone) {
+            for ((asker, _) in known.getValue(id).asks) notifier.withdrawAsk(id, asker.device)
+            main.launch { known.getValue(id).close() }
+        }
     }
 
     /** The user chose these for a chat of [project]: its next new chat starts with them. */
@@ -577,9 +588,14 @@ data class WaitingCard(val device: PairedDevice, val card: ApprovalCardView)
 /** A chat about to move from one device to another. */
 class MoveRequest(val chat: ChatSummary, val from: PairedDevice, val to: PairedDevice)
 
+/** [row] asked to use [device] at [askedMs]; an answer counts only for that request. */
+data class AccessRequest(val device: PairedDevice, val row: AccessRow, val askedMs: ULong)
+
 /** A paired device and the screens it serves over the mesh. */
 class PairedDevice(
-    val core: RemoteCore, row: DeviceRow, private val main: CoroutineScope, private val tell: (PairedDevice, ChatNews) -> Unit,
+    val core: RemoteCore, row: DeviceRow, private val main: CoroutineScope,
+    /** Who asked before, null for the device's first page, and who asks now. */
+    private val asksChanged: (Set<String>?, Set<String>) -> Unit = { _, _ -> }, private val tell: (PairedDevice, ChatNews) -> Unit,
 ) {
     var row by mutableStateOf(row)
     val id get() = row.id
@@ -600,6 +616,10 @@ class PairedDevice(
 
     val isOnline get() = row.link == DeviceLink.ONLINE
 
+    /** Who asks to use it and can be answered here, with when they asked. */
+    val asks: List<Pair<AccessRow, ULong>>
+        get() = details?.access.orEmpty().mapNotNull { row -> (row.ask as? AccessAsk.Waits)?.takeIf { row.canAllow }?.let { row to it.askedMs } }
+
     /** It says that this phone may not use it (D35). Its page can say so a moment before its row does. */
     val isBlocked get() = (row.mayUse ?: details?.mayUse) == false
 
@@ -617,7 +637,13 @@ class PairedDevice(
     private val subscriptions = listOf(
         core.subscribeDevice(object : DeviceListener {
             override fun onPatches(patches: List<DevicePatch>) {
-                main.launch { for (patch in patches) if (patch is DevicePatch.Reset) details = patch.details }
+                main.launch {
+                    val before = details?.let { asks.map { it.first.device }.toSet() }
+                    for (patch in patches) if (patch is DevicePatch.Reset) details = patch.details
+                    // Answered, here or on another device, or it ended.
+                    val now = asks.map { it.first.device }.toSet()
+                    if (details != null && before != now) asksChanged(before, now)
+                }
             }
         }),
         core.subscribeSettings(object : SettingsListener {

@@ -158,11 +158,52 @@ async fn towards(address: &RepoAddress) -> Command {
     command
 }
 
+/// Runs it so that its end is the end of the helpers git starts, too: they
+/// hold the connection, and would go on alone when this is dropped.
+async fn run_whole(mut command: Command, what: &str) -> Result<String, GitError> {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    command.process_group(0);
+    let child = command
+        .spawn()
+        .map_err(|error| super::not_started(what, &error))?;
+    #[cfg(unix)]
+    let id = child.id();
+    let mut output = Box::pin(child.wait_with_output());
+    // Dropped before the child, whose ID is its group's until then.
+    #[cfg(unix)]
+    let mut group = Group(id);
+    let output = output
+        .as_mut()
+        .await
+        .map_err(|error| super::not_started(what, &error))?;
+    #[cfg(unix)]
+    {
+        group.0 = None;
+    }
+    super::answer(what, &output)
+}
+
+/// Ends every process of the group when it's dropped.
+#[cfg(unix)]
+struct Group(Option<u32>);
+
+#[cfg(unix)]
+impl Drop for Group {
+    fn drop(&mut self) {
+        use rustix::process::{Pid, Signal, kill_process_group};
+        let id = self.0.and_then(|id| i32::try_from(id).ok());
+        if let Some(group) = id.and_then(Pid::from_raw) {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
+    }
+}
+
 /// Whether this device may read the repository at `address` now.
 pub async fn may_read(address: &RepoAddress) -> Result<(), CloneError> {
     let mut command = towards(address).await;
     command.args(["ls-remote", "-q", "--", address.as_str(), "HEAD"]);
-    match tokio::time::timeout(PROBE, run(command, "ls-remote")).await {
+    match tokio::time::timeout(PROBE, run_whole(command, "ls-remote")).await {
         Ok(answer) => Ok(answer.map(drop)?),
         Err(_) => Err(CloneError::Unreachable),
     }
@@ -304,9 +345,8 @@ impl Staging {
         command
             .args(["clone", "-q", "--no-recurse-submodules", "--origin=origin"])
             .args(["--", address.as_str()])
-            .arg(&self.path)
-            .stdout(Stdio::null());
-        Ok(run(command, "clone").await.map(drop)?)
+            .arg(&self.path);
+        Ok(run_whole(command, "clone").await.map(drop)?)
     }
 
     /// Lets the repository fetch from `address` from now on.
@@ -343,8 +383,16 @@ impl Staging {
 
 impl Drop for Staging {
     fn drop(&mut self) {
-        // Gone already after `settle`.
-        let _ = std::fs::remove_dir_all(&self.path);
+        // Tried again briefly: a git that was just killed may have written
+        // until now. Not later, when the next download uses the same name.
+        for _ in 0..10 {
+            match std::fs::remove_dir_all(&self.path) {
+                Ok(()) => return,
+                // Gone already after `settle`.
+                Err(error) if error.kind() == ErrorKind::NotFound => return,
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
     }
 }
 

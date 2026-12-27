@@ -77,6 +77,8 @@ final class ConnectTests: XCTestCase {
         XCTAssertFalse(proposal("approved", server("enabled")).waits)
         XCTAssertTrue(proposal("approved", server("failed"), changes: 2).waits)
         XCTAssertFalse(proposal("approved", server("enabled"), changes: 2).waits, "several changes, all done")
+        XCTAssertFalse(proposal("rejected", nil).waits, "declined before its server was connected")
+        XCTAssertNil(proposal("rejected", nil).connects)
         XCTAssertTrue(GallerySample.proposal.waits)
     }
 

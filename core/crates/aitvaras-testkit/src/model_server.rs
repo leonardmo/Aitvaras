@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 
 type Routes = Arc<Mutex<HashMap<String, (u16, String)>>>;
@@ -123,6 +124,16 @@ impl FakeModelServer {
             .clone()
     }
 
+    /// Returns once every request that was on its way is answered or gone,
+    /// so that [`FakeModelServer::asked`] knows them all.
+    pub async fn settled(&self) {
+        let mut stream = TcpStream::connect(self.at).await.expect("it listens");
+        let head = format!("GET {SETTLED} HTTP/1.1\r\n\r\n");
+        stream.write_all(head.as_bytes()).await.expect("it reads");
+        // It hangs up when the others are done.
+        let _ = stream.read(&mut [0u8; 1]).await;
+    }
+
     /// Once a model is loaded as Ollama does it, `running` runs. Called
     /// again, it is for the load after that.
     pub fn loads(&self, running: &Value) {
@@ -196,12 +207,29 @@ async fn serve(
     chats: Arc<Chatting>,
 ) {
     let mut open = JoinSet::new();
+    let others = Arc::new(watch::Sender::new(0usize));
     loop {
         while open.try_join_next().is_some() {}
         let Ok((stream, _)) = listener.accept().await else {
             continue;
         };
-        open.spawn(answer(stream, routes.clone(), asked.clone(), chats.clone()));
+        // Counted in the order they came, before any is read.
+        others.send_modify(|open| *open += 1);
+        let one = Open(others.clone());
+        let answer = answer(stream, routes.clone(), asked.clone(), chats.clone(), one);
+        open.spawn(answer);
+    }
+}
+
+/// What [`FakeModelServer::settled`] asks for. Not in the list.
+const SETTLED: &str = "/settled";
+
+/// One open connection.
+struct Open(Arc<watch::Sender<usize>>);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.send_modify(|open| *open -= 1);
     }
 }
 
@@ -210,6 +238,7 @@ async fn answer(
     routes: Routes,
     asked: Arc<Mutex<Vec<String>>>,
     chats: Arc<Chatting>,
+    open: Open,
 ) -> std::io::Result<()> {
     let mut head = Vec::new();
     let mut chunk = [0u8; 1024];
@@ -230,6 +259,10 @@ async fn answer(
         line.next().unwrap_or_default(),
         line.next().unwrap_or_default(),
     );
+    if path == SETTLED {
+        let _ = open.0.subscribe().wait_for(|open| *open == 1).await;
+        return Ok(());
+    }
     asked
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

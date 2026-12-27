@@ -682,6 +682,40 @@ fn a_new_key_lets_nobody_have_code() {
     assert!(!mac.store.read(shared).unwrap());
 }
 
+/// A request to use this device gives no code, and a no to it takes away
+/// none that the user gave. The end of the permission does.
+#[test]
+fn only_the_end_of_a_permission_ends_what_the_user_shared() {
+    use aitvaras_model::ProjectId;
+    use aitvaras_store::project_code;
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 24, (MAC, Screen), &[(PHONE, Screen)]);
+    let project = ProjectId(uuid::Uuid::from_u128(9));
+    let shared = || {
+        let read = |conn: &_| project_code::is_shared(conn, project, &id(PHONE));
+        mac.store.read(read).unwrap()
+    };
+    let access = |allow| {
+        let say = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+            ctx.set_access(&id(MAC), None, &id(PHONE), allow, None)
+        };
+        mac.store.write_blocking(say).unwrap();
+    };
+    access(false);
+    mac.store
+        .write_blocking(|ctx| ctx.ask_access(&id(MAC), &id(PHONE)))
+        .unwrap();
+    assert!(!shared(), "a request gives nothing");
+    mac.store
+        .write_blocking(move |ctx| project_code::share(ctx, project, &id(PHONE), true))
+        .unwrap();
+    access(false);
+    assert!(shared(), "a no to a request takes nothing away");
+    access(true);
+    access(false);
+    assert!(!shared());
+}
+
 /// A new key starts with nothing forgotten: what the old one forgot is
 /// offered again.
 #[test]
@@ -696,4 +730,47 @@ fn a_new_key_forgets_nothing() {
         .write_blocking(|ctx| ctx.start_accepting(&id(OTHER), Screen, &[]).map(drop))
         .unwrap();
     assert!(mac.store.read(forgotten).unwrap().is_empty());
+}
+
+/// A device names itself, and only itself: an older name sent again, one
+/// another device signed, or one with a changed text counts for nothing,
+/// and a name never changes what the device is.
+#[test]
+fn only_a_devices_own_newest_word_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 1, (MAC, Screen), &[(PHONE, Screen), (SERVER, Server)]);
+    let called = |name: &str, key: u8, role, signer: u8, at_ms| {
+        sign(Signed::new(Role, &id(key), role, name, &id(signer), at_ms))
+    };
+    let shown = |n: u8| {
+        let device = mac.store.read(|conn| accepted(conn, &id(n))).unwrap();
+        device.map(|d| (d.name, d.role)).unwrap()
+    };
+    let first = called("My phone", PHONE, Screen, PHONE, 10);
+    arrive(&mac, std::slice::from_ref(&first));
+    assert_eq!(shown(PHONE), ("My phone".to_owned(), Some(Screen)));
+    arrive(&mac, &[called("Travel phone", PHONE, Screen, PHONE, 20)]);
+    assert_eq!(shown(PHONE).0, "Travel phone");
+
+    // One by one, and often: they are read in no fixed order.
+    for at_ms in 0..20 {
+        arrive(&mac, &[called("My phone", PHONE, Screen, PHONE, at_ms)]);
+        assert_eq!(shown(PHONE).0, "Travel phone", "after {at_ms}");
+    }
+
+    let mut changed = called("Travel phone", PHONE, Screen, PHONE, 30);
+    changed.name = "Work Mac".to_owned();
+    arrive(
+        &mac,
+        &[
+            first,
+            called("Work Mac", PHONE, Screen, SERVER, 40),
+            changed,
+        ],
+    );
+    assert_eq!(shown(PHONE).0, "Travel phone");
+
+    // A server that says it has a screen, to be allowed to answer.
+    arrive(&mac, &[called("Server", SERVER, Screen, SERVER, 50)]);
+    assert_eq!(shown(SERVER).1, Some(Server));
 }

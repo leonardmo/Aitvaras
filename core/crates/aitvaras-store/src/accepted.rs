@@ -309,18 +309,22 @@ fn proofs(conn: &Connection, key: Option<&str>) -> Result<Vec<Signed>, StoreErro
     Ok(out)
 }
 
-/// Whether a checked record already says the same, by the same signer.
+/// Whether a checked record already says the same, by the same signer. A
+/// device's word about itself counts again when it's newer: its name.
 fn has_proof(conn: &Connection, record: &Signed) -> Result<bool, StoreError> {
     Ok(conn
         .prepare_cached(
             "SELECT 1 FROM device_proofs \
-             WHERE kind = ?1 AND mesh_id = ?2 AND role = ?3 AND signer = ?4",
+             WHERE kind = ?1 AND mesh_id = ?2 AND role = ?3 AND signer = ?4 \
+             AND (kind <> 'role' OR at_ms >= ?5)",
         )?
         .exists(params![
             record.kind.as_str(),
             record.key,
             record.role.as_str(),
-            record.signer
+            record.signer,
+            // `holds` refuses a time out of range.
+            i64::try_from(record.at_ms).unwrap_or(i64::MAX)
         ])?)
 }
 
@@ -487,6 +491,31 @@ pub fn announced(conn: &Connection) -> Result<Option<String>, StoreError> {
     meta(conn, ANNOUNCED)
 }
 
+/// When a device has to say its name again, because the others know it by
+/// another one: the time for the new record, after every earlier one.
+/// `None` while the others know it as `name`, or there are none.
+pub fn renamed(
+    conn: &Connection,
+    me: &str,
+    name: &str,
+    now_ms: u64,
+) -> Result<Option<u64>, StoreError> {
+    let me = me.to_ascii_lowercase();
+    let known = proofs_about(conn, &me)?;
+    let own = known.iter().rfind(|r| r.kind == RecordKind::Role);
+    let before = match own.or(known.last()) {
+        Some(record) => record.name.clone(),
+        // The first of the group: the others took its name when they joined.
+        None => accepted(conn, &me)?.map(|d| d.name).unwrap_or_default(),
+    };
+    if name.is_empty() || before == clean_name(name) || !is_grouped(conn, &me)? {
+        return Ok(None);
+    }
+    Ok(Some(
+        own.map_or(now_ms, |r| now_ms.max(r.at_ms.saturating_add(1))),
+    ))
+}
+
 impl WriteCtx<'_> {
     /// Notes whether `device`, which paired here, still has to hear whether
     /// it is in.
@@ -646,6 +675,7 @@ impl WriteCtx<'_> {
         self.conn().execute("DELETE FROM device_proofs", [])?;
         self.conn().execute("DELETE FROM device_access", [])?;
         crate::project_code::forget_devices(self)?;
+        self.conn().execute("DELETE FROM access_asks", [])?;
         self.set_meta(JOINING, None)?;
         self.set_meta(REMOVED_BY, None)?;
         self.set_meta(TO_TELL, None)?;
@@ -675,13 +705,16 @@ impl WriteCtx<'_> {
     }
 
     /// Keeps a record whose signature was checked. Returns whether it was
-    /// new.
+    /// new; a device's word about itself replaces its older one.
     pub fn keep_proof(&mut self, record: &Signed) -> Result<bool, StoreError> {
         let at_ms = i64::try_from(record.at_ms)
             .map_err(|_| StoreError::Corrupt("record time out of range".into()))?;
         let new = self.conn().execute(
-            "INSERT OR IGNORE INTO device_proofs \
-             (kind, mesh_id, role, signer, at_ms, record) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO device_proofs \
+             (kind, mesh_id, role, signer, at_ms, record) VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+             ON CONFLICT (kind, mesh_id, role, signer) \
+             DO UPDATE SET at_ms = excluded.at_ms, record = excluded.record \
+             WHERE kind = 'role' AND excluded.at_ms > at_ms",
             params![
                 record.kind.as_str(),
                 record.key,
@@ -749,16 +782,33 @@ impl WriteCtx<'_> {
         }
     }
 
-    /// A device trusted before approvals says once what it is.
+    /// A device trusted before approvals says once what it is, and every
+    /// device what it calls itself now.
     fn take_roles(&mut self) -> Result<(), StoreError> {
+        let own = meta(self.conn(), OWN)?;
+        // Oldest first, so its newest name stays.
+        let mut names = std::collections::BTreeMap::new();
         for record in proofs(self.conn(), None)? {
             if record.kind != RecordKind::Role {
                 continue;
+            }
+            // This device's own name is what it calls itself now.
+            if own.as_deref() != Some(record.key.as_str()) {
+                names.insert(record.key.clone(), record.name.clone());
             }
             let set = self.conn().execute(
                 "UPDATE accepted_devices SET role = ?2, name = ?3 \
                  WHERE mesh_id = ?1 AND upgraded = 1 AND role IS NULL",
                 params![record.key, record.role.as_str(), record.name],
+            )?;
+            if set > 0 {
+                self.changed(Change::Devices);
+            }
+        }
+        for (key, name) in names {
+            let set = self.conn().execute(
+                "UPDATE accepted_devices SET name = ?2 WHERE mesh_id = ?1 AND name <> ?2",
+                params![key, name],
             )?;
             if set > 0 {
                 self.changed(Change::Devices);

@@ -86,6 +86,9 @@ Decisions: D2, D11, D22.
     it from another device, or take away its permission to use this one. Taking
     away always counts: that they put it there before, on a device that was
     off, doesn't undo it when it arrives late, but doing it again does.
+    A download that a device asked for stops at once when that device's
+    permission ends. A request for permission gives nothing, and a no to it
+    takes nothing away.
     Work that isn't committed or pushed, ignored files such as `.env`,
     and submodules don't come along.
   - **The address** is kept with the project, so setup works while the first

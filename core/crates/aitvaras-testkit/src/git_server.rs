@@ -29,6 +29,7 @@ struct State {
     dir: tempfile::TempDir,
     access: Mutex<Access>,
     requests: Mutex<Vec<String>>,
+    held: Mutex<usize>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -78,6 +79,7 @@ impl FakeGitServer {
             dir,
             access: Mutex::default(),
             requests: Mutex::default(),
+            held: Mutex::default(),
         });
         let shared = state.clone();
         let task = tokio::spawn(async move {
@@ -108,6 +110,11 @@ impl FakeGitServer {
     pub fn requests(&self) -> Vec<String> {
         lock(&self.state.requests).clone()
     }
+
+    /// How many connections still wait while it's [`Access::Slow`].
+    pub fn held(&self) -> usize {
+        *lock(&self.state.held)
+    }
 }
 
 impl Drop for FakeGitServer {
@@ -131,8 +138,20 @@ async fn serve(mut stream: TcpStream, state: &State) -> std::io::Result<()> {
     lock(&state.requests).push(path.clone());
     let objects = path.contains("/objects/");
     let access = || *lock(&state.access);
-    while objects && access() == Access::Slow {
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    if objects && access() == Access::Slow {
+        *lock(&state.held) += 1;
+        let mut gone = false;
+        while !gone && access() == Access::Slow {
+            let mut byte = [0u8];
+            tokio::select! {
+                read = stream.read(&mut byte) => gone = !matches!(read, Ok(1..)),
+                () = tokio::time::sleep(std::time::Duration::from_millis(10)) => {}
+            }
+        }
+        *lock(&state.held) -= 1;
+        if gone {
+            return Ok(());
+        }
     }
     let file = PathBuf::from(path.trim_start_matches('/'));
     let inside = file

@@ -129,12 +129,14 @@ const settingsPages = {
     <p class="label">An allowed command can still do anything the sandbox allows: the agent can change the files it runs.</p>
     ${btn('Allow Command…')}`,
   mac: () => `<h3>This Mac</h3>
+    ${group('Name', row('Name', 'What your other devices call it. Empty: its name in the system settings.', field('Studio Mac')))}
     ${group('', row('Aitvaras 1.4 is ready', 'You have 1.3', btn('Update', 'primary')), row('Update on its own', 'When no chat is running', sw(false)))}
     ${agents()}
     ${modelServers()}
     ${webSearch()}
     ${group('Notifications', row('When a chat needs you', '', sw(true)))}
-    ${group('Other devices', row('May use this Mac', 'Run chats, read project folders', popup('Always')), row('Reachable on', '', popup('All networks')))}
+    ${group('May use this Mac', row('Phone', 'Can sync and read chat copies, but can’t run anything.', seg(['Always', 'Never'], 1)))}
+    ${group('Network', row('Reachable on', '', popup('All networks')))}
     ${group('Activity', row('Clear entries older than', '', popup('90 days') + btn('Clear…')))}`,
   look: () => `<h3>Appearance</h3>
     ${group('', row('Light or dark', 'The sun and moon in the sidebar switch it too (⇧⌘L)', seg(['Match system', 'Light', 'Dark'], 0)),
@@ -146,12 +148,12 @@ const settingsPages = {
     ${agents()}
     ${modelServers()}
     ${webSearch()}
-    ${group('Other devices', row('May use Home server', 'Run chats, read project folders', popup('Always')), row('Reachable on', '', popup('Chosen addresses')), row('Port', '', field('4242', '', 'short')))}
+    ${group('May use Home server', row('This Mac', 'Can sync and read chat copies, but can’t run anything.', seg(['Always', 'Never'], 1), { off: true }), `<div class="s-pad"><p>Allow this Mac on Phone: Settings → Home server. So a new or hacked device can’t give itself access.</p>${btn('Ask on Phone', 'primary')}</div>`, row('Phone', 'Can run chats, change settings and answer questions there.', seg(['Always', 'Never'], 0)))}
+    ${group('Network', row('Reachable on', '', popup('Chosen addresses')), row('Port', '', field('4242', '', 'short')))}
     ${group('Activity', row('Clear entries older than', '', popup('90 days') + btn('Clear…')))}
     ${btn('Unpair…', 'destructive')}`,
   phone: () => `<h3>Phone</h3>${bar('cloud', 'Phone is offline since yesterday. Its settings can be changed when it’s back.')}
     ${group('Notifications', row('When a chat needs you', '', sw(true, { off: true }), { off: true }))}
-    ${group('Other devices', row('May use Phone', '', popup('Ask'), { off: true }))}
     ${btn('Unpair…', 'destructive')}`,
   add: () => `<h3>Add device</h3>
     ${group('Pair a device or server', `<div class="s-pad"><p>Paste the link the other device shows. On a server, <code>aitvarasd pair</code> prints one.</p><div class="row" style="flex-wrap:nowrap;gap:8px">${field('', 'aitvaras://pair/…', 'grow')}${btn('Pair', 'primary', { size: '', disabled: true })}</div></div>`)}

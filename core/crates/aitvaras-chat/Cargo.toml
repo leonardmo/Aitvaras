@@ -35,6 +35,10 @@ tokio.workspace = true
 tokio-util = "0.7"
 uuid.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Ends a download's git together with the helpers it started.
+rustix = { version = "1", features = ["process"] }
+
 [dev-dependencies]
 aitvaras-testkit.workspace = true
 rmcp = { version = "3.12", default-features = false, features = ["client", "transport-async-rw"] }

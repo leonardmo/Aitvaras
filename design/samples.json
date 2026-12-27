@@ -43,5 +43,15 @@
       "subchats": "The strip of subchats, its most urgent rows and the rest behind “1 more”",
       "subchats-folded": "The strip of subchats, folded"
     }
+  },
+  "access": {
+    "title": "May use this device", "catalog": ["settings", "phone-devices"], "spec": "devices-and-sign-in.md",
+    "states": {
+      "can-ask": "Not allowed yet, one device can say yes",
+      "asked": "Asked, waits for the yes",
+      "turned-down": "Turned down",
+      "card": "The card where the user says yes",
+      "same-name": "Another device has the same name"
+    }
   }
 }

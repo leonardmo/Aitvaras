@@ -17,6 +17,7 @@ import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.chat.Proposal
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -46,6 +47,14 @@ class ServerReviewTest {
     private class Remote : RemoteCore(NoHandle) {
         val entered = mutableListOf<List<String>>()
         var checks = 0
+        val declined = mutableListOf<String>()
+
+        /** A check that runs until the test ends it. */
+        var running: CompletableDeferred<Unit>? = null
+
+        override suspend fun declineProposalServer(proposal: String, server: String) {
+            declined += "$proposal $server"
+        }
 
         override suspend fun enterServerKey(proposal: String, server: String, keys: List<ProposalCredential>) {
             entered += keys.map { "${it.field}: ${it.value}" }
@@ -53,6 +62,7 @@ class ServerReviewTest {
 
         override suspend fun reviewProposalServer(proposal: String, server: String, picks: List<ProposalToolChoice>?) {
             checks++
+            running?.await()
         }
     }
 
@@ -106,6 +116,33 @@ class ServerReviewTest {
         assertEquals(listOf(listOf("Authorization: example-key")), remote.entered)
         // It fails the same way: both ways are there again.
         compose.onNodeWithText("Try Again").assertIsDisplayed()
+    }
+
+    @Test
+    fun aServerCanBeDeclinedUntilItIsConnected() {
+        val steps = listOf(
+            failed(keys = listOf("Authorization")),
+            failed("The server didn't answer in time.", otherKeys = listOf("Authorization"), hasKey = true),
+            failed().copy(needsSignIn = true),
+            failed().copy(status = "waiting"),
+            failed().copy(status = "ready", hosted = false, tools = listOf(ToolMarkView("look", ToolMarkKind.READ))),
+        )
+        show()
+        for (step in steps) {
+            server = step
+            compose.onNodeWithText("Reject").performClick()
+        }
+        assertEquals(List(steps.size) { "p s" }, remote.declined)
+        // Also while a check runs, when nothing else can be pressed.
+        remote.running = CompletableDeferred()
+        server = failed("The server didn't answer in time.")
+        compose.onNodeWithText("Try Again").performClick()
+        compose.onNodeWithText("Try Again").assertIsNotEnabled()
+        compose.onNodeWithText("Reject").performClick()
+        assertEquals(steps.size + 1, remote.declined.size)
+        remote.running?.complete(Unit)
+        server = failed().copy(status = "enabled")
+        compose.onAllNodesWithText("Reject").assertCountEquals(0)
     }
 
     @Test

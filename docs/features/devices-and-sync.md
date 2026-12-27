@@ -53,6 +53,13 @@ Decisions: D1, D5, D7, D8, D9, D11.
   waits (with its code), when a new one was added and when one was removed.
   A removed device says which device removed it. The notification of a
   waiting device only opens the app: the answer is given on its card.
+- **Names.** A device is called what the user named it on its page ("Name"),
+  else what its system calls it: the Mac's name, the name in Android's
+  settings, the server's host name. A new name is a record the device signs
+  itself, so it reaches the devices that never meet it, and none can rename
+  another. Names are shown as plain text on one line, shortened, without
+  quotation marks where they are quoted. Two devices can have the same name:
+  where it matters, a card shows the device's code and says so.
 - **Server.** `aitvarasd` prints the pairing link and its QR code in its log
   on first start, and on request.
 - **Removing a device** (Unpair, or `aitvarasd unpair`) revokes its key on
@@ -171,8 +178,20 @@ Decisions: D1, D5, D7, D8, D9, D11.
   run, change or answer anything there. The composer's device menu shows a
   device that doesn't allow this one greyed out, "Not allowed", with
   **Allow…**, which opens the switch. When only another device can say yes,
-  the switch says so. On a server, `aitvarasd allow <device id>` does the
+  the page names it and where to find the switch there, says why, and offers
+  to ask it. On a server, `aitvarasd allow <device id>` does the
   same; it is the way in when the only other device with a screen is gone.
+  - **Asking.** A device that can't allow itself can ask: the request goes to
+    the device it wants to use, which keeps one per device in its own
+    database, shows it to the user's devices that may say yes (and on its own
+    screen, a Mac), and logs it. They get a notification and a card with the
+    code both devices show. The yes is the same switch, with the same check of
+    the user and the same rule about who may give it (D35). Asking changes
+    nothing else.
+  - Asking again while a request waits does nothing. It ends after a day, when
+    it is answered, or when the device is removed. After a no, the device can
+    ask again a day later; the switch works meanwhile. An answer to a request
+    that ended is refused. A server doesn't ask.
   A device that takes the permission back while it is online ends the other
   device's screens. Its chats there are then shown as an offline device's:
   greyed out, with the last state it sent, or from the copy kept there, and

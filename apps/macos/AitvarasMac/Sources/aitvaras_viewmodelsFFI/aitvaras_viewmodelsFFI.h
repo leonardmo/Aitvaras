@@ -1012,6 +1012,16 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_websearchlistener(const 
 void uniffi_aitvaras_viewmodels_fn_method_websearchlistener_on_web_search(uint64_t ptr, RustBuffer view, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_ACCESS_ASK_CARD
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_ACCESS_ASK_CARD
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_access_ask_card(RustBuffer row, RustBuffer this_device, RustBuffer host, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_ACCESS_LINES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_ACCESS_LINES
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_access_lines(RustBuffer rows, RustBuffer me, RustBuffer this_device, RustBuffer host, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_PI_NOTICES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_PI_NOTICES
 RustBuffer uniffi_aitvaras_viewmodels_fn_func_pi_notices(RustCallStatus *_Nonnull out_status
@@ -1287,6 +1297,18 @@ void ffi_aitvaras_viewmodels_rust_future_free_void(uint64_t handle
 #ifndef UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUST_FUTURE_COMPLETE_VOID
 #define UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUST_FUTURE_COMPLETE_VOID
 void ffi_aitvaras_viewmodels_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_ACCESS_ASK_CARD
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_ACCESS_ASK_CARD
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_access_ask_card(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_ACCESS_LINES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_ACCESS_LINES
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_access_lines(void
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_PI_NOTICES

@@ -4929,6 +4929,248 @@ public func FfiConverterTypeWebSearchListener_lift(_ handle: UInt64) throws -> W
 
 
 /**
+ * The card of a device that asks.
+ */
+public struct AccessAskCard: Equatable, Hashable {
+    public var title: String
+    public var subtitle: String
+    public var code: String
+    public var note: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, subtitle: String, code: String, note: String) {
+        self.title = title
+        self.subtitle = subtitle
+        self.code = code
+        self.note = note
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AccessAskCard: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAccessAskCard: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AccessAskCard {
+        return
+            try AccessAskCard(
+                title: FfiConverterString.read(from: &buf), 
+                subtitle: FfiConverterString.read(from: &buf), 
+                code: FfiConverterString.read(from: &buf), 
+                note: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AccessAskCard, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.subtitle, into: &buf)
+        FfiConverterString.write(value.code, into: &buf)
+        FfiConverterString.write(value.note, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAccessAskCard_lift(_ buf: RustBuffer) throws -> AccessAskCard {
+    return try FfiConverterTypeAccessAskCard.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAccessAskCard_lower(_ value: AccessAskCard) -> RustBuffer {
+    return FfiConverterTypeAccessAskCard.lower(value)
+}
+
+
+public struct AccessAskLine: Equatable, Hashable {
+    public var text: String
+    /**
+     * While it waits: what the card shows too.
+     */
+    public var code: String?
+    /**
+     * Sends the request.
+     */
+    public var button: String?
+    /**
+     * To run on a server that no other device can speak for.
+     */
+    public var command: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(text: String, 
+        /**
+         * While it waits: what the card shows too.
+         */code: String?, 
+        /**
+         * Sends the request.
+         */button: String?, 
+        /**
+         * To run on a server that no other device can speak for.
+         */command: String?) {
+        self.text = text
+        self.code = code
+        self.button = button
+        self.command = command
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AccessAskLine: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAccessAskLine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AccessAskLine {
+        return
+            try AccessAskLine(
+                text: FfiConverterString.read(from: &buf), 
+                code: FfiConverterOptionString.read(from: &buf), 
+                button: FfiConverterOptionString.read(from: &buf), 
+                command: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AccessAskLine, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterOptionString.write(value.code, into: &buf)
+        FfiConverterOptionString.write(value.button, into: &buf)
+        FfiConverterOptionString.write(value.command, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAccessAskLine_lift(_ buf: RustBuffer) throws -> AccessAskLine {
+    return try FfiConverterTypeAccessAskLine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAccessAskLine_lower(_ value: AccessAskLine) -> RustBuffer {
+    return FfiConverterTypeAccessAskLine.lower(value)
+}
+
+
+/**
+ * One device's row on the page.
+ */
+public struct AccessLine: Equatable, Hashable {
+    public var device: String
+    /**
+     * "This Mac", or its name.
+     */
+    public var label: String
+    /**
+     * What it can do now, and where to change that if not here.
+     */
+    public var hint: String
+    public var allowed: Bool
+    /**
+     * The switch works here.
+     */
+    public var canChange: Bool
+    /**
+     * Below this device's own row, while only others can allow it.
+     */
+    public var ask: AccessAskLine?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(device: String, 
+        /**
+         * "This Mac", or its name.
+         */label: String, 
+        /**
+         * What it can do now, and where to change that if not here.
+         */hint: String, allowed: Bool, 
+        /**
+         * The switch works here.
+         */canChange: Bool, 
+        /**
+         * Below this device's own row, while only others can allow it.
+         */ask: AccessAskLine?) {
+        self.device = device
+        self.label = label
+        self.hint = hint
+        self.allowed = allowed
+        self.canChange = canChange
+        self.ask = ask
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AccessLine: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAccessLine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AccessLine {
+        return
+            try AccessLine(
+                device: FfiConverterString.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf), 
+                hint: FfiConverterString.read(from: &buf), 
+                allowed: FfiConverterBool.read(from: &buf), 
+                canChange: FfiConverterBool.read(from: &buf), 
+                ask: FfiConverterOptionTypeAccessAskLine.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AccessLine, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.device, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterString.write(value.hint, into: &buf)
+        FfiConverterBool.write(value.allowed, into: &buf)
+        FfiConverterBool.write(value.canChange, into: &buf)
+        FfiConverterOptionTypeAccessAskLine.write(value.ask, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAccessLine_lift(_ buf: RustBuffer) throws -> AccessLine {
+    return try FfiConverterTypeAccessLine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAccessLine_lower(_ value: AccessLine) -> RustBuffer {
+    return FfiConverterTypeAccessLine.lower(value)
+}
+
+
+/**
  * One of the user's other devices on a device's page.
  */
 public struct AccessRow: Equatable, Hashable {
@@ -4946,6 +5188,28 @@ public struct AccessRow: Equatable, Hashable {
      * works from every device with a screen.
      */
     public var canAllow: Bool
+    /**
+     * The code the device shows too, so the user can tell it from one with
+     * the same name. An older peer sends none, and can't be asked.
+     */
+    public var code: String
+    /**
+     * Another device has this name too.
+     */
+    public var sameName: Bool
+    /**
+     * The other devices where the user can switch it on, by name.
+     */
+    public var allowOn: [String]
+    /**
+     * The device whose page this is has a screen to switch it on at.
+     */
+    public var allowThere: Bool
+    /**
+     * How asking stands: for the device's own row, and where the user can
+     * answer it.
+     */
+    public var ask: AccessAsk?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4959,11 +5223,33 @@ public struct AccessRow: Equatable, Hashable {
         /**
          * The device looking at the page may switch it on. Switching it off
          * works from every device with a screen.
-         */canAllow: Bool) {
+         */canAllow: Bool, 
+        /**
+         * The code the device shows too, so the user can tell it from one with
+         * the same name. An older peer sends none, and can't be asked.
+         */code: String = "", 
+        /**
+         * Another device has this name too.
+         */sameName: Bool = false, 
+        /**
+         * The other devices where the user can switch it on, by name.
+         */allowOn: [String] = [], 
+        /**
+         * The device whose page this is has a screen to switch it on at.
+         */allowThere: Bool = false, 
+        /**
+         * How asking stands: for the device's own row, and where the user can
+         * answer it.
+         */ask: AccessAsk? = nil) {
         self.device = device
         self.name = name
         self.allowed = allowed
         self.canAllow = canAllow
+        self.code = code
+        self.sameName = sameName
+        self.allowOn = allowOn
+        self.allowThere = allowThere
+        self.ask = ask
     }
 
     
@@ -4985,7 +5271,12 @@ public struct FfiConverterTypeAccessRow: FfiConverterRustBuffer {
                 device: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 allowed: FfiConverterBool.read(from: &buf), 
-                canAllow: FfiConverterBool.read(from: &buf)
+                canAllow: FfiConverterBool.read(from: &buf), 
+                code: FfiConverterString.read(from: &buf), 
+                sameName: FfiConverterBool.read(from: &buf), 
+                allowOn: FfiConverterSequenceString.read(from: &buf), 
+                allowThere: FfiConverterBool.read(from: &buf), 
+                ask: FfiConverterOptionTypeAccessAsk.read(from: &buf)
         )
     }
 
@@ -4994,6 +5285,11 @@ public struct FfiConverterTypeAccessRow: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterBool.write(value.allowed, into: &buf)
         FfiConverterBool.write(value.canAllow, into: &buf)
+        FfiConverterString.write(value.code, into: &buf)
+        FfiConverterBool.write(value.sameName, into: &buf)
+        FfiConverterSequenceString.write(value.allowOn, into: &buf)
+        FfiConverterBool.write(value.allowThere, into: &buf)
+        FfiConverterOptionTypeAccessAsk.write(value.ask, into: &buf)
     }
 }
 
@@ -8327,6 +8623,10 @@ public struct GroupView: Equatable, Hashable {
      * The link this device shows still works.
      */
     public var pairingOpen: Bool
+    /**
+     * The devices that ask to use this one (D35), for the user here.
+     */
+    public var asks: [AccessRow]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8336,10 +8636,14 @@ public struct GroupView: Equatable, Hashable {
          */waiting: [WaitingDevice], 
         /**
          * The link this device shows still works.
-         */pairingOpen: Bool) {
+         */pairingOpen: Bool, 
+        /**
+         * The devices that ask to use this one (D35), for the user here.
+         */asks: [AccessRow] = []) {
         self.state = state
         self.waiting = waiting
         self.pairingOpen = pairingOpen
+        self.asks = asks
     }
 
     
@@ -8360,7 +8664,8 @@ public struct FfiConverterTypeGroupView: FfiConverterRustBuffer {
             try GroupView(
                 state: FfiConverterTypeGroupState.read(from: &buf), 
                 waiting: FfiConverterSequenceTypeWaitingDevice.read(from: &buf), 
-                pairingOpen: FfiConverterBool.read(from: &buf)
+                pairingOpen: FfiConverterBool.read(from: &buf), 
+                asks: FfiConverterSequenceTypeAccessRow.read(from: &buf)
         )
     }
 
@@ -8368,6 +8673,7 @@ public struct FfiConverterTypeGroupView: FfiConverterRustBuffer {
         FfiConverterTypeGroupState.write(value.state, into: &buf)
         FfiConverterSequenceTypeWaitingDevice.write(value.waiting, into: &buf)
         FfiConverterBool.write(value.pairingOpen, into: &buf)
+        FfiConverterSequenceTypeAccessRow.write(value.asks, into: &buf)
     }
 }
 
@@ -14902,6 +15208,85 @@ public func FfiConverterTypeWorkerEdit_lift(_ buf: RustBuffer) throws -> WorkerE
 @Sendable public func FfiConverterTypeWorkerEdit_lower(_ value: WorkerEdit) -> RustBuffer {
     return FfiConverterTypeWorkerEdit.lower(value)
 }
+
+
+
+public enum AccessAsk: Equatable, Hashable {
+    
+    case canAsk
+    /**
+     * It asked then; an answer names that time.
+     */
+    case waits(askedMs: UInt64
+    )
+    case turnedDown
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension AccessAsk: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAccessAsk: FfiConverterRustBuffer {
+    typealias SwiftType = AccessAsk
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AccessAsk {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .canAsk
+        
+        case 2: return .waits(askedMs: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 3: return .turnedDown
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: AccessAsk, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .canAsk:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .waits(askedMs):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt64.write(askedMs, into: &buf)
+            
+        
+        case .turnedDown:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAccessAsk_lift(_ buf: RustBuffer) throws -> AccessAsk {
+    return try FfiConverterTypeAccessAsk.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAccessAsk_lower(_ value: AccessAsk) -> RustBuffer {
+    return FfiConverterTypeAccessAsk.lower(value)
+}
+
 
 
 /**
@@ -23311,6 +23696,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeAccessAskLine: FfiConverterRustBuffer {
+    typealias SwiftType = AccessAskLine?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeAccessAskLine.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeAccessAskLine.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeBundledPi: FfiConverterRustBuffer {
     typealias SwiftType = BundledPi?
 
@@ -23935,6 +24344,30 @@ fileprivate struct FfiConverterOptionTypeWebSearchView: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeAccessAsk: FfiConverterRustBuffer {
+    typealias SwiftType = AccessAsk?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeAccessAsk.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeAccessAsk.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeChatAgent: FfiConverterRustBuffer {
     typealias SwiftType = ChatAgent?
 
@@ -24289,6 +24722,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeAccessLine: FfiConverterRustBuffer {
+    typealias SwiftType = [AccessLine]
+
+    public static func write(_ value: [AccessLine], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAccessLine.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AccessLine] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AccessLine]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAccessLine.read(from: &buf))
         }
         return seq
     }
@@ -26119,6 +26577,36 @@ fileprivate struct FfiConverterSequenceSequenceSequenceTypeMdSpan: FfiConverterR
     }
 }
 /**
+ * The card for a row whose device waits for an answer. `host` as for
+ * [`access_lines`].
+ */
+public func accessAskCard(row: AccessRow, thisDevice: String, host: String?) -> AccessAskCard  {
+    return try!  FfiConverterTypeAccessAskCard_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_func_access_ask_card(
+        FfiConverterTypeAccessRow_lower(row),
+        FfiConverterString.lower(thisDevice),
+        FfiConverterOptionString.lower(host),uniffiCallStatus
+    )
+})
+}
+/**
+ * The rows of a device's page, this device's own first. `me`: this
+ * device's ID; `this_device`: "Mac" or "phone"; `host`: the name of the
+ * device whose page it is, `None` for this one.
+ */
+public func accessLines(rows: [AccessRow], me: String, thisDevice: String, host: String?) -> [AccessLine]  {
+    return try!  FfiConverterSequenceTypeAccessLine.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_func_access_lines(
+        FfiConverterSequenceTypeAccessRow.lower(rows),
+        FfiConverterString.lower(me),
+        FfiConverterString.lower(thisDevice),
+        FfiConverterOptionString.lower(host),uniffiCallStatus
+    )
+})
+}
+/**
  * The licenses of Pi and of what is compiled into it.
  */
 public func piNotices() -> String  {
@@ -26163,6 +26651,12 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_aitvaras_viewmodels_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_func_access_ask_card() != 21907) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_func_access_lines() != 35522) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_func_pi_notices() != 21352) {
         return InitializationResult.apiChecksumMismatch

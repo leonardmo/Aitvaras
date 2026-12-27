@@ -521,7 +521,7 @@ fn a_device_that_gets_the_yes_back_is_heard_in_full() {
             ctx.accept_device(OTHER, None, "", false)?;
             assert!(subchats::heard(ctx, b, a, OTHER, &auto, false)?);
             assert_eq!(chats::get(ctx.conn(), b)?.unwrap().mode, Mode::Ask);
-            ctx.set_access("aa", None, OTHER, true)?;
+            ctx.set_access("aa", None, OTHER, true, None)?;
             assert_eq!(chats::get(ctx.conn(), b)?.unwrap().mode, Mode::Auto);
             Ok(())
         })

@@ -156,6 +156,21 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "setAccess",
+      "device": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "allowed": true,
+      "askedMs": 1766000000000
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "askAccess"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "addModelServer",
       "name": "Mine",
       "address": "http://localhost:11434"

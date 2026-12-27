@@ -54,6 +54,7 @@ const TELL_FIRST: Duration = Duration::from_secs(1);
 const TELL_SLOWEST: Duration = Duration::from_secs(60);
 /// How long the user's word counts as said now.
 const JUST_NOW: Duration = Duration::from_secs(10);
+const NO_LONGER: &str = "The device that asked for the code may no longer use this one.";
 /// Downloads at once.
 const AT_ONCE: usize = 2;
 
@@ -920,9 +921,13 @@ impl Keeper {
             let (from, to, id) = (address.clone(), folder.clone(), project.0);
             let asker = asker.clone();
             let work = async move {
+                // Not stopped halfway: its folder would stay behind.
                 let staging = Staging::new(&to, id).await?;
-                git::may_read(&from).await?;
-                staging.clone_from(&from).await?;
+                let fetched = asker.while_allowed(async {
+                    git::may_read(&from).await?;
+                    staging.clone_from(&from).await
+                });
+                fetched.await?;
                 asker.settle(project, staging).await
             };
             let tool = CodeTool::new(DOWNLOAD_CODE_TOOL, title, work);
@@ -1049,9 +1054,50 @@ impl Asker {
         }
     }
 
+    /// Ends once they may no longer use this device.
+    async fn lost(&self) {
+        let Some(core) = self.0.upgrade().filter(|_| self.1.is_some()) else {
+            return std::future::pending().await;
+        };
+        // From before the permission is read, so no change is missed.
+        let mut changes = core.store().subscribe();
+        drop(core);
+        while self.may_still().await {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                match changes.recv().await {
+                    Ok(Change::Devices) | Err(RecvError::Lagged(_)) => break,
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => return,
+                }
+            }
+        }
+    }
+
+    /// Does `work`, which stops at once when they lose the permission.
+    async fn while_allowed<T>(
+        &self,
+        work: impl Future<Output = Result<T, CloneError>>,
+    ) -> Result<T, CloneError> {
+        tokio::select! {
+            biased;
+            () = self.lost() => Err(CloneError::Other(NO_LONGER.into())),
+            done = work => done,
+        }
+    }
+
     /// Puts what arrived in place once no chat works there, unless they
     /// lost the permission while it was on its way.
     async fn settle(&self, project: ProjectId, staging: Staging) -> Result<(), CloneError> {
+        self.while_allowed(self.unused(project)).await?;
+        if !self.may_still().await {
+            return Err(CloneError::Other(NO_LONGER.into()));
+        }
+        staging.settle().await
+    }
+
+    /// Waits until no chat works in the project's folder.
+    async fn unused(&self, project: ProjectId) -> Result<(), CloneError> {
         let ends = Instant::now() + WORK_ENDS;
         while let Some(core) = self.0.upgrade()
             && core
@@ -1064,12 +1110,7 @@ impl Asker {
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        if !self.may_still().await {
-            return Err(CloneError::Other(
-                "The device that asked for the code may no longer use this one.".into(),
-            ));
-        }
-        staging.settle().await
+        Ok(())
     }
 }
 
@@ -1082,9 +1123,10 @@ async fn receive(
     address: Option<RepoAddress>,
     asker: Asker,
 ) -> Result<(), CloneError> {
+    // Not stopped halfway: its folder would stay behind.
     let staging = Staging::new(&folder, project.0).await?;
-    mover
-        .fetch_code(device, &offer, &staging, address.as_ref())
+    asker
+        .while_allowed(mover.fetch_code(device, &offer, &staging, address.as_ref()))
         .await?;
     asker.settle(project, staging).await
 }

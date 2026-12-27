@@ -242,6 +242,12 @@ impl Gateway {
         self.inner.sign_ins.forget(server).await
     }
 
+    /// Drops the keys and sign-ins of removed servers now, instead of with the
+    /// next change. Those in a closed secret store go once it opens.
+    pub async fn forget_removed(&self) {
+        self.inner.forget_removed().await;
+    }
+
     /// Each server's sign-in, as far as this run knows.
     pub fn sign_ins(&self) -> tokio::sync::watch::Receiver<HashMap<Uuid, SignInState>> {
         self.inner.sign_ins.watch()
@@ -907,21 +913,25 @@ impl Inner {
         waiting
     }
 
-    /// A removed server's tokens go with it, however it was removed: here,
-    /// by a proposal, or on another device, and also while the app was
+    /// A removed server's keys and tokens go with it, however it was removed:
+    /// here, by a proposal, or on another device, and also while the app was
     /// closed. True: some wait for the secret store to open.
     async fn forget_removed(&self) -> bool {
         let Ok(gone) = self.read(|s| s.read(mcp::deleted_mcp_servers)).await else {
             return false;
         };
         let mut forgotten = self.forgotten.lock().await;
-        forgotten.retain(|server| gone.contains(server));
+        forgotten.retain(|server| gone.iter().any(|(id, _)| id == server));
         let mut waiting = false;
-        for server in gone {
+        for (server, names) in gone {
             if forgotten.contains(&server) {
                 continue;
             }
-            match self.sign_ins.forget(server).await {
+            let mut result = self.sign_ins.forget(server).await;
+            if result.is_ok() {
+                result = self.forget_keys(server, names).await;
+            }
+            match result {
                 Ok(()) => {
                     forgotten.insert(server);
                 }
@@ -932,6 +942,25 @@ impl Inner {
             }
         }
         waiting
+    }
+
+    async fn forget_keys(&self, server: Uuid, names: Vec<String>) -> Result<(), SignInError> {
+        let secrets = self.secrets.clone();
+        // The Mac's Keychain can take a moment.
+        tokio::task::spawn_blocking(move || {
+            // All of them, whatever one says.
+            let kept = names
+                .iter()
+                .filter(|name| secrets.forget(server, name).is_err())
+                .count();
+            match kept {
+                0 => Ok(()),
+                _ if secrets.locked() => Err(SignInError::Locked),
+                _ => Err(SignInError::NotSaved),
+            }
+        })
+        .await
+        .map_err(|_| SignInError::NotSaved)?
     }
 
     async fn notify_all(&self) {

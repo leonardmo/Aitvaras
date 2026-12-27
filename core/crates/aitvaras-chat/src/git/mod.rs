@@ -246,27 +246,35 @@ fn git_with_hooks(dir: &Path) -> Command {
 }
 
 async fn run(command: Command, what: &str) -> Result<String, GitError> {
-    let output = output(command, what).await?;
+    answer(what, &output(command, what).await?)
+}
+
+fn answer(what: &str, output: &std::process::Output) -> Result<String, GitError> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout)
             .trim_end()
             .to_owned())
     } else {
-        Err(failed(what, &output))
+        Err(failed(what, output))
     }
 }
 
 async fn output(mut command: Command, what: &str) -> Result<std::process::Output, GitError> {
-    command.output().await.map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            GitError::Missing
-        } else {
-            GitError::Failed {
-                command: what.to_owned(),
-                message: error.to_string(),
-            }
+    command
+        .output()
+        .await
+        .map_err(|error| not_started(what, &error))
+}
+
+fn not_started(what: &str, error: &std::io::Error) -> GitError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        GitError::Missing
+    } else {
+        GitError::Failed {
+            command: what.to_owned(),
+            message: error.to_string(),
         }
-    })
+    }
 }
 
 fn failed(what: &str, output: &std::process::Output) -> GitError {

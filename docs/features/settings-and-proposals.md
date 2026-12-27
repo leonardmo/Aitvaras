@@ -97,7 +97,8 @@ the cutoff stay. The activity log records how many entries were cleared.
   chat says "Needs you". It stays after the turn until it's answered. Once
   approved or rejected it is gone, on every device and after a restart; the
   turn's details keep it with the answer. An approved one stays while a server
-  it added still has to be checked and turned on.
+  it added still has to be checked and turned on; until then the user can still
+  decline that server ("Declining a server later").
 - **A card is always needed.** Full access never skips it. The agent goes on
   meanwhile, an ignored card changes nothing, and a card whose old values
   changed in the meantime has to be reviewed again.
@@ -204,6 +205,26 @@ is tracked in #123.
    start a chat the user stopped; there, the tools are ready for the next
    message.
 
+- **Declining a server later.** Until a server from a proposal is connected, its
+  card can still be declined: while it is tried, at the sign-in, at the key, after a
+  failure, and for a command also before its tools are turned on.
+  - It ends the check or the sign-in that runs. An answer that arrives afterwards
+    changes nothing.
+  - It removes what the proposal added and that never worked: the server, and its
+    keys and sign-in in this device's secret store. If that store is still closed,
+    they go as soon as it opens. Until it is connected, a server is only on the
+    device the chat runs on, so nothing has to be removed elsewhere.
+  - Never more: a server that is connected stays (Settings removes it), as do the
+    proposal's other servers and changes. Each server has its own keys, so no other
+    one loses any.
+  - For the agent it is a no like the first one: if nothing of the proposal is left,
+    it counts as rejected and isn't made again in that chat, unless the user picks
+    Allow Proposal Again. With other changes in it, the details say which server
+    was declined.
+  - Only the user can do it, on any of their devices. No tool of an agent does. The
+    activity log keeps it.
+- **Removing a server** in any way also removes its keys and sign-in from the secret
+  store of each device.
 - **A failed try says why:** the key was refused, the sign-in service had a
   problem, no answer in time, not reachable, an error (with its HTTP status), an
   answer that isn't MCP, more than 1,000 tools, a list of them that is too long

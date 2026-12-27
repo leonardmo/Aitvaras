@@ -258,7 +258,8 @@ impl Mover {
             std::io::ErrorKind::StorageFull => CloneError::NoSpace,
             _ => CloneError::Other(format!("Can't keep the code: {error}")),
         };
-        tokio::fs::create_dir_all(&scratch).await.map_err(disk)?;
+        // At once: a download that is stopped leaves no folder behind.
+        std::fs::create_dir_all(&scratch).map_err(disk)?;
         let bundle = scratch.join("code.bundle");
         let mut file = tokio::fs::File::create_new(&bundle).await.map_err(disk)?;
         self.download_into(
