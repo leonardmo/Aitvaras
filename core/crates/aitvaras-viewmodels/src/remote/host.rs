@@ -53,8 +53,9 @@ const DEVICE_REFRESH: Duration = Duration::from_secs(60);
 enum Handle {
     Plain(#[allow(dead_code)] Subscription),
     Window(WindowSubscription),
-    /// This device's page.
-    Task(JoinHandle<()>),
+    /// This device's page, and what tells it that its viewer's permission
+    /// was withdrawn.
+    Page(JoinHandle<()>, Arc<Notify>),
 }
 
 struct Hosted {
@@ -66,7 +67,7 @@ struct Hosted {
 impl Drop for Hosted {
     fn drop(&mut self) {
         self.forward.abort();
-        if let Handle::Task(task) = &self.handle {
+        if let Handle::Page(task, _) = &self.handle {
             task.abort();
         }
     }
@@ -356,10 +357,17 @@ impl ScreenHost {
     }
 
     /// Drops what `device` may no longer see: all but this device's page,
-    /// which says so at once.
+    /// which says so at once and asks nothing more for it. Called once the
+    /// permission is gone from the store.
     pub(crate) fn forget_use(&self, device: &DeviceId) {
-        self.lock()
-            .retain(|(d, _), held| d != device || matches!(held.handle, Handle::Task(_)));
+        self.lock().retain(|(d, _), held| match &held.handle {
+            _ if d != device => true,
+            Handle::Page(_, withdrawn) => {
+                withdrawn.notify_waiters();
+                true
+            }
+            _ => false,
+        });
     }
 
     /// Drops every subscription: this device has a new key.
@@ -477,22 +485,27 @@ impl ScreenHost {
                 Err(error) => return failed(error),
             },
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
-            ScreenSpec::Device => Handle::Task(tokio::spawn(supervised({
-                let (logins, store) = (self.logins.clone(), core.store().clone());
-                let (core, info) = (Arc::downgrade(&core), self.info.clone());
-                let (me, resting) = (self.mesh.local_id().to_hex(), self.mesh.resting());
-                move || {
-                    device_screen(
-                        core.clone(),
-                        info.clone(),
-                        logins.clone(),
-                        store.clone(),
-                        me.clone(),
-                        (from, resting.clone()),
-                        forward.clone(),
-                    )
-                }
-            }))),
+            ScreenSpec::Device => {
+                let withdrawn = Arc::new(Notify::new());
+                let told = withdrawn.clone();
+                let page = tokio::spawn(supervised({
+                    let (logins, store) = (self.logins.clone(), core.store().clone());
+                    let (core, info) = (Arc::downgrade(&core), self.info.clone());
+                    let (me, resting) = (self.mesh.local_id().to_hex(), self.mesh.resting());
+                    move || {
+                        device_screen(
+                            core.clone(),
+                            info.clone(),
+                            logins.clone(),
+                            store.clone(),
+                            me.clone(),
+                            (from, resting.clone(), told.clone()),
+                            forward.clone(),
+                        )
+                    }
+                }));
+                Handle::Page(page, withdrawn)
+            }
         };
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let task = tokio::spawn(forward_batches(
@@ -1066,7 +1079,7 @@ async fn device_screen(
     logins: Arc<Logins>,
     store: Store,
     me: String,
-    (viewer, resting): (DeviceId, watch::Receiver<BTreeSet<DeviceId>>),
+    (viewer, resting, withdrawn): (DeviceId, watch::Receiver<BTreeSet<DeviceId>>, Arc<Notify>),
     forward: Arc<Forward>,
 ) {
     // Nobody looks at the page while the device rests.
@@ -1099,6 +1112,8 @@ async fn device_screen(
         async move {
             loop {
                 in_use(resting.clone()).await;
+                // Made before the permission is read, so none is missed.
+                let withdrawn = withdrawn.notified();
                 // Nothing goes out for a device that would see none of it.
                 let may_use = store.clone();
                 let who = viewer.clone();
@@ -1107,7 +1122,11 @@ async fn device_screen(
                 })
                 .await;
                 if matches!(may_use, Ok(Ok(true))) {
-                    let _ = servers.refresh(true).await;
+                    // Nor does the rest of a round once it's one of those.
+                    tokio::select! {
+                        _ = servers.refresh(true) => {}
+                        () = withdrawn => {}
+                    }
                 }
                 tokio::select! {
                     () = tokio::time::sleep(DEVICE_REFRESH) => {}
