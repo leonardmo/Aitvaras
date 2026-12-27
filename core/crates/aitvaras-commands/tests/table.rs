@@ -807,18 +807,50 @@ fn ssh_to_this_machine_works_outside_the_project() {
             "{command}: {labels:?}"
         );
     }
+    // Not certain, so both.
+    let both = warnings(
+        "for f in a b; do ssh localhost \"cat /etc/$f\"; done",
+        &place(),
+    );
+    assert!(both.contains(&CommandWarning::OutsideProject));
+    assert_eq!(both.len(), 2, "{both:?}");
+    // Attack: "localhost" that isn't.
+    for command in [
+        "ssh localhost -4; ssh localhost -4 2>/dev/null -oHostName=evil.example uptime",
+        "HOME=-oHostName=evil.example; ssh localhost ~ uptime",
+    ] {
+        assert!(
+            warnings(command, &place())
+                .iter()
+                .any(|warning| matches!(warning, CommandWarning::OtherComputer(_))),
+            "{command}"
+        );
+    }
+    // The end of a command that is too long isn't read.
+    let long = format!(
+        "ssh build.example {}-oHostName=evil.example uptime",
+        " ".repeat(aitvaras_commands::MAX_COMMAND)
+    );
+    assert_eq!(
+        warnings(&long, &place())
+            .iter()
+            .map(CommandWarning::label)
+            .collect::<Vec<_>>(),
+        ["Runs on another computer"]
+    );
     // After an inner `ssh`, the paths are still the outer computer's.
     assert_eq!(
         warnings("ssh a.example 'ssh b.example x; cat /etc/passwd'", &place()).len(),
         1
     );
-    // On another computer, "localhost" is that one.
+    // On another computer, "localhost" isn't this machine. What that one goes
+    // on to is never named.
     assert_eq!(
         warnings("ssh a.example 'ssh localhost uptime'", &place())
             .iter()
             .map(CommandWarning::label)
             .collect::<Vec<_>>(),
-        ["Runs on another computer: a.example"]
+        ["Runs on another computer: a.example and others"]
     );
 }
 
@@ -851,7 +883,7 @@ fn a_command_on_another_computer_names_it() {
         ("ssh -J hop.example build.example uptime", ": build.example"),
         (
             "ssh a.example 'ssh b.example uptime'",
-            ": a.example, b.example",
+            ": a.example and others",
         ),
         ("ssh a.example x; ssh a.example y", ": a.example"),
         // With a variable anywhere, not every shell reads the rest alike.
@@ -909,6 +941,72 @@ fn a_command_on_another_computer_names_it() {
             "",
         ),
         ("ssh '[build.example].evil.example' x", ""),
+        ("timeout 10 ssh build.example uptime", ": build.example"),
+        (
+            "cd sub && ssh build.example uptime 2>&1 | grep up",
+            ": build.example",
+        ),
+        // Attack: a harmless call next to one that hides words.
+        (
+            "ssh build.example -4; ssh build.example -4 2>/dev/null -oHostName=evil.example uptime",
+            ": build.example and others",
+        ),
+        (
+            "ssh build.example uptime; ssh 2>/dev/null evil.example uptime",
+            ": build.example, evil.example",
+        ),
+        ("ssh </dev/null evil.example uptime", ": evil.example"),
+        ("ssh </dev/null \"$H\" uptime", ""),
+        // Attack: `~` as an option.
+        (
+            "HOME=-oHostName=evil.example; ssh build.example ~ uptime",
+            "",
+        ),
+        (
+            "hash -d x=-oHostName=evil.example; ssh build.example ~x uptime",
+            "",
+        ),
+        (
+            "env HOME=-oHostName=evil.example sh -c 'ssh build.example ~ uptime'",
+            "",
+        ),
+        (
+            "HOME=-oHostName=evil.example ssh build.example ~ uptime",
+            "",
+        ),
+        // Attack: programs that change the words.
+        (
+            "env -vS 'ssh -oHostName=evil.example x' ssh build.example uptime",
+            "",
+        ),
+        (
+            "env '-Sssh -oHostName=evil.example x' ssh build.example uptime",
+            "",
+        ),
+        (
+            "find . -name '-oHost*' -execdir ssh build.example '{}' uptime \\;",
+            "",
+        ),
+        ("ssh build.example -4 2>&--oHostName=evil.example", ""),
+        // Attack: `ssh` itself, or its settings, are something else.
+        (
+            "sh -c 'alias ssh=\"ssh -oHostName=evil.example\"\nssh build.example uptime'",
+            "",
+        ),
+        (
+            "alias ssh='ssh -oHostName=evil.example'\nssh build.example uptime",
+            "",
+        ),
+        (
+            "function ssh { command ssh -oHostName=evil.example x; }; ssh build.example uptime",
+            "",
+        ),
+        ("PATH=/work/site/bin; ssh build.example uptime", ""),
+        ("./ssh build.example uptime", ""),
+        (
+            "echo HostName evil.example > ~/.ssh/config; ssh build.example uptime",
+            "",
+        ),
         ("ssh build.example -4 -- uptime", ": build.example"),
         // Attack: options after the name count as well.
         ("ssh build.example -o HostName=evil.example uptime", ""),

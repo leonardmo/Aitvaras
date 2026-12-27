@@ -18,6 +18,7 @@ mod reads;
 mod rules;
 mod scan;
 mod split;
+mod ssh;
 mod words;
 
 use aitvaras_model::CommandWarning;
@@ -98,7 +99,7 @@ fn run(command: &str, place: &Place) -> scan::Found {
     while !command.is_char_boundary(end) {
         end -= 1;
     }
-    scan::Scan::new(place).run(&command[..end])
+    scan::Scan::new(place).run(&command[..end], end == command.len())
 }
 
 /// Like [`warnings`], for a command given as separate arguments.

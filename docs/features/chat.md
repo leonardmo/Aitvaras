@@ -634,8 +634,10 @@ and the new chat's come back, the latter with what was picked for it.
   - A command that runs over `ssh` says "Runs on another computer" and the
     name the command gives, instead of "Works outside the project folder". The
     name shows only when it is certain: a plain host name, options that are known
-    to lead to that same computer, and a command that every shell reads the same
-    way, so without variables or here-documents anywhere in it. `ssh` to this
+    to lead to that same computer, no variables, here-documents or written files
+    anywhere in the command, and beside `ssh` only a few programs that can't
+    change it, such as `cd`, `echo` and `grep`. Otherwise it says "Runs on another
+    computer" without a name. `ssh` to this
     machine itself, on the usual port, "Works outside the project folder".
   - A finished turn's summary counts them in one quiet line, without the
     commands. Red there is only what the reviewer would have stopped, and

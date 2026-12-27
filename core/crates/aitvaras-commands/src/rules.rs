@@ -3,6 +3,7 @@
 use aitvaras_model::CommandWarning;
 
 use crate::scan::{Code, Scan, code, is_shell};
+use crate::ssh::{self, Call};
 use crate::words::{Word, takes_next};
 
 /// Programs whose arguments are the files they work on.
@@ -297,32 +298,27 @@ impl Scan<'_> {
                 }
             }
             "ssh" => {
-                if let Some(Ssh {
-                    name,
-                    direct,
-                    command,
-                }) = Ssh::read(args)
-                {
-                    let name = name.filter(|_| self.certain && !fed);
-                    // It starts in the home folder there. On this machine
-                    // that is outside the project; elsewhere, paths are the
-                    // other machine's.
-                    let here = self.cwd.take();
-                    let elsewhere = self.elsewhere;
-                    if direct && name.as_deref().is_some_and(is_this_machine) {
-                        if self.place.folder.is_some() {
-                            self.warn(OutsideProject);
-                        }
-                    } else {
-                        if self.place.folder.is_some() {
-                            self.computers.push(name);
-                        }
-                        self.elsewhere = true;
+                let text: Vec<&str> = args.iter().map(|arg| arg.text.as_str()).collect();
+                let call = Call::read(&text);
+                // It starts in the home folder there. On this machine that
+                // is outside the project; elsewhere, paths are the other
+                // machine's.
+                let here = self.cwd.take();
+                let elsewhere = self.elsewhere;
+                self.ssh |= !ssh::connects_nowhere(&text);
+                self.ssh_within |= elsewhere;
+                if call.as_ref().is_some_and(Call::is_here) {
+                    if self.place.folder.is_some() {
+                        self.warn(OutsideProject);
                     }
-                    self.joined(command);
-                    self.elsewhere = elsewhere;
-                    self.cwd = here;
+                } else {
+                    self.elsewhere = true;
                 }
+                if let Some(call) = call {
+                    self.joined(&args[call.command..]);
+                }
+                self.elsewhere = elsewhere;
+                self.cwd = here;
             }
             "sftp" | "ftp" | "lftp" | "mail" | "mailx" | "sendmail" | "msmtp" | "mutt"
             | "swaks" | "telnet" | "socat" => self.warn(SendsData),
@@ -843,145 +839,6 @@ fn flag(args: &[Word], letter: char, with_value: &str) -> bool {
     })
 }
 
-/// `ssh`'s options with a value.
-const SSH_WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpQRSWw";
-/// Its options that never lead to another computer than the one named.
-/// Any other leaves the name out: another settings file, an open connection
-/// (`-S`), a forward of the input (`-W`), or one a later `ssh` adds.
-const SSH_SAME_COMPUTER: &str = "46AaCfgKkMNnqsTtVvXxYyBbcDEeIiJLlmpRw";
-/// The same for `-o`, in lower case.
-const SSH_SAME_COMPUTER_SETTINGS: &[&str] = &[
-    "addkeystoagent",
-    "batchmode",
-    "compression",
-    "connectionattempts",
-    "connecttimeout",
-    "exitonforwardfailure",
-    "forwardagent",
-    "identitiesonly",
-    "identityfile",
-    "loglevel",
-    "passwordauthentication",
-    "port",
-    "preferredauthentications",
-    "requesttty",
-    "serveralivecountmax",
-    "serveraliveinterval",
-    "stricthostkeychecking",
-    "user",
-    "userknownhostsfile",
-];
-
-/// What an `ssh` call says.
-struct Ssh<'w> {
-    /// The computer's name. `None` when it isn't written out, or when an
-    /// option can lead to another one.
-    name: Option<String>,
-    /// It goes to the usual port, over no other computer: only then is
-    /// "localhost" this machine and not the end of a tunnel.
-    direct: bool,
-    /// What runs there.
-    command: &'w [Word],
-}
-
-impl<'w> Ssh<'w> {
-    /// Reads the arguments as `ssh` does: options may also follow the host,
-    /// up to `--`. `None` without a host. Whether the shell passes on these
-    /// very words is the caller's to know (`Scan::certain`).
-    fn read(args: &'w [Word]) -> Option<Self> {
-        let mut host: Option<&str> = None;
-        let mut same = true;
-        let mut direct = true;
-        let mut ended = false;
-        let mut at = 0;
-        while let Some(arg) = args.get(at) {
-            let text = arg.text.as_str();
-            if !ended && text == "--" {
-                ended = true;
-            } else if !ended && text.len() > 1 && text.starts_with('-') {
-                let value = takes_next(text, SSH_WITH_VALUE)
-                    .then(|| args.get(at + 1))
-                    .flatten();
-                let effect = option_effect(text, value.map(|value| value.text.as_str()));
-                same &= effect != Effect::MayLeadElsewhere;
-                direct &= effect == Effect::None;
-                at += usize::from(value.is_some());
-            } else if host.is_none() {
-                host = Some(text);
-            } else {
-                // Some versions go on reading options after `--`.
-                same &= !text.starts_with('-');
-                break;
-            }
-            at += 1;
-        }
-        let (name, port) = host_name(host?);
-        Some(Ssh {
-            name: same.then(|| name.to_owned()),
-            direct: direct && port.is_none_or(|port| port == "22"),
-            command: args.get(at..).unwrap_or_default(),
-        })
-    }
-}
-
-/// What an `ssh` option does to where it goes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Effect {
-    None,
-    /// Another port, or over another computer.
-    Route,
-    MayLeadElsewhere,
-}
-
-/// The effect of an option, or of several in one word.
-fn option_effect(option: &str, next: Option<&str>) -> Effect {
-    let letters = option.strip_prefix('-').unwrap_or(option);
-    for (at, letter) in letters.char_indices() {
-        if !SSH_SAME_COMPUTER.contains(letter) && letter != 'o' {
-            return Effect::MayLeadElsewhere;
-        }
-        if !SSH_WITH_VALUE.contains(letter) {
-            continue;
-        }
-        let value = next.unwrap_or(&letters[at + 1..]);
-        return match letter {
-            'J' => Effect::Route,
-            'p' if value != "22" => Effect::Route,
-            'o' => {
-                let (key, value) = value.split_once(['=', ' ']).unwrap_or((value, ""));
-                let key = key.to_ascii_lowercase();
-                if value.contains(char::is_control)
-                    || !SSH_SAME_COMPUTER_SETTINGS.contains(&key.as_str())
-                {
-                    Effect::MayLeadElsewhere
-                } else if key == "port" && value != "22" {
-                    Effect::Route
-                } else {
-                    Effect::None
-                }
-            }
-            _ => Effect::None,
-        };
-    }
-    Effect::None
-}
-
-/// The host in `ssh`'s destination, without its user, and a URL's port.
-fn host_name(host: &str) -> (&str, Option<&str>) {
-    let url = host.strip_prefix("ssh://");
-    let text = url.unwrap_or(host);
-    // The user ends at the last `@` and can hold anything, also a `/`.
-    let text = text.rsplit_once('@').map_or(text, |(_, host)| host);
-    let (name, port) = if url.is_some() {
-        let text = text.strip_suffix('/').unwrap_or(text);
-        text.split_once(':')
-            .map_or((text, None), |(name, port)| (name, Some(port)))
-    } else {
-        (text, None)
-    };
-    (name, port)
-}
-
 /// `host:path`, as scp and rsync write it.
 fn is_remote(word: &Word) -> bool {
     let text = word.text.as_str();
@@ -1021,7 +878,7 @@ fn is_local(urls: &[&Word]) -> bool {
 }
 
 /// Whether a host's name or address is this machine.
-fn is_this_machine(host: &str) -> bool {
+pub(crate) fn is_this_machine(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
     let host = host.strip_suffix('.').unwrap_or(&host);
     host == "localhost"
