@@ -127,6 +127,8 @@ class RunSettings(
     val local: LocalModel? = null,
     /** Opens the page where the device's model servers are added, where the sheet can go there. */
     val addServer: (() -> Unit)? = null,
+    /** Set in a restricted chat, which only local models may read: the way to a cloud model is a new chat without this one's text. */
+    val newChat: (() -> Unit)? = null,
 )
 
 /** How long Full access lasts, and what changes that. */
@@ -258,6 +260,10 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
         },
         local = LocalModels.of(device, row.agent, row.model),
         addServer = { session.showDevice(device) },
+        newChat = if (row.restricted) ({
+            session.startNewChat(row.projectId)
+            session.closeChat()
+        }) else null,
     )
 }
 
@@ -385,16 +391,21 @@ internal fun SettingsBody(settings: RunSettings) {
     }
     SheetGroupTitle("Model", first = settings.onlyAgent)
     // Local models only show theirs: which one runs the chat is chosen there.
-    var browsing by remember(settings.agent, settings.device) { mutableStateOf(settings.agent == ChatAgent.PI) }
+    val restricted = settings.newChat != null
+    var browsing by remember(settings.agent, settings.device, restricted) { mutableStateOf(restricted || settings.agent == ChatAgent.PI) }
     // An agent nobody set up there isn't offered; a chat that has one keeps it.
-    val cloud = if (LocalModels.only(settings.device?.details) && settings.agent == ChatAgent.PI) emptyList() else listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)
+    val cloud = if (restricted || LocalModels.only(settings.device?.details) && settings.agent == ChatAgent.PI) emptyList() else listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)
     val agents = cloud + listOfNotNull(ChatAgent.PI.takeIf { browsing || LocalModels.runOn(settings.device) })
     Segments(agents.map { Option<ChatAgent?>(it, if (it == ChatAgent.PI) "Local" else it.title) }, if (browsing) ChatAgent.PI else settings.agent) {
         browsing = it == ChatAgent.PI
         if (it != null && it != ChatAgent.PI && it != settings.agent) settings.setAgent(it)
     }
-    if (browsing) LocalTiles(settings.device?.details?.modelServers, settings.model.takeIf { settings.agent == ChatAgent.PI }, settings.addServer, settings.setLocal)
+    if (browsing) LocalTiles(settings.device?.details?.modelServers, settings.model.takeIf { settings.agent == ChatAgent.PI }, settings.addServer, restricted, settings.setLocal)
     else Models(settings, models)
+    settings.newChat?.let { start ->
+        SheetLine { Text(RestrictedChat.REASON, Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Body.style()) }
+        SheetLine { AitvarasButton("New chat") { start() } }
+    }
     if (settings.onlyAgent) return
     SheetGroupTitle("Permissions")
     val full = settings.fullAccess
@@ -497,7 +508,7 @@ private fun <Value> Choice(options: List<Option<Value>>, chosen: Value, pick: (V
 
 /** The models under the names of their servers. */
 @Composable
-internal fun LocalTiles(servers: List<ModelServerRow>?, chosen: String?, addServer: (() -> Unit)?, pick: (String) -> Unit) = Column(
+internal fun LocalTiles(servers: List<ModelServerRow>?, chosen: String?, addServer: (() -> Unit)?, restricted: Boolean = false, pick: (String) -> Unit) = Column(
     Modifier.padding(top = T.Space.sm).selectableGroup(), verticalArrangement = Arrangement.spacedBy(T.Space.sm),
 ) {
     if (servers.isNullOrEmpty()) LocalNote(if (servers == null) "Checking…" else "No local models found.")
@@ -507,9 +518,13 @@ internal fun LocalTiles(servers: List<ModelServerRow>?, chosen: String?, addServ
         SheetGroupTitle(server.name)
         LocalModels.note(server)?.let { LocalNote(it) }
         for (line in server.models.chunked(columns)) Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-            for (one in line) OptionTile(
-                one.id, LocalModels.hint(one), one.choice == chosen, Modifier.weight(1f).fillMaxHeight(), compact = true, enabled = one.unusable == null,
-            ) { pick(one.choice) }
+            for (one in line) {
+                val kept = restricted && !one.local
+                OptionTile(
+                    one.id, if (kept) RestrictedChat.LABEL else LocalModels.hint(one), one.choice == chosen, Modifier.weight(1f).fillMaxHeight(), compact = true,
+                    enabled = one.unusable == null && !kept,
+                ) { pick(one.choice) }
+            }
             repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
         }
     }

@@ -87,6 +87,9 @@ fun mergedChats(devices: List<DeviceChats>, copies: List<MirroredChat>): List<Ch
         ).sortedByDescending { it.chat.updatedMs }
 }
 
+/** The row [held] as it is now, or as it was when it's gone. */
+fun List<ChatOnDevice>.now(held: ChatOnDevice): ChatOnDevice = firstOrNull { it.device == held.device && it.chat.id == held.chat.id } ?: held
+
 /** The project's icon; a folder from a device that knows no icons yet. */
 val ProjectRow.icon: AitvarasGlyph get() = AitvarasGlyph.entries.firstOrNull { it.id == glyph } ?: AitvarasGlyph.Folder
 

@@ -43,6 +43,9 @@ data class RequestContent(
         return copy(alwaysCommand = shown, always = if (shown.length > LONGEST_ON_BUTTON) "Always allow this command" else "Always allow $shown")
     }
 
+    /** The answer holds for the whole chat: whether it may use sensitive memories although it has web access. */
+    fun forChat(whole: Boolean) = if (whole) copy(symbol = R.drawable.sym_lock) else this
+
     val risky get() = alwaysRisky || warnings.isNotEmpty() || stopped != null
 
     companion object {

@@ -27,6 +27,7 @@ import app.aitvaras.android.ui.MenuRow
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.TextDialog
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.chat.RestrictedQuestion
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.dot
 import app.aitvaras.android.ui.drawable
@@ -35,7 +36,7 @@ import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.ChatSummary
 
-private enum class Asking { Menu, Name, Glyph, Move }
+private enum class Asking { Menu, Name, Glyph, Move, CloudModels }
 
 /** A chat's menu as a sheet, from its row or its name; what it does happens on the chat's own device. */
 @Composable
@@ -44,6 +45,7 @@ fun ChatMenu(session: Session, device: PairedDevice, chat: ChatSummary, close: (
     if (asking == Asking.Name) return TextDialog("Rename chat", chat.title, 200, action = "Rename", needsText = true, close = close) {
         session.act { device.core.renameChat(chat.id, it) }
     }
+    if (asking == Asking.CloudModels) return RestrictedQuestion(chat, close) { session.act { device.core.liftRestriction(chat.id) } }
     Sheet(chat.title, close, title = null) {
         Row(
             Modifier.fillMaxWidth().padding(start = T.Space.md, end = T.Space.md, top = T.Space.xs, bottom = T.Space.md),
@@ -56,7 +58,7 @@ fun ChatMenu(session: Session, device: PairedDevice, chat: ChatSummary, close: (
             }
         }
         when (asking) {
-            Asking.Menu, Asking.Name -> Menu(session, device, chat, close) { asking = it }
+            Asking.Menu, Asking.Name, Asking.CloudModels -> Menu(session, device, chat, close) { asking = it }
             Asking.Glyph -> GlyphGrid(AitvarasGlyph.entries.firstOrNull { it.id == chat.glyph }, AitvarasGlyph.entries.filter { it != AitvarasGlyph.Folder }) { glyph ->
                 close()
                 session.act { device.core.setChatGlyph(chat.id, glyph.id) }
@@ -74,6 +76,7 @@ private fun Menu(session: Session, device: PairedDevice, chat: ChatSummary, clos
     MenuRow("Rename", R.drawable.sym_edit) { ask(Asking.Name) }
     MenuRow("Choose glyph", R.drawable.sym_auto_awesome) { ask(Asking.Glyph) }
     if (session.moveTargets(device).isNotEmpty()) MenuRow("Move to…", R.drawable.sym_swap_horiz) { ask(Asking.Move) }
+    if (chat.restricted) MenuRow("Allow cloud models…", R.drawable.sym_lock) { ask(Asking.CloudModels) }
     MenuRow(if (chat.archived) "Unarchive" else "Archive", R.drawable.sym_archive) {
         close()
         session.act { device.core.setChatArchived(chat.id, !chat.archived) }
