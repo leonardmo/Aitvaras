@@ -644,6 +644,8 @@ impl Reads<'_> {
         match name.text.as_str() {
             "cd" | "pushd" | "popd" => {
                 self.moved = true;
+                // Home, or a folder from before.
+                self.outside |= args.iter().all(|arg| arg.starts_with(['-', '+']));
                 true
             }
             "grep" | "egrep" | "fgrep" => words.iter().all(grep_allows),
@@ -658,7 +660,12 @@ impl Reads<'_> {
             }),
             "sort" => args.iter().all(|arg| sort_allows(arg)),
             "rg" => !args.iter().any(|arg| long_option(arg, RG_RUNS)),
-            "git" => self.git(&args),
+            "git" => {
+                self.outside |= args
+                    .iter()
+                    .any(|arg| matches!(*arg, "--global" | "--system"));
+                self.git(&args)
+            }
             _ => false,
         }
     }
@@ -666,25 +673,37 @@ impl Reads<'_> {
     /// Whether `word` may be a path outside the project, on the safe side:
     /// it isn't known which words are paths.
     fn leaves(&self, word: &Word) -> bool {
-        // `--file=../x` too.
-        let texts = [
-            Some(word.text.as_str()),
-            word.text.split_once('=').map(|(_, to)| to),
-        ];
-        let up = |text: &str| text.split('/').any(|part| part == "..");
-        self.place.folder.is_some()
-            && (word.path
-                || texts.into_iter().flatten().any(|text| {
-                    (self.moved && up(text))
-                        || self.place.leaves(
-                            &crate::words::Word {
-                                text: text.to_owned(),
-                                literal: true,
-                                ..Default::default()
-                            },
-                            self.place.start().as_deref(),
-                        )
-                }))
+        if self.place.folder.is_none() {
+            return false;
+        }
+        let text = word.text.as_str();
+        // `{/etc,x}`, or `.*`, which may be `..`.
+        if word.path
+            || (word.brace && text.contains(['/', '~']))
+            || (word.glob && text.split('/').any(|part| part.starts_with('.')))
+        {
+            return true;
+        }
+        // `--file=../x` and `-f../x` too.
+        let value = text.split_once('=').map(|(_, value)| value);
+        let attached = text
+            .strip_prefix('-')
+            .and_then(|option| option.find(['/', '.']).map(|at| &option[at..]));
+        let start = self.place.start();
+        [Some(text), value, attached]
+            .into_iter()
+            .flatten()
+            .any(|text| {
+                (self.moved && text.split('/').any(|part| part == ".."))
+                    || self.place.leaves(
+                        &crate::words::Word {
+                            text: text.to_owned(),
+                            literal: true,
+                            ..Default::default()
+                        },
+                        start.as_deref(),
+                    )
+            })
     }
 
     fn git(&self, args: &[&str]) -> bool {

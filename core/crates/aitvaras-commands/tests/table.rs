@@ -1052,6 +1052,15 @@ fn a_certain_read_is_never_unclear() {
         ("bash -c 'cat 2>/dev/null ../secret'", true),
         ("grep x 2>/dev/null --file=/etc/passwd", true),
         ("cd >/dev/null ..", true),
+        ("cat 2>/dev/null {~/.netrc,x}", true),
+        ("ls 2>/dev/null {/etc,/opt}/nginx", true),
+        ("cat 2>/dev/null .?/secret", true),
+        ("grep 2>/dev/null -f/etc/passwd x", true),
+        ("grep 2>/dev/null -f../x x", true),
+        ("cd -P; cat 2>/dev/null .netrc x", true),
+        ("cd -; cat 2>/dev/null .netrc x", true),
+        ("git 2>/dev/null config --list --global", true),
+        ("grep 2>&- -rn ssh .", false),
         ("cd src && cat 2>/dev/null ../../secret", true),
     ] {
         let expected: &[CommandWarning] = match outside {
@@ -1062,6 +1071,10 @@ fn a_certain_read_is_never_unclear() {
         assert_eq!(warnings(command, &place()), expected, "{command}");
         assert!(!always_asks(command, &place()), "{command}");
     }
+    // What is cut off isn't read.
+    let long = format!("ls 2>/dev/null a #{}\nmake", "x".repeat(70_000));
+    assert!(warnings(&long, &place()).contains(&CommandWarning::Unclear));
+    assert!(always_asks(&long, &place()));
     // One program more that isn't known, and it asks as before.
     for command in ["ls <cd ls; make", "ls <cd ls | sh", "ls <cd $(ls)"] {
         assert!(!is_read(command, &place()), "{command}");

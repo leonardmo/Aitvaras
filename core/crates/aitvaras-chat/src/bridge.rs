@@ -197,32 +197,45 @@ fn is_plain_path(path: &str) -> bool {
 }
 
 /// The warnings for an agent's tool call (D30) in a chat that works in
-/// `folder`. `moved`: its shell may be in another folder by now.
+/// `folder`. `moved`: whether its shell may be in another folder by now.
 pub(crate) fn command_warnings(
     kind: AgentKind,
     tool: &str,
     input: &Value,
     folder: Option<&Path>,
-    moved: bool,
+    moved: Moved,
 ) -> Vec<CommandWarning> {
     if !is_command(kind, tool) {
         return Vec::new();
     }
     let cwd = command_folder(kind, input);
-    let place = Place {
+    let mut place = Place {
         // Outside the sandbox, every command gets a new shell.
-        moved: moved && cwd.is_none() && !runs_outside(tool),
+        moved: moved.seen && cwd.is_none() && !runs_outside(tool),
         cwd,
         ..folder.map(Place::new).unwrap_or_default()
     };
-    match &input["command"] {
-        Value::String(command) => aitvaras_commands::warnings(command, &place),
+    let found = |place: &Place| match &input["command"] {
+        Value::String(command) => aitvaras_commands::warnings(command, place),
         Value::Array(args) => {
             let args: Vec<&str> = args.iter().filter_map(Value::as_str).collect();
-            aitvaras_commands::warnings_for_args(&args, &place)
+            aitvaras_commands::warnings_for_args(&args, place)
         }
         _ => Vec::new(),
+    };
+    let mut warnings = found(&place);
+    // [`judge`] goes by where the shell may be. What asks there because it
+    // is unclear says so, also when it would be a read in the project.
+    if moved.maybe && !place.moved && place.cwd.is_none() && !runs_outside(tool) {
+        place.moved = true;
+        if !warnings.contains(&CommandWarning::Unclear)
+            && found(&place).contains(&CommandWarning::Unclear)
+        {
+            warnings.push(CommandWarning::Unclear);
+            warnings.sort();
+        }
     }
+    warnings
 }
 
 /// What one request of the agent is, for the policy (D14, D33).
@@ -762,17 +775,42 @@ mod tests {
             (AgentKind::Codex, outside),
         ] {
             assert_eq!(
-                command_warnings(kind, tool, &rm, folder, false),
+                command_warnings(kind, tool, &rm, folder, Moved::default()),
                 deletes,
                 "{tool}"
             );
         }
-        assert!(command_warnings(AgentKind::Claude, "Write", &rm, folder, false).is_empty());
-        assert!(command_warnings(AgentKind::Claude, "mcp__x__Bash", &rm, folder, false).is_empty());
+        // Where the shell may have moved, `judge` asks, and the card says why.
+        let status = json!({"command": "git 2>/dev/null status -s"});
+        let maybe = Moved {
+            seen: false,
+            maybe: true,
+        };
+        for (moved, judged, warned) in [
+            (Moved::default(), Judged::Read, vec![]),
+            (maybe, Judged::Critical, vec![CommandWarning::Unclear]),
+        ] {
+            let (kind, tool) = (AgentKind::Claude, "Bash");
+            assert_eq!(judge(kind, tool, &status, folder, moved.maybe), judged);
+            assert_eq!(command_warnings(kind, tool, &status, folder, moved), warned);
+        }
+        assert!(
+            command_warnings(AgentKind::Claude, "Write", &rm, folder, Moved::default()).is_empty()
+        );
+        assert!(
+            command_warnings(
+                AgentKind::Claude,
+                "mcp__x__Bash",
+                &rm,
+                folder,
+                Moved::default()
+            )
+            .is_empty()
+        );
         // Codex's arguments, and its own folder.
         let args = json!({"command": ["bash", "-lc", "rm a"], "cwd": "/srv"});
         assert_eq!(
-            command_warnings(AgentKind::Codex, "shell", &args, folder, false),
+            command_warnings(AgentKind::Codex, "shell", &args, folder, Moved::default()),
             [CommandWarning::DeletesFiles, CommandWarning::OutsideProject]
         );
         for garbage in [
@@ -782,7 +820,10 @@ mod tests {
             json!({"command": 5}),
             json!({"command": [1, null], "cwd": {}}),
         ] {
-            assert!(command_warnings(AgentKind::Codex, "shell", &garbage, None, false).is_empty());
+            assert!(
+                command_warnings(AgentKind::Codex, "shell", &garbage, None, Moved::default())
+                    .is_empty()
+            );
         }
     }
 
@@ -1050,7 +1091,7 @@ mod tests {
         assert_eq!(pi("bash", moved), Read, "where Pi runs it");
         let warned = json!({"command": "rm a", "cwd": "/elsewhere"});
         assert_eq!(
-            command_warnings(AgentKind::Pi, "bash", &warned, folder, false),
+            command_warnings(AgentKind::Pi, "bash", &warned, folder, Moved::default()),
             [CommandWarning::DeletesFiles]
         );
         for tool in ["grep", "find", "ls", "something_new", "mcp__aitvaras__x"] {

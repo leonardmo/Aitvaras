@@ -43,7 +43,7 @@ proptest! {
     #[test]
     fn a_read_with_redirects_raises_no_warning_but_place(
         parts in prop::collection::vec(prop::sample::select(vec![
-            "ls", "cat", "grep", "git", "status", "cd", "echo", "rm", "sudo", "-rf", "--x=y",
+            "ls", "cat", "grep", "git", "status", "cd", "echo", "rm", "sudo", "ssh", "-rf", "--x=y",
             "src", "../x", "/etc/hosts", "~/x", "<a", "< a", "<cd", "2>/dev/null", "> /dev/null",
             ">/dev/null", "2>&1", "2>&-", "&>/dev/null", "</dev/null", "<", "|", "&&", "||", ";",
             "!", "'a b'", "\"$x\"", "*", "#", "\n", "\\\n", "sh -c", "'ls <a b'", "/bin/zsh -lc",

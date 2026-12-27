@@ -91,7 +91,8 @@ impl<'a> Scan<'a> {
 
     /// What the command does: its warnings, the folder the shell is in
     /// afterwards, and whether it is on the fixed list.
-    pub(crate) fn run(mut self, command: &str) -> Found {
+    /// `whole`: `command` isn't cut off.
+    pub(crate) fn run(mut self, command: &str, whole: bool) -> Found {
         if !command.trim().is_empty()
             && let Some(cwd) = self.cwd.clone()
             && self.place.is_outside(&cwd)
@@ -105,11 +106,13 @@ impl<'a> Scan<'a> {
         // nothing is hidden there, whatever the grammar made of it: it takes
         // the `rm` of `ls 2>&- a rm b` for a program. Paths still count, also
         // those it lost.
-        if self.found.contains(&CommandWarning::Unclear)
+        if whole
+            && self.found.contains(&CommandWarning::Unclear)
             && let Some(outside) = reads::read(command, self.place)
         {
             self.found
                 .retain(|warning| *warning == CommandWarning::OutsideProject);
+            self.on_other = None;
             self.always_asks = false;
             if outside {
                 self.found.insert(CommandWarning::OutsideProject);
