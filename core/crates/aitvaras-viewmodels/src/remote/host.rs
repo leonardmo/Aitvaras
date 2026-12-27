@@ -812,9 +812,9 @@ impl ScreenHost {
                 project,
                 device,
                 put,
-                said,
+                now,
             } => {
-                core.share_project(&project, &device, put, said).await?;
+                core.share_project(&project, &device, put, now).await?;
                 Reply::Done
             }
             Action::ListFolder { path, hidden } => Reply::Folder {

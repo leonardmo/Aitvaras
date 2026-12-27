@@ -52,6 +52,8 @@ const WORK_ENDS: Duration = Duration::from_secs(10 * 60);
 /// project may be on its way there), and at the slowest.
 const TELL_FIRST: Duration = Duration::from_secs(1);
 const TELL_SLOWEST: Duration = Duration::from_secs(60);
+/// How long the user's word counts as said now.
+const JUST_NOW: Duration = Duration::from_secs(10);
 /// Downloads at once.
 const AT_ONCE: usize = 2;
 
@@ -164,6 +166,8 @@ pub(crate) struct Keeper {
     slots: tokio::sync::Semaphore,
     look_again: Arc<tokio::sync::Notify>,
     tell_again: Arc<tokio::sync::Notify>,
+    /// What the user just said that no device was told yet, by its number.
+    just_said: Mutex<HashMap<i64, Instant>>,
     mover: OnceLock<Weak<Mover>>,
 }
 
@@ -198,6 +202,7 @@ impl Keeper {
             slots: tokio::sync::Semaphore::new(AT_ONCE),
             look_again: Arc::default(),
             tell_again: Arc::default(),
+            just_said: Mutex::default(),
             mover: OnceLock::new(),
         })
     }
@@ -646,7 +651,6 @@ impl Keeper {
                 about: device.to_hex(),
                 device: device.to_hex(),
                 put: true,
-                said: String::new(),
             })
             .collect();
         self.ask(asks).await?;
@@ -664,13 +668,15 @@ impl Keeper {
     ) -> Result<(), CoreError> {
         let core = self.core()?;
         let others = core.paired_devices();
-        core.store()
+        let said = core
+            .store()
             .write(move |ctx| {
                 if on && !ops::project_is_live(ctx.conn(), project)? {
                     return Err(StoreError::NotFound("project"));
                 }
                 let about = device.to_hex();
-                let said = project_code::share(ctx, project, &about, on)?;
+                project_code::share(ctx, project, &about, on)?;
+                let mut said = Vec::new();
                 for other in others {
                     let itself = other == device;
                     // It asks for the code again, now that it may have it.
@@ -682,13 +688,14 @@ impl Keeper {
                         device: other.to_hex(),
                         about: about.clone(),
                         put: on,
-                        said: if itself { String::new() } else { said.clone() },
                     };
-                    project_code::ask(ctx, &ask)?;
+                    said.push(project_code::ask(ctx, &ask)?);
                 }
-                Ok(())
+                Ok(said)
             })
             .await?;
+        let now = Instant::now();
+        lock(&self.just_said).extend(said.into_iter().map(|seq| (seq, now)));
         self.tell_again.notify_one();
         Ok(())
     }
@@ -696,7 +703,10 @@ impl Keeper {
     async fn ask(&self, asks: Vec<Ask>) -> Result<(), CoreError> {
         self.core()?
             .store()
-            .write(move |ctx| asks.iter().try_for_each(|ask| project_code::ask(ctx, ask)))
+            .write(move |ctx| {
+                asks.iter()
+                    .try_for_each(|ask| project_code::ask(ctx, ask).map(drop))
+            })
             .await?;
         self.tell_again.notify_one();
         Ok(())
@@ -724,6 +734,10 @@ impl Keeper {
             .await?;
         let mut left = false;
         for (seq, ask, counts) in asks {
+            // Only the first try is what the user does right now.
+            let now = lock(&self.just_said)
+                .remove(&seq)
+                .is_some_and(|at| at.elapsed() < JUST_NOW);
             let known = DeviceId::from_hex(&ask.device)
                 .filter(|_| core.may_exist(&ask.device) && core.may_exist(&ask.about));
             let done = match known {
@@ -739,7 +753,7 @@ impl Keeper {
                             project,
                             device: ask.about.clone(),
                             put: ask.put,
-                            said: ask.said.clone(),
+                            now,
                         }
                     };
                     let said = core.act_on(device, action).await;
@@ -747,7 +761,6 @@ impl Keeper {
                         // That one may have been refused the code before.
                         let again = Ask {
                             device: ask.about.clone(),
-                            said: String::new(),
                             ..ask.clone()
                         };
                         self.ask(vec![again]).await?;
@@ -1262,7 +1275,7 @@ impl Core {
         project: &str,
         device: &str,
         put: bool,
-        said: String,
+        now: bool,
     ) -> Result<(), CoreError> {
         let project = project
             .parse()
@@ -1273,7 +1286,7 @@ impl Core {
                 if put && !ops::project_is_live(ctx.conn(), project)? {
                     return Err(StoreError::NotFound("project"));
                 }
-                project_code::heard(ctx, project, &device, put, &said)
+                project_code::heard(ctx, project, &device, put, now)
             })
             .await?;
         Ok(())

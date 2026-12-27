@@ -689,7 +689,7 @@ async fn what_a_device_without_permission_syncs_starts_no_download() {
     // Nor may it ask for one, or say who gets code there.
     for action in [
         serde_json::json!({"type": "setUpProject", "project": project}),
-        serde_json::json!({"type": "shareProject", "project": project, "device": bad.id(), "put": true, "said": "0"}),
+        serde_json::json!({"type": "shareProject", "project": project, "device": bad.id(), "put": true, "now": true}),
         serde_json::json!({"type": "createProjectFolder", "project": project}),
     ] {
         let body = serde_json::json!({"type": "action", "action": action});
@@ -1124,4 +1124,121 @@ async fn a_download_waits_for_the_chat_in_the_folder_and_its_agent_starts_again_
     eventually(|| status(&server, &chat).0 == chats::ChatStatus::Idle).await;
     server.core.send_message(&chat, "Go on").await.unwrap();
     eventually(|| server.launcher.launched() > launched).await;
+}
+
+/// Waits until everything a device had to say is said.
+async fn told(peer: &Peer) {
+    let read = || peer.core.store().read(aitvaras_store::project_code::asks);
+    eventually(|| read().unwrap().is_empty()).await;
+}
+
+/// Clocks differ between devices, so no clock decides who said it last.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn taking_a_project_away_counts_whatever_the_clocks_say() {
+    for ahead in [1, 2] {
+        let net = MemoryNetwork::new();
+        let peers = mac_shut_to_server(&net).await;
+        let [server, mac, phone] = peers.as_slice() else {
+            panic!()
+        };
+        let (project, _, _) = git_project(mac, &[server, phone], false).await;
+        peers[ahead].clock.advance_ms(90_000);
+        let there = mac.core.on(&server.id()).unwrap();
+        there.create_project_folder(&project).await.unwrap();
+        server.reaches(&project, SetupState::Ready).await;
+        assert!(!refused_code(server, mac, &project).await);
+        later(&peers);
+        let there = phone.core.on(&server.id()).unwrap();
+        there.set_project_folder(&project, None).await.unwrap();
+        told(phone).await;
+        assert!(refused_code(server, mac, &project).await, "still shared");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_old_word_shares_nothing_after_the_permission_was_taken_away() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac", "Phone"]).await;
+    let [server, mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _) = git_project(mac, &[server, phone], false).await;
+    net.set_online(mac.mesh.local_id(), false);
+    let there = phone.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    net.set_online(phone.mesh.local_id(), false);
+    back_online(&net, mac, &[server]).await;
+    mac.core
+        .set_device_access(&server.id(), false, None)
+        .await
+        .unwrap();
+    back_online(&net, phone, &[mac, server]).await;
+    back_online(&net, mac, &[phone, server]).await;
+    told(phone).await;
+    assert!(refused_code(server, mac, &project).await);
+
+    // The user puts it there again, now: that counts.
+    there.set_up_project(&project).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(!refused_code(server, mac, &project).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn code_that_arrived_waits_for_a_chat_that_began_meanwhile() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, "Server").await;
+    let project = server.core.create_project("Site").await.unwrap().id;
+    let id: ProjectId = project.parse().unwrap();
+    let folder = server.folder("site");
+    server.use_folder(&project, &folder).await;
+    server
+        .core
+        .set_project_storage(&project, ProjectStorage::Git)
+        .await
+        .unwrap();
+    let chat = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Plan it")
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    eventually(|| !agent.sent().is_empty()).await;
+    agent.end_turn();
+    eventually(|| status(&server, &chat).0 == chats::ChatStatus::Idle).await;
+
+    let maker = tempfile::tempdir().unwrap();
+    let web = FakeGitServer::start(&checkout_in(maker.path())).await;
+    web.set(Access::Slow);
+    let code = ProjectCode {
+        address: Some(web.address()),
+        on: None,
+    };
+    let set = |status| {
+        let chat: ChatId = chat.parse().unwrap();
+        server
+            .core
+            .store()
+            .write(move |ctx| chats::set_status(ctx, chat, status, None))
+    };
+    server
+        .core
+        .store()
+        .write(move |ctx| ctx.set_project_code(id, &code))
+        .await
+        .unwrap();
+    server.core.set_up_project(&project).await.unwrap();
+    eventually(|| web.requests().iter().any(|path| path.contains("/objects/"))).await;
+    // Its agent goes on by itself.
+    set(chats::ChatStatus::Running).await.unwrap();
+    web.set(Access::Open);
+    let beside = folder
+        .parent()
+        .unwrap()
+        .join(format!(".aitvaras-download-{}", id.0));
+    eventually(|| has_code(&beside)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!folder.join(".git").exists());
+    set(chats::ChatStatus::Idle).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(has_code(&folder));
 }

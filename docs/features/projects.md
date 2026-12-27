@@ -83,8 +83,9 @@ Decisions: D2, D11, D22.
     online gives its current branch as committed, as a bundle over the mesh.
     It does so for a device that may use it, or one its user put the project
     on, from any of their devices. That ends when they take the project off
-    it from another device, or take away its permission to use this one. The
-    last word counts, also when an older one arrives late.
+    it from another device, or take away its permission to use this one. Taking
+    away always counts: that they put it there before, on a device that was
+    off, doesn't undo it when it arrives late, but doing it again does.
     Work that isn't committed or pushed, ignored files such as `.env`,
     and submodules don't come along.
   - **The address** is kept with the project, so setup works while the first

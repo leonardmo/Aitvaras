@@ -115,7 +115,9 @@ impl WriteCtx<'_> {
             self.conn()
                 .execute("DELETE FROM device_access WHERE mesh_id = ?1", params![id])?
         } > 0;
-        if !allow {
+        if allow {
+            crate::project_code::allowed_again(self, &id)?;
+        } else {
             // Nor does it get any project's code from here, or bring any.
             let ended = self.conn().execute(
                 "DELETE FROM project_code WHERE asked_by = ?1 AND wanted = 1",

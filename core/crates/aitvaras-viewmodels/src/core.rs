@@ -5589,7 +5589,10 @@ impl RemoteDevice {
         self.done(Action::SetUpProject {
             project: project.to_owned(),
         })
-        .await
+        .await?;
+        // Trying again means that it's to be there: a word that arrived too
+        // late to count is said anew.
+        self.put_on(project, true).await
     }
 
     pub async fn list_folder(

@@ -15,14 +15,13 @@ CREATE TABLE project_code (
 ) WITHOUT ROWID;
 
 -- The user put the project on this other device, so it may get the code
--- from here although it may not use this device. Or took it away (`put` 0):
--- `said` is when, so an older word that arrives late doesn't count. General
+-- from here although it may not use this device. Or took it away (`put` 0),
+-- which stays, so an older word that arrives late doesn't undo it. General
 -- stands for every project of a device that may no longer use this one.
 CREATE TABLE project_code_shares (
     project BLOB NOT NULL,
     device  TEXT NOT NULL,
     put     INTEGER NOT NULL,
-    said    TEXT NOT NULL,
     PRIMARY KEY (project, device)
 ) WITHOUT ROWID;
 
@@ -34,7 +33,6 @@ CREATE TABLE project_code_asks (
     device  TEXT NOT NULL,
     about   TEXT NOT NULL,
     put     INTEGER NOT NULL,
-    said    TEXT NOT NULL,
     seq     INTEGER NOT NULL,
     PRIMARY KEY (project, device, about)
 ) WITHOUT ROWID;

@@ -694,13 +694,13 @@ pub enum Action {
         project: String,
     },
     /// The user put the project on `device`, so it may get the code there,
-    /// or took it away again. `said` is when: an older word than the last
-    /// one doesn't count.
+    /// or took it away again. `now`: the user just did, so it undoes that
+    /// it was taken away before.
     ShareProject {
         project: String,
         device: String,
         put: bool,
-        said: String,
+        now: bool,
     },
     ListFolder {
         path: Option<String>,
