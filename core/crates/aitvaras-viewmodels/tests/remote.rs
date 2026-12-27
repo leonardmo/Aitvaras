@@ -5634,7 +5634,11 @@ async fn a_chat_on_another_device_offers_the_newer_model() {
 /// model another one has; the newer one says nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_device_with_an_older_cli_says_which_update_it_needs() {
-    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let (server, mac, _net) = pair(
+        Some(Arc::new(AccountRunner::default())),
+        Duration::from_secs(60),
+    )
+    .await;
     offers(&server, "1.0.0 (Claude Code)", &[("big-1", "big")]).await;
     offers(
         &mac,
