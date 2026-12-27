@@ -1134,6 +1134,24 @@ async fn a_command_that_outlives_its_turn_is_background_work() {
             .works_in_background()
     );
     frames.push(child("turn/completed"));
+    assert!(
+        !after_start(Codex, frames.clone())
+            .await
+            .works_in_background()
+    );
+    // And so does a command of its own.
+    let own = |method: &str| {
+        let mut frame = item(method, "commandExecution");
+        frame["params"]["threadId"] = json!("child");
+        frame
+    };
+    frames.push(own("item/started"));
+    assert!(
+        after_start(Codex, frames.clone())
+            .await
+            .works_in_background()
+    );
+    frames.push(own("item/completed"));
     assert!(!after_start(Codex, frames).await.works_in_background());
 
     // Stopped at its card, a command never ran.
@@ -1163,4 +1181,39 @@ async fn a_command_that_outlives_its_turn_is_background_work() {
     );
     frames.push(task("task_notification"));
     assert!(!after_start(Claude, frames).await.works_in_background());
+}
+
+/// A resumed thread with a goal starts its turn before the start is done.
+#[tokio::test(start_paused = true)]
+async fn the_chats_own_early_turn_is_no_subagent() {
+    use aitvaras_testkit::fixture::{Entry, Fixture};
+
+    let mut fixture = Fixture::named("codex", "live-output");
+    let sends = |entry: &Entry, method: &str| matches!(entry, Entry::Send(frame) if frame["method"] == method);
+    let turn = fixture
+        .entries
+        .iter()
+        .position(|entry| sends(entry, "turn/start"))
+        .unwrap();
+    fixture.entries.truncate(turn);
+    let (answer, thread) = fixture
+        .entries
+        .iter()
+        .enumerate()
+        .find_map(|(index, entry)| match entry {
+            Entry::Recv(frame) => frame["result"]["thread"]["id"]
+                .as_str()
+                .map(|id| (index, id.to_owned())),
+            Entry::Send(_) => None,
+        })
+        .unwrap();
+    let started = json!({ "method": "turn/started", "params": { "threadId": thread,
+        "turn": { "id": "t1", "status": "inProgress" } } });
+    fixture.entries.insert(answer + 1, Entry::Recv(started));
+    let policy = scenario::find(Codex, "live-output").unwrap().policy;
+    let (agent, replay) = common::adapter(Codex, &fixture, policy, &[]);
+    agent.start(SessionStart::New).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    assert_eq!(replay.problems(), Vec::<String>::new());
+    assert!(!agent.works_in_background());
 }

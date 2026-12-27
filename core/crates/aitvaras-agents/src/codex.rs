@@ -968,6 +968,8 @@ struct Turn {
 #[derive(Debug, Default)]
 struct CodexProtocol {
     thread: Option<String>,
+    /// The thread the CLI named last, which may not be `thread` yet.
+    named: Option<String>,
     first_turn_context_pending: bool,
     commands: Vec<CommandInfo>,
     policy: PermissionPolicy,
@@ -1475,6 +1477,9 @@ impl Protocol for CodexProtocol {
         let params = &frame["params"];
         match (frame.get("id"), method) {
             (Some(id), None) => {
+                if let Some(thread) = frame["result"]["thread"]["id"].as_str() {
+                    self.named = Some(thread.to_owned());
+                }
                 let key = match id {
                     Value::String(id) => id.clone(),
                     other => other.to_string(),
@@ -1549,7 +1554,10 @@ impl CodexProtocol {
             .as_str()
             .is_some_and(|thread| Some(thread) != self.thread.as_deref())
         {
-            self.subagent(method, params);
+            // Its own can start a turn before the start is done.
+            if self.named.as_deref() != params["threadId"].as_str() {
+                self.subagent(method, params);
+            }
             return;
         }
         if (params["item"]["type"] == "contextCompaction" || method == "thread/compacted")
