@@ -669,6 +669,10 @@ impl ScreenHost {
                 core.set_chat_model(&chat, &model, &effort).await?;
                 Reply::Done
             }
+            Action::KeepChatModel { chat } => {
+                core.keep_chat_model(&chat).await?;
+                Reply::Done
+            }
             Action::SetChatAgent {
                 chat,
                 agent,

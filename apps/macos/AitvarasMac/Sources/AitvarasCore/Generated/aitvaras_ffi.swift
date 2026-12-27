@@ -1069,6 +1069,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func eraseMemory(memoryId: String, listener: MemoryEraseListener) async throws  -> Bool
     
     /**
+     * Keeps the chat on its model's version: the newer one is no longer
+     * offered there (#637).
+     */
+    func keepChatModel(chatId: String) async throws 
+    
+    /**
      * The user lets cloud models read the chat again, after the app's
      * warning (`ChatSummary.restricted`). Refused during a turn.
      */
@@ -1118,6 +1124,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func memoryHistory(memoryId: String) async throws  -> [MemoryChangeRow]
     
     func metrics()  -> MetricsSnapshot
+    
+    /**
+     * Why this device can't offer a model another of the user's devices
+     * has, one sentence per model (#637).
+     */
+    func modelUpdateNotes(agent: ChatAgent) async throws  -> [String]
     
     /**
      * Moves a chat of this device to `device`.
@@ -2533,6 +2545,26 @@ open func eraseMemory(memoryId: String, listener: MemoryEraseListener)async thro
 }
     
     /**
+     * Keeps the chat on its model's version: the newer one is no longer
+     * offered there (#637).
+     */
+open func keepChatModel(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_keep_chat_model(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * The user lets cloud models read the chat again, after the app's
      * warning (`ChatSummary.restricted`). Refused during a turn.
      */
@@ -2714,6 +2746,26 @@ open func metrics() -> MetricsSnapshot  {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Why this device can't offer a model another of the user's devices
+     * has, one sentence per model (#637).
+     */
+open func modelUpdateNotes(agent: ChatAgent)async throws  -> [String]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_model_update_notes(
+                        self.uniffiCloneHandle(),FfiConverterTypeChatAgent_lower(agent)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
     
     /**
@@ -5680,6 +5732,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func id()  -> String
     
     /**
+     * Keeps a chat there on its model's version (#637).
+     */
+    func keepChatModel(chatId: String) async throws 
+    
+    /**
      * Lets cloud models read the chat again, on the device that runs it.
      */
     func liftRestriction(chatId: String) async throws 
@@ -5696,6 +5753,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func listProjectFiles(projectId: String, path: String, hidden: Bool) async throws  -> ProjectFiles
     
     func markChatSeen(chatId: String) async throws 
+    
+    /**
+     * Why that device can't offer a model another of the user's devices
+     * has, one sentence per model (#637).
+     */
+    func modelUpdateNotes(agent: ChatAgent) async throws  -> [String]
     
     /**
      * Moves one of that device's chats to `device`.
@@ -6310,6 +6373,25 @@ open func id() -> String  {
 }
     
     /**
+     * Keeps a chat there on its model's version (#637).
+     */
+open func keepChatModel(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_keep_chat_model(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Lets cloud models read the chat again, on the device that runs it.
      */
 open func liftRestriction(chatId: String)async throws   {
@@ -6379,6 +6461,26 @@ open func markChatSeen(chatId: String)async throws   {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Why that device can't offer a model another of the user's devices
+     * has, one sentence per model (#637).
+     */
+open func modelUpdateNotes(agent: ChatAgent)async throws  -> [String]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_model_update_notes(
+                        self.uniffiCloneHandle(),FfiConverterTypeChatAgent_lower(agent)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -8468,6 +8570,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() != 26714) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model() != 52695) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_lift_restriction() != 21690) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8496,6 +8601,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_metrics() != 62130) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_model_update_notes() != 16488) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat() != 50634) {
@@ -8882,6 +8990,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_id() != 20622) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_keep_chat_model() != 28536) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_lift_restriction() != 32989) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8892,6 +9003,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_mark_chat_seen() != 32763) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_model_update_notes() != 52209) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_move_chat() != 28380) {

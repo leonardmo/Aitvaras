@@ -932,6 +932,22 @@ impl AitvarasCore {
             .await
     }
 
+    /// Why this device can't offer a model another of the user's devices
+    /// has, one sentence per model (#637).
+    pub async fn model_update_notes(&self, agent: ChatAgent) -> Result<Vec<String>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.model_update_notes(agent).await })
+            .await
+    }
+
+    /// Keeps the chat on its model's version: the newer one is no longer
+    /// offered there (#637).
+    pub async fn keep_chat_model(&self, chat_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.keep_chat_model(&chat_id).await })
+            .await
+    }
+
     /// Whether each CLI on this device is installed and signed in: what a
     /// paired device is shown for it.
     pub async fn sign_in_states(&self) -> Result<Vec<CliRow>, CoreError> {
@@ -2024,6 +2040,21 @@ impl RemoteCore {
     /// report (#282).
     pub fn agent_models(&self, agent: ChatAgent) -> Vec<ChatModel> {
         caught_now(|| self.remote.agent_models(agent)).unwrap_or_default()
+    }
+
+    /// Why that device can't offer a model another of the user's devices
+    /// has, one sentence per model (#637).
+    pub async fn model_update_notes(&self, agent: ChatAgent) -> Result<Vec<String>, CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.model_update_notes(agent).await })
+            .await
+    }
+
+    /// Keeps a chat there on its model's version (#637).
+    pub async fn keep_chat_model(&self, chat_id: String) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.keep_chat_model(&chat_id).await })
+            .await
     }
 
     /// Sets a chat's model and effort there, from its next turn.

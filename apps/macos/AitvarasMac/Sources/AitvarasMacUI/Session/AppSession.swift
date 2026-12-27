@@ -72,6 +72,8 @@ public final class AppSession {
     /// The models each agent's CLI offers on this Mac, for the Model chip
     /// (#282). Empty until read, or when a CLI lists none.
     public private(set) var agentModels: [ChatAgent: [ChatModel]] = [:]
+    /// Per agent, why this Mac can't offer a model another device has (#637).
+    public private(set) var modelNotes: [ChatAgent: [String]] = [:]
     /// The first warning on local models, until the user has read it on this
     /// Mac. The core remembers that.
     private(set) var showsLocalModelWarning = false
@@ -740,6 +742,31 @@ public final class AppSession {
         }
         for agent in ChatAgent.all {
             if let fresh = try? await core.refreshAgentModels(agent: agent) { agentModels[agent] = fresh }
+        }
+        await loadModelNotes()
+    }
+
+    /// Asked again when the picker opens: the other devices' reports change.
+    func loadModelNotes() async {
+        for agent in ChatAgent.all {
+            let notes = (try? await core.modelUpdateNotes(agent: agent)) ?? []
+            if modelNotes[agent] != notes { modelNotes[agent] = notes }
+        }
+    }
+
+    func modelNotes(on place: Place) -> [ChatAgent: [String]] {
+        switch place {
+        case .mac: modelNotes
+        case .device(let id): device(id)?.modelNotes ?? [:]
+        }
+    }
+
+    /// The open chat stays on its model's version (#637).
+    func keepModel(for chat: OpenChat) async {
+        do {
+            try await chat.target.keepModel(chat: chat.id)
+        } catch {
+            lastError = Self.describe(error)
         }
     }
 

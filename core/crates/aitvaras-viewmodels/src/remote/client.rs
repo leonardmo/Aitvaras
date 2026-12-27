@@ -40,6 +40,9 @@ struct Report {
     /// Their models, checked ([`super::models::received`]).
     claude: Vec<aitvaras_agents::ModelInfo>,
     codex: Vec<aitvaras_agents::ModelInfo>,
+    /// Each CLI's version, as numbers.
+    claude_version: Option<Vec<u64>>,
+    codex_version: Option<Vec<u64>>,
 }
 
 /// Deadline for a screen request or an action.
@@ -284,6 +287,21 @@ impl RemoteClient {
         }
     }
 
+    /// `kind`'s CLI on `device`, from its last status report (#637).
+    pub(crate) fn offered(
+        &self,
+        device: &DeviceId,
+        kind: aitvaras_agents::AgentKind,
+    ) -> super::models::Offered {
+        let report = self.last_report(device);
+        let (version, models) = match kind {
+            aitvaras_agents::AgentKind::Claude => (report.claude_version, report.claude),
+            aitvaras_agents::AgentKind::Codex => (report.codex_version, report.codex),
+            aitvaras_agents::AgentKind::Pi => (None, Vec::new()),
+        };
+        super::models::Offered { version, models }
+    }
+
     fn last_report(&self, device: &DeviceId) -> Report {
         lock(&self.reports).get(device).cloned().unwrap_or_default()
     }
@@ -304,6 +322,14 @@ impl RemoteClient {
             agents,
             claude: received(&report.tools, aitvaras_agents::AgentKind::Claude),
             codex: received(&report.tools, aitvaras_agents::AgentKind::Codex),
+            claude_version: super::models::received_version(
+                &report.tools,
+                aitvaras_agents::AgentKind::Claude,
+            ),
+            codex_version: super::models::received_version(
+                &report.tools,
+                aitvaras_agents::AgentKind::Codex,
+            ),
         };
         {
             let mut reports = lock(&self.reports);

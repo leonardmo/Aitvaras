@@ -796,6 +796,19 @@ struct Composer: View {
             if session.showsLocalModelWarning, (openSummary?.agent ?? newChoice.agent) == .pi {
                 LocalModelNotice(read: session.readLocalModelWarning)
             }
+            if let chat = session.openChat, let newer = openSummary?.newerModel, let open = openChoice(chat) {
+                NewerModelNotice(
+                    newer: newer.name,
+                    current: open.choice.name(in: open.models),
+                    switchTo: {
+                        if isWorking { pendingModel = chat.id }
+                        var choice = open.choice
+                        choice.model = newer.id
+                        Task { await session.setModel(choice, for: chat) }
+                    },
+                    keep: { Task { await session.keepModel(for: chat) } })
+                    .disabled(isMoving || !isReachable(chat.place))
+            }
             if let handover = live?.handover {
                 if let card = handover.card {
                     HandoverCard(handover: handover, card: card) { choice in
@@ -1123,7 +1136,8 @@ struct Composer: View {
         ModelChip(
             choice: newChoice, models: session.agentModels(on: runOn), agents: session.agents(on: runOn),
             accounts: session.accounts(on: runOn) ?? [], usage: usageReadings(on: runOn),
-            problems: agentProblems(on: runOn), sizes: contextSizes(on: runOn), leavesToDevice: runOn != .mac,
+            problems: agentProblems(on: runOn), notes: session.modelNotes(on: runOn),
+            sizes: contextSizes(on: runOn), leavesToDevice: runOn != .mac,
             local: session.localModels(on: runOn),
             newChat: parent.flatMap { parent in
                 parent.restricted ? { session.select(.newChat(project: parent.projectId)) } : nil
@@ -1274,7 +1288,7 @@ struct Composer: View {
                             + (local == nil ? [] : [.local]),
                         current: open.choice.backend, sessions: live?.sessions ?? [], handover: live?.handover),
                     usage: usageReadings(on: chat.place), problems: agentProblems(on: chat.place),
-                    sizes: contextSizes(on: chat.place),
+                    notes: session.modelNotes(on: chat.place), sizes: contextSizes(on: chat.place),
                     pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place),
                     gone: accountGone(chat), local: local,
                     newChat: openSummary.flatMap { chat in
@@ -1298,6 +1312,7 @@ struct Composer: View {
     /// the sign-in check runs the CLIs.
     private func checkAgents(on place: Place) {
         refreshModels(on: place)
+        if place == .mac { Task { await session.loadModelNotes() } }
         if place == .mac { Task { await session.refreshSignIn() } }
     }
 

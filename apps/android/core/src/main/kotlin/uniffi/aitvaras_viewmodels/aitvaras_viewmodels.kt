@@ -10340,6 +10340,13 @@ data class ChatModel (
      * Listed under "More" (older or less common models).
      */
     var `more`: kotlin.Boolean
+    , 
+    /**
+     * The name its CLI offers it under as the newest of a kind (#637). A
+     * default model in the settings is kept as this name, so an app finds
+     * a setting's model by its id or by this.
+     */
+    var `kind`: kotlin.String? = null 
     
 ){
     
@@ -10363,6 +10370,7 @@ public object FfiConverterTypeChatModel: FfiConverterRustBuffer<ChatModel> {
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -10373,7 +10381,8 @@ public object FfiConverterTypeChatModel: FfiConverterRustBuffer<ChatModel> {
             FfiConverterSequenceString.allocationSize(value.`efforts`) +
             FfiConverterOptionalString.allocationSize(value.`defaultEffort`) +
             FfiConverterBoolean.allocationSize(value.`isDefault`) +
-            FfiConverterBoolean.allocationSize(value.`more`)
+            FfiConverterBoolean.allocationSize(value.`more`) +
+            FfiConverterOptionalString.allocationSize(value.`kind`)
     )
 
     override fun write(value: ChatModel, buf: ByteBuffer) {
@@ -10384,6 +10393,7 @@ public object FfiConverterTypeChatModel: FfiConverterRustBuffer<ChatModel> {
             FfiConverterOptionalString.write(value.`defaultEffort`, buf)
             FfiConverterBoolean.write(value.`isDefault`, buf)
             FfiConverterBoolean.write(value.`more`, buf)
+            FfiConverterOptionalString.write(value.`kind`, buf)
     }
 }
 
@@ -10634,6 +10644,13 @@ data class ChatSummary (
      * other chat and in a copy.
      */
     var `modeLimit`: ChatMode? = null 
+    , 
+    /**
+     * The chat follows a kind of model ("the newest Opus") and its CLI
+     * names a newer one so now: the composer offers "Switch to" and
+     * "Keep" (#637). An older peer sends none.
+     */
+    var `newerModel`: NewerModel? = null 
     
 ){
     
@@ -10678,6 +10695,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalTypeStuckKind.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalTypeChatMode.read(buf),
+            FfiConverterOptionalTypeNewerModel.read(buf),
         )
     }
 
@@ -10709,7 +10727,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterBoolean.allocationSize(value.`proposalWaits`) +
             FfiConverterOptionalTypeStuckKind.allocationSize(value.`stuck`) +
             FfiConverterOptionalString.allocationSize(value.`parent`) +
-            FfiConverterOptionalTypeChatMode.allocationSize(value.`modeLimit`)
+            FfiConverterOptionalTypeChatMode.allocationSize(value.`modeLimit`) +
+            FfiConverterOptionalTypeNewerModel.allocationSize(value.`newerModel`)
     )
 
     override fun write(value: ChatSummary, buf: ByteBuffer) {
@@ -10741,6 +10760,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalTypeStuckKind.write(value.`stuck`, buf)
             FfiConverterOptionalString.write(value.`parent`, buf)
             FfiConverterOptionalTypeChatMode.write(value.`modeLimit`, buf)
+            FfiConverterOptionalTypeNewerModel.write(value.`newerModel`, buf)
     }
 }
 
@@ -13730,6 +13750,50 @@ public object FfiConverterTypeNewProject: FfiConverterRustBuffer<NewProject> {
             FfiConverterString.write(value.`instructions`, buf)
             FfiConverterTypeNewProjectFolder.write(value.`folder`, buf)
             FfiConverterOptionalString.write(value.`device`, buf)
+    }
+}
+
+
+
+/**
+ * The newer model a chat could switch to (#637).
+ */
+data class NewerModel (
+    /**
+     * What `set_chat_model` takes.
+     */
+    var `id`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNewerModel: FfiConverterRustBuffer<NewerModel> {
+    override fun read(buf: ByteBuffer): NewerModel {
+        return NewerModel(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NewerModel) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`)
+    )
+
+    override fun write(value: NewerModel, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
     }
 }
 
@@ -25135,6 +25199,38 @@ public object FfiConverterOptionalTypeNetworkView: FfiConverterRustBuffer<Networ
         } else {
             buf.put(1)
             FfiConverterTypeNetworkView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeNewerModel: FfiConverterRustBuffer<NewerModel?> {
+    override fun read(buf: ByteBuffer): NewerModel? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeNewerModel.read(buf)
+    }
+
+    override fun allocationSize(value: NewerModel?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeNewerModel.allocationSize(value)
+        }
+    }
+
+    override fun write(value: NewerModel?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeNewerModel.write(value, buf)
         }
     }
 }
