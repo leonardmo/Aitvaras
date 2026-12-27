@@ -28,8 +28,6 @@ pub(super) struct TurnReport {
     /// The chat's first turn: it is the parent's unless the user started the
     /// subchat.
     pub(super) opening: bool,
-    /// The turn's first row.
-    pub(super) turn: Option<u64>,
 }
 
 /// The report of a turn from its rows, however it ended.
@@ -37,7 +35,7 @@ pub(super) fn turn_report(
     rows: &[Row],
     kind: AgentKind,
     status: ChatStatus,
-    first_seq: u64,
+    opening: bool,
     took_ms: Option<u64>,
 ) -> TurnReport {
     let ended = rows.iter().rev().find_map(|row| match row {
@@ -135,8 +133,7 @@ pub(super) fn turn_report(
         outcome,
         text,
         by_user: opened_by_user,
-        opening: first_seq == 1,
-        turn: Some(first_seq),
+        opening,
     }
 }
 
@@ -165,13 +162,17 @@ pub(super) fn store_turn_end(
     subchats::close_asks(ctx, chat, Some(AskKind::Question))?;
     if let Some(report) = report {
         if report.outcome == Outcome::Stopped {
-            subchats::report_end(ctx, chat, Outcome::Stopped, report.turn)?;
+            subchats::report_end(ctx, chat, Outcome::Stopped)?;
+            subchats::answered(ctx, chat)?;
         } else {
             // The brief is the parent's, although it is stored as a message.
             let brief = report.opening
                 && chats::get(ctx.conn(), chat)?.is_some_and(|record| !record.user_started);
             let wakes = (brief || !report.by_user) && report.outcome != Outcome::UsageLimit;
             subchats::report(ctx, chat, report.outcome, report.text.clone(), wakes)?;
+            if wakes {
+                subchats::answered(ctx, chat)?;
+            }
         }
     }
     // As a parent: what it read and didn't answer is the user's now.
@@ -204,11 +205,21 @@ impl ChatService {
 
     /// The chat's calls go by what this device knows about its parent now.
     pub async fn follow_parent(&self, child: ChatId) {
-        let session = lock(&self.sessions).get(&child).cloned();
-        let (Some(session), Ok(record)) = (session, self.record(child).await) else {
+        let Ok(mut record) = self.record(child).await else {
             return;
         };
-        self.follow_mode(&session, &record);
+        loop {
+            let Some(session) = lock(&self.sessions).get(&child).cloned() else {
+                return;
+            };
+            self.follow_mode(&session, &record);
+            // The user may have changed the chat since it was read. That one
+            // counts, whoever came first.
+            match self.record(child).await {
+                Ok(now) if LiveMode::of(&now) != LiveMode::of(&record) => record = now,
+                _ => return,
+            }
+        }
     }
 
     /// Whether a question or proposal of the chat goes to its parent first:
@@ -451,7 +462,7 @@ mod tests {
         }
     }
 
-    fn report(rows: &[Row], first: u64) -> TurnReport {
+    fn report(rows: &[Row], first: bool) -> TurnReport {
         turn_report(
             rows,
             AgentKind::Claude,
@@ -479,7 +490,7 @@ mod tests {
             edit,
             said("All tests pass.", false),
         ];
-        let report = report(&rows, 1);
+        let report = report(&rows, true);
         assert_eq!(report.outcome, Outcome::Finished);
         assert_eq!(
             report.text,
@@ -492,7 +503,7 @@ mod tests {
     #[test]
     fn a_long_answer_is_cut_at_a_character_and_fits_a_message() {
         let long = "ä".repeat(ANSWER_LIMIT);
-        let report = report(&[user(), said(&long, false)], 5);
+        let report = report(&[user(), said(&long, false)], false);
         assert!(report.by_user);
         assert!(report.text.contains("[Cut after 8 KB."));
         assert!(report.text.len() < aitvaras_model::conversation::TOPIC_LIMIT);
@@ -504,7 +515,7 @@ mod tests {
             user(),
             Row::Marker(Marker::Notice("Codex isn't installed.".into())),
         ];
-        let report = turn_report(&rows, AgentKind::Codex, ChatStatus::Failed, 5, None);
+        let report = turn_report(&rows, AgentKind::Codex, ChatStatus::Failed, false, None);
         assert_eq!(report.text, "The turn failed: Codex isn't installed.");
     }
 
@@ -517,7 +528,7 @@ mod tests {
                 Row::Marker(Marker::Stopped(outcome)),
                 Row::Marker(Marker::Notice("Later".into())),
             ];
-            let report = report(&rows, 5);
+            let report = report(&rows, false);
             assert!(!report.by_user);
             report
         };

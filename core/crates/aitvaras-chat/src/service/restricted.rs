@@ -350,7 +350,8 @@ impl AskUser for SensitiveQuestion {
     }
 }
 
-const SENSITIVE_TOOL: &str = "chat.sensitive_access";
+/// The tool of the question about sensitive text and web access.
+pub const SENSITIVE_TOOL: &str = "chat.sensitive_access";
 
 fn question_definition() -> ToolDefinition {
     ToolDefinition {
@@ -381,8 +382,9 @@ impl Tool for Question {
     }
 
     fn describe(&self, _input: &serde_json::Value) -> String {
-        "This chat can search the web, so something sensitive could end up in a search or an \
-         address. Your answer holds for this chat."
+        "This covers sensitive memories and chats that contain them. This chat can use the web, \
+         so something from them could end up in a search or an address. Your answer holds for \
+         this chat."
             .into()
     }
 

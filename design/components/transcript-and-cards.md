@@ -103,7 +103,25 @@ still do anything the sandbox allows: the agent can change the files it runs."
 Any other command on Pi has no Always allow.
 
 **Ask every time** (no Always allow): outside the sandbox, push, opening a pull
-request, deleting a chat, anything the Auto reviewer stopped.
+request, deleting a chat, anything the Auto reviewer stopped, sensitive memories
+in a chat with web access.
+
+**Sensitive memories in a chat with web access** (local-models.md, "Sensitive
+memories and the web"): a lock, "Use sensitive memories in this chat", and "This
+covers sensitive memories and chats that contain them. This chat can use the web,
+so something from them could end up in a search or an address. Your answer holds
+for this chat." Because it does, the buttons are Deny and **Allow in this chat**,
+never "Allow once". It stands below the transcript like the cards of Aitvaras's
+own tools.
+
+- When the question no longer matters (web access was turned off, the chat was
+  archived), the card goes away without a line in the transcript, because nobody
+  decided anything. Activity lists it with "Stopped before it ran".
+- When it matters again, the same card comes back as a new one, with its place
+  among the cards that wait and its notification. An answer is never asked for
+  twice.
+- It can wait with no turn running. The chat's dot is then its usual one; the card
+  and Activity's count show that it waits.
 
 A card the **Auto reviewer stopped** starts its body with a risk strip: a
 raised hand, "The reviewer stopped this:" and the reviewer's reason, above the

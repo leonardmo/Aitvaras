@@ -588,17 +588,11 @@ impl Core {
         parent: ChatId,
         state: ParentState,
     ) -> Result<Heard, String> {
-        let may = crate::access::may_use(&self.store, from).await;
         let device = from.to_hex();
         self.store
             .write(move |ctx| {
-                let known = chats::get(ctx.conn(), child)?.and_then(|record| record.parent);
-                // A device that may not use this one only takes rights away.
-                let state = match known {
-                    Some(known) if !may => known.state.lowered(&state, ctx.now_ms()),
-                    _ => state,
-                };
-                subchats::heard(ctx, child, parent, &device, &state)
+                let may = aitvaras_store::access::may_use(ctx.conn(), &device)?;
+                subchats::heard(ctx, child, parent, &device, &state, may)
             })
             .await
             .map_err(|_| unavailable())?;

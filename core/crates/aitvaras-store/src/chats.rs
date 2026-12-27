@@ -645,12 +645,7 @@ pub fn set_archived(ctx: &mut WriteCtx<'_>, id: ChatId, archived: bool) -> Resul
         return Err(StoreError::NotFound("editable chat"));
     }
     if archived {
-        subchats::report_end(
-            ctx,
-            id,
-            aitvaras_model::conversation::Outcome::Archived,
-            None,
-        )?;
+        subchats::report_end(ctx, id, aitvaras_model::conversation::Outcome::Archived)?;
         subchats::close_asks(ctx, id, None)?;
         subchats::pass_on_open(ctx, id, true)?;
         crate::conversation::close(ctx, id, crate::conversation::End::Archived)?;

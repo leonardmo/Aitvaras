@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::chats::{self, ChatRecord};
+use crate::devices;
 use crate::error::StoreError;
 use crate::store::{Change, WriteCtx};
 
@@ -87,10 +88,14 @@ impl ParentState {
     }
 
     /// This state after a device said `word` that may not use this one any
-    /// more (D35): it can take rights away, and gives none.
+    /// more (D35): it can take rights away, and gives none. The lowest mode
+    /// that either state has, now or once its Full access is over, counts at
+    /// once: nothing later could end it.
     pub fn lowered(&self, word: &Self, now_ms: u64) -> Self {
-        let said = lower(word.mode_at(now_ms), Mode::Auto);
-        let mode = lower(self.mode_at(now_ms), said);
+        let mode = [self, word]
+            .into_iter()
+            .flat_map(|state| [state.mode_at(now_ms), state.mode_at(u64::MAX)])
+            .fold(Mode::Auto, lower);
         ParentState {
             mode,
             until_ms: None,
@@ -325,22 +330,32 @@ pub(crate) fn follow_all(ctx: &mut WriteCtx<'_>, parent: ChatId) -> Result<(), S
     Ok(())
 }
 
-/// What the parent's device said about it. Returns whether the chat stands
-/// under that parent.
+/// What the parent's device said about it. Without `may` it may not use this
+/// one and only takes rights away; its word counts in full once it may again
+/// ([`allowed_again`]). Returns whether the chat stands under that parent.
 pub fn heard(
     ctx: &mut WriteCtx<'_>,
     child: ChatId,
     parent: ChatId,
     device: &str,
-    state: &ParentState,
+    word: &ParentState,
+    may: bool,
 ) -> Result<bool, StoreError> {
+    let known = chats::get(ctx.conn(), child)?.and_then(|record| record.parent);
+    let state = match known {
+        Some(known) if !may => known.state.lowered(word, ctx.now_ms()),
+        _ => *word,
+    };
+    let said = (!may).then(|| serde_json::to_string(word)).transpose()?;
     let changed = ctx.conn().execute(
-        "UPDATE chats SET parent_state = ?4, parent_device = ?3 WHERE id = ?1 AND parent = ?2",
+        "UPDATE chats SET parent_state = ?4, parent_device = ?3, parent_said = ?5 \
+         WHERE id = ?1 AND parent = ?2",
         params![
             key(&child),
             key(&parent),
             device.to_ascii_lowercase(),
-            serde_json::to_string(state)?
+            serde_json::to_string(&state)?,
+            said
         ],
     )?;
     if changed == 0 {
@@ -642,38 +657,74 @@ fn tell(
     post_up(ctx, child, Post::Message { message })
 }
 
+/// `device` may use this one again: what it said meanwhile about the parents
+/// it has counts in full.
+pub(crate) fn allowed_again(ctx: &mut WriteCtx<'_>, device: &str) -> Result<(), StoreError> {
+    let said: Vec<(Vec<u8>, String)> = ctx
+        .conn()
+        .prepare_cached(
+            "SELECT id, parent_device FROM chats \
+             WHERE parent_said IS NOT NULL AND parent_device IS NOT NULL",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (child, on) in said {
+        if !devices::successor(ctx.conn(), &on)?.eq_ignore_ascii_case(device) {
+            continue;
+        }
+        ctx.conn().execute(
+            "UPDATE chats SET parent_state = parent_said, parent_said = NULL WHERE id = ?1",
+            [&child],
+        )?;
+        if let Some(child) = ChatId::from_slice(&child) {
+            follow(ctx, child)?;
+        }
+        ctx.changed(Change::Chats);
+    }
+    Ok(())
+}
+
+/// A turn of `child` ended with a report that says so to the parent: what it
+/// asked and the subchat had read is answered.
+pub fn answered(ctx: &mut WriteCtx<'_>, child: ChatId) -> Result<(), StoreError> {
+    let Some(parent) = parent(ctx.conn(), child)? else {
+        return Ok(());
+    };
+    let unread = unread(ctx.conn(), child, parent)?;
+    ctx.conn().execute(
+        "UPDATE chats SET parent_answered = json_object('rows', \
+             (SELECT coalesce(MAX(seq), 0) FROM transcript WHERE chat = ?1), \
+             'unread', json(?2)) WHERE id = ?1",
+        params![key(&child), serde_json::to_string(&unread)?],
+    )?;
+    Ok(())
+}
+
 /// Whether the parent of `child` waits for its answer: a request the subchat
-/// hasn't read, or has read in the turn whose first row is `turn` and not
-/// replied to. A request of an earlier turn was answered by that one's report;
-/// without `turn`, only unread ones count.
-pub fn owes_answer(
-    conn: &Connection,
-    child: ChatId,
-    turn: Option<u64>,
-) -> Result<bool, StoreError> {
+/// hasn't read, or hasn't replied to in a message or in a report since
+/// ([`answered`]).
+pub fn owes_answer(conn: &Connection, child: ChatId) -> Result<bool, StoreError> {
     let Some(parent) = parent(conn, child)? else {
         return Ok(false);
     };
     Ok(conn
         .prepare_cached(
-            "SELECT 1 FROM transcript t WHERE t.chat = ?1 AND json_valid(t.row) \
+            "SELECT 1 FROM transcript t JOIN chats c ON c.id = t.chat \
+             WHERE t.chat = ?1 AND json_valid(t.row) \
              AND json_extract(t.row, '$.row') = 'conversation' \
              AND json_extract(t.row, '$.message.source') = ?2 \
              AND json_extract(t.row, '$.message.draft.kind') = 'request' \
              AND (json_extract(t.row, '$.message.status') = 'delivered' \
-                 OR ?3 IS NOT NULL AND t.seq > (SELECT coalesce(MAX(p.seq), 0) FROM transcript p \
-                     WHERE p.chat = ?1 AND p.seq < ?3 AND json_valid(p.row) \
-                     AND json_extract(p.row, '$.row') = 'assistant')) \
+                 OR c.parent_answered IS NULL \
+                 OR t.seq > json_extract(c.parent_answered, '$.rows') \
+                 OR json_extract(t.row, '$.message.id') IN \
+                     (SELECT value FROM json_each(c.parent_answered, '$.unread'))) \
              AND NOT EXISTS (SELECT 1 FROM transcript r WHERE r.chat = ?1 \
                  AND json_valid(r.row) AND json_extract(r.row, '$.row') = 'conversation' \
                  AND json_extract(r.row, '$.message.draft.replyTo') = \
                      json_extract(t.row, '$.message.id'))",
         )?
-        .exists(params![
-            key(&child),
-            parent.to_string(),
-            turn.map(|seq| seq as i64)
-        ])?)
+        .exists(params![key(&child), parent.to_string()])?)
 }
 
 /// The parent's messages the subchat hasn't read, as their IDs.
@@ -686,13 +737,11 @@ fn unread(conn: &Connection, child: ChatId, parent: ChatId) -> Result<Vec<Uuid>,
 }
 
 /// The user stopped, archived or deleted the subchat. Written before its
-/// mailbox closes, so the report still knows what wasn't read. `turn`: the
-/// first row of the turn that was stopped.
+/// mailbox closes, so the report still knows what wasn't read.
 pub fn report_end(
     ctx: &mut WriteCtx<'_>,
     child: ChatId,
     outcome: Outcome,
-    turn: Option<u64>,
 ) -> Result<(), StoreError> {
     let Some(parent) = parent(ctx.conn(), child)? else {
         return Ok(());
@@ -711,7 +760,7 @@ pub fn report_end(
             list.join(", ")
         ));
     }
-    let waits = owes_answer(ctx.conn(), child, turn)?;
+    let waits = owes_answer(ctx.conn(), child)?;
     report(ctx, child, outcome, text, waits)?;
     Ok(())
 }
@@ -943,6 +992,7 @@ pub fn orphan(ctx: &mut WriteCtx<'_>, child: ChatId, parent: ChatId) -> Result<(
     };
     ctx.conn().execute(
         "UPDATE chats SET parent = NULL, parent_device = NULL, parent_state = NULL, \
+         parent_said = NULL, \
          mode = ?2, full_access_until_ms = NULL, mode_before = NULL, full_access_open = 0, \
          full_access_for = NULL WHERE id = ?1",
         params![key(&child), keeps.as_str()],
@@ -976,7 +1026,7 @@ pub(crate) fn parent_leaves(
         let json = serde_json::to_string(&state)?;
         for child in here(ctx.conn(), parent)? {
             ctx.conn().execute(
-                "UPDATE chats SET parent_device = ?2, parent_state = ?3 WHERE id = ?1",
+                "UPDATE chats SET parent_device = ?2, parent_state = ?3, parent_said = NULL WHERE id = ?1",
                 params![key(&child), to, json],
             )?;
             // Its own Full access ends with the parent's, by what was just

@@ -5817,6 +5817,11 @@ public struct ApprovalCardView: Equatable, Hashable {
     public var alwaysCommand: String?
     public var conversation: Bool
     /**
+     * The user's answer holds for the whole chat, not for one call: whether
+     * it may use sensitive memories although it has web access.
+     */
+    public var forChat: Bool
+    /**
      * Why the Auto reviewer stopped this call (D33); `None` for a card
      * the policy asked for on its own.
      */
@@ -5865,6 +5870,10 @@ public struct ApprovalCardView: Equatable, Hashable {
          * (#543); `None` where it would allow the whole tool.
          */alwaysCommand: String? = nil, conversation: Bool = false, 
         /**
+         * The user's answer holds for the whole chat, not for one call: whether
+         * it may use sensitive memories although it has web access.
+         */forChat: Bool = false, 
+        /**
          * Why the Auto reviewer stopped this call (D33); `None` for a card
          * the policy asked for on its own.
          */blocked: String? = nil, 
@@ -5891,6 +5900,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.canAllowForProject = canAllowForProject
         self.alwaysCommand = alwaysCommand
         self.conversation = conversation
+        self.forChat = forChat
         self.blocked = blocked
         self.unreviewed = unreviewed
         self.hosts = hosts
@@ -5923,6 +5933,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 canAllowForProject: FfiConverterBool.read(from: &buf), 
                 alwaysCommand: FfiConverterOptionString.read(from: &buf), 
                 conversation: FfiConverterBool.read(from: &buf), 
+                forChat: FfiConverterBool.read(from: &buf), 
                 blocked: FfiConverterOptionString.read(from: &buf), 
                 unreviewed: FfiConverterOptionString.read(from: &buf), 
                 hosts: FfiConverterSequenceString.read(from: &buf), 
@@ -5941,6 +5952,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.canAllowForProject, into: &buf)
         FfiConverterOptionString.write(value.alwaysCommand, into: &buf)
         FfiConverterBool.write(value.conversation, into: &buf)
+        FfiConverterBool.write(value.forChat, into: &buf)
         FfiConverterOptionString.write(value.blocked, into: &buf)
         FfiConverterOptionString.write(value.unreviewed, into: &buf)
         FfiConverterSequenceString.write(value.hosts, into: &buf)
@@ -6947,6 +6959,11 @@ public struct ChatSummary: Equatable, Hashable {
      */
     public var mayLeaveSandbox: Bool
     /**
+     * Only local models may read the chat (local-models.md, "Restricted
+     * chats"), until the user lifts that. An older peer sends none.
+     */
+    public var restricted: Bool
+    /**
      * A configuration proposal waits for the user, whatever the chat's
      * turn does. An older peer sends none.
      */
@@ -7024,6 +7041,10 @@ public struct ChatSummary: Equatable, Hashable {
          * they didn't start. An older peer sends none and offers neither.
          */mayLeaveSandbox: Bool = false, 
         /**
+         * Only local models may read the chat (local-models.md, "Restricted
+         * chats"), until the user lifts that. An older peer sends none.
+         */restricted: Bool = false, 
+        /**
          * A configuration proposal waits for the user, whatever the chat's
          * turn does. An older peer sends none.
          */proposalWaits: Bool = false, 
@@ -7061,6 +7082,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.fullAccessEndsMs = fullAccessEndsMs
         self.fullAccessOpen = fullAccessOpen
         self.mayLeaveSandbox = mayLeaveSandbox
+        self.restricted = restricted
         self.proposalWaits = proposalWaits
         self.stuck = stuck
         self.parent = parent
@@ -7106,6 +7128,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 fullAccessEndsMs: FfiConverterOptionUInt64.read(from: &buf), 
                 fullAccessOpen: FfiConverterBool.read(from: &buf), 
                 mayLeaveSandbox: FfiConverterBool.read(from: &buf), 
+                restricted: FfiConverterBool.read(from: &buf), 
                 proposalWaits: FfiConverterBool.read(from: &buf), 
                 stuck: FfiConverterOptionTypeStuckKind.read(from: &buf), 
                 parent: FfiConverterOptionString.read(from: &buf), 
@@ -7137,6 +7160,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterOptionUInt64.write(value.fullAccessEndsMs, into: &buf)
         FfiConverterBool.write(value.fullAccessOpen, into: &buf)
         FfiConverterBool.write(value.mayLeaveSandbox, into: &buf)
+        FfiConverterBool.write(value.restricted, into: &buf)
         FfiConverterBool.write(value.proposalWaits, into: &buf)
         FfiConverterOptionTypeStuckKind.write(value.stuck, into: &buf)
         FfiConverterOptionString.write(value.parent, into: &buf)

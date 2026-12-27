@@ -146,12 +146,14 @@ The one entry for everything the user wants done.
   or wants ("Running the sync test 20 times", "Wants to run a command"); a
   quiet chat shows its device. The needs-you background and all states are the
   sidebar's. The line for a running chat needs an addition to the core's chat
-  list; until then the row shows the state in words.
+  list; until then the row shows the state in words. A restricted chat has the
+  lock before the age, as in the sidebar.
 - A project's "+" opens the start page on that project.
 - **Subchats** are indented below their parent as in the sidebar. The chevron is a
   48 dp target at the end of the row; folded, the number stands beside it.
 - **Long press** opens the row's menu as a sheet, with the same entries as on
-  the Mac: Rename, Choose glyph, Move to…, Archive, Delete…. On a project it
+  the Mac: Rename, Choose glyph, Move to…, Allow cloud models… (restricted
+  chats), Archive, Delete…. On a project it
   offers New chat, Rename, Choose icon (with **Automatic** once the user chose
   one) and Project settings.
 - **New project…** is the last row of the list.
@@ -175,7 +177,11 @@ The one entry for everything the user wants done.
 - **Header:** a round glass back button, glyph, title, and below it the project
   and the device; then find in chat. No line or bar: the transcript fades out
   beneath it. The chats it continues or that continue it are links under it.
-  **Outside the sandbox** is a chip under the title, as long as it applies.
+  **Outside the sandbox** is a chip under the title, as long as it applies, and
+  so is **Local models only** (`shell-and-sidebar.md`, "Chat header"). A tap on
+  it opens the same dialog. A phone has no tooltip, so during a turn the dialog
+  opens too, says "You can change this once the turn has ended." and has only
+  Close. The entry in the chat's menu is **Allow cloud models…**.
 - **No Changes view and no branch chip yet:** the files are on the device that
   runs the chat, and the Mac shows changes only for its own chats too.
 - **Transcript** uses the full width with 20 dp at the sides. A long press
@@ -237,6 +243,11 @@ The one entry for everything the user wants done.
   modes, neutral like the others until chosen; during a turn it is greyed, with "Once this turn has ended" as its
   second line, because a phone has no tooltip. The line for the first local
   model stands above the text field, also in a new chat.
+- **In a restricted chat** the sheet offers only "Local", with one line below:
+  "This chat contains something from a sensitive memory, so only local models may
+  read it." and **New chat**, as in `composer.md`, "Pickers". The cloud agents
+  are left out instead of greyed, because their segments have no room for the
+  reason.
 - **Local models** are the last choice next to the agents. Their tiles stand
   under the name of their server, with the context or "Not running" as the
   second line; one that can't run a chat is greyed with the reason, and a server

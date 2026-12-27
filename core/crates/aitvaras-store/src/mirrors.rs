@@ -728,12 +728,7 @@ pub fn drop_mirror(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<bool, StoreEr
 /// Deletes this device's own chat and leaves a tombstone. The caller
 /// checks that no turn runs.
 pub fn delete_own(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
-    crate::subchats::report_end(
-        ctx,
-        chat,
-        aitvaras_model::conversation::Outcome::Deleted,
-        None,
-    )?;
+    crate::subchats::report_end(ctx, chat, aitvaras_model::conversation::Outcome::Deleted)?;
     crate::subchats::close_asks(ctx, chat, None)?;
     crate::conversation::close(ctx, chat, crate::conversation::End::Deleted)?;
     crate::subchats::orphan_all(ctx, chat)?;

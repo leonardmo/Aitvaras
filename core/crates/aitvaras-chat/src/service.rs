@@ -52,7 +52,7 @@ mod overlap;
 mod pulse;
 mod restricted;
 mod steer;
-pub use restricted::SensitiveQuestion;
+pub use restricted::{SENSITIVE_TOOL, SensitiveQuestion};
 mod worktrees;
 pub use overlap::Sibling;
 pub use pulse::{Stuck, StuckKind};
@@ -387,7 +387,7 @@ enum ModeChoice {
 }
 
 /// A chat's mode as its calls see it, with the end of its Full access.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct LiveMode {
     mode: Mode,
     /// Full access counts only before this time.
@@ -1063,7 +1063,6 @@ impl ChatService {
                         text: "Aitvaras was restarted while its turn ran.".into(),
                         by_user: false,
                         opening: false,
-                        turn: None,
                     };
                     subchats::store_turn_end(ctx, chat, ChatStatus::Stopped, Some(&report))?;
                 }
@@ -4385,7 +4384,7 @@ impl ChatService {
                     rows,
                     session.kind,
                     status,
-                    audit.first_seq,
+                    audit.first_seq == 1,
                     began.map(|began| self.store.now_ms().saturating_sub(began)),
                 ));
             }

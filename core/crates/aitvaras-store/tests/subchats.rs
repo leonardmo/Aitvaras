@@ -176,7 +176,7 @@ fn a_parent_nothing_is_known_about_counts_as_ask() {
     assert_eq!(mode(&store, b), Mode::Ask);
     let heard = |parent, state| {
         store
-            .write_blocking(move |ctx| subchats::heard(ctx, b, parent, OTHER, &state))
+            .write_blocking(move |ctx| subchats::heard(ctx, b, parent, OTHER, &state, true))
             .unwrap()
     };
     // Full access without an end, and one after which nothing is known.
@@ -457,58 +457,112 @@ fn a_moved_parent_leaves_its_cap_behind() {
         .unwrap();
 }
 
-/// A device that lost the yes to use this one takes rights away only (D35).
+/// A device that lost the yes to use this one takes rights away only (D35),
+/// at any time: what was known to end still ends.
 #[test]
 fn a_lowered_state_never_gives_more() {
-    let all = [Mode::Ask, Mode::Auto, Mode::FullAccess];
-    let state = |mode, after, restricted| ParentState {
-        restricted,
-        ..ParentState {
-            mode,
-            open: mode == Mode::FullAccess,
-            ..full(0, after)
-        }
-    };
-    for known in all {
-        for said in all {
-            for after in [Mode::Ask, Mode::Auto] {
-                let known = state(known, Mode::Ask, true);
-                let said = state(said, after, false);
-                let next = known.lowered(&said, 5);
-                for at in [5, u64::MAX] {
-                    let limit = next.mode_at(at);
-                    assert_ne!(limit, Mode::FullAccess);
-                    assert_eq!(subchats::lower(limit, known.mode_at(5)), limit);
-                    assert_eq!(subchats::lower(limit, said.mode_at(5)), limit);
-                }
-                assert!(next.restricted, "it stays careful with the text");
+    let mut states = Vec::new();
+    for restricted in [false, true] {
+        for after in [Mode::Ask, Mode::Auto] {
+            for until in [3, 100, 200] {
+                states.push(ParentState {
+                    restricted,
+                    ..full(until, after)
+                });
             }
+            for mode in [after, Mode::FullAccess] {
+                states.push(ParentState {
+                    mode,
+                    until_ms: None,
+                    open: mode == Mode::FullAccess,
+                    restricted,
+                    ..full(0, after)
+                });
+            }
+        }
+    }
+    for known in &states {
+        for word in &states {
+            let next = known.lowered(word, 5);
+            for at in [5, 99, 101, 199, 201, u64::MAX] {
+                let limit = next.mode_at(at);
+                assert_ne!(limit, Mode::FullAccess);
+                for state in [known, word] {
+                    let most = state.mode_at(at);
+                    assert_eq!(
+                        subchats::lower(limit, most),
+                        limit,
+                        "{known:?} {word:?} {at}"
+                    );
+                }
+            }
+            assert_eq!(next.restricted, known.restricted || word.restricted);
         }
     }
 }
 
+/// What it said meanwhile counts once it may use this device again.
+#[test]
+fn a_device_that_gets_the_yes_back_is_heard_in_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = common::open(dir.path(), 1).store;
+    let ask = ParentState {
+        restricted: false,
+        ..ParentState::UNKNOWN
+    };
+    let (a, b) = away(&store, Some(ask), Mode::Auto);
+    let auto = ParentState {
+        mode: Mode::Auto,
+        after: Mode::Auto,
+        ..ask
+    };
+    store
+        .write_blocking(move |ctx| {
+            ctx.accept_device(OTHER, None, "", false)?;
+            assert!(subchats::heard(ctx, b, a, OTHER, &auto, false)?);
+            assert_eq!(chats::get(ctx.conn(), b)?.unwrap().mode, Mode::Ask);
+            ctx.set_access("aa", None, OTHER, true)?;
+            assert_eq!(chats::get(ctx.conn(), b)?.unwrap().mode, Mode::Auto);
+            Ok(())
+        })
+        .unwrap();
+}
+
 /// Only a request that waits makes the word about the end wake the parent.
 #[test]
-fn a_request_an_earlier_turn_handled_wakes_nobody() {
+fn a_request_a_report_answered_wakes_nobody() {
     let dir = tempfile::tempdir().unwrap();
     let store = common::open(dir.path(), 1).store;
     let (a, b) = pair(&store, Mode::Auto, Mode::Auto);
     store
         .write_blocking(move |ctx| {
-            let id = send(ctx, a, b)?;
-            let (_, mut message) = mail::find(ctx.conn(), a, id)?.unwrap();
-            (message.status, message.dispatched) = (Status::Delivered, true);
-            let length = chats::get(ctx.conn(), b)?.unwrap().rows;
-            assert_eq!(mail::insert(ctx, b, length, &message)?, Status::Delivered);
-            assert!(subchats::owes_answer(ctx.conn(), b, None)?, "not read");
-            let (_, message) = mail::find(ctx.conn(), b, id)?.unwrap();
-            mail::advance(ctx, b, &message, Status::Received, false)?;
-            assert!(!subchats::owes_answer(ctx.conn(), b, None)?, "read");
-            let length = chats::get(ctx.conn(), b)?.unwrap().rows;
-            assert!(subchats::owes_answer(ctx.conn(), b, Some(length + 1))?);
+            let arrives = |ctx: &mut WriteCtx<'_>| -> Result<Uuid, StoreError> {
+                let id = send(ctx, a, b)?;
+                let (_, mut message) = mail::find(ctx.conn(), a, id)?.unwrap();
+                (message.status, message.dispatched) = (Status::Delivered, true);
+                let length = chats::get(ctx.conn(), b)?.unwrap().rows;
+                mail::insert(ctx, b, length, &message)?;
+                Ok(id)
+            };
+            let reads = |ctx: &mut WriteCtx<'_>, id: Uuid| -> Result<(), StoreError> {
+                let (_, message) = mail::find(ctx.conn(), b, id)?.unwrap();
+                mail::advance(ctx, b, &message, Status::Received, false)?;
+                Ok(())
+            };
+            let first = arrives(ctx)?;
+            assert!(subchats::owes_answer(ctx.conn(), b)?, "not read");
+            reads(ctx, first)?;
+            assert!(subchats::owes_answer(ctx.conn(), b)?, "read in this turn");
+            // One more comes during the turn and is read in the next.
+            let second = arrives(ctx)?;
+            let rows = chats::get(ctx.conn(), b)?.unwrap().rows;
             let said = r#"{"row":"assistant","item":"i","text":"Done","commentary":false}"#;
-            chats::write_rows(ctx, b, &[(length + 1, said.into())])?;
-            assert!(!subchats::owes_answer(ctx.conn(), b, Some(length + 2))?);
+            chats::write_rows(ctx, b, &[(rows + 1, said.into())])?;
+            subchats::answered(ctx, b)?;
+            reads(ctx, second)?;
+            assert!(subchats::owes_answer(ctx.conn(), b)?, "the second");
+            subchats::answered(ctx, b)?;
+            assert!(!subchats::owes_answer(ctx.conn(), b)?, "both answered");
             Ok(())
         })
         .unwrap();

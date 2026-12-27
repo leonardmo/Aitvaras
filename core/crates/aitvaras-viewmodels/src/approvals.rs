@@ -40,6 +40,11 @@ pub struct ApprovalCardView {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default = false))]
     pub conversation: bool,
+    /// The user's answer holds for the whole chat, not for one call: whether
+    /// it may use sensitive memories although it has web access.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub for_chat: bool,
     /// Why the Auto reviewer stopped this call (D33); `None` for a card
     /// the policy asked for on its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -157,6 +162,7 @@ impl ApprovalCardView {
             project_name: card.project.and_then(|p| names.get(&p).cloned()),
             conversation: card.tool == aitvaras_model::conversation::SEND
                 && card.definition_hash == aitvaras_model::conversation::definition().hash(),
+            for_chat: card.tool == aitvaras_chat::SENSITIVE_TOOL,
             can_allow_for_project: can_allow(card),
             always_command: always_command(card),
             blocked: blocked(card),
@@ -301,6 +307,20 @@ mod tests {
         assert!(!in_transcript("run_outside_sandbox", &by(Some("claude"))));
         assert!(!in_transcript("aitvaras_ask", &by(Some("codex"))));
         assert!(!in_transcript("claude.Bash", &by(None)));
+    }
+
+    /// Attack: a connected server titles its tool like the question about
+    /// sensitive memories.
+    #[test]
+    fn only_the_cores_own_question_is_answered_for_the_chat() {
+        let for_chat = |tool: &str| {
+            let mut card = card(tool);
+            card.tool_title = "Use sensitive memories in this chat".into();
+            ApprovalCardView::new(&card, &HashMap::new()).for_chat
+        };
+        assert!(for_chat("chat.sensitive_access"));
+        assert!(!for_chat("mcp.notes.sensitive_access"));
+        assert!(!for_chat("Use sensitive memories in this chat"));
     }
 
     /// Attack: a connected server titles its tool like a command with hosts.

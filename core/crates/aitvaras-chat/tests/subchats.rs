@@ -217,11 +217,7 @@ async fn full_pair(open: bool) -> Pair {
     let p = pair(Mode::Ask).await;
     p.s.service.set_full_access(p.parent, open).await.unwrap();
     p.s.service.set_full_access(p.child, open).await.unwrap();
-    p.s.service.stop(p.parent).await.unwrap();
-    poll("the parent stops", || {
-        p.s.chat(p.parent).status == ChatStatus::Stopped
-    })
-    .await;
+    p.stop_parent().await;
     assert_eq!(p.s.chat(p.child).mode, Mode::FullAccess);
     p
 }
@@ -234,6 +230,14 @@ impl Pair {
         self.ask("late");
         self.s.pending_card().await;
         assert_eq!(self.allowed("late"), None);
+    }
+
+    async fn stop_parent(&self) {
+        self.s.service.stop(self.parent).await.unwrap();
+        poll("the parent stops", || {
+            self.s.chat(self.parent).status == ChatStatus::Stopped
+        })
+        .await;
     }
 
     async fn move_parent(&self) {
@@ -267,7 +271,7 @@ async fn a_moved_parents_full_access_ends_in_a_running_turn_for_good() {
         restricted: false,
     };
     p.s.store
-        .write(move |ctx| subchats::heard(ctx, child, parent, "bb", &state))
+        .write(move |ctx| subchats::heard(ctx, child, parent, "bb", &state, true))
         .await
         .unwrap();
     assert_eq!(p.s.chat(p.child).mode, Mode::Ask, "it came back by itself");
@@ -290,6 +294,38 @@ async fn a_parent_that_switches_its_agent_takes_full_access_along() {
         .await
         .unwrap();
     assert_eq!(p.s.chat(p.parent).mode, Mode::Ask);
+    p.asks_now().await;
+}
+
+/// The same switch, picked while the parent's turn runs: it counts from the
+/// parent's next turn on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_at_the_parents_next_turn_takes_full_access_along() {
+    let p = pair(Mode::Ask).await;
+    p.s.service.set_full_access(p.parent, true).await.unwrap();
+    p.s.service.set_full_access(p.child, true).await.unwrap();
+    p.s.service
+        .set_agent(p.parent, AgentKind::Pi, "", "")
+        .await
+        .unwrap();
+    assert_eq!(p.s.chat(p.parent).mode, Mode::FullAccess, "still its turn");
+    p.stop_parent().await;
+    // Whether Pi itself starts here doesn't matter.
+    let _ = p.s.service.send(p.parent, "Go on").await;
+    poll("the switch", || p.s.chat(p.parent).mode == Mode::Ask).await;
+    p.asks_now().await;
+}
+
+/// And by "Continue with", where the parent stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parent_that_continues_with_pi_takes_full_access_along() {
+    let p = full_pair(true).await;
+    let seq = p.s.chat(p.parent).rows;
+    let _ =
+        p.s.service
+            .continue_with(p.parent, seq, AgentKind::Pi)
+            .await;
+    poll("the switch", || p.s.chat(p.parent).mode == Mode::Ask).await;
     p.asks_now().await;
 }
 

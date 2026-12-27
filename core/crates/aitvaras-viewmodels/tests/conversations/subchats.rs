@@ -958,3 +958,35 @@ async fn a_question_of_a_deleted_subchat_holds_nothing_back() {
     eventually_within(Duration::from_secs(30), "every word", || left() == 0).await;
     eventually("the report", || given(&f.above).contains("All done.")).await;
 }
+
+/// Attack: the parent arrives by Move beside its subchat, which works in Full
+/// access. A Move ends the parent's, so the subchat's next call asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_parent_that_arrives_in_ask_ends_full_access_of_its_subchat() {
+    let f = family().await;
+    let (parent, child) = (f.parent.to_string(), f.child.to_string());
+    f.mac.core.set_full_access(&parent, true).await.unwrap();
+    eventually("the parent's word", || {
+        record(&f.server, f.child)
+            .parent
+            .is_some_and(|p| p.state.mode == Mode::FullAccess)
+    })
+    .await;
+    let there = f.mac.core.on(&device(1).to_hex()).unwrap();
+    there.set_full_access(&child, true).await.unwrap();
+    assert_eq!(record(&f.server, f.child).mode, Mode::FullAccess);
+    f.mac
+        .core
+        .move_chat(&parent, &device(1).to_hex(), Default::default())
+        .await
+        .unwrap();
+    let arrived = || f.server.core.store().read(|c| chats::get(c, f.parent));
+    eventually("the parent", || arrived().unwrap().is_some()).await;
+    eventually("Ask", || record(&f.server, f.child).own_mode == Mode::Ask).await;
+    f.below.request("late", "Bash");
+    eventually("a card", || {
+        record(&f.server, f.child).status == ChatStatus::NeedsYou
+    })
+    .await;
+    assert!(f.below.answers().is_empty());
+}

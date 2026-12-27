@@ -598,6 +598,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_enter_server_key(uint64_t pt
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(uint64_t ptr, RustBuffer memory_id, uint64_t listener
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_LIFT_RESTRICTION
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_LIFT_RESTRICTION
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_lift_restriction(uint64_t ptr, RustBuffer chat_id
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_LIST_FOLDER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_LIST_FOLDER
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_list_folder(uint64_t ptr, RustBuffer path, int8_t hidden
@@ -1357,6 +1362,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_enter_server_key(uint64_t ptr,
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ID
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ID
 RustBuffer uniffi_aitvaras_ffi_fn_method_remotecore_id(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_LIFT_RESTRICTION
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_LIFT_RESTRICTION
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_lift_restriction(uint64_t ptr, RustBuffer chat_id
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_LIST_FOLDER
@@ -2207,6 +2217,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_LIFT_RESTRICTION
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_LIFT_RESTRICTION
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_lift_restriction(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_LIST_FOLDER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_LIST_FOLDER
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_list_folder(void
@@ -3002,6 +3018,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ID
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ID
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_id(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_LIFT_RESTRICTION
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_LIFT_RESTRICTION
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_lift_restriction(void
     
 );
 #endif

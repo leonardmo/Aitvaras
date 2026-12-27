@@ -1058,6 +1058,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func eraseMemory(memoryId: String, listener: MemoryEraseListener) async throws  -> Bool
     
     /**
+     * The user lets cloud models read the chat again, after the app's
+     * warning (`ChatSummary.restricted`). Refused during a turn.
+     */
+    func liftRestriction(chatId: String) async throws 
+    
+    /**
      * This device's folders (the folder picker for a local project).
      */
     func listFolder(path: String?, hidden: Bool) async throws  -> FolderListing
@@ -2466,6 +2472,26 @@ open func eraseMemory(memoryId: String, listener: MemoryEraseListener)async thro
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_i8,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_i8,
             liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The user lets cloud models read the chat again, after the app's
+     * warning (`ChatSummary.restricted`). Refused during a turn.
+     */
+open func liftRestriction(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_lift_restriction(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -5561,6 +5587,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func id()  -> String
     
     /**
+     * Lets cloud models read the chat again, on the device that runs it.
+     */
+    func liftRestriction(chatId: String) async throws 
+    
+    /**
      * Lists that device's folders (the folder picker).
      */
     func listFolder(path: String?, hidden: Bool) async throws  -> FolderListing
@@ -6107,6 +6138,25 @@ open func id() -> String  {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Lets cloud models read the chat again, on the device that runs it.
+     */
+open func liftRestriction(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_lift_restriction(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
     
     /**
@@ -8184,6 +8234,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() != 26714) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_lift_restriction() != 21690) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_list_folder() != 33367) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8581,6 +8634,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_id() != 20622) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_lift_restriction() != 32989) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_list_folder() != 14900) {

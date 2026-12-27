@@ -73,6 +73,19 @@ async fn only_a_device_with_access_lifts_a_mark() {
     let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
     let [chat, _] = two_chats(&server).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    // A subscription ends with the access, so each look opens its own.
+    let shown = async |restricted| {
+        let rows = ChatsMirror::new();
+        let _rows = remote.subscribe_chats(rows.clone());
+        let id = chat.to_string();
+        rows.deliveries
+            .until(|| {
+                rows.get(&id)
+                    .is_some_and(|row| row.restricted == restricted)
+            })
+            .await;
+    };
+    shown(true).await;
     let restricted = || {
         let mark = server.core.store().read(|c| restricted::mark(c, chat));
         mark.unwrap().restricted
@@ -91,4 +104,5 @@ async fn only_a_device_with_access_lifts_a_mark() {
     allow(true).await;
     remote.lift_restriction(&chat.to_string()).await.unwrap();
     assert!(!restricted());
+    shown(false).await;
 }

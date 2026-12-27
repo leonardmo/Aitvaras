@@ -7,6 +7,12 @@ ALTER TABLE chats ADD COLUMN parent_device TEXT;
 -- What that device last said about it (JSON). Only used while the parent
 -- isn't on this device; NULL counts as the strictest.
 ALTER TABLE chats ADD COLUMN parent_state TEXT;
+-- What that device really said while it may not use this one (D35). It counts
+-- in full once it may again.
+ALTER TABLE chats ADD COLUMN parent_said TEXT;
+-- Up to which row, and except for which unread messages, the parent's
+-- requests are answered by a report (JSON).
+ALTER TABLE chats ADD COLUMN parent_answered TEXT;
 -- Only where both are here. Nothing stored says which device the parent of
 -- another one is on, so nobody could check its words: it stays a chat of its
 -- own, and still counts as started by Aitvaras.

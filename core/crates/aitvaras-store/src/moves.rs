@@ -564,7 +564,7 @@ pub fn own(
     }
     // Those on this device have their parent beside them now.
     ctx.conn().execute(
-        "UPDATE chats SET parent_device = NULL, parent_state = NULL WHERE parent = ?1",
+        "UPDATE chats SET parent_device = NULL, parent_state = NULL, parent_said = NULL WHERE parent = ?1",
         params![key],
     )?;
     crate::subchats::follow_all(ctx, chat)?;
