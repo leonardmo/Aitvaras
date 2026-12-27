@@ -40,7 +40,7 @@
     "title": "Composer", "catalog": ["composer", "phone-composer"], "spec": "composer.md",
     "states": {
       "row": "The controls, with usage and context",
-      "subchats": "The strip of subchats, all its rows",
+      "subchats": "The strip of subchats, its most urgent rows and the rest behind “1 more”",
       "subchats-folded": "The strip of subchats, folded"
     }
   }

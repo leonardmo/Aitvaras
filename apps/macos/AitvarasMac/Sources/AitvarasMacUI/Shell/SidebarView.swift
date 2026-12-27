@@ -16,7 +16,7 @@ struct SidebarView: View {
         let model = model
         VStack(spacing: 0) {
             SettingsSwap(settings: session.selection.isSettings) {
-                SidebarContent(model: model, actions: actions, appearance: appearance) { project, chooseIcon in
+                SidebarContent(model: model, actions: actions, appearance: appearance, folded: session.foldedChats) { project, chooseIcon in
                     ProjectMenu(project: project, session: session, chooseIcon: chooseIcon) { session.requestProjectDeletion(project) }
                 }
             } pages: {
@@ -36,7 +36,7 @@ struct SidebarView: View {
     /// What the open floating bar shows beside its icons.
     var list: some View {
         SettingsSwap(settings: session.selection.isSettings) {
-            SidebarContent(model: model, actions: actions, appearance: appearance, listOnly: true) { project, chooseIcon in
+            SidebarContent(model: model, actions: actions, appearance: appearance, listOnly: true, folded: session.foldedChats) { project, chooseIcon in
                 ProjectMenu(project: project, session: session, chooseIcon: chooseIcon) { session.requestProjectDeletion(project) }
             }
         } pages: {
@@ -84,6 +84,8 @@ struct SidebarView: View {
             },
             move: { appearance.endPeek(); session.requestMove($0.chat.id, from: $0.place, to: $1) },
             liftRestriction: { session.liftRestriction($0.chat.id, on: $0.place) },
+            newSubchat: { appearance.endPeek(); session.newSubchat(of: $0) },
+            stopAll: { session.stopAll($0.chat.id, on: $0.place) },
             continueHere: { mirror in Task { await session.continueHere(mirror) } },
             search: { appearance.endPeek(); session.search.presented = true },
             openNotice: { appearance.endPeek(); openNotice($0) })
@@ -143,15 +145,6 @@ struct SidebarView: View {
         return RowMarks(device: device.name, reach: device.reach, draft: draft)
     }
 
-    /// The five most recent, plus running or waiting ones and the selected
-    /// chat, in the list's order.
-    static func visible(_ chats: [PlacedChat], showAll: Bool, selected: SidebarSelection?) -> [PlacedChat] {
-        if showAll { return chats }
-        return chats.enumerated().filter { index, placed in
-            index < recentChats || placed.chat.state == .running || placed.chat.dot == .needsYou
-                || placed.selection == selected
-        }.map(\.element)
-    }
 }
 
 /// What the sidebar shows, apart from where it comes from, so the gallery
@@ -178,9 +171,7 @@ struct SidebarModel {
         /// What a folded box shows at its icon: the most urgent status
         /// inside. The core decides, so every app shows the same.
         var status: ProjectStatus? {
-            projectStatus(chats: current.map {
-                ChatSignal(state: $0.state, proposalWaits: $0.proposalWaits, stuck: $0.stuck != nil)
-            })
+            projectStatus(chats: current.map(\.signal))
         }
     }
 
@@ -280,6 +271,9 @@ struct SidebarActions {
     var move: (PlacedChat, Place) -> Void = { _, _ in }
     /// Cloud models may read the restricted chat again; asked before.
     var liftRestriction: (PlacedChat) -> Void = { _ in }
+    var newSubchat: (PlacedChat) -> Void = { _ in }
+    /// Stops the chat and all of its subchats.
+    var stopAll: (PlacedChat) -> Void = { _ in }
     var continueHere: (MirroredChat) -> Void = { _ in }
     var search: () -> Void = {}
     var openNotice: (SidebarNotice) -> Void = { _ in }
@@ -292,6 +286,8 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     /// Only the projects and chats, for the open floating bar, whose icons
     /// stand in for the rest.
     var listOnly = false
+    /// The parents whose subchats are folded away.
+    let folded: FoldedChats
     @ViewBuilder let projectMenu: (ProjectRow, _ chooseIcon: @escaping () -> Void) -> ProjectMenuItems
 
     @State var collapsed: Set<String> = []
@@ -366,7 +362,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                                 maxWidth: .infinity, minHeight: AitvarasTokens.Layout.rowHeight, alignment: .leading)
                             .padding(.leading, ProjectBox.indent)
                             .accessibilityAddTraits(.isHeader)
-                        ForEach(model.unfiledChats, content: chatRow)
+                        ForEach(ChatNode.tree(model.unfiledChats), content: nodeRows)
                     }
                 }
                 if listOnly { quietRow("New project", action: actions.newProject) }
@@ -390,10 +386,10 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         let open = !collapsed.contains(project.id)
         folderHead(project, open: open)
         if open {
-            let active = project.chats.filter { !$0.chat.archived }
+            let active = ChatNode.tree(project.chats.filter { !$0.chat.archived })
             let all = expanded.contains(project.id)
-            let shown = SidebarView.visible(active, showAll: all, selected: model.selection)
-            ForEach(shown, content: chatRow)
+            let shown = ChatNode.visible(active, showAll: all, selected: model.selection)
+            ForEach(shown, content: nodeRows)
             if active.count > SidebarView.recentChats {
                 quietRow(all ? "Show less" : "Show more") { toggle(project.id, in: &expanded) }
             }
@@ -403,7 +399,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 quietRow("Archived (\(archived.count))", open: archiveOpen) {
                     toggle(project.id, in: &expandedArchives)
                 }
-                ForEach(archiveOpen ? archived : archived.filter { $0.selection == model.selection }, content: chatRow)
+                ForEach(archiveOpen ? archived : archived.filter { $0.selection == model.selection }) { chatRow($0) }
             }
         }
     }
@@ -486,7 +482,44 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     // MARK: Chats
 
     @ViewBuilder
-    private func chatRow(_ placed: PlacedChat) -> some View {
+    private func nodeRows(_ node: ChatNode) -> some View {
+        chatRow(node.chat, node: node)
+        if !folded.contains(node.chat.chat.id) {
+            ForEach(node.subchats) { chatRow($0, indent: ProjectBox.subchatIndent) }
+        }
+    }
+
+    /// Folds and opens a parent's subchats; their number shows while folded.
+    private func subchatFold(_ node: ChatNode) -> some View {
+        let id = node.chat.chat.id
+        let closed = folded.contains(id)
+        return Button { folded.toggle(id) } label: {
+            HStack(spacing: AitvarasTokens.Space.xxs) {
+                if closed {
+                    Text("\(node.subchats.count)")
+                        .font(.system(size: AitvarasTokens.Text.caption))
+                        .monospacedDigit()
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: AitvarasTokens.FontWeight.semibold))
+                    .rotationEffect(.degrees(closed ? 0 : 90))
+                    .frame(width: 14)
+            }
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            .frame(width: ProjectBox.foldWidth, height: AitvarasTokens.Layout.rowHeight, alignment: .trailing)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, AitvarasTokens.Space.sm)
+        .help(closed ? "Show its subchats" : "Fold its subchats")
+        .accessibilityLabel(node.subchats.count == 1 ? "1 subchat" : "\(node.subchats.count) subchats")
+        .accessibilityValue(closed ? "Collapsed" : "Expanded")
+    }
+
+    @ViewBuilder
+    private func chatRow(
+        _ placed: PlacedChat, node: ChatNode? = nil, indent: CGFloat = ProjectBox.indent
+    ) -> some View {
         if renaming == placed.id {
             InlineName("Title", text: placed.chat.title) {
                 renaming = nil
@@ -494,18 +527,25 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             } cancel: {
                 renaming = nil
             }
-            .padding(.leading, ProjectBox.indent)
+            .padding(.leading, indent)
         } else {
             let selected = placed.selection == model.selection
             let marks = model.marks(placed)
+            let hasSubchats = node?.subchats.isEmpty == false
+            // Folded, the row speaks for its subchats too.
+            let status = hasSubchats && folded.contains(placed.chat.id)
+                ? node?.status(away: Set((node?.subchats ?? []).filter { model.marks($0).away }.map(\.id))) : nil
+            let dot = status.map { DotState($0.kind) } ?? placed.chat.dot
             Button { actions.select(placed.selection) } label: {
-                ChatRowLabel(placed: placed, marks: marks, now: model.now)
+                ChatRowLabel(placed: placed, marks: marks, now: model.now, status: status)
             }
             .buttonStyle(SidebarRowStyle(
-                selected: selected, needsYou: placed.chat.dot == .needsYou, leading: ProjectBox.indent))
-            .help(help(placed, marks))
+                selected: selected, needsYou: dot == .needsYou, leading: indent,
+                trailing: AitvarasTokens.Space.sm + (hasSubchats ? ProjectBox.foldWidth : 0)))
+            .overlay(alignment: .trailing) { if hasSubchats, let node { subchatFold(node) } }
+            .help(status?.text ?? help(placed, marks))
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .contextMenu { chatMenu(placed) }
+            .contextMenu { chatMenu(placed, node: node) }
             .popover(isPresented: Binding(
                 get: { choosingGlyph == placed.id }, set: { if !$0 { choosingGlyph = nil } }
             ), arrowEdge: .trailing) {
@@ -527,7 +567,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     }
 
     @ViewBuilder
-    private func chatMenu(_ placed: PlacedChat) -> some View {
+    private func chatMenu(_ placed: PlacedChat, node: ChatNode?) -> some View {
         let chat = placed.chat
         if let mirror = placed.mirror {
             // Its device refuses that while it is online, also when it
@@ -537,6 +577,14 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                     !model.projects.contains { $0.id == placed.chat.projectId } || model.marks(placed).notAllowed)
         } else {
             let busy = [.running, .needsYou, .moving].contains(chat.state)
+            if chat.parent == nil, !chat.archived {
+                Button("New Subchat", systemImage: "square.and.pencil") { actions.newSubchat(placed) }
+                    .disabled(chat.state == .moving)
+                if node?.runs == true {
+                    Button("Stop All", systemImage: "stop.fill") { actions.stopAll(placed) }
+                }
+                Divider()
+            }
             Button("Rename", systemImage: "pencil") { renaming = placed.id }
                 .disabled(chat.state == .moving)
             Button("Choose Glyph…", systemImage: AitvarasGlyph(rawValue: placed.chat.glyph)?.sfSymbol ?? "face.smiling") {

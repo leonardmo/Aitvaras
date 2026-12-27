@@ -231,6 +231,7 @@
     {"name": "One line for all, with the most urgent words last", "subchats": [{"id": "b1", "state": "running", "urgency": 3}, {"id": "b2", "state": "needsYou", "urgency": 0}, {"id": "b3", "state": "running", "urgency": 3}], "title": "3 subchats, 2 running, 1 needs you", "shown": ["b2", "b1", "b3"], "more": null, "stopAll": true},
     {"name": "At most three rows, the most urgent first", "subchats": [{"id": "b1", "state": "running", "urgency": 3}, {"id": "b2", "state": "finished", "urgency": 4}, {"id": "b3", "state": "running", "urgency": 3}, {"id": "b4", "state": "failed", "urgency": 1}, {"id": "b5", "state": "needsYou", "urgency": 0}], "title": "5 subchats, 2 running, 1 finished, 1 failed, 1 needs you", "shown": ["b5", "b4", "b1"], "more": "2 more", "stopAll": true},
     {"name": "Nothing to stop once none runs or waits", "subchats": [{"id": "b1", "state": "finished", "urgency": 4}], "title": "1 subchat, 1 finished", "shown": ["b1"], "more": null, "stopAll": false},
+    {"name": "Two that wait for the user", "subchats": [{"id": "b1", "state": "needsYou", "urgency": 0}, {"id": "b2", "state": "needsYou", "urgency": 0}], "title": "2 subchats, 2 need you", "shown": ["b1", "b2"], "more": null, "stopAll": true},
     {"name": "One that is stuck still runs", "subchats": [{"id": "b1", "state": "running", "stuck": true, "urgency": 2}], "title": "1 subchat, 1 running", "shown": ["b1"], "more": null, "stopAll": true}
   ],
   "starts": [

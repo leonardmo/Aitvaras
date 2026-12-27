@@ -61,6 +61,15 @@ struct ModeState: Equatable {
     /// In Full access outside the sandbox, also where the chat has no such
     /// choice: a turn another agent began there while a switch waits.
     var outside = false
+    /// The highest mode a subchat can have now, and what its picker says
+    /// beside the ones above; `nil` in any other chat.
+    var limit: ChatMode?
+    var limitReason = ""
+
+    /// "The parent chat is in Ask".
+    static func aboveParent(_ mode: ChatMode) -> String { "The parent chat is in \(mode.title)" }
+
+    func allows(_ mode: ChatMode) -> Bool { limit.map { mode.rank <= $0.rank } ?? true }
 
     init(
         mode: ChatMode, open: Bool = false, endsMs: UInt64? = nil, turnStays: Bool? = nil, minutes: Int = 60,
@@ -76,6 +85,7 @@ struct ModeState: Equatable {
             turnStays: chat.sandboxNext == nil ? nil : chat.sandboxed, minutes: minutes, local: chat.agent == .pi,
             sandbox: SandboxChoice(chat: chat))
         outside = chat.mode == .fullAccess && chat.runsOutside
+        if let parent = chat.modeLimit { (limit, limitReason) = (parent, Self.aboveParent(parent)) }
     }
 
     /// What the dialog's button says: "For an Hour", "For 15 Minutes".
@@ -222,8 +232,9 @@ struct ModePanel: View {
         let modes = [ChatMode.ask, .auto, .fullAccess].map { choice in
             PickerOption(
                 id: choice.title, symbol: choice.symbol, title: choice.title, detail: choice.explanation,
-                note: state.local ? LocalModelWarnings.line(choice, outside: state.outside) : nil,
-                selected: choice == state.mode, risk: choice == .fullAccess
+                note: !state.allows(choice) ? state.limitReason
+                    : state.local ? LocalModelWarnings.line(choice, outside: state.outside) : nil,
+                selected: choice == state.mode, risk: choice == .fullAccess, enabled: state.allows(choice)
             ) {
                 if choice == state.mode {
                     close()

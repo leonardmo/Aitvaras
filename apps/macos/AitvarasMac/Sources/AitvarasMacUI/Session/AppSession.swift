@@ -44,6 +44,10 @@ public final class AppSession {
     public private(set) var openChat: OpenChat? {
         didSet { tellNotifier() }
     }
+    /// The open chat's subchats; `nil` in a copy and in a subchat.
+    private(set) var subchats: Subchats?
+    let foldedChats = FoldedChats(FoldedChats.list)
+    let foldedStrips = FoldedChats(FoldedChats.strip)
     /// How each chat's running turn shows its panel (activity-panel.md).
     @ObservationIgnored private var panelMemories: [SidebarSelection: PanelMemory] = [:]
     /// The unsent message of every chat (chat.md, "Drafts").
@@ -245,6 +249,8 @@ public final class AppSession {
         keepAwake.set(false)
         await openChat?.close()
         openChat = nil
+        await subchats?.close()
+        subchats = nil
         // Ends the agent CLIs; running turns show as stopped next time.
         await core.shutdown()
         for device in devices { await device.close() }
@@ -377,6 +383,14 @@ public final class AppSession {
         let id: String
         switch selection {
         case .mirror(let chat), .chat(let chat, _): id = chat
+        case .newSubchat(let parent, let place) where summary(of: parent, on: place) == nil:
+            // It moved, or it is gone; what is written stays with it.
+            if case .chat(_, let now)? = find(chat: parent)?.selection {
+                select(.newSubchat(of: parent, on: now))
+            } else {
+                select(.newChat(project: nil))
+            }
+            return
         default: return
         }
         let decision = Self.follow(
@@ -522,6 +536,7 @@ public final class AppSession {
         case .chat(let id, let place): summary(of: id, on: place) == nil
         case .mirror(let id): mirror(id) == nil
         case .project(let id): projects.hasLoaded && !projects.rows.contains { $0.id == id }
+        case .newSubchat(let parent, let place): summary(of: parent, on: place) == nil
         case .newChat, .activity, .memory, .devices, .settings, .newProject: false
         }
     }
@@ -537,6 +552,8 @@ public final class AppSession {
         let previous = openChat
         openChat = nil
         if let previous { Task { await previous.close() } }
+        if let previous = subchats { Task { await previous.close() } }
+        subchats = nil
         if case .mirror(let id) = selection {
             do {
                 let owner = mirror(id)?.owner
@@ -554,6 +571,8 @@ public final class AppSession {
             guard let target = target(place) else { throw CoreError.NotFound(message: "That device isn't paired anymore.") }
             openChat = try OpenChat(
                 id: id, place: place, target: target, actions: transcriptActions(target), panels: panelMemory(selection))
+            subchats = Subchats(parent: id)
+            followSubchats()
         } catch {
             lastError = Self.describe(error)
         }
@@ -605,14 +624,15 @@ public final class AppSession {
 
     func startChat(
         from draft: Draft?, in project: String?, on place: Place, agent: ChatAgent, text: String, mode: ChatMode?,
-        openFullAccess: Bool = false, worktree: Bool, attachments: [String], model: String?, effort: String?, account: String?
+        openFullAccess: Bool = false, worktree: Bool, attachments: [String], model: String?, effort: String?, account: String?,
+        parent: String? = nil
     ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
         let from = selection
         do {
             let id = try await target.startChat(
                 project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
-                model: model, effort: effort, account: account)
+                model: model, effort: effort, account: account, parent: parent)
             draft?.sent(text, attachments: attachments)
             // It started with the usual limit, which stays if this fails.
             if openFullAccess {
@@ -903,6 +923,7 @@ public final class AppSession {
         switch lastChat {
         case .chat(let id, _), .mirror(let id): .chat(id: id)
         case .newChat(let project): .newChat(project: project == generalProjectId ? nil : project)
+        case .newSubchat(let parent, _): .newSubchat(parent: parent)
         default: .newChat(project: nil)
         }
     }
@@ -1206,7 +1227,8 @@ public final class AppSession {
         return actions
     }
 
-    private func transcriptActions(_ target: ChatTarget) -> TranscriptActions {
+    /// What the buttons of `chat`'s cards do; without one, the open chat's.
+    func transcriptActions(_ target: ChatTarget, chat: String? = nil) -> TranscriptActions {
         TranscriptActions(
             approve: { [weak self] card, forProject in
                 self?.run(target) { try await $0.approve(card: card, forProject: forProject) }
@@ -1219,12 +1241,12 @@ public final class AppSession {
                 self?.run(target) { try await $0.deny(card: card) }
             },
             answerPlan: { [weak self] request, approve in
-                guard let self, let id = openChat?.id else { return }
+                guard let self, let id = chat ?? openChat?.id else { return }
                 run(target) { try await $0.answerPlan(chat: id, request: request, approve: approve) }
             },
             openAttachment: { [weak self] seq, id in self?.previewAttachment(seq: seq, id: id) },
             answerQuestions: { [weak self] request, answers in
-                guard let self, let id = openChat?.id else { return }
+                guard let self, let id = chat ?? openChat?.id else { return }
                 run(target) { try await $0.answerQuestions(chat: id, request: request, answers: answers) }
             },
             undoMemory: { [weak self] undo in
@@ -1239,7 +1261,8 @@ public final class AppSession {
             stopAndContinue: { [weak self] in await self?.turn(.stopAndContinue) },
             allowProposalAgain: { [weak self] id, revision in
                 self?.run(target) { try await $0.allowProposalAgain(id: id, revision: revision) }
-            })
+            },
+            openChat: { [weak self] in self?.openChat(id: $0) })
     }
 
     // MARK: Other devices (#146)
@@ -1328,6 +1351,7 @@ public final class AppSession {
         }
         let gone = devices.filter { old in !next.contains { $0 === old } }
         devices = next
+        followSubchats()
         refreshBadge()
         followSelection()
         for device in gone {
@@ -1673,6 +1697,8 @@ public enum SidebarSelection: Hashable, Sendable {
     /// An empty transcript and a ready composer in a project (General when
     /// `nil`); the first Send creates the chat.
     case newChat(project: String?)
+    /// The same for a subchat of a chat, on that chat's device.
+    case newSubchat(of: String, on: Place = .mac)
     case activity
     /// The Memory page (D20).
     case memory
@@ -1690,7 +1716,7 @@ public enum SidebarSelection: Hashable, Sendable {
     /// A chat, a copy or a new chat: what the sidebar's list leads to.
     var isChat: Bool {
         switch self {
-        case .chat, .mirror, .newChat: true
+        case .chat, .mirror, .newChat, .newSubchat: true
         case .activity, .memory, .devices, .settings, .project, .newProject: false
         }
     }
