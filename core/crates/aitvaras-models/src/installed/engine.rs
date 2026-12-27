@@ -177,7 +177,7 @@ pub struct Engine {
     /// Nothing is started meanwhile, however often it is asked for.
     removing: AtomicBool,
     /// The model a start is for, from the moment it waits.
-    wanted: StdMutex<Option<String>>,
+    wanted: StdMutex<Option<Arc<str>>>,
     /// Counts the stops. A start that began before one gives up.
     stops: watch::Sender<u64>,
     installing: Mutex<()>,
@@ -323,9 +323,13 @@ impl Engine {
         let _removing = Removing::new(&self.removing);
         self.stop().await;
         // What a start was doing on the disk has ended by then.
-        let _turn = self.turn.lock().await;
+        let turn = self.turn.clone().lock_owned().await;
         let folder = self.folder.clone();
-        blocking(move || remove_folder(&folder)).await??;
+        blocking(move || {
+            let _turn = turn;
+            remove_folder(&folder)
+        })
+        .await??;
         Ok(())
     }
 
@@ -341,7 +345,7 @@ impl Engine {
     pub async fn delete_model(&self, model: &ModelFile) -> Result<(), EngineError> {
         // Held to the end, so it isn't started meanwhile.
         let mut running = self.running.lock().await;
-        if lock(&self.wanted).as_ref() == Some(&model.id) {
+        if lock(&self.wanted).as_deref() == Some(&*model.id) {
             return Err(EngineError::InUse);
         }
         if let Some(now) = running
@@ -622,18 +626,23 @@ impl Drop for Removing<'_> {
 }
 
 /// Names the model a start is for as long as it is on its way.
-struct Wanted<'a>(&'a StdMutex<Option<String>>);
+struct Wanted<'a>(&'a StdMutex<Option<Arc<str>>>, Arc<str>);
 
 impl<'a> Wanted<'a> {
-    fn new(wanted: &'a StdMutex<Option<String>>, id: &str) -> Self {
-        *lock(wanted) = Some(id.to_owned());
-        Self(wanted)
+    fn new(wanted: &'a StdMutex<Option<Arc<str>>>, id: &str) -> Self {
+        let id: Arc<str> = id.into();
+        *lock(wanted) = Some(id.clone());
+        Self(wanted, id)
     }
 }
 
 impl Drop for Wanted<'_> {
     fn drop(&mut self) {
-        *lock(self.0) = None;
+        // The next start may have named its own already.
+        let mut wanted = lock(self.0);
+        if wanted.as_ref().is_some_and(|id| Arc::ptr_eq(id, &self.1)) {
+            *wanted = None;
+        }
     }
 }
 
@@ -781,10 +790,18 @@ fn last_words(status: ExitStatus, said: &StdMutex<VecDeque<String>>, loading: bo
     }
 }
 
+/// Blocks. An engine that was just killed may write a last file meanwhile.
 fn remove_folder(folder: &Path) -> io::Result<()> {
-    match std::fs::remove_dir_all(folder) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+    let mut tries = 0;
+    loop {
+        match std::fs::remove_dir_all(folder) {
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty && tries < 5 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => return Ok(()),
+        }
     }
 }
 

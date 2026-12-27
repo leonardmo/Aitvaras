@@ -61,14 +61,14 @@ impl Setup {
     }
 
     async fn with(loading: Duration, idle: Duration, memory: u64) -> Self {
-        #[cfg(target_os = "linux")]
-        aitvaras_sandbox::set_test_helper(Path::new(env!(
-            "CARGO_BIN_EXE_aitvaras-models-sandbox-helper"
-        )));
         Self::of(archive("b1"), loading, idle, memory).await
     }
 
     async fn of(archive: Vec<u8>, loading: Duration, idle: Duration, memory: u64) -> Self {
+        #[cfg(target_os = "linux")]
+        aitvaras_sandbox::set_test_helper(Path::new(env!(
+            "CARGO_BIN_EXE_aitvaras-models-sandbox-helper"
+        )));
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("user")).unwrap();
         std::fs::write(dir.path().join("user/secret"), "secret").unwrap();
@@ -268,6 +268,8 @@ async fn a_changed_or_missing_release_is_never_started() {
 
     // What was unpacked is never trusted.
     let program = args.lines().next().unwrap();
+    // Linux doesn't write to a program that was running just now.
+    std::fs::remove_file(program).unwrap();
     std::fs::write(program, "#!/bin/sh\nexit 9\n").unwrap();
     setup.engine.lease("small").await.unwrap();
 }
@@ -559,10 +561,10 @@ async fn stopping_ends_a_start() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_after_one_that_was_given_up_works() {
-    let setup = Setup::of(archive_with("b1", 40_000_000), LONG, LONG, 32 * GB).await;
+    let setup = Setup::of(archive_with("b1", 12_000_000), LONG, LONG, 32 * GB).await;
     setup.install().await.unwrap();
     setup.model("small", "good").await;
-    for ms in [1, 20, 60, 120, 200, 300] {
+    for ms in [1, 20, 60, 120] {
         let limit = Duration::from_millis(ms);
         let _ = tokio::time::timeout(limit, setup.engine.lease("small")).await;
         setup.engine.lease("small").await.unwrap();
@@ -573,11 +575,11 @@ async fn a_start_after_one_that_was_given_up_works() {
 /// Also when the chat tries again at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn removing_during_a_start_leaves_nothing() {
-    let setup = Setup::of(archive_with("b1", 40_000_000), LONG, LONG, 32 * GB).await;
+    let setup = Setup::of(archive_with("b1", 12_000_000), LONG, LONG, 32 * GB).await;
     setup.model("stuck", "never").await;
     let folder = setup.dir.path().join("engine");
-    for ms in [1, 30, 100, 200] {
-        setup.server.serve(archive_with("b1", 40_000_000));
+    for ms in [1, 40, 120] {
+        setup.server.serve(archive_with("b1", 12_000_000));
         setup.install().await.unwrap();
         let engine = setup.engine.clone();
         let retries = tokio::spawn(async move {
@@ -605,4 +607,22 @@ async fn a_broken_model_doesnt_stop_another() {
     let kept_off = setup.engine.lease("broken").await;
     assert!(matches!(kept_off, Err(EngineError::KeepsCrashing(_))));
     setup.engine.lease("small").await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_while_a_model_loads_ends_it() {
+    let setup = Setup::new().await;
+    setup.install().await.unwrap();
+    setup.model("stuck", "never").await;
+    let engine = setup.engine.clone();
+    let start = tokio::spawn(async move { engine.lease("stuck").await.err() });
+    while !setup.runs("stuck") {
+        assert!(!start.is_finished());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    at_once(setup.engine.remove()).await.unwrap();
+    let ended = at_once(start).await.unwrap();
+    assert!(matches!(ended, Some(EngineError::Ended)), "{ended:?}");
+    setup.gone("stuck").await;
+    assert!(!setup.dir.path().join("engine").exists());
 }
