@@ -162,6 +162,7 @@ struct ComposerSection: View {
                     mode: .fullAccess, open: true, local: true, sandbox: SandboxChoice(outside: true, turnRuns: true)))
             }
             LocalModelNotice {}.frame(width: 600)
+            GallerySample.newerModel.frame(width: 600)
         }
         sample("Switching the agent: the catch-up line, the card over budget, Summarize greyed and running") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {

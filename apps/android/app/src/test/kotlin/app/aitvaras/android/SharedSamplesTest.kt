@@ -60,6 +60,7 @@ import app.aitvaras.android.ui.chat.AttachButton
 import app.aitvaras.android.ui.chat.Handover
 import app.aitvaras.android.ui.chat.ModeChip
 import app.aitvaras.android.ui.chat.ModelChip
+import app.aitvaras.android.ui.chat.NewerModelNotice
 import app.aitvaras.android.ui.chat.Proposal
 import app.aitvaras.android.ui.chat.RowActions
 import app.aitvaras.android.ui.chat.RunSettings
@@ -427,6 +428,7 @@ class SharedSamplesTest {
         },
         "composer-subchats" to { Strip(open = true) },
         "composer-subchats-folded" to { Strip(open = false) },
+        "composer-newer-model" to { NewerModelNotice("Opus 6", "Opus 5.6", {}, {}) },
         "chats-subchats" to {
             val context = RuntimeEnvironment.getApplication()
             remember { ChatSet(context.getSharedPreferences("subchats", 0), ChatSet.FOLDED).let { if ("c7" !in it) it.toggle("c7") } }

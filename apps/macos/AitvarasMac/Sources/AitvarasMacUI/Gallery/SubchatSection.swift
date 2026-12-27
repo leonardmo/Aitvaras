@@ -95,6 +95,11 @@ extension GallerySample {
             state: state, allowAuto: true)
     }
 
+    /// A newer model of the chat's kind (#637).
+    static var newerModel: some View {
+        NewerModelNotice(newer: "Opus 6", current: "Opus 5.6", switchTo: {}, keep: {})
+    }
+
     static var startCard: some View { WorkerStartCard(card: start(.draft), count: { "1 of 2" }) { _ in } }
 
     static var startStates: some View {

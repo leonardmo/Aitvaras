@@ -3602,7 +3602,11 @@ async fn a_message_from_another_device_replaces_only_a_retired_model() {
     remote.send_message(&chat, "Still there?").await.unwrap();
     assert_eq!(model_of(&server, &chat), "new-1");
     let defaults = server.core.new_chat_defaults(&general()).await.unwrap();
-    assert_eq!(defaults.model, "old-1", "nobody chose the replacement");
+    // The kind the user's choice followed (#637), which the list lost.
+    assert_eq!(
+        defaults.model, "old-1-alias",
+        "nobody chose the replacement"
+    );
 
     // A model the CLI still offers stays, default or not.
     server

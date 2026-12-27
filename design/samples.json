@@ -41,7 +41,8 @@
     "states": {
       "row": "The controls, with usage and context",
       "subchats": "The strip of subchats, its most urgent rows and the rest behind “1 more”",
-      "subchats-folded": "The strip of subchats, folded"
+      "subchats-folded": "The strip of subchats, folded",
+      "newer-model": "A newer model of the chat’s kind: switch to it or keep this one"
     }
   },
   "access": {

@@ -70,6 +70,7 @@ final class SharedSamplesTests: XCTestCase {
         all["composer-subchats"] = (AnyView(GallerySample.strip(folded: false)), 700)
         all["composer-subchats-folded"] = (AnyView(GallerySample.strip(folded: true)), 700)
         all["composer-row"] = (AnyView(ComposerSection().row), 700)
+        all["composer-newer-model"] = (AnyView(GallerySample.newerModel), 700)
         all["access-can-ask"] = (AnyView(GallerySample.accessRows(.canAsk)), 760)
         all["access-asked"] = (AnyView(GallerySample.accessRows(.waits(askedMs: 1))), 760)
         all["access-turned-down"] = (AnyView(GallerySample.accessRows(.turnedDown)), 760)

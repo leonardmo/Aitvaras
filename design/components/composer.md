@@ -338,4 +338,7 @@ risk chip on the glass.
 - **Mac:** real Liquid Glass material where the OS offers it, otherwise the
   tinted blur above.
 - **Android:** a solid `surface.glass`-tinted surface where blur isn't
-  available; the rim light and shadow stay.
+  available; the rim light and shadow stay. The "Newer model" line has its
+  two buttons below the sentence, where a phone's width has room for both
+  names, and the reason a device can't offer a newer model stands below the
+  model tiles of the settings sheet.
