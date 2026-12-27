@@ -11,6 +11,7 @@ import uniffi.aitvaras_viewmodels.ActivityEntry
 import uniffi.aitvaras_viewmodels.ActivityKind
 import uniffi.aitvaras_viewmodels.ActivityStepState
 import uniffi.aitvaras_viewmodels.ToolRowState
+import uniffi.aitvaras_viewmodels.StuckKind
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
 import uniffi.aitvaras_viewmodels.TurnStuck
@@ -182,6 +183,9 @@ class PanelMemory {
 
 /** Why the running turn doesn't get on (chat.md, "Is it really working?"). */
 val TurnActivity.stopsBy: TurnStuck? get() = if (phase == TurnPhase.WORKING) stuck else null
+
+/** Only a silent agent needs the user. */
+val TurnActivity.offersStop get() = stopsBy?.kind == StuckKind.SILENT
 
 /** Whether there is anything to list. */
 val TurnActivity.hasDetails get() = calls > 0u || entries.isNotEmpty() || below > first

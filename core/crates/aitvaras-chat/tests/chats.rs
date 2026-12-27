@@ -24,7 +24,8 @@ use aitvaras_store::approvals;
 use aitvaras_store::chats::ChatStatus;
 use aitvaras_testkit::agent::turn_ended;
 use common::{
-    FakeLauncher, GatedLauncher, Missing, ReplayLauncher, Says, Setup, reopen, sent_text, setup,
+    FakeLauncher, FakeNetwork, GatedLauncher, Missing, ReplayLauncher, Says, Setup, WINDOW, poll,
+    reopen, sent_text, setup, watched,
 };
 
 const CLAUDE: AgentKind = AgentKind::Claude;
@@ -3596,4 +3597,351 @@ async fn stop_and_continue_does_not_wait_for_a_hung_interrupt() {
     until_sent(&s, &fake, 2).await;
     assert!(clicked.elapsed() < Duration::from_secs(20));
     assert!(!s.chat(chat).automation_paused);
+}
+
+/// A running chat on a device with a network, whose silence alone never
+/// shows.
+async fn outage_chat() -> (Setup, Arc<FakeLauncher>, ChatId, Arc<FakeNetwork>) {
+    let (s, fake, chat) = quiet_chat(Duration::from_secs(3_600)).await;
+    let network = watched(&s);
+    text(&fake.latest(), "Half an ans");
+    tokio::time::sleep(WINDOW / 4).await;
+    (s, fake, chat, network)
+}
+
+fn text(agent: &aitvaras_testkit::FakeAgent, text: &str) {
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: text.into(),
+    });
+}
+
+fn count(s: &Setup, chat: ChatId, marker: &Marker) -> usize {
+    let rows = s.rows(chat).into_iter();
+    rows.filter(|row| matches!(row, Row::Marker(m) if m == marker))
+        .count()
+}
+
+async fn until_reconnected(s: &Setup, chat: ChatId, times: usize) {
+    s.wait_until("the note", |s| {
+        (count(s, chat, &Marker::Reconnected) == times).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outage_during_an_answer_shows_and_then_the_chat_goes_on() {
+    let (s, fake, chat, network) = outage_chat().await;
+    network.set(0);
+    until_stuck(&s, chat, Some(StuckKind::Offline)).await;
+    assert_eq!(fake.launched(), 1, "nothing to do while it lasts");
+    // The chat's own message stays behind the turn that goes on.
+    network.set(1);
+    until_sent(&s, &fake, 2).await;
+    until_reconnected(&s, chat, 1).await;
+    assert_eq!(fake.latest().sent(), [aitvaras_chat::CONTINUE_TEXT]);
+    let resumed = SessionStart::Resume {
+        session: "native-1".into(),
+    };
+    assert_eq!(fake.starts.lock().unwrap()[1], resumed);
+    let rows = s.rows(chat);
+    assert!(
+        rows.iter()
+            .any(|row| matches!(row, Row::Assistant { text, .. } if text == "Half an ans")),
+        "{rows:?}"
+    );
+    let stopped = Marker::Stopped(TurnOutcome::Interrupted);
+    assert_eq!(count(&s, chat, &stopped), 0, "the user stopped nothing");
+    assert!(!s.chat(chat).automation_paused);
+
+    // It answers, so it is left alone, however long it thinks then.
+    text(&fake.latest(), "Back");
+    tokio::time::sleep(WINDOW * 4).await;
+    assert_eq!(fake.launched(), 2);
+    assert_eq!(stuck(&s, chat), None);
+    fake.latest().end_turn();
+    assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
+    assert_eq!(said(&s), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_network_is_enough_and_silence_alone_is_not() {
+    let (s, fake, chat, network) = outage_chat().await;
+    tokio::time::sleep(WINDOW * 3).await;
+    assert_eq!(fake.launched(), 1, "it may be thinking");
+    // Answers in time.
+    network.set(2);
+    tokio::time::sleep(WINDOW / 2).await;
+    text(&fake.latest(), "wer");
+    tokio::time::sleep(WINDOW * 3).await;
+    assert_eq!(fake.launched(), 1);
+    // The CLI's own news is none.
+    network.set(3);
+    tokio::time::sleep(WINDOW / 2).await;
+    *fake.latest().sign.lock().unwrap() = Some(tokio::time::Instant::now());
+    fake.latest().emit(AgentEvent::Retrying {
+        cause: RetryCause::Network,
+    });
+    until_sent(&s, &fake, 2).await;
+    until_reconnected(&s, chat, 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_and_a_card_are_waited_for() {
+    let (s, fake, chat, network) = outage_chat().await;
+    let agent = fake.latest();
+    agent.emit(AgentEvent::ToolStarted {
+        call: "c1".into(),
+        name: "Bash".into(),
+        input: serde_json::json!({ "command": "make" }),
+    });
+    tokio::time::sleep(WINDOW / 4).await;
+    network.outage().await;
+    tokio::time::sleep(WINDOW * 3).await;
+    assert_eq!(stuck(&s, chat), None, "the command runs");
+    agent.request("r1", "Bash");
+    s.wait_until("the card", |s| {
+        s.service.live(chat).asks_the_user().then_some(())
+    })
+    .await;
+    agent.emit(AgentEvent::ToolFinished {
+        call: "c1".into(),
+        status: aitvaras_agents::ToolStatus::Succeeded,
+        output: serde_json::Value::Null,
+    });
+    tokio::time::sleep(WINDOW * 3).await;
+    assert_eq!(fake.launched(), 1, "the card waits");
+    agent.emit(AgentEvent::RequestResolved {
+        id: aitvaras_agents::RequestId("r1".into()),
+    });
+    agent.emit(AgentEvent::Compacting { running: true });
+    tokio::time::sleep(WINDOW * 3).await;
+    assert_eq!(fake.launched(), 1, "the summary is written");
+    // Then the connection is looked at again.
+    agent.emit(AgentEvent::Compacting { running: false });
+    until_sent(&s, &fake, 2).await;
+}
+
+/// The restart would end a command in the background with the process, so
+/// the user decides.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_in_the_background_is_never_ended_by_itself() {
+    let (s, fake, chat, network) = outage_chat().await;
+    let agent = fake.latest();
+    agent.background.store(true, Ordering::SeqCst);
+    network.outage().await;
+    until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+    s.wait_until("the notification", |s| (!said(s).is_empty()).then_some(()))
+        .await;
+    assert!(said(&s)[0].contains("background"), "{:?}", said(&s));
+    tokio::time::sleep(WINDOW * 3).await;
+    assert_eq!(fake.launched(), 1);
+    assert!(!agent.shut_down.load(Ordering::SeqCst));
+    assert_eq!(said(&s).len(), 1);
+
+    // Nor when its turn failed.
+    let (s, fake, chat, network) = outage_chat().await;
+    let agent = fake.latest();
+    agent.background.store(true, Ordering::SeqCst);
+    network.set(0);
+    agent.emit(turn_ended(TurnOutcome::Failed(FailureKind::Provider)));
+    s.finish_turn(chat, None).await;
+    network.set(1);
+    tokio::time::sleep(WINDOW * 3).await;
+    assert!(!s.service.live(chat).continues);
+    assert_eq!(fake.launched(), 1);
+    assert!(!agent.shut_down.load(Ordering::SeqCst));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_message_the_agent_never_took_is_sent_again() {
+    let fake = Arc::new(FakeLauncher::default());
+    fake.no_ack.store(true, Ordering::SeqCst);
+    let s = setup(fake.clone()).await;
+    let network = watched(&s);
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "work")
+        .await
+        .unwrap();
+    poll("the message", || {
+        fake.launched() == 1 && !fake.latest().sent().is_empty()
+    })
+    .await;
+    fake.no_ack.store(false, Ordering::SeqCst);
+    network.outage().await;
+    until_sent(&s, &fake, 2).await;
+    assert_eq!(fake.latest().sent(), ["work"]);
+    fake.latest().emit(AgentEvent::SessionStarted {
+        session: "native-1".into(),
+    });
+    s.wait_until("the session", |s| s.chat(chat).session).await;
+    // That one took it: another outage continues.
+    network.outage().await;
+    until_sent(&s, &fake, 3).await;
+    assert_eq!(fake.latest().sent(), [aitvaras_chat::CONTINUE_TEXT]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_users_stop_wins_over_an_outage() {
+    // Before the network is back, with a CLI that doesn't take the stop.
+    let (s, fake, chat, network) = outage_chat().await;
+    fake.latest().hangs_interrupt.store(true, Ordering::SeqCst);
+    network.set(0);
+    until_stuck(&s, chat, Some(StuckKind::Offline)).await;
+    let service = s.service.clone();
+    let stop = tokio::spawn(async move { service.stop(chat).await });
+    s.wait_until("the stop", |s| s.chat(chat).automation_paused.then_some(()))
+        .await;
+    network.set(1);
+    tokio::time::sleep(WINDOW * 3).await;
+    assert_eq!(fake.launched(), 1);
+    stop.abort();
+
+    // While Aitvaras stops the turn itself.
+    let (s, fake, chat, network) = outage_chat().await;
+    let agent = fake.latest();
+    agent.hangs_interrupt.store(true, Ordering::SeqCst);
+    network.outage().await;
+    s.wait_until("the interrupt", |_| {
+        agent.interrupted.load(Ordering::SeqCst).then_some(())
+    })
+    .await;
+    s.service.stop(chat).await.unwrap();
+    s.wait_until("the end", |s| {
+        (s.chat(chat).status == ChatStatus::Stopped).then_some(())
+    })
+    .await;
+    tokio::time::sleep(WINDOW * 3).await;
+    assert_eq!(fake.launched(), 1);
+    assert!(s.chat(chat).automation_paused);
+    assert_eq!(count(&s, chat, &Marker::Reconnected), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_ends_as_the_restart_begins_stays_ended() {
+    let (s, fake, chat, network) = outage_chat().await;
+    let agent = fake.latest();
+    agent.late_interrupt.store(true, Ordering::SeqCst);
+    network.outage().await;
+    s.wait_until("the interrupt", |_| {
+        agent.interrupted.load(Ordering::SeqCst).then_some(())
+    })
+    .await;
+    agent.end_turn();
+    s.wait_until("the end", |s| {
+        let chat = s.chat(chat);
+        (chat.status == ChatStatus::Idle && !chat.automation_paused).then_some(())
+    })
+    .await;
+    tokio::time::sleep(WINDOW * 3).await;
+    assert_eq!(fake.launched(), 1);
+    assert_eq!(count(&s, chat, &Marker::Reconnected), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_three_failed_tries_the_button_shows_once() {
+    let (s, fake, chat, network) = outage_chat().await;
+    network.outage().await;
+    until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+    assert_eq!(fake.launched(), 4);
+    until_reconnected(&s, chat, 3).await;
+    s.wait_until("the notification", |s| (!said(s).is_empty()).then_some(()))
+        .await;
+    // Also not in another network.
+    network.set(2);
+    tokio::time::sleep(WINDOW * 5).await;
+    assert_eq!(fake.launched(), 4);
+    assert_eq!(said(&s).len(), 1);
+    assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    s.service.stop_and_continue(chat).await.unwrap();
+    until_sent(&s, &fake, 5).await;
+    assert_eq!(stuck(&s, chat), None);
+
+    // Another outage after the last try promises nothing.
+    let (s, fake, chat, network) = outage_chat().await;
+    network.outage().await;
+    until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+    network.set(0);
+    tokio::time::sleep(WINDOW * 2).await;
+    assert_eq!(stuck(&s, chat), Some(StuckKind::Silent), "the button stays");
+    fake.latest()
+        .emit(turn_ended(TurnOutcome::Failed(FailureKind::Provider)));
+    assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Failed);
+    network.set(1);
+    tokio::time::sleep(WINDOW * 3).await;
+    assert!(!s.service.live(chat).continues);
+    assert_eq!(fake.launched(), 4);
+}
+
+/// A CLI that gives up while the device is offline ends its turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_the_outage_ended_goes_on_unless_the_user_acts_first() {
+    let fail = |fake: &FakeLauncher| {
+        fake.latest()
+            .emit(turn_ended(TurnOutcome::Failed(FailureKind::Provider)));
+    };
+    for stops in [false, true] {
+        let (s, fake, chat, network) = outage_chat().await;
+        network.set(0);
+        // The outage cut it off, so its end never comes.
+        fake.latest().emit(AgentEvent::ToolStarted {
+            call: "search".into(),
+            name: "web_search".into(),
+            input: serde_json::Value::Null,
+        });
+        fail(&fake);
+        assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Failed);
+        s.wait_until("it to wait", |s| {
+            s.service.live(chat).continues.then_some(())
+        })
+        .await;
+        if stops {
+            s.service.stop(chat).await.unwrap();
+            assert!(!s.service.live(chat).continues);
+        }
+        network.set(1);
+        if stops {
+            tokio::time::sleep(WINDOW * 3).await;
+            assert_eq!(fake.launched(), 1);
+            continue;
+        }
+        until_sent(&s, &fake, 2).await;
+        until_reconnected(&s, chat, 1).await;
+        assert!(!s.service.live(chat).continues);
+        // The provider's own trouble is none of the network's.
+        text(&fake.latest(), "Back");
+        fail(&fake);
+        s.finish_turn(chat, None).await;
+        tokio::time::sleep(WINDOW * 3).await;
+        assert_eq!(fake.launched(), 2);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn several_chats_go_on_and_each_only_once() {
+    let (s, fake, first, network) = outage_chat().await;
+    let mut chats = vec![first];
+    for _ in 0..2 {
+        let chat = s
+            .service
+            .start_chat(ProjectId::GENERAL, CLAUDE, "work")
+            .await
+            .unwrap();
+        chats.push(chat);
+    }
+    s.wait_until("three agents", |_| (fake.launched() == 3).then_some(()))
+        .await;
+    until_sent(&s, &fake, 3).await;
+    tokio::time::sleep(WINDOW / 2).await;
+    network.outage().await;
+    s.wait_until("all to go on", |s| {
+        let gone_on = |chat: &ChatId| count(s, *chat, &Marker::Reconnected) == 1;
+        chats.iter().all(gone_on).then_some(())
+    })
+    .await;
+    s.wait_until("the new agents", |_| (fake.launched() == 6).then_some(()))
+        .await;
+    tokio::time::sleep(WINDOW / 2).await;
+    assert_eq!(fake.launched(), 6);
 }

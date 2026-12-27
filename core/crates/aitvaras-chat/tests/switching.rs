@@ -17,7 +17,7 @@ use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::backends;
 use aitvaras_store::chats::ChatStatus;
 use aitvaras_testkit::agent::turn_ended;
-use common::{FakeAgent, FakeLauncher, Setup, setup, wait_sent};
+use common::{FakeAgent, FakeLauncher, Setup, WINDOW, poll, setup, wait_sent, watched};
 
 const CLAUDE: AgentKind = AgentKind::Claude;
 const CODEX: AgentKind = AgentKind::Codex;
@@ -1673,4 +1673,52 @@ async fn a_silent_summary_is_asked_for_again() {
     );
     let queue: Vec<String> = s.queue(chat).into_iter().map(|item| item.text).collect();
     assert_eq!(queue, ["go on"]);
+}
+
+/// After an outage it is asked for by itself, and no row says that the user
+/// stopped it. A real Stop still wins.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_summary_goes_on_after_an_outage_unless_the_user_stops_it() {
+    for stops in [false, true] {
+        let (s, fake) = with_models().await;
+        let chat = long_chat(&s, &fake).await;
+        s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+        s.service.send(chat, "go on").await.unwrap();
+        s.service
+            .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+            .await
+            .unwrap();
+        let asked = || {
+            let sent = fake.latest().sent();
+            sent.last()
+                .is_some_and(|text| text.contains("structured handover"))
+        };
+        poll("the first request", asked).await;
+        let network = watched(&s);
+        let before = fake.launched();
+        let agent = fake.latest();
+        agent.hangs_interrupt.store(stops, Ordering::SeqCst);
+        tokio::time::sleep(WINDOW / 4).await;
+        network.outage().await;
+        if stops {
+            poll("the interrupt", || agent.interrupted.load(Ordering::SeqCst)).await;
+            s.service.stop(chat).await.unwrap();
+            tokio::time::sleep(WINDOW * 3).await;
+            assert_eq!(fake.launched(), before);
+            assert!(s.chat(chat).automation_paused);
+            continue;
+        }
+        poll("the second request", || {
+            fake.launched() == before + 1 && asked()
+        })
+        .await;
+        s.wait_until("the note", |s| {
+            let rows = s.rows(chat);
+            rows.contains(&Row::Marker(Marker::Reconnected))
+                .then_some(())
+        })
+        .await;
+        let stopped = Row::Marker(Marker::Stopped(TurnOutcome::Interrupted));
+        assert!(!s.rows(chat).contains(&stopped), "{:?}", s.rows(chat));
+    }
 }

@@ -57,6 +57,7 @@ mod changes;
 mod mail;
 mod overlap;
 mod pulse;
+mod reconnect;
 mod restricted;
 mod steer;
 pub use restricted::{SENSITIVE_TOOL, SensitiveQuestion};
@@ -181,6 +182,8 @@ pub struct Live {
     pub compacting: bool,
     /// The running turn doesn't get on.
     pub stuck: Option<Stuck>,
+    /// A lost connection ended the turn, and the chat goes on by itself.
+    pub continues: bool,
 }
 
 /// A request the agent waits on.
@@ -731,6 +734,13 @@ pub struct ChatService {
     /// app renews it ([`ChatService::hold_queued`]).
     edit_leases: Mutex<HashMap<(ChatId, uuid::Uuid), Instant>>,
     edit_lease_ms: std::sync::atomic::AtomicU64,
+    /// [`reconnect::RECONNECT_AFTER`], or less in tests.
+    reconnect_after_ms: AtomicU64,
+    network: std::sync::OnceLock<Arc<dyn crate::network::Network>>,
+    /// A turn began or waits for the network: the watch looks at it again.
+    network_wanted: Arc<tokio::sync::Notify>,
+    /// The device was offline at the last look.
+    offline: AtomicBool,
     quiet_after_ms: AtomicU64,
     launch_folders: LaunchFolders,
     context: std::sync::OnceLock<Arc<dyn TurnContext>>,
@@ -790,6 +800,10 @@ impl ChatService {
             edit_leases: Mutex::new(HashMap::new()),
             edit_lease_ms: std::sync::atomic::AtomicU64::new(flow::EDIT_LEASE.as_millis() as u64),
             quiet_after_ms: AtomicU64::new(pulse::QUIET_AFTER.as_millis() as u64),
+            reconnect_after_ms: AtomicU64::new(reconnect::RECONNECT_AFTER.as_millis() as u64),
+            network: std::sync::OnceLock::new(),
+            network_wanted: Arc::default(),
+            offline: AtomicBool::new(false),
             launch_folders,
             context: std::sync::OnceLock::new(),
             git,
@@ -1289,8 +1303,22 @@ impl ChatService {
     /// shows the note as a system row; the turn runs like any other, in the
     /// chat's mode and under the same policy. Refused while a turn runs.
     pub async fn send_note(self: &Arc<Self>, chat: ChatId, note: &str) -> Result<(), ChatError> {
+        self.note_unless(chat, note, None).await
+    }
+
+    /// `unless_stopped`: see [`TurnStart::unless_stopped`].
+    async fn note_unless(
+        self: &Arc<Self>,
+        chat: ChatId,
+        note: &str,
+        unless_stopped: Option<i64>,
+    ) -> Result<(), ChatError> {
         let note = validate(note)?;
-        self.start_turn(chat, note, Opening::Note, TurnStart::default(), false)
+        let start = TurnStart {
+            unless_stopped,
+            ..TurnStart::default()
+        };
+        self.start_turn(chat, note, Opening::Note, start, false)
             .await
             .map(|_| ())
     }
@@ -1775,6 +1803,8 @@ impl ChatService {
         let session = self.session(&record, parse_agent(&record.agent)?);
         // Before any write, which can take a while: an approval that comes
         // after Stop doesn't count.
+        lock(&session.pulse).outage.stopped = true;
+        self.release_held(&session);
         let cancelled = if record.status.is_active() {
             session.stop_tool_calls();
             session.cancel_approvals(None)
@@ -3094,7 +3124,10 @@ impl ChatService {
                     self.check_pulse(&session, agent.as_ref());
                     continue;
                 }
-                () = session.began.notified() => continue,
+                () = session.began.notified() => {
+                    self.check_pulse(&session, agent.as_ref());
+                    continue;
+                }
             };
             let Some(event) = event else { break };
             lock(&session.pulse).event(&event, Instant::now());
@@ -3609,9 +3642,12 @@ impl ChatService {
                     session.stop_tool_calls();
                 }
                 let hooks = self.hooks_notices(session).await;
+                let lost = self.may_hold(session, outcome);
+                let opened;
                 let reported;
                 let (queued, last_seq) = {
                     let mut state = session.state.lock().await;
+                    opened = state.edit_turn.as_ref().map(|turn| turn.first_seq);
                     let queued = {
                         let mut live = lock(&session.live);
                         live.context = state.pending_context.take();
@@ -3629,6 +3665,9 @@ impl ChatService {
                     let _ = self.flush(session, &mut state).await;
                     (queued, state.base + state.transcript.rows().len() as u64)
                 };
+                if lost {
+                    self.hold_failed(session, opened).await;
+                }
                 if let Some(window) = reported {
                     self.remember_window(session, window).await;
                 }
@@ -4318,8 +4357,10 @@ impl ChatService {
             return Err(error);
         }
         session.allow_tool_calls(&audit.input);
-        lock(&session.pulse).begin(Instant::now());
+        lock(&session.pulse).begin(self.offline.load(Ordering::SeqCst), Instant::now());
+        self.release_held(session);
         session.began.notify_one();
+        self.network_wanted.notify_one();
         lock(&session.overlaps).seen.clear();
         state.private_thinking = false;
         state.edit_turn = Some(audit);
