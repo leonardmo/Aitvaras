@@ -25,6 +25,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 const MAX_TRIES: u32 = 3;
 const GAVE_UP: &str =
     "The connection was lost, and three tries to continue didn't work. Open the chat to go on.";
+const BACKGROUND: &str = "The connection was lost while a command runs in the background. \
+    Continuing would end it. Open the chat to decide.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum News {
@@ -110,6 +112,8 @@ impl Outage {
     /// Whether the outage may be why a turn failed just now.
     pub(super) fn explains(&self, failure: FailureKind) -> bool {
         match failure {
+            // After the last try only the user goes on.
+            _ if self.gave_up => false,
             // The CLI may not say what kept the provider away.
             FailureKind::Provider => self.offline.is_some(),
             FailureKind::Offline => self.offline.is_some() || self.owed.is_some(),
@@ -187,9 +191,11 @@ impl ChatService {
     fn look_at_network(self: &Arc<Self>, sessions: &[Arc<Session>], news: Option<News>) {
         let (now, after) = (Instant::now(), self.reconnect_after());
         for session in sessions {
-            let (last_sign, last_answer) = session
-                .agent()
+            let agent = session.agent();
+            let (last_sign, last_answer) = agent
+                .as_ref()
                 .map_or((None, None), |a| (a.last_sign(), a.last_answer()));
+            let background = agent.is_some_and(|agent| agent.works_in_background());
             let busy = super::pulse::busy(&lock(&session.live));
             let (step, open) = {
                 let mut pulse = lock(&session.pulse);
@@ -200,7 +206,11 @@ impl ChatService {
                 if let Some(news) = news.or(back.then_some(News::Changed)) {
                     pulse.outage.news(news, now);
                 }
-                let step = pulse.reconnect(busy, after, now);
+                let mut step = pulse.reconnect(busy, after, now);
+                // The restart ends the process, and that work with it.
+                if background && step == Step::Restart {
+                    step = Step::GiveUp;
+                }
                 if step == Step::GiveUp {
                     pulse.give_up();
                 }
@@ -225,8 +235,9 @@ impl ChatService {
                 }
                 Step::GiveUp => {
                     self.release_held(&session);
+                    let body = if background { BACKGROUND } else { GAVE_UP };
                     self.runtime
-                        .spawn(async move { service.say_gave_up(&session).await });
+                        .spawn(async move { service.say_gave_up(&session, body).await });
                 }
             }
         }
@@ -241,14 +252,19 @@ impl ChatService {
         let Some(network) = self.network.get().filter(|_| session.needs_network()) else {
             return false;
         };
-        let answer = session.agent().and_then(|agent| agent.last_answer());
+        let agent = session.agent();
+        if agent.as_ref().is_some_and(|a| a.works_in_background()) {
+            return false;
+        }
+        let answer = agent.and_then(|agent| agent.last_answer());
         let mut pulse = lock(&session.pulse);
         pulse.answered(answer);
         // The CLI may be faster than the next look.
         if pulse.outage.offline.is_none() && network.route().is_none() {
             pulse.outage.news(News::Lost, Instant::now());
         }
-        !pulse.outage.stopped && pulse.outage.explains(*failure)
+        // A call that goes on without its turn is background work, too.
+        !pulse.outage.stopped && !pulse.runs_call() && pulse.outage.explains(*failure)
     }
 
     pub(super) async fn hold_failed(&self, session: &Session, opened: Option<u64>) {
@@ -288,11 +304,13 @@ impl ChatService {
         let Some(_done) = Stopping::begin(session) else {
             return;
         };
+        let background = session.agent().is_some_and(|a| a.works_in_background());
         {
             let busy = super::pulse::busy(&lock(&session.live));
             let mut pulse = lock(&session.pulse);
             // Something may have come while this waited for its turn.
-            if pulse.reconnect(busy, self.reconnect_after(), Instant::now()) != Step::Restart {
+            let step = pulse.reconnect(busy, self.reconnect_after(), Instant::now());
+            if step != Step::Restart || background {
                 return;
             }
             pulse.outage.tries += 1;
@@ -339,14 +357,14 @@ impl ChatService {
         self.release_held(session);
     }
 
-    async fn say_gave_up(&self, session: &Session) {
+    async fn say_gave_up(&self, session: &Session, body: &str) {
         let Ok(record) = self.record(session.chat).await else {
             return;
         };
         self.engine.notify(Notification {
             id: format!("stuck-{}", session.chat),
             title: record.title,
-            body: GAVE_UP.into(),
+            body: body.into(),
             kind: NotificationKind::Notice,
             chat: Some(session.chat),
             silent: false,
@@ -416,6 +434,7 @@ mod tests {
         outage.gave_up = true;
         outage.news(News::Changed, at(100));
         assert_eq!(step(&outage, 900), Step::Nothing, "the user's turn");
+        assert!(!outage.explains(FailureKind::Offline), "also when it fails");
         outage.answered(at(901));
         assert_eq!((outage.tries, outage.gave_up), (0, false));
     }

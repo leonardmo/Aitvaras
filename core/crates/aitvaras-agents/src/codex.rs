@@ -1448,7 +1448,8 @@ impl Protocol for CodexProtocol {
             "item/started" => item != Some("userMessage"),
             // A command's end is the CLI's own news.
             "item/completed" => matches!(item, Some("agentMessage" | "reasoning" | "plan")),
-            "account/rateLimits/updated" | "thread/tokenUsage/updated" => true,
+            // Not the token usage: a resumed thread repeats its last one.
+            "account/rateLimits/updated" => true,
             method => {
                 method.starts_with("item/agentMessage/") || method.starts_with("item/reasoning/")
             }
@@ -1892,6 +1893,8 @@ mod tests {
         assert!(!is_answer("item/started", "userMessage"));
         assert!(!is_answer("item/completed", "commandExecution"));
         assert!(!is_answer("turn/started", ""));
+        // The CLI repeats it from its history when a thread is resumed.
+        assert!(!is_answer("thread/tokenUsage/updated", ""));
         assert!(!is_answer("error", ""));
     }
 }

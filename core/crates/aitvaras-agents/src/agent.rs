@@ -134,6 +134,11 @@ pub trait Agent: Send + Sync {
     fn last_answer(&self) -> Option<tokio::time::Instant> {
         None
     }
+    /// Whether commands or subagents go on without their call. They end with
+    /// the process.
+    fn works_in_background(&self) -> bool {
+        false
+    }
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError>;
     async fn interrupt(&self) -> Result<(), AgentError>;
     /// Native compaction. Agents without it return

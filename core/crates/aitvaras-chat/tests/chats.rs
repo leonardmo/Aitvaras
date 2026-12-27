@@ -3722,6 +3722,37 @@ async fn a_command_and_a_card_are_waited_for() {
     until_sent(&s, &fake, 2).await;
 }
 
+/// The restart would end a command in the background with the process, so
+/// the user decides.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_in_the_background_is_never_ended_by_itself() {
+    let (s, fake, chat, network) = outage_chat().await;
+    let agent = fake.latest();
+    agent.background.store(true, Ordering::SeqCst);
+    network.outage().await;
+    until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+    s.wait_until("the notification", |s| (!said(s).is_empty()).then_some(()))
+        .await;
+    assert!(said(&s)[0].contains("background"), "{:?}", said(&s));
+    tokio::time::sleep(WINDOW * 3).await;
+    assert_eq!(fake.launched(), 1);
+    assert!(!agent.shut_down.load(Ordering::SeqCst));
+    assert_eq!(said(&s).len(), 1);
+
+    // Nor when its turn failed.
+    let (s, fake, chat, network) = outage_chat().await;
+    let agent = fake.latest();
+    agent.background.store(true, Ordering::SeqCst);
+    network.set(0);
+    agent.emit(turn_ended(TurnOutcome::Failed(FailureKind::Provider)));
+    s.finish_turn(chat, None).await;
+    network.set(1);
+    tokio::time::sleep(WINDOW * 3).await;
+    assert!(!s.service.live(chat).continues);
+    assert_eq!(fake.launched(), 1);
+    assert!(!agent.shut_down.load(Ordering::SeqCst));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_message_the_agent_never_took_is_sent_again() {
     let fake = Arc::new(FakeLauncher::default());
@@ -3826,6 +3857,21 @@ async fn after_three_failed_tries_the_button_shows_once() {
     s.service.stop_and_continue(chat).await.unwrap();
     until_sent(&s, &fake, 5).await;
     assert_eq!(stuck(&s, chat), None);
+
+    // Another outage after the last try promises nothing.
+    let (s, fake, chat, network) = outage_chat().await;
+    network.outage().await;
+    until_stuck(&s, chat, Some(StuckKind::Silent)).await;
+    network.set(0);
+    tokio::time::sleep(WINDOW * 2).await;
+    assert_eq!(stuck(&s, chat), Some(StuckKind::Silent), "the button stays");
+    fake.latest()
+        .emit(turn_ended(TurnOutcome::Failed(FailureKind::Provider)));
+    assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Failed);
+    network.set(1);
+    tokio::time::sleep(WINDOW * 3).await;
+    assert!(!s.service.live(chat).continues);
+    assert_eq!(fake.launched(), 4);
 }
 
 /// A CLI that gives up while the device is offline ends its turn.

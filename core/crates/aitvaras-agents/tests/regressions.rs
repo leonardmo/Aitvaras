@@ -1021,3 +1021,45 @@ async fn codex_reasoning_headings_stay_apart() {
     }
     assert_eq!(thinking, "**Reading**\n**Checking**\n**Fixing**");
 }
+
+/// What Codex tells about a resumed thread comes from its own history: no
+/// answer from the provider yet (chat.md, "After a network outage").
+#[tokio::test(start_paused = true)]
+async fn a_resumed_codex_thread_is_no_answer() {
+    use aitvaras_testkit::fixture::{Entry, Fixture};
+
+    let mut fixture = Fixture::named("codex", "resume");
+    let sends = |entry: &Entry, method: &str| matches!(entry, Entry::Send(frame) if frame["method"] == method);
+    let second = fixture
+        .entries
+        .iter()
+        .rposition(|entry| sends(entry, "initialize"))
+        .unwrap();
+    fixture.entries.drain(..second);
+    let turn = fixture
+        .entries
+        .iter()
+        .position(|entry| sends(entry, "turn/start"))
+        .unwrap();
+    fixture.entries.truncate(turn);
+    assert!(fixture.entries.iter().any(
+        |entry| matches!(entry, Entry::Recv(frame) if frame["method"] == "thread/tokenUsage/updated")
+    ));
+    let (session, policy) = fixture
+        .entries
+        .iter()
+        .find_map(|entry| match entry {
+            Entry::Send(frame) if frame["method"] == "thread/resume" => {
+                Some(frame["params"]["threadId"].as_str().unwrap().to_owned())
+            }
+            _ => None,
+        })
+        .map(|session| (session, scenario::find(Codex, "resume").unwrap().policy))
+        .unwrap();
+    let (agent, replay) = common::adapter(Codex, &fixture, policy, &[]);
+    agent.start(SessionStart::Resume { session }).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    assert_eq!(replay.problems(), Vec::<String>::new());
+    assert!(agent.last_sign().is_some());
+    assert!(agent.last_answer().is_none());
+}

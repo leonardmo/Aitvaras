@@ -697,6 +697,10 @@ impl Agent for ClaudeAdapter {
         self.link.last_answer()
     }
 
+    fn works_in_background(&self) -> bool {
+        self.link.with(|p| !p.tasks.is_empty())
+    }
+
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
         let pending = self
             .link
@@ -856,6 +860,11 @@ struct ClaudeProtocol {
     streaming_message: Option<String>,
     local_command: Option<LocalCommand>,
     last_wake: Option<WakeReason>,
+    /// Commands and subagents that run, by their call, and whether they
+    /// started in the background.
+    tasks: HashMap<String, bool>,
+    /// The CLI says when they start and end.
+    tells_tasks: bool,
     refused: bool,
     lockdown: bool,
     /// Origins of the CLI's MCP servers, from `mcp_status` at start.
@@ -1042,7 +1051,19 @@ impl ClaudeProtocol {
                     tokens_before: metadata["pre_tokens"].as_u64(),
                 });
             }
-            Some("task_notification") => self.last_wake = Some(WakeReason::BackgroundTask),
+            Some("task_started") => {
+                self.tells_tasks = true;
+                if let Some(task) = task_of(frame) {
+                    let background = frame["is_backgrounded"] == true;
+                    self.tasks.insert(task.to_owned(), background);
+                }
+            }
+            Some("task_notification") => {
+                self.last_wake = Some(WakeReason::BackgroundTask);
+                if let Some(task) = task_of(frame) {
+                    self.tasks.remove(task);
+                }
+            }
             _ => {
                 if let Some(output) = local_output(frame) {
                     self.command_output(output, out);
@@ -1294,6 +1315,7 @@ impl ClaudeProtocol {
                 None if block["is_error"] == true => ToolStatus::Failed,
                 None => ToolStatus::Succeeded,
             };
+            self.task_answered(call, &block["content"].to_string());
             if let Some(turn) = &mut self.turn {
                 turn.after_tool = true;
             }
@@ -1308,6 +1330,17 @@ impl ClaudeProtocol {
             // reason for an autonomous turn, never a user bubble.
             self.last_wake = Some(reason);
             self.ensure_turn(Some(reason), out);
+        }
+    }
+
+    /// The call is over, its work maybe not.
+    fn task_answered(&mut self, call: &str, output: &str) {
+        if !self.tells_tasks && runs_on(output) {
+            self.tasks.insert(call.to_owned(), true);
+        } else if self.tasks.get(call) == Some(&false)
+            && !output.to_lowercase().contains("background")
+        {
+            self.tasks.remove(call);
         }
     }
 
@@ -1747,6 +1780,24 @@ fn questions(value: &Value) -> Option<Vec<Question>> {
     (!questions.is_empty()).then_some(questions)
 }
 
+/// What a `task_…` frame is about: its call, or its own id without one.
+fn task_of(frame: &Value) -> Option<&str> {
+    frame["tool_use_id"].as_str().or(frame["task_id"].as_str())
+}
+
+/// Claude Code says so when a command goes on in the background: asked to,
+/// at its timeout, or sent there by the user. The call then succeeded,
+/// whatever the command does.
+pub fn runs_on(output: &str) -> bool {
+    [
+        "running in background with ID: ",
+        "backgrounded by user with ID: ",
+        "moved to the background (ID: ",
+    ]
+    .iter()
+    .any(|said| output.contains(said))
+}
+
 fn injected_reason(content: &Value) -> Option<WakeReason> {
     let text = message_text(content)?.to_lowercase();
     if text.contains("<task-notification>") {
@@ -1966,6 +2017,39 @@ mod edit_checks {
             }
             (path == "file").then(|| self.0.to_owned())
         }
+    }
+
+    #[test]
+    fn work_in_the_background_lasts_until_the_cli_says_it_ended() {
+        let system = |subtype: &str, background: bool| {
+            json!({ "type": "system", "subtype": subtype, "task_id": "t1",
+                "tool_use_id": "c1", "is_backgrounded": background })
+        };
+        let result = |text: &str| {
+            json!({ "type": "user", "message": { "role": "user", "content": [
+                { "type": "tool_result", "tool_use_id": "c1", "content": text }] } })
+        };
+        let moved = "Command exceeded its 120s timeout and was moved to the background (ID: b1).";
+        let runs = |frames: &[Value]| {
+            let mut protocol = ClaudeProtocol::default();
+            for frame in frames {
+                protocol.on_frame(frame.clone(), &mut Out::default());
+            }
+            !protocol.tasks.is_empty()
+        };
+        let (started, ended) = (
+            system("task_started", false),
+            system("task_notification", false),
+        );
+        assert!(runs(&[started.clone(), result(moved)]));
+        assert!(!runs(&[started.clone(), result(moved), ended.clone()]));
+        assert!(runs(&[system("task_started", true), result("Started")]));
+        // In the foreground, with and without word of its end.
+        assert!(!runs(&[started.clone(), ended.clone(), result("ok")]));
+        assert!(!runs(&[started, result("ok")]));
+        // A CLI that doesn't tell when they start.
+        assert!(runs(&[result(moved)]));
+        assert!(!runs(&[result(moved), ended]));
     }
 
     #[tokio::test]

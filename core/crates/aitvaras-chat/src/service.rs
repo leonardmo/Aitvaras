@@ -1294,8 +1294,22 @@ impl ChatService {
     /// shows the note as a system row; the turn runs like any other, in the
     /// chat's mode and under the same policy. Refused while a turn runs.
     pub async fn send_note(self: &Arc<Self>, chat: ChatId, note: &str) -> Result<(), ChatError> {
+        self.note_unless(chat, note, None).await
+    }
+
+    /// `unless_stopped`: see [`TurnStart::unless_stopped`].
+    async fn note_unless(
+        self: &Arc<Self>,
+        chat: ChatId,
+        note: &str,
+        unless_stopped: Option<i64>,
+    ) -> Result<(), ChatError> {
         let note = validate(note)?;
-        self.start_turn(chat, note, Opening::Note, TurnStart::default(), false)
+        let start = TurnStart {
+            unless_stopped,
+            ..TurnStart::default()
+        };
+        self.start_turn(chat, note, Opening::Note, start, false)
             .await
             .map(|_| ())
     }

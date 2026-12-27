@@ -178,6 +178,10 @@ impl Pulse {
         busy || self.compacting || !self.calls.is_empty()
     }
 
+    pub(super) fn runs_call(&self) -> bool {
+        !self.calls.is_empty()
+    }
+
     /// What an outage asks for now.
     pub(super) fn reconnect(&mut self, busy: bool, after: Duration, now: Instant) -> Step {
         if self.life.is_some() && self.waits(busy) {
@@ -195,9 +199,9 @@ impl Pulse {
     }
 
     /// Since when the turn is silent in an outage. A few seconds pass first:
-    /// what was on its way still comes.
+    /// what was on its way still comes. `None` when only the user goes on.
     fn offline(&self, busy: bool, after: Duration, now: Instant) -> Option<Instant> {
-        let since = self.outage.offline?;
+        let since = self.outage.offline.filter(|_| !self.outage.gave_up)?;
         let quiet = now.saturating_duration_since(since.max(self.life?));
         (!self.waits(busy) && quiet >= after / 4).then_some(since)
     }
@@ -278,7 +282,9 @@ impl ChatService {
             let mut pulse = lock(&session.pulse);
             pulse.sign(agent.last_sign());
             pulse.answered(agent.last_answer());
-            let offline = pulse.offline(busy, self.reconnect_after(), now);
+            let offline = pulse
+                .offline(busy, self.reconnect_after(), now)
+                .filter(|_| !agent.works_in_background());
             let found = match offline {
                 Some(since) => Some((StuckKind::Offline, since)),
                 None => pulse.stuck(busy, after, now),
@@ -394,10 +400,20 @@ impl ChatService {
         // The old agent's summary for the new one: asks for it again. The
         // user's waiting message stays behind it.
         if summarizes {
-            return self
-                .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
-                .await
-                .map(|_| ());
+            let stop = if lost {
+                self.last_stop(chat).await?
+            } else {
+                None
+            };
+            let answer = HandoverAnswer::Send(Choice::Summarize);
+            let asked = self.answer_handover_unless(chat, answer, Some(ours)).await;
+            // The user's Stop meanwhile keeps its row.
+            if let Some(stop) = stop
+                && self.record(chat).await?.stop_revision == ours
+            {
+                self.restate_stop(session, stop, asked.is_ok()).await;
+            }
+            return asked.map(|_| ());
         }
         let went_on = self.go_on(session, opened, ours, lost).await;
         if lost {
@@ -457,6 +473,15 @@ impl ChatService {
         }
     }
 
+    /// A chat that shows a card for the user after its turn, such as a
+    /// handover's, is active without one.
+    async fn turn_is_open(&self, session: &Session) -> Result<bool, ChatError> {
+        Ok(match self.record(session.chat).await?.status {
+            ChatStatus::NeedsYou => session.state.lock().await.edit_turn.is_some(),
+            status => status.is_active(),
+        })
+    }
+
     /// Ends the turn and its process, whether the CLI answers or not.
     async fn end_with_process(
         self: &Arc<Self>,
@@ -481,7 +506,7 @@ impl ChatService {
                 Ok(stopped) => stopped?,
                 Err(error) => return Err(ChatError::Invalid(Caught::from(error).to_string())),
             }
-            while self.record(chat).await?.status.is_active() {
+            while self.turn_is_open(session).await? {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             Ok(())
@@ -498,7 +523,7 @@ impl ChatService {
                 return Ok(());
             }
             self.detach(session).await;
-            if self.record(chat).await?.status.is_active() {
+            if self.turn_is_open(session).await? {
                 self.end_turn(
                     session,
                     Some(Marker::Stopped(TurnOutcome::Interrupted)),
