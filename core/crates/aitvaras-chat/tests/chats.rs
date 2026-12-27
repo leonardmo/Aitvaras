@@ -2005,7 +2005,7 @@ async fn a_shell_in_a_project_below_the_data_volume_does_not_look_outside() {
 /// `stored` is how the project names its folder.
 async fn moves_a_shell(stored: impl Fn(&Path) -> PathBuf) {
     use aitvaras_agents::ToolStatus;
-    use aitvaras_model::CommandWarning::{self, OutsideProject};
+    use aitvaras_model::CommandWarning::{self, OutsideProject, Unclear};
     use serde_json::json;
 
     let fake = Arc::new(FakeLauncher::default());
@@ -2029,7 +2029,10 @@ async fn moves_a_shell(stored: impl Fn(&Path) -> PathBuf) {
     let back = format!("cd {}", root.display());
     // Out of the temporary folder the test runs in, which is free to use.
     let up = "cat ../../../../../../../../../../../../../../../../../../../../etc/x";
-    let table: [(&str, &[CommandWarning]); 9] = [
+    let table: [(&str, &[CommandWarning]); 11] = [
+        (up, &[OutsideProject]),
+        // Hard to read, but it goes nowhere.
+        ("make 2>/dev/null test", &[Unclear]),
         (up, &[OutsideProject]),
         ("cd src && ls", &[]),
         (up, &[]),

@@ -48,6 +48,24 @@ pub(crate) fn problem(error: &(dyn Error + 'static), sent: Sent) -> ConnectProbl
     ConnectProblem::Protocol
 }
 
+/// Whether the answer was longer than the MCP library reads at once.
+pub(crate) fn is_too_large(error: &(dyn Error + 'static)) -> bool {
+    let mut next = Some(error);
+    while let Some(error) = next {
+        if matches!(
+            error.downcast_ref(),
+            Some(ServiceError::ResponseTooLarge { .. })
+        ) || matches!(
+            error.downcast_ref::<StreamableHttpError<reqwest::Error>>(),
+            Some(StreamableHttpError::ResponseBodyTooLarge { .. })
+        ) {
+            return true;
+        }
+        next = error.source();
+    }
+    false
+}
+
 fn known(error: &(dyn Error + 'static), sent: Sent) -> Option<ConnectProblem> {
     if error.is::<AuthRequiredError>() {
         return Some(refused(401, sent));
@@ -88,7 +106,6 @@ fn known(error: &(dyn Error + 'static), sent: Sent) -> Option<ConnectProblem> {
     match error.downcast_ref()? {
         ServiceError::McpError(_) => Some(ConnectProblem::Error),
         ServiceError::Timeout { .. } => Some(ConnectProblem::Timeout),
-        ServiceError::ListPaginationExceeded { .. } => Some(ConnectProblem::TooManyTools),
         _ => None,
     }
 }

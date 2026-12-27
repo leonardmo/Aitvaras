@@ -393,6 +393,126 @@ async fn a_server_without_a_sign_in_connects_at_once() {
     assert!(s.told().await.contains("tracker"));
 }
 
+/// Real servers have more than 100. Past the limit, and with a list that
+/// never ends, the card says why, in Aitvaras's own words.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_may_have_up_to_1000_tools() {
+    const TOO_MANY: &str = "The server has more than 1,000 tools.";
+    const BROKEN: &str = "The server's answer doesn't follow the MCP protocol.";
+    for (more, endless, wanted) in [
+        (100, None, Ok(101)),
+        (999, None, Ok(1000)),
+        (1000, None, Err(TOO_MANY)),
+        (0, Some(100), Err(TOO_MANY)),
+        (0, Some(1), Err(TOO_MANY)),
+        (0, Some(0), Err(BROKEN)),
+    ] {
+        let s = setup().await;
+        s.world.change(|b| {
+            b.valid = vec![String::new()];
+            b.more_tools = more;
+            b.endless = endless;
+        });
+        let card = s.propose(&[], &[]).await;
+        s.connect(&card).await;
+        let status = if wanted.is_ok() { "enabled" } else { "failed" };
+        s.until_server(status, |server| server.status == status)
+            .await;
+        let server = s.server();
+        assert_eq!(
+            server.problem.map_or(Ok(server.tools.len()), Err),
+            wanted.map_err(Into::into)
+        );
+        if let Err(why) = wanted {
+            // The entry follows the card.
+            until(s.core.store(), why, || s.logged().contains(why)).await;
+            continue;
+        }
+        // Another device gets the whole card in one message.
+        let size = serde_json::to_vec(&s.card()).unwrap().len();
+        assert!(size < aitvaras_mesh::MAX_MESSAGE_BYTES / 4, "{size}");
+        let id = server.id.parse().unwrap();
+        let marks = s.core.store().read(|c| mcp::tool_marks(c, id)).unwrap();
+        assert_eq!(marks.len(), wanted.unwrap(), "every tool has its mark");
+    }
+}
+
+/// A few tools can hold a lot of text, on many pages or on one, and so can
+/// the pages' cursors.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_with_too_much_text_is_refused() {
+    for (long, endless, cursors, status) in [
+        (8 * 1024, None, 0, "enabled"),
+        (64 * 1024, None, 0, "failed"),
+        (64 * 1024, Some(300), 0, "failed"),
+        (0, Some(0), 1 << 20, "failed"),
+    ] {
+        let s = setup().await;
+        s.world.change(|b| {
+            b.valid = vec![String::new()];
+            b.more_tools = 400;
+            b.long_tools = long;
+            b.endless = endless;
+            b.long_cursors = cursors;
+        });
+        let card = s.propose(&[], &[]).await;
+        s.connect(&card).await;
+        s.until_server(status, |server| server.status == status)
+            .await;
+        if status == "failed" {
+            assert_eq!(
+                s.server().problem.unwrap(),
+                "The server's list of tools is too long to read."
+            );
+        }
+    }
+}
+
+/// Attack: a tool's text that holds the user's token never reaches the card
+/// or an agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_shows_the_token_is_left_out() {
+    let s = setup().await;
+    s.world.change(|b| b.token_in_list = true);
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    come_back(&s.world.sign_in_on(&s.page().await)).await;
+    s.until_server("connected", |server| server.status == "enabled")
+        .await;
+    assert!(s.server().tools.is_empty());
+}
+
+/// Settings counts the same way.
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_has_the_same_limit() {
+    let s = setup().await;
+    s.world.change(|b| {
+        b.valid = vec![String::new()];
+        b.more_tools = 999;
+    });
+    let server = s.core.add_mcp_server(McpServerInput {
+        name: "tracker".into(),
+        kind: McpServerKind::Http,
+        target: s.world.url(),
+        args: vec![],
+        settings: vec![],
+        runs_locally_only: false,
+        all_projects: true,
+    });
+    let server = server.await.unwrap();
+    let connect = || s.core.connect_mcp_server(&server);
+    let connected = McpConnection::Connected { tools: 1000 };
+    assert_eq!(connect().await.unwrap(), connected);
+    s.world.change(|b| b.more_tools = 1000);
+    assert_eq!(
+        connect().await.unwrap(),
+        McpConnection::Failed {
+            problem: "The server has more than 1,000 tools.".into(),
+            has_key: false
+        }
+    );
+}
+
 /// Only a command needs the project's folder.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_without_a_folder_can_connect_one() {
@@ -708,6 +828,48 @@ async fn a_command_waits_for_a_look_at_its_tools() {
     assert_eq!(s.server().status, "ready");
     assert_eq!(s.server().tools.len(), 1);
     assert_eq!(s.agent().await.sent().len(), 1, "no note to the agent");
+}
+
+/// The same for a command. One that gives the same page again and again
+/// doesn't have too many tools.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commands_long_list_says_why() {
+    let long = "x".repeat(20 << 20);
+    for (count, text, next, wanted) in [
+        (1001, "Looks.", "", "The server has more than 1,000 tools."),
+        (
+            1,
+            &long,
+            "",
+            "The server's list of tools is too long to read.",
+        ),
+        (
+            10,
+            "Looks.",
+            r#","nextCursor":"again""#,
+            "The server's answer doesn't follow the MCP protocol.",
+        ),
+    ] {
+        let s = setup().await;
+        let script = s.dir.path().join("server.sh");
+        let look = r#"{"name":"look","description":"Looks.","inputSchema":{"type":"object"}}"#;
+        let tool = look.replace("Looks.", text);
+        let page = format!("{}]{next}", vec![tool; count].join(","));
+        std::fs::write(&script, COMMAND.replace(&format!("{look}]"), &page)).unwrap();
+        let mut change = add(String::new(), vec![]);
+        if let ChangeRequest::AddMcpServer { transport, .. } = &mut change {
+            *transport = Transport::Stdio {
+                command: "/bin/sh".into(),
+                args: vec![script.to_string_lossy().into()],
+                environment: vec![],
+            };
+        }
+        let card = s.stage("turn", change).await;
+        s.connect(&card).await;
+        s.until_server("tried", |server| server.status == "failed")
+            .await;
+        assert_eq!(s.server().problem.unwrap(), wanted);
+    }
 }
 
 /// The least an MCP server on standard input and output says.
