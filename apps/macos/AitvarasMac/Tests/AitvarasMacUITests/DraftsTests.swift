@@ -291,6 +291,13 @@ final class DraftsTests: XCTestCase {
         try parent(on: .claudeCode, "opus")
         XCTAssertEqual(draft.pick.choice?.agent, .pi)
         XCTAssertEqual(draft.pick.choice?.model, "server/a")
+        // Also while the parent's device is away and only its copy is here.
+        var away = try XCTUnwrap(session.chats.rows.first { $0.id == id })
+        (away.id, away.agent, away.model) = ("away", .pi, "server/b")
+        session.mirrors.apply([.reset(chats: [MirroredChat(chat: away, owner: "laptop", ownerName: "Laptop", branch: nil)])])
+        let other = session.drafts[.newSubchat(parent: "away")]
+        other.text = "Private notes"
+        XCTAssertEqual(session.drafts.kept(other).choice?.model, "server/b")
         await session.close()
     }
 

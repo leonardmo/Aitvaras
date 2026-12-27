@@ -771,8 +771,17 @@ public final class AppSession {
     func keptPick(_ draft: Draft) -> NewChatPick {
         if case .newSubchat(let id) = draft.place {
             guard draft.pick.choice == nil, draft.hasText || !draft.staged.isEmpty, let parent = find(chat: id),
-                  parent.chat.agent == .pi, case .chat(_, let place) = parent.selection
+                  parent.chat.agent == .pi
             else { return draft.pick }
+            // A copy stands for the chat on its own device, which is away.
+            let place: Place
+            if case .chat(_, let on) = parent.selection {
+                place = on
+            } else if let copy = mirror(id) {
+                place = .device(copy.owner)
+            } else {
+                return draft.pick
+            }
             var pick = draft.pick
             pick.pick(Self.subchatChoice(of: parent.chat), on: place)
             return pick

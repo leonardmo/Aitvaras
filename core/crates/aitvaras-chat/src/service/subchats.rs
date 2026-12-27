@@ -207,6 +207,7 @@ pub(super) fn store_turn_end(
     subchats::close_asks(ctx, chat, Some(AskKind::Question))?;
     if let Some(report) = report {
         let theirs = whose_turn(ctx, chat, report)?;
+        let wakes = theirs && report.outcome != Outcome::UsageLimit;
         if report.held {
             let (outcome, text) = match report.outcome {
                 // To go on with it, not by the user.
@@ -216,12 +217,11 @@ pub(super) fn store_turn_end(
                 ),
                 outcome => (outcome, report.text.clone()),
             };
-            subchats::hold_report(ctx, chat, outcome, text, theirs)?;
+            subchats::hold_report(ctx, chat, outcome, text, wakes)?;
         } else if report.outcome == Outcome::Stopped {
             subchats::report_end(ctx, chat, Outcome::Stopped)?;
             subchats::answered(ctx, chat)?;
         } else {
-            let wakes = theirs && report.outcome != Outcome::UsageLimit;
             subchats::report(ctx, chat, report.outcome, report.text.clone(), wakes)?;
             if wakes {
                 subchats::answered(ctx, chat)?;

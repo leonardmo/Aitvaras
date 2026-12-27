@@ -810,3 +810,30 @@ async fn a_failure_during_our_own_restart_isnt_reported() {
     let ends: Vec<_> = p.reports().iter().map(outcome).collect();
     assert_eq!(ends, [Some(Outcome::Finished)]);
 }
+
+/// The hung agent answers "Stop and continue" with a usage limit, which
+/// doesn't wake the parent there either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_usage_limit_during_stop_and_continue_doesnt_wake_the_parent() {
+    let p = pair(Mode::Ask).await;
+    p.s.service.set_quiet_after(Duration::from_millis(200));
+    p.agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: "a".into(),
+    });
+    poll("silence", || p.s.service.live(p.child).stuck.is_some()).await;
+    p.agent.hangs_interrupt.store(true, SeqCst);
+    let (service, child) = (p.s.service.clone(), p.child);
+    let call = tokio::spawn(async move { service.stop_and_continue(child).await });
+    poll("our stop", || p.agent.interrupted.load(SeqCst)).await;
+    p.ends(TurnOutcome::UsageLimit { resets_at: None }).await;
+    call.await.unwrap().unwrap();
+    let mut all: Vec<_> = p
+        .reports()
+        .iter()
+        .map(|message| (outcome(message), message.draft.kind))
+        .collect();
+    // That it was silent may have been said before.
+    all.retain(|(outcome, _)| *outcome != Some(Outcome::Silent));
+    assert_eq!(all, [(Some(Outcome::UsageLimit), Kind::Info)]);
+}

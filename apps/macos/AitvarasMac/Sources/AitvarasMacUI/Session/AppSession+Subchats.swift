@@ -117,8 +117,10 @@ extension AppSession {
             agent: parent.agent ?? .claudeCode, model: parent.model, effort: parent.effort, account: parent.account)
     }
 
-    /// The mode it starts in: its parent's, though never Full access.
-    static func subchatMode(of parent: ChatSummary, agent: ChatAgent) -> ChatMode {
+    /// The mode it starts in: the `picked` one if its parent still allows it,
+    /// else its parent's, though never Full access.
+    static func subchatMode(of parent: ChatSummary, agent: ChatAgent, picked: ChatMode? = nil) -> ChatMode {
+        if let picked, picked == .ask || picked == .auto && parent.mode != .ask { return picked }
         guard parent.mode == .fullAccess else { return parent.mode }
         // No reviewer reads along on a local model.
         return agent == .pi ? .ask : .auto

@@ -559,7 +559,8 @@ issues from that app that are still wanted.
 
 What is written and not sent yet belongs to its chat, with its attached files.
 
-- **One per chat**, and one per project for a new chat. Switching away keeps
+- **One per chat**, one per project for a new chat, and one per chat for a new
+  subchat of it. Switching away keeps
   it, switching back shows it again; a chat without one has an empty field.
   A chat's copy from another device and the chat itself share one, and a
   chat that moves keeps it.
@@ -575,7 +576,7 @@ What is written and not sent yet belongs to its chat, with its attached files.
   in a copy, moved along with a chat or logged. (Syncing them is a later
   idea.)
 - **Archiving** a chat keeps its draft. **Deleting** a chat or project
-  deletes its draft and the draft's files, also when another device deleted
+  deletes its draft, that of its new subchat, and the drafts' files, also when another device deleted
   it, as soon as this one hears of it.
 - The sidebar, on the phone the list of chats, shows a pencil on a chat with a
   draft.

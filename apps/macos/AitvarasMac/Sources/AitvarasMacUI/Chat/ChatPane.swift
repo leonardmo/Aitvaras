@@ -653,7 +653,7 @@ struct Composer: View {
 
     private var selectedMode: ChatMode? {
         if session.openChat != nil { return openSummary?.mode }
-        if let parent { return draftMode?.mode ?? AppSession.subchatMode(of: parent, agent: newChoice.agent) }
+        if let parent { return AppSession.subchatMode(of: parent, agent: newChoice.agent, picked: draftMode?.mode) }
         return draftMode?.mode ?? session.projectMode(in: newChatProject, on: runOn, agent: newChoice.agent)
     }
 
