@@ -419,6 +419,7 @@ impl ChatService {
                 Ok(true)
             })
             .await?;
+        self.follow_children(chat).await;
         drop(sending);
         if cancelled {
             self.kick_queue(chat);
@@ -590,6 +591,7 @@ impl ChatService {
                 Ok(Some(_)) => Ok(Gate::Retry),
             };
         }
+        self.follow_children(chat).await;
         if let Some((text, how)) = made {
             *lock(&session.caught_up) =
                 Some(handover::marker(missed.messages(), &how, &text, &file_text));
@@ -1095,6 +1097,7 @@ impl ChatService {
                 turns::cancel_auto_continue(ctx, chat).map(|_| ())
             })
             .await?;
+        self.follow_children(chat).await;
         drop(sending);
         self.park_idle(chat).await;
         Ok(())

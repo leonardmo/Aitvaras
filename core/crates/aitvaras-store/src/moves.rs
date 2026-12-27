@@ -567,6 +567,7 @@ pub fn own(
         "UPDATE chats SET parent_device = NULL, parent_state = NULL WHERE parent = ?1",
         params![key],
     )?;
+    crate::subchats::follow_all(ctx, chat)?;
     set_state(ctx, id, MoveState::Owned)?;
     // The mirror this device had of the chat is its own chat now.
     crate::mirrors::drop_mirror(ctx, record.chat)?;

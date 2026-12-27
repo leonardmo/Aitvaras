@@ -215,10 +215,15 @@ impl ChatRecord {
     /// The chat as it counts at `now_ms`: the Full access of a subchat's
     /// parent may have ended without a write here.
     pub fn at(mut self, now_ms: u64) -> Self {
-        if let Some(parent) = &self.parent
-            && self.mode != Mode::FullAccess
-        {
-            self.mode = subchats::lower(self.mode, parent.state.mode_at(now_ms));
+        if let Some(parent) = &mut self.parent {
+            let limit = parent.state.mode_at(now_ms);
+            if limit != parent.state.mode {
+                parent.state.mode = limit;
+                (parent.state.until_ms, parent.state.open) = (None, false);
+            }
+            if self.mode != Mode::FullAccess {
+                self.mode = subchats::lower(self.mode, limit);
+            }
         }
         self
     }
@@ -640,7 +645,12 @@ pub fn set_archived(ctx: &mut WriteCtx<'_>, id: ChatId, archived: bool) -> Resul
         return Err(StoreError::NotFound("editable chat"));
     }
     if archived {
-        subchats::report_end(ctx, id, aitvaras_model::conversation::Outcome::Archived)?;
+        subchats::report_end(
+            ctx,
+            id,
+            aitvaras_model::conversation::Outcome::Archived,
+            None,
+        )?;
         subchats::close_asks(ctx, id, None)?;
         subchats::pass_on_open(ctx, id, true)?;
         crate::conversation::close(ctx, id, crate::conversation::End::Archived)?;

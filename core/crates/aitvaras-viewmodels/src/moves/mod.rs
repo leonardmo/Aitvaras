@@ -2129,6 +2129,13 @@ impl Mover {
             .await
             .unwrap_or(false);
         if owned {
+            // Its subchats here go by the chat beside them now.
+            let store = self.store.clone();
+            let moved = tokio::task::spawn_blocking(move || store.read(|c| stored::get(c, id)));
+            if let (Ok(Ok(Some(record))), Ok(core)) = (moved.await, self.core()) {
+                let chat = recovered_as.unwrap_or(record.chat);
+                core.chats().follow_children(chat).await;
+            }
             self.store.announce(Change::Chats);
         }
         owned

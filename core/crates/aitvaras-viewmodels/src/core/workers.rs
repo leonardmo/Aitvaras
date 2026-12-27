@@ -810,6 +810,7 @@ impl Core {
                     current.state = if started {
                         WorkerState::Started
                     } else {
+                        subchats::forget(ctx, offer.worker)?;
                         WorkerState::Failed
                     };
                     workers::replace(ctx, offer.creator, &raw, Some(encode(&current)?))

@@ -25,6 +25,7 @@ use aitvaras_testkit::{FakeTool, ManualClock, RecordingNotifier, SequentialIds};
 use serde_json::json;
 
 struct Setup {
+    clock: Arc<ManualClock>,
     engine: Arc<Engine>,
     store: Store,
     notifier: Arc<RecordingNotifier>,
@@ -36,9 +37,10 @@ struct Setup {
 async fn setup(tools: &[Arc<FakeTool>]) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let ids = SequentialIds::new();
+    let clock = ManualClock::new();
     let store = Store::open(StoreConfig {
         path: dir.path().join("aitvaras.db"),
-        clock: ManualClock::new(),
+        clock: clock.clone(),
         ids: ids.clone(),
         readers: 2,
     })
@@ -52,6 +54,7 @@ async fn setup(tools: &[Arc<FakeTool>]) -> Setup {
     engine.recover().await.unwrap();
     let project = store.write(|ctx| ctx.create_project("P")).await.unwrap().id;
     Setup {
+        clock,
         engine,
         store,
         notifier,
@@ -1853,4 +1856,43 @@ async fn a_panic_with_an_open_card_cancels_it_and_a_late_yes_runs_nothing() {
     let late = engine.approve(card.id, ApprovalScope::Once).await;
     assert!(matches!(late, Err(DecisionError::AlreadyDecided(_))));
     assert_eq!(tool.runs(), 0);
+}
+
+/// Attack: the parent's Full access runs out while its device is away. The
+/// subchat's calls count as made in what comes after it, from that moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subchats_calls_keep_to_the_end_of_its_parents_full_access() {
+    for (after, made_in) in [
+        (Mode::Ask, Mode::FullAccess),
+        (Mode::Ask, Mode::Auto),
+        (Mode::Auto, Mode::FullAccess),
+    ] {
+        // Auto alone lets a reversible write through.
+        let risk = match after {
+            Mode::Auto => Risk::Confirmable,
+            _ => Risk::ReversibleWrite,
+        };
+        let tool = FakeTool::new("files.write", risk);
+        let s = setup(&[tool.clone()]).await;
+        let chat = a_chat();
+        let access = (made_in == Mode::FullAccess).then_some(FullAccess::Open);
+        s.engine.set_full_access(chat, access);
+        let end = s.store.now_ms() + 60_000;
+        s.engine.set_limit(chat, Some((end, after)));
+        if made_in == Mode::FullAccess {
+            let before = s.spawn(s.invocation(), s.in_chat("files.write", chat, made_in));
+            before.await.unwrap().unwrap();
+            assert_eq!(tool.runs(), 1);
+        }
+        let runs = tool.runs();
+        s.clock.advance_ms(60_000);
+        let late = s.spawn(s.invocation(), s.in_chat("files.write", chat, made_in));
+        let card = s.pending_card().await;
+        assert_eq!(tool.runs(), runs, "{after:?} {made_in:?}");
+        s.engine.deny(card.id, None).await.unwrap();
+        assert!(matches!(
+            late.await.unwrap().unwrap(),
+            CallResult::Denied { .. }
+        ));
+    }
 }

@@ -177,18 +177,18 @@ impl Core {
             .read_blocking(subchats::posts)
             .await
             .unwrap_or_default();
-        // One chat gets its words in the order they were written.
+        // One chat gets another's words in the order they were written.
         let mut held = Vec::new();
         for waiting in posts {
-            if held.contains(&waiting.target) {
+            let id = waiting.id;
+            let way = (waiting.source, waiting.target);
+            if held.contains(&way) {
                 continue;
             }
-            let id = waiting.id;
-            let target = waiting.target;
             if self.deliver_post(waiting, away).await {
                 let _ = self.store.write(move |ctx| subchats::posted(ctx, id)).await;
             } else {
-                held.push(target);
+                held.push(way);
             }
         }
     }
@@ -455,10 +455,8 @@ impl Core {
                 self.has_parent(from, *child, *parent, *project, false)
                     .await
             }
-            Word::StopAll { parent, project } => !self
-                .children_for(from, *parent, *project, false)
-                .await
-                .is_empty(),
+            // Stop is on the used device then (D35).
+            Word::StopAll { .. } => false,
         }
     }
 
@@ -588,23 +586,20 @@ impl Core {
         from: DeviceId,
         child: ChatId,
         parent: ChatId,
-        mut state: ParentState,
+        state: ParentState,
     ) -> Result<Heard, String> {
-        // A device that may not use this one gives nothing here Full access.
-        if state.mode == Mode::FullAccess && !crate::access::may_use(&self.store, from).await {
-            state = ParentState {
-                mode: match state.after {
-                    Mode::Auto => Mode::Auto,
-                    _ => Mode::Ask,
-                },
-                until_ms: None,
-                open: false,
-                ..state
-            };
-        }
+        let may = crate::access::may_use(&self.store, from).await;
         let device = from.to_hex();
         self.store
-            .write(move |ctx| subchats::heard(ctx, child, parent, &device, &state))
+            .write(move |ctx| {
+                let known = chats::get(ctx.conn(), child)?.and_then(|record| record.parent);
+                // A device that may not use this one only takes rights away.
+                let state = match known {
+                    Some(known) if !may => known.state.lowered(&state, ctx.now_ms()),
+                    _ => state,
+                };
+                subchats::heard(ctx, child, parent, &device, &state)
+            })
             .await
             .map_err(|_| unavailable())?;
         self.chats.follow_parent(child).await;
@@ -767,6 +762,11 @@ impl Core {
                     if !subchats::is_under(ctx.conn(), child, parent)? {
                         return Err(StoreError::Refused("Not a subchat of this chat"));
                     }
+                    if mirrors::is_deleted(ctx.conn(), child)? {
+                        // Nobody waits for the answer. What the app wrote
+                        // about the end comes behind this one.
+                        return Ok(false);
+                    }
                     if mail::find(ctx.conn(), parent, id)?.is_some() {
                         return Ok(false);
                     }
@@ -822,7 +822,11 @@ impl Core {
             draft: Draft {
                 chat: child,
                 kind: Kind::Request,
-                text: format!("Turned down your configuration proposal {ask}: {reason}"),
+                text: subchats::cut(
+                    &format!("Turned down your configuration proposal {ask}: {reason}"),
+                    aitvaras_model::conversation::TEXT_LIMIT,
+                )
+                .to_owned(),
                 reply_to: None,
                 wake_on_receipt: false,
                 topic: None,

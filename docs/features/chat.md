@@ -968,7 +968,8 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
 A chat can hand parts of its work to **subchats**. A subchat is a chat of its
 own, with its own agent, device and transcript, that stands under its **parent**
 and reports back by itself. The core does all of
-this section; the apps show it from #595's last part on.
+this section except what the Plan toggle adds, which waits for #133; the apps
+show it from #595's last part on.
 
 **Where they stand.** Subchats are indented under their parent in every chat
 list, on every device that shows the chats, copies included
@@ -1018,6 +1019,8 @@ entry to start another.
   Full access travel its end and the mode that comes after it, and the subchat's
   device applies both itself, also while the parent's device sleeps. A mode that
   isn't known, the parent's or the one after Full access, counts as Ask.
+- **A parent on a device that may no longer use the subchat's** (D35) can only
+  take rights from it. It gives none back, and its Stop all doesn't reach it.
 - Grants for a project apply as in every chat of it. Neither chat gets the
   other's title grant, open cards or allowed hosts. Picking Full access in the
   parent answers none of a subchat's cards.
@@ -1055,7 +1058,7 @@ its agent did. No model writes them.
 - Several that wait are read in one turn. A paused or archived parent isn't woken;
   it gets them when it goes on or is back.
 - A turn the user started in the subchat is reported too, but wakes nobody: the
-  user is there.
+  user is there. So is the first turn of a "New subchat"; a brief is the parent's.
 - A report is quoted data (D19). It never counts as the user's word, for the
   parent's agent or for the reviewer (D33).
 

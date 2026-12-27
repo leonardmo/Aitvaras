@@ -7,15 +7,17 @@ mod common;
 use std::sync::Arc;
 
 use aitvaras_agents::{
-    AgentEvent, AgentKind, Answer, FailureKind, RequestId, RequestKind, Role, TurnOutcome,
+    AgentEvent, AgentKind, Answer, FailureKind, RequestId, RequestKind, Role, ToolStatus,
+    TurnOutcome,
 };
 use aitvaras_model::conversation::{Kind, Message, Outcome, Topic};
 use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::chats::ChatStatus;
-use aitvaras_store::subchats::{self, Post};
+use aitvaras_store::subchats::{self, ParentState, Post};
 use aitvaras_testkit::agent::turn_ended;
 use common::{FakeAgent, FakeLauncher, Setup, poll, setup};
 use serde_json::json;
+use uuid::Uuid;
 
 struct Pair {
     s: Setup,
@@ -42,6 +44,10 @@ async fn pair(mode: Mode) -> Pair {
     let child = start(2, "Look").await;
     s.store
         .write(move |ctx| {
+            // Proposed by the parent's agent.
+            let id = child.to_string().replace('-', "");
+            let sql = format!("UPDATE chats SET user_started = 0 WHERE id = x'{id}'");
+            ctx.conn().execute(&sql, ())?;
             subchats::record(ctx, parent, child, None)?;
             subchats::attach(ctx, child, parent, None, None)
         })
@@ -204,4 +210,168 @@ async fn stop_leaves_subchats_running_and_stop_all_ends_them() {
     let reports = p.reports();
     assert_eq!(outcome(&reports[0]), Some(Outcome::Stopped));
     assert_eq!(reports[0].draft.kind, Kind::Info, "it wakes nobody");
+}
+
+/// An idle parent and its running subchat, both in Full access.
+async fn full_pair(open: bool) -> Pair {
+    let p = pair(Mode::Ask).await;
+    p.s.service.set_full_access(p.parent, open).await.unwrap();
+    p.s.service.set_full_access(p.child, open).await.unwrap();
+    p.s.service.stop(p.parent).await.unwrap();
+    poll("the parent stops", || {
+        p.s.chat(p.parent).status == ChatStatus::Stopped
+    })
+    .await;
+    assert_eq!(p.s.chat(p.child).mode, Mode::FullAccess);
+    p
+}
+
+impl Pair {
+    /// The running turn of the subchat asks about its next call.
+    async fn asks_now(&self) {
+        assert_eq!(self.s.chat(self.child).mode, Mode::Ask);
+        assert!(self.s.chat(self.child).status.is_active());
+        self.ask("late");
+        self.s.pending_card().await;
+        assert_eq!(self.allowed("late"), None);
+    }
+
+    async fn move_parent(&self) {
+        let id = Uuid::new_v4();
+        self.s.service.freeze(self.parent, id, "bb").await.unwrap();
+        assert!(self.s.service.commit_move(id, "bb").await.unwrap());
+    }
+}
+
+/// Attack: the parent is deleted while its subchat works in Full access.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_parents_full_access_ends_in_a_running_turn() {
+    let p = full_pair(true).await;
+    p.s.service.delete(p.parent).await.unwrap();
+    p.asks_now().await;
+}
+
+/// Attack: it moves away, and later gets Full access on its new device.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_parents_full_access_ends_in_a_running_turn_for_good() {
+    let p = full_pair(true).await;
+    p.move_parent().await;
+    p.asks_now().await;
+    let (child, parent) = (p.child, p.parent);
+    let state = ParentState {
+        mode: Mode::FullAccess,
+        until_ms: None,
+        open: true,
+        after: Mode::Ask,
+        archived: false,
+        restricted: false,
+    };
+    p.s.store
+        .write(move |ctx| subchats::heard(ctx, child, parent, "bb", &state))
+        .await
+        .unwrap();
+    assert_eq!(p.s.chat(p.child).mode, Mode::Ask, "it came back by itself");
+}
+
+/// Nothing is left for the timer that ends Full access.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_parent_leaves_no_full_access_to_end() {
+    let p = full_pair(false).await;
+    p.move_parent().await;
+    assert_eq!(p.s.service.next_full_access_end().await, None);
+}
+
+/// Attack: the parent goes to Pi, whose Full access is another one (D31).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parent_that_switches_its_agent_takes_full_access_along() {
+    let p = full_pair(true).await;
+    p.s.service
+        .set_agent(p.parent, AgentKind::Pi, "", "")
+        .await
+        .unwrap();
+    assert_eq!(p.s.chat(p.parent).mode, Mode::Ask);
+    p.asks_now().await;
+}
+
+/// A report written while the parent moves goes to its new device.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_during_a_move_follows_the_parent() {
+    let p = full_pair(true).await;
+    let id = Uuid::new_v4();
+    p.s.service.freeze(p.parent, id, "bb").await.unwrap();
+    p.says("Done");
+    p.ends(TurnOutcome::Completed).await;
+    assert!(p.s.service.commit_move(id, "bb").await.unwrap());
+    let posts = p.s.store.read(subchats::posts).unwrap();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].device.as_deref(), Some("bb"));
+}
+
+/// A message that is too long never arrives and holds back the next.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_longest_report_still_fits_a_message() {
+    let p = pair(Mode::Ask).await;
+    for n in 0..20 {
+        let path = format!("/w/{}/{n:02}.rs", "a".repeat(200));
+        p.agent.emit(AgentEvent::ToolStarted {
+            call: format!("c{n}"),
+            name: "Edit".into(),
+            input: json!({ "file_path": path }),
+        });
+        p.agent.emit(AgentEvent::ToolFinished {
+            call: format!("c{n}"),
+            status: ToolStatus::Succeeded,
+            output: json!(""),
+        });
+    }
+    p.says(&"y".repeat(9000));
+    p.ends(TurnOutcome::Completed).await;
+    let report = p.reports().remove(0);
+    assert!(report.draft.text.contains("Changed files"));
+    assert!(report.draft.text.contains("aitvaras_read_project_chat"));
+    assert!(report.draft.valid(report.source));
+}
+
+/// A refused "New subchat" stores nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_new_subchat_leaves_no_chat() {
+    let p = pair(Mode::Ask).await;
+    let parent = p.parent;
+    p.s.store
+        .write(move |ctx| aitvaras_store::restricted::restrict(ctx, parent))
+        .await
+        .unwrap();
+    let options = aitvaras_chat::StartOptions {
+        parent: Some(parent),
+        ..Default::default()
+    };
+    let started =
+        p.s.service
+            .start_chat_with(ProjectId::GENERAL, AgentKind::Claude, "Secret", options)
+            .await;
+    assert!(started.is_err(), "{started:?}");
+    let here = p.s.store.read(move |c| subchats::here(c, parent)).unwrap();
+    assert_eq!(here, [p.child]);
+}
+
+/// The user typed the first message of a "New subchat": they are there, so
+/// its report wakes nobody. A brief is the parent's.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_brief_of_the_parent_wakes_it() {
+    for (by_user, kind) in [(true, Kind::Info), (false, Kind::Request)] {
+        let p = pair(Mode::Ask).await;
+        let child = p.child;
+        p.s.store
+            .write(move |ctx| {
+                let id = child.to_string().replace('-', "");
+                let sql = format!("UPDATE chats SET user_started = {by_user} WHERE id = x'{id}'");
+                ctx.conn().execute(&sql, ())?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        p.says("Done");
+        p.ends(TurnOutcome::Completed).await;
+        assert_eq!(p.reports()[0].draft.kind, kind, "{by_user}");
+    }
 }

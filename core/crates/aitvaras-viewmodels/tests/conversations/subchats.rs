@@ -5,7 +5,7 @@ use super::workers::{card, draft, models, tool, wait_card};
 use super::*;
 use aitvaras_agents::{AgentEvent, Question, QuestionOption, RequestId, RequestKind};
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
-use aitvaras_store::subchats;
+use aitvaras_store::{mirrors, subchats};
 use aitvaras_testkit::FakeAgent;
 use aitvaras_viewmodels::{
     AskTool, ChatMode, QuestionAnswer, SubchatRow, TranscriptItem, WorkerState,
@@ -797,4 +797,164 @@ async fn the_parent_turns_a_proposal_down_or_passes_it_on() {
     let _fresh = there.subscribe_subchats(&f.parent.to_string(), fresh.clone());
     fresh.deliveries.until(|| fresh.get(&id).is_some()).await;
     assert_eq!(fresh.get(&id).unwrap().proposals.len(), 1);
+}
+
+async fn no_longer_used_by_the_mac(f: &Family) {
+    f.server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+}
+
+/// Attack: the parent's device may not use the subchat's any more (D35). It
+/// can lower what its subchat may do, and never raise it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_without_the_yes_only_takes_rights_away() {
+    let f = family().await;
+    let child = f.child;
+    let parent = f.parent;
+    let set = async |peer: &Peer, chat: ChatId, mode: Mode| {
+        let write = peer.core.store();
+        write
+            .write(move |ctx| chats::set_mode(ctx, chat, mode))
+            .await
+            .unwrap();
+    };
+    let known = async |mode: Mode| {
+        eventually("the parent's word", || {
+            let link = record(&f.server, child).parent;
+            link.is_some_and(|parent| parent.state.mode == mode)
+        })
+        .await;
+    };
+    set(&f.mac, parent, Mode::Auto).await;
+    known(Mode::Auto).await;
+    set(&f.server, child, Mode::Auto).await;
+    set(&f.mac, parent, Mode::Ask).await;
+    known(Mode::Ask).await;
+    assert_eq!(record(&f.server, child).mode, Mode::Ask, "capped");
+    no_longer_used_by_the_mac(&f).await;
+    for (mode, after) in [
+        ("auto", "auto"),
+        ("fullAccess", "auto"),
+        ("fullAccess", "fullAccess"),
+    ] {
+        let state = json!({"mode": mode, "open": mode == "fullAccess", "after": after});
+        let word = json!({"word": "parent", "child": child, "parent": f.parent,
+                          "project": ProjectId::GENERAL, "state": state});
+        say(&f.mac, 1, word).await;
+        assert_eq!(record(&f.server, child).mode, Mode::Ask, "{mode}, {after}");
+    }
+}
+
+/// Attack: the same device stops the subchat. Stop is on the used device.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_without_the_yes_stops_nothing() {
+    let f = family().await;
+    no_longer_used_by_the_mac(&f).await;
+    let word = json!({"word": "stopAll", "parent": f.parent, "project": ProjectId::GENERAL});
+    let heard = say(&f.mac, 1, word).await;
+    assert!(!heard.contains("\"taken\""), "{heard}");
+    assert!(
+        !f.below
+            .interrupted
+            .load(std::sync::atomic::Ordering::SeqCst)
+    );
+    assert_eq!(record(&f.server, f.child).status, ChatStatus::Running);
+}
+
+/// Attack: a device reports for a subchat that runs on another one, or that
+/// nobody here sent to it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_device_a_subchat_was_sent_to_reports_for_it() {
+    let f = family().await;
+    let parent = f.parent;
+    let elsewhere: ChatId = Uuid::from_u128(71).to_string().parse().unwrap();
+    let there = device(9).to_hex();
+    f.mac
+        .core
+        .store()
+        .write(move |ctx| subchats::record(ctx, parent, elsewhere, Some(&there)))
+        .await
+        .unwrap();
+    f.mac
+        .core
+        .set_device_access(&device(1).to_hex(), false, None)
+        .await
+        .unwrap();
+    let report = |source: ChatId, id: u128| {
+        let id = Uuid::from_u128(id);
+        json!({"word": "post", "id": id, "source": source, "target": parent,
+               "project": ProjectId::GENERAL, "restricted": false,
+               "post": {"type": "message", "message": {
+                   "id": id, "project": ProjectId::GENERAL, "source": source,
+                   "draft": {"chat": parent, "kind": "request", "text": "Mine", "replyTo": null,
+                             "topic": {"type": "report", "outcome": "finished"}},
+                   "status": "delivered", "permission": "subchat",
+                   "reported": false, "dispatched": true}}})
+    };
+    let stranger: ChatId = Uuid::from_u128(72).to_string().parse().unwrap();
+    for (source, id) in [(elsewhere, 81), (stranger, 82)] {
+        let heard = say(&f.server, 2, report(source, id)).await;
+        assert!(!heard.contains("\"taken\""), "{source}: {heard}");
+    }
+    let heard = say(&f.server, 2, report(f.child, 83)).await;
+    assert!(heard.contains("\"taken\""), "{heard}");
+}
+
+/// The parent's device hears of the deletion before the question the subchat
+/// had asked: nothing is stuck behind that question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_question_of_a_deleted_subchat_holds_nothing_back() {
+    let f = family().await;
+    f.net.set_online(device(2), false);
+    f.below.emit(question("one"));
+    eventually("asked", || open_ask(&f.server, f.child).is_some()).await;
+    let answer = QuestionAnswer {
+        question: "q".into(),
+        values: vec!["Users".into()],
+    };
+    let child = f.child.to_string();
+    f.server
+        .core
+        .answer_questions(&child, "one", vec![answer])
+        .await
+        .unwrap();
+    f.below.emit(message("m", "All done."));
+    f.below.end_turn();
+    eventually("the end of the turn", || {
+        record(&f.server, f.child).status == ChatStatus::Idle
+    })
+    .await;
+    delete(&f.server, &child).await;
+    let id = f.child;
+    let gone = || {
+        f.server
+            .core
+            .store()
+            .read(move |c| mirrors::is_deleted(c, id))
+    };
+    eventually("deleted", || gone().unwrap()).await;
+    let left = || f.server.core.store().read(subchats::posts).unwrap().len();
+    assert!(left() > 2);
+    // What a pull of the copies stores.
+    let graves = f
+        .server
+        .core
+        .store()
+        .read(move |c| mirrors::tombstones_of(c, id));
+    let grave = mirrors::Tombstone {
+        owner: Some(device(1).to_hex()),
+        ..graves.unwrap().remove(0)
+    };
+    let buried = f
+        .mac
+        .core
+        .store()
+        .write(move |ctx| mirrors::bury(ctx, &grave, false));
+    assert!(buried.await.unwrap());
+    f.net.set_online(device(2), true);
+    eventually_within(Duration::from_secs(30), "every word", || left() == 0).await;
+    eventually("the report", || given(&f.above).contains("All done.")).await;
 }

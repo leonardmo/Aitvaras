@@ -1062,6 +1062,8 @@ impl ChatService {
                         outcome: aitvaras_model::conversation::Outcome::Failed,
                         text: "Aitvaras was restarted while its turn ran.".into(),
                         by_user: false,
+                        opening: false,
+                        turn: None,
                     };
                     subchats::store_turn_end(ctx, chat, ChatStatus::Stopped, Some(&report))?;
                 }
@@ -1175,6 +1177,11 @@ impl ChatService {
         self.check_account(&backend).await?;
         let (model, effort) = self.new_chat_model(project, &backend, options).await?;
         self.check_start(&backend, &model, options.mark).await?;
+        if let Some(parent) = options.parent {
+            // Before anything is stored, so a refused start leaves no chat.
+            let mark = self.record(parent).await?.mark.for_subchat();
+            self.check_start(&backend, &model, mark).await?;
+        }
         if creator.is_some()
             && (mode.is_none()
                 || model.is_empty()
@@ -1198,10 +1205,11 @@ impl ChatService {
             "New chat".to_owned()
         };
         let text = if let Some(Under { parent, .. }) = &creator {
+            // First, so a brief that starts with a slash is no command.
             format!(
-                "{text}\n\n[Aitvaras] You are a subchat of the chat {parent}, which gave you this \
-                 task. It gets your final answer by itself, so end with the result. Use \
-                 aitvaras_message_chat only for what it needs sooner."
+                "[Aitvaras] You are a subchat of the chat {parent}, which gave you the task \
+                 below. It gets your final answer by itself, so end with the result. Use \
+                 aitvaras_message_chat only for what it needs sooner.\n\n{text}"
             )
         } else {
             text
@@ -1238,7 +1246,11 @@ impl ChatService {
                     // Sending the first message was the user's word, so no
                     // card. It starts below Full access, as any subchat.
                     let owner = chats::get(ctx.conn(), parent)?
-                        .filter(|owner| owner.project == project && !owner.archived)
+                        .filter(|owner| {
+                            owner.project == project
+                                && !owner.archived
+                                && owner.status != ChatStatus::Moving
+                        })
                         .ok_or(StoreError::NotFound("chat"))?
                         .at(ctx.now_ms());
                     let most = lower(owner.mode, Mode::Auto);
@@ -2504,6 +2516,7 @@ impl ChatService {
             })
             .await?;
         if let Some(chat) = chat {
+            self.follow_children(chat).await;
             let session = lock(&self.sessions).remove(&chat);
             if let Some(session) = session {
                 session.flag_reviews.close();
@@ -2525,7 +2538,7 @@ impl ChatService {
     pub async fn delete(&self, chat: ChatId) -> Result<(), ChatError> {
         // Serialized with Send, so no turn starts while the chat goes.
         let (_session, _sending) = self.locked_session(chat).await?;
-        let drafted = self
+        let (drafted, children) = self
             .store
             .write(move |ctx| {
                 let Some(record) = chats::get(ctx.conn(), chat)? else {
@@ -2538,8 +2551,9 @@ impl ChatService {
                     return Err(StoreError::Refused("the chat is already moving"));
                 }
                 let drafted = drafts::forget(ctx, drafts::Place::Chat(chat))?;
+                let children = aitvaras_store::subchats::here(ctx.conn(), chat)?;
                 aitvaras_store::mirrors::delete_own(ctx, chat)?;
-                Ok(drafted)
+                Ok((drafted, children))
             })
             .await
             .map_err(|error| match error {
@@ -2547,6 +2561,9 @@ impl ChatService {
                 StoreError::Refused("the chat is already moving") => ChatError::Moving,
                 other => other.into(),
             })?;
+        for child in children {
+            self.follow_parent(child).await;
+        }
         let session = lock(&self.sessions).remove(&chat);
         if let Some(session) = session {
             session.flag_reviews.close();
@@ -4367,7 +4384,7 @@ impl ChatService {
                     rows,
                     session.kind,
                     status,
-                    audit.first_seq == 1,
+                    audit.first_seq,
                     began.map(|began| self.store.now_ms().saturating_sub(began)),
                 ));
             }

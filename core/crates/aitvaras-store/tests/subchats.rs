@@ -450,6 +450,65 @@ fn a_moved_parent_leaves_its_cap_behind() {
             let parent = chats::get(ctx.conn(), b)?.unwrap().parent.unwrap();
             assert_eq!(parent.device.as_deref(), Some(OTHER));
             assert_eq!(parent.state.mode, Mode::Ask);
+            let child = chats::get(ctx.conn(), b)?.unwrap();
+            assert_eq!(child.own_mode, Mode::Ask, "its own ended too");
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// A device that lost the yes to use this one takes rights away only (D35).
+#[test]
+fn a_lowered_state_never_gives_more() {
+    let all = [Mode::Ask, Mode::Auto, Mode::FullAccess];
+    let state = |mode, after, restricted| ParentState {
+        restricted,
+        ..ParentState {
+            mode,
+            open: mode == Mode::FullAccess,
+            ..full(0, after)
+        }
+    };
+    for known in all {
+        for said in all {
+            for after in [Mode::Ask, Mode::Auto] {
+                let known = state(known, Mode::Ask, true);
+                let said = state(said, after, false);
+                let next = known.lowered(&said, 5);
+                for at in [5, u64::MAX] {
+                    let limit = next.mode_at(at);
+                    assert_ne!(limit, Mode::FullAccess);
+                    assert_eq!(subchats::lower(limit, known.mode_at(5)), limit);
+                    assert_eq!(subchats::lower(limit, said.mode_at(5)), limit);
+                }
+                assert!(next.restricted, "it stays careful with the text");
+            }
+        }
+    }
+}
+
+/// Only a request that waits makes the word about the end wake the parent.
+#[test]
+fn a_request_an_earlier_turn_handled_wakes_nobody() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = common::open(dir.path(), 1).store;
+    let (a, b) = pair(&store, Mode::Auto, Mode::Auto);
+    store
+        .write_blocking(move |ctx| {
+            let id = send(ctx, a, b)?;
+            let (_, mut message) = mail::find(ctx.conn(), a, id)?.unwrap();
+            (message.status, message.dispatched) = (Status::Delivered, true);
+            let length = chats::get(ctx.conn(), b)?.unwrap().rows;
+            assert_eq!(mail::insert(ctx, b, length, &message)?, Status::Delivered);
+            assert!(subchats::owes_answer(ctx.conn(), b, None)?, "not read");
+            let (_, message) = mail::find(ctx.conn(), b, id)?.unwrap();
+            mail::advance(ctx, b, &message, Status::Received, false)?;
+            assert!(!subchats::owes_answer(ctx.conn(), b, None)?, "read");
+            let length = chats::get(ctx.conn(), b)?.unwrap().rows;
+            assert!(subchats::owes_answer(ctx.conn(), b, Some(length + 1))?);
+            let said = r#"{"row":"assistant","item":"i","text":"Done","commentary":false}"#;
+            chats::write_rows(ctx, b, &[(length + 1, said.into())])?;
+            assert!(!subchats::owes_answer(ctx.conn(), b, Some(length + 2))?);
             Ok(())
         })
         .unwrap();

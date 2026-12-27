@@ -85,6 +85,21 @@ impl ParentState {
             Mode::Ask
         }
     }
+
+    /// This state after a device said `word` that may not use this one any
+    /// more (D35): it can take rights away, and gives none.
+    pub fn lowered(&self, word: &Self, now_ms: u64) -> Self {
+        let said = lower(word.mode_at(now_ms), Mode::Auto);
+        let mode = lower(self.mode_at(now_ms), said);
+        ParentState {
+            mode,
+            until_ms: None,
+            open: false,
+            after: mode,
+            archived: word.archived,
+            restricted: self.restricted || word.restricted,
+        }
+    }
 }
 
 /// The chat a subchat stands under, as this device knows it.
@@ -267,6 +282,16 @@ pub fn attach(
 
 // MARK: The cap
 
+fn end_full_access(ctx: &mut WriteCtx<'_>, child: ChatId) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET mode = CASE mode_before WHEN 'ask' THEN 'ask' ELSE 'auto' END, \
+         full_access_until_ms = NULL, mode_before = NULL, full_access_open = 0, \
+         full_access_for = NULL WHERE id = ?1",
+        [key(&child)],
+    )?;
+    Ok(())
+}
+
 /// Ends a subchat's Full access where its parent has none, or at the
 /// parent's end.
 pub(crate) fn follow(ctx: &mut WriteCtx<'_>, child: ChatId) -> Result<(), StoreError> {
@@ -280,12 +305,7 @@ pub(crate) fn follow(ctx: &mut WriteCtx<'_>, child: ChatId) -> Result<(), StoreE
         return Ok(());
     };
     if parent.state.mode_at(ctx.now_ms()) != Mode::FullAccess {
-        ctx.conn().execute(
-            "UPDATE chats SET mode = CASE mode_before WHEN 'ask' THEN 'ask' ELSE 'auto' END, \
-             full_access_until_ms = NULL, mode_before = NULL, full_access_open = 0, \
-             full_access_for = NULL WHERE id = ?1",
-            [key(&child)],
-        )?;
+        end_full_access(ctx, child)?;
     } else if let Some(until) = parent.state.until_ms {
         ctx.conn().execute(
             "UPDATE chats SET full_access_open = 0, \
@@ -361,6 +381,13 @@ pub fn untold(conn: &Connection) -> Result<Vec<(ChatId, ChatId, String, ParentSt
         }
     }
     Ok(out)
+}
+
+/// The start of `child` on another device came to nothing.
+pub fn forget(ctx: &mut WriteCtx<'_>, child: ChatId) -> Result<(), StoreError> {
+    ctx.conn()
+        .execute("DELETE FROM subchats WHERE child = ?1", [key(&child)])?;
+    Ok(())
 }
 
 pub fn set_told(
@@ -569,6 +596,18 @@ pub fn ask(
     tell(ctx, child, topic, text, true)
 }
 
+/// The start of `text` of at most `limit` bytes.
+pub fn cut(text: &str, limit: usize) -> &str {
+    if text.len() <= limit {
+        return text;
+    }
+    let mut end = limit;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 fn tell(
     ctx: &mut WriteCtx<'_>,
     child: ChatId,
@@ -589,7 +628,8 @@ fn tell(
         draft: Draft {
             chat: parent.chat,
             kind: if wakes { Kind::Request } else { Kind::Info },
-            text,
+            // A longer one could never arrive, and would hold back the next.
+            text: cut(&text, conversation::TOPIC_LIMIT).to_owned(),
             reply_to: None,
             wake_on_receipt: false,
             topic: Some(topic),
@@ -602,9 +642,15 @@ fn tell(
     post_up(ctx, child, Post::Message { message })
 }
 
-/// Whether the parent of `child` waits for its answer: a request the
-/// subchat got and never replied to.
-pub fn owes_answer(conn: &Connection, child: ChatId) -> Result<bool, StoreError> {
+/// Whether the parent of `child` waits for its answer: a request the subchat
+/// hasn't read, or has read in the turn whose first row is `turn` and not
+/// replied to. A request of an earlier turn was answered by that one's report;
+/// without `turn`, only unread ones count.
+pub fn owes_answer(
+    conn: &Connection,
+    child: ChatId,
+    turn: Option<u64>,
+) -> Result<bool, StoreError> {
     let Some(parent) = parent(conn, child)? else {
         return Ok(false);
     };
@@ -614,12 +660,20 @@ pub fn owes_answer(conn: &Connection, child: ChatId) -> Result<bool, StoreError>
              AND json_extract(t.row, '$.row') = 'conversation' \
              AND json_extract(t.row, '$.message.source') = ?2 \
              AND json_extract(t.row, '$.message.draft.kind') = 'request' \
+             AND (json_extract(t.row, '$.message.status') = 'delivered' \
+                 OR ?3 IS NOT NULL AND t.seq > (SELECT coalesce(MAX(p.seq), 0) FROM transcript p \
+                     WHERE p.chat = ?1 AND p.seq < ?3 AND json_valid(p.row) \
+                     AND json_extract(p.row, '$.row') = 'assistant')) \
              AND NOT EXISTS (SELECT 1 FROM transcript r WHERE r.chat = ?1 \
                  AND json_valid(r.row) AND json_extract(r.row, '$.row') = 'conversation' \
                  AND json_extract(r.row, '$.message.draft.replyTo') = \
                      json_extract(t.row, '$.message.id'))",
         )?
-        .exists(params![key(&child), parent.to_string()])?)
+        .exists(params![
+            key(&child),
+            parent.to_string(),
+            turn.map(|seq| seq as i64)
+        ])?)
 }
 
 /// The parent's messages the subchat hasn't read, as their IDs.
@@ -632,11 +686,13 @@ fn unread(conn: &Connection, child: ChatId, parent: ChatId) -> Result<Vec<Uuid>,
 }
 
 /// The user stopped, archived or deleted the subchat. Written before its
-/// mailbox closes, so the report still knows what wasn't read.
+/// mailbox closes, so the report still knows what wasn't read. `turn`: the
+/// first row of the turn that was stopped.
 pub fn report_end(
     ctx: &mut WriteCtx<'_>,
     child: ChatId,
     outcome: Outcome,
+    turn: Option<u64>,
 ) -> Result<(), StoreError> {
     let Some(parent) = parent(ctx.conn(), child)? else {
         return Ok(());
@@ -655,7 +711,7 @@ pub fn report_end(
             list.join(", ")
         ));
     }
-    let waits = owes_answer(ctx.conn(), child)?;
+    let waits = owes_answer(ctx.conn(), child, turn)?;
     report(ctx, child, outcome, text, waits)?;
     Ok(())
 }
@@ -923,7 +979,19 @@ pub(crate) fn parent_leaves(
                 "UPDATE chats SET parent_device = ?2, parent_state = ?3 WHERE id = ?1",
                 params![key(&child), to, json],
             )?;
+            // Its own Full access ends with the parent's, by what was just
+            // stored: the parent's row is still here.
+            let ended = chats::get(ctx.conn(), child)?
+                .is_some_and(|record| record.own_mode == Mode::FullAccess);
+            if ended {
+                end_full_access(ctx, child)?;
+            }
         }
+        // What was written while the parent moved goes after it.
+        ctx.conn().execute(
+            "UPDATE subchat_posts SET device = ?2 WHERE target = ?1 AND device IS NULL",
+            params![key(&parent), to.to_ascii_lowercase()],
+        )?;
         // An answer nobody can check any more: the user gets the question
         // when its time is up.
         ctx.conn().execute(

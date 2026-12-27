@@ -7,9 +7,12 @@ ALTER TABLE chats ADD COLUMN parent_device TEXT;
 -- What that device last said about it (JSON). Only used while the parent
 -- isn't on this device; NULL counts as the strictest.
 ALTER TABLE chats ADD COLUMN parent_state TEXT;
+-- Only where both are here. Nothing stored says which device the parent of
+-- another one is on, so nobody could check its words: it stays a chat of its
+-- own, and still counts as started by Aitvaras.
 UPDATE chats SET parent = (SELECT creator FROM worker_starts
     WHERE worker = chats.id AND started = 1
-    AND creator NOT IN (SELECT id FROM chat_tombstones));
+    AND creator IN (SELECT id FROM chats));
 CREATE INDEX chats_parent ON chats(parent) WHERE parent IS NOT NULL;
 -- Full access of a subchat ends with its parent's at the latest. None had
 -- that end until now.
@@ -31,9 +34,7 @@ CREATE TABLE subchats (
     told TEXT
 ) WITHOUT ROWID;
 CREATE INDEX subchats_parent ON subchats(parent);
-INSERT INTO subchats (child, parent, device, sent)
-    SELECT worker, creator, mesh_id, 1 FROM sent_workers;
-INSERT OR IGNORE INTO subchats (child, parent)
+INSERT INTO subchats (child, parent)
     SELECT id, parent FROM chats WHERE parent IN (SELECT id FROM chats);
 DROP TABLE sent_workers;
 

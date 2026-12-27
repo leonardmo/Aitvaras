@@ -4,15 +4,17 @@
 
 use aitvaras_agents::{FailureKind, Question};
 use aitvaras_model::conversation::Outcome;
-use aitvaras_store::subchats::{self, AskKind, Post};
+use aitvaras_store::subchats::{self, AskKind, Post, cut};
 
 use super::*;
 use crate::bridge::edited_paths;
 
 /// How much of a subchat's answer its parent gets, in bytes.
 pub const ANSWER_LIMIT: usize = 8 * 1024;
-/// Changed files named in a report.
+/// Changed files named in a report, and how many bytes they take at most.
 const MAX_FILES: usize = 20;
+const MAX_FILES_LEN: usize = 3 * 1024;
+const MAX_REASON: usize = 500;
 /// How much of a question or proposal the parent gets, in bytes.
 const ASK_LIMIT: usize = 8 * 1024;
 
@@ -23,6 +25,11 @@ pub(super) struct TurnReport {
     pub(super) text: String,
     /// The user started the turn, so the parent isn't woken.
     pub(super) by_user: bool,
+    /// The chat's first turn: it is the parent's unless the user started the
+    /// subchat.
+    pub(super) opening: bool,
+    /// The turn's first row.
+    pub(super) turn: Option<u64>,
 }
 
 /// The report of a turn from its rows, however it ended.
@@ -30,7 +37,7 @@ pub(super) fn turn_report(
     rows: &[Row],
     kind: AgentKind,
     status: ChatStatus,
-    first_turn: bool,
+    first_seq: u64,
     took_ms: Option<u64>,
 ) -> TurnReport {
     let ended = rows.iter().rev().find_map(|row| match row {
@@ -61,7 +68,18 @@ pub(super) fn turn_report(
         ),
         Some(TurnOutcome::Interrupted) => (Outcome::Stopped, String::new()),
         Some(TurnOutcome::Completed) | None => match status {
-            ChatStatus::Failed => (Outcome::Failed, "The turn failed.".into()),
+            ChatStatus::Failed => {
+                // One that never ran says why in a notice.
+                let why = rows.iter().rev().find_map(|row| match row {
+                    Row::Marker(Marker::Notice(text)) => Some(cut(text, MAX_REASON)),
+                    _ => None,
+                });
+                let text = match why {
+                    Some(why) => format!("The turn failed: {why}"),
+                    None => "The turn failed.".into(),
+                };
+                (Outcome::Failed, text)
+            }
             ChatStatus::Stopped => (Outcome::Stopped, String::new()),
             _ => (Outcome::Finished, "The turn is done.".into()),
         },
@@ -91,7 +109,9 @@ pub(super) fn turn_report(
         if files.len() > MAX_FILES {
             named.push(format!("and {} more", files.len() - MAX_FILES));
         }
-        text.push_str(&format!("\nChanged files: {}", named.join(", ")));
+        // With the answer it has to fit into one message.
+        let named = named.join(", ");
+        text.push_str(&format!("\nChanged files: {}", cut(&named, MAX_FILES_LEN)));
     }
     if let Some(answer) = answer.filter(|_| outcome != Outcome::Stopped) {
         let shown = cut(answer, ANSWER_LIMIT);
@@ -103,7 +123,6 @@ pub(super) fn turn_report(
             );
         }
     }
-    // The brief is the parent's, although it is stored as a message.
     let opened_by_user = rows
         .iter()
         .find_map(|row| match row {
@@ -115,7 +134,9 @@ pub(super) fn turn_report(
     TurnReport {
         outcome,
         text,
-        by_user: opened_by_user && !first_turn,
+        by_user: opened_by_user,
+        opening: first_seq == 1,
+        turn: Some(first_seq),
     }
 }
 
@@ -131,18 +152,6 @@ fn reason(why: FailureKind) -> &'static str {
     }
 }
 
-/// The start of `text` of at most `limit` bytes.
-fn cut(text: &str, limit: usize) -> &str {
-    if text.len() <= limit {
-        return text;
-    }
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
-}
-
 /// The end of a turn as its chat's parent and its own subchats need it. In
 /// the write that ends the turn, so neither happens alone. Does nothing for a
 /// chat that is neither.
@@ -156,9 +165,12 @@ pub(super) fn store_turn_end(
     subchats::close_asks(ctx, chat, Some(AskKind::Question))?;
     if let Some(report) = report {
         if report.outcome == Outcome::Stopped {
-            subchats::report_end(ctx, chat, Outcome::Stopped)?;
+            subchats::report_end(ctx, chat, Outcome::Stopped, report.turn)?;
         } else {
-            let wakes = !report.by_user && report.outcome != Outcome::UsageLimit;
+            // The brief is the parent's, although it is stored as a message.
+            let brief = report.opening
+                && chats::get(ctx.conn(), chat)?.is_some_and(|record| !record.user_started);
+            let wakes = (brief || !report.by_user) && report.outcome != Outcome::UsageLimit;
             subchats::report(ctx, chat, report.outcome, report.text.clone(), wakes)?;
         }
     }
@@ -180,7 +192,7 @@ fn question_text(questions: &[Question]) -> String {
 impl ChatService {
     /// The chats under `parent` that run here follow what counts of it now,
     /// from their next call on.
-    pub(super) async fn follow_children(&self, parent: ChatId) {
+    pub async fn follow_children(&self, parent: ChatId) {
         let children = self
             .read(move |store| store.read(|conn| subchats::here(conn, parent)))
             .await
@@ -439,7 +451,7 @@ mod tests {
         }
     }
 
-    fn report(rows: &[Row], first: bool) -> TurnReport {
+    fn report(rows: &[Row], first: u64) -> TurnReport {
         turn_report(
             rows,
             AgentKind::Claude,
@@ -467,23 +479,33 @@ mod tests {
             edit,
             said("All tests pass.", false),
         ];
-        let report = report(&rows, true);
+        let report = report(&rows, 1);
         assert_eq!(report.outcome, Outcome::Finished);
         assert_eq!(
             report.text,
             "The turn is done. It took 3 seconds.\nChanged files: /work/a.rs\n\
              Answer:\nAll tests pass."
         );
-        assert!(!report.by_user, "the brief is the parent's");
+        assert!(report.opening);
     }
 
     #[test]
     fn a_long_answer_is_cut_at_a_character_and_fits_a_message() {
         let long = "ä".repeat(ANSWER_LIMIT);
-        let report = report(&[user(), said(&long, false)], false);
+        let report = report(&[user(), said(&long, false)], 5);
         assert!(report.by_user);
         assert!(report.text.contains("[Cut after 8 KB."));
         assert!(report.text.len() < aitvaras_model::conversation::TOPIC_LIMIT);
+    }
+
+    #[test]
+    fn a_turn_that_never_ran_says_why() {
+        let rows = [
+            user(),
+            Row::Marker(Marker::Notice("Codex isn't installed.".into())),
+        ];
+        let report = turn_report(&rows, AgentKind::Codex, ChatStatus::Failed, 5, None);
+        assert_eq!(report.text, "The turn failed: Codex isn't installed.");
     }
 
     #[test]
@@ -495,7 +517,7 @@ mod tests {
                 Row::Marker(Marker::Stopped(outcome)),
                 Row::Marker(Marker::Notice("Later".into())),
             ];
-            let report = report(&rows, false);
+            let report = report(&rows, 5);
             assert!(!report.by_user);
             report
         };
