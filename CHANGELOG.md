@@ -87,6 +87,9 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- An MCP server with more than 100 tools can be connected; the limit is 1,000 now.
+  Its card says how many tools there are and what they may do, with a long list
+  folded.
 - Mac: an answer that arrived while the window was covered could stay invisible
   once the next one came.
 - "Deletes files" no longer marks commands that only look like it, such as
@@ -134,6 +137,9 @@ Notable changes per release. The format follows
   Gradle's settings. If Aitvaras was started with a variable that moves the
   credentials of npm, pip, cargo, Gradle or gh, or the whole `~/.config`
   folder, they stay hidden there too.
+- A command with a redirect or a here-document written so that the warnings
+  could miss a part of it (`rm 2>/dev/null -rf x`) now says "Can't be fully
+  checked" and always asks, in Auto too.
 
 ### Fixed
 

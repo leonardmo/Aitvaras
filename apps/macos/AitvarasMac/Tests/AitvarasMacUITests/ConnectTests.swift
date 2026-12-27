@@ -1,5 +1,5 @@
 import AitvarasCore
-import Foundation
+import SwiftUI
 import XCTest
 @testable import AitvarasMacUI
 
@@ -31,7 +31,8 @@ final class ConnectTests: XCTestCase {
             .failed("Cancelled"))
         XCTAssertEqual(ConnectStep(server("failed", keys: ["X-Key"]), signIn: nil, here: true), .keys(["X-Key"]))
         XCTAssertEqual(
-            ConnectStep(server("enabled", tools: ["find"]), signIn: signIn(.signedIn), here: true), .connected(["find"]))
+            ConnectStep(server("enabled", tools: ["find"]), signIn: signIn(.signedIn), here: true),
+            .connected([ToolMarkView(tool: "find", mark: .read)]))
     }
 
     /// Another device's sign-in never opens a page on this Mac.
@@ -83,6 +84,28 @@ final class ConnectTests: XCTestCase {
         let tools = (1...10).map { "tool\($0)" }
         XCTAssertTrue(ConnectSteps.list(tools).hasSuffix("tool8 and 2 more"))
         XCTAssertLessThan(ConnectSteps.list([String(repeating: "x", count: 500)]).count, 50)
+    }
+
+    func testManyToolsAreCountedByWhatTheyMayDo() {
+        let marks = Array(repeating: ToolMarkKind.read, count: 700) + Array(repeating: .critical, count: 300)
+        XCTAssertEqual(ToolCounts.text(marks), "1000 tools: 700 Read, 300 Critical")
+        XCTAssertEqual(ToolCounts.text([.change]), "1 tool: 1 Change")
+        XCTAssertEqual(ToolCounts.text([]), "It has no tools.")
+    }
+
+    /// A card with 1,000 tools is as high as one with 9.
+    func testACommandsManyToolsAreFolded() {
+        func height(_ count: Int) -> CGFloat {
+            var server = server("ready", tools: (0..<count).map { "tool\($0)" })
+            server.hosted = false
+            let proposal = ProposalView(
+                id: "p", revision: 1, status: "approved", mayRepeat: false, changes: [], fields: [], servers: [server])
+            let host = NSHostingView(
+                rootView: ConfigurationProposalCard(proposal: proposal, target: nil) { nil }.frame(width: 600))
+            return host.fittingSize.height
+        }
+        XCTAssertEqual(height(1000), height(9))
+        XCTAssertGreaterThan(height(8), height(1))
     }
 
     func testTheSignInSaysWhoGetsTheAccess() {

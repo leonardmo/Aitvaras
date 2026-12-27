@@ -10,7 +10,10 @@ struct ConnectSection: View {
         .keys(["Authorization"], problem: "The server didn't accept this key."),
         .failed("the sign-in was cancelled"),
         .failed("The server didn't answer in time.", keys: ["Authorization"], saved: true), .elsewhere,
-        .connected(["search_issues", "read_issue", "create_issue"]),
+        .connected([
+            ToolMarkView(tool: "search_issues", mark: .read), ToolMarkView(tool: "read_issue", mark: .read),
+            ToolMarkView(tool: "create_issue", mark: .change),
+        ]),
     ]
 
     var body: some View {

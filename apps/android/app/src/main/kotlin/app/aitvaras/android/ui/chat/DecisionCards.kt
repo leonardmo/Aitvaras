@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -60,6 +62,7 @@ import app.aitvaras.android.session.edit
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
@@ -85,6 +88,7 @@ import uniffi.aitvaras_viewmodels.ProposalServerView
 import uniffi.aitvaras_viewmodels.ProposalToolChoice
 import uniffi.aitvaras_viewmodels.ProposalView
 import uniffi.aitvaras_viewmodels.ToolMarkKind
+import uniffi.aitvaras_viewmodels.ToolMarkView
 import uniffi.aitvaras_viewmodels.WorkerCard
 import uniffi.aitvaras_viewmodels.WorkerChoice
 import uniffi.aitvaras_viewmodels.WorkerEdit
@@ -328,10 +332,14 @@ private fun Changed(change: ProposalChangeView) = Column(verticalArrangement = A
     change.warning?.let { Box(Modifier.clip(RoundedCornerShape(T.Radius.smTouch))) { RiskLine(R.drawable.sym_gpp_maybe, it, "Careful: $it") } }
 }
 
+/** How many tools a card shows at once; more are folded behind their counts. */
+private const val MOST_TOOLS = 8
+
 @Composable
 private fun ServerReview(session: Session, core: RemoteCore, proposal: String, server: ProposalServerView) {
     val marks = remember { mutableStateMapOf<String, ToolMarkKind>() }
     var choosing by remember { mutableStateOf<String?>(null) }
+    var all by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     val keys = remember(server.keys, server.otherKeys) { mutableStateMapOf<String, String>() }
     // The user enters a key instead of trying again.
@@ -351,7 +359,10 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
     Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         Text(server.name, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.semibold))
         when {
-            server.status == "enabled" -> QuietLine(R.drawable.sym_check_circle, "Server is on")
+            server.status == "enabled" -> {
+                QuietLine(R.drawable.sym_check_circle, "Server is on")
+                if (server.hosted) Text(ToolMarks.counts(server.tools.map { it.mark }), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            }
             // Hosted servers turn on by themselves once these are done.
             headers.isNotEmpty() -> {
                 val note = if (entering) "The key stays on the device the chat runs on." else "It needs a key: it has no browser sign-in. The key stays on the device the chat runs on."
@@ -372,8 +383,16 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
                 color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
             )
             server.status == "ready" -> {
-                if (server.tools.isEmpty()) Text("The server connected and reported no tools.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-                for (tool in server.tools) WellRow(tool.tool, ToolMarks.title(marks[tool.tool] ?: tool.mark)) { choosing = tool.tool }
+                Text(ToolMarks.counts(server.tools.map { marks[it.tool] ?: it.mark }), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                val row: @Composable (ToolMarkView) -> Unit = { tool -> WellRow(tool.tool, ToolMarks.title(marks[tool.tool] ?: tool.mark)) { choosing = tool.tool } }
+                if (server.tools.size <= MOST_TOOLS) {
+                    for (tool in server.tools) row(tool)
+                } else {
+                    if (all) LazyColumn(Modifier.heightIn(max = T.Layout.rowHeightTouch * MOST_TOOLS), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
+                        items(server.tools, key = { it.tool }) { row(it) }
+                    }
+                    LineButton(if (all) "Show less" else "Show all ${server.tools.size} tools") { all = !all }
+                }
                 AitvarasButton("Turn On Server", kind = ButtonKind.Primary, enabled = !working) {
                     submit(marks.map { ProposalToolChoice(it.key, ToolMarks.risk(it.value)) })
                 }
@@ -428,6 +447,13 @@ object ToolMarks {
         ToolMarkKind.READ -> "Read"
         ToolMarkKind.CHANGE -> "Change"
         ToolMarkKind.CRITICAL -> "Critical"
+    }
+
+    /** How many tools a server has and what they may do, however many there are. */
+    fun counts(marks: List<ToolMarkKind>): String {
+        if (marks.isEmpty()) return "It has no tools."
+        val counts = listOf(ToolMarkKind.READ, ToolMarkKind.CHANGE, ToolMarkKind.CRITICAL).mapNotNull { kind -> marks.count { it == kind }.takeIf { it > 0 }?.let { "$it ${title(kind)}" } }
+        return "${marks.size} ${if (marks.size == 1) "tool" else "tools"}: ${counts.joinToString()}"
     }
 
     fun risk(mark: ToolMarkKind) = when (mark) {

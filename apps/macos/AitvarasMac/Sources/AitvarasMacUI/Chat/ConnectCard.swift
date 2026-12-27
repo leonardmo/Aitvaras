@@ -19,7 +19,7 @@ enum ConnectStep: Equatable {
     case failed(String, keys: [String] = [], saved: Bool = false)
     /// The browser sign-in belongs to the device the chat runs on.
     case elsewhere
-    case connected([String])
+    case connected([ToolMarkView])
 
     /// The step of a sign-in on this Mac.
     init(_ signIn: McpSignIn?) {
@@ -40,7 +40,7 @@ enum ConnectStep: Equatable {
     /// The step of a proposal's server.
     init(_ server: ProposalServerView, signIn: McpSignIn?, here: Bool) {
         if server.status == "enabled" {
-            self = .connected(server.tools.map(\.tool))
+            self = .connected(server.tools)
         } else if !server.keys.isEmpty {
             self = .keys(server.keys, problem: server.problem)
         } else if server.needsSignIn {
@@ -232,7 +232,8 @@ struct ConnectSteps: View {
         case .keys:
             note("It needs a key: it has no browser sign-in. The key stays in this device's secret store; the agent never sees it.")
         case .connected(let tools):
-            note(tools.isEmpty ? "It has no tools." : "\(tools.count) \(tools.count == 1 ? "tool" : "tools"): \(Self.list(tools))")
+            note(ToolCounts.text(tools.map(\.mark)))
+            if !tools.isEmpty { note(Self.list(tools.map(\.tool))) }
         }
     }
 
@@ -327,6 +328,19 @@ struct ConnectSteps: View {
             .font(.system(size: AitvarasTokens.Text.body))
             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// How many tools a server has and what they may do, however many there are.
+enum ToolCounts {
+    static func text(_ marks: [ToolMarkKind]) -> String {
+        if marks.isEmpty { return "It has no tools." }
+        let kinds: [(ToolMarkKind, String)] = [(.read, "Read"), (.change, "Change"), (.critical, "Critical")]
+        let counts = kinds.compactMap { kind, name in
+            let count = marks.count { $0 == kind }
+            return count == 0 ? nil : "\(count) \(name)"
+        }
+        return "\(marks.count) \(marks.count == 1 ? "tool" : "tools"): \(counts.joined(separator: ", "))"
     }
 }
 

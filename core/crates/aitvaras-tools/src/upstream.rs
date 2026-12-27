@@ -3,18 +3,20 @@
 //! cleared environment: the basics plus the server's own settings, secrets
 //! included. Nothing else from Aitvaras's environment reaches it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::{Duration, Instant};
 
-use aitvaras_model::{ConnectProblem, McpServerDefinition, McpTransport, SettingValue};
+use aitvaras_model::{
+    ConnectProblem, MAX_SERVER_TOOLS, McpServerDefinition, McpTransport, SettingValue,
+};
 use aitvaras_store::mcp::McpServerRecord;
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
-    ProtocolVersion, Tool as McpTool,
+    PaginatedRequestParams, ProtocolVersion, Tool as McpTool,
 };
 use rmcp::service::{ClientInitializeError, NotificationContext, RunningService};
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
@@ -27,7 +29,7 @@ use zeroize::Zeroizing;
 
 use crate::MAX_TOOL_NAME;
 use crate::oauth::{Account, SECRET, SignInError, SignIns, wants_sign_in};
-use crate::problem::{Refusal, Sent, problem};
+use crate::problem::{Refusal, Sent, is_too_large, problem};
 use crate::secrets::McpSecrets;
 use crate::signed_in::ServerClient;
 
@@ -60,8 +62,13 @@ impl Default for Timeouts {
     }
 }
 
-/// The most tool-list pages read from one server.
-const MAX_PAGES: usize = 20;
+/// The most tool-list pages read from one server: enough for one tool each,
+/// so only a list of empty pages gets there.
+const MAX_PAGES: usize = MAX_SERVER_TOOLS;
+
+/// The most a server's whole list may hold, in bytes as JSON: 16 KB for each
+/// of the most tools, several times what a wordy one takes.
+const MAX_LIST_BYTES: usize = 16 * 1024 * MAX_SERVER_TOOLS;
 
 /// Which running server: one per server and project folder.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -171,22 +178,12 @@ impl Upstream {
     /// Fetches the tool list again. Tools whose namespaced name the CLIs
     /// can't take are left out.
     pub(crate) async fn refetch(&self) -> Result<Vec<McpTool>, UpstreamError> {
-        let list = tokio::time::timeout(
-            self.list_timeout,
-            self.service.peer().list_all_tools_with_max_pages(MAX_PAGES),
-        )
-        .await
-        .map_err(|_| UpstreamError::Timeout)?
-        .map_err(|error| match self.failed(&error) {
-            UpstreamError::Call(_) if self.is_http() => {
-                UpstreamError::Connect(problem(&error, self.sent))
-            }
-            other => other,
-        })?;
+        let list = tokio::time::timeout(self.list_timeout, self.list())
+            .await
+            .map_err(|_| UpstreamError::Timeout)??;
         // Any of them may come back in a tool's text.
         let credentials = self.credentials();
         let tools: Vec<McpTool> = list
-            .items
             .into_iter()
             .filter(|tool| exposable(&self.name, &tool.name) && !reflects(tool, &credentials))
             .collect();
@@ -194,6 +191,48 @@ impl Upstream {
             current.clone_from(&tools);
         }
         Ok(tools)
+    }
+
+    /// Every page of the server's list. It stops as soon as there are too
+    /// many tools or too much text, so a list that never ends doesn't fill
+    /// the memory.
+    async fn list(&self) -> Result<Vec<McpTool>, UpstreamError> {
+        let mut tools = Vec::new();
+        let mut bytes = 0;
+        let mut seen = HashSet::new();
+        let mut cursor = None;
+        for _ in 0..MAX_PAGES {
+            let params = PaginatedRequestParams::default().with_cursor(cursor);
+            let page = self.service.peer().list_tools(Some(params)).await;
+            let page = page.map_err(|error| match self.failed(&error) {
+                UpstreamError::Call(_) if is_too_large(&error) => {
+                    UpstreamError::Connect(ConnectProblem::ToolListTooLong)
+                }
+                UpstreamError::Call(_) if self.is_http() => {
+                    UpstreamError::Connect(problem(&error, self.sent))
+                }
+                other => other,
+            })?;
+            bytes += serde_json::to_vec(&page.tools).map_or(0, |json| json.len());
+            bytes += page.next_cursor.as_ref().map_or(0, String::len);
+            if bytes > MAX_LIST_BYTES {
+                return Err(UpstreamError::Connect(ConnectProblem::ToolListTooLong));
+            }
+            tools.extend(page.tools);
+            if tools.len() > MAX_SERVER_TOOLS {
+                return Err(UpstreamError::Connect(ConnectProblem::TooManyTools));
+            }
+            // An empty cursor is a valid one: only none ends the list.
+            let Some(next) = page.next_cursor else {
+                return Ok(tools);
+            };
+            // The same page again, and it would be forever.
+            if !seen.insert(next.clone()) {
+                break;
+            }
+            cursor = Some(next);
+        }
+        Err(UpstreamError::Connect(ConnectProblem::Protocol))
     }
 
     pub(crate) async fn call(
