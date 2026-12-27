@@ -169,7 +169,7 @@ async fn run_whole(mut command: Command, what: &str) -> Result<String, GitError>
         .map_err(|error| super::not_started(what, &error))?;
     #[cfg(unix)]
     let id = child.id();
-    let mut output = Box::pin(child.wait_with_output());
+    let mut output = std::pin::pin!(child.wait_with_output());
     // Dropped before the child, whose ID is its group's until then.
     #[cfg(unix)]
     let mut group = Group(id);
