@@ -196,7 +196,7 @@ pub(crate) struct Keeper {
     look_again: Arc<tokio::sync::Notify>,
     tell_again: Arc<tokio::sync::Notify>,
     /// What the user just said that no device was told yet, by its number.
-    just_said: Mutex<HashMap<i64, (Instant, u64)>>,
+    just_said: Arc<Mutex<HashMap<i64, (Instant, u64)>>>,
     mover: OnceLock<Weak<Mover>>,
 }
 
@@ -231,7 +231,7 @@ impl Keeper {
             slots: tokio::sync::Semaphore::new(AT_ONCE),
             look_again: Arc::default(),
             tell_again: Arc::default(),
-            just_said: Mutex::default(),
+            just_said: Arc::default(),
             mover: OnceLock::new(),
         })
     }
@@ -648,13 +648,16 @@ impl Keeper {
         };
         let copies = copy && look.copy_from.is_some();
         if copies || (look.git && matches!(look.found, Found::Missing | Found::New)) {
-            lock(&self.due).remove(&project);
             let by = by.map(|by| by.to_hex());
             self.core()?
                 .store()
                 .write(move |ctx| project_code::want(ctx, project, by.as_deref(), copies))
                 .await?;
-            self.try_after(project);
+            // After the write: a try that ended meanwhile has set its own
+            // wait, which this asking ends.
+            if !self.try_after(project) {
+                lock(&self.due).remove(&project);
+            }
         }
         self.look_after(project).await.map(drop)
     }
@@ -761,8 +764,13 @@ impl Keeper {
             return Ok(());
         }
         let others = core.paired_devices();
-        let said = core
-            .store()
+        // Kept before the write is seen: the device must hear that the user
+        // said it just now, or one that was shut out before stays so.
+        let (just_said, now) = (
+            Arc::clone(&self.just_said),
+            (Instant::now(), core.store().now_ms()),
+        );
+        core.store()
             .write(move |ctx| {
                 if on && !ops::project_is_live(ctx.conn(), project)? {
                     return Err(StoreError::NotFound("project"));
@@ -784,11 +792,10 @@ impl Keeper {
                     };
                     said.push(project_code::ask(ctx, &ask)?);
                 }
-                Ok(said)
+                lock(&just_said).extend(said.into_iter().map(|seq| (seq, now)));
+                Ok(())
             })
             .await?;
-        let now = (Instant::now(), core.store().now_ms());
-        lock(&self.just_said).extend(said.into_iter().map(|seq| (seq, now)));
         self.tell_again.notify_one();
         Ok(())
     }
@@ -827,9 +834,9 @@ impl Keeper {
             .await?;
         let mut left = false;
         for (seq, ask, counts) in asks {
-            // Only the first try is what the user does right now. This
+            // What the user does right now, until the device heard it. This
             // device's own clock counts too: the other stops while it sleeps.
-            let now = lock(&self.just_said).remove(&seq).is_some_and(|(at, ms)| {
+            let now = lock(&self.just_said).get(&seq).is_some_and(|&(at, ms)| {
                 let passed = core.store().now_ms().checked_sub(ms);
                 at.elapsed() < JUST_NOW
                     && passed.is_some_and(|ms| u128::from(ms) < JUST_NOW.as_millis())
@@ -883,6 +890,7 @@ impl Keeper {
                 }
             };
             if done {
+                lock(&self.just_said).remove(&seq);
                 core.store()
                     .write(move |ctx| project_code::answered(ctx, seq))
                     .await?;

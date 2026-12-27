@@ -97,7 +97,7 @@ struct ProjectFilesSheet: View {
                 }
             }
             .listStyle(.bordered)
-            .frame(minHeight: 320)
+            .frame(minHeight: AitvarasTokens.Layout.rowHeight * 10)
             .overlay {
                 if let problem {
                     Text(problem)
@@ -130,7 +130,7 @@ struct ProjectFilesSheet: View {
             }
         }
         .padding(AitvarasTokens.Space.xl)
-        .frame(width: 520)
+        .frame(width: AitvarasTokens.Layout.contentMinWidth)
         .task { if files == nil { open("") } }
         .quickLookPreview($preview)
     }

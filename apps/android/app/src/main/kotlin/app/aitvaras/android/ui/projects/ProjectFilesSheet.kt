@@ -10,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
@@ -79,7 +78,7 @@ fun ProjectFilesSheet(session: Session, device: PairedDevice, project: String, n
         val shown = files
         val words = problem
         when {
-            words != null -> AskText(words, Modifier.padding(horizontal = 10.dp, vertical = T.Space.lg))
+            words != null -> AskText(words, Modifier.padding(horizontal = T.Space.md, vertical = T.Space.lg))
             shown == null -> TextRow("Loading…")
             shown.entries.isEmpty() -> TextRow("No files here")
         }

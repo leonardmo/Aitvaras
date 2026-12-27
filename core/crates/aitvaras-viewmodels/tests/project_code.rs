@@ -887,6 +887,32 @@ async fn a_project_put_on_a_device_from_a_third_one_gets_its_code_until_it_is_ta
     }
 }
 
+/// What the user just did still counts as that when the device that has to
+/// hear it was away for a moment: one it shut out before gets the code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_project_put_on_a_device_reaches_one_that_was_away_for_a_moment() {
+    let net = MemoryNetwork::new();
+    let peers = mac_shut_to_server(&net).await;
+    let [server, mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _) = git_project(mac, &[server, phone], false).await;
+    net.set_online(mac.mesh.local_id(), false);
+    let there = phone.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    let left = || {
+        let read = phone.core.store().read(aitvaras_store::project_code::asks);
+        read.unwrap()
+            .iter()
+            .filter(|(_, ask)| ask.device == mac.id())
+            .count()
+    };
+    assert!(left() > 0);
+    back_online(&net, mac, &[server, phone]).await;
+    eventually(|| left() == 0).await;
+    assert!(!refused_code(server, mac, &project).await);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_project_taken_away_again_is_never_shared_by_a_device_that_was_off() {
     let net = MemoryNetwork::new();

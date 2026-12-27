@@ -333,7 +333,7 @@ final class ServerPairingTests: XCTestCase {
             let request = FilesRequest(project: id, name: "Notes", device: server)
             for dark in [false, true] {
                 let image = try Snapshots.render(
-                    ProjectFilesSheet(session: session, request: request, listed: top) {}, width: 520, dark: dark)
+                    ProjectFilesSheet(session: session, request: request, listed: top) {}, width: 560, dark: dark)
                 try XCTUnwrap(image.representation(using: .png, properties: [:]))
                     .write(to: URL(fileURLWithPath: pictures).appendingPathComponent("project-files-\(dark ? "dark" : "light").png"))
             }
