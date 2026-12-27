@@ -637,6 +637,12 @@ async fn a_restricted_parent_gives_a_cloud_subchat_nothing() {
         open_ask(&f.mac, f.parent).is_some()
     })
     .await;
+    // The mark comes while the parent's agent has the question: only a running
+    // turn can send, and a marked chat starts none on this model.
+    eventually("the parent's turn", || {
+        given(&f.above).contains("Which table first?")
+    })
+    .await;
     let (parent, ask) = (f.parent, open_ask(&f.mac, f.parent).unwrap());
     f.mac
         .core
@@ -659,8 +665,23 @@ async fn a_restricted_parent_gives_a_cloud_subchat_nothing() {
     assert!(f.below.answers().is_empty());
     assert!(!given(&f.below).contains("secret"));
     let hint = json!({"chat": f.child, "kind": "info", "text": "The secret table"});
+    // It is taken here, and refused by the subchat's device.
     let sent = call(&f.mac, parent, hint, None).await;
-    assert!(!matches!(sent, CallResult::Succeeded(_)), "{sent:?}");
+    assert!(matches!(sent, CallResult::Succeeded(_)), "{sent:?}");
+    eventually("the refusal", || {
+        let rows = f.mac.core.store().read(|c| chats::range(c, parent, 1, 99));
+        rows.unwrap()
+            .iter()
+            .any(|row| row.json.contains("secret") && row.json.contains(r#""status":"failed""#))
+    })
+    .await;
+    let there = f
+        .server
+        .core
+        .store()
+        .read(|c| chats::range(c, f.child, 1, 99));
+    assert!(!there.unwrap().iter().any(|row| row.json.contains("secret")));
+    assert!(!given(&f.below).contains("secret"));
     let started = f
         .mac
         .core
