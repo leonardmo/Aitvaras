@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use aitvaras_agents::transcript::{Marker, Row};
-use aitvaras_agents::{AgentKind, AttachmentRef, InputId, TurnOutcome};
+use aitvaras_agents::{AttachmentRef, InputId, TurnOutcome};
 use aitvaras_model::ChatId;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::{StoreError, backends, turns};
@@ -116,8 +116,8 @@ pub struct Returned {
 /// What a pending switch will carry, for the composer's line and the card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandoverState {
-    pub from: AgentKind,
-    pub to: AgentKind,
+    pub from: Backend,
+    pub to: Backend,
     /// Messages the new backend hasn't seen.
     pub messages: u64,
     /// Estimated tokens of the full handover.
@@ -145,7 +145,7 @@ pub struct HandoverCard {
 /// A backend other than the current one with a session in the chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackendSession {
-    pub agent: AgentKind,
+    pub backend: Backend,
     /// Messages since it last ran.
     pub new_messages: u64,
 }
@@ -246,7 +246,8 @@ pub fn handover_state(
     if !record.switch_pending() {
         return Ok(None);
     }
-    let (Ok(from), Ok(to)) = (parse_agent(&record.ran), parse_agent(&record.agent)) else {
+    let (Some(from), Some(to)) = (Backend::parse(&record.ran), Backend::parse(&record.agent))
+    else {
         return Ok(None);
     };
     let prepared = prepare(conn, record, false)?;
@@ -302,13 +303,13 @@ pub fn backend_sessions(
         if parked.session.is_none() || parked.backend == record.running_agent() {
             continue;
         }
-        let Ok(agent) = parse_agent(&parked.backend) else {
+        let Some(backend) = Backend::parse(&parked.backend) else {
             continue;
         };
         // Only what it missed: this runs on every change to the chat.
         let missed = rows(conn, record.id, parked.seen + 1, record.rows)?;
         sessions.push(BackendSession {
-            agent,
+            backend,
             new_messages: Missed::read(&missed).messages() as u64,
         });
     }

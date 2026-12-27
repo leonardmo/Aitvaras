@@ -106,7 +106,7 @@ class NewChat(
     val starting get() = session.startingChat
 
     /** What is left of the limits on the device it would run on. */
-    val usage get() = device?.details?.usage?.firstOrNull { it.agent == agent && it.account == account }
+    val usage get() = Usage.of(device, agent, account, shownModel)
 
     /** The files of its first message, kept like its text. */
     val attachments get() = written.attachments
@@ -124,7 +124,7 @@ class NewChat(
     private var chosenAccount by mutableStateOf<String?>(null)
 
     /** The chosen one, else another of the same agent there. */
-    private val account: String?
+    val account: String?
         get() {
             val own = accounts.filter { it.agent == agent }
             val there = own.firstOrNull { agent == chosenAgent && it.id == (chosenAccount ?: agent.id) } ?: own.firstOrNull()
@@ -251,6 +251,19 @@ class NewChat(
 
     fun choose(mode: ChatMode, open: Boolean = false) {
         own = own.choose(mode, open, agent, this.mode == ChatMode.FULL_ACCESS)
+    }
+
+    /** One account of an agent; null is its first one. */
+    fun choose(agent: ChatAgent, account: String?) {
+        if (agent == this.agent && account == this.account) return choose(agent)
+        touched = true
+        chosenAgent = agent
+        chosenAccount = account
+        localOn = null
+        own = own.on(this.agent)
+        // Accounts may offer other models.
+        chosenModel = ""
+        chosenEffort = ""
     }
 
     fun choose(agent: ChatAgent) {

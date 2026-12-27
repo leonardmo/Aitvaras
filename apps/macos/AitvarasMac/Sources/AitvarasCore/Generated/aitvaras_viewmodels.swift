@@ -5928,7 +5928,7 @@ public func FfiConverterTypeAgentAccount_lift(_ buf: RustBuffer) throws -> Agent
 
 
 /**
- * One agent's limits. Agents that reported none are left out.
+ * One account's limits. Accounts that reported none are left out.
  */
 public struct AgentUsage: Equatable, Hashable {
     public var agent: ChatAgent
@@ -5936,19 +5936,23 @@ public struct AgentUsage: Equatable, Hashable {
      * The account they are for; `None` for the agent's first one.
      */
     public var account: String?
-    public var fiveHour: UsageWindow?
-    public var weekly: UsageWindow?
+    /**
+     * All of them, the account's own windows first.
+     */
+    public var limits: [UsageLimitView]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(agent: ChatAgent, 
         /**
          * The account they are for; `None` for the agent's first one.
-         */account: String? = nil, fiveHour: UsageWindow?, weekly: UsageWindow?) {
+         */account: String? = nil, 
+        /**
+         * All of them, the account's own windows first.
+         */limits: [UsageLimitView]) {
         self.agent = agent
         self.account = account
-        self.fiveHour = fiveHour
-        self.weekly = weekly
+        self.limits = limits
     }
 
     
@@ -5969,16 +5973,14 @@ public struct FfiConverterTypeAgentUsage: FfiConverterRustBuffer {
             try AgentUsage(
                 agent: FfiConverterTypeChatAgent.read(from: &buf), 
                 account: FfiConverterOptionString.read(from: &buf), 
-                fiveHour: FfiConverterOptionTypeUsageWindow.read(from: &buf), 
-                weekly: FfiConverterOptionTypeUsageWindow.read(from: &buf)
+                limits: FfiConverterSequenceTypeUsageLimitView.read(from: &buf)
         )
     }
 
     public static func write(_ value: AgentUsage, into buf: inout [UInt8]) {
         FfiConverterTypeChatAgent.write(value.agent, into: &buf)
         FfiConverterOptionString.write(value.account, into: &buf)
-        FfiConverterOptionTypeUsageWindow.write(value.fiveHour, into: &buf)
-        FfiConverterOptionTypeUsageWindow.write(value.weekly, into: &buf)
+        FfiConverterSequenceTypeUsageLimitView.write(value.limits, into: &buf)
     }
 }
 
@@ -6391,15 +6393,23 @@ public struct BackendSessionView: Equatable, Hashable {
      * Messages since it last ran.
      */
     public var newMessages: UInt64
+    /**
+     * The account's id, also the first one's. Empty from an older peer.
+     */
+    public var account: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(agent: ChatAgent, 
         /**
          * Messages since it last ran.
-         */newMessages: UInt64) {
+         */newMessages: UInt64, 
+        /**
+         * The account's id, also the first one's. Empty from an older peer.
+         */account: String = "") {
         self.agent = agent
         self.newMessages = newMessages
+        self.account = account
     }
 
     
@@ -6419,13 +6429,15 @@ public struct FfiConverterTypeBackendSessionView: FfiConverterRustBuffer {
         return
             try BackendSessionView(
                 agent: FfiConverterTypeChatAgent.read(from: &buf), 
-                newMessages: FfiConverterUInt64.read(from: &buf)
+                newMessages: FfiConverterUInt64.read(from: &buf), 
+                account: FfiConverterString.read(from: &buf)
         )
     }
 
     public static func write(_ value: BackendSessionView, into buf: inout [UInt8]) {
         FfiConverterTypeChatAgent.write(value.agent, into: &buf)
         FfiConverterUInt64.write(value.newMessages, into: &buf)
+        FfiConverterString.write(value.account, into: &buf)
     }
 }
 
@@ -8809,6 +8821,11 @@ public struct HandoverView: Equatable, Hashable {
      * While a message waits for the user's choice.
      */
     public var card: HandoverCardView?
+    /**
+     * The accounts' ids, as in [`BackendSessionView::account`].
+     */
+    public var fromAccount: String
+    public var toAccount: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8827,7 +8844,10 @@ public struct HandoverView: Equatable, Hashable {
          */everything: Bool, 
         /**
          * While a message waits for the user's choice.
-         */card: HandoverCardView?) {
+         */card: HandoverCardView?, 
+        /**
+         * The accounts' ids, as in [`BackendSessionView::account`].
+         */fromAccount: String = "", toAccount: String = "") {
         self.from = from
         self.to = to
         self.messages = messages
@@ -8836,6 +8856,8 @@ public struct HandoverView: Equatable, Hashable {
         self.overBudget = overBudget
         self.everything = everything
         self.card = card
+        self.fromAccount = fromAccount
+        self.toAccount = toAccount
     }
 
     
@@ -8861,7 +8883,9 @@ public struct FfiConverterTypeHandoverView: FfiConverterRustBuffer {
                 budget: FfiConverterUInt64.read(from: &buf), 
                 overBudget: FfiConverterBool.read(from: &buf), 
                 everything: FfiConverterBool.read(from: &buf), 
-                card: FfiConverterOptionTypeHandoverCardView.read(from: &buf)
+                card: FfiConverterOptionTypeHandoverCardView.read(from: &buf), 
+                fromAccount: FfiConverterString.read(from: &buf), 
+                toAccount: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8874,6 +8898,8 @@ public struct FfiConverterTypeHandoverView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.overBudget, into: &buf)
         FfiConverterBool.write(value.everything, into: &buf)
         FfiConverterOptionTypeHandoverCardView.write(value.card, into: &buf)
+        FfiConverterString.write(value.fromAccount, into: &buf)
+        FfiConverterString.write(value.toAccount, into: &buf)
     }
 }
 
@@ -13623,6 +13649,85 @@ public func FfiConverterTypeSubchatSignal_lift(_ buf: RustBuffer) throws -> Subc
 }
 
 
+/**
+ * What switching a running chat to an account does.
+ */
+public struct SwitchNote: Equatable, Hashable {
+    /**
+     * The account's id, or the agent's name for its first one.
+     */
+    public var account: String
+    /**
+     * "12 new", "Up to date" or "New here".
+     */
+    public var short: String
+    /**
+     * "Has a session, 12 new" or "Starts fresh, 212 messages".
+     */
+    public var full: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The account's id, or the agent's name for its first one.
+         */account: String, 
+        /**
+         * "12 new", "Up to date" or "New here".
+         */short: String, 
+        /**
+         * "Has a session, 12 new" or "Starts fresh, 212 messages".
+         */full: String) {
+        self.account = account
+        self.short = short
+        self.full = full
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SwitchNote: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSwitchNote: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwitchNote {
+        return
+            try SwitchNote(
+                account: FfiConverterString.read(from: &buf), 
+                short: FfiConverterString.read(from: &buf), 
+                full: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SwitchNote, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.account, into: &buf)
+        FfiConverterString.write(value.short, into: &buf)
+        FfiConverterString.write(value.full, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSwitchNote_lift(_ buf: RustBuffer) throws -> SwitchNote {
+    return try FfiConverterTypeSwitchNote.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSwitchNote_lower(_ value: SwitchNote) -> RustBuffer {
+    return FfiConverterTypeSwitchNote.lower(value)
+}
+
+
 public struct ToolMarkView: Equatable, Hashable {
     public var tool: String
     public var mark: ToolMarkKind
@@ -14503,7 +14608,27 @@ public func FfiConverterTypeUsageLimitOptions_lift(_ buf: RustBuffer) throws -> 
 /**
  * How much of one limit is used, as last reported.
  */
-public struct UsageWindow: Equatable, Hashable {
+public struct UsageLimitView: Equatable, Hashable {
+    /**
+     * Stays the same from one report to the next.
+     */
+    public var id: String
+    /**
+     * "5 hours", "Week", "Opus, week", or the CLI's name for it.
+     */
+    public var title: String
+    /**
+     * "5h", "W", "3 days", "Opus".
+     */
+    public var short: String
+    /**
+     * What it is for, by the CLI's name, when it isn't the whole account's.
+     */
+    public var model: String?
+    /**
+     * A window of the whole account.
+     */
+    public var wholeAccount: Bool
     /**
      * 0 to 100.
      */
@@ -14513,8 +14638,7 @@ public struct UsageWindow: Equatable, Hashable {
      */
     public var resetsMs: UInt64?
     /**
-     * How long the window is; `None` when it isn't known (an agent that
-     * didn't say, or a device on an older version).
+     * How long the window is; `None` when it isn't known.
      */
     public var lengthMs: UInt64?
 
@@ -14522,15 +14646,34 @@ public struct UsageWindow: Equatable, Hashable {
     // declare one manually.
     public init(
         /**
+         * Stays the same from one report to the next.
+         */id: String, 
+        /**
+         * "5 hours", "Week", "Opus, week", or the CLI's name for it.
+         */title: String, 
+        /**
+         * "5h", "W", "3 days", "Opus".
+         */short: String, 
+        /**
+         * What it is for, by the CLI's name, when it isn't the whole account's.
+         */model: String?, 
+        /**
+         * A window of the whole account.
+         */wholeAccount: Bool, 
+        /**
          * 0 to 100.
          */usedPercent: UInt8, 
         /**
          * Unix ms. Once it has passed, `used_percent` is out of date.
          */resetsMs: UInt64?, 
         /**
-         * How long the window is; `None` when it isn't known (an agent that
-         * didn't say, or a device on an older version).
+         * How long the window is; `None` when it isn't known.
          */lengthMs: UInt64?) {
+        self.id = id
+        self.title = title
+        self.short = short
+        self.model = model
+        self.wholeAccount = wholeAccount
         self.usedPercent = usedPercent
         self.resetsMs = resetsMs
         self.lengthMs = lengthMs
@@ -14542,23 +14685,33 @@ public struct UsageWindow: Equatable, Hashable {
 }
 
 #if compiler(>=6)
-extension UsageWindow: Sendable {}
+extension UsageLimitView: Sendable {}
 #endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public struct FfiConverterTypeUsageWindow: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UsageWindow {
+public struct FfiConverterTypeUsageLimitView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UsageLimitView {
         return
-            try UsageWindow(
+            try UsageLimitView(
+                id: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                short: FfiConverterString.read(from: &buf), 
+                model: FfiConverterOptionString.read(from: &buf), 
+                wholeAccount: FfiConverterBool.read(from: &buf), 
                 usedPercent: FfiConverterUInt8.read(from: &buf), 
                 resetsMs: FfiConverterOptionUInt64.read(from: &buf), 
                 lengthMs: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
-    public static func write(_ value: UsageWindow, into buf: inout [UInt8]) {
+    public static func write(_ value: UsageLimitView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.short, into: &buf)
+        FfiConverterOptionString.write(value.model, into: &buf)
+        FfiConverterBool.write(value.wholeAccount, into: &buf)
         FfiConverterUInt8.write(value.usedPercent, into: &buf)
         FfiConverterOptionUInt64.write(value.resetsMs, into: &buf)
         FfiConverterOptionUInt64.write(value.lengthMs, into: &buf)
@@ -14569,15 +14722,15 @@ public struct FfiConverterTypeUsageWindow: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeUsageWindow_lift(_ buf: RustBuffer) throws -> UsageWindow {
-    return try FfiConverterTypeUsageWindow.lift(buf)
+public func FfiConverterTypeUsageLimitView_lift(_ buf: RustBuffer) throws -> UsageLimitView {
+    return try FfiConverterTypeUsageLimitView.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-@Sendable public func FfiConverterTypeUsageWindow_lower(_ value: UsageWindow) -> RustBuffer {
-    return FfiConverterTypeUsageWindow.lower(value)
+@Sendable public func FfiConverterTypeUsageLimitView_lower(_ value: UsageLimitView) -> RustBuffer {
+    return FfiConverterTypeUsageLimitView.lower(value)
 }
 
 
@@ -24044,30 +24197,6 @@ fileprivate struct FfiConverterOptionTypeUsageLimitOptions: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeUsageWindow: FfiConverterRustBuffer {
-    typealias SwiftType = UsageWindow?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeUsageWindow.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeUsageWindow.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionTypeWebSearchService: FfiConverterRustBuffer {
     typealias SwiftType = WebSearchService?
 
@@ -25677,6 +25806,31 @@ fileprivate struct FfiConverterSequenceTypeSubchatRow: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeSwitchNote: FfiConverterRustBuffer {
+    typealias SwiftType = [SwitchNote]
+
+    public static func write(_ value: [SwitchNote], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSwitchNote.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SwitchNote] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SwitchNote]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSwitchNote.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeToolMarkView: FfiConverterRustBuffer {
     typealias SwiftType = [ToolMarkView]
 
@@ -25769,6 +25923,31 @@ fileprivate struct FfiConverterSequenceTypeTranscriptRow: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeTranscriptRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeUsageLimitView: FfiConverterRustBuffer {
+    typealias SwiftType = [UsageLimitView]
+
+    public static func write(_ value: [UsageLimitView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeUsageLimitView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UsageLimitView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UsageLimitView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeUsageLimitView.read(from: &buf))
         }
         return seq
     }
@@ -26389,6 +26568,40 @@ public func piNotices() -> String  {
 })
 }
 /**
+ * The name that tells an additional account apart, for the Model chip:
+ * `None` for the agent's first one, for the only one left, and for one the
+ * user gave no name.
+ */
+public func accountLabel(accounts: [AgentAccount], account: String?) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_func_account_label(
+        FfiConverterSequenceTypeAgentAccount.lower(accounts),
+        FfiConverterOptionString.lower(account),uniffiCallStatus
+    )
+})
+}
+/**
+ * The note of every account in `rows` (ids) but the one the chat runs on.
+ * `current` is the one the chat's next message goes to; while a switch
+ * waits, the chat still runs on the one it leaves.
+ *
+ * A device with an older version knows its sessions per agent only. There
+ * an agent's first account speaks for the agent, and the others have no
+ * note.
+ */
+public func switchNotes(rows: [String], current: String, sessions: [BackendSessionView], handover: HandoverView?) -> [SwitchNote]  {
+    return try!  FfiConverterSequenceTypeSwitchNote.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_func_switch_notes(
+        FfiConverterSequenceString.lower(rows),
+        FfiConverterString.lower(current),
+        FfiConverterSequenceTypeBackendSessionView.lower(sessions),
+        FfiConverterOptionTypeHandoverView.lower(handover),uniffiCallStatus
+    )
+})
+}
+/**
  * Looks up a chat's model in the servers of the device that runs it;
  * `None` for servers while they aren't known. Empty names no model yet.
  */
@@ -26398,6 +26611,22 @@ public func localModel(choice: String, servers: [ModelServerRow]?) -> LocalModel
     uniffi_aitvaras_viewmodels_fn_func_local_model(
         FfiConverterString.lower(choice),
         FfiConverterOptionSequenceTypeModelServerRow.lower(servers),uniffiCallStatus
+    )
+})
+}
+/**
+ * The limits the usage capsule has room for: the account's windows, two at
+ * most and the 5-hour and the weekly one before others, then the fullest of
+ * the limits the chat's model has for itself. With neither, the fullest of
+ * what there is, so that the details can be opened. `model` is what is known
+ * of the model: its id and its name.
+ */
+public func capsuleLimits(limits: [UsageLimitView], model: [String]) -> [UsageLimitView]  {
+    return try!  FfiConverterSequenceTypeUsageLimitView.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_func_capsule_limits(
+        FfiConverterSequenceTypeUsageLimitView.lower(limits),
+        FfiConverterSequenceString.lower(model),uniffiCallStatus
     )
 })
 }
@@ -26433,7 +26662,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_func_pi_notices() != 21352) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_func_account_label() != 54959) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_func_switch_notes() != 9518) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_func_local_model() != 61845) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_func_capsule_limits() != 39451) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_func_search_service_choices() != 1964) {

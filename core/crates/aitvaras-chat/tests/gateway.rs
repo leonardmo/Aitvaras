@@ -846,7 +846,10 @@ async fn only_the_first_turn_offers_the_title_tool() {
     };
     assert_eq!(offers(), 1);
     // A failed turn names nothing, so the chat stays unnamed.
-    agent.emit(turn_ended(TurnOutcome::UsageLimit { resets_at: None }));
+    agent.emit(turn_ended(TurnOutcome::UsageLimit {
+        resets_at: None,
+        limit: None,
+    }));
     t.s.finish_turn(chat, None).await;
     assert!(t.s.chat(chat).title_pending);
 

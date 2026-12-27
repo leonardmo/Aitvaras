@@ -1529,8 +1529,8 @@ async fn another_paired_device_cant_answer_a_sign_in_the_mac_started() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn usage_limits_reach_this_device_and_paired_ones() {
-    use aitvaras_model::{LimitWindow, UsageLimits};
-    use aitvaras_viewmodels::{AgentUsage, UsageListener, UsagePatch, UsageWindow};
+    use aitvaras_model::{FIVE_HOURS, UsageLimit, WEEK};
+    use aitvaras_viewmodels::{AgentUsage, UsageLimitView, UsageListener, UsagePatch};
 
     struct UsageFeed {
         agents: Arc<Mutex<Vec<AgentUsage>>>,
@@ -1562,34 +1562,30 @@ async fn usage_limits_reach_this_device_and_paired_ones() {
     wait_on(&mut rx, || details.lock().unwrap().is_some()).await;
     assert!(details.lock().unwrap().as_ref().unwrap().usage.is_empty());
 
-    for (five_hour, weekly) in [(Some(12.4), Some(40.0)), (Some(88.0), None)] {
+    let far = Some(4_000_000_000);
+    let opus = UsageLimit::of_model("Opus", 7.0, far, None).unwrap();
+    for (five_hour, weekly) in [(12.4, Some(40.0)), (88.0, None)] {
+        let opus = opus.clone();
+        let model = weekly.is_some().then(|| opus.clone());
         server
             .core
             .store()
             .write(move |ctx| {
-                let window =
-                    |used| LimitWindow::new(used, Some(1_700_000_000)).map(|w| w.lasting(18_000));
-                let limits = UsageLimits {
-                    five_hour: five_hour.and_then(window),
-                    weekly: weekly.and_then(window),
-                };
-                aitvaras_store::usage::record(ctx, "codex", limits)
+                let limits = UsageLimit::window(FIVE_HOURS, five_hour, far)
+                    .into_iter()
+                    .chain(weekly.and_then(|used| UsageLimit::window(WEEK, used, far)))
+                    .chain(model);
+                aitvaras_store::usage::record(ctx, "codex", limits.collect())
             })
             .await
             .unwrap();
         // A limit the last report left out keeps its figure.
-        let window = |used_percent| {
-            Some(UsageWindow {
-                used_percent,
-                resets_ms: Some(1_700_000_000_000),
-                length_ms: Some(18_000_000),
-            })
-        };
+        let window = |length, used| UsageLimit::window(length, used, far).unwrap();
+        let limits = [window(FIVE_HOURS, five_hour), window(WEEK, 40.0), opus];
         let expected = vec![AgentUsage {
             account: None,
             agent: ChatAgent::Codex,
-            five_hour: window(five_hour.unwrap() as u8),
-            weekly: window(40),
+            limits: limits.iter().map(UsageLimitView::from).collect(),
         }];
         wait_on(&mut own_rx, || *own.lock().unwrap() == expected).await;
         wait_on(&mut rx, || {

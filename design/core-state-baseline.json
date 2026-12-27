@@ -1,14 +1,14 @@
 {
   "mac": {
+    "HandoverView.fromAccount": "Goes to the core as it is, whose switchNotes says what each account gets",
     "ProposalView.mayRepeat": "The Mac reads it from the proposal's line in the details (ProposalLineView.mayRepeat)"
   },
   "android": {
     "AddressRow": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
-    "AgentAccount.models": "#534",
     "AgentsView": "Agents of this device: none runs on the phone, which reads each device's DeviceDetails instead",
     "AttachmentView.sentHeight": "#534",
     "AttachmentView.sentWidth": "#534",
-    "BackendSessionView": "#534",
+    "BackendSessionView": "Goes to the core as it is, whose switchNotes says what each account gets",
     "ChangedFileRow.change": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChangedFileRow.from": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChangedFileRow.path": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
@@ -47,6 +47,7 @@
     "PullRequestDraft.draft": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "PullRequestDraft.head": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "SettingsSearchHit": "#534",
-    "TranscriptLive.sessions": "#534"
+    "SwitchNote.short": "The tiles have room for the whole sentence (android.md, \"Agents and accounts\")",
+    "UsageLimitView.short": "The capsule has no text on the phone (android.md, \"Composer\")"
   }
 }

@@ -145,7 +145,7 @@ pub struct RateLimit {
     pub rejected: bool,
     /// Unix seconds.
     pub resets_at: Option<u64>,
-    /// The share of each limit used, where the CLI reports it.
+    /// How much of each limit is used, where the CLI reports it.
     #[serde(default, skip_serializing_if = "UsageLimits::is_empty")]
     pub limits: UsageLimits,
 }
@@ -173,7 +173,13 @@ pub enum FailureKind {
 pub enum TurnOutcome {
     Completed,
     Interrupted,
-    UsageLimit { resets_at: Option<u64> },
+    UsageLimit {
+        resets_at: Option<u64>,
+        /// Which one, such as "Weekly limit", where the CLI said it. Plain
+        /// text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<String>,
+    },
     Failed(FailureKind),
 }
 

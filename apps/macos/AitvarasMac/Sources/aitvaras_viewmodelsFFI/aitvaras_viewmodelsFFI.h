@@ -1028,9 +1028,24 @@ RustBuffer uniffi_aitvaras_viewmodels_fn_func_pi_notices(RustCallStatus *_Nonnul
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_ACCOUNT_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_ACCOUNT_LABEL
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_account_label(RustBuffer accounts, RustBuffer account, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_SWITCH_NOTES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_SWITCH_NOTES
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_switch_notes(RustBuffer rows, RustBuffer current, RustBuffer sessions, RustBuffer handover, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_LOCAL_MODEL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_LOCAL_MODEL
 RustBuffer uniffi_aitvaras_viewmodels_fn_func_local_model(RustBuffer choice, RustBuffer servers, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_CAPSULE_LIMITS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_CAPSULE_LIMITS
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_capsule_limits(RustBuffer limits, RustBuffer model, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_SEARCH_SERVICE_CHOICES
@@ -1317,9 +1332,27 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_func_pi_notices(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_ACCOUNT_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_ACCOUNT_LABEL
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_account_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_SWITCH_NOTES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_SWITCH_NOTES
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_switch_notes(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_LOCAL_MODEL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_LOCAL_MODEL
 uint16_t uniffi_aitvaras_viewmodels_checksum_func_local_model(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_CAPSULE_LIMITS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_CAPSULE_LIMITS
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_capsule_limits(void
     
 );
 #endif

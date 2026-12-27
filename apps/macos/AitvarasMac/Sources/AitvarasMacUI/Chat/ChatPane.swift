@@ -1003,15 +1003,24 @@ struct Composer: View {
         return openSummary.flatMap { summary in summary.agent.map { ($0, summary.account, chat.place) } }
     }
 
+    /// The chosen model's id and name, for its own limit.
+    private var usageModel: [String] {
+        guard let source = usageSource else { return [] }
+        let model = session.openChat == nil ? newChoice.model : openSummary?.model ?? ""
+        guard !model.isEmpty else { return [] }
+        let known = session.agentModels(on: source.place)[source.agent]?.first { $0.id == model }
+        return [model, known?.name].compactMap { $0 }
+    }
+
     @ViewBuilder
     private func meters(_ fold: ComposerFold, now: Date) -> some View {
         let gauge = session.openChat?.transcript.state.live.context
         let usage = usageSource.flatMap { session.usage(of: $0.agent, account: $0.account, on: $0.place) }
-        let readings = usage.map { UsageReading.readings($0, now: now) } ?? []
+        let readings = usage.map { UsageReading.capsule($0, model: usageModel, now: now) } ?? []
         // A local model has no limits; how fast it is stands in their place.
         let speed = usageSource?.agent == .pi ? gauge?.tokensPerSecond : nil
         HStack(spacing: AitvarasTokens.Space.s) {
-            if fold == .full {
+            if fold.hasWholeUsage {
                 if let chat = session.openChat, let gauge { contextControls(gauge, for: chat) }
                 if let usage, !readings.isEmpty {
                     usageButton(usage, readings, now: now) { UsageCapsule(readings: readings) }
@@ -1040,7 +1049,8 @@ struct Composer: View {
                 VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
                     if let usage {
                         UsageDetails(
-                            agent: usage.agent == .codex ? "Codex" : "Claude", readings: readings, now: now)
+                            agent: usage.agent == .codex ? "Codex" : "Claude", readings: UsageReading.readings(usage.limits, now: now),
+                            now: now)
                     }
                     if let context, let chat = session.openChat {
                         contextDetails(context, for: chat)
@@ -1222,7 +1232,7 @@ struct Composer: View {
         var out: [String: [UsageReading]] = [:]
         for option in AgentOption.all(ChatAgent.all, accounts: session.accounts(on: place) ?? [], models: [:]) {
             out[option.id] = session.usage(of: option.agent, account: option.account, on: place)
-                .map { UsageReading.readings($0, now: now) }
+                .map { UsageReading.capsule($0, now: now) }
         }
         return out
     }
@@ -1259,9 +1269,10 @@ struct Composer: View {
                 let local = session.localModels(on: chat.place)
                 ModelChip(
                     choice: open.choice, models: session.agentModels(on: chat.place), agents: agents,
-                    accounts: session.accounts(on: chat.place) ?? [], switching: AgentSwitch.of(
-                        agents + (local == nil ? [] : [.pi]), running: live?.handover?.from ?? open.choice.agent,
-                        sessions: live?.sessions ?? [], handover: live?.handover),
+                    accounts: session.accounts(on: chat.place) ?? [], switching: AgentSwitch.notes(
+                        AgentOption.all(agents, accounts: session.accounts(on: chat.place) ?? [], models: [:])
+                            + (local == nil ? [] : [.local]),
+                        current: open.choice.backend, sessions: live?.sessions ?? [], handover: live?.handover),
                     usage: usageReadings(on: chat.place), problems: agentProblems(on: chat.place),
                     sizes: contextSizes(on: chat.place),
                     pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place),
