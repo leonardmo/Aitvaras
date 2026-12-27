@@ -19,6 +19,7 @@ mod rules;
 mod scan;
 mod split;
 mod ssh;
+mod unclear;
 mod words;
 
 use aitvaras_model::CommandWarning;

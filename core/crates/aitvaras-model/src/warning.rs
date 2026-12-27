@@ -16,6 +16,9 @@ pub enum CommandWarning {
     OutsideProject,
     /// It runs on another computer (`ssh`).
     OtherComputer(Computer),
+    /// Its form hides what it does from the rules, so another warning could
+    /// be missing.
+    Unclear,
 }
 
 /// The other computer a command names, if it does. The command is the
@@ -45,7 +48,7 @@ const OTHER_COMPUTER: &str = "other_computer";
 
 impl CommandWarning {
     /// Every kind; the computer has no name here.
-    pub const KINDS: [CommandWarning; 7] = [
+    pub const KINDS: [CommandWarning; 8] = [
         CommandWarning::AdminRights,
         CommandWarning::DeletesFiles,
         CommandWarning::RunsDownload,
@@ -53,6 +56,7 @@ impl CommandWarning {
         CommandWarning::SendsData,
         CommandWarning::OutsideProject,
         CommandWarning::OtherComputer(Computer(None)),
+        CommandWarning::Unclear,
     ];
 
     /// The same warning without what it names, to count by.
@@ -72,6 +76,7 @@ impl CommandWarning {
             CommandWarning::RewritesGit => "rewrites_git",
             CommandWarning::SendsData => "sends_data",
             CommandWarning::OutsideProject => "outside_project",
+            CommandWarning::Unclear => "unclear",
             CommandWarning::OtherComputer(Computer(None)) => OTHER_COMPUTER,
             CommandWarning::OtherComputer(Computer(Some(name))) => {
                 return Cow::Owned(format!("{OTHER_COMPUTER} {name}"));
@@ -103,6 +108,7 @@ impl CommandWarning {
                 return Cow::Owned(format!("Runs on another computer: {name}"));
             }
             CommandWarning::OtherComputer(_) => "Runs on another computer",
+            CommandWarning::Unclear => "Can't be fully checked",
         })
     }
 
@@ -116,6 +122,7 @@ impl CommandWarning {
             CommandWarning::SendsData => "sent data out",
             CommandWarning::OutsideProject => "worked outside the project folder",
             CommandWarning::OtherComputer(_) => "ran on another computer",
+            CommandWarning::Unclear => "couldn't be fully checked",
         }
     }
 
