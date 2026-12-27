@@ -25,7 +25,7 @@ pub(crate) mod proof;
 use aitvaras_contain::{Caught, lock, supervised};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use aitvaras_agents::transcript::{Marker, Row};
@@ -103,7 +103,7 @@ pub(crate) struct Mirrorer {
     store: Store,
     mesh: Arc<dyn Mesh>,
     client: Arc<RemoteClient>,
-    name: Arc<OnceLock<(String, Vec<String>)>>,
+    name: Arc<crate::core::Myself>,
     kick: Notify,
     /// Devices that asked this one about mirrors. The mesh proved each is
     /// paired; a device paired after this core started (with the server
@@ -163,7 +163,7 @@ impl Mirrorer {
         core: &Arc<Core>,
         mesh: Arc<dyn Mesh>,
         client: Arc<RemoteClient>,
-        name: Arc<OnceLock<(String, Vec<String>)>>,
+        name: Arc<crate::core::Myself>,
     ) -> Arc<Self> {
         Arc::new(Mirrorer {
             core: Arc::downgrade(core),

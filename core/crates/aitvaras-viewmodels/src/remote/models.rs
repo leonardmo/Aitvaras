@@ -57,6 +57,9 @@ impl PeerHost for ReportingHost {
 
     fn status(&self) -> StatusReport {
         let mut report = self.inner.status();
+        if let Some(name) = super::join::chosen_name(&self.store) {
+            report.name = name;
+        }
         if report.tools.is_empty() {
             report.tools = LoginCli::ALL
                 .iter()

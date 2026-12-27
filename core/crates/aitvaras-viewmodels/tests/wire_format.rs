@@ -331,10 +331,10 @@ fn remote_messages_as_json() {
         WireHandover, WireHead, WireRow,
     };
     use aitvaras_viewmodels::{
-        AccessRow, AddressLabel, AddressRow, AgentAccount, AgentUsage, BundledPi, ChatMode, CliRow,
-        CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow, DeviceUpdate, DevicesPatch,
-        FolderEntry, FolderListing, LoginRow, LoginStage, NetworkView, SignInCli, SignInState,
-        ToolRow, UsageLimitView,
+        AccessAsk, AccessRow, AddressLabel, AddressRow, AgentAccount, AgentUsage, BundledPi,
+        ChatMode, CliRow, CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow,
+        DeviceUpdate, DevicesPatch, FolderEntry, FolderListing, LoginRow, LoginStage, NetworkView,
+        SignInCli, SignInState, ToolRow, UsageLimitView,
     };
 
     let messages = vec![
@@ -434,7 +434,18 @@ fn remote_messages_as_json() {
             action: Action::SetAccess {
                 device: "cd".repeat(32),
                 allowed: true,
+                asked_ms: None,
             },
+        },
+        AppMessage::Action {
+            action: Action::SetAccess {
+                device: "cd".repeat(32),
+                allowed: true,
+                asked_ms: Some(1_766_000_000_000),
+            },
+        },
+        AppMessage::Action {
+            action: Action::AskAccess,
         },
         AppMessage::Action {
             action: Action::AddModelServer {
@@ -695,6 +706,13 @@ fn remote_messages_as_json() {
                 name: "Laptop".into(),
                 allowed: false,
                 can_allow: true,
+                code: "7KQM-X4TD".into(),
+                same_name: true,
+                allow_on: vec!["Phone".into()],
+                allow_there: true,
+                ask: Some(AccessAsk::Waits {
+                    asked_ms: 1_766_000_000_000,
+                }),
             }],
             network: Some(NetworkView {
                 port: 41_234,

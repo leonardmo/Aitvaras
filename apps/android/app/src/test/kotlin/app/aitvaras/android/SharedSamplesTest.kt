@@ -1,5 +1,10 @@
 package app.aitvaras.android
 
+import app.aitvaras.android.ui.settings.AccessAskCardView
+import app.aitvaras.android.ui.settings.AccessGroup
+import uniffi.aitvaras_viewmodels.AccessLine
+import uniffi.aitvaras_viewmodels.AccessAskLine
+import uniffi.aitvaras_viewmodels.AccessAskCard
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Column
 import app.aitvaras.android.ui.drawable
@@ -178,7 +183,7 @@ class SharedSamplesTest {
         }
     }
 
-    private fun samples(): Map<String, @Composable () -> Unit> = activity() + cards() + subchats() + mapOf(
+    private fun samples(): Map<String, @Composable () -> Unit> = activity() + cards() + subchats() + access() + mapOf(
         "chats-list" to { ChatList() },
         "composer-row" to { ComposerRow() },
         "composer-accounts" to {
@@ -195,6 +200,32 @@ class SharedSamplesTest {
             Column(Modifier.background(T.Color.Surface.card()).padding(vertical = T.Space.lg)) { UsageBody(UsageReading.of(usage.limits, Instant.now()), null, Instant.now()) }
         },
     )
+
+    /** "May use this device" (devices-and-sign-in.md), in the core's words. */
+    private fun access(): Map<String, @Composable () -> Unit> {
+        val why = "So a new or hacked device can't give itself access."
+        fun rows(ask: AccessAskLine): @Composable () -> Unit = {
+            AccessGroup("May use Home server", listOf(
+                AccessLine("me", "This phone", "Can sync and read chat copies, but can't run anything.", allowed = false, canChange = false, ask = ask),
+                AccessLine("mac", "Mac", "Can run chats, change settings and answer questions there.", allowed = true, canChange = true, ask = null),
+            ), ready = true, ask = {}) { _, _ -> }
+        }
+        fun card(note: String): @Composable () -> Unit = {
+            AccessAskCardView(
+                AccessAskCard("Let “Laptop” use Home server?", "It asks to run chats, change settings and answer questions there.", "7KQM-X4TD", note),
+                CardInputs(), ready = true,
+            ) {}
+        }
+        val place = "Allow this phone on Mac: Settings → Home server."
+        val note = "Only if you just asked for this, and it shows this code."
+        return mapOf(
+            "access-can-ask" to rows(AccessAskLine("$place $why", null, "Ask on Mac", null)),
+            "access-asked" to rows(AccessAskLine("Asked on Mac. Say yes there if it shows this code.", "7KQM-X4TD", null, null)),
+            "access-turned-down" to rows(AccessAskLine("Turned down. $place", null, null, null)),
+            "access-card" to card(note),
+            "access-same-name" to card("$note Another of your devices has the same name."),
+        )
+    }
 
     // The activity panel.
 

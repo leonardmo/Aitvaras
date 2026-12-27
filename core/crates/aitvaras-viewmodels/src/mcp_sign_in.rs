@@ -154,6 +154,7 @@ pub(crate) async fn run(
     } else {
         ("mcp.sign_in", format!("Sign in to {name}"))
     };
+    let signed = gateway.clone();
     let action = Arc::new(SignInAction {
         gateway,
         definition: user_action(tool, &title),
@@ -162,6 +163,14 @@ pub(crate) async fn run(
     });
     run_for_user(core, action).await?;
     if !out {
+        // The user may have removed it while its page was prepared.
+        let store = core.store().clone();
+        let found =
+            tokio::task::spawn_blocking(move || store.read(|conn| get_mcp_server(conn, server)));
+        if matches!(found.await, Ok(Ok(None))) {
+            let _ = signed.sign_out(server).await;
+            return Err(CoreError::not_found("server"));
+        }
         // It can start now, wherever the user did that: a card that still
         // says why it couldn't would be wrong on every other device.
         core.store()

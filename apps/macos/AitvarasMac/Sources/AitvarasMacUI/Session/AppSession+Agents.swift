@@ -113,15 +113,46 @@ extension AppSession {
         select(.settings)
     }
 
+    /// The devices that ask to use this Mac or a paired one, where the user
+    /// can say yes here (D35).
+    var accessAsks: [AccessRequest] {
+        let there = devices.filter(\.isOnline).flatMap { AccessRequest.list($0.details?.access ?? [], place: .device($0.id)) }
+        return AccessRequest.list(group.asks, place: .mac) + there
+    }
+
+    /// Asks for the yes to use `place`, on the devices that can give it.
+    func askAccess(to place: Place) async {
+        guard case .device(let id) = place, let device = devices.first(where: { $0.id == id }) else { return }
+        do {
+            try await device.remote.askAccess()
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
+    func answer(_ request: AccessRequest, allowed: Bool) async {
+        await changeAccess(request.row, allowed: allowed, on: request.place) {
+            try await $0.answerAccess(device: request.row.device, allowed: allowed, askedMs: request.askedMs)
+        }
+    }
+
     /// Lets `row` use `place`, after the system's user check, or no longer.
     func setAccess(_ row: AccessRow, allowed: Bool, on place: Place) async {
+        await changeAccess(row, allowed: allowed, on: place) {
+            try await $0.setAccess(device: row.device, allowed: allowed)
+        }
+    }
+
+    private func changeAccess(
+        _ row: AccessRow, allowed: Bool, on place: Place, _ change: (ChatTarget) async throws -> Void
+    ) async {
         guard let target = target(place) else { return }
         if allowed {
             let who = row.device == deviceId ? "this Mac" : "“\(row.name)”"
             guard await confirmed("let \(who) use \(place == .mac ? "this Mac" : "“\(name(of: place))”")") else { return }
         }
         do {
-            try await target.setAccess(device: row.device, allowed: allowed)
+            try await change(target)
         } catch {
             lastError = Self.describe(error)
         }

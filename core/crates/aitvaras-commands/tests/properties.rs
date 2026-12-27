@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use aitvaras_commands::{Place, is_read, warnings};
+use aitvaras_commands::{Place, always_asks, is_read, warnings};
 use aitvaras_model::CommandWarning;
 use proptest::prelude::*;
 
@@ -35,16 +35,36 @@ proptest! {
         "echo", "tee", "xargs", "--output=f", "-C", "branch", "new", "--out=f", "-lO", "-rm",
         "--compress=sh", "--pr=x", "/bin/zsh", "-lc", "fish", "ksh", "'a\\'", "#'", "---c",
     ]), 0..30)) {
-        let command = parts.concat();
-        let place = Place::new(Path::new("/home/user/project"));
-        if is_read(&command, &place) {
-            let found = warnings(&command, &place);
-            prop_assert!(
-                found.iter().all(|w| *w == CommandWarning::OutsideProject),
-                "{command}: {found:?}"
-            );
-        }
+        reads_agree(&parts.concat())?;
     }
+
+    /// The same around redirects, where the grammar and the check for reads
+    /// see different words.
+    #[test]
+    fn a_read_with_redirects_raises_no_warning_but_place(
+        parts in prop::collection::vec(prop::sample::select(vec![
+            "ls", "cat", "grep", "git", "status", "cd", "echo", "rm", "sudo", "ssh", "-rf", "--x=y",
+            "src", "../x", "/etc/hosts", "~/x", "<a", "< a", "<cd", "2>/dev/null", "> /dev/null",
+            ">/dev/null", "2>&1", "2>&-", "&>/dev/null", "</dev/null", "<", "|", "&&", "||", ";",
+            "!", "'a b'", "\"$x\"", "*", "#", "\n", "\\\n", "sh -c", "'ls <a b'", "/bin/zsh -lc",
+            "'cat 2>/dev/null ../x'", "<<E", "<<<x",
+        ]), 0..12),
+    ) {
+        reads_agree(&parts.join(" "))?;
+    }
+}
+
+fn reads_agree(command: &str) -> Result<(), TestCaseError> {
+    let place = Place::new(Path::new("/home/user/project"));
+    if is_read(command, &place) {
+        let found = warnings(command, &place);
+        prop_assert!(
+            found.iter().all(|w| *w == CommandWarning::OutsideProject),
+            "{command}: {found:?}"
+        );
+        prop_assert!(!always_asks(command, &place), "{command}");
+    }
+    Ok(())
 }
 
 /// Non-ASCII after a brace crashed the parser's C code on Linux; an empty or

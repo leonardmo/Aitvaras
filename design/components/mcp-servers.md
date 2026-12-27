@@ -16,9 +16,18 @@ Settings under "All devices", since a server is set up once for all of them.
   agent's proposal for now.
 - **The connect card** (`ConnectCard`; gallery section "Connecting a server"):
   one card whose title and buttons change with the step. Asking: address and the
-  header values the agent chose in a mono well, Not Now and Connect. Sign-in: the page's host in `text.title2`,
-  Cancel and Sign In. A key: one masked field per header. Connected: quiet,
+  header values the agent chose in a mono well, Not Now and Connect. Sign-in: the page's host in `text.title2`
+  and Sign In. A key: one masked field per header. Connected: quiet,
   with the tools found.
+- **Declining later.** Every step after the first yes that isn't connected yet
+  keeps the quiet button of the first one beside the main one, with the same word:
+  Not Now on the connect card, Reject for a server on a proposal's card, where each
+  has its own. This includes a check that runs, a sign-in on another device and a
+  command's tools before Turn On Server. The button stays usable while anything
+  runs. It removes the unfinished server, and the card goes, or only that server
+  if others are on it. There is no second question: nothing that worked is lost. In
+  Settings a sign-in keeps its Cancel, which only ends that sign-in; Remove
+  server… is there for the rest.
 - **A server's tools on a card**, however many: first one line with how many there
   are and what they may do ("312 tools: 200 Read, 100 Change, 12 Critical"; a kind
   without tools is left out). A connected server on the Mac adds the first eight

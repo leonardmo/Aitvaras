@@ -139,7 +139,10 @@ impl Library {
             return Err(LibraryError::Invalid);
         }
         let mut jobs = self.jobs.lock().await;
-        if jobs.get(&model.sha256).is_some_and(Job::runs) {
+        // With the whole file there, a job that still counts as running only
+        // has to say so: the record is written again below, as after it.
+        let whole = length(&self.path(&model)) == model.size;
+        if !whole && jobs.get(&model.sha256).is_some_and(Job::runs) {
             return Ok(());
         }
         self.fits(&model).await?;

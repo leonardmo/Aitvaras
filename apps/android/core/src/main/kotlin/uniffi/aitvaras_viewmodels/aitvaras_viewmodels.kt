@@ -1201,6 +1201,10 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_aitvaras_viewmodels_checksum_func_access_ask_card(
+    ): Int
+    external fun uniffi_aitvaras_viewmodels_checksum_func_access_lines(
+    ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_func_pi_notices(
     ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_func_account_label(
@@ -1469,6 +1473,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_aitvaras_viewmodels_fn_method_websearchlistener_on_web_search(`ptr`: Long,`view`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_aitvaras_viewmodels_fn_func_access_ask_card(`row`: RustBuffer.ByValue,`thisDevice`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_aitvaras_viewmodels_fn_func_access_lines(`rows`: RustBuffer.ByValue,`me`: RustBuffer.ByValue,`thisDevice`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_aitvaras_viewmodels_fn_func_pi_notices(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_aitvaras_viewmodels_fn_func_account_label(`accounts`: RustBuffer.ByValue,`account`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1600,6 +1608,12 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_aitvaras_viewmodels_checksum_func_access_ask_card() and 0xFFFF) != 21907) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_viewmodels_checksum_func_access_lines() and 0xFFFF) != 35522) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_viewmodels_checksum_func_pi_notices() and 0xFFFF) != 21352) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -8794,6 +8808,187 @@ public object FfiConverterTypeWebSearchListener: FfiConverter<WebSearchListener,
 
 
 /**
+ * The card of a device that asks.
+ */
+data class AccessAskCard (
+    var `title`: kotlin.String
+    , 
+    var `subtitle`: kotlin.String
+    , 
+    var `code`: kotlin.String
+    , 
+    var `note`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAccessAskCard: FfiConverterRustBuffer<AccessAskCard> {
+    override fun read(buf: ByteBuffer): AccessAskCard {
+        return AccessAskCard(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AccessAskCard) = (
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`subtitle`) +
+            FfiConverterString.allocationSize(value.`code`) +
+            FfiConverterString.allocationSize(value.`note`)
+    )
+
+    override fun write(value: AccessAskCard, buf: ByteBuffer) {
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`subtitle`, buf)
+            FfiConverterString.write(value.`code`, buf)
+            FfiConverterString.write(value.`note`, buf)
+    }
+}
+
+
+
+data class AccessAskLine (
+    var `text`: kotlin.String
+    , 
+    /**
+     * While it waits: what the card shows too.
+     */
+    var `code`: kotlin.String?
+    , 
+    /**
+     * Sends the request.
+     */
+    var `button`: kotlin.String?
+    , 
+    /**
+     * To run on a server that no other device can speak for.
+     */
+    var `command`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAccessAskLine: FfiConverterRustBuffer<AccessAskLine> {
+    override fun read(buf: ByteBuffer): AccessAskLine {
+        return AccessAskLine(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AccessAskLine) = (
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterOptionalString.allocationSize(value.`code`) +
+            FfiConverterOptionalString.allocationSize(value.`button`) +
+            FfiConverterOptionalString.allocationSize(value.`command`)
+    )
+
+    override fun write(value: AccessAskLine, buf: ByteBuffer) {
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterOptionalString.write(value.`code`, buf)
+            FfiConverterOptionalString.write(value.`button`, buf)
+            FfiConverterOptionalString.write(value.`command`, buf)
+    }
+}
+
+
+
+/**
+ * One device's row on the page.
+ */
+data class AccessLine (
+    var `device`: kotlin.String
+    , 
+    /**
+     * "This Mac", or its name.
+     */
+    var `label`: kotlin.String
+    , 
+    /**
+     * What it can do now, and where to change that if not here.
+     */
+    var `hint`: kotlin.String
+    , 
+    var `allowed`: kotlin.Boolean
+    , 
+    /**
+     * The switch works here.
+     */
+    var `canChange`: kotlin.Boolean
+    , 
+    /**
+     * Below this device's own row, while only others can allow it.
+     */
+    var `ask`: AccessAskLine?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAccessLine: FfiConverterRustBuffer<AccessLine> {
+    override fun read(buf: ByteBuffer): AccessLine {
+        return AccessLine(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeAccessAskLine.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AccessLine) = (
+            FfiConverterString.allocationSize(value.`device`) +
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterString.allocationSize(value.`hint`) +
+            FfiConverterBoolean.allocationSize(value.`allowed`) +
+            FfiConverterBoolean.allocationSize(value.`canChange`) +
+            FfiConverterOptionalTypeAccessAskLine.allocationSize(value.`ask`)
+    )
+
+    override fun write(value: AccessLine, buf: ByteBuffer) {
+            FfiConverterString.write(value.`device`, buf)
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterString.write(value.`hint`, buf)
+            FfiConverterBoolean.write(value.`allowed`, buf)
+            FfiConverterBoolean.write(value.`canChange`, buf)
+            FfiConverterOptionalTypeAccessAskLine.write(value.`ask`, buf)
+    }
+}
+
+
+
+/**
  * One of the user's other devices on a device's page.
  */
 data class AccessRow (
@@ -8814,6 +9009,33 @@ data class AccessRow (
      * works from every device with a screen.
      */
     var `canAllow`: kotlin.Boolean
+    , 
+    /**
+     * The code the device shows too, so the user can tell it from one with
+     * the same name. An older peer sends none, and can't be asked.
+     */
+    var `code`: kotlin.String = "" 
+    , 
+    /**
+     * Another device has this name too.
+     */
+    var `sameName`: kotlin.Boolean = false 
+    , 
+    /**
+     * The other devices where the user can switch it on, by name.
+     */
+    var `allowOn`: List<kotlin.String> = listOf() 
+    , 
+    /**
+     * The device whose page this is has a screen to switch it on at.
+     */
+    var `allowThere`: kotlin.Boolean = false 
+    , 
+    /**
+     * How asking stands: for the device's own row, and where the user can
+     * answer it.
+     */
+    var `ask`: AccessAsk? = null 
     
 ){
     
@@ -8834,6 +9056,11 @@ public object FfiConverterTypeAccessRow: FfiConverterRustBuffer<AccessRow> {
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeAccessAsk.read(buf),
         )
     }
 
@@ -8841,7 +9068,12 @@ public object FfiConverterTypeAccessRow: FfiConverterRustBuffer<AccessRow> {
             FfiConverterString.allocationSize(value.`device`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterBoolean.allocationSize(value.`allowed`) +
-            FfiConverterBoolean.allocationSize(value.`canAllow`)
+            FfiConverterBoolean.allocationSize(value.`canAllow`) +
+            FfiConverterString.allocationSize(value.`code`) +
+            FfiConverterBoolean.allocationSize(value.`sameName`) +
+            FfiConverterSequenceString.allocationSize(value.`allowOn`) +
+            FfiConverterBoolean.allocationSize(value.`allowThere`) +
+            FfiConverterOptionalTypeAccessAsk.allocationSize(value.`ask`)
     )
 
     override fun write(value: AccessRow, buf: ByteBuffer) {
@@ -8849,6 +9081,11 @@ public object FfiConverterTypeAccessRow: FfiConverterRustBuffer<AccessRow> {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterBoolean.write(value.`allowed`, buf)
             FfiConverterBoolean.write(value.`canAllow`, buf)
+            FfiConverterString.write(value.`code`, buf)
+            FfiConverterBoolean.write(value.`sameName`, buf)
+            FfiConverterSequenceString.write(value.`allowOn`, buf)
+            FfiConverterBoolean.write(value.`allowThere`, buf)
+            FfiConverterOptionalTypeAccessAsk.write(value.`ask`, buf)
     }
 }
 
@@ -11364,6 +11601,11 @@ data class GroupView (
      * The link this device shows still works.
      */
     var `pairingOpen`: kotlin.Boolean
+    , 
+    /**
+     * The devices that ask to use this one (D35), for the user here.
+     */
+    var `asks`: List<AccessRow> = listOf() 
     
 ){
     
@@ -11383,19 +11625,22 @@ public object FfiConverterTypeGroupView: FfiConverterRustBuffer<GroupView> {
             FfiConverterTypeGroupState.read(buf),
             FfiConverterSequenceTypeWaitingDevice.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeAccessRow.read(buf),
         )
     }
 
     override fun allocationSize(value: GroupView) = (
             FfiConverterTypeGroupState.allocationSize(value.`state`) +
             FfiConverterSequenceTypeWaitingDevice.allocationSize(value.`waiting`) +
-            FfiConverterBoolean.allocationSize(value.`pairingOpen`)
+            FfiConverterBoolean.allocationSize(value.`pairingOpen`) +
+            FfiConverterSequenceTypeAccessRow.allocationSize(value.`asks`)
     )
 
     override fun write(value: GroupView, buf: ByteBuffer) {
             FfiConverterTypeGroupState.write(value.`state`, buf)
             FfiConverterSequenceTypeWaitingDevice.write(value.`waiting`, buf)
             FfiConverterBoolean.write(value.`pairingOpen`, buf)
+            FfiConverterSequenceTypeAccessRow.write(value.`asks`, buf)
     }
 }
 
@@ -16345,6 +16590,96 @@ public object FfiConverterTypeWorkerEdit: FfiConverterRustBuffer<WorkerEdit> {
             FfiConverterBoolean.write(value.`worktree`, buf)
     }
 }
+
+
+
+sealed class AccessAsk {
+    
+    object CanAsk : AccessAsk()
+    
+    
+    /**
+     * It asked then; an answer names that time.
+     */
+    data class Waits(
+        val `askedMs`: kotlin.ULong) : AccessAsk()
+        
+    {
+        
+
+        companion object
+    }
+    
+    object TurnedDown : AccessAsk()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAccessAsk : FfiConverterRustBuffer<AccessAsk>{
+    override fun read(buf: ByteBuffer): AccessAsk {
+        return when(buf.getInt()) {
+            1 -> AccessAsk.CanAsk
+            2 -> AccessAsk.Waits(
+                FfiConverterULong.read(buf),
+                )
+            3 -> AccessAsk.TurnedDown
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: AccessAsk): ULong = when(value) {
+        is AccessAsk.CanAsk -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is AccessAsk.Waits -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`askedMs`)
+            )
+        }
+        is AccessAsk.TurnedDown -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: AccessAsk, buf: ByteBuffer) {
+        when(value) {
+            is AccessAsk.CanAsk -> {
+                buf.putInt(1)
+                Unit
+            }
+            is AccessAsk.Waits -> {
+                buf.putInt(2)
+                FfiConverterULong.write(value.`askedMs`, buf)
+                Unit
+            }
+            is AccessAsk.TurnedDown -> {
+                buf.putInt(3)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
 
 
 
@@ -24110,6 +24445,38 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeAccessAskLine: FfiConverterRustBuffer<AccessAskLine?> {
+    override fun read(buf: ByteBuffer): AccessAskLine? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeAccessAskLine.read(buf)
+    }
+
+    override fun allocationSize(value: AccessAskLine?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeAccessAskLine.allocationSize(value)
+        }
+    }
+
+    override fun write(value: AccessAskLine?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeAccessAskLine.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeBundledPi: FfiConverterRustBuffer<BundledPi?> {
     override fun read(buf: ByteBuffer): BundledPi? {
         if (buf.get().toInt() == 0) {
@@ -24878,6 +25245,38 @@ public object FfiConverterOptionalTypeWebSearchView: FfiConverterRustBuffer<WebS
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeAccessAsk: FfiConverterRustBuffer<AccessAsk?> {
+    override fun read(buf: ByteBuffer): AccessAsk? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeAccessAsk.read(buf)
+    }
+
+    override fun allocationSize(value: AccessAsk?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeAccessAsk.allocationSize(value)
+        }
+    }
+
+    override fun write(value: AccessAsk?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeAccessAsk.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeChatAgent: FfiConverterRustBuffer<ChatAgent?> {
     override fun read(buf: ByteBuffer): ChatAgent? {
         if (buf.get().toInt() == 0) {
@@ -25340,6 +25739,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeAccessLine: FfiConverterRustBuffer<List<AccessLine>> {
+    override fun read(buf: ByteBuffer): List<AccessLine> {
+        val len = buf.getInt()
+        return List<AccessLine>(len) {
+            FfiConverterTypeAccessLine.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<AccessLine>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeAccessLine.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<AccessLine>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeAccessLine.write(it, buf)
         }
     }
 }
@@ -27443,6 +27870,42 @@ public object FfiConverterSequenceSequenceSequenceTypeMdSpan: FfiConverterRustBu
         }
     }
 }
+        /**
+         * The card for a row whose device waits for an answer. `host` as for
+         * [`access_lines`].
+         */ fun `accessAskCard`(`row`: AccessRow, `thisDevice`: kotlin.String, `host`: kotlin.String?): AccessAskCard {
+            return FfiConverterTypeAccessAskCard.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_viewmodels_fn_func_access_ask_card(
+    
+        
+        FfiConverterTypeAccessRow.lower(`row`),
+        FfiConverterString.lower(`thisDevice`),
+        FfiConverterOptionalString.lower(`host`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The rows of a device's page, this device's own first. `me`: this
+         * device's ID; `this_device`: "Mac" or "phone"; `host`: the name of the
+         * device whose page it is, `None` for this one.
+         */ fun `accessLines`(`rows`: List<AccessRow>, `me`: kotlin.String, `thisDevice`: kotlin.String, `host`: kotlin.String?): List<AccessLine> {
+            return FfiConverterSequenceTypeAccessLine.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_viewmodels_fn_func_access_lines(
+    
+        
+        FfiConverterSequenceTypeAccessRow.lower(`rows`),
+        FfiConverterString.lower(`me`),
+        FfiConverterString.lower(`thisDevice`),
+        FfiConverterOptionalString.lower(`host`),_status)
+}
+    )
+    }
+    
+
         /**
          * The licenses of Pi and of what is compiled into it.
          */ fun `piNotices`(): kotlin.String {

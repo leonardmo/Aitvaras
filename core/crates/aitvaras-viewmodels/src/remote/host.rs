@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
+use crate::access::AccessAsk;
 use crate::accounts::{AgentPick, BundledPi};
 use crate::approvals::{ApprovalsListener, ApprovalsPatch};
 use crate::chats::{ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch};
@@ -52,7 +53,9 @@ const DEVICE_REFRESH: Duration = Duration::from_secs(60);
 enum Handle {
     Plain(#[allow(dead_code)] Subscription),
     Window(WindowSubscription),
-    Task(JoinHandle<()>),
+    /// This device's page, and what tells it that its viewer's permission
+    /// was withdrawn.
+    Page(JoinHandle<()>, Arc<Notify>),
 }
 
 struct Hosted {
@@ -64,7 +67,7 @@ struct Hosted {
 impl Drop for Hosted {
     fn drop(&mut self) {
         self.forward.abort();
-        if let Handle::Task(task) = &self.handle {
+        if let Handle::Page(task, _) = &self.handle {
             task.abort();
         }
     }
@@ -92,6 +95,9 @@ impl std::fmt::Debug for ScreenHost {
 /// Forwards a screen's batches to the forwarding task.
 struct Forward {
     conversations: bool,
+    /// The requests the device could answer (D35), as last sent on. `None`
+    /// before the first page.
+    asks: Mutex<Option<Vec<(String, u64)>>>,
     tx: mpsc::Sender<Batch>,
     overflow: Arc<AtomicBool>,
     /// The list as it was last sent on, for [`Forward::is_news`].
@@ -143,6 +149,25 @@ impl Forward {
         }
         // A chat that only moved was taken out and put in again.
         news || before != told.iter().cloned().collect::<HashMap<_, _>>()
+    }
+
+    /// The device's page. Only who asks to use this device is news: the
+    /// rest changes all the time. The first page always is, since a request
+    /// the device still shows may have ended before it connected again.
+    fn push_page(&self, details: DeviceDetails) {
+        let asks: Vec<_> = details
+            .access
+            .iter()
+            .filter(|row| row.can_allow)
+            .filter_map(|row| match row.ask {
+                Some(AccessAsk::Waits { asked_ms }) => Some((row.device.clone(), asked_ms)),
+                _ => None,
+            })
+            .collect();
+        let mut told = self.asks.lock().unwrap_or_else(|e| e.into_inner());
+        let news = told.as_ref() != Some(&asks);
+        *told = Some(asks);
+        self.push_as(vec![DevicePatch::Reset { details }], news);
     }
 
     fn push_as<P: Serialize>(&self, patches: Vec<P>, news: bool) {
@@ -331,6 +356,20 @@ impl ScreenHost {
         self.lock().retain(|(d, _), _| d != device);
     }
 
+    /// Drops what `device` may no longer see: all but this device's page,
+    /// which says so at once and asks nothing more for it. Called once the
+    /// permission is gone from the store.
+    pub(crate) fn forget_use(&self, device: &DeviceId) {
+        self.lock().retain(|(d, _), held| match &held.handle {
+            _ if d != device => true,
+            Handle::Page(_, withdrawn) => {
+                withdrawn.notify_waiters();
+                true
+            }
+            _ => false,
+        });
+    }
+
     /// Drops every subscription: this device has a new key.
     pub(crate) fn forget_all(&self) {
         self.lock().clear();
@@ -428,6 +467,7 @@ impl ScreenHost {
             ),
             tx,
             overflow: overflow.clone(),
+            asks: Mutex::default(),
             told: Mutex::default(),
         });
         let handle = match screen {
@@ -445,22 +485,27 @@ impl ScreenHost {
                 Err(error) => return failed(error),
             },
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
-            ScreenSpec::Device => Handle::Task(tokio::spawn(supervised({
-                let (logins, store) = (self.logins.clone(), core.store().clone());
-                let (core, info) = (Arc::downgrade(&core), self.info.clone());
-                let (me, from) = (self.mesh.local_id().to_hex(), from.to_hex());
-                move || {
-                    device_screen(
-                        core.clone(),
-                        info.clone(),
-                        logins.clone(),
-                        store.clone(),
-                        me.clone(),
-                        from.clone(),
-                        forward.clone(),
-                    )
-                }
-            }))),
+            ScreenSpec::Device => {
+                let withdrawn = Arc::new(Notify::new());
+                let told = withdrawn.clone();
+                let page = tokio::spawn(supervised({
+                    let (logins, store) = (self.logins.clone(), core.store().clone());
+                    let (core, info) = (Arc::downgrade(&core), self.info.clone());
+                    let (me, resting) = (self.mesh.local_id().to_hex(), self.mesh.resting());
+                    move || {
+                        device_screen(
+                            core.clone(),
+                            info.clone(),
+                            logins.clone(),
+                            store.clone(),
+                            me.clone(),
+                            (from, resting.clone(), told.clone()),
+                            forward.clone(),
+                        )
+                    }
+                }));
+                Handle::Page(page, withdrawn)
+            }
         };
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let task = tokio::spawn(forward_batches(
@@ -774,6 +819,11 @@ impl ScreenHost {
                     .await?;
                 Reply::Done
             }
+            Action::DeclineProposalServer { proposal, server } => {
+                core.decline_proposal_server_for(&proposal, &server, Some(&from))
+                    .await?;
+                Reply::Done
+            }
             Action::StopAll { chat } => Reply::Stopped {
                 unreachable: core.stop_all(&chat).await?,
             },
@@ -826,9 +876,18 @@ impl ScreenHost {
                 core.rename_agent(&account, &name, Some(&from)).await?;
                 Reply::Done
             }
-            Action::SetAccess { device, allowed } => {
-                core.set_device_access(&device, allowed, Some(&from))
+            Action::SetAccess {
+                device,
+                allowed,
+                asked_ms,
+            } => {
+                core.change_access(&device, allowed, asked_ms, Some(&from))
                     .await?;
+                Reply::Done
+            }
+            // Only ever for the device that sent it.
+            Action::AskAccess => {
+                core.ask_access(&from).await?;
                 Reply::Done
             }
             Action::RemoveAgent { account } => {
@@ -974,6 +1033,10 @@ async fn until_news(
                 if let (Some(all), serde_json::Value::Array(more)) =
                     (patches.as_array_mut(), more.patches)
                 {
+                    // It says everything anew.
+                    if more.first().is_some_and(|patch| patch["type"] == "reset") {
+                        all.clear();
+                    }
                     all.extend(more);
                 }
             }
@@ -1021,17 +1084,23 @@ async fn device_screen(
     logins: Arc<Logins>,
     store: Store,
     me: String,
-    viewer: String,
+    (viewer, resting, withdrawn): (DeviceId, watch::Receiver<BTreeSet<DeviceId>>, Arc<Notify>),
     forward: Arc<Forward>,
 ) {
+    // Nobody looks at the page while the device rests.
+    let in_use = move |mut resting: watch::Receiver<BTreeSet<DeviceId>>| async move {
+        let _ = resting.wait_for(|devices| !devices.contains(&viewer)).await;
+    };
+    let viewer = viewer.to_hex();
     let mut changed = logins.watch();
     let mut stored = store.subscribe();
     // Stops with the screen: the screen's task is aborted when it closes,
     // which drops this guard.
     let _refresh = AbortOnDrop(tokio::spawn({
-        let logins = logins.clone();
+        let (logins, resting) = (logins.clone(), resting.clone());
         async move {
             loop {
+                in_use(resting.clone()).await;
                 logins.refresh(false).await;
                 tokio::time::sleep(DEVICE_REFRESH).await;
             }
@@ -1047,6 +1116,9 @@ async fn device_screen(
         let (store, viewer) = (store.clone(), viewer.clone());
         async move {
             loop {
+                in_use(resting.clone()).await;
+                // Made before the permission is read, so none is missed.
+                let withdrawn = withdrawn.notified();
                 // Nothing goes out for a device that would see none of it.
                 let may_use = store.clone();
                 let who = viewer.clone();
@@ -1055,7 +1127,11 @@ async fn device_screen(
                 })
                 .await;
                 if matches!(may_use, Ok(Ok(true))) {
-                    let _ = servers.refresh(true).await;
+                    // Nor does the rest of a round once it's one of those.
+                    tokio::select! {
+                        _ = servers.refresh(true) => {}
+                        () = withdrawn => {}
+                    }
                 }
                 tokio::select! {
                     () = tokio::time::sleep(DEVICE_REFRESH) => {}
@@ -1083,7 +1159,7 @@ async fn device_screen(
                         .read(|conn| aitvaras_store::access::may_use(conn, &viewer))
                         .unwrap_or(false),
                     store
-                        .read(|conn| crate::access::rows(conn, &me, Some(&viewer)))
+                        .read(|conn| crate::access::rows(conn, &me, Some(&viewer), store.now_ms()))
                         .unwrap_or_default(),
                 )
             })
@@ -1117,9 +1193,7 @@ async fn device_screen(
             details.model_servers = servers.into_iter().map(crate::model_servers::row).collect();
         }
         if last.as_ref() != Some(&details) {
-            forward.push(vec![DevicePatch::Reset {
-                details: details.clone(),
-            }]);
+            forward.push_page(details.clone());
             last = Some(details);
         }
         tokio::select! {
@@ -1206,6 +1280,7 @@ mod conversation_tests {
             conversations: false,
             tx,
             overflow: Arc::new(AtomicBool::new(false)),
+            asks: Mutex::default(),
             told: Mutex::default(),
         };
         let row = TranscriptRow {
@@ -1224,5 +1299,71 @@ mod conversation_tests {
         TranscriptListener::on_patches(&forward, vec![TranscriptPatch::Append { rows: vec![row] }]);
         let batch = rx.try_recv().expect("batch");
         assert_eq!(batch.patches[0]["rows"][0]["item"]["type"], "marker");
+    }
+
+    /// A resting device is woken by a request it can answer and by its end,
+    /// not by the rest of the page.
+    #[test]
+    fn only_a_request_to_answer_is_news_of_a_page() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let forward = Forward {
+            conversations: true,
+            tx,
+            overflow: Arc::default(),
+            asks: Mutex::default(),
+            told: Mutex::default(),
+        };
+        let report = aitvaras_peer::protocol::StatusReport::default();
+        let page = |ask: Option<u64>, can_allow: bool| {
+            let mut details =
+                DeviceDetails::new(&report, Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            details.access = vec![crate::AccessRow {
+                device: "ab".into(),
+                name: "Laptop".into(),
+                allowed: false,
+                can_allow,
+                code: String::new(),
+                same_name: false,
+                allow_on: Vec::new(),
+                allow_there: false,
+                ask: ask.map(|asked_ms| AccessAsk::Waits { asked_ms }),
+            }];
+            details
+        };
+        let mut news = |details| {
+            forward.push_page(details);
+            rx.try_recv().unwrap().news
+        };
+        assert!(news(page(None, true)), "the first page");
+        assert!(!news(page(None, true)), "nobody asks");
+        assert!(!news(page(Some(1), false)), "not for this device");
+        assert!(news(page(Some(1), true)));
+        assert!(!news(page(Some(1), true)), "said already");
+        assert!(news(page(Some(2), true)), "asked anew");
+        assert!(news(page(None, true)), "it ended");
+    }
+
+    /// A page from before a permission was withdrawn is never sent after it:
+    /// the newest one replaces what was held back.
+    #[tokio::test]
+    async fn a_resting_device_gets_only_the_newest_page() {
+        let to = DeviceId::from_hex(&"ab".repeat(32)).unwrap();
+        let page = |may_use: bool| Batch {
+            patches: serde_json::json!([{"type": "reset", "details": {"mayUse": may_use}}]),
+            news: false,
+        };
+        let (rests, mut resting) = watch::channel(BTreeSet::from([to]));
+        let (tx, mut rx) = mpsc::channel(8);
+        tx.try_send(page(true)).ok().unwrap();
+        tx.try_send(page(false)).ok().unwrap();
+        let wake = async {
+            // Once both were taken in.
+            while tx.capacity() < tx.max_capacity() {
+                tokio::task::yield_now().await;
+            }
+            rests.send_replace(BTreeSet::new());
+        };
+        let (sent, ()) = tokio::join!(until_news(page(true), &mut rx, &mut resting, &to), wake);
+        assert_eq!(sent, Some(page(false).patches));
     }
 }

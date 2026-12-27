@@ -285,6 +285,10 @@ private fun notices(session: Session): List<Notice> {
     }
     return buildList {
         for (joining in session.devicesToLetIn) add(Notice("join ${joining.id}", R.drawable.sym_devices, "${joining.name.ifEmpty { "A device" }} wants to join", "Review") { session.show(Place.Settings) })
+        for (ask in session.accessAsks) add(Notice("ask ${ask.device.id} ${ask.row.device}", R.drawable.sym_devices, "${ask.row.name} wants to use ${ask.device.row.name}", "Review") {
+            session.settingsPage = null
+            session.show(Place.Settings)
+        })
         if (!allowed && activity != null) add(Notice("network", R.drawable.sym_wifi_off, "Android keeps Aitvaras from devices on your network", "Allow") {
             session.act {
                 activity.allowLocalNetworkOrOpenSettings()

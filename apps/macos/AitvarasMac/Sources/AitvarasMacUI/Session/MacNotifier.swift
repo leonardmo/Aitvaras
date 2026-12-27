@@ -62,6 +62,15 @@ public final class MacNotifier: NSObject, NotificationSink, UNUserNotificationCe
         center.add(UNNotificationRequest(identifier: notification.id, content: content, trigger: nil))
     }
 
+    /// After a start: removes what an earlier run posted under `prefix`,
+    /// except `kept`.
+    func withdrawOthers(prefix: String, keeping kept: Set<String>) {
+        guard let center else { return }
+        center.getDeliveredNotifications { [weak self] shown in
+            self?.withdraw(shown.map(\.request.identifier).filter { $0.hasPrefix(prefix) && !kept.contains($0) })
+        }
+    }
+
     /// Removes notifications whose subject is settled.
     func withdraw(_ ids: [String]) {
         guard let center, !ids.isEmpty else { return }

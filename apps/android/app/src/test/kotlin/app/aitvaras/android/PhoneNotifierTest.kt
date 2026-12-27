@@ -25,6 +25,7 @@ class PhoneNotifierTest {
         val locked = shown.allNotifications.first().publicVersion.extras.getString(Notification.EXTRA_TITLE)
         assertEquals("News from your devices", locked)
         notifier.withdrawWaiting("a")
+        notifier.withdrawAsk("server", "a")
         assertEquals(listOf("“Tablet” waits for your OK"), shown.allNotifications.map { it.extras.getString(Notification.EXTRA_TITLE) })
     }
 }

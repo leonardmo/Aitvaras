@@ -232,10 +232,27 @@ public final class AppSession {
         await firstContentGate.wait(within: limit)
     }
 
+    /// Takes along the notifications of requests that were answered, here or
+    /// on another device, or ended. One of an offline device may still wait.
+    private func followAsks() {
+        let waits = Set(accessAsks.compactMap { $0.notification(me: deviceId) })
+        let offline = devices.filter { !$0.isOnline }.map { "device-asks-\($0.id)-" }
+        // The first page of a device after the start: an earlier run of the
+        // app may have left a notification.
+        let known = devices.filter { $0.isOnline && $0.details != nil }.map(\.id) + [groupRead ? deviceId : nil].compactMap { $0 }
+        for id in known where askedOnce.insert(id).inserted {
+            notifier.withdrawOthers(prefix: "device-asks-\(id)-", keeping: waits)
+        }
+        let ended = shownAsks.filter { id in !waits.contains(id) && !offline.contains { id.hasPrefix($0) } }
+        notifier.withdraw(Array(ended))
+        shownAsks = shownAsks.subtracting(ended).union(waits)
+        refreshBadge()
+    }
+
     /// The Dock shows how many cards wait, on this Mac and paired devices,
     /// the ones of new devices too.
     private func refreshBadge() {
-        let count = allApprovals.count + devicesToLetIn.count
+        let count = allApprovals.count + devicesToLetIn.count + accessAsks.count
         NSApp?.dockTile.badgeLabel = count == 0 ? nil : "\(count)"
     }
 
@@ -1375,7 +1392,7 @@ public final class AppSession {
             } else if let remote = try? core.device(device: row.id) {
                 let device = PairedDevice(row: row, remote: remote)
                 device.onChange = { [weak self] in
-                    self?.refreshBadge()
+                    self?.followAsks()
                     self?.markOpenChatSeen()
                     self?.followSelection()
                 }
@@ -1385,7 +1402,7 @@ public final class AppSession {
         let gone = devices.filter { old in !next.contains { $0 === old } }
         devices = next
         followSubchats()
-        refreshBadge()
+        followAsks()
         followSelection()
         for device in gone {
             if openChat?.place == .device(device.id) { select(.devices) }
@@ -1396,12 +1413,19 @@ public final class AppSession {
     private func show(_ group: GroupView) {
         let before = Set(self.group.waiting.map(\.id))
         self.group = group
+        groupRead = true
         if !group.pairingOpen { pairingOffer = nil }
         // Answered, here or on another device: its notification is stale.
         let answered = before.subtracting(group.waiting.map(\.id))
         notifier.withdraw(answered.map { "device-waiting-\($0)" })
-        refreshBadge()
+        followAsks()
     }
+
+    /// The notifications of the requests in `accessAsks`.
+    @ObservationIgnored private var shownAsks: Set<String> = []
+    /// The devices whose requests were read since the start.
+    @ObservationIgnored private var askedOnce: Set<String> = []
+    @ObservationIgnored private var groupRead = false
 
     /// The waiting devices the user can let in on this Mac.
     public var devicesToLetIn: [WaitingDevice] { group.waiting.filter(\.canApprove) }

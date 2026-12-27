@@ -75,6 +75,11 @@ final class SharedSamplesTests: XCTestCase {
         all["composer-switch"] = (AnyView(ComposerSection.accountsPicker.frame(maxWidth: .infinity, alignment: .leading)), 760)
         all["composer-usage"] = (AnyView(ComposerSection.details.frame(maxWidth: .infinity)), 280)
         all["composer-row"] = (AnyView(ComposerSection().row), 700)
+        all["access-can-ask"] = (AnyView(GallerySample.accessRows(.canAsk)), 760)
+        all["access-asked"] = (AnyView(GallerySample.accessRows(.waits(askedMs: 1))), 760)
+        all["access-turned-down"] = (AnyView(GallerySample.accessRows(.turnedDown)), 760)
+        all["access-card"] = (AnyView(GallerySample.accessCard()), 760)
+        all["access-same-name"] = (AnyView(GallerySample.accessCard(sameName: true)), 760)
         return all
     }
 }

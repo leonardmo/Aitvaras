@@ -709,7 +709,13 @@ pub enum Action {
     SetAccess {
         device: String,
         allowed: bool,
+        /// The request this answers: it counts only while that one waits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked_ms: Option<u64>,
     },
+    /// The device that sends it asks the user to let it use the one that
+    /// gets it. Gives nothing.
+    AskAccess,
     LoginCallback {
         login: String,
         target: String,
@@ -767,6 +773,10 @@ pub enum Action {
         proposal: String,
         server: String,
         keys: Vec<crate::proposals::ProposalCredential>,
+    },
+    DeclineProposalServer {
+        proposal: String,
+        server: String,
     },
 }
 

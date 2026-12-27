@@ -193,6 +193,10 @@ async fn peer_with(
     config.logins = runner;
     config.login_window = window;
     config.home = Some(dir.path().join("home"));
+    config.gateway_helper = Some(aitvaras_viewmodels::GatewayHelper {
+        program: "/nonexistent/aitvaras-mcp".into(),
+        args: vec![],
+    });
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
     if !models.is_empty() {
         *launcher.models.lock().unwrap() = models;
@@ -2284,6 +2288,83 @@ async fn an_offline_proposal_decision_requires_a_fresh_click() {
         .await
         .unwrap();
     assert_eq!(status(), Status::Approved);
+}
+
+/// The user declines a server from another device. A device that isn't paired,
+/// or may no longer use this one, can't.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_of_the_users_devices_can_decline_a_server() {
+    use aitvaras_model::{ChatId, ProjectId, Provenance, Trigger};
+    use aitvaras_store::chats::{self, NewChat};
+    use aitvaras_store::mcp::list_mcp_servers;
+    use aitvaras_store::proposals::{self, ChangeRequest, RunsOn, Scope, Status, Transport};
+    use serde_json::json;
+
+    let (server, mac, net) = pair(None, Duration::from_secs(30)).await;
+    let store = server.core.store();
+    let chat = ChatId::new(store.ids().as_ref());
+    let card = store
+        .write(move |ctx| {
+            ctx.ensure_general()?;
+            chats::create(
+                ctx,
+                &NewChat::by_user(chat, ProjectId::GENERAL, "codex", "Connect the tracker."),
+            )?;
+            let provenance = Provenance {
+                chat: Some(chat),
+                input: Some("example".into()),
+                trigger: Trigger::Agent,
+                ..Provenance::default()
+            };
+            let change = ChangeRequest::AddMcpServer {
+                name: "tracker".into(),
+                transport: Transport::Http {
+                    url: "https://127.0.0.1:9/mcp".into(),
+                    headers: vec![],
+                },
+                scope: Scope::AllProjects,
+                runs_on: RunsOn::EveryDevice,
+                tool_marks: Default::default(),
+            };
+            proposals::stage(ctx, chat, ProjectId::GENERAL, provenance, vec![change])
+        })
+        .await
+        .unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    remote
+        .decide_proposal(card.to_string(), 1, true, vec![])
+        .await
+        .unwrap();
+    let proposal = || {
+        store
+            .read(|conn| proposals::get(conn, card))
+            .unwrap()
+            .unwrap()
+    };
+    let added = proposal().servers[0].id;
+    let action = json!({"type": "action", "action": {
+        "type": "declineProposalServer", "proposal": card, "server": added
+    }});
+    let body = Envelope::new(Request::App { body: action }).encode();
+    let (stranger, _inbox) = net.join(device(9));
+    let refused = stranger.request(device(1), body, Duration::from_secs(1));
+    assert!(refused.await.is_err());
+    let decline = || remote.decline_proposal_server(card.to_string(), added.to_string());
+    let mac_id = device(2).to_hex();
+    let access = |on| server.core.set_device_access(&mac_id, on, None);
+    access(false).await.unwrap();
+    assert!(decline().await.is_err());
+    assert_eq!(proposal().status, Status::Approved);
+    assert_eq!(store.read(list_mcp_servers).unwrap().len(), 1);
+
+    access(true).await.unwrap();
+    decline().await.unwrap();
+    decline().await.unwrap();
+    assert_eq!(proposal().status, Status::Rejected);
+    assert!(store.read(list_mcp_servers).unwrap().is_empty());
+    let log = store.read(|c| aitvaras_store::activity::range(c, 1, 100));
+    let log = format!("{:?}", log.unwrap());
+    assert!(log.contains("Remove the unfinished MCP server tracker from device "));
 }
 
 /// A server whose Claude Code CLI is found and lists models.
@@ -4623,6 +4704,12 @@ async fn a_resting_device_hears_only_what_a_chat_needs_and_catches_up_later() {
     .await;
 }
 
+struct NoPage;
+
+impl aitvaras_viewmodels::DeviceListener for NoPage {
+    fn on_patches(&self, _: Vec<aitvaras_viewmodels::DevicePatch>) {}
+}
+
 /// The server's own rounds and hints pass a resting device by, whatever
 /// changes. That a device was removed it still hears at once (D9).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -4652,6 +4739,7 @@ async fn a_resting_device_is_left_alone_except_when_a_device_is_removed() {
     let remote = phone.core.on(&device(1).to_hex()).unwrap();
     let chats = ChatsMirror::new();
     let _chats = remote.subscribe_chats(chats.clone());
+    let _page = remote.subscribe_device(Arc::new(NoPage));
     let chat = server
         .core
         .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
@@ -4675,6 +4763,10 @@ async fn a_resting_device_is_left_alone_except_when_a_device_is_removed() {
     server.core.create_project("Garden").await.unwrap();
     server.core.rename_chat(&chat, "New name").await.unwrap();
     mac.core.create_project("Kitchen").await.unwrap();
+    // And this changes the server's page.
+    let other = device(3).to_hex();
+    let no = server.core.change_access(&other, false, None, None);
+    no.await.unwrap();
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let sent: Vec<String> = requests
         .lock()
@@ -5181,6 +5273,8 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
     // The open page was cut off with the access; a new one has no servers,
     // and none is asked for it.
     drop(page);
+    // What was sent before that still arrives.
+    models.settled().await;
     let asked = models.asked().len();
     *details.lock().unwrap() = None;
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -5230,6 +5324,63 @@ async fn a_paired_devices_model_servers_show_and_change_from_here() {
         let input = entry.provenance.input.as_deref();
         assert!(input.is_some_and(|i| i.contains(&asked_by)), "{input:?}");
     }
+}
+
+/// Withdrawing a permission ends what the open page was still asking the
+/// model servers, instead of asking on for a device that may see none of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_withdrawn_permission_ends_the_pages_round_of_model_servers() {
+    use tokio::io::AsyncReadExt;
+    // It takes every request and never answers.
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (open, mut asking) = tokio::sync::watch::channel(0usize);
+    let serving = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let open = open.clone();
+            tokio::spawn(async move {
+                let mut request = [0; 1024];
+                // A connection that only finds out where the server is
+                // sends nothing.
+                if stream.read(&mut request).await.is_ok_and(|read| read == 0) {
+                    return;
+                }
+                open.send_modify(|open| *open += 1);
+                while stream.read(&mut request).await.is_ok_and(|read| read > 0) {}
+                open.send_modify(|open| *open -= 1);
+            });
+        }
+    });
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _page = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    remote.add_model_server("Mine", &address).await.unwrap();
+    let within = Duration::from_secs(20);
+    let asks = tokio::time::timeout(within, asking.wait_for(|open| *open > 0)).await;
+    asks.expect("the page asks the server").unwrap();
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    // By itself a request gives up after 8 seconds.
+    let within = Duration::from_secs(5);
+    let ended = tokio::time::timeout(within, asking.wait_for(|open| *open == 0)).await;
+    ended.expect("nothing is asked any more").unwrap();
+    // The page itself stays, and says that it may see nothing.
+    wait_on(&mut rx, || {
+        let details = details.lock().unwrap();
+        details.as_ref().is_some_and(|details| !details.may_use)
+    })
+    .await;
+    serving.abort();
 }
 
 /// Without any account a new chat starts on a local model, but never on one

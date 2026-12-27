@@ -102,7 +102,7 @@ fn run(command: &str, place: &Place) -> scan::Found {
     }
     // Not of a command whose end isn't read.
     let host = (end == command.len()).then(|| ssh::host(command)).flatten();
-    scan::Scan::new(place, host).run(&command[..end])
+    scan::Scan::new(place, host).run(&command[..end], end == command.len())
 }
 
 /// Like [`warnings`], for a command given as separate arguments.

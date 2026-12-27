@@ -319,9 +319,10 @@ export function addPhone(helpers) {
     () => page('Home server', `<div class="ph-device">${tile('server', 'finished')}<b>Online</b><span>2 chats running, version 0.1.0</span></div>`, `${group('Agents', setting('Claude Code', 'Signed in', '', { lead: tile('cloud') }), setting('Codex', 'Not signed in', btn('Sign In…'), { lead: tile('cloud') }), setting('Pi', 'Version 1.11.0. Comes with Aitvaras, for local models.', '', { lead: tile('sparkle') }))}
       ${group('Model servers', setting('Ollama', 'Ollama, 4 models', ic('chevronRight', 14, 'dim'), { lead: tile('chip') }), setting('Workshop', 'LM Studio, 2 models. Counts as cloud.', ic('chevronRight', 14, 'dim'), { lead: tile('server') }), setting('Add server', '', ic('chevronRight', 14, 'dim'), { lead: tile('plus') }))}
       ${group('Web search', setting('Brave Search', 'With your key', ic('chevronRight', 14, 'dim'), { lead: tile('globe') }))}
-      ${group('May use Home server', setting('This phone', 'Run chats, change settings, answer', sw(true)), setting('Mac', 'Sync and copies only', sw(false)))}
+      ${group('May use Home server', setting('This phone', 'Can run chats, change settings and answer questions there.', sw(true)), setting('Mac', 'Can sync and read chat copies, but can’t run anything.', sw(false)))}
       ${group('Updates', setting('Update on its own', 'When no chat is running', sw(true)))}
-      <button class="btn destructive ph-unpair">Unpair…</button>`, { caption: 'A device' })));
+      <button class="btn destructive ph-unpair">Unpair…</button>`, { caption: 'A device' }),
+    () => page('Home server', `<div class="ph-device">${tile('server', 'finished')}<b>Online</b><span>version 0.1.0</span></div>`, `${group('May use Home server', setting('This phone', 'Can sync and read chat copies, but can’t run anything.', sw(false)), `<div class="s-pad"><p>Allow this phone on Mac: Settings → Home server. So a new or hacked device can’t give itself access.</p>${btn('Ask on Mac', 'primary')}</div>`)}`, { caption: 'Not allowed yet', note: 'Names the devices that can say yes' })));
 
   section('phone-problems', 'When something goes wrong', 'A failed start never closes the app: the page says what is wrong and tries again. After a crash the app opens again and says so.', () => set(
     () => welcome(`<div class="ph-hero">${mark(96, true)}<h2>Aitvaras couldn’t start</h2><p>Aitvaras can’t read its data. Nothing was changed.</p><div class="s-code">file is not a database</div></div><div class="ph-foot">${btn('Try Again', 'primary')}</div>`, { caption: 'A failed start' }),
