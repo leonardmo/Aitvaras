@@ -331,7 +331,9 @@ struct ModelColumns: View {
     /// The agents with their accounts, then the local models.
     private var rows: [AgentOption] { options.filter { $0.agent != .pi } + (local == nil ? [] : [.local]) }
     private var shown: AgentOption {
-        rows.first { $0.id == browsing ?? (restricted ? AgentOption.local.id : choice.backend) }
+        // Also when a cloud agent was open as the chat became restricted.
+        if restricted { return .local }
+        return rows.first { $0.id == browsing ?? choice.backend }
             ?? AgentOption(agent: choice.agent, account: choice.account, title: choice.agent.title, models: [])
     }
     private var list: [ChatModel] { shown.models }
@@ -373,7 +375,7 @@ struct ModelColumns: View {
             line
             // Named after the agent on its left, whose models these are.
             column(shown.agent == .pi ? shown.title : "\(shown.title) models", width: Self.modelWidth + localExtra) {
-                if leavesToDevice || (list.isEmpty && shown.agent != .pi) {
+                if (leavesToDevice && !(restricted && local == nil)) || (list.isEmpty && shown.agent != .pi) {
                     PickerRow(
                         title: leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault,
                         selected: isChosen && choice.model.isEmpty
@@ -424,7 +426,7 @@ struct ModelColumns: View {
             ForEach(server.models, content: localRow)
         }
         if local?.servers?.isEmpty != false {
-            quiet(local?.servers == nil ? "Checking…" : "No local models found")
+            quiet(local != nil && local?.servers == nil ? "Checking…" : "No local models found")
         }
         if local?.servers?.isEmpty == true {
             Button("Add Server…") {

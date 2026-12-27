@@ -115,6 +115,36 @@ final class LocalModelDialogTests: XCTestCase {
         }
     }
 
+    /// Restricted while a cloud agent's models are open in the picker, and on
+    /// a device without Pi: neither leaves a cloud model to click.
+    func testAPickerThatIsOpenLosesItsCloudModels() throws {
+        for (current, local) in [(ChatAgent.pi, ComposerSection.local as LocalModels?), (.claudeCode, nil)] {
+            var chosen: [ModelChoice] = []
+            func columns(_ restricted: Bool) -> AnyView {
+                AnyView(ModelColumns(
+                    choice: ModelChoice(agent: current, model: "", effort: ""),
+                    options: AgentOption.all(ChatAgent.all, accounts: [], models: ComposerSection.models),
+                    local: local, newChat: restricted ? {} : nil
+                ) { choice, _ in chosen.append(choice) }.frame(width: 700, height: 300))
+            }
+            func sweep(_ xs: StrideTo<CGFloat>) throws {
+                for x in xs { for y in stride(from: CGFloat(30), to: 280, by: 10) { try press(window, at: NSPoint(x: x, y: y)) } }
+                settle()
+            }
+            let window = show(columns(false))
+            defer { close(window) }
+            // Browse Claude Code, the first row, without picking a model.
+            try press(window, at: NSPoint(x: 120, y: 245))
+            settle()
+            try XCTUnwrap(window.contentView as? NSHostingView<AnyView>).rootView = columns(true)
+            settle()
+            chosen = []
+            try sweep(stride(from: 300, to: 660, by: 60))
+            XCTAssertTrue(chosen.allSatisfy { $0.agent == .pi }, "\(chosen)")
+            XCTAssertEqual(chosen.isEmpty, local == nil, "\(chosen)")
+        }
+    }
+
     private func chip(_ state: ModeState) -> AnyView {
         AnyView(ModeChip(
             state: state, pick: { self.picked.append($0) }, end: {}, leaveSandbox: { self.left.append($0) }

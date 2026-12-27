@@ -130,7 +130,7 @@ fun ChatsScreen(session: Session) {
     }
     session.projects.rows.firstOrNull { it.id == projectMenu }?.let { ProjectMenu(session, it) { projectMenu = null } }
     // As the chat is now: a turn may start while its menu is open.
-    menu?.let { held -> session.allChats.firstOrNull { it.device == held.device && it.chat.id == held.chat.id } ?: held }?.let { row -> session.devices.firstOrNull { it.id == row.device }?.let { ChatMenu(session, it, row.chat) { menu = null } } }
+    menu?.let(session.allChats::now)?.let { row -> session.devices.firstOrNull { it.id == row.device }?.let { ChatMenu(session, it, row.chat) { menu = null } } }
 }
 
 /** Where a project's name starts, and below it its chats' glyphs, which stand in a wider frame than its icon. */
