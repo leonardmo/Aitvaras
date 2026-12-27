@@ -62,7 +62,9 @@ fn claude_sink() -> Arc<Sink> {
 async fn only_a_chat_asks_for_its_limits() {
     for (one_shot, asked) in [(false, 1), (true, 0)] {
         let sink = claude_sink();
-        let agent = ClaudeAdapter::new(sink.clone(), PROJECT, None).with_one_shot(one_shot);
+        let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
+        spec.one_shot = one_shot;
+        let agent = ClaudeAdapter::launched(sink.clone(), &spec, None);
         agent.start(SessionStart::New).await.expect("start");
         agent.shutdown().await;
         let questions = sink

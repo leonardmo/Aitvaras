@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use aitvaras_model::{UsageLimit, UsageLimits};
 use async_trait::async_trait;
@@ -1406,8 +1406,11 @@ impl CodexProtocol {
             Some("interrupted") => TurnOutcome::Interrupted,
             _ => {
                 let error = &turn["error"];
+                let now = SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs());
                 let limit = |resets_at: Option<u64>| {
-                    let reached = self.limits.reached(resets_at, self.model.as_deref());
+                    let reached = self.limits.reached(resets_at, self.model.as_deref(), now);
                     TurnOutcome::UsageLimit {
                         resets_at: resets_at.or(reached.and_then(|limit| limit.resets_at)),
                         limit: reached.map(UsageLimit::stop_name),
@@ -1969,8 +1972,8 @@ mod tests {
             protocol.on_frame(
                 json!({ "method": "account/rateLimits/updated", "params": { "rateLimits": {
                     "limitId": "codex",
-                    "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 50 },
-                    "secondary": { "usedPercent": weekly, "windowDurationMins": 10_080, "resetsAt": 90 },
+                    "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 4_000_000_050_u64 },
+                    "secondary": { "usedPercent": weekly, "windowDurationMins": 10_080, "resetsAt": 4_000_000_090_u64 },
                 } } }),
                 &mut out,
             );
@@ -1988,7 +1991,7 @@ mod tests {
         assert_eq!(
             stopped(40),
             Some(TurnOutcome::UsageLimit {
-                resets_at: Some(50),
+                resets_at: Some(4_000_000_050),
                 limit: Some("5-hour limit".into())
             })
         );

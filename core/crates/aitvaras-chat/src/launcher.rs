@@ -828,14 +828,7 @@ impl CliLauncher {
         .map_err(|error| LaunchError::Failed(error.to_string()))?;
         let transport: Arc<dyn Transport> = Arc::new(transport);
         Ok(match kind {
-            AgentKind::Claude => Arc::new(
-                claude::ClaudeAdapter::new(transport, &spec.cwd, spec.profile.home.clone())
-                    .with_edit_hook(hook)
-                    .with_policy(spec.policy)
-                    .with_one_shot(spec.one_shot)
-                    .with_instructions(spec.instructions.as_deref())
-                    .with_mcp_reach(spec.mcp_reach()),
-            ),
+            AgentKind::Claude => Arc::new(claude::ClaudeAdapter::launched(transport, spec, hook)),
             AgentKind::Codex => Arc::new(codex::CodexAdapter::new(transport, spec.clone())),
             AgentKind::Pi => Arc::new(pi::PiAdapter::new(transport, spec.clone())),
         })

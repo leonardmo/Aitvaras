@@ -330,6 +330,20 @@ impl ClaudeAdapter {
         self
     }
 
+    /// For the process that was launched with `spec`.
+    pub fn launched(
+        transport: Arc<dyn Transport>,
+        spec: &LaunchSpec,
+        edit_hook: Option<Arc<dyn EditHook>>,
+    ) -> Self {
+        Self::new(transport, &spec.cwd, spec.profile.home.clone())
+            .with_edit_hook(edit_hook)
+            .with_policy(spec.policy)
+            .with_one_shot(spec.one_shot)
+            .with_instructions(spec.instructions.as_deref())
+            .with_mcp_reach(spec.mcp_reach())
+    }
+
     /// The process is for one short question (`LaunchSpec::one_shot`).
     pub fn with_one_shot(self, one_shot: bool) -> Self {
         self.link.with(|p| p.one_shot = one_shot);

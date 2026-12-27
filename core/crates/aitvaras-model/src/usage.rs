@@ -353,16 +353,25 @@ impl UsageLimits {
     }
 
     /// The limit a turn stopped at: the one that resets at `resets_at`, or
-    /// without that the only one that is used up, of the account's and those
-    /// for `model`.
-    pub fn reached(&self, resets_at: Option<u64>, model: Option<&str>) -> Option<&UsageLimit> {
+    /// without that the only one that is used up at `now` (Unix seconds), of
+    /// the account's and those for `model`.
+    pub fn reached(
+        &self,
+        resets_at: Option<u64>,
+        model: Option<&str>,
+        now: u64,
+    ) -> Option<&UsageLimit> {
         let counts = |limit: &UsageLimit| match (&limit.model, model) {
             (Some(name), Some(model)) => names_model(name, model),
             _ => true,
         };
         let mut found = self.limits.iter().filter(|limit| match resets_at {
             Some(at) => limit.resets_at == Some(at),
-            None => limit.used_percent >= 100 && counts(limit),
+            None => {
+                limit.used_percent >= 100
+                    && counts(limit)
+                    && limit.resets_at.is_none_or(|resets| resets > now)
+            }
         });
         found.next().filter(|_| found.next().is_none())
     }
@@ -490,14 +499,15 @@ mod tests {
         let limits: UsageLimits = [window(FIVE_HOURS, 30.0), weekly.clone()]
             .into_iter()
             .collect();
-        assert_eq!(limits.reached(None, None), Some(&weekly));
-        assert_eq!(limits.reached(Some(9), None), Some(&weekly));
-        assert_eq!(limits.reached(Some(10), None), None);
+        assert_eq!(limits.reached(None, None, 1), Some(&weekly));
+        assert_eq!(limits.reached(Some(9), None, 1), Some(&weekly));
+        assert_eq!(limits.reached(Some(10), None, 1), None);
+        assert_eq!(limits.reached(None, None, 9), None, "reset since");
         let both: UsageLimits = [window(FIVE_HOURS, 100.0), weekly].into_iter().collect();
-        assert_eq!(both.reached(None, None), None, "either could be it");
+        assert_eq!(both.reached(None, None, 1), None, "either could be it");
         let spark = UsageLimit::of_model("Spark", 100.0, Some(5), None).unwrap();
         let own: UsageLimits = [spark.clone()].into_iter().collect();
-        assert_eq!(own.reached(None, Some("gpt-5.3-spark")), Some(&spark));
-        assert_eq!(own.reached(None, Some("gpt-6.2-sol")), None);
+        assert_eq!(own.reached(None, Some("gpt-5.3-spark"), 1), Some(&spark));
+        assert_eq!(own.reached(None, Some("gpt-6.2-sol"), 1), None);
     }
 }
