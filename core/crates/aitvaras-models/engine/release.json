@@ -1,0 +1,21 @@
+{
+  "version": "b13725",
+  "repository": "ggml-org/llama.cpp",
+  "files": {
+    "macos-aarch64": {
+      "name": "llama-b13725-bin-macos-arm64.tar.gz",
+      "size": 17924296,
+      "sha256": "eab1f1f48b82703186b7923bdcb185963711d57b358d46d7e3459476492e5fff"
+    },
+    "linux-x86_64": {
+      "name": "llama-b13725-bin-ubuntu-x64.tar.gz",
+      "size": 24832087,
+      "sha256": "951bc946345dbd7a290e7eef5ef73bb9179bc305dbcb82f520fadd76ded4915d"
+    },
+    "linux-aarch64": {
+      "name": "llama-b13725-bin-ubuntu-arm64.tar.gz",
+      "size": 20266943,
+      "sha256": "45ad97885683e4e97ca7d7639776d3732d5e6e1b9312b5d0233b3aec501ba5e8"
+    }
+  }
+}
