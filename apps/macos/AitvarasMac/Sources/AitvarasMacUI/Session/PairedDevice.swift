@@ -476,6 +476,13 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func setUp(project: String) async throws {
+        switch self {
+        case .mac(let c): try await c.setUpProject(projectId: project)
+        case .device(let r): try await r.setUpProject(projectId: project)
+        }
+    }
+
     func previewMove(chat: String, to device: String) async throws -> MovePreview {
         switch self {
         case .mac(let c): try await c.previewMove(chatId: chat, device: device, folder: nil)

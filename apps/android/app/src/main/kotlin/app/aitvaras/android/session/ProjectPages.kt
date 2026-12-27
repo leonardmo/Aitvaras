@@ -8,6 +8,9 @@ import kotlinx.coroutines.launch
 import uniffi.aitvaras_ffi.AitvarasCore
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.NewChatsRunOn
+import uniffi.aitvaras_viewmodels.ProjectMirrors
+import uniffi.aitvaras_viewmodels.ProjectStorage
 import uniffi.aitvaras_viewmodels.SettingRow
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsPatch
@@ -15,14 +18,41 @@ import uniffi.aitvaras_viewmodels.SettingsPatch
 /** An agent with its model; empty model and effort leave them to the agent. */
 data class AgentChoice(val agent: ChatAgent, val model: String = "", val effort: String = "")
 
-/** A project that isn't created yet: a name, and a folder on one device. */
+/** A project that isn't created yet: a name, and a folder on at least one device. */
 class ProjectDraft(device: String?) {
     var name by mutableStateOf("")
-    var device by mutableStateOf(device)
 
-    /** Null is the default folder there. */
-    var path by mutableStateOf<String?>(null)
+    /** By device; null is the default folder there. */
+    var folders by mutableStateOf(device?.let { mapOf<String, String?>(it to null) }.orEmpty())
+        private set
+
+    /** Devices whose chosen folder is a repository. */
+    private var repositories by mutableStateOf(emptySet<String>())
+
+    /** How the files reach other devices, once the user picked it. */
+    var storage by mutableStateOf<ProjectStorage?>(null)
+    var runsOn by mutableStateOf<NewChatsRunOn>(NewChatsRunOn.ThisDevice)
+    var mirrors by mutableStateOf<ProjectMirrors>(ProjectMirrors.AllDevices)
     var creating by mutableStateOf(false)
+
+    /** Git for a folder that is a repository, until the user picks. */
+    val files get() = storage ?: if (repositories.isEmpty()) ProjectStorage.LinkedFolder else ProjectStorage.Git
+
+    fun setFolder(device: String, path: String?, isGit: Boolean) {
+        folders = folders + (device to path)
+        repositories = if (path != null && isGit) repositories + device else repositories - device
+    }
+
+    /** The device the project is created on: of those with a folder, one that can be reached now, else the one listed first. */
+    fun first(all: List<String>, reachable: List<String>) = reachable.firstOrNull { it in folders } ?: all.firstOrNull { it in folders }
+
+    /** The device gets no folder, so nothing can be only there. */
+    fun leaveOut(device: String) {
+        folders = folders - device
+        repositories = repositories - device
+        if (storage == ProjectStorage.OneDevice(device)) storage = null
+        if (runsOn == NewChatsRunOn.Device(device)) runsOn = NewChatsRunOn.ThisDevice
+    }
 }
 
 /** "New chats start with": the four settings behind it, by id. */

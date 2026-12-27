@@ -41,7 +41,8 @@ Decisions: D2, D11, D22.
   Aitvaras' pick with **Automatic**. The user's choice always wins.
 - **New Project…** opens the same page, empty. It needs a name and a folder on
   at least one device; this Mac's is preset to `~/Aitvaras/Projects/<name>` and
-  created if missing. Nothing exists until **Create Project**, and leaving the
+  created if missing. It has the files, where new chats run and copies of chats,
+  too; Git is preselected when a chosen folder is a repository. Nothing exists until **Create Project**, and leaving the
   page keeps what was typed. If a setting fails after that, the project stays
   and the page shows what to set again.
 - **No folder yet:** a project without a folder on any device, for example one
@@ -67,7 +68,9 @@ Decisions: D2, D11, D22.
 | Lives on one device | files that should stay put (e.g. on the server) | browsed through the mesh | no Move: the chat can only run on that device; other devices drive it remotely |
 
 - **The storage mode** is set on the project page ("Files") and
-  replicated; new projects use a linked folder, and General always does.
+  replicated; a new project whose folder is a repository starts with Git,
+  any other with a linked folder ("I sync it myself" in the apps), and General
+  always uses that.
   A project that becomes one device's runs its chats only there: chats
   that began on another device stop taking messages there (and can't
   move) until the setting changes back.
@@ -128,6 +131,8 @@ Decisions: D2, D11, D22.
   target checks the bundle (`git fsck` on fetch) and uncommits the WIP.
   Both devices hash the bundle in chunks, and the target writes chunks
   straight to disk.
+  Git checks every object that arrives with its strict rules; the user's own
+  exceptions (`fetch.fsck.…`) don't count here.
   Ignored files (build output, dependencies, `.env`) never move and are
   listed in the catch-up note. Git hooks never run during a Move.
   - A target without a clone clones from the remote with its own login,
@@ -137,7 +142,9 @@ Decisions: D2, D11, D22.
     the project's code is being downloaded there.
     While it makes the repository in an empty folder, new messages there
     wait until it's through, and it is refused while a chat works in it: a
-    Move that fails empties the folder again.
+    Move that fails takes the repository away again. It removes only what
+    it wrote itself. If somebody changed files or made commits meanwhile,
+    the repository stays.
   - An existing clean checkout advertises its tip and recent refs. The
     source excludes shared history from the bundle and skips the bundle
     when the checkout already has the incoming tip. If the advertised

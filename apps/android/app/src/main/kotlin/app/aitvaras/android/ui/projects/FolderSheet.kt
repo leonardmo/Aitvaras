@@ -42,9 +42,9 @@ fun FolderSheet(device: PairedDevice, project: String, start: String?, close: ()
         }
     }
 
-/** The folders of a device, inside a sheet. */
+/** The folders of a device, inside a sheet. [isGit] hears before [choose] whether the folder is a repository. */
 @Composable
-fun FolderBrowser(device: PairedDevice, start: String?, choose: (String?) -> Unit) {
+fun FolderBrowser(device: PairedDevice, start: String?, isGit: (Boolean) -> Unit = {}, choose: (String?) -> Unit) {
     var path by remember { mutableStateOf(start) }
     var hidden by remember { mutableStateOf(false) }
     var listing by remember { mutableStateOf<FolderListing?>(null) }
@@ -75,7 +75,10 @@ fun FolderBrowser(device: PairedDevice, start: String?, choose: (String?) -> Uni
         SwitchRow("Show hidden folders", "", hidden) { hidden = it }
     }
     Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-        AitvarasButton("Use “${open.path.substringAfterLast('/').ifEmpty { "/" }}”", Modifier.fillMaxWidth(), ButtonKind.Primary) { choose(open.path) }
+        AitvarasButton("Use “${open.path.substringAfterLast('/').ifEmpty { "/" }}”", Modifier.fillMaxWidth(), ButtonKind.Primary) {
+            isGit(open.isGit)
+            choose(open.path)
+        }
         AitvarasButton("Use Default", Modifier.fillMaxWidth()) { choose(null) }
     }
 }

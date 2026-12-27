@@ -32,4 +32,35 @@ servers; linked projects; what agents may always do; delete.
 
 **New Project…** is the same page without what needs a project, with Cancel and
 Create Project at the bottom. Create Project is greyed until there is a name
-and a folder, and says which is missing.
+and a folder, and says which is missing. It has **Files and devices** too: how
+the files reach other devices, where new chats run, and copies of chats.
+
+**Files** has three kinds, with the same names and hints in every app:
+
+| Kind | Hint |
+|---|---|
+| Git | Each device downloads the code by itself. Unpushed work and ignored files such as .env don't come along. |
+| I sync it myself | A folder per device. Aitvaras copies nothing. |
+| Only on *device* | Chats run only there. |
+
+A new project starts with Git when a chosen folder is a repository, else with
+"I sync it myself". What the user picks stays, whichever folder comes after.
+"Only on" lists the devices that get a folder.
+
+**How a folder stands.** Under a device's path, the row says how its folder
+stands, with the one button that helps. It is quiet text: the word, then the core's sentence about what is missing, whole
+and never cut ("Folder empty. The project's code isn't on this device yet.").
+
+| State | Word | Button |
+|---|---|---|
+| Ready | Ready (only in a git project) | none |
+| Downloading | Downloading, with the small spinner | none |
+| Needs sign-in | Needs sign-in | Try Again |
+| Folder empty | Folder empty | Get the Code; without Git, Check Again |
+| Waiting for another device | Waiting for another device | Try Again |
+| Other files | Other files in the folder | Choose… |
+| Inside another repository | Inside another repository | none, chats can start |
+| Failed | Didn't work | Try Again |
+
+Where a device says no state, the row shows the path alone. A device that can't
+be reached or used shows that instead.
