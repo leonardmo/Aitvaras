@@ -96,7 +96,11 @@ impl ChatService {
             .map(|session| session.chat)
             .collect();
         for chat in chats {
-            if matches!(self.worktree(chat).await, Ok(None)) {
+            let idle = self
+                .record(chat)
+                .await
+                .is_ok_and(|record| !record.status.is_active());
+            if idle && matches!(self.worktree(chat).await, Ok(None)) {
                 self.relaunch_in_place(chat).await;
             }
         }

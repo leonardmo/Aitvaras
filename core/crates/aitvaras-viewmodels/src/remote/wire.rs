@@ -694,11 +694,13 @@ pub enum Action {
         project: String,
     },
     /// The user put the project on `device`, so it may get the code there,
-    /// or took it away again.
+    /// or took it away again. `said` is when: an older word than the last
+    /// one doesn't count.
     ShareProject {
         project: String,
         device: String,
         put: bool,
+        said: String,
     },
     ListFolder {
         path: Option<String>,

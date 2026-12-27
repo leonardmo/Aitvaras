@@ -43,6 +43,7 @@ struct Peer {
     core: Arc<Core>,
     mesh: MemoryMesh,
     launcher: Arc<FakeLauncher>,
+    clock: Arc<ManualClock>,
     dir: tempfile::TempDir,
 }
 
@@ -130,7 +131,8 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
     let launcher = Arc::new(FakeLauncher::default());
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.frame = Duration::from_millis(1);
-    config.clock = Some(ManualClock::new());
+    let clock = ManualClock::new();
+    config.clock = Some(clock.clone());
     config.ids = Some(SequentialIds::with_prefix(u64::from(n)));
     config.agents = AgentSource::Custom {
         launcher: launcher.clone(),
@@ -157,6 +159,7 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
         core,
         mesh,
         launcher,
+        clock,
         dir,
     }
 }
@@ -182,8 +185,21 @@ async fn group(net: &MemoryNetwork, names: &[&'static str]) -> Vec<Peer> {
 /// `peer` is back and reaches the others, which had given up on it.
 async fn back_online(net: &MemoryNetwork, peer: &Peer, others: &[&Peer]) {
     net.set_online(peer.mesh.local_id(), true);
+    let hello = Envelope::new(Request::App {
+        body: serde_json::json!({"type": "opsChanged"}),
+    });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     for other in others {
-        send_as(&peer.mesh, other, serde_json::json!({"type": "opsChanged"})).await;
+        let to = other.mesh.local_id();
+        // It may have given up on them, too.
+        while let Err(error) = peer
+            .mesh
+            .request(to, hello.encode(), Duration::from_secs(5))
+            .await
+        {
+            assert!(tokio::time::Instant::now() < deadline, "{error}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 }
 
@@ -197,7 +213,11 @@ async fn eventually(mut done: impl FnMut() -> bool) {
 
 /// A checkout with one commit, an ignored `.env` and unfinished work.
 fn checkout(peer: &Peer) -> PathBuf {
-    let site = peer.folder("site");
+    checkout_in(&peer.folder("site"))
+}
+
+fn checkout_in(site: &Path) -> PathBuf {
+    let site = site.to_path_buf();
     git(&site, &["init", "-q"]);
     std::fs::write(site.join("index.html"), "<h1>hi</h1>").unwrap();
     std::fs::write(site.join(".gitignore"), ".env\n").unwrap();
@@ -669,7 +689,7 @@ async fn what_a_device_without_permission_syncs_starts_no_download() {
     // Nor may it ask for one, or say who gets code there.
     for action in [
         serde_json::json!({"type": "setUpProject", "project": project}),
-        serde_json::json!({"type": "shareProject", "project": project, "device": bad.id(), "put": true}),
+        serde_json::json!({"type": "shareProject", "project": project, "device": bad.id(), "put": true, "said": "0"}),
         serde_json::json!({"type": "createProjectFolder", "project": project}),
     ] {
         let body = serde_json::json!({"type": "action", "action": action});
@@ -829,7 +849,15 @@ async fn mac_shut_to_server(net: &MemoryNetwork) -> Vec<Peer> {
         .set_device_access(&peers[0].id(), false, None)
         .await
         .unwrap();
+    later(&peers);
     peers
+}
+
+/// Time goes on for everybody.
+fn later(peers: &[Peer]) {
+    for peer in peers {
+        peer.clock.advance_ms(1000);
+    }
 }
 
 async fn refused_code(from: &Peer, at: &Peer, project: &str) -> bool {
@@ -1005,4 +1033,95 @@ async fn a_repository_without_a_commit_says_so_instead_of_asking_to_open_the_app
     server.use_folder(&project, &server.folder("site")).await;
     let problem = server.reaches(&project, SetupState::WaitingForDevice).await;
     assert!(problem.contains("commit"), "{problem}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_old_word_that_arrives_late_shares_nothing_again() {
+    let net = MemoryNetwork::new();
+    let peers = mac_shut_to_server(&net).await;
+    let [server, mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _) = git_project(mac, &[server, phone], false).await;
+    let left = |peer: &Peer| {
+        let read = peer.core.store().read(aitvaras_store::project_code::asks);
+        read.unwrap().len()
+    };
+    net.set_online(mac.mesh.local_id(), false);
+    let there = phone.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    net.set_online(phone.mesh.local_id(), false);
+    later(&peers);
+    back_online(&net, mac, &[server]).await;
+    let there = mac.core.on(&server.id()).unwrap();
+    there.set_project_folder(&project, None).await.unwrap();
+    back_online(&net, phone, &[mac, server]).await;
+    back_online(&net, mac, &[phone, server]).await;
+    eventually(|| left(phone) == 0 && left(mac) == 0).await;
+    assert!(refused_code(server, mac, &project).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_doesnt_answer_loses_its_permission_all_the_same() {
+    let net = MemoryNetwork::new();
+    let peers = mac_shut_to_server(&net).await;
+    let [server, mac, _] = peers.as_slice() else {
+        panic!()
+    };
+    let (project, _, _) = git_project(mac, &[server], false).await;
+    let there = mac.core.on(&server.id()).unwrap();
+    there.create_project_folder(&project).await.unwrap();
+    server.reaches(&project, SetupState::Ready).await;
+    net.set_online(server.mesh.local_id(), false);
+    there.set_project_folder(&project, None).await.unwrap_err();
+    back_online(&net, server, &[mac]).await;
+    assert!(refused_code(server, mac, &project).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_waits_for_the_chat_in_the_folder_and_its_agent_starts_again_there() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, "Server").await;
+    let project = server.core.create_project("Site").await.unwrap().id;
+    let id: ProjectId = project.parse().unwrap();
+    let folder = server.folder("site");
+    server.use_folder(&project, &folder).await;
+    server
+        .core
+        .set_project_storage(&project, ProjectStorage::Git)
+        .await
+        .unwrap();
+    // Nobody has files yet, so a chat may begin the project here.
+    let chat = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Plan it")
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    eventually(|| !agent.sent().is_empty()).await;
+
+    // Then the word arrives that there is code.
+    let maker = tempfile::tempdir().unwrap();
+    let web = FakeGitServer::start(&checkout_in(maker.path())).await;
+    let code = ProjectCode {
+        address: Some(web.address()),
+        on: None,
+    };
+    server
+        .core
+        .store()
+        .write(move |ctx| ctx.set_project_code(id, &code))
+        .await
+        .unwrap();
+    server.core.set_up_project(&project).await.unwrap();
+    let busy = |peer: &Peer| peer.setup(&project).unwrap().problem;
+    eventually(|| busy(&server).contains("still working")).await;
+    assert!(!has_code(&folder));
+    let launched = server.launcher.launched();
+    agent.end_turn();
+    server.reaches(&project, SetupState::Ready).await;
+    assert!(has_code(&folder));
+    eventually(|| status(&server, &chat).0 == chats::ChatStatus::Idle).await;
+    server.core.send_message(&chat, "Go on").await.unwrap();
+    eventually(|| server.launcher.launched() > launched).await;
 }

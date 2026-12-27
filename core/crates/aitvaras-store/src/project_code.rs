@@ -4,6 +4,7 @@
 //! never replicated: a synced change can't start a download.
 
 use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_sync::{DeviceId, Timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::StoreError;
@@ -191,26 +192,106 @@ pub fn wanted(conn: &Connection) -> Result<Vec<ProjectId>, StoreError> {
     Ok(out)
 }
 
-/// The user put the project on `device`, or took it away there.
+/// When something was said, as text that sorts like the time.
+fn said_text(ts: Timestamp) -> String {
+    format!(
+        "{:016x}.{:08x}.{:032x}",
+        ts.wall_ms, ts.counter, ts.device.0
+    )
+}
+
+fn said_at(text: &str) -> Option<Timestamp> {
+    let mut parts = text.splitn(3, '.');
+    let ts = Timestamp {
+        wall_ms: u64::from_str_radix(parts.next()?, 16).ok()?,
+        counter: u32::from_str_radix(parts.next()?, 16).ok()?,
+        device: DeviceId(u128::from_str_radix(parts.next()?, 16).ok()?),
+    };
+    (said_text(ts) == text).then_some(ts)
+}
+
+fn keep_word(
+    ctx: &mut WriteCtx<'_>,
+    project: ProjectId,
+    device: &str,
+    put: bool,
+    said: &str,
+) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "INSERT INTO project_code_shares (project, device, put, said) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT (project, device) DO UPDATE SET put = excluded.put, said = excluded.said",
+        params![project.as_bytes().as_slice(), device, put, said],
+    )?;
+    Ok(())
+}
+
+/// The user here put the project on `device`, or took it away there.
+/// Returns when, for the other devices.
 pub fn share(
     ctx: &mut WriteCtx<'_>,
     project: ProjectId,
     device: &str,
-    on: bool,
+    put: bool,
+) -> Result<String, StoreError> {
+    let said = said_text(ctx.next_timestamp()?);
+    keep_word(ctx, project, device, put, &said)?;
+    Ok(said)
+}
+
+/// The same, said on another device at `said`. An older word than the last
+/// one changes nothing.
+pub fn heard(
+    ctx: &mut WriteCtx<'_>,
+    project: ProjectId,
+    device: &str,
+    put: bool,
+    said: &str,
 ) -> Result<(), StoreError> {
-    let sql = if on {
-        "INSERT OR IGNORE INTO project_code_shares (project, device) VALUES (?1, ?2)"
-    } else {
-        "DELETE FROM project_code_shares WHERE project = ?1 AND device = ?2"
-    };
-    ctx.conn()
-        .execute(sql, params![project.as_bytes().as_slice(), device])?;
+    let at = said_at(said).ok_or(StoreError::Refused("the time isn't readable"))?;
+    // Refuses one from far in the future, which nothing could take back.
+    ctx.observe_timestamp(at)?;
+    let last: Option<String> = ctx.conn().query_row(
+        "SELECT MAX(said) FROM project_code_shares WHERE device = ?1 AND project IN (?2, ?3)",
+        params![
+            device,
+            project.as_bytes().as_slice(),
+            ProjectId::GENERAL.as_bytes().as_slice()
+        ],
+        |row| row.get(0),
+    )?;
+    if last.is_some_and(|last| last.as_str() >= said) {
+        return Ok(());
+    }
+    keep_word(ctx, project, device, put, said)
+}
+
+/// `device` may no longer use this one: nor may it get any project's code,
+/// whatever was said before.
+pub(crate) fn unshare_all(ctx: &mut WriteCtx<'_>, device: &str) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "DELETE FROM project_code_shares WHERE device = ?1",
+        [device],
+    )?;
+    share(ctx, ProjectId::GENERAL, device, false)?;
+    Ok(())
+}
+
+/// This device has a new key: what its old one agreed with others is gone.
+pub(crate) fn forget_devices(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
+    ctx.conn().execute("DELETE FROM project_code_shares", [])?;
+    ctx.conn().execute("DELETE FROM project_code_asks", [])?;
+    ctx.conn().execute(
+        "DELETE FROM project_code WHERE wanted = 1 AND asked_by IS NOT NULL",
+        [],
+    )?;
     Ok(())
 }
 
 pub fn is_shared(conn: &Connection, project: ProjectId, device: &str) -> Result<bool, StoreError> {
     Ok(conn
-        .prepare_cached("SELECT 1 FROM project_code_shares WHERE project = ?1 AND device = ?2")?
+        .prepare_cached(
+            "SELECT 1 FROM project_code_shares WHERE project = ?1 AND device = ?2 AND put = 1",
+        )?
         .exists(params![project.as_bytes().as_slice(), device])?)
 }
 
@@ -223,6 +304,8 @@ pub struct Ask {
     pub about: String,
     /// Put there, or taken away again.
     pub put: bool,
+    /// When ([`share`]); empty for `device` itself.
+    pub said: String,
 }
 
 /// Replaces what the device hadn't heard yet: only the last word counts.
@@ -233,13 +316,14 @@ pub fn ask(ctx: &mut WriteCtx<'_>, ask: &Ask) -> Result<(), StoreError> {
         |row| row.get(0),
     )?;
     ctx.conn().execute(
-        "INSERT OR REPLACE INTO project_code_asks (project, device, about, put, seq) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT OR REPLACE INTO project_code_asks (project, device, about, put, said, seq) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             ask.project.as_bytes().as_slice(),
             ask.device,
             ask.about,
             ask.put,
+            ask.said,
             seq
         ],
     )?;
@@ -250,7 +334,7 @@ pub fn ask(ctx: &mut WriteCtx<'_>, ask: &Ask) -> Result<(), StoreError> {
 /// What is left to say, in the order it was said, each with its number.
 pub fn asks(conn: &Connection) -> Result<Vec<(i64, Ask)>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT project, device, about, put, seq FROM project_code_asks ORDER BY seq",
+        "SELECT project, device, about, put, said, seq FROM project_code_asks ORDER BY seq",
     )?;
     let mut rows = statement.query([])?;
     let mut out = Vec::new();
@@ -260,8 +344,9 @@ pub fn asks(conn: &Connection) -> Result<Vec<(i64, Ask)>, StoreError> {
             device: row.get(1)?,
             about: row.get(2)?,
             put: row.get(3)?,
+            said: row.get(4)?,
         };
-        out.push((row.get(4)?, ask));
+        out.push((row.get(5)?, ask));
     }
     Ok(out)
 }
@@ -315,4 +400,28 @@ pub fn waiting_chats(conn: &Connection, project: ProjectId) -> Result<Vec<ChatId
         );
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_time_of_a_word_sorts_as_text_and_garbage_isnt_one() {
+        let at = |wall_ms, counter| Timestamp {
+            wall_ms,
+            counter,
+            device: DeviceId(7),
+        };
+        let (first, second, third) = (
+            said_text(at(9, 70)),
+            said_text(at(10, 2)),
+            said_text(at(10, 11)),
+        );
+        assert!(first < second && second < third);
+        assert_eq!(said_at(&second), Some(at(10, 2)));
+        for bad in ["", "0", "zz.0.0", "+9.0.0", &format!("{second} ")] {
+            assert_eq!(said_at(bad), None, "{bad}");
+        }
+    }
 }

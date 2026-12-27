@@ -374,8 +374,12 @@ async fn pair() -> (Peer, Peer, MemoryNetwork, String) {
 }
 
 /// Waits until `done` holds; 10 s at most.
-async fn eventually(mut done: impl FnMut() -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+async fn eventually(done: impl FnMut() -> bool) {
+    within(Duration::from_secs(10), done).await;
+}
+
+async fn within(wait: Duration, mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + wait;
     while !done() {
         assert!(tokio::time::Instant::now() < deadline, "timed out");
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -2562,6 +2566,62 @@ async fn chats_and_downloads_wait_for_a_git_move_that_is_arriving() {
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
     moving.await.unwrap().unwrap_err();
     server.mesh.rules.lock().unwrap().clear();
+}
+
+/// The folder is emptied when a Move fails, so its code is downloaded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_that_waited_for_a_move_that_failed_starts_with_the_downloaded_code() {
+    let (server, mac, _net, project) = pair_with(Duration::from_secs(2)).await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = mac_repo(&mac);
+    mac.core
+        .set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let chat = chat_on(&mac, &project).await;
+    let target = folder(&server, "target");
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, 1000);
+    let moving = {
+        let core = mac.core.clone();
+        let (chat, to) = (chat.clone(), server.id());
+        let options = MoveOptions {
+            folder: Some(target.to_string_lossy().into()),
+            ..MoveOptions::default()
+        };
+        tokio::spawn(async move { core.move_chat(&chat, &to, options).await })
+    };
+    eventually(|| server.arriving(&chat)).await;
+    let set = |folder: PathBuf| {
+        let folder = Some(folder.to_string_lossy().into_owned());
+        server.core.set_project_folder(&project, folder)
+    };
+    eventually(|| target.join(".git").exists()).await;
+    set(target.clone()).await.unwrap();
+    let launched = server.launcher.launched();
+    let other = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Look around")
+        .await
+        .unwrap();
+    let id: ChatId = other.parse().unwrap();
+    let queued = |server: &Peer| {
+        let read = server
+            .store()
+            .read(|conn| aitvaras_store::turns::queue(conn, id));
+        read.unwrap().len()
+    };
+    assert_eq!(queued(&server), 1);
+    assert_eq!(server.launcher.launched(), launched);
+
+    moving.await.unwrap().unwrap_err();
+    server.mesh.rules.lock().unwrap().clear();
+    eventually(|| !server.arriving(&chat)).await;
+    // The Mac still has the code, so the server gets it from there.
+    // A busy folder is looked at again every 10 seconds.
+    within(Duration::from_secs(30), || queued(&server) == 0).await;
+    eventually(|| server.launcher.launched() == launched + 1).await;
+    assert!(target.join("app.txt").exists());
 }
 
 /// A part whose bytes don't match the SHA-256 it was offered with is

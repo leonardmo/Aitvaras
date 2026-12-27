@@ -663,6 +663,25 @@ fn the_upgrade_takes_only_this_devices_own_pins() {
     assert!(!accepts(&mac, NEW), "a key planted in the list came in");
 }
 
+/// Nor does any device keep the permission to get a project's code.
+#[test]
+fn a_new_key_lets_nobody_have_code() {
+    use aitvaras_model::ProjectId;
+    use aitvaras_store::project_code;
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 23, (MAC, Screen), &[(PHONE, Screen)]);
+    let project = ProjectId(uuid::Uuid::from_u128(9));
+    mac.store
+        .write_blocking(move |ctx| project_code::share(ctx, project, &id(PHONE), true).map(drop))
+        .unwrap();
+    let shared = |conn: &_| project_code::is_shared(conn, project, &id(PHONE));
+    assert!(mac.store.read(shared).unwrap());
+    mac.store
+        .write_blocking(|ctx| ctx.start_accepting(&id(OTHER), Screen, &[]).map(drop))
+        .unwrap();
+    assert!(!mac.store.read(shared).unwrap());
+}
+
 /// A new key starts with nothing forgotten: what the old one forgot is
 /// offered again.
 #[test]

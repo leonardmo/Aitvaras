@@ -5556,12 +5556,19 @@ impl RemoteDevice {
         folder: Option<String>,
     ) -> Result<(), CoreError> {
         let on = folder.is_some();
+        if !on {
+            // First: it holds whatever that device answers.
+            self.put_on(project, false).await?;
+        }
         self.done(Action::SetProjectFolder {
             project: project.to_owned(),
             folder,
         })
         .await?;
-        self.put_on(project, on).await
+        if on {
+            self.put_on(project, true).await?;
+        }
+        Ok(())
     }
 
     /// The user gave the project a folder there (or took it away) from this

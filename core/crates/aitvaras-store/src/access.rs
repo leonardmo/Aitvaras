@@ -124,10 +124,7 @@ impl WriteCtx<'_> {
             if ended > 0 {
                 self.changed(Change::Projects);
             }
-            self.conn().execute(
-                "DELETE FROM project_code_shares WHERE device = ?1",
-                params![id],
-            )?;
+            crate::project_code::unshare_all(self, &id)?;
         }
         if changed {
             if allow {

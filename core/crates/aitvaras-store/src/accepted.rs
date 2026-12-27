@@ -645,6 +645,7 @@ impl WriteCtx<'_> {
         self.conn().execute("DELETE FROM accepted_devices", [])?;
         self.conn().execute("DELETE FROM device_proofs", [])?;
         self.conn().execute("DELETE FROM device_access", [])?;
+        crate::project_code::forget_devices(self)?;
         self.set_meta(JOINING, None)?;
         self.set_meta(REMOVED_BY, None)?;
         self.set_meta(TO_TELL, None)?;
