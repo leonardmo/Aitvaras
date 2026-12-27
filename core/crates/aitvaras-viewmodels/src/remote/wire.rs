@@ -114,6 +114,12 @@ pub enum AppMessage {
     RestrictedMoveOffer {
         offer: Box<MoveOffer>,
     },
+    /// The sender has a git project's folder and can't download its code
+    /// itself: may it have it from here ([`crate::code`])? Asked again until
+    /// it's packed; the bundle then goes over by [`AppMessage::MoveFetch`].
+    CodeWanted {
+        project: aitvaras_model::ProjectId,
+    },
     /// Target → source: a piece of one of the Move's parts.
     MoveFetch {
         id: String,
@@ -286,6 +292,29 @@ pub enum MovePart {
 pub struct PartInfo {
     pub bytes: u64,
     pub sha256: String,
+}
+
+/// What a device says that was asked for a project's code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "code", rename_all = "camelCase")]
+pub enum CodeAnswer {
+    /// It has none.
+    None,
+    Packing,
+    Ready {
+        offer: CodeOffer,
+    },
+}
+
+/// A project's branch as one device has it committed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeOffer {
+    /// Names it in [`AppMessage::MoveFetch`].
+    pub id: String,
+    pub branch: String,
+    pub tip: String,
+    pub bundle: PartInfo,
 }
 
 /// A referenced original. A chunk request must carry its read lease.
@@ -660,6 +689,19 @@ pub enum Action {
         project: String,
         folder: Option<String>,
     },
+    /// Gets a git project's code into its folder there.
+    SetUpProject {
+        project: String,
+    },
+    /// The user put the project on `device`, so it may get the code there,
+    /// or took it away again. `now`: the user just did, so it undoes that
+    /// it was taken away before.
+    ShareProject {
+        project: String,
+        device: String,
+        put: bool,
+        now: bool,
+    },
     ListFolder {
         path: Option<String>,
         hidden: bool,
@@ -879,6 +921,9 @@ pub enum Reply {
         lease: uuid::Uuid,
         name: String,
         info: PartInfo,
+    },
+    Code {
+        answer: CodeAnswer,
     },
     MoveState {
         state: MoveAnswer,

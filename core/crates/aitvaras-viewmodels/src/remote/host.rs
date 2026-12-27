@@ -854,6 +854,19 @@ impl ScreenHost {
                 core.set_project_folder_for(&project, folder, &from).await?;
                 Reply::Done
             }
+            Action::SetUpProject { project } => {
+                core.project_became_git(&project, &from).await?;
+                Reply::Done
+            }
+            Action::ShareProject {
+                project,
+                device,
+                put,
+                now,
+            } => {
+                core.share_project(&project, &device, put, now).await?;
+                Reply::Done
+            }
             Action::ListFolder { path, hidden } => Reply::Folder {
                 listing: core.list_folder(path, hidden).await?,
             },

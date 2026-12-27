@@ -46,7 +46,7 @@ pub use mode::Mode;
 pub use provenance::{Provenance, Trigger};
 pub use record::{
     ActivityEntry, ApprovalCard, ApprovalScope, CardState, DecidedBy, Grant, MirrorSetting,
-    Outcome, Project, ProjectSettings, RunsOn, StorageMode, TOO_LONG_TO_REVIEW,
+    Outcome, Project, ProjectCode, ProjectSettings, RunsOn, StorageMode, TOO_LONG_TO_REVIEW,
 };
 pub use risk::Risk;
 pub use tool::{

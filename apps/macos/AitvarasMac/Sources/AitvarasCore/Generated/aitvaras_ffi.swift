@@ -1351,6 +1351,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func setSetting(settingId: String, projectId: String?, valueJson: String?) async throws 
     
     /**
+     * Gets a git project's code into its folder here, or tries again. The
+     * project's row says how it goes ([`ProjectRow::setup`]).
+     */
+    func setUpProject(projectId: String) async throws 
+    
+    /**
      * Searches once with what the user entered and keeps it if that
      * worked; the key only in the secret store.
      */
@@ -3672,6 +3678,26 @@ open func setSetting(settingId: String, projectId: String?, valueJson: String?)a
 }
     
     /**
+     * Gets a git project's code into its folder here, or tries again. The
+     * project's row says how it goes ([`ProjectRow::setup`]).
+     */
+open func setUpProject(projectId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_up_project(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Searches once with what the user entered and keeps it if that
      * worked; the key only in the secret store.
      */
@@ -5750,6 +5776,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func setSetting(settingId: String, valueJson: String?) async throws 
     
     /**
+     * Gets a git project's code into its folder there, or tries again.
+     */
+    func setUpProject(projectId: String) async throws 
+    
+    /**
      * Sets that device's search service up, after one search with it there.
      */
     func setWebSearch(input: WebSearchInput) async throws 
@@ -6730,6 +6761,25 @@ open func setSetting(settingId: String, valueJson: String?)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_set_setting(
                         self.uniffiCloneHandle(),FfiConverterString.lower(settingId),FfiConverterOptionString.lower(valueJson)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Gets a git project's code into its folder there, or tries again.
+     */
+open func setUpProject(projectId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_set_up_project(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -8558,6 +8608,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_setting() != 34927) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_up_project() != 28854) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_web_search() != 23684) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8856,6 +8909,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_setting() != 43763) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_up_project() != 19060) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_web_search() != 48219) {

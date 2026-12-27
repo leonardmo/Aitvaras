@@ -54,6 +54,7 @@ pub mod mirrors;
 pub mod model_servers;
 pub mod moves;
 pub mod ops;
+pub mod project_code;
 pub mod proposals;
 pub mod replication;
 pub mod restricted;

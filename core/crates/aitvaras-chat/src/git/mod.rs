@@ -12,7 +12,9 @@
 //! default hooks folder (read-only in the sandbox, D31) or a verified
 //! folder outside agent-writable project folders and worktrees.
 
+mod address;
 mod changes;
+mod clone;
 mod forge;
 mod hooks;
 mod worktree;
@@ -24,8 +26,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tokio::process::Command;
 use tokio::sync::OwnedMutexGuard;
 
+pub use address::RepoAddress;
 pub use changes::{
     BranchState, ChangedFile, FileChange, MAX_DIFF_BYTES, Status, check_branch_name,
+};
+pub use clone::{
+    CloneError, Contents, Staging, contents, foreign_repository, may_read, origin,
+    repository_around,
 };
 pub use forge::{Forge, ForgeKind, PullRequest};
 pub use hooks::{HookPolicy, HooksSnapshot};
@@ -239,27 +246,35 @@ fn git_with_hooks(dir: &Path) -> Command {
 }
 
 async fn run(command: Command, what: &str) -> Result<String, GitError> {
-    let output = output(command, what).await?;
+    answer(what, &output(command, what).await?)
+}
+
+fn answer(what: &str, output: &std::process::Output) -> Result<String, GitError> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout)
             .trim_end()
             .to_owned())
     } else {
-        Err(failed(what, &output))
+        Err(failed(what, output))
     }
 }
 
 async fn output(mut command: Command, what: &str) -> Result<std::process::Output, GitError> {
-    command.output().await.map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            GitError::Missing
-        } else {
-            GitError::Failed {
-                command: what.to_owned(),
-                message: error.to_string(),
-            }
+    command
+        .output()
+        .await
+        .map_err(|error| not_started(what, &error))
+}
+
+fn not_started(what: &str, error: &std::io::Error) -> GitError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        GitError::Missing
+    } else {
+        GitError::Failed {
+            command: what.to_owned(),
+            message: error.to_string(),
         }
-    })
+    }
 }
 
 fn failed(what: &str, output: &std::process::Output) -> GitError {

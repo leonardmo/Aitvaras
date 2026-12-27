@@ -55,6 +55,8 @@ pub(crate) fn tools_that_always_ask() -> impl Iterator<Item = aitvaras_model::To
 
 mod automation;
 mod changes;
+mod code;
+pub use code::CodeHere;
 mod mail;
 mod overlap;
 mod pulse;
@@ -278,6 +280,11 @@ pub trait TurnContext: Send + Sync {
     /// runs"): this device, its OS, the project's folder and the devices
     /// online. Built only from facts.
     fn facts(&self, folder: &std::path::Path) -> Option<String>;
+    /// Whether the project's files are on this device. A chat is about to
+    /// start, so missing ones are fetched.
+    async fn code(&self, _project: ProjectId) -> CodeHere {
+        CodeHere::Yes
+    }
 }
 
 /// How long the run that names a chat may take.
@@ -826,6 +833,9 @@ pub struct ChatService {
     trigger_waits: Mutex<HashMap<uuid::Uuid, flow::TriggerWait>>,
     /// Restricted chats that wait for a local model, and when to look again.
     local_waits: Mutex<HashMap<ChatId, u64>>,
+    /// Chats whose next message waits for the project's code, and what
+    /// their transcript says about it.
+    code_waits: Mutex<HashMap<ChatId, String>>,
     /// The one question about sensitive text that a chat can have open.
     questions: Mutex<HashMap<ChatId, Arc<tokio::sync::Mutex<()>>>>,
     /// Set once the app quits: open questions end.
@@ -883,6 +893,7 @@ impl ChatService {
             forge,
             trigger_waits: Mutex::new(HashMap::new()),
             local_waits: Mutex::new(HashMap::new()),
+            code_waits: Mutex::new(HashMap::new()),
             questions: Mutex::new(HashMap::new()),
             closing: CancellationToken::new(),
             attachments: std::sync::OnceLock::new(),
@@ -1260,11 +1271,17 @@ impl ChatService {
                 "The choices for this subchat changed. Review its start again.".into(),
             ));
         }
-        let worktree = if options.worktree {
+        let coming = match self.code_here(project).await {
+            CodeHere::Yes => false,
+            CodeHere::Coming(_) => true,
+            CodeHere::Missing(why) => return Err(ChatError::Invalid(why)),
+        };
+        let worktree = if options.worktree && !coming {
             Some(self.create_worktree(id, project).await?.0)
         } else {
             None
         };
+        let later = options.worktree && coming;
         let title = if creator.is_some() || has_title_text(&text) {
             placeholder_title(&text)
         } else if text.is_empty() {
@@ -1335,6 +1352,9 @@ impl ChatService {
                 };
                 if let Some(worktree) = &registered {
                     aitvaras_store::worktrees::insert(ctx, worktree)?;
+                }
+                if later {
+                    aitvaras_store::project_code::want_worktree(ctx, id, true)?;
                 }
                 Ok(queued)
             })
@@ -1505,6 +1525,13 @@ impl ChatService {
             }
             return Ok(Sent::Started);
         }
+        let code = if record.status.is_active() {
+            CodeHere::Yes
+        } else {
+            self.chat_code_here(chat, record.project).await?
+        };
+        // Only a chat at rest sends its queue by itself.
+        let waits = matches!(code, CodeHere::Coming(_)) && record.status == ChatStatus::Idle;
         if queue_if_busy {
             let (waiting, paused) = self
                 .read(move |store| {
@@ -1519,6 +1546,7 @@ impl ChatService {
             // A Stop can precede outbox replay or arrive during a live transfer.
             if record.status.is_active()
                 || behind
+                || waits
                 || (record.automation_paused && !start.may_resume(&record))
             {
                 let (attachments, committed_here) =
@@ -1541,7 +1569,7 @@ impl ChatService {
                             return Err(StoreError::Refused(flow::ALREADY_DELIVERED));
                         }
                         if chats::get(ctx.conn(), chat)?
-                            .is_some_and(|r| r.automation_paused && start.may_resume(&r))
+                            .is_some_and(|r| (r.automation_paused || waits) && start.may_resume(&r))
                         {
                             turns::pause_automation(ctx, chat, false)?;
                         }
@@ -1563,6 +1591,27 @@ impl ChatService {
         }
         if record.status.is_active() {
             return Err(ChatError::Busy);
+        }
+        let ready = match code {
+            CodeHere::Yes => self
+                .settle_worktree(chat, record.project)
+                .await
+                .map_err(|error| error.to_string()),
+            CodeHere::Coming(why) if start.dequeue.is_some() => Err(format!(
+                "{why} The message goes out by itself once it's here."
+            )),
+            CodeHere::Coming(why) => Err(format!("{why} Send it again once it's here.")),
+            CodeHere::Missing(why) => Err(why),
+        };
+        if let Err(why) = ready {
+            // A message in the queue stays there.
+            return match start.dequeue {
+                Some(id) => {
+                    self.wait_for_code(chat, &why).await;
+                    Ok(Sent::Queued(id))
+                }
+                None => Err(ChatError::Invalid(why)),
+            };
         }
         let (attachments, committed_here) = self.commit_attachments(chat, &mut start).await?;
         start.attachments = Attaching::Committed(attachments.clone());
@@ -3025,7 +3074,10 @@ impl ChatService {
             .await
             .map_err(|error| error.to_string())?;
         let cwd = self.chat_folder(session.chat, session.project).await?;
-        *lock(&session.worktree_note) = self.worktree_note(session.chat).await;
+        *lock(&session.worktree_note) = match self.worktree_note(session.chat).await {
+            Some(note) => Some(note),
+            None => self.folder_note(session, &cwd).await,
+        };
         let start = match &record.session {
             Some(native) => SessionStart::Resume {
                 session: native.clone(),

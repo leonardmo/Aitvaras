@@ -13,7 +13,9 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use aitvaras_chat::git::command as git;
+use aitvaras_chat::git::{
+    CloneError, Contents, RepoAddress, Staging, command as git, contents, origin,
+};
 use tokio::process::Command;
 
 /// The ref a bundle carries: `refs/aitvaras/moves/<move>`.
@@ -115,33 +117,9 @@ async fn top(folder: &Path) -> Option<PathBuf> {
     run(command, "rev-parse").await.ok().map(PathBuf::from)
 }
 
-fn same(a: &Path, b: &Path) -> bool {
+pub(super) fn same(a: &Path, b: &Path) -> bool {
     let real = aitvaras_sandbox::real_path;
     real(a).is_some_and(|a| real(b) == Some(a))
-}
-
-/// Removes a user name and password from a remote URL; scp-like
-/// addresses (`git@host:path`) carry none.
-pub(crate) fn clean_remote(remote: &str) -> Option<String> {
-    let remote = remote.trim();
-    if remote.is_empty() || remote.chars().any(char::is_control) {
-        return None;
-    }
-    match url::Url::parse(remote) {
-        Ok(mut parsed) => {
-            if !matches!(parsed.scheme(), "https" | "http" | "ssh" | "git") {
-                return None;
-            }
-            let _ = parsed.set_password(None);
-            if parsed.scheme() != "ssh" {
-                let _ = parsed.set_username("");
-            }
-            Some(parsed.to_string())
-        }
-        // `user@host:path`: no secrets, and no options either.
-        Err(_) if !remote.starts_with('-') && remote.contains(':') => Some(remote.to_owned()),
-        Err(_) => None,
-    }
 }
 
 /// Bound the wire reply and the number of ancestry checks a peer can request.
@@ -212,15 +190,9 @@ async fn shared_bases(folder: &Path, tip: &str, have: &[String]) -> BTreeSet<Str
     bases
 }
 
-/// Packs the source's branch into `bundle`. The project's folder must be
-/// its repository's top folder and have at least one commit.
-pub(crate) async fn pack(
-    folder: &Path,
-    id: &uuid::Uuid,
-    bundle: &Path,
-    scratch: &Path,
-    have: &[String],
-) -> Result<Packed, GitError> {
+/// The commit and branch `folder` has checked out. It must be its
+/// repository's top folder and have at least one commit.
+async fn checked_out(folder: &Path, id: &uuid::Uuid) -> Result<(String, String), GitError> {
     match top(folder).await {
         Some(top) if same(&top, folder) => {}
         Some(_) => {
@@ -245,6 +217,61 @@ pub(crate) async fn pack(
         Ok(branch) if !branch.is_empty() => branch,
         _ => format!("aitvaras/moved-{}", &id.simple().to_string()[..8]),
     };
+    Ok((head, branch))
+}
+
+/// Writes `tip`, without what `bases` has, into `bundle` as its one ref.
+async fn write_bundle(
+    folder: &Path,
+    id: &uuid::Uuid,
+    bundle: &Path,
+    tip: &str,
+    bases: &BTreeSet<String>,
+) -> Result<(), GitError> {
+    let name = bundle_ref(id);
+    let mut command = git(folder);
+    command.args(["update-ref", &name, tip]);
+    run(command, "update-ref").await?;
+    let mut command = git(folder);
+    command
+        .args(["bundle", "create", "-q"])
+        .arg(bundle)
+        .arg(&name)
+        .args(bases.iter().map(|base| format!("^{base}")));
+    let created = run(command, "bundle create").await;
+    let mut command = git(folder);
+    command.args(["update-ref", "-d", &name]);
+    let _ = run(command, "update-ref").await;
+    created.map(drop)
+}
+
+/// Packs the branch as it is committed, for a device that has nothing of
+/// it yet. Returns the branch and its commit.
+pub(crate) async fn pack_head(
+    folder: &Path,
+    id: &uuid::Uuid,
+    bundle: &Path,
+) -> Result<(String, String), GitError> {
+    let (head, branch) = checked_out(folder, id).await?;
+    if !has_full_history(folder).await {
+        return Err(GitError::Refused(
+            "The repository here doesn't have its full history.".into(),
+        ));
+    }
+    write_bundle(folder, id, bundle, &head, &BTreeSet::new()).await?;
+    Ok((branch, head))
+}
+
+/// Packs the source's branch into `bundle`. The project's folder must be
+/// its repository's top folder and have at least one commit.
+pub(crate) async fn pack(
+    folder: &Path,
+    id: &uuid::Uuid,
+    bundle: &Path,
+    scratch: &Path,
+    have: &[String],
+) -> Result<Packed, GitError> {
+    let (head, branch) = checked_out(folder, id).await?;
 
     // Uncommitted work, untracked files included, through a scratch index
     // so the user's own index stays as it is.
@@ -281,29 +308,10 @@ pub(crate) async fn pack(
     let bases = shared_bases(folder, &tip, have).await;
     let has_bundle = !bases.contains(&tip);
     if has_bundle {
-        let name = bundle_ref(id);
-        let mut command = git(folder);
-        command.args(["update-ref", &name, &tip]);
-        run(command, "update-ref").await?;
-        let mut command = git(folder);
-        command
-            .args(["bundle", "create", "-q"])
-            .arg(bundle)
-            .arg(&name)
-            .args(bases.iter().map(|base| format!("^{base}")));
-        let created = run(command, "bundle create").await;
-        let mut command = git(folder);
-        command.args(["update-ref", "-d", &name]);
-        let _ = run(command, "update-ref").await;
-        created?;
+        write_bundle(folder, id, bundle, &tip, &bases).await?;
     }
 
-    let mut command = git(folder);
-    command.args(["remote", "get-url", "origin"]);
-    let remote = run(command, "remote")
-        .await
-        .ok()
-        .and_then(|r| clean_remote(&r));
+    let remote = origin(folder).await.map(|address| address.to_string());
 
     let mut command = git(folder);
     command.args([
@@ -333,13 +341,10 @@ pub(crate) async fn pack(
 
 /// How a target folder looks to git.
 pub(crate) async fn inspect(folder: &Path) -> Folder {
-    let entries = match std::fs::read_dir(folder) {
-        Ok(mut entries) => entries.next().is_some(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => return Folder::Other,
-    };
-    if !entries {
-        return Folder::Empty;
+    match contents(folder) {
+        Contents::Empty => return Folder::Empty,
+        Contents::Unreadable => return Folder::Other,
+        Contents::Checkout | Contents::Files => {}
     }
     match top(folder).await {
         Some(top) if same(&top, folder) => {
@@ -396,6 +401,63 @@ pub(crate) async fn receive_existing(
     Ok(())
 }
 
+/// Why an empty folder doesn't take a Move now.
+pub(crate) const WORKS_THERE: &str =
+    "A chat is working in the project's empty folder there. Try again when it's done.";
+
+fn refused(error: CloneError) -> GitError {
+    GitError::Refused(error.to_string())
+}
+
+/// The bundle must carry exactly the ref and commit that were offered.
+async fn check_bundle(id: &uuid::Uuid, bundle: &Path, tip: &str) -> Result<(), GitError> {
+    let mut command = git(bundle.parent().unwrap_or(Path::new("/")));
+    command.args(["bundle", "list-heads"]).arg(bundle);
+    let heads = run(command, "bundle list-heads").await?;
+    let expected = format!("{tip} {}", bundle_ref(id));
+    if heads.lines().map(str::trim).collect::<Vec<_>>() != [expected.as_str()] {
+        return Err(GitError::Refused(
+            "The branch that arrived isn't the one offered.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Fetches the bundle's one ref into [`incoming_ref`], checking every
+/// object.
+async fn fetch_bundle(folder: &Path, id: &uuid::Uuid, bundle: &Path) -> Result<(), GitError> {
+    let mut command = git(folder);
+    command
+        .args([
+            "-c",
+            "transfer.fsckObjects=true",
+            "-c",
+            "fetch.fsckObjects=true",
+            "fetch",
+            "-q",
+            "--no-tags",
+            "--no-write-fetch-head",
+        ])
+        .arg(bundle)
+        .arg(format!("{}:{}", bundle_ref(id), incoming_ref(id)));
+    run(command, "fetch").await.map(drop)
+}
+
+/// Makes a repository of the empty `folder` with the bundle's branch in
+/// [`incoming_ref`].
+pub(crate) async fn receive_into(
+    folder: &Path,
+    id: &uuid::Uuid,
+    bundle: &Path,
+    tip: &str,
+) -> Result<(), GitError> {
+    check_bundle(id, bundle, tip).await?;
+    let mut command = git(folder);
+    command.args(["init", "-q"]);
+    run(command, "init").await?;
+    fetch_bundle(folder, id, bundle).await
+}
+
 /// The target's half before the Move commits: makes sure there is a
 /// repository (a clone from `remote` with this device's own login, or a new
 /// one for the bundle) and fetches the bundle's one ref into
@@ -408,17 +470,9 @@ pub(crate) async fn receive(
     tip: &str,
     remote: Option<&str>,
     busy: bool,
+    in_use: impl Future<Output = bool>,
 ) -> Result<bool, GitError> {
-    // The bundle must carry exactly the ref and commit that were offered.
-    let mut command = git(bundle.parent().unwrap_or(Path::new("/")));
-    command.args(["bundle", "list-heads"]).arg(bundle);
-    let heads = run(command, "bundle list-heads").await?;
-    let expected = format!("{tip} {}", bundle_ref(id));
-    if heads.lines().map(str::trim).collect::<Vec<_>>() != [expected.as_str()] {
-        return Err(GitError::Refused(
-            "The branch that arrived isn't the one offered.".into(),
-        ));
-    }
+    check_bundle(id, bundle, tip).await?;
     let created = match inspect(folder).await {
         Folder::Repo { clean: true } => false,
         Folder::Repo { clean: false } if busy => false,
@@ -434,45 +488,29 @@ pub(crate) async fn receive(
             ));
         }
         Folder::Empty => {
-            tokio::fs::create_dir_all(folder)
-                .await
-                .map_err(|e| GitError::Refused(format!("Can't create the folder: {e}")))?;
-            let parent = folder.parent().unwrap_or(Path::new("/"));
-            match remote {
-                Some(remote) => {
-                    let mut command = git(parent);
-                    command.args(["clone", "-q", "--", remote]).arg(folder);
-                    run(command, "clone").await.map_err(|error| {
-                        GitError::Refused(format!(
-                            "Couldn't clone the repository here with this device's own login: \
-                             {error}"
-                        ))
-                    })?;
-                }
+            // All at once at the end, so nothing half done stays here.
+            let staging = Staging::new(folder, *id).await.map_err(refused)?;
+            match remote.and_then(RepoAddress::parse) {
+                Some(remote) => staging.clone_from(&remote).await.map_err(|error| {
+                    GitError::Refused(format!(
+                        "Couldn't clone the repository here with this device's own login: {error}"
+                    ))
+                })?,
                 None => {
-                    let mut command = git(folder);
+                    let mut command = git(staging.path());
                     command.args(["init", "-q"]);
                     run(command, "init").await?;
                 }
             }
+            // The folder is replaced, and emptied if the Move fails.
+            if in_use.await {
+                return Err(GitError::Refused(WORKS_THERE.into()));
+            }
+            staging.settle().await.map_err(refused)?;
             true
         }
     };
-    let mut command = git(folder);
-    command
-        .args([
-            "-c",
-            "transfer.fsckObjects=true",
-            "-c",
-            "fetch.fsckObjects=true",
-            "fetch",
-            "-q",
-            "--no-tags",
-            "--no-write-fetch-head",
-        ])
-        .arg(bundle)
-        .arg(format!("{}:{}", bundle_ref(id), incoming_ref(id)));
-    if let Err(error) = run(command, "fetch").await {
+    if let Err(error) = fetch_bundle(folder, id, bundle).await {
         drop_received(folder, id, created).await;
         return Err(error);
     }
@@ -776,6 +814,7 @@ mod tests {
             &tip,
             None,
             false,
+            std::future::ready(false),
         )
         .await
         .unwrap();

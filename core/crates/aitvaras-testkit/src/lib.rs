@@ -4,6 +4,7 @@
 //!   fake tools for the store, policy and view models.
 //! - [`fixture`]: recorded agent CLI sessions (JSON Lines).
 //! - [`file_server`]: a download server that breaks off, repeats or lies.
+//! - [`git_server`]: a git server that refuses or breaks off.
 //! - [`replay::Replay`]: an in-process transport that plays a fixture.
 //! - `aitvaras-replay`: the same as a real child process, for spawn, crash,
 //!   exit and garbage-output tests.
@@ -23,6 +24,7 @@ pub mod agent;
 pub mod fakes;
 pub mod file_server;
 pub mod fixture;
+pub mod git_server;
 pub mod model_server;
 pub mod record;
 pub mod replay;
