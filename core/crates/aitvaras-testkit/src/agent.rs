@@ -52,6 +52,10 @@ pub struct FakeAgent {
     seen: Mutex<HashSet<InputId>>,
     /// When the CLI last said something no event carries.
     pub sign: Mutex<Option<tokio::time::Instant>>,
+    /// When its provider last answered.
+    answered: Mutex<Option<tokio::time::Instant>>,
+    /// A command of its goes on without its call.
+    pub background: AtomicBool,
     /// `send` fails, and only a moment after the process ended.
     pub hangs_send: AtomicBool,
     /// The next call of this method panics, once: `send`, `next_event`
@@ -88,6 +92,8 @@ impl FakeAgent {
             gives_back: AtomicBool::new(false),
             seen: Mutex::default(),
             sign: Mutex::new(None),
+            answered: Mutex::new(None),
+            background: AtomicBool::new(false),
             hangs_send: AtomicBool::new(false),
             panics_in: Mutex::new(None),
         })
@@ -104,6 +110,16 @@ impl FakeAgent {
 
     /// Queues an event, as if the CLI sent it.
     pub fn emit(&self, event: AgentEvent) {
+        if matches!(
+            event,
+            AgentEvent::TextDelta { .. }
+                | AgentEvent::ThinkingDelta { .. }
+                | AgentEvent::Message { .. }
+                | AgentEvent::ToolStarted { .. }
+        ) {
+            *self.answered.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(tokio::time::Instant::now());
+        }
         // The receiver lives as long as the agent.
         let _ = self.tx.send(event);
     }
@@ -281,6 +297,14 @@ impl Agent for FakeAgent {
 
     fn last_sign(&self) -> Option<tokio::time::Instant> {
         *self.sign.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn last_answer(&self) -> Option<tokio::time::Instant> {
+        *self.answered.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn works_in_background(&self) -> bool {
+        self.background.load(Ordering::SeqCst)
     }
 
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {

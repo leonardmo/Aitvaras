@@ -146,13 +146,19 @@ stopped or failed one the neutral fill. The answer follows below.
 pill then show, at the same size as before:
 
 - the reason as the title: "No sign of life for 2:14" (counting), "No network.
-  Waiting to reconnect" or "Anthropic isn't responding, retrying";
+  Continues when you're back online" (the device is offline), "No network.
+  Waiting to reconnect" (only the agent says so) or "Anthropic isn't responding,
+  retrying";
 - `gradient.stuck` (orange) as the wash, the tile and the active step's mark,
   and **no animation at all**: what moves says that something happens;
 - no working time and no narration in the pill, so two clocks never compete;
 - **Stop and continue**, only for silence, beside the collapse or expand icon.
 
 It goes back to the working look at once with the agent's next sign of life.
+
+After an outage the chat goes on by itself. The turn that was cut off then ends
+with the quiet info line "Connection was lost, continued automatically", in the
+place and look of every other note, and never with "Stopped by you".
 
 A call that runs for 10 seconds or more shows its running time: "running for
 0:55" in its live view, and its name and time in the pill in place of the
@@ -296,8 +302,8 @@ on screen, so the button stays under the pointer; pressing it again hides them.
 They are closed at first and open for one turn at a time by the user only.
 Find opens the one row it looks at.
 
-Which rows show, where a panel stands, the count on the cards and the lines of
-the summary are the same in every app: `design/turns.json` has the cases, and
+Which rows show, where a panel stands, the count on the cards, what a turn that
+doesn't get on says and the lines of the summary are the same in every app: `design/turns.json` has the cases, and
 each app's tests run them. A change here starts with a case there.
 
 ## Service and MCP icons

@@ -122,6 +122,8 @@ pub(super) struct TurnStart {
     pub(super) delivery: Option<Uuid>,
     /// Only a live delivery begun after the latest Stop may resume.
     pub(super) live_at_stop_revision: Option<i64>,
+    /// Not once the user stopped the chat after this revision.
+    pub(super) unless_stopped: Option<i64>,
     /// Pauses (`true`) or resumes (`false`) the queue; `None` leaves it.
     pub(super) queue_paused: Option<bool>,
     /// The user's attachments that go with the message.
@@ -171,6 +173,12 @@ impl TurnStart {
         text: &str,
     ) -> Result<(), StoreError> {
         let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+        if self
+            .unless_stopped
+            .is_some_and(|revision| record.stop_revision > revision)
+        {
+            return Err(StoreError::Refused("the chat was stopped"));
+        }
         if record.automation_paused {
             if self.may_resume(&record) {
                 turns::pause_automation(ctx, chat, false)?;
@@ -595,7 +603,7 @@ impl ChatService {
         chat: ChatId,
         after_seq: u64,
     ) -> Result<(), ChatError> {
-        self.attempt(chat, after_seq, AttemptKind::Continue)
+        self.attempt(chat, after_seq, AttemptKind::Continue, None)
             .await
             .map(|_| ())
     }
@@ -603,7 +611,7 @@ impl ChatService {
     /// Retry on a stopped row: sends the user's last message again. A
     /// repeat for the same row does nothing.
     pub async fn retry(self: &Arc<Self>, chat: ChatId, after_seq: u64) -> Result<(), ChatError> {
-        self.attempt(chat, after_seq, AttemptKind::Retry)
+        self.attempt(chat, after_seq, AttemptKind::Retry, None)
             .await
             .map(|_| ())
     }
@@ -616,12 +624,14 @@ impl ChatService {
     }
 
     /// Starts the one attempt for a stopped row. False when the row had
-    /// one already, so nothing was sent.
-    async fn attempt(
+    /// one already, so nothing was sent. `unless_stopped`: see
+    /// [`TurnStart::unless_stopped`].
+    pub(super) async fn attempt(
         self: &Arc<Self>,
         chat: ChatId,
         after_seq: u64,
         kind: AttemptKind,
+        unless_stopped: Option<i64>,
     ) -> Result<bool, ChatError> {
         if self.attempted(chat, after_seq).await? {
             return Ok(false);
@@ -668,6 +678,7 @@ impl ChatService {
         };
         let start = TurnStart {
             attempt: Some((after_seq, kind)),
+            unless_stopped,
             attachments: Attaching::Committed(attachments),
             ..TurnStart::default()
         };
@@ -823,7 +834,7 @@ impl ChatService {
             self.stopped_row(chat, after_seq).await?;
             self.switch_for_continue(chat, backend).await?;
         }
-        self.attempt(chat, after_seq, AttemptKind::Continue)
+        self.attempt(chat, after_seq, AttemptKind::Continue, None)
             .await
             .map(|_| ())
     }
@@ -982,7 +993,7 @@ impl ChatService {
                 }
                 // Journaling the attempt spends the trigger in the same
                 // write, so it fires exactly once.
-                self.attempt(chat, *after_seq, AttemptKind::AutoContinue)
+                self.attempt(chat, *after_seq, AttemptKind::AutoContinue, None)
                     .await
             }
             TriggerKind::Wakeup { prompt } => {

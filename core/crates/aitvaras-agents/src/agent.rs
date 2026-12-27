@@ -129,6 +129,16 @@ pub trait Agent: Send + Sync {
     fn last_sign(&self) -> Option<tokio::time::Instant> {
         None
     }
+    /// When the provider last answered: part of a message, of its thinking
+    /// or a call. Only that shows that its connection works.
+    fn last_answer(&self) -> Option<tokio::time::Instant> {
+        None
+    }
+    /// Whether commands or subagents may go on after their call or their
+    /// turn. They end with the process.
+    fn works_in_background(&self) -> bool {
+        false
+    }
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError>;
     async fn interrupt(&self) -> Result<(), AgentError>;
     /// Native compaction. Agents without it return

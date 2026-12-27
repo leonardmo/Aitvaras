@@ -8,12 +8,15 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use aitvaras_agents::transcript::{Marker, Row};
-use aitvaras_agents::{Agent, AgentEvent, AgentKind, RetryCause, TurnOutcome};
+use aitvaras_agents::{Agent, AgentEvent, AgentKind, FailureKind, RetryCause, TurnOutcome};
 use aitvaras_model::{ChatId, Notification, NotificationKind};
+use aitvaras_store::StoreError;
 use aitvaras_store::chats::{self, ChatStatus};
+use aitvaras_store::turns::AttemptKind;
 use aitvaras_store::{Change, turns};
 use tokio::time::Instant;
 
+use super::reconnect::{Outage, Step};
 use super::switch::{HandoverAnswer, Wait};
 use super::{ChatError, ChatService, Live, Session, lock};
 use crate::handover::Choice;
@@ -33,6 +36,8 @@ const MAX_NOTICES: u64 = 20;
 pub enum StuckKind {
     /// Nothing came from the agent for [`QUIET_AFTER`], and no command runs.
     Silent,
+    /// The device is offline; the chat goes on after it.
+    Offline,
     /// The agent can't reach its provider and tries again.
     Network,
     /// The provider answers with errors, and the agent tries again.
@@ -51,6 +56,7 @@ impl StuckKind {
     pub fn note(self, agent: AgentKind) -> Option<String> {
         match self {
             StuckKind::Silent => None,
+            StuckKind::Offline => Some("No network. Continues when you're back online".into()),
             StuckKind::Network => Some("No network. Waiting to reconnect".into()),
             StuckKind::Provider => {
                 let provider = match agent {
@@ -84,18 +90,27 @@ pub(super) struct Pulse {
     retrying: Option<Retrying>,
     /// The user was told about this one.
     said: bool,
+    /// The provider's newest answer in this turn, or the turn's start. The
+    /// same one counts once: it says nothing about a later try.
+    answer: Option<Instant>,
+    pub(super) outage: Outage,
 }
 
 impl Pulse {
-    pub(super) fn begin(&mut self, now: Instant) {
+    pub(super) fn begin(&mut self, offline: bool, now: Instant) {
         *self = Pulse {
             life: Some(now),
+            answer: Some(now),
+            outage: self.outage.next_turn(offline, now),
             ..Pulse::default()
         };
     }
 
     pub(super) fn end(&mut self) {
-        *self = Pulse::default();
+        *self = Pulse {
+            outage: std::mem::take(&mut self.outage),
+            ..Pulse::default()
+        };
     }
 
     pub(super) fn event(&mut self, event: &AgentEvent, now: Instant) {
@@ -105,7 +120,11 @@ impl Pulse {
         if let AgentEvent::Retrying { cause } = event {
             let kind = match cause {
                 RetryCause::Network => StuckKind::Network,
-                RetryCause::Provider => StuckKind::Provider,
+                RetryCause::Provider => {
+                    // An error is an answer, too.
+                    self.outage.answered(now);
+                    StuckKind::Provider
+                }
             };
             let since = self.retrying.map_or(now, |retrying| retrying.since);
             self.retrying = Some(Retrying {
@@ -131,7 +150,7 @@ impl Pulse {
     }
 
     /// The CLI said something, maybe without an event.
-    fn sign(&mut self, at: Option<Instant>) {
+    pub(super) fn sign(&mut self, at: Option<Instant>) {
         let (Some(life), Some(at)) = (&mut self.life, at) else {
             return;
         };
@@ -139,12 +158,59 @@ impl Pulse {
         self.retrying = self.retrying.filter(|retrying| retrying.at >= at);
     }
 
+    /// The provider answered, in this turn.
+    pub(super) fn answered(&mut self, at: Option<Instant>) {
+        if let (Some(last), Some(at)) = (self.answer, at)
+            && at > last
+        {
+            self.answer = Some(at);
+            self.outage.answered(at);
+        }
+    }
+
+    /// Whether the network matters to the chat now.
+    pub(super) fn needs_network(&self) -> bool {
+        self.life.is_some() || self.outage.held.is_some()
+    }
+
+    /// The agent's word isn't awaited: a call runs, or `busy`.
+    fn waits(&self, busy: bool) -> bool {
+        busy || self.compacting || !self.calls.is_empty()
+    }
+
+    /// What an outage asks for now.
+    pub(super) fn reconnect(&mut self, busy: bool, after: Duration, now: Instant) -> Step {
+        if self.life.is_some() && self.waits(busy) {
+            self.life = Some(now);
+            return Step::Nothing;
+        }
+        self.outage.step(self.life, after, now)
+    }
+
+    /// The last try failed: the button shows, and one notification comes.
+    pub(super) fn give_up(&mut self) {
+        self.outage.gave_up = true;
+        self.outage.owed = None;
+        self.said = true;
+    }
+
+    /// Since when the turn is silent in an outage. A few seconds pass first:
+    /// what was on its way still comes. `None` when only the user goes on.
+    fn offline(&self, busy: bool, after: Duration, now: Instant) -> Option<Instant> {
+        let since = self.outage.offline.filter(|_| !self.outage.gave_up)?;
+        let quiet = now.saturating_duration_since(since.max(self.life?));
+        (!self.waits(busy) && quiet >= after / 4).then_some(since)
+    }
+
     /// `busy`: the turn waits for something that isn't the agent.
     fn stuck(&mut self, busy: bool, after: Duration, now: Instant) -> Option<(StuckKind, Instant)> {
         let life = self.life?;
-        let stuck = if let Some(retrying) = self.retrying {
+        let waits = self.waits(busy);
+        let stuck = if self.outage.gave_up && !waits {
+            Some((StuckKind::Silent, life))
+        } else if let Some(retrying) = self.retrying {
             Some((retrying.kind, retrying.since))
-        } else if busy || self.compacting || !self.calls.is_empty() {
+        } else if waits {
             self.life = Some(now);
             None
         } else {
@@ -171,7 +237,15 @@ impl Pulse {
 }
 
 /// While it lives, another click on Stop and continue does nothing.
-struct Stopping<'a>(&'a Session);
+pub(super) struct Stopping<'a>(&'a Session);
+
+impl<'a> Stopping<'a> {
+    /// `None` while another one is at work.
+    pub(super) fn begin(session: &'a Session) -> Option<Self> {
+        let taken = session.stopping.swap(true, Ordering::SeqCst);
+        (!taken).then_some(Stopping(session))
+    }
+}
 
 impl Drop for Stopping<'_> {
     fn drop(&mut self) {
@@ -180,7 +254,7 @@ impl Drop for Stopping<'_> {
 }
 
 /// The turn waits for the user, the reviewer or a compaction, not for news.
-fn busy(live: &Live) -> bool {
+pub(super) fn busy(live: &Live) -> bool {
     !live.open_requests.is_empty() || !live.reviewing_tools.is_empty() || live.compacting
 }
 
@@ -203,7 +277,14 @@ impl ChatService {
         let (found, say) = {
             let mut pulse = lock(&session.pulse);
             pulse.sign(agent.last_sign());
-            let found = pulse.stuck(busy, after, now);
+            pulse.answered(agent.last_answer());
+            let offline = pulse
+                .offline(busy, self.reconnect_after(), now)
+                .filter(|_| !agent.works_in_background());
+            let found = match offline {
+                Some(since) => Some((StuckKind::Offline, since)),
+                None => pulse.stuck(busy, after, now),
+            };
             let say = found.is_some_and(|(_, since)| pulse.say(since, after, now));
             (found, say)
         };
@@ -277,17 +358,26 @@ impl ChatService {
         let Some(session) = session.filter(|session| lock(&session.live).stuck.is_some()) else {
             return Ok(());
         };
-        if session.stopping.swap(true, Ordering::SeqCst) {
-            return Ok(());
-        }
         // Also when the caller goes away halfway.
-        let _done = Stopping(&session);
-        self.stop_then_go_on(&session).await
+        let Some(_done) = Stopping::begin(&session) else {
+            return Ok(());
+        };
+        self.stop_then_go_on(&session, false).await
     }
 
-    async fn stop_then_go_on(self: &Arc<Self>, session: &Arc<Session>) -> Result<(), ChatError> {
+    /// `lost`: by itself, after an outage.
+    pub(super) async fn stop_then_go_on(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        lost: bool,
+    ) -> Result<(), ChatError> {
         let chat = session.chat;
         let before = self.record(chat).await?;
+        // The user's Stop sets this before it counts, so one of the two
+        // shows it.
+        if lost && (lock(&session.pulse).outage.stopped || before.status != ChatStatus::Running) {
+            return Ok(());
+        }
         let status = before.status;
         let summarizes = self
             .read(move |store| store.read(|conn| Wait::read(conn, chat)))
@@ -299,19 +389,41 @@ impl ChatService {
             let state = session.state.lock().await;
             state.edit_turn.as_ref().map(|turn| turn.first_seq)
         };
-        self.end_with_process(session).await?;
+        self.end_with_process(session, lost).await?;
         if self.record(chat).await?.stop_revision > ours {
             return Ok(());
         }
         // The old agent's summary for the new one: asks for it again. The
         // user's waiting message stays behind it.
         if summarizes {
-            return self
-                .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
-                .await
-                .map(|_| ());
+            let stop = if lost {
+                self.last_stop(chat).await?
+            } else {
+                None
+            };
+            let answer = HandoverAnswer::Send(Choice::Summarize);
+            let asked = self.answer_handover_unless(chat, answer, Some(ours)).await;
+            // The user's Stop meanwhile keeps its row.
+            if let Some(stop) = stop
+                && self.record(chat).await?.stop_revision == ours
+            {
+                self.restate_stop(session, stop, asked.is_ok()).await;
+            }
+            return asked.map(|_| ());
         }
-        let went_on = self.go_on(session, opened).await;
+        let went_on = self.go_on(session, opened, ours, lost).await;
+        if lost {
+            match &went_on {
+                Ok(Some(stop)) => self.restate_stop(session, *stop, true).await,
+                Ok(None) => {}
+                Err(_) => {
+                    let last = self.last_stop(chat).await?;
+                    if let Some(stop) = last {
+                        self.restate_stop(session, stop, false).await;
+                    }
+                }
+            }
+        }
         // Stop pauses the chat's automation and queue; this one goes on.
         if !before.automation_paused {
             self.store
@@ -326,24 +438,71 @@ impl ChatService {
                 .await?;
             self.kick_queue(chat);
         }
-        went_on
+        went_on.map(|_| ())
+    }
+
+    /// The row that ended the chat's turn, if one was stopped.
+    async fn last_stop(&self, chat: ChatId) -> Result<Option<u64>, ChatError> {
+        Ok(self
+            .read(move |store| {
+                store.read(|conn| {
+                    let last = aitvaras_store::conversation::last_turn_row(conn, chat)?;
+                    Ok(end_of(conn, chat, last)?.and_then(|(seq, row)| {
+                        matches!(row, Row::Marker(Marker::Stopped(_))).then_some(seq)
+                    }))
+                })
+            })
+            .await?)
+    }
+
+    /// The turn that ended at `seq` wasn't stopped by the user.
+    pub(super) async fn restate_stop(&self, session: &Session, seq: u64, went_on: bool) {
+        let marker = if went_on {
+            Marker::Reconnected
+        } else {
+            Marker::Stopped(TurnOutcome::Failed(FailureKind::Offline))
+        };
+        let mut state = session.state.lock().await;
+        let index = seq.checked_sub(state.base + 1);
+        if index.is_some_and(|index| state.transcript.restate_stop(index as usize, marker)) {
+            let _ = self.flush(session, &mut state).await;
+        }
+    }
+
+    /// A chat that shows a card for the user after its turn, such as a
+    /// handover's, is active without one.
+    async fn turn_is_open(&self, session: &Session) -> Result<bool, ChatError> {
+        Ok(match self.record(session.chat).await?.status {
+            ChatStatus::NeedsYou => session.state.lock().await.edit_turn.is_some(),
+            status => status.is_active(),
+        })
     }
 
     /// Ends the turn and its process, whether the CLI answers or not.
-    async fn end_with_process(self: &Arc<Self>, session: &Arc<Session>) -> Result<(), ChatError> {
+    async fn end_with_process(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        lost: bool,
+    ) -> Result<(), ChatError> {
         let chat = session.chat;
         // A hung CLI may never answer the interrupt. Its process ends below,
         // and with it this wait.
         let mut stop = {
             let service = Arc::clone(self);
-            self.runtime.spawn(async move { service.stop(chat).await })
+            self.runtime.spawn(async move {
+                if lost {
+                    service.stop_to_reconnect(chat).await
+                } else {
+                    service.stop(chat).await
+                }
+            })
         };
         let ended = tokio::time::timeout(STOP_WAIT, async {
             match (&mut stop).await {
                 Ok(stopped) => stopped?,
                 Err(error) => return Err(ChatError::Invalid(Caught::from(error).to_string())),
             }
-            while self.record(chat).await?.status.is_active() {
+            while self.turn_is_open(session).await? {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             Ok(())
@@ -360,7 +519,7 @@ impl ChatService {
                 return Ok(());
             }
             self.detach(session).await;
-            if self.record(chat).await?.status.is_active() {
+            if self.turn_is_open(session).await? {
                 self.end_turn(
                     session,
                     Some(Marker::Stopped(TurnOutcome::Interrupted)),
@@ -372,12 +531,17 @@ impl ChatService {
         Ok(())
     }
 
-    /// Continues the turn that was just stopped, or sends its message again.
-    async fn go_on(
+    /// Continues the turn that just ended, or sends its message again, unless
+    /// the user stopped the chat after `revision`. Returns the row that ended
+    /// the turn, if another one follows it now. `lost`: a turn that failed
+    /// goes on, too.
+    pub(super) async fn go_on(
         self: &Arc<Self>,
         session: &Arc<Session>,
         opened: Option<u64>,
-    ) -> Result<(), ChatError> {
+        revision: i64,
+        lost: bool,
+    ) -> Result<Option<u64>, ChatError> {
         let chat = session.chat;
         // What a replacement stored is its own agent's, not this one's.
         if session.untouched.load(Ordering::SeqCst) && !self.replaced(session) {
@@ -391,17 +555,18 @@ impl ChatService {
             .read(move |store| {
                 store.read(|conn| {
                     let last = aitvaras_store::conversation::last_turn_row(conn, chat)?;
-                    // Notices about the turn follow its stop.
-                    let from = last.saturating_sub(MAX_NOTICES).max(1);
-                    let end = chats::range(conn, chat, from, last)?
-                        .iter()
-                        .rev()
-                        .filter_map(|stored| row(&stored.json))
-                        .find(|row| !matches!(row, Row::Marker(Marker::Notice(_))));
-                    let stopped = matches!(
-                        end,
-                        Some(Row::Marker(Marker::Stopped(TurnOutcome::Interrupted)))
-                    );
+                    let stopped = match end_of(conn, chat, last)? {
+                        Some((seq, Row::Marker(Marker::Stopped(TurnOutcome::Interrupted)))) => {
+                            Some(seq)
+                        }
+                        Some((
+                            seq,
+                            Row::Marker(Marker::Stopped(TurnOutcome::Failed(
+                                FailureKind::Offline | FailureKind::Provider,
+                            ))),
+                        )) if lost => Some(seq),
+                        _ => None,
+                    };
                     let opening = match opened {
                         Some(seq) => chats::range(conn, chat, seq, seq)?.pop(),
                         None => None,
@@ -418,15 +583,36 @@ impl ChatService {
                 })
             })
             .await?;
-        if !stopped {
+        let Some(stopped) = stopped else {
             // It finished in the last moment.
-            Ok(())
-        } else if taken {
-            self.continue_turn(chat, last).await
+            return Ok(None);
+        };
+        let kind = if taken {
+            AttemptKind::Continue
         } else {
-            self.retry(chat, last).await
+            AttemptKind::Retry
+        };
+        match self.attempt(chat, last, kind, Some(revision)).await {
+            Ok(began) => Ok(began.then_some(stopped)),
+            Err(_) if self.record(chat).await?.stop_revision > revision => Ok(None),
+            Err(error) => Err(error),
         }
     }
+}
+
+/// The row that ended the turn up to `last`. Notices about the turn follow
+/// it.
+fn end_of(
+    conn: &rusqlite::Connection,
+    chat: ChatId,
+    last: u64,
+) -> Result<Option<(u64, Row)>, StoreError> {
+    let from = last.saturating_sub(MAX_NOTICES).max(1);
+    Ok(chats::range(conn, chat, from, last)?
+        .iter()
+        .rev()
+        .filter_map(|stored| Some((stored.seq, serde_json::from_str(&stored.json).ok()?)))
+        .find(|(_, row)| !matches!(row, Row::Marker(Marker::Notice(_)))))
 }
 
 #[cfg(test)]
@@ -451,7 +637,7 @@ mod tests {
     fn started() -> (Pulse, impl Fn(u64) -> Instant) {
         let start = Instant::now();
         let mut pulse = Pulse::default();
-        pulse.begin(start);
+        pulse.begin(false, start);
         (pulse, move |s| start + Duration::from_secs(s))
     }
 

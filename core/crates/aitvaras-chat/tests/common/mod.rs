@@ -727,3 +727,39 @@ pub async fn poll(what: &str, ready: impl Fn() -> bool) {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
+
+/// Stands for the 20 seconds the model has after an outage.
+pub const WINDOW: Duration = Duration::from_millis(400);
+
+/// A device's network, which a test takes away.
+#[derive(Default)]
+pub struct FakeNetwork(Mutex<aitvaras_chat::Route>);
+
+impl aitvaras_chat::Network for FakeNetwork {
+    fn route(&self) -> aitvaras_chat::Route {
+        *self.0.lock().unwrap()
+    }
+}
+
+impl FakeNetwork {
+    /// The address in one network or another; 0 takes it away.
+    pub fn set(&self, last: u8) {
+        self.0.lock().unwrap().v4 = (last > 0).then(|| std::net::Ipv4Addr::new(192, 0, 2, last));
+    }
+
+    /// Long enough for the chats to notice both.
+    pub async fn outage(&self) {
+        self.set(0);
+        tokio::time::sleep(WINDOW).await;
+        self.set(1);
+    }
+}
+
+/// Lets the chats watch such a network, which is there.
+pub fn watched(s: &Setup) -> Arc<FakeNetwork> {
+    let network = Arc::new(FakeNetwork::default());
+    network.set(1);
+    s.service.set_reconnect_after(WINDOW);
+    s.service.watch_network(network.clone());
+    network
+}
