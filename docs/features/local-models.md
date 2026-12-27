@@ -111,7 +111,7 @@ facts more often. The app offers them for work that fits and doesn't hide it.
 - **Not every harness behaves like Pi.** For opencode (#520) and ACP (#521), seen
   in the Swift app:
   - opencode names an MCP tool `server_tool`. Map it back before the policy sees
-    it, or it passes as another tool. Its own automatic approval has to be off.
+    it, or it passes as another tool. A name that fits two servers is refused. Its own automatic approval has to be off.
   - Events, even the end of a turn, can arrive before the message is confirmed.
   - A request Aitvaras can't show is cancelled with a visible note and never leaves
     the chat waiting. An unknown request gets an error as its answer.

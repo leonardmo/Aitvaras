@@ -158,7 +158,8 @@ After M1, in no fixed order:
   - Starting values: from 04:00, 10 minutes after start or wake, from 20%
     battery; an unreadable battery level means wait.
     An episode is written for a chat with two user turns or 200 characters from
-    the user.
+    the user. A shorter one counts as done without, so its transcript and reads
+    are still deleted in time.
 - **Review digest.** A periodic "what I learned" list. Corrections count as
   the strongest signal for the next consolidation.
 - **Questions** she can't answer from memory go into a small queue. She asks

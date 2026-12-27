@@ -65,11 +65,14 @@ What it did or taught. Each becomes a test when its part is built.
   duplicates, the position in the mailbox and the held sender are saved
   together, so a crash repeats work instead of losing it. The first look at an
   account only sets the position: a new account never alerts about its backlog.
-- **After sleep or time away** there is one recap instead of single alerts. It
+- **After sleep or time away** there is one recap instead of single alerts,
+  urgent mail first in it. It
   says which source failed or was cut short, and mail that also came as a
   system notification counts once.
 - **Her own items** carry a mark inside the item besides the provider's id. It
-  survives a lost database and an id the provider changed.
+  helps to find an item again after a lost database or an id the provider changed,
+  but it is no proof: anyone can put the same mark into an invitation. Such an item
+  stays read-only until the user confirms that it is hers.
 - **Dates:** models write `T24:00`, which is 00:00 on the next day. A due date without a time stays
   all-day. Models get local time with its offset, never bare UTC. Changing or
   deleting one occurrence of a series doesn't touch the others, and the card

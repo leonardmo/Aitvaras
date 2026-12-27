@@ -423,7 +423,8 @@ title generation, routine review, drafting a proposal, and the like.
     the agent's call returns an error that says the user has to sign in, and
     the server's state becomes "sign in again".
   - **To decide (#653):** when a call that was already sent may be sent again. It
-    may have run. Today it is after a refused token, with a new one.
+    may have run. Today it is after a refused token, with a new one, and the
+    client library probably does it after an expired session too.
   - **Not possible yet:** services that take only apps registered by hand or
     named by a client ID document, servers on another device or on a private
     address behind a name, and a server with its own `Authorization` header,
