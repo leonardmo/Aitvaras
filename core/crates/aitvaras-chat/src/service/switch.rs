@@ -848,6 +848,17 @@ impl ChatService {
         chat: ChatId,
         answer: HandoverAnswer,
     ) -> Result<Option<Returned>, ChatError> {
+        self.answer_handover_unless(chat, answer, None).await
+    }
+
+    /// Asks for no summary once the user stopped the chat after the
+    /// revision in `unless_stopped`.
+    pub(super) async fn answer_handover_unless(
+        self: &Arc<Self>,
+        chat: ChatId,
+        answer: HandoverAnswer,
+        unless_stopped: Option<i64>,
+    ) -> Result<Option<Returned>, ChatError> {
         // Serialized with turn starts and with other answers.
         let (session, sending) = self.locked_session(chat).await?;
         // Read under the lock: what an earlier answer did is seen, so a
@@ -922,19 +933,34 @@ impl ChatService {
                 next.summarizing_from = Some(record.rows);
                 next.summary = None;
                 next.failed = None;
-                self.store
+                let asks = self
+                    .store
                     .write(move |ctx| {
+                        let stopped = chats::get(ctx.conn(), chat)?
+                            .zip(unless_stopped)
+                            .is_some_and(|(now, last)| now.stop_revision > last);
+                        if stopped {
+                            return Ok(false);
+                        }
                         backends::set_wait(ctx, chat, &next.json())?;
                         // The user's answer resumes a stopped chat; the
                         // message waits for the summary, not the user.
                         turns::pause_automation(ctx, chat, false)?;
                         turns::set_queue_paused(ctx, chat, true)?;
-                        chats::set_status(ctx, chat, ChatStatus::Idle, None)
+                        chats::set_status(ctx, chat, ChatStatus::Idle, None)?;
+                        Ok(true)
                     })
                     .await?;
                 drop(sending);
+                if !asks {
+                    return Ok(None);
+                }
                 if let Err(error) = self
-                    .send_note(chat, &summary_prompt(&titles.from, &titles.to))
+                    .note_unless(
+                        chat,
+                        &summary_prompt(&titles.from, &titles.to),
+                        unless_stopped,
+                    )
                     .await
                 {
                     let mut back = wait;

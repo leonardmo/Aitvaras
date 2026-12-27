@@ -15,7 +15,7 @@ use aitvaras_model::{ApprovalCard, ApprovalScope, ChatId, Mode, ProjectId};
 use aitvaras_store::chats::{self, ChatStatus, NewChat};
 use aitvaras_store::restricted::{self, Access};
 use aitvaras_store::{StoreError, approvals, conversation};
-use common::{FakeAgent, FakeLauncher, Setup, setup, wait_sent};
+use common::{FakeAgent, FakeLauncher, Setup, WINDOW, setup, wait_sent, watched};
 
 const CLAUDE: AgentKind = AgentKind::Claude;
 const PI: AgentKind = AgentKind::Pi;
@@ -1154,4 +1154,56 @@ async fn a_restricted_parents_answer_marks_its_subchat_or_doesnt_arrive() {
             assert_eq!(s.chat(child).status, ChatStatus::NeedsYou);
         }
     }
+
+/// A local model needs no internet, so an outage changes nothing for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outage_leaves_a_chat_on_a_local_model_alone() {
+    let (s, fake, chat, _agent) = local_chat().await;
+    let network = watched(&s);
+    restrict(&s, chat).await;
+    s.service.send(chat, "more").await.unwrap();
+    // Without the web now, so in a new process.
+    s.wait_until("the launch", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    wait_sent(&fake.latest(), 1).await;
+    network.set(0);
+    tokio::time::sleep(WINDOW * 2).await;
+    assert_eq!(s.service.live(chat).stuck, None);
+    network.set(1);
+    tokio::time::sleep(WINDOW * 4).await;
+    assert_eq!(fake.launched(), 2);
+    assert_eq!(s.chat(chat).status, ChatStatus::Running);
+}
+
+/// A chat marked while a cloud model answers never goes on there by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outage_sends_nothing_restricted_to_a_cloud_model() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let network = watched(&s);
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "the blood results")
+        .await
+        .unwrap();
+    s.wait_until("the launch", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    wait_sent(&fake.latest(), 1).await;
+    network.set(0);
+    tokio::time::sleep(WINDOW).await;
+    restrict(&s, chat).await;
+    network.set(1);
+    s.wait_until("the stop", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    tokio::time::sleep(WINDOW * 2).await;
+    let sent: usize = fake
+        .agents
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|a| a.sent().len())
+        .sum();
+    assert_eq!(sent, 1);
 }

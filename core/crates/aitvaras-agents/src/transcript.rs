@@ -39,6 +39,8 @@ pub enum Marker {
     Compacted(CompactTrigger),
     /// The turn ended without completing.
     Stopped(TurnOutcome),
+    /// The turn was cut off by a lost connection, and a new one went on.
+    Reconnected,
     /// The turn ended after a tool call without an answer.
     StoppedWithoutAnswer,
     /// A message from Aitvaras itself, such as a setup problem ("Claude Code
@@ -405,6 +407,17 @@ impl Transcript {
     pub fn add_marker(&mut self, marker: Marker) {
         self.flush_streaming();
         self.push(Row::Marker(marker));
+    }
+
+    /// Says otherwise how a turn ended. Whether the row at `index` is such an
+    /// end.
+    pub fn restate_stop(&mut self, index: usize, marker: Marker) -> bool {
+        let Some(Row::Marker(stop @ Marker::Stopped(_))) = self.rows.get_mut(index) else {
+            return false;
+        };
+        *stop = marker;
+        self.changed.insert(index);
+        true
     }
 
     /// Puts the reviewer's warning on the row of `call`, a call that ran in

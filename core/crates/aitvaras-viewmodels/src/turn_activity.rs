@@ -224,7 +224,9 @@ impl From<aitvaras_chat::StuckKind> for StuckKind {
     fn from(kind: aitvaras_chat::StuckKind) -> Self {
         match kind {
             aitvaras_chat::StuckKind::Silent => StuckKind::Silent,
-            aitvaras_chat::StuckKind::Network => StuckKind::Network,
+            aitvaras_chat::StuckKind::Offline | aitvaras_chat::StuckKind::Network => {
+                StuckKind::Network
+            }
             aitvaras_chat::StuckKind::Provider => StuckKind::Provider,
         }
     }
@@ -1117,6 +1119,7 @@ fn brief(row: Row) -> Brief {
             })
         }
         Row::Card { answered, .. } => Brief::Card { answered },
+        Row::Marker(Marker::Reconnected) => Brief::Stopped { failed: false },
         Row::Marker(Marker::Stopped(outcome)) => Brief::Stopped {
             failed: matches!(outcome, TurnOutcome::Failed(_)),
         },
@@ -2324,5 +2327,31 @@ mod tests {
         assert!((3..=6).contains(&seq));
         assert_eq!((panel.first, panel.below), (1, 21));
         assert_eq!(details(&placed), [3, 4, 5, 6]);
+    }
+}
+
+#[cfg(test)]
+mod outage_tests {
+    use super::*;
+    use aitvaras_agents::AgentKind;
+
+    /// The words of `design/turns.json`, which both apps show.
+    #[test]
+    fn an_outage_reads_as_in_the_shared_cases() {
+        let cases = include_str!("../../../../design/turns.json");
+        let stuck = aitvaras_chat::Stuck {
+            kind: aitvaras_chat::StuckKind::Offline,
+            since_ms: 1,
+        };
+        let shown = TurnStuck::new(&stuck, AgentKind::Claude);
+        assert_eq!(shown.kind, StuckKind::Network);
+        assert!(cases.contains(&shown.note.unwrap_or_default()));
+        let (text, tone) = crate::transcript::describe(&Marker::Reconnected);
+        assert_eq!(text, "Connection was lost, continued automatically");
+        assert_eq!(tone, crate::transcript::MarkerTone::Info);
+        assert!(matches!(
+            brief(Row::Marker(Marker::Reconnected)),
+            Brief::Stopped { failed: false }
+        ));
     }
 }

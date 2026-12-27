@@ -3,6 +3,7 @@
 //! from what the agent says about them; what a call doesn't tell stays
 //! unknown.
 
+pub(crate) use aitvaras_agents::claude::runs_on;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -331,19 +332,6 @@ fn parts(line: &str) -> Option<(Vec<&str>, bool)> {
 fn redirects(word: &str) -> bool {
     word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&')
         .starts_with('>')
-}
-
-/// Claude Code says so when a command goes on in the background: asked to,
-/// at its timeout, or sent there by the user. The call then succeeded,
-/// whatever the command does.
-pub(crate) fn runs_on(output: &str) -> bool {
-    [
-        "running in background with ID: ",
-        "backgrounded by user with ID: ",
-        "moved to the background (ID: ",
-    ]
-    .iter()
-    .any(|said| output.contains(said))
 }
 
 /// Parts that only choose the folder.

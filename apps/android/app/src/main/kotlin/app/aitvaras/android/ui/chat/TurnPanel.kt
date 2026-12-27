@@ -81,6 +81,7 @@ import app.aitvaras.android.session.clock
 import app.aitvaras.android.session.hasDetails
 import app.aitvaras.android.session.isActive
 import app.aitvaras.android.session.isBad
+import app.aitvaras.android.session.offersStop
 import app.aitvaras.android.session.stopsBy
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.DotState
@@ -106,7 +107,6 @@ import uniffi.aitvaras_viewmodels.ActivityEntry
 import uniffi.aitvaras_viewmodels.ActivityKind
 import uniffi.aitvaras_viewmodels.ActivityStep
 import uniffi.aitvaras_viewmodels.ActivityStepState
-import uniffi.aitvaras_viewmodels.StuckKind
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
@@ -266,7 +266,7 @@ private fun WorkingPill(activity: TurnActivity, open: (() -> Unit)?, details: ((
 /** The one thing to do about a silent agent, on a line of its own: beside the title there is no room. Nothing stops it by itself. */
 @Composable
 private fun StopAndContinue(activity: TurnActivity, stop: (() -> Unit)?, modifier: Modifier) {
-    if (stop == null || activity.stopsBy?.kind != StuckKind.SILENT) return
+    if (stop == null || !activity.offersStop) return
     var asked by remember { mutableStateOf(false) }
     LaunchedEffect(asked) {
         // It comes back when nothing came of it.

@@ -730,6 +730,14 @@ impl Agent for CodexAdapter {
         self.link.last_sign()
     }
 
+    fn last_answer(&self) -> Option<tokio::time::Instant> {
+        self.link.last_answer()
+    }
+
+    fn works_in_background(&self) -> bool {
+        self.link.with(|p| !p.running.is_empty())
+    }
+
     async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
         let pending = self
             .link
@@ -960,6 +968,8 @@ struct Turn {
 #[derive(Debug, Default)]
 struct CodexProtocol {
     thread: Option<String>,
+    /// The thread the CLI named last, which may not be `thread` yet.
+    named: Option<String>,
     first_turn_context_pending: bool,
     commands: Vec<CommandInfo>,
     policy: PermissionPolicy,
@@ -971,6 +981,9 @@ struct CodexProtocol {
     denied: HashMap<String, String>,
     items: HashMap<String, Value>,
     completed_items: HashSet<String>,
+    /// Commands that run, and the threads of subagents that work. They can
+    /// outlive the turn, and end with the CLI.
+    running: HashSet<String>,
     streamed_reasoning: HashSet<String>,
     /// The summary part that streamed last: each is a heading of its own.
     reasoning_part: Option<(String, u64)>,
@@ -1054,7 +1067,10 @@ impl CodexProtocol {
         }
         let without_answer = outcome == TurnOutcome::Completed && turn.after_tool;
         self.pending.clear();
-        self.requests.clear();
+        // Never approved, so never run, and its end isn't told.
+        for call in self.requests.drain().filter_map(|(_, asks)| asks.call) {
+            self.running.remove(&call);
+        }
         self.items.clear();
         out.events.push(AgentEvent::TurnEnded {
             inputs,
@@ -1196,6 +1212,9 @@ impl CodexProtocol {
         }
         if TOOL_ITEMS.contains(&kind) {
             self.items.insert(id.to_owned(), item.clone());
+            if kind == "commandExecution" && !self.completed_items.contains(id) {
+                self.running.insert(id.to_owned());
+            }
             let (name, input) = tool_view(item);
             out.events.push(AgentEvent::ToolStarted {
                 call: id.to_owned(),
@@ -1209,6 +1228,7 @@ impl CodexProtocol {
         let Some(id) = item["id"].as_str() else {
             return;
         };
+        self.running.remove(id);
         if !self.completed_items.insert(id.to_owned()) {
             return;
         }
@@ -1437,11 +1457,29 @@ impl Protocol for CodexProtocol {
             && !(frame["method"] == "error" && frame["params"]["willRetry"] == true)
     }
 
+    fn is_answer(&self, frame: &Value) -> bool {
+        let item = frame["params"]["item"]["type"].as_str();
+        match frame["method"].as_str().unwrap_or_default() {
+            // The model decided on every item but the user's message.
+            "item/started" => item != Some("userMessage"),
+            // A command's end is the CLI's own news.
+            "item/completed" => matches!(item, Some("agentMessage" | "reasoning" | "plan")),
+            // Not the token usage: a resumed thread repeats its last one.
+            "account/rateLimits/updated" => true,
+            method => {
+                method.starts_with("item/agentMessage/") || method.starts_with("item/reasoning/")
+            }
+        }
+    }
+
     fn on_frame(&mut self, frame: Value, out: &mut Out) {
         let method = frame["method"].as_str().map(String::from);
         let params = &frame["params"];
         match (frame.get("id"), method) {
             (Some(id), None) => {
+                if let Some(thread) = frame["result"]["thread"]["id"].as_str() {
+                    self.named = Some(thread.to_owned());
+                }
                 let key = match id {
                     Value::String(id) => id.clone(),
                     other => other.to_string(),
@@ -1490,11 +1528,36 @@ impl CodexProtocol {
                 .is_some_and(|turn| turn.id.as_deref().is_none_or(|current| current == id))
     }
 
+    /// News from a subagent's thread: only whether it works.
+    fn subagent(&mut self, method: &str, params: &Value) {
+        let item = &params["item"];
+        let command = (item["type"] == "commandExecution")
+            .then(|| item["id"].as_str())
+            .flatten();
+        let (id, runs) = match method {
+            "turn/started" => (params["threadId"].as_str(), true),
+            "turn/completed" => (params["threadId"].as_str(), false),
+            "item/started" => (command, true),
+            "item/completed" => (command, false),
+            _ => return,
+        };
+        let Some(id) = id else { return };
+        if runs {
+            self.running.insert(id.to_owned());
+        } else {
+            self.running.remove(id);
+        }
+    }
+
     fn notification(&mut self, method: &str, params: &Value, out: &mut Out) {
         if params["threadId"]
             .as_str()
             .is_some_and(|thread| Some(thread) != self.thread.as_deref())
         {
+            // Its own can start a turn before the start is done.
+            if self.named.as_deref() != params["threadId"].as_str() {
+                self.subagent(method, params);
+            }
             return;
         }
         if (params["item"]["type"] == "contextCompaction" || method == "thread/compacted")
@@ -1777,7 +1840,7 @@ fn failure_kind(error: &Value) -> FailureKind {
     let info = &error["codexErrorInfo"];
     if info == "unauthorized" {
         FailureKind::SignedOut
-    } else if info == "httpConnectionFailed" || info.get("httpConnectionFailed").is_some() {
+    } else if retry_cause(error) == RetryCause::Network {
         FailureKind::Offline
     } else {
         FailureKind::Provider
@@ -1864,5 +1927,18 @@ mod tests {
         assert!(!is_sign(error(true)));
         assert!(is_sign(error(false)));
         assert!(is_sign(json!({ "method": "item/started", "params": {} })));
+        let is_answer = |method: &str, item: &str| {
+            let params = json!({ "item": { "type": item } });
+            CodexProtocol::default().is_answer(&json!({ "method": method, "params": params }))
+        };
+        assert!(is_answer("item/started", "reasoning"));
+        assert!(is_answer("item/started", "commandExecution"));
+        assert!(is_answer("item/agentMessage/delta", ""));
+        assert!(!is_answer("item/started", "userMessage"));
+        assert!(!is_answer("item/completed", "commandExecution"));
+        assert!(!is_answer("turn/started", ""));
+        // The CLI repeats it from its history when a thread is resumed.
+        assert!(!is_answer("thread/tokenUsage/updated", ""));
+        assert!(!is_answer("error", ""));
     }
 }

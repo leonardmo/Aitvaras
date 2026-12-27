@@ -182,6 +182,9 @@ pub struct CoreConfig {
     pub model_network: Option<Arc<dyn aitvaras_models::Network>>,
     /// Tests: a fake in place of the search services on the internet.
     pub search_at: Option<String>,
+    /// The network chats watch; the system's when `None` and the installed
+    /// CLIs run. Tests inject a fake.
+    pub chat_network: Option<Arc<dyn aitvaras_chat::Network>>,
     /// Where to look for this device's own Ollama, which is then added once
     /// ([`crate::OLLAMA_ADDRESS`]); `None` looks for none.
     pub ollama: Option<String>,
@@ -246,6 +249,7 @@ impl CoreConfig {
             move_retry: Duration::from_secs(5),
             model_network: None,
             search_at: None,
+            chat_network: None,
             ollama: None,
         }
     }
@@ -684,6 +688,13 @@ impl Core {
         );
         chats.set_attachments(attachments_dir, guard);
         chats.recover().await?;
+        let system = || Arc::new(aitvaras_chat::SystemNetwork) as Arc<dyn aitvaras_chat::Network>;
+        if let Some(network) = config
+            .chat_network
+            .or_else(|| installed_agents.then(system))
+        {
+            chats.watch_network(network);
+        }
         engine.register_tool(crate::mirrors::ChatTool::delete(&chats));
         engine.register_tool(crate::mirrors::ChatTool::lifting(&chats));
         chats.set_worktree_home(home.join("Aitvaras").join("Worktrees"));
