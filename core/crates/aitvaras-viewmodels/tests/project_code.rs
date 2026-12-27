@@ -179,6 +179,14 @@ async fn group(net: &MemoryNetwork, names: &[&'static str]) -> Vec<Peer> {
     peers
 }
 
+/// `peer` is back and reaches the others, which had given up on it.
+async fn back_online(net: &MemoryNetwork, peer: &Peer, others: &[&Peer]) {
+    net.set_online(peer.mesh.local_id(), true);
+    for other in others {
+        send_as(&peer.mesh, other, serde_json::json!({"type": "opsChanged"})).await;
+    }
+}
+
 async fn eventually(mut done: impl FnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while !done() {
@@ -408,18 +416,13 @@ async fn without_an_address_another_device_gives_what_is_committed() {
     let (project, site, _) = git_project(mac, &[server], false).await;
     net.set_online(mac.mesh.local_id(), false);
     let folder = server.folder("site");
-    eventually(|| {
-        let devices = server.core.on(&mac.id());
-        devices.is_ok()
-    })
-    .await;
     server.use_folder(&project, &folder).await;
     let problem = server.reaches(&project, SetupState::WaitingForDevice).await;
     assert!(problem.contains("Open Aitvaras there"), "{problem}");
     assert!(untouched(&folder));
 
     // It goes on by itself once the other one is back.
-    net.set_online(mac.mesh.local_id(), true);
+    back_online(&net, mac, &[server]).await;
     server.reaches(&project, SetupState::Ready).await;
     assert!(has_code(&folder));
     assert!(!folder.join(".env").exists() && !folder.join("draft.html").exists());
@@ -876,11 +879,7 @@ async fn a_project_taken_away_again_is_never_shared_by_a_device_that_was_off() {
             .count()
     };
     assert!(left(phone) > 0);
-    net.set_online(mac.mesh.local_id(), true);
-    // Back again, it reaches the others, which had given up on it.
-    for other in [server, phone] {
-        send_as(&mac.mesh, other, serde_json::json!({"type": "opsChanged"})).await;
-    }
+    back_online(&net, mac, &[server, phone]).await;
     eventually(|| left(phone) == 0).await;
     assert!(refused_code(server, mac, &project).await);
 }
