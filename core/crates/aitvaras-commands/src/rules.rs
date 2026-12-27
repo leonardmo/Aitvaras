@@ -299,8 +299,6 @@ impl Scan<'_> {
             "ssh" => {
                 let rest = after_options(args, "BbcDEeFIiJLlmOopQRSWw");
                 if let Some((_host, command)) = rest.split_first() {
-                    // Options may follow the host, too.
-                    let command = after_options(command, "BbcDEeFIiJLlmOopQRSWw");
                     // Its paths are the other machine's.
                     let here = self.cwd.take();
                     let elsewhere = self.enter_ssh();

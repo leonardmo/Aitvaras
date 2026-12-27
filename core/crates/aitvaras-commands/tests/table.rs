@@ -881,17 +881,28 @@ fn ssh_to_this_machine_works_outside_the_project() {
     }
 }
 
-/// Options after the name don't hide what runs there.
+/// What an option after the host runs counts as well.
 #[test]
-fn a_command_after_late_options_is_still_read() {
-    for command in [
-        "ssh build.example -p 2222 'rm -rf /srv'",
-        "ssh build.example -4 -- rm -rf /srv",
+fn a_script_in_an_option_after_the_host_is_read() {
+    for (expected, asks, command) in [
+        (
+            "GSC",
+            true,
+            "ssh build.example -o RemoteCommand='cd /srv/app && git push --force'",
+        ),
+        (
+            "GSC",
+            true,
+            "ssh build.example -o ProxyCommand='true; git push --force' uptime",
+        ),
+        (
+            "DC",
+            false,
+            "ssh build.example -o 'RemoteCommand=cd /srv/app && rm -rf old'",
+        ),
     ] {
-        assert!(
-            warnings(command, &place()).contains(&CommandWarning::DeletesFiles),
-            "{command}"
-        );
+        assert_eq!(letters(&warnings(command, &place())), expected, "{command}");
+        assert_eq!(always_asks(command, &place()), asks, "{command}");
     }
 }
 
