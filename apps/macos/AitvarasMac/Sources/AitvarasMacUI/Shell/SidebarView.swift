@@ -83,6 +83,7 @@ struct SidebarView: View {
                 session.moveTargets(from: chat.place).map { ($0, session.name(of: $0)) }
             },
             move: { appearance.endPeek(); session.requestMove($0.chat.id, from: $0.place, to: $1) },
+            liftRestriction: { session.liftRestriction($0.chat.id, on: $0.place) },
             continueHere: { mirror in Task { await session.continueHere(mirror) } },
             search: { appearance.endPeek(); session.search.presented = true },
             openNotice: { appearance.endPeek(); openNotice($0) })
@@ -277,6 +278,8 @@ struct SidebarActions {
     /// Where a chat could move, and moving it there.
     var moveTargets: (PlacedChat) -> [(place: Place, name: String)] = { _ in [] }
     var move: (PlacedChat, Place) -> Void = { _, _ in }
+    /// Cloud models may read the restricted chat again; asked before.
+    var liftRestriction: (PlacedChat) -> Void = { _ in }
     var continueHere: (MirroredChat) -> Void = { _ in }
     var search: () -> Void = {}
     var openNotice: (SidebarNotice) -> Void = { _ in }
@@ -299,6 +302,8 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     @State private var renaming: String?
     /// The chat whose glyph picker is open.
     @State private var choosingGlyph: String?
+    /// The restricted chat the user is asked about.
+    @State private var lifting: String?
     /// The project whose icon picker is open.
     @State private var choosingIcon: String?
     @State private var hovered: String?
@@ -314,7 +319,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .padding(.horizontal, AitvarasTokens.Space.sm)
         .padding(.top, listOnly ? AitvarasTokens.Space.sm : 0)
         .padding(.bottom, listOnly ? AitvarasTokens.Space.sm : 0)
-        .onChange(of: renaming != nil || choosingGlyph != nil || choosingIcon != nil) { _, busy in
+        .onChange(of: renaming != nil || choosingGlyph != nil || choosingIcon != nil || lifting != nil) { _, busy in
             if listOnly { appearance.holdFloating(busy) }
         }
         .font(.system(size: AitvarasTokens.Text.body))
@@ -510,6 +515,10 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 }
                 .pickerSurface()
             }
+            .restrictedQuestion(
+                isPresented: Binding(get: { lifting == placed.id }, set: { if !$0, lifting == placed.id { lifting = nil } }),
+                canLift: RestrictedChat.canLift(placed.chat)
+            ) { actions.liftRestriction(placed) }
         }
     }
 
@@ -544,6 +553,10 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                     Label("Move To", systemImage: "arrow.right.circle")
                 }
                 .disabled(busy)
+            }
+            if chat.restricted {
+                Button("Allow Cloud Models…", systemImage: "lock.open") { lifting = placed.id }
+                    .disabled(!RestrictedChat.canLift(chat))
             }
             Button(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
                 actions.archive(placed, !chat.archived)

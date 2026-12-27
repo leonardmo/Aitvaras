@@ -83,6 +83,13 @@ struct ComposerSection: View {
                 options: AgentOption.all(ChatAgent.all, accounts: [], models: Self.models),
                 local: LocalModels(servers: [])) { _, _ in })
         }
+        sample("A restricted chat: its sign, and the picker") {
+            RestrictedBadge(canLift: true) {}
+            Self.panel(ModelColumns(
+                choice: ModelChoice(agent: .pi, model: Self.localChoice("1/qwen3:4b"), effort: ""),
+                options: AgentOption.all(ChatAgent.all, accounts: [], models: Self.models),
+                usage: ["claude": calm], local: Self.local, newChat: {}) { _, _ in })
+        }
         sample("Model servers on a device's page") {
             ModelServerRows(servers: Self.local.servers).frame(width: 600)
         }
@@ -253,7 +260,7 @@ struct ComposerSection: View {
     }
 
     /// A Claude Code list as its CLI reports one; Codex lists none here.
-    private static let models: [ChatAgent: [ChatModel]] = [
+    static let models: [ChatAgent: [ChatModel]] = [
         .claudeCode: [
             ChatModel(id: "sonnet", name: "Sonnet", description: "Everyday work", efforts: ["low", "medium", "high"],
                       defaultEffort: nil, isDefault: true, more: false),

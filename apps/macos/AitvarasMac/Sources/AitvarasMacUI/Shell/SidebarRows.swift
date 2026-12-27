@@ -143,6 +143,9 @@ struct ChatRowLabel: View {
                     mark("exclamationmark.shield", fullAccess)
                         .foregroundStyle(AitvarasTokens.Color.Risk.text)
                 }
+                if chat.restricted {
+                    mark("lock", "Only local models may read it")
+                }
                 if chat.state == .moving {
                     mark("arrow.left.arrow.right", "Moving to another device")
                 }

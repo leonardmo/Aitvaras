@@ -35,7 +35,7 @@ struct ApprovalCardBox: View {
         let request = RequestContent(
             tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
             warnings: view.warnings, hosts: view.hosts).stopped(view.blocked, unreviewed: view.unreviewed)
-            .allowing(view.alwaysCommand)
+            .allowing(view.alwaysCommand).forChat(view.forChat)
         AskCard(
             content: CardContent(
                 request: request,
@@ -56,7 +56,12 @@ struct ApprovalCardBox: View {
         }
         return (card.card.canAllowForProject ? [always] : []) + [
             RowButton(title: "Deny", kind: .normal) { session.deny(card) },
-            RowButton(title: card.card.conversation ? "Allow between chats" : "Allow once", kind: .primary) { session.approve(card, forProject: false) },
+            RowButton(title: Self.allow(card.card), kind: .primary) { session.approve(card, forProject: false) },
         ]
+    }
+
+    /// Never "once" where the answer holds for longer.
+    static func allow(_ card: ApprovalCardView) -> String {
+        card.forChat ? "Allow in this chat" : card.conversation ? "Allow between chats" : "Allow once"
     }
 }

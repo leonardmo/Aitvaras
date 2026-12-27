@@ -60,9 +60,11 @@ import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.RunSettings
 import app.aitvaras.android.ui.chat.SettingsBody
 import app.aitvaras.android.ui.chat.ToolRow
-import app.aitvaras.android.ui.chats.ChatOnDevice
-import app.aitvaras.android.ui.chats.ChatRow
+import app.aitvaras.android.ui.chat.RestrictedChip
+import app.aitvaras.android.ui.chat.RestrictedQuestion
 import app.aitvaras.android.ui.chat.UnsandboxedChip
+import app.aitvaras.android.ui.chats.ChatRow
+import app.aitvaras.android.ui.chats.ChatOnDevice
 import app.aitvaras.android.ui.chat.UsagePill
 import app.aitvaras.android.ui.rememberField
 import app.aitvaras.android.ui.chat.SecretField
@@ -159,10 +161,15 @@ class LayoutTest {
         Group(title = "Devices") { ListRow("Server", "Online, 2 chats running", symbol = R.drawable.sym_dns, online = true, onClick = {}) { Next("Opus, Medium") } }
         GlassButton("Unpair…") {}
         UnsandboxedChip()
+        RestrictedChip(restricted(), lift = {})
+        ChatRow(ChatOnDevice("server", "Server", restricted())) {}
+        SettingsBody(local(ChatMode.ASK, FullAccess(), newChat = {}))
+        RequestCard(sensitive, "Server", false, CardInputs(), forChat = true, deny = {}, approve = {})
         UsagePill(null, ContextGauge(50_000uL, 200_000uL, 0uL, false, false, 42u))
         val mine = modelServer(serverModel("small:4b", 32_768uL, true), serverModel("large", running = false), serverModel("chat-only", unusable = "Can't use tools"), confirmable = "seen")
         LocalTiles(listOf(mine, modelServer(problem = "Nothing answers.")), "server/small:4b", null) {}
         LocalTiles(emptyList(), null, {}) {}
+        LocalTiles(listOf(mine.copy(models = mine.models.map { it.copy(local = false) })), null, null, restricted = true) {}
         ModelServerRows(listOf(mine), {}) {}
         WebSearchRow(WebSearchView(null, true)) {}
         WebSearchRow(WebSearchView(WebSearchService(SearchServiceKind.BRAVE, "Brave Search", null, null), false)) {}
@@ -296,8 +303,92 @@ class LayoutTest {
         assertEquals(listOf(true), started)
     }
 
-    private fun local(mode: ChatMode, full: FullAccess, set: (ChatMode) -> Unit = {}) =
-        RunSettings(null, emptyList(), ChatAgent.PI, "", "", mode, {}, {}, {}, {}, set, fullAccess = full)
+    private fun local(mode: ChatMode, full: FullAccess, agent: ChatAgent = ChatAgent.PI, newChat: (() -> Unit)? = null, set: (ChatMode) -> Unit = {}) =
+        RunSettings(null, emptyList(), agent, "", "", mode, {}, {}, {}, {}, set, fullAccess = full, newChat = newChat)
+
+    private fun restricted(state: ChatState = ChatState.SEEN, restricted: Boolean = true) = ChatSummary(
+        id = "c", projectId = "p", title = "Chat", glyph = "chat", archived = false, agentTitle = "", state = state, unseen = false, updatedMs = 0uL,
+        mode = ChatMode.ASK, sandboxed = true, restricted = restricted, continuedFrom = null, continuedAs = emptyList(), worktree = null,
+    )
+
+    private val sensitive = RequestContent.of("Use sensitive memories in this chat", "Your answer holds for this chat.", "{}", emptyList(), title = "Use sensitive memories in this chat").forChat(true)
+
+    /** local-models.md, "Restricted chats": only the user lifts it, after the warning. */
+    @Test
+    fun liftingARestrictionAsksFirst() {
+        var lifted = 0
+        show(1f) { RestrictedChip(restricted()) { lifted++ } }
+        compose.onNodeWithText("Local models only").performClick()
+        compose.onNodeWithText("Cloud models may then get its text.", substring = true).assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(0, lifted)
+        compose.onNodeWithText("Local models only").performClick()
+        compose.onNodeWithText("Allow Cloud Models").performClick()
+        assertEquals(1, lifted)
+    }
+
+    /** A turn that starts while the question is open takes the button away. */
+    @Test
+    fun aRestrictionStaysDuringATurn() {
+        val chat = androidx.compose.runtime.mutableStateOf(restricted())
+        show(1f) { RestrictedChip(chat.value) { error("lifted") } }
+        compose.onNodeWithText("Local models only").performClick()
+        for (state in listOf(ChatState.RUNNING, ChatState.NEEDS_YOU, ChatState.MOVING)) {
+            chat.value = restricted(state)
+            compose.onNodeWithText("Allow Cloud Models").assertDoesNotExist()
+            compose.onNodeWithText("once the turn has ended", substring = true).assertExists()
+        }
+        chat.value = restricted(restricted = false)
+        compose.onNodeWithText("Close").assertDoesNotExist()
+    }
+
+    /** Whoever opened the question hears that it is over, or a chat restricted again would ask by itself. */
+    @Test
+    fun aQuestionThatNoLongerMattersCloses() {
+        val chat = androidx.compose.runtime.mutableStateOf(restricted())
+        var closed = 0
+        show(1f) { RestrictedQuestion(chat.value, { closed++ }) { error("lifted") } }
+        assertEquals(0, closed)
+        chat.value = restricted(restricted = false)
+        compose.waitForIdle()
+        assertEquals(1, closed)
+    }
+
+    /** Also when the chat's own agent is a cloud one, whose turn never starts. */
+    @Test
+    fun aRestrictedChatOffersOnlyLocalModelsAndANewChat() {
+        var started = 0
+        val agent = androidx.compose.runtime.mutableStateOf(ChatAgent.PI)
+        show(1f) { Column { SettingsBody(local(ChatMode.ASK, FullAccess(), agent.value, newChat = { started++ })) } }
+        for (one in listOf(ChatAgent.PI, ChatAgent.CLAUDE_CODE)) {
+            agent.value = one
+            compose.onNodeWithText("Local").assertExists()
+            for (cloud in listOf("Claude Code", "Codex")) compose.onNodeWithText(cloud).assertDoesNotExist()
+        }
+        compose.onNodeWithText("New chat").performScrollTo().performClick()
+        assertEquals(1, started)
+    }
+
+    @Test
+    fun aModelThatCountsAsCloudIsGreyedInARestrictedChat() {
+        val picked = mutableListOf<String>()
+        val away = serverModel("away:8b").copy(local = false)
+        show(1f) { LocalTiles(listOf(modelServer(serverModel("small:4b"), away)), null, null, restricted = true) { picked += it } }
+        compose.onNodeWithText("away:8b").assertIsNotEnabled().performClick()
+        compose.onNodeWithText("small:4b").performClick()
+        assertEquals(1, picked.size)
+    }
+
+    /** The answer holds for the chat, so the card never says "once". */
+    @Test
+    fun theQuestionAboutSensitiveMemoriesIsAnsweredForTheChat() {
+        val project = mutableListOf<Boolean>()
+        show(1f) { RequestCard(sensitive, null, false, androidx.compose.runtime.remember { CardInputs() }, forChat = true, deny = { error("denied") }, approve = { project += it }) }
+        compose.onNodeWithText("Allow once").assertDoesNotExist()
+        compose.onNodeWithText("{}").assertDoesNotExist()
+        compose.onNodeWithText("Allow in this chat").performClick()
+        assertEquals(listOf(false), project)
+    }
 
     /** local-models.md, "Warnings": the dialog has the two lengths, and nothing changes before one is tapped. */
     @Test
