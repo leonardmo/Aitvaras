@@ -440,6 +440,8 @@ title generation, routine review, drafting a proposal, and the like.
     issue that was transferred to another one.
     GitHub tokens in the text are replaced, and `gh`'s and git's own errors
     are never passed on: git quotes files it can't read.
+  - On a disk that ignores case, as most Macs have, a fetch fails when the remote
+    has two branches that differ only in case. Git itself can't keep both there.
   - Not supported: a remote whose host is a name from the user's SSH settings
     (reading then needs `repository`), partial clones, and a repository whose git folder isn't
     `.git` in its checkout.

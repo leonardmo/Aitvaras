@@ -808,24 +808,71 @@ async fn branches_that_differ_only_in_case_both_stay() {
     let (remote, _daemon) = remote(&w);
     let id = remote.commit("main", "one");
     fetch(&w, &remote).await.unwrap();
+    let second = remote.commit("other", "two");
     let names = ["Feature/a", "feature/b", "main"];
     // Packed, as a clone has them, they keep their exact names.
-    let pack = |git: &Path, prefix: &str| {
-        let lines: String = names.map(|name| format!("{id} {prefix}{name}\n")).concat();
+    let pack = |git: &Path, prefix: &str, b: &str| {
+        let line = |name| {
+            let id = if name == "feature/b" { b } else { &id };
+            format!("{id} {prefix}{name}\n")
+        };
         let _ = std::fs::remove_file(git.join(format!("{prefix}main")));
         let head = "# pack-refs with: peeled fully-peeled sorted \n";
+        let lines = names.map(line).concat();
         std::fs::write(git.join("packed-refs"), format!("{head}{lines}")).unwrap();
     };
-    pack(&w.root.join("srv/site.git"), "refs/heads/");
-    pack(&w.repo.join(".git"), "refs/remotes/origin/");
-    let moved = fetch(&w, &remote).await.unwrap();
-    assert!(moved.iter().all(|m| m.to.is_some()), "{moved:?}");
-    sh(&w.repo, &["pack-refs", "--all"]);
-    let refs = sh(&w.repo, &["for-each-ref", "--format=%(refname)"]);
-    for name in names {
-        let name = format!("refs/remotes/origin/{name}");
-        assert!(refs.lines().any(|line| line == name), "{name}: {refs}");
+    let server = w.root.join("srv/site.git");
+    pack(&server, "refs/heads/", &id);
+    pack(&w.repo.join(".git"), "refs/remotes/origin/", &id);
+    let check = |b: &str| {
+        let refs = sh(&w.repo, &["for-each-ref", "--format=%(refname)"]);
+        for name in names {
+            let name = format!("refs/remotes/origin/{name}");
+            assert!(refs.lines().any(|line| line == name), "{name}: {refs}");
+        }
+        assert_eq!(sh(&w.repo, &["rev-parse", "origin/feature/b"]), b);
+        assert_eq!(sh(&w.repo, &["rev-parse", "origin/Feature/a"]), id);
+    };
+    for b in [&id, &second] {
+        pack(&server, "refs/heads/", b);
+        // Again after git tidied up, which writes the names it reads.
+        for _ in 0..2 {
+            let moved = fetch(&w, &remote).await.unwrap();
+            assert!(moved.iter().all(|m| m.to.is_some()), "{moved:?}");
+            check(b);
+            sh(&w.repo, &["pack-refs", "--all"]);
+        }
     }
+}
+
+/// Only what is new arrives, also when two known names differ only in case.
+#[tokio::test]
+async fn a_fetch_brings_only_what_is_new() {
+    let w = world(OWN).await;
+    let (remote, _daemon) = remote(&w);
+    for n in 0..5 {
+        remote.commit("main", &format!("file{n}"));
+    }
+    sh(&remote.work, &["push", "-q", "origin", "main:Name"]);
+    fetch(&w, &remote).await.unwrap();
+    sh(&w.repo, &["pack-refs", "--all"]);
+    sh(&remote.work, &["push", "-q", "origin", ":Name"]);
+    sh(&remote.work, &["push", "-q", "origin", "main:name"]);
+    fetch(&w, &remote).await.unwrap();
+    let objects = || {
+        let count = sh(&w.repo, &["count-objects", "-v"]);
+        let line = count
+            .lines()
+            .find_map(|line| line.strip_prefix("in-pack: "));
+        line.unwrap().parse::<u32>().unwrap()
+    };
+    let before = objects();
+    remote.commit("main", "last");
+    fetch(&w, &remote).await.unwrap();
+    // The commit, its folder and its file, and what git may add to complete a
+    // pack; not the five commits before it.
+    let new = objects() - before;
+    assert!((3..=5).contains(&new), "{new}");
 }
 
 /// In Full access the launch has no sandbox, but what arrived is written in

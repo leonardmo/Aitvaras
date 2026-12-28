@@ -13,7 +13,7 @@
 //! Only the remote's branches move (`refs/remotes/origin/…`), never a branch
 //! of the user's, a tag, or the checkout.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -101,19 +101,45 @@ pub async fn fetch(
         );
         (common, parse_refs(&refs.await.map_err(unquoted)?))
     };
-    // What is there already, so only the rest is sent.
-    let list = |refs: &BTreeMap<String, String>| {
-        refs.iter()
-            .map(|(name, id)| format!("update {name} {id}\n"))
-            .collect::<String>()
-    };
-    let mut known = in_own(&own);
-    known.args(["update-ref", "--stdin"]);
-    // One that names no object here only costs a longer download.
-    let _ = with_input(known, list(&before)).await;
+    // Names come from what the remote says and go through no file here: a disk
+    // that ignores case, as most Macs have, would mix up `Feature/a` and
+    // `feature/b`. So the own repository only has numbers.
+    let mut ask = towards(address).await;
+    ask.arg(format!("--git-dir={}", own.display()))
+        .args(["ls-remote", "-q", "--refs", "--heads", "--"])
+        .arg(address.as_str());
+    let mut after = parse_heads(&in_time(ask, "ls-remote").await?);
+    let new: Vec<String> = after
+        .iter()
+        .filter(|(name, id)| before.get(*name) != Some(*id))
+        .map(|(name, _)| name.clone())
+        .collect();
+    if new.is_empty() {
+        return Ok(Vec::new());
+    }
 
+    // What is there already, so only the rest is sent.
+    let known: BTreeSet<&String> = before.values().collect();
+    let known: String = (known.iter().enumerate())
+        .map(|(n, id)| format!("create refs/known/{n} {id}\n"))
+        .collect();
+    let mut note = in_own(&own);
+    note.args(["update-ref", "--stdin"]);
+    // One that names no object here only costs a longer download.
+    let _ = with_input(note, known).await;
+
+    let wanted = staging.path().join("wanted");
+    let specs: String = (new.iter().enumerate())
+        .map(|(n, name)| {
+            let branch = name.strip_prefix(REMOTE).unwrap_or(name);
+            format!("+refs/heads/{branch}:refs/new/{n}\n")
+        })
+        .collect();
+    let specs = std::fs::write(&wanted, specs).and_then(|()| std::fs::File::open(&wanted));
+    let specs = specs.map_err(|error| other(&format!("There is no room to fetch: {error}")))?;
     let mut fetch = towards(address).await;
     fetch
+        .stdin(specs)
         .arg(format!("--git-dir={}", own.display()))
         .args(["-c", "fetch.unpackLimit=1", "-c", "transfer.unpackLimit=1"])
         .args([
@@ -124,25 +150,19 @@ pub async fn fetch(
         ])
         .args(["-c", "fetch.writeCommitGraph=false", "-c", "gc.auto=0"])
         .args(["fetch", "-q", "--no-tags", "--no-recurse-submodules"])
-        // Only here: `topic` may be in the way of a new `topic/x`.
-        .args(["--prune", "--no-write-fetch-head", "--"])
-        .args([address.as_str(), "+refs/heads/*:refs/remotes/origin/*"]);
-    match tokio::time::timeout(TIMEOUT, run_whole(fetch, "fetch")).await {
-        Ok(done) => drop(done.map_err(unquoted)?),
-        Err(_) => return Err(CloneError::Unreachable),
-    }
+        .args(["--no-write-fetch-head", "--stdin", "--"])
+        .arg(address.as_str());
+    in_time(fetch, "fetch").await?;
 
-    let mut refs = in_own(&own);
-    refs.args([
-        "for-each-ref",
-        "--format=%(objectname) %(symref) %(refname)",
-        REMOTE,
-    ]);
-    let after = parse_refs(&run(refs, "for-each-ref").await.map_err(unquoted)?);
+    for (n, name) in new.iter().enumerate() {
+        // It may have moved since the remote was asked.
+        let mut read = in_own(&own);
+        read.args(["rev-parse", "--verify", "-q", &format!("refs/new/{n}")]);
+        let id = run(read, "rev-parse").await.map_err(unquoted)?;
+        after.insert(name.clone(), id.trim().to_owned());
+    }
     // Deleted ones stay, as in `git fetch`, unless a new one needs the name.
-    // The case doesn't tell two names apart on a Mac's disk. A name that only
-    // changed its case isn't in the way there, and may be a live branch that
-    // the own repository read back under another one's folder.
+    // The case doesn't tell two folders apart on a Mac's disk.
     let in_the_way = |old: &str, new: &str| {
         let (old, new) = (old.to_lowercase(), new.to_lowercase());
         let below = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
@@ -182,7 +202,10 @@ pub async fn fetch(
     let lines = after
         .into_iter()
         .filter(|(name, id)| before.get(name) != Some(id));
-    std::fs::write(&changes, list(&lines.collect()))
+    let updates: String = lines
+        .map(|(name, id)| format!("update {name} {id}\n"))
+        .collect();
+    std::fs::write(&changes, updates)
         .and_then(|()| std::fs::write(&removed, deletes))
         .map_err(|error| other(&format!("There is no room to fetch: {error}")))?;
     let _repo = git.open(folder).await?;
@@ -298,6 +321,28 @@ fn parse_refs(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The remote's branches as `git ls-remote` prints them, under the names they
+/// get here. One whose name git wouldn't allow is left out.
+fn parse_heads(text: &str) -> BTreeMap<String, String> {
+    let odd = |c: char| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c);
+    text.lines()
+        .filter_map(|line| {
+            let (id, name) = line.split_once('\t')?;
+            let branch = name.strip_prefix("refs/heads/")?;
+            (object_id(id) && branch != "HEAD" && !branch.contains(odd))
+                .then(|| (format!("{REMOTE}{branch}"), id.to_owned()))
+        })
+        .collect()
+}
+
+/// Runs a command that talks to the remote.
+async fn in_time(command: tokio::process::Command, what: &str) -> Result<String, CloneError> {
+    match tokio::time::timeout(TIMEOUT, run_whole(command, what)).await {
+        Ok(done) => done.map_err(unquoted),
+        Err(_) => Err(CloneError::Unreachable),
+    }
+}
+
 async fn put(paths: [&Path; 4], import: Import) -> Result<(), CloneError> {
     let [_, refs, common, _] = paths;
     let Import { mut sandbox, env } = import;
@@ -365,5 +410,32 @@ async fn put(paths: [&Path; 4], import: Import) -> Result<(), CloneError> {
 async fn drained(stream: Option<spawn::ChildOutput>) {
     if let Some(mut stream) = stream {
         let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_branches_with_a_plain_name_are_fetched() {
+        let id = "a".repeat(40);
+        let names = [
+            "refs/heads/main",
+            "refs/heads/it's/\"x\"",
+            "refs/heads/HEAD",
+            "refs/heads/x:refs/heads/main",
+            "refs/heads/*",
+            "refs/heads/a b",
+            "refs/tags/v1",
+            "--upload-pack=x",
+        ];
+        let text = names.map(|name| format!("{id}\t{name}\n")).concat();
+        let text = format!("{text}short\trefs/heads/bad\nnonsense\n");
+        let kept: Vec<String> = parse_heads(&text).into_keys().collect();
+        assert_eq!(
+            kept,
+            ["it's/\"x\"", "main"].map(|name| format!("{REMOTE}{name}"))
+        );
     }
 }
