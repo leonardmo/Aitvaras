@@ -722,15 +722,19 @@ async fn every_mac_program_in_a_package_is_checked() {
     let s = Setup::new().await;
     let copies = codex_for(&s, MAC);
     let mut files = CODEX.to_vec();
+    files.push(("codex-path/git", b"#!/bin/sh\n"));
     files.push(("lib/new.dylib", b"\xCF\xFA\xED\xFE and so on"));
     files.push(("lib/both.dylib", b"\xCA\xFE\xBA\xBE and so on"));
     files.push(("lib/notes.txt", b"text"));
     serve(&s, codex_release(&v("0.1.0"), MAC, &codex_package(&files)));
 
-    *s.code.2.lock().unwrap() = Some("lib/new.dylib");
-    let failed = copies.update(Cli::Codex, &s.tried).await;
-    assert!(matches!(failed, Err(UpdateError::NotGenuine(_))));
-    assert_eq!(copies.program(Cli::Codex), None);
+    // A library, and a script where Codex looks for programs.
+    for bad in ["lib/new.dylib", "codex-path/rg", "codex-path/git"] {
+        *s.code.2.lock().unwrap() = Some(bad);
+        let failed = copies.update(Cli::Codex, &s.tried).await;
+        assert!(matches!(failed, Err(UpdateError::NotGenuine(_))), "{bad}");
+        assert_eq!(copies.program(Cli::Codex), None);
+    }
 
     *s.code.2.lock().unwrap() = None;
     s.code.1.lock().unwrap().clear();
@@ -750,6 +754,8 @@ async fn every_mac_program_in_a_package_is_checked() {
         "bin/codex",
         "bin/codex-code-mode-host",
         "bin/codex-exec-server",
+        "codex-path/git",
+        "codex-path/rg",
         "lib/both.dylib",
         "lib/new.dylib",
     ];

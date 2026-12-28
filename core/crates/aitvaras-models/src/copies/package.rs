@@ -89,24 +89,34 @@ fn unpack_within(archive: &Path, into: &Path, max: u64) -> io::Result<()> {
     sync_folders(into)
 }
 
-/// Every Mac program and library in `folder`, whatever its name and
-/// whether or not it is marked as runnable. Blocks.
-pub(super) fn mac_code(folder: &Path) -> io::Result<Vec<PathBuf>> {
+/// What in `folder` can be run: every file in its `programs` folders,
+/// whatever it is, and every Mac program or library anywhere else, whatever
+/// its name and whether or not it is marked as runnable. Blocks.
+pub(super) fn code_in(folder: &Path, programs: &[&str]) -> io::Result<Vec<PathBuf>> {
+    let programs: Vec<PathBuf> = programs.iter().map(|name| folder.join(name)).collect();
     let mut found = Vec::new();
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            found.extend(mac_code(&entry.path())?);
-            continue;
-        }
-        let mut start = Vec::new();
-        File::open(entry.path())?.take(4).read_to_end(&mut start)?;
-        if MACH_O.iter().any(|magic| start == magic) {
-            found.push(entry.path());
+    let mut folders = vec![folder.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                folders.push(path);
+            } else if programs.iter().any(|programs| path.starts_with(programs))
+                || is_mac_code(&path)?
+            {
+                found.push(path);
+            }
         }
     }
     found.sort();
     Ok(found)
+}
+
+fn is_mac_code(file: &Path) -> io::Result<bool> {
+    let mut start = Vec::new();
+    File::open(file)?.take(4).read_to_end(&mut start)?;
+    Ok(MACH_O.iter().any(|magic| start == magic))
 }
 
 fn sync_folders(folder: &Path) -> io::Result<()> {

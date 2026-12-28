@@ -184,7 +184,7 @@ middle of a turn.
   |---|---|---|
   | Claude Code, Mac and Linux | Anthropic's release folder (`downloads.claude.ai`) | the release's manifest carries a valid signature (OpenPGP, checked by the rPGP library) of Anthropic's release key, which ships in Aitvaras by its fingerprint, and the program has the SHA-256 the manifest names. On a Mac the program's code signature also has to be Anthropic's Developer ID, checked without the network. |
   | Codex, Linux | OpenAI's releases on GitHub (`openai/codex`), the whole package: Codex looks for its search tool and its sandbox next to itself | the package's Sigstore signature (checked by the `sigstore-verify` library) was made by OpenAI's release workflow, in its repository, for exactly this version's tag, and names the same SHA-256 as GitHub's release list. |
-  | Codex, Mac | the same | the package has the SHA-256 GitHub's release list names, and every program and library in it, whatever its name, is signed with OpenAI's Developer ID, checked without the network. OpenAI publishes no Sigstore signature for Macs, so nothing OpenAI signed names the package as a whole: that a program is this version is what step 1 below shows. |
+  | Codex, Mac | the same | the package has the SHA-256 GitHub's release list names, and everything in its two program folders, and every other Mac program or library in it, is signed with OpenAI's Developer ID, checked without the network. OpenAI publishes no Sigstore signature for Macs, so nothing OpenAI signed names the package as a whole: that a program is this version is what step 1 below shows. |
 
   The one redirect that is followed is GitHub's own, from a release's file to
   its file server. A preview is never the newest version.
@@ -222,9 +222,10 @@ middle of a turn.
 - **Their own updates are off.** Every Claude Code that Aitvaras starts runs
   with `DISABLE_UPDATES=1` and `DISABLE_AUTOUPDATER=1`, which no profile can
   switch back: its own copy changes only this way, and the user's install is
-  never updated by a chat. Codex looks for updates
-  only when its own terminal app starts, which Aitvaras never runs; chats
-  still start it with `check_for_update_on_startup` off.
+  never updated by a chat. Codex updates
+  itself only from its terminal app and from its background service
+  (`codex app-server daemon`), which keeps a copy of its own. Aitvaras starts
+  neither; chats still run it with `check_for_update_on_startup` off.
 - **Agents run the copies but can't change them.** The folder is read-only in
   the sandbox, for every agent and every mode that has one. The update is the
   tool `agent.update` (`confirmable`, D14): fixed code that takes only the

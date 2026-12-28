@@ -76,6 +76,15 @@ impl Cli {
         }
     }
 
+    /// Where a copy's programs are. Whatever is in here is run, so all of
+    /// it has to be its maker's, a script too.
+    fn program_folders(self) -> &'static [&'static str] {
+        match self {
+            Cli::Claude => &[""],
+            Cli::Codex => &["bin", "codex-path"],
+        }
+    }
+
     /// The programs every release of it has.
     fn programs(self) -> &'static [&'static str] {
         match self {
@@ -618,7 +627,11 @@ impl Copies {
         let (code, unpacked, form) = (self.code.clone(), files.clone(), file.form);
         tokio::task::spawn_blocking(move || {
             match form {
-                Form::Plain => make_runnable(&download)?,
+                Form::Plain => {
+                    make_runnable(&download)?;
+                    std::fs::File::open(&download)?.sync_all()?;
+                    sync_folder(&unpacked)?;
+                }
                 Form::Package => {
                     // What a crash left of an earlier try.
                     if unpacked.exists() {
@@ -636,12 +649,8 @@ impl Copies {
                 if !runnable(&program) {
                     return Err(UpdateError::NotGenuine(format!("it has no {name}")));
                 }
-                // Also when it is no Mac program at all.
-                code.genuine(cli, &program)
-                    .map_err(UpdateError::NotGenuine)?;
             }
-            // Whatever else in a package is a Mac program or library.
-            for program in package::mac_code(&unpacked)? {
+            for program in package::code_in(&unpacked, cli.program_folders())? {
                 code.genuine(cli, &program)
                     .map_err(UpdateError::NotGenuine)?;
             }
