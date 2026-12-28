@@ -135,6 +135,16 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
         within("(subpath \"/\")".to_owned(), &denied_for_reading)
     ));
 
+    // A program looks up its own folder from the top (Codex does with its
+    // home), and stops at a denied folder on the way. Those can be looked up
+    // themselves: never listed, and nothing else in them.
+    for (i, dir) in policy.ways_to_carved().into_iter().enumerate() {
+        text.push_str(&format!(
+            "(allow file-read-metadata (literal (param \"{}\")))\n",
+            param("ON_THE_WAY", i, &dir)
+        ));
+    }
+
     let mut write_filters: Vec<String> = writable.into_iter().flat_map(|(_, f)| f).collect();
     // Terminals and the null device; never other devices.
     write_filters.push("(literal \"/dev/null\")".to_owned());
@@ -285,6 +295,27 @@ mod tests {
             .unwrap();
         assert!(read.contains("READ_DIR_0"));
         assert!(!write.contains("READ_DIR_0"));
+    }
+
+    #[test]
+    fn only_the_folders_on_the_way_can_be_looked_up() {
+        let mut policy = Policy::new();
+        policy.deny_read.push(PathBuf::from("/state"));
+        policy.deny_read.push(PathBuf::from("/secret"));
+        policy.read_dirs.push(PathBuf::from("/state/attachments/a"));
+        policy.write_dirs.push(PathBuf::from("/state/work"));
+        let (text, params) = profile(&policy).unwrap();
+        let lines = text.lines().filter(|line| {
+            line.contains("(allow file-read-metadata (literal (param \"ON_THE_WAY_")
+        });
+        assert_eq!(lines.count(), 2);
+        let mut ways: Vec<&str> = params
+            .iter()
+            .filter(|(key, _)| key.starts_with("ON_THE_WAY_"))
+            .map(|(_, path)| path.as_str())
+            .collect();
+        ways.sort_unstable();
+        assert_eq!(ways, ["/state", "/state/attachments"]);
     }
 
     #[test]

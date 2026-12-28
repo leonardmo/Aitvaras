@@ -386,6 +386,7 @@ mod tests {
             problem: None,
             version: None,
             models: Vec::new(),
+            models_problem: None,
         }
     }
 

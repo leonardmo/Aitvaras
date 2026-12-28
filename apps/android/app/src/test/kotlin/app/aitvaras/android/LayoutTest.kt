@@ -506,7 +506,7 @@ class LayoutTest {
     }
 
     private fun account(id: String, title: String, name: String = "", agent: ChatAgent = ChatAgent.CLAUDE_CODE) =
-        AgentAccount(id, agent, title, name, SignInState.SIGNED_IN, null, null, emptyList())
+        AgentAccount(id, agent, title, name, SignInState.SIGNED_IN, null, null, emptyList(), null)
 
     /** composer.md, "Pickers": also when the first account was removed, as Codex's here. */
     @Test

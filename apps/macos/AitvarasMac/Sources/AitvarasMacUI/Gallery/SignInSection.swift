@@ -25,6 +25,8 @@ struct SignInSection: View {
             row("Codex", .signedOut, AccountSignIn(problem: "Home server didn't answer."))
             row("Codex (Work)", .unknown,
                 AccountSignIn(problem: "The sign-in couldn't be checked: Codex didn't answer.", checksAgain: true))
+            row("Codex", .signedIn,
+                AccountSignIn(problem: "Its models couldn't be read: Codex didn't answer in time.", checksAgain: true))
         }
     }
 

@@ -39,8 +39,8 @@ struct SignInProblem: Equatable {
 struct AccountSignIn: Equatable {
     var login: LoginRow?
     var problem: String?
-    /// The problem is that the device couldn't tell whether it is signed in:
-    /// Try Again asks its CLI again and starts no sign-in.
+    /// The problem is that the device couldn't tell whether it is signed in,
+    /// or read its models: Try Again asks its CLI again and starts no sign-in.
     var checksAgain = false
 
     init(login: LoginRow? = nil, problem: String? = nil, checksAgain: Bool = false) {
@@ -49,15 +49,17 @@ struct AccountSignIn: Equatable {
         self.checksAgain = checksAgain
     }
 
-    /// `unchecked`: why the device couldn't tell its state.
+    /// `unchecked`: why the device couldn't tell its state. `unlisted`: why
+    /// it couldn't read the account's models.
     init(
-        _ spot: SignInSpot, state: SignInState, unchecked: String? = nil, logins: [LoginRow], problem: SignInProblem?
+        _ spot: SignInSpot, state: SignInState, unchecked: String? = nil, unlisted: String? = nil, logins: [LoginRow],
+        problem: SignInProblem?
     ) {
         let own = logins.filter(spot.isSigned(by:))
         if let open = own.last(where: { !$0.stage.ended }) {
             self.init(login: open, problem: problem?.login == open.id ? problem?.text : nil)
         } else if state == .signedIn {
-            self.init()
+            self.init(problem: unlisted, checksAgain: unlisted != nil)
         } else if let unchecked {
             self.init(problem: unchecked, checksAgain: true)
         } else {
@@ -148,6 +150,10 @@ struct AccountRow<Options: View, Approval: View>: View {
             case .signedIn:
                 Label("Signed in", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(AitvarasTokens.Color.State.finished)
+                if signIn.checksAgain {
+                    Button("Try Again", action: actions.checkAgain)
+                        .buttonStyle(.aitvaras(.secondary, size: .sm))
+                }
             case .missing:
                 Text("Not installed")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)

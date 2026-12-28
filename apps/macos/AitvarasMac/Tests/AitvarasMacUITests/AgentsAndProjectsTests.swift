@@ -53,7 +53,7 @@ final class AgentsAndProjectsTests: XCTestCase {
     private func account(_ id: String, _ agent: ChatAgent, models: [ChatModel] = []) -> AgentAccount {
         AgentAccount(
             id: id, agent: agent, title: id, name: "", state: .signedIn, problem: nil, version: nil,
-            models: models)
+            models: models, modelsProblem: nil)
     }
 
     private func model(_ id: String) -> ChatModel {
@@ -165,7 +165,7 @@ final class AgentsAndProjectsTests: XCTestCase {
             models: [.claudeCode: [model("small")]])
         XCTAssertEqual(options.map(\.id), ["claude", "claude@work", "codex"])
         XCTAssertEqual(options.map(\.account), [nil, "claude@work", nil])
-        XCTAssertEqual(options[0].models.map(\.id), ["small"], "its own list isn't read yet")
+        XCTAssertEqual(options[0].models, [], "its own list isn't read yet, and another one's would be refused")
         XCTAssertEqual(options[1].models.map(\.id), ["big"])
 
         // Another account's pick doesn't carry over.

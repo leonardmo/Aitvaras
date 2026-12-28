@@ -254,9 +254,10 @@ final class DevicesTests: XCTestCase {
         let codex = SignInSpot(place: .mac, cli: .codex, account: "codex")
         func shown(
             _ spot: SignInSpot, _ logins: [LoginRow], state: SignInState = .signedOut,
-            unchecked: String? = nil, problem: SignInProblem? = nil
+            unchecked: String? = nil, unlisted: String? = nil, problem: SignInProblem? = nil
         ) -> AccountSignIn {
-            AccountSignIn(spot, state: state, unchecked: unchecked, logins: logins, problem: problem)
+            AccountSignIn(
+                spot, state: state, unchecked: unchecked, unlisted: unlisted, logins: logins, problem: problem)
         }
         func login(_ id: String, _ stage: LoginStage, account: String? = nil, message: String? = nil) -> LoginRow {
             var row = row(id, stage)
@@ -303,6 +304,11 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(
             shown(first, [open], state: .unknown, unchecked: "No folder."), AccountSignIn(login: open))
         XCTAssertFalse(shown(work, failed).checksAgain)
+        // Signed in, but its models couldn't be read.
+        XCTAssertEqual(
+            shown(work, [], state: .signedIn, unlisted: "No list."),
+            AccountSignIn(problem: "No list.", checksAgain: true))
+        XCTAssertEqual(shown(work, [], unlisted: "No list."), AccountSignIn(), "signed out is the reason then")
         // The answer was only late: the sign-in came through, and what
         // became of it counts.
         let late = SignInProblem(text: "Not reachable")

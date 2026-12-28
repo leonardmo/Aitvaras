@@ -812,25 +812,15 @@ impl Core {
                         let Some(service) = chats.upgrade() else {
                             return;
                         };
-                        let mut backends: Vec<aitvaras_chat::Backend> = Vec::new();
                         let reader = store.clone();
-                        if installed_agents {
-                            let known = tokio::task::spawn_blocking(move || {
-                                reader.read(aitvaras_store::accounts::active)
-                            })
-                            .await;
-                            if let Ok(Ok(known)) = known {
-                                backends.extend(
-                                    known.iter().filter_map(|known| {
-                                        aitvaras_chat::Backend::parse(&known.id)
-                                    }),
-                                );
-                            }
-                        } else {
-                            // A launcher the app brings itself needs no setup.
-                            let kinds = aitvaras_agents::AgentKind::ALL.iter();
-                            backends.extend(kinds.map(|&kind| aitvaras_chat::Backend::from(kind)));
-                        }
+                        // A launcher the app brings itself needs no setup.
+                        let unset = !installed_agents;
+                        let known = tokio::task::spawn_blocking(move || {
+                            reader.read(|conn| crate::accounts::backends(conn, unset))
+                        })
+                        .await;
+                        #[cfg_attr(not(test), allow(unused_mut))]
+                        let mut backends = known.ok().and_then(Result::ok).unwrap_or_default();
                         #[cfg(test)]
                         if let Some(kind) = recording {
                             backends = vec![kind.into()];
@@ -844,6 +834,9 @@ impl Core {
                             () = tokio::time::sleep(MODEL_REFRESH) => {}
                             () = crate::remote::host::agents_changed(&mut changes) => {}
                         }
+                        // One pass answers all that was announced so far, as
+                        // several accounts' failed reads.
+                        changes = changes.resubscribe();
                     }
                 }
             }));
@@ -2330,10 +2323,15 @@ async move {
         self.logins.cancel(login, &self.store.device_hex()).await
     }
 
-    /// Asks the CLIs again after a check that couldn't tell. The rows show
-    /// the answer.
+    /// Asks the CLIs again after a check that couldn't tell, and for the
+    /// models they couldn't list. The rows show the answer.
     pub fn retry_sign_in_check(&self) {
         self.logins.retry(&self.runtime);
+        let store = self.store.clone();
+        self.runtime.spawn(async move {
+            // Wakes the task that reads the lists.
+            let _ = store.write(aitvaras_store::agent_models::try_again).await;
+        });
     }
 
     /// This device's accounts, with each sign-in asked for now. A CLI that
@@ -3499,33 +3497,30 @@ async move {
         })
         .await
         .map_err(|error| CoreError::from(Caught::from(error)))??;
-        // The setting may name an alias; the chip knows only concrete ids.
         let mut model = defaults.model;
-        if let Ok(backend) = aitvaras_chat::parse_backend(&defaults.agent)
-            && let Some(info) = self
-                .chats
-                .agent_models(backend)
-                .await?
-                .into_iter()
-                .find(|info| info.is(&model))
-        {
-            model = info.id;
-        }
-        // Only agents set up here, once any is: else the first of them.
+        // Only agents set up here, once any is: else the same agent's other
+        // account, else the first of them.
         let store = self.store.clone();
         let set_up =
             tokio::task::spawn_blocking(move || store.read(aitvaras_store::accounts::active))
                 .await
                 .map_err(|error| CoreError::from(Caught::from(error)))??;
         let mut backend = defaults.agent;
+        let mut moved = false;
         // Local models need no account.
         let pi = ChatAgent::Pi.kind();
         if backend != aitvaras_chat::agent_name(pi) {
-            if let Some(first) = set_up.first()
+            let kind = aitvaras_store::accounts::split(&backend)
+                .map(|(kind, _)| kind.to_owned())
+                .unwrap_or_default();
+            if let Some(first) = set_up
+                .iter()
+                .find(|account| account.kind == kind)
+                .or_else(|| set_up.first())
                 && !set_up.iter().any(|account| account.id == backend)
             {
                 backend = first.id.clone();
-                model = String::new();
+                moved = true;
             } else if set_up.is_empty() && self.chats.runs_local_models() {
                 // Also while no server answers: never an agent nobody set up.
                 backend = aitvaras_chat::agent_name(pi).to_owned();
@@ -3535,6 +3530,19 @@ async move {
             && self.chats.pin(&pi.into(), &model, "").await.is_err()
         {
             model = String::new();
+        }
+        // The setting may name an alias; the chip knows only concrete ids.
+        // Looked up with the account the chat starts on.
+        if backend != aitvaras_chat::agent_name(pi)
+            && let Ok(account) = aitvaras_chat::parse_backend(&backend)
+        {
+            let models = self.chats.agent_models(account).await?;
+            match models.into_iter().find(|info| info.is(&model)) {
+                Some(info) => model = info.id,
+                // Another account's choice, which this one may not have.
+                None if moved => model = String::new(),
+                None => {}
+            }
         }
         let agent = aitvaras_chat::Backend::parse(&backend).map_or_else(
             || backend.clone(),
@@ -3583,11 +3591,18 @@ async move {
     /// CLI offers it under as the newest of a kind, so the choice moves on
     /// with the CLI; a model without one, or one no list here has, as it is.
     async fn followed_name(&self, model: &str) -> String {
-        for kind in [
-            aitvaras_agents::AgentKind::Claude,
-            aitvaras_agents::AgentKind::Codex,
-        ] {
-            let models = self.chats.agent_models(kind).await.unwrap_or_default();
+        let store = self.store.clone();
+        let backends = tokio::task::spawn_blocking(move || {
+            store.read(|conn| crate::accounts::backends(conn, true))
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+        // A local model stands for no kind: one never becomes another.
+        let pi = ChatAgent::Pi.kind();
+        for backend in backends.into_iter().filter(|b| b.kind != pi) {
+            let models = self.chats.agent_models(backend).await.unwrap_or_default();
             if let Some(info) = models.iter().find(|info| info.id == model) {
                 return info.kind().unwrap_or(model).to_owned();
             }
@@ -4347,7 +4362,7 @@ async move {
         let store = self.store.clone();
         let name = aitvaras_chat::agent_name(kind);
         let stored = tokio::task::spawn_blocking(move || {
-            store.read(|conn| aitvaras_store::agent_models::get(conn, name))
+            store.read(|conn| crate::accounts::main_models(conn, name))
         })
         .await
         .map_err(|error| CoreError::from(Caught::from(error)))??;
@@ -4399,12 +4414,31 @@ async move {
             .await?)
     }
 
-    /// The models `agent` offers on this device, as last read; empty
-    /// before the first read or when the CLI lists none (#282).
+    /// The account that stands for an agent where only that is named
+    /// (`accounts::main`); `None` when all of its accounts were removed.
+    pub(crate) async fn main_backend(
+        &self,
+        kind: aitvaras_agents::AgentKind,
+    ) -> Result<Option<aitvaras_chat::Backend>, CoreError> {
+        let store = self.store.clone();
+        let name = aitvaras_chat::agent_name(kind);
+        let account = tokio::task::spawn_blocking(move || {
+            store.read(|conn| aitvaras_store::accounts::main(conn, name))
+        })
+        .await
+        .map_err(|error| CoreError::from(Caught::from(error)))??;
+        Ok(account.and_then(|account| aitvaras_chat::Backend::parse(&account)))
+    }
+
+    /// The models `agent`'s main account offers on this device, as last
+    /// read; empty before the first read or when the CLI lists none (#282).
     pub async fn agent_models(&self, agent: ChatAgent) -> Result<Vec<ChatModel>, CoreError> {
+        let Some(backend) = self.main_backend(agent.kind()).await? else {
+            return Ok(Vec::new());
+        };
         Ok(self
             .chats
-            .agent_models(agent.kind())
+            .agent_models(backend)
             .await?
             .into_iter()
             .map(ChatModel::from)
@@ -4417,9 +4451,12 @@ async move {
         &self,
         agent: ChatAgent,
     ) -> Result<Vec<ChatModel>, CoreError> {
+        let Some(backend) = self.main_backend(agent.kind()).await? else {
+            return Ok(Vec::new());
+        };
         Ok(self
             .chats
-            .refresh_models(agent.kind(), false)
+            .refresh_models(backend, false)
             .await?
             .into_iter()
             .map(ChatModel::from)

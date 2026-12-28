@@ -5,14 +5,18 @@ import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.SavedPick
 import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.chat.AccountChoice
 import app.aitvaras.android.ui.chat.holding
+import app.aitvaras.android.ui.settings.checksAgain
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -43,7 +47,7 @@ class NewChatChoiceTest {
     private val phone = SilentCore()
     private val opus = ChatModel("opus", "Opus", "", emptyList(), null, true, false)
 
-    private fun account(id: String, agent: ChatAgent = ChatAgent.CLAUDE_CODE) = AgentAccount(id, agent, id, "", SignInState.SIGNED_IN, null, null, emptyList())
+    private fun account(id: String, agent: ChatAgent = ChatAgent.CLAUDE_CODE) = AgentAccount(id, agent, id, "", SignInState.SIGNED_IN, null, null, emptyList(), null)
 
     /** "a" has [first], "b" [second], both with Pi and [servers]. */
     private fun session(first: List<AgentAccount>, second: List<AgentAccount>, servers: List<ModelServerRow> = emptyList()): Session {
@@ -545,5 +549,26 @@ class NewChatChoiceTest {
         choose("general")
         phone.remotes["a"]!!.starts.complete("chat")
         assertEquals("general", session.newChat!!.project.id)
+    }
+
+    /** An account whose list wasn't read offers none, never another account's: the check there uses its own. */
+    @Test
+    fun `an account offers only its own models`() {
+        val model = ChatModel("a", "A", "", emptyList(), null, true, false, null)
+        val first = account("codex", ChatAgent.CODEX).copy(models = listOf(model))
+        val work = account("codex@work", ChatAgent.CODEX)
+        assertEquals(listOf(model), AccountChoice(listOf(first, work), "codex").models)
+        assertEquals(emptyList<ChatModel>(), AccountChoice(listOf(first, work), "codex@work").models)
+        assertEquals("a removed account", emptyList<ChatModel>(), AccountChoice(listOf(work), "codex").models)
+        assertNull("the device named no accounts", AccountChoice(emptyList(), "codex").models)
+    }
+
+    /** Try Again shows where the CLI couldn't answer, and a failed list says nothing about one that isn't signed in. */
+    @Test
+    fun `a list that could not be read can be tried again`() {
+        val failed = account("codex", ChatAgent.CODEX).copy(modelsProblem = "Its models couldn't be read: no answer.")
+        assertTrue(failed.checksAgain)
+        assertFalse(failed.copy(modelsProblem = null).checksAgain)
+        assertFalse(failed.copy(state = SignInState.SIGNED_OUT).checksAgain)
     }
 }

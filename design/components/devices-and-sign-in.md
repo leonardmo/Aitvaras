@@ -164,6 +164,11 @@ first step:
    this Mac (the code field opens). When the device couldn't tell whether the
    account is signed in, the line says why and Try Again checks again;
    "Checking…" shows only while a check runs. Signed in is the row's usual state.
+4. When a signed-in account's models couldn't be read, the line says so with the
+   reason ("Its models couldn't be read: the CLI exited.") and Try Again reads
+   them again. On the Mac it stands beside "Signed in"; on Android the reason
+   takes that line's place. The line goes when a read works. An account that
+   isn't signed in only says that.
 
 **No history.** The row shows the sign-in in progress or why the last one
 failed. One that was cancelled or worked leaves nothing behind.

@@ -59,6 +59,21 @@ pub fn active(conn: &Connection) -> Result<Vec<Account>, StoreError> {
     Ok(accounts)
 }
 
+/// The account that stands for `kind` where only the agent is named: its
+/// oldest one in use. `kind` itself where none was ever set up, as with a
+/// launcher the app brings; `None` when all of them were removed.
+pub fn main(conn: &Connection, kind: &str) -> Result<Option<String>, StoreError> {
+    if let Some(account) = active(conn)?.into_iter().find(|a| a.kind == kind) {
+        return Ok(Some(account.id));
+    }
+    let known: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM agent_accounts WHERE kind = ?1)",
+        [kind],
+        |row| row.get(0),
+    )?;
+    Ok((!known).then(|| kind.to_owned()))
+}
+
 /// One account, also a removed one: its chats still name it.
 pub fn get(conn: &Connection, id: &str) -> Result<Option<Account>, StoreError> {
     Ok(conn
@@ -169,7 +184,7 @@ pub fn rename(ctx: &mut WriteCtx<'_>, id: &str, name: &str) -> Result<(), StoreE
 }
 
 /// Takes the account out of use. Its row stays, so its chats keep their
-/// name and nobody gets its id.
+/// name and nobody gets its id. The models it listed go with it.
 pub fn remove(ctx: &mut WriteCtx<'_>, id: &str) -> Result<(), StoreError> {
     let mut chats = ctx
         .conn()
@@ -190,6 +205,8 @@ pub fn remove(ctx: &mut WriteCtx<'_>, id: &str) -> Result<(), StoreError> {
     if changed == 0 {
         return Err(StoreError::NotFound("account"));
     }
+    ctx.conn()
+        .execute("DELETE FROM agent_models WHERE agent = ?1", [id])?;
     ctx.changed(Change::Agents);
     Ok(())
 }

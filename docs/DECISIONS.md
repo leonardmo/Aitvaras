@@ -722,6 +722,10 @@ command comes with something they can judge.
   project folder inside a denied one (General's, inside the state folder)
   is carved out of it, and the rest stays denied; a denied path inside a
   project (`~/.ssh` when the project is the home folder) stays denied.
+  On macOS the denied folders above a carved-out one can be looked up
+  themselves (that they exist, their size and dates), never listed, and
+  nothing else in them: Codex looks up its home from the top and doesn't
+  start otherwise, so no additional account of it ran (#658).
   A registry's file is denied only if the tool's builds go on without it.
   Not denied, because an agent's build would fail: Maven's
   `~/.m2/settings.xml` and Yarn's `~/.yarnrc.yml` (#261). Nor are the files

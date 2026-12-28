@@ -161,7 +161,9 @@ struct AgentOption: Identifiable, Equatable {
         options.first { $0.id == account ?? agent.backend } ?? options.first { $0.agent == agent } ?? options.first
     }
 
-    /// The accounts of `agents` where they are known, else one row each.
+    /// The accounts of `agents` where they are known, else one row each. An
+    /// account offers only what its own CLI listed: another one's models may
+    /// not exist on it, and the core checks a choice against its list.
     static func all(
         _ agents: [ChatAgent], accounts: [AgentAccount], models: [ChatAgent: [ChatModel]]
     ) -> [AgentOption] {
@@ -173,7 +175,7 @@ struct AgentOption: Identifiable, Equatable {
             return own.map { account in
                 AgentOption(
                     agent: agent, account: account.id == agent.backend ? nil : account.id, title: account.title,
-                    models: account.models.isEmpty ? models[agent] ?? [] : account.models)
+                    models: account.models)
             }
         }
     }
@@ -223,7 +225,7 @@ struct ModelChip: View {
         AgentOption.all(agents, accounts: picksAccount ? accounts : [], models: models)
     }
     private var current: [ChatModel] {
-        options.first { $0.id == choice.backend }?.models ?? models[choice.agent] ?? []
+        options.first { $0.id == choice.backend }?.models ?? (picksAccount && !accounts.isEmpty ? [] : models[choice.agent] ?? [])
     }
     private var unnamed: String { leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault }
     /// The chosen local model, as its server stands now.

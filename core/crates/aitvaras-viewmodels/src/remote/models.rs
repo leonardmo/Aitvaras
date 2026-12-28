@@ -41,8 +41,8 @@ pub(crate) fn is_agent(name: &str) -> bool {
 
 /// This device's [`PeerHost`] with what the core knows added to its
 /// report: the CLIs this device has, where the host names none (the Mac
-/// app; a server probes its own), and the stored model list of each one
-/// found.
+/// app; a server probes its own), and the model list of each one found:
+/// its main account's, as a phone's chat would start on it.
 #[derive(Debug)]
 pub(crate) struct ReportingHost {
     pub inner: Arc<dyn PeerHost>,
@@ -70,7 +70,7 @@ impl PeerHost for ReportingHost {
             let name = tool.name.clone();
             let stored = self
                 .store
-                .read(|conn| aitvaras_store::agent_models::get(conn, &name))
+                .read(|conn| crate::accounts::main_models(conn, &name))
                 .ok()
                 .flatten();
             if let Some(stored) = stored {

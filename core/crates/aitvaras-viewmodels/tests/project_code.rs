@@ -379,12 +379,30 @@ async fn a_git_project_comes_to_two_devices_added_at_once_and_the_password_to_no
         assert_eq!(git(folder, &["status", "--porcelain"]), "");
     }
 
-    // Logged where it ran, with who asked.
-    let log = server.log();
-    assert_eq!(log.len(), 1, "{log:?}");
-    assert!(log[0].contains("project.download_code") && log[0].contains("127.0.0.1"));
-    assert!(log[0].contains(&format!("request from device {}", &mac.id()[..12])));
-    assert_eq!(laptop.log().len(), 1);
+    // Logged where it ran, with who asked and where the code came from: the
+    // git host, or a device that came online in the moment it was asked for.
+    for (peer, asked_by) in [(server, Some(mac)), (laptop, None)] {
+        let mut log = peer.log();
+        log.retain(|entry| entry.contains("project.download_code"));
+        assert_eq!(log.len(), 1, "{}: {log:?}", peer.name);
+        let gave = |other: &&Peer| {
+            log[0].contains(&format!("Get the project's code from {}", other.name))
+                && other
+                    .log()
+                    .iter()
+                    .any(|entry| entry.contains("project.send_code") && entry.contains(peer.name))
+        };
+        assert!(
+            log[0].contains("Download the project's code from 127.0.0.1")
+                || peers.iter().any(|other| gave(&other)),
+            "{}: {log:?}",
+            peer.name
+        );
+        if let Some(by) = asked_by {
+            let request = format!("request from device {}", &by.id()[..12]);
+            assert!(log[0].contains(&request), "{log:?}");
+        }
+    }
     for peer in &peers {
         assert!(!peer.kept().contains("s3cret"));
     }

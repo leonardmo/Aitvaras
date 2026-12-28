@@ -41,7 +41,8 @@ pub fn pin_choice(
             return Ok((String::new(), String::new()));
         }
         return Err(ChatError::Invalid(format!(
-            "{} didn't list its models, so the chat uses its default.",
+            "{} hasn't listed its models on this device yet, so only its default model can be picked. \
+             The device's page says why, under Agents, and tries again.",
             agent_title(kind)
         )));
     }
@@ -175,7 +176,8 @@ impl ChatService {
     }
 
     /// Reads the CLI's list again when its version changed since the last
-    /// read, or always with `force`. A failed read keeps the last list.
+    /// read or that failed, or always with `force`. A failed read keeps the last list,
+    /// and why it failed.
     pub async fn refresh_models(
         &self,
         backend: impl Into<Backend> + Send,
@@ -214,6 +216,7 @@ impl ChatService {
         if !force
             && let (Some(stored), Some(version)) = (&stored, &version)
             && &stored.version == version
+            && stored.problem.is_empty()
         {
             return Ok(serde_json::from_str(&stored.models).unwrap_or_default());
         }
@@ -232,9 +235,16 @@ impl ChatService {
                 "Cannot check the models for this subchat.".into(),
             )),
             // The last list stays; the chip offers it until a read works.
-            Err(_) => Ok(stored
-                .and_then(|stored| serde_json::from_str(&stored.models).ok())
-                .unwrap_or_default()),
+            // The device's page says why it didn't.
+            Err(error) => {
+                let problem = error.to_string();
+                self.store
+                    .write(move |ctx| aitvaras_store::agent_models::failed(ctx, &name, &problem))
+                    .await?;
+                Ok(stored
+                    .and_then(|stored| serde_json::from_str(&stored.models).ok())
+                    .unwrap_or_default())
+            }
         }
     }
 

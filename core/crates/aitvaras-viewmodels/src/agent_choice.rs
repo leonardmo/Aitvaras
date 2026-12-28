@@ -203,6 +203,7 @@ mod tests {
             problem: None,
             version: None,
             models: vec![],
+            models_problem: None,
         };
         let first = account("claude", ChatAgent::ClaudeCode, "Private");
         let work = account("claude@a", ChatAgent::ClaudeCode, "Work");

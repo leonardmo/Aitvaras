@@ -9506,6 +9506,12 @@ data class AgentAccount (
      * The models it offers, once read.
      */
     var `models`: List<ChatModel>
+    , 
+    /**
+     * Why they couldn't be read the last time, in a sentence. Not while the
+     * account isn't signed in: that is the reason then.
+     */
+    var `modelsProblem`: kotlin.String?
     
 ){
     
@@ -9530,6 +9536,7 @@ public object FfiConverterTypeAgentAccount: FfiConverterRustBuffer<AgentAccount>
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceTypeChatModel.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -9541,7 +9548,8 @@ public object FfiConverterTypeAgentAccount: FfiConverterRustBuffer<AgentAccount>
             FfiConverterTypeSignInState.allocationSize(value.`state`) +
             FfiConverterOptionalString.allocationSize(value.`problem`) +
             FfiConverterOptionalString.allocationSize(value.`version`) +
-            FfiConverterSequenceTypeChatModel.allocationSize(value.`models`)
+            FfiConverterSequenceTypeChatModel.allocationSize(value.`models`) +
+            FfiConverterOptionalString.allocationSize(value.`modelsProblem`)
     )
 
     override fun write(value: AgentAccount, buf: ByteBuffer) {
@@ -9553,6 +9561,7 @@ public object FfiConverterTypeAgentAccount: FfiConverterRustBuffer<AgentAccount>
             FfiConverterOptionalString.write(value.`problem`, buf)
             FfiConverterOptionalString.write(value.`version`, buf)
             FfiConverterSequenceTypeChatModel.write(value.`models`, buf)
+            FfiConverterOptionalString.write(value.`modelsProblem`, buf)
     }
 }
 

@@ -170,6 +170,12 @@ chip says what they are); arrow keys and Return work in them.
     Claude Code update for Opus 6". It is there when another of the user's
     devices has a newer version of the same CLI that names a model this one
     doesn't list. One line per model, at most two; it can't be picked.
+- **An account offers only the models its own CLI listed.** The picker, the
+  check of a choice and what a paired device is told use that one list; another
+  account's, also a removed one's, never stands in for it. Where only an agent
+  is named (a project's default), it is the list of the agent's oldest account
+  in use. Without a list the only choice is **Default model**, the CLI's own;
+  why there is none stands on the device's page ("Signing in an agent").
 - **The Model chip names the account** where a device has several of one agent
   and the chat uses an additional one: "Opus 5.6 · Work", then the effort, both
   in secondary text. It is the name the user gave it, never "Claude Code
