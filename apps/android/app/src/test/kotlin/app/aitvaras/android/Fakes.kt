@@ -98,6 +98,12 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     var defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.ASK)
     val remembered = mutableListOf<Pair<String, String>>()
 
+    /** Each project put in the place of another. */
+    val moved = mutableListOf<Pair<String, String>>()
+    override suspend fun moveProject(projectId: String, target: String) {
+        moved += projectId to target
+    }
+
     /** The defaults take this long. */
     var defaultsWait: CompletableDeferred<Unit>? = null
     override suspend fun newChatDefaults(projectId: String) = defaults.also { defaultsWait?.await() }

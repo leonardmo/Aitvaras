@@ -14538,6 +14538,19 @@ data class ProposalLineView (
     var `mayRepeat`: kotlin.Boolean
     , 
     var `changes`: List<ProposalChangeView>
+    , 
+    /**
+     * The user turned it down, all of it or a server in it, and the agent
+     * hasn't made it again since: the row shows in the chat, with Allow
+     * Again until the user picked it.
+     */
+    var `turnedDown`: kotlin.Boolean = false 
+    , 
+    /**
+     * This call wasn't the one that made it: it was refused, because the
+     * user had turned the proposal down before.
+     */
+    var `refused`: kotlin.Boolean = false 
     
 ){
     
@@ -14559,6 +14572,8 @@ public object FfiConverterTypeProposalLineView: FfiConverterRustBuffer<ProposalL
             FfiConverterTypeProposalAnswer.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeProposalChangeView.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -14567,7 +14582,9 @@ public object FfiConverterTypeProposalLineView: FfiConverterRustBuffer<ProposalL
             FfiConverterUInt.allocationSize(value.`revision`) +
             FfiConverterTypeProposalAnswer.allocationSize(value.`answer`) +
             FfiConverterBoolean.allocationSize(value.`mayRepeat`) +
-            FfiConverterSequenceTypeProposalChangeView.allocationSize(value.`changes`)
+            FfiConverterSequenceTypeProposalChangeView.allocationSize(value.`changes`) +
+            FfiConverterBoolean.allocationSize(value.`turnedDown`) +
+            FfiConverterBoolean.allocationSize(value.`refused`)
     )
 
     override fun write(value: ProposalLineView, buf: ByteBuffer) {
@@ -14576,6 +14593,8 @@ public object FfiConverterTypeProposalLineView: FfiConverterRustBuffer<ProposalL
             FfiConverterTypeProposalAnswer.write(value.`answer`, buf)
             FfiConverterBoolean.write(value.`mayRepeat`, buf)
             FfiConverterSequenceTypeProposalChangeView.write(value.`changes`, buf)
+            FfiConverterBoolean.write(value.`turnedDown`, buf)
+            FfiConverterBoolean.write(value.`refused`, buf)
     }
 }
 

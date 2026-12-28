@@ -1144,6 +1144,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func moveChat(chatId: String, device: String, options: MoveOptions) async throws  -> MoveStarted
     
     /**
+     * Puts a project in the place of another, on every device. In General's
+     * place means right after it.
+     */
+    func moveProject(projectId: String, target: String) async throws 
+    
+    /**
      * Where this device answers its others ("Reachable on", "Port"), once
      * it connects to them.
      */
@@ -2818,6 +2824,26 @@ open func moveChat(chatId: String, device: String, options: MoveOptions)async th
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeMoveStarted_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Puts a project in the place of another, on every device. In General's
+     * place means right after it.
+     */
+open func moveProject(projectId: String, target: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_move_project(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterString.lower(target)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -8741,6 +8767,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat() != 50634) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_project() != 19951) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_network() != 46976) {

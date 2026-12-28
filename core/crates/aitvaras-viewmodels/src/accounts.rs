@@ -159,9 +159,7 @@ pub(crate) fn load(
             name: account.name,
             state: checked.state,
             problem: checked.problem,
-            version: read
-                .map(|read| read.version)
-                .filter(|version| !version.is_empty()),
+            version: read.and_then(|read| read.cli_version().map(str::to_owned)),
             models: models.into_iter().map(ChatModel::from).collect(),
             models_problem,
             id: account.id,

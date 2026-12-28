@@ -46,7 +46,8 @@ which row the panel is below (`below`).
 - Details: every call, also those with a warning (D30), the ones the reviewer
   would have stopped (D33) and those that use the memory; every message the
   agent writes before a later call, except the answer of a turn that is over
-  (it may still save a memory after it); answered cards; decided proposals; the
+  (it may still save a memory after it); answered cards; proposals the
+  user approved; the
   agent's steps once the turn is over; a request the Auto reviewer still
   judges, since it doesn't need the user.
 - The panel: the plan, the current call, the newest sentence.
@@ -296,8 +297,20 @@ Narration from a model is data, not instructions (D19).
 
 The Details button shows the turn's rows above the panel, as the chat draws
 them: each call with its state, its warning and its output on Show, the agent's
-messages between them, answered cards, and decided proposals with the answer. A
-declined proposal has "Allow Proposal Again" there. The panel stays where it is
+messages between them, answered cards, and approved proposals with the answer.
+A proposal the user turned down isn't among them: its line stays in the chat,
+above the panel, with **Allow Again** under it, so a no can always be taken
+back. An agent's call that was refused because of that no stays there too:
+
+| Line | Under it |
+|---|---|
+| "You declined: Language" | Allow Again |
+| "You declined a part: Language, New MCP server" (a server in it) | Allow Again |
+| "You rejected this earlier in this chat: Language" (the refused call) | Allow Again |
+| any of them, once allowed | "The agent can propose this again." |
+
+Once the agent proposed it again, they are details like the rest. Without a
+connection to the chat's device, and in a copy, there is no button. The panel stays where it is
 on screen, so the button stays under the pointer; pressing it again hides them.
 They are closed at first and open for one turn at a time by the user only.
 Find opens the one row it looks at.

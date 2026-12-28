@@ -255,6 +255,11 @@ extension AppSession {
         perform { try await $0.renameProject(projectId: project, name: name) }
     }
 
+    /// Puts a project in the place of another, on every device.
+    func moveProject(_ project: String, to target: String) {
+        perform { try await $0.moveProject(projectId: project, target: target) }
+    }
+
     /// On every device; `nil` lets Aitvaras pick.
     func setIcon(_ icon: AitvarasGlyph?, for project: String) {
         perform { try await $0.setProjectGlyph(projectId: project, glyph: icon?.rawValue) }

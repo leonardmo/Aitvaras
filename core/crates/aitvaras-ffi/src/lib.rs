@@ -1221,6 +1221,14 @@ impl AitvarasCore {
         .await
     }
 
+    /// Puts a project in the place of another, on every device. In General's
+    /// place means right after it.
+    pub async fn move_project(&self, project_id: String, target: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.move_project(&project_id, &target).await })
+            .await
+    }
+
     /// Sets the project's icon on every device; `None` lets Aitvaras pick.
     pub async fn set_project_glyph(
         &self,

@@ -259,8 +259,12 @@ pub struct Proposal {
     pub diff: Vec<Diff>,
     #[serde(default)]
     pub servers: Vec<ServerReview>,
+    /// The user let the agent make it once more.
     #[serde(default)]
     pub may_repeat: bool,
+    /// The agent did.
+    #[serde(default)]
+    pub repeated: bool,
 }
 
 impl Proposal {
@@ -270,6 +274,39 @@ impl Proposal {
             matches!(request, ChangeRequest::AddMcpServer {
                 name, transport: Transport::Http { headers, .. }, ..
             } if *name == server.name && headers.iter().any(|field| field.public_value.is_none()))
+        })
+    }
+
+    /// Whether the user turned it down, all of it or a server in it: it isn't
+    /// made again in this chat until they allow it.
+    pub fn turned_down(&self) -> bool {
+        match self.status {
+            Status::Pending => false,
+            Status::Rejected => true,
+            // With other changes in it, which stay.
+            Status::Approved => self.has_declined(),
+        }
+    }
+
+    /// Whether `requests` would bring back a server the user declined on its
+    /// card. What else was on that card may be there already, so the agent has
+    /// to propose the server without it. With or without a key it is the same
+    /// server: an approved card no longer names the fields for one.
+    fn brings_back(&self, requests: &[ChangeRequest]) -> bool {
+        let plain = |request: &ChangeRequest| {
+            let mut request = request.clone();
+            if let ChangeRequest::AddMcpServer { transport, .. } = &mut request {
+                transport.take_keys();
+            }
+            request
+        };
+        let declined = |name: &str| {
+            let mut servers = self.servers.iter();
+            servers.any(|server| server.name == name && server.check == ServerCheck::Declined)
+        };
+        self.requests.iter().any(|request| {
+            matches!(request, ChangeRequest::AddMcpServer { name, .. } if declined(name))
+                && requests.iter().any(|new| plain(new) == plain(request))
         })
     }
 
@@ -864,8 +901,8 @@ pub fn check_server(name: &str, transport: &mut Transport) -> Result<(), StoreEr
 
 /// A card for each server the user asked to see from their project's own
 /// list. Approving one works like any other proposal. Returns how many there
-/// are: a server this chat already turned down gets none. If none is left,
-/// it's refused, and the offer stays.
+/// are. One turned down earlier in this chat gets a new card: asking to see it
+/// is the user's word. If none is left, it's refused, and the offer stays.
 pub fn stage_listed(
     ctx: &mut WriteCtx<'_>,
     chat: ChatId,
@@ -1080,46 +1117,46 @@ fn stage_from(
         }
     }
     let diff = describe_batch(ctx.conn(), &requests)?;
-    if diff.iter().any(|change| !change.applicable) {
-        return Err(StoreError::Refused(
-            "One of the targets is unavailable or already exists.",
-        ));
-    }
+    let applicable = diff.iter().all(|change| change.applicable);
+    let unavailable = "One of the targets is unavailable or already exists.";
     let mut canonical: Vec<_> = requests
         .iter()
         .map(serde_json::to_string)
         .collect::<Result<_, _>>()?;
     canonical.sort_unstable();
     let request = serde_json::to_string(&canonical)?;
-    let mut prior = ctx.conn().prepare(
-        "SELECT proposal, request = ?3 FROM proposals WHERE chat = ?1 AND (turn = ?2 OR request = ?3)",
-    )?;
-    let matches = prior.query_map(params![chat.as_bytes().as_slice(), turn, request], |row| {
+    let mut prior = ctx
+        .conn()
+        .prepare("SELECT proposal, request = ?2 FROM proposals WHERE chat = ?1")?;
+    let matches = prior.query_map(params![chat.as_bytes().as_slice(), request], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
     })?;
+    // The user's own pick of a server from their list is their word for it.
+    let by_user = provenance.trigger == aitvaras_model::Trigger::User;
+    let mut used = Vec::new();
     for previous in matches {
         let (previous, same_request) = previous?;
-        let previous: Proposal = serde_json::from_str(&previous)?;
+        let mut previous: Proposal = serde_json::from_str(&previous)?;
+        let same_request = same_request || previous.brings_back(&requests);
         match previous.status {
-            Status::Pending if same_request => return Ok(previous.id),
-            Status::Rejected if same_request && !previous.may_repeat => {
-                return Err(StoreError::Refused(
-                    "This proposal was rejected in this chat.",
-                ));
-            }
-            // With other changes in it, which stay.
-            Status::Approved if same_request && previous.has_declined() => {
-                return Err(StoreError::Refused(
-                    "The user declined a server of this proposal in this chat.",
-                ));
+            Status::Pending if same_request && applicable => return Ok(previous.id),
+            _ if same_request && previous.turned_down() && !previous.may_repeat && !by_user => {
+                return Err(StoreError::TurnedDown(previous.id));
             }
             _ if previous.provenance.input.as_deref() == Some(turn) => {
                 return Err(StoreError::Refused("This turn already has a proposal."));
+            }
+            _ if same_request && previous.turned_down() && !previous.repeated => {
+                (previous.may_repeat, previous.repeated) = (true, true);
+                used.push(previous);
             }
             _ => {}
         }
     }
     drop(prior);
+    if !applicable {
+        return Err(StoreError::Refused(unavailable));
+    }
     if unresolved(ctx.conn(), chat)? >= MAX_UNRESOLVED {
         return Err(StoreError::Refused(
             "This chat already has ten pending proposals.",
@@ -1136,7 +1173,11 @@ fn stage_from(
         diff,
         servers: Vec::new(),
         may_repeat: false,
+        repeated: false,
     };
+    for previous in used {
+        save(ctx, &previous)?;
+    }
     ctx.conn().execute(
         "INSERT INTO proposals (id, chat, turn, request, proposal) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
@@ -1380,7 +1421,7 @@ pub fn decline(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, S
 pub fn allow_again(ctx: &mut WriteCtx<'_>, id: Uuid, revision: u32) -> Result<(), StoreError> {
     let mut proposal = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("proposal"))?;
     require_stable_chat(ctx.conn(), &proposal)?;
-    if proposal.status != Status::Rejected || proposal.revision != revision || proposal.may_repeat {
+    if !proposal.turned_down() || proposal.revision != revision || proposal.may_repeat {
         return Err(StoreError::Refused(
             "This proposal cannot be offered again.",
         ));

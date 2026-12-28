@@ -175,12 +175,31 @@ fn rejects_user_only_settings_and_repeated_rejected_proposals() {
     assert_eq!(decide(&store, id, 1, false).unwrap(), Decision::Rejected);
     let mut repeated = changes();
     repeated.reverse();
-    assert!(stage(&store, chat, "second", repeated.clone()).is_err());
+    // The agent hears that the user can allow it, and which one it is.
+    let refused = stage(&store, chat, "second", repeated.clone()).unwrap_err();
+    assert!(matches!(refused, StoreError::TurnedDown(of) if of == id));
+    assert!(refused.to_string().ends_with(&format!("Proposal ID: {id}")));
+    assert!(refused.to_string().contains("Allow Again"));
     assert!(stage(&store, chat, "second", vec![theme()]).is_ok());
     store
         .write_blocking(move |ctx| proposals::allow_again(ctx, id, 1))
         .unwrap();
-    assert!(stage(&store, chat, "third", repeated).is_ok());
+    // One click, one card: the next no counts again, and the old line is done.
+    let again = stage(&store, chat, "third", repeated.clone()).unwrap();
+    let old = store
+        .read(|conn| proposals::get(conn, id))
+        .unwrap()
+        .unwrap();
+    assert!(old.may_repeat && old.repeated);
+    assert_eq!(decide(&store, again, 1, false).unwrap(), Decision::Rejected);
+    let refused = stage(&store, chat, "fourth", repeated).unwrap_err();
+    assert!(matches!(refused, StoreError::TurnedDown(of) if of == again));
+    // Allowed once already.
+    assert!(
+        store
+            .write_blocking(move |ctx| proposals::allow_again(ctx, id, 1))
+            .is_err()
+    );
 }
 
 #[test]

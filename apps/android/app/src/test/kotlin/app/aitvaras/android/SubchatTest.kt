@@ -7,13 +7,16 @@ import app.aitvaras.android.ui.DockState
 import app.aitvaras.android.session.NewChat
 import uniffi.aitvaras_viewmodels.ProposalServerView
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.CardInputs
@@ -294,6 +297,46 @@ class SubchatTest {
         for (n in 0 until ChatSet.KEPT + 5) set.toggle("c$n")
         assertEquals(ChatSet.KEPT, set.ids.size)
         assertTrue("c0" !in set)
+    }
+
+    /** Held and moved, a heading changes places; held only, it opens the menu; a tap folds the box. */
+    @Test
+    fun projectsAreDraggedIntoAnotherOrder() {
+        val session = session(chat("a"))
+        fun project(id: String, name: String, general: Boolean = false) = ProjectRow(id, name, general, null, null, null, null, null)
+        phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(project("p", "General", true), project("x", "Garden"), project("y", "Thesis"), project("z", "Archive")))))
+        compose.setContent { CompositionLocalProvider(LocalDock provides DockState()) { ChatsScreen(session) } }
+        fun top(name: String) = compose.onNodeWithText(name).fetchSemanticsNode().positionInRoot.y
+        fun drag(name: String, onto: String) {
+            val by = top(onto) - top(name)
+            compose.onNodeWithText(name).performTouchInput {
+                down(center)
+                advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+                repeat(4) { moveBy(Offset(0f, by / 4)) }
+                up()
+            }
+            compose.waitForIdle()
+        }
+        drag("Garden", "Archive")
+        drag("Archive", "Garden")
+        drag("Thesis", "General")
+        assertEquals(listOf("x" to "z", "z" to "x", "y" to "p"), phone.moved)
+        drag("General", "Archive")
+        assertEquals("General stays first", 3, phone.moved.size)
+        compose.onNodeWithText("Project settings").assertExists()
+    }
+
+    @Test
+    fun aHeadingHeldOpensItsMenuWithMoveUpAndDown() {
+        val session = session(chat("a"))
+        fun project(id: String, name: String, general: Boolean = false) = ProjectRow(id, name, general, null, null, null, null, null)
+        phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(project("p", "General", true), project("x", "Garden"), project("y", "Thesis")))))
+        compose.setContent { CompositionLocalProvider(LocalDock provides DockState()) { ChatsScreen(session) } }
+        compose.onNodeWithText("Garden").performTouchInput { longClick() }
+        compose.onNodeWithText("Move up").assertDoesNotExist()
+        compose.onNodeWithText("Move down").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("x" to "y"), phone.moved)
     }
 
     /** While a parent moves, both devices list it: its subchats show once, and the list doesn't crash. */

@@ -360,6 +360,17 @@ pub struct ProposalLineView {
     /// The agent may make a rejected proposal again.
     pub may_repeat: bool,
     pub changes: Vec<ProposalChangeView>,
+    /// The user turned it down, all of it or a server in it, and the agent
+    /// hasn't made it again since: the row shows in the chat, with Allow
+    /// Again until the user picked it.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub turned_down: bool,
+    /// This call wasn't the one that made it: it was refused, because the
+    /// user had turned the proposal down before.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub refused: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -378,6 +389,7 @@ impl From<Proposal> for ProposalLineView {
             Status::Approved => ProposalAnswer::Approved,
             Status::Rejected => ProposalAnswer::Rejected,
         };
+        let turned_down = proposal.turned_down() && !proposal.repeated;
         let view = ProposalView::from(proposal);
         ProposalLineView {
             id: view.id,
@@ -385,6 +397,8 @@ impl From<Proposal> for ProposalLineView {
             answer,
             may_repeat: view.may_repeat,
             changes: view.changes,
+            turned_down,
+            refused: false,
         }
     }
 }

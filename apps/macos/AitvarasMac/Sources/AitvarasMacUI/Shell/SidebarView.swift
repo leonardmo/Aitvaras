@@ -79,6 +79,7 @@ struct SidebarView: View {
             delete: { chat in Task { await session.delete(chat) } },
             setGlyph: { session.setGlyph($1.rawValue, for: $0.chat.id, on: $0.place) },
             setIcon: { session.setIcon($1, for: $0.id) },
+            moveProject: { session.moveProject($0, to: $1) },
             moveTargets: { chat in
                 session.moveTargets(from: chat.place).map { ($0, session.name(of: $0)) }
             },
@@ -274,6 +275,8 @@ struct SidebarActions {
     var setGlyph: (PlacedChat, AitvarasGlyph) -> Void = { _, _ in }
     /// `nil` lets Aitvaras pick the project's icon.
     var setIcon: (ProjectRow, AitvarasGlyph?) -> Void = { _, _ in }
+    /// Puts a project in the place of another.
+    var moveProject: (_ project: String, _ target: String) -> Void = { _, _ in }
     /// Where a chat could move, and moving it there.
     var moveTargets: (PlacedChat) -> [(place: Place, name: String)] = { _ in [] }
     var move: (PlacedChat, Place) -> Void = { _, _ in }
@@ -311,6 +314,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     /// The project whose icon picker is open.
     @State private var choosingIcon: String?
     @State private var hovered: String?
+    @State private var order = ProjectOrder()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -360,7 +364,11 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     private var projectList: some View {
         ScrollView {
             LazyVStack(spacing: AitvarasTokens.Space.sm) {
-                ForEach(model.projects) { project in box { folder(project) } }
+                ForEach(model.projects) { project in
+                    box { folder(project) }
+                        .modifier(ProjectDropPlace(
+                            project: project.id, projects: model.projects.map(\.id), order: $order, move: actions.moveProject))
+                }
                 if !model.unfiledChats.isEmpty {
                     box {
                         Text("Without a project")
@@ -452,6 +460,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .onHover { inside in
             if inside { hovered = project.id } else if hovered == project.id { hovered = nil }
         }
+        .modifier(ProjectDrag(project: row, order: $order))
         .contextMenu { projectMenu(row) { choosingIcon = project.id } }
         .popover(isPresented: Binding(
             get: { choosingIcon == project.id }, set: { if !$0 { choosingIcon = nil } }
@@ -713,6 +722,12 @@ private struct ProjectMenu: View {
                 }
             }
             if !project.isGeneral {
+                Divider()
+                let places = ProjectOrder.neighbors(of: project.id, in: session.projects.rows)
+                Button("Move Up", systemImage: "arrow.up") { places.up.map { session.moveProject(project.id, to: $0) } }
+                    .disabled(places.up == nil)
+                Button("Move Down", systemImage: "arrow.down") { places.down.map { session.moveProject(project.id, to: $0) } }
+                    .disabled(places.down == nil)
                 Divider()
                 Button("Delete Project…", systemImage: "trash", role: .destructive, action: delete)
             }

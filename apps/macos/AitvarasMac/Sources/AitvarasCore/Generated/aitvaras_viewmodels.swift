@@ -12560,18 +12560,40 @@ public struct ProposalLineView: Equatable, Hashable {
      */
     public var mayRepeat: Bool
     public var changes: [ProposalChangeView]
+    /**
+     * The user turned it down, all of it or a server in it, and the agent
+     * hasn't made it again since: the row shows in the chat, with Allow
+     * Again until the user picked it.
+     */
+    public var turnedDown: Bool
+    /**
+     * This call wasn't the one that made it: it was refused, because the
+     * user had turned the proposal down before.
+     */
+    public var refused: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: String, revision: UInt32, answer: ProposalAnswer, 
         /**
          * The agent may make a rejected proposal again.
-         */mayRepeat: Bool, changes: [ProposalChangeView]) {
+         */mayRepeat: Bool, changes: [ProposalChangeView], 
+        /**
+         * The user turned it down, all of it or a server in it, and the agent
+         * hasn't made it again since: the row shows in the chat, with Allow
+         * Again until the user picked it.
+         */turnedDown: Bool = false, 
+        /**
+         * This call wasn't the one that made it: it was refused, because the
+         * user had turned the proposal down before.
+         */refused: Bool = false) {
         self.id = id
         self.revision = revision
         self.answer = answer
         self.mayRepeat = mayRepeat
         self.changes = changes
+        self.turnedDown = turnedDown
+        self.refused = refused
     }
 
     
@@ -12594,7 +12616,9 @@ public struct FfiConverterTypeProposalLineView: FfiConverterRustBuffer {
                 revision: FfiConverterUInt32.read(from: &buf), 
                 answer: FfiConverterTypeProposalAnswer.read(from: &buf), 
                 mayRepeat: FfiConverterBool.read(from: &buf), 
-                changes: FfiConverterSequenceTypeProposalChangeView.read(from: &buf)
+                changes: FfiConverterSequenceTypeProposalChangeView.read(from: &buf), 
+                turnedDown: FfiConverterBool.read(from: &buf), 
+                refused: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -12604,6 +12628,8 @@ public struct FfiConverterTypeProposalLineView: FfiConverterRustBuffer {
         FfiConverterTypeProposalAnswer.write(value.answer, into: &buf)
         FfiConverterBool.write(value.mayRepeat, into: &buf)
         FfiConverterSequenceTypeProposalChangeView.write(value.changes, into: &buf)
+        FfiConverterBool.write(value.turnedDown, into: &buf)
+        FfiConverterBool.write(value.refused, into: &buf)
     }
 }
 

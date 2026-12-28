@@ -27,9 +27,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +82,7 @@ import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.needsYouRow
 import app.aitvaras.android.ui.shortAge
 import app.aitvaras.tokens.AitvarasGlyph
+import app.aitvaras.android.ui.angled
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.DeviceLink
@@ -94,9 +97,18 @@ fun ChatsScreen(session: Session) {
     var menu by remember { mutableStateOf<ChatOnDevice?>(null) }
     var projectMenu by remember { mutableStateOf<String?>(null) }
     val notices = notices(session)
+    val list = rememberLazyListState()
+    val order = rememberProjectOrder(list)
+    val filed = folders.map { it.id }.filter { it.isNotEmpty() }
+    val general = session.projects.rows.firstOrNull { it.isGeneral }?.id
+    val line by remember(filed) { derivedStateOf { ProjectOrder.lineBelow(filed, order.dragged, order.target(filed)) } }
+    fun drop() {
+        val (moved, target) = (order.dragged ?: return) to (order.target(filed) ?: return)
+        session.act { session.core.moveProject(moved, target) }
+    }
     val nothing = session.devices.all { it.chats.hasLoaded || !it.isOnline } && folders.size <= 1 && folders.all { it.chats.isEmpty() }
     fun toggled(list: List<String>, id: String) = if (id in list) list - id else list + id
-    PlacePage("Chats", { IconAction(R.drawable.sym_search, "Search chats", onClick = session::startSearch) }) {
+    PlacePage("Chats", { IconAction(R.drawable.sym_search, "Search chats", onClick = session::startSearch) }, list) {
         items(notices, key = { "notice ${it.key}" }) { NoticeRow(it) }
         if (nothing) item(key = "empty") {
             EmptyState("No chats yet", "Press the dragon to start one, or start it on your Mac. It shows up on both.", Modifier.animateItem())
@@ -108,8 +120,11 @@ fun ChatsScreen(session: Session) {
                 listOf(ListedChat(node.row, fold)) + if (fold?.closed == true) emptyList() else node.subchats.map { ListedChat(it, below = true) }
             }
             val more = open && recent.size < all.size
-            item(key = "project ${folder.id}") {
-                FolderRow(folder, open, Modifier.animateItem().boxSlice(first = true, last = rows.isEmpty()), { session.startNewChat(folder.id) }, { projectMenu = folder.id }) {
+            item(key = ProjectOrder.headKey(folder.id)) {
+                val heading = if (folder.id.isEmpty()) Modifier else Modifier.projectHeading(folder.id, order, folder.id != general, { projectMenu = folder.id }, ::drop)
+                // Held, it goes where the finger is, without catching up.
+                val place = if (order.dragged == folder.id) Modifier.held(folder.id, order) else Modifier.animateItem()
+                FolderRow(folder, open, place.boxSlice(first = true, last = rows.isEmpty()), heading, { session.startNewChat(folder.id) }) {
                     closed = toggled(closed, folder.id)
                 }
             }
@@ -127,7 +142,11 @@ fun ChatsScreen(session: Session) {
                     contentAlignment = Alignment.CenterStart,
                 ) { Text(if (everyOne) "Show less" else "Show more", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
             }
-            item(key = "end ${folder.id}") { Spacer(Modifier.height(T.Space.sm)) }
+            item(key = "end ${folder.id}") {
+                Box(Modifier.fillMaxWidth().height(T.Space.sm), contentAlignment = Alignment.Center) {
+                    if (line == folder.id && folder.id.isNotEmpty()) Box(Modifier.fillMaxWidth().height(T.Space.xxs).clip(CircleShape).background(T.Color.Accent.primary().angled(100f)))
+                }
+            }
         }
         item(key = "new project") {
             Row(
@@ -175,12 +194,12 @@ private fun Modifier.boxSlice(first: Boolean = false, last: Boolean = false): Mo
 }
 
 @Composable
-private fun FolderRow(folder: ChatFolder, open: Boolean, modifier: Modifier, new: () -> Unit, menu: () -> Unit, toggle: () -> Unit) {
+private fun FolderRow(folder: ChatFolder, open: Boolean, modifier: Modifier, heading: Modifier, new: () -> Unit, toggle: () -> Unit) {
     val turn by animateFloatAsState(if (open) 90f else 0f, Motion.snappy(), label = "chevron")
     val filed = folder.id.isNotEmpty()
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg))
-            .combinedClickable(role = Role.Button, onLongClickLabel = if (filed) "Project menu" else null, onLongClick = if (filed) menu else null, onClick = toggle)
+            .clickable(role = Role.Button, onClick = toggle).then(heading)
             .semantics { stateDescription = if (open) "Open" else "Closed" }.heightIn(min = T.Control.touch).padding(start = T.Space.sm, end = T.Space.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {

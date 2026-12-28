@@ -2035,10 +2035,20 @@ fn inherited_git_variables_never_point_a_move_at_another_repository() {
         }
     }
     // Both in one message: a failed Move may have written there too.
-    let untouched = files(&other) == before;
+    let after = files(&other);
+    let paths: std::collections::BTreeSet<_> = before.keys().chain(after.keys()).collect();
+    let changed: Vec<_> = paths
+        .into_iter()
+        .filter(|path| before.get(*path) != after.get(*path))
+        .map(|path| {
+            let size =
+                |files: &std::collections::BTreeMap<_, Vec<u8>>| files.get(path).map(Vec::len);
+            (path, size(&before), size(&after))
+        })
+        .collect();
     assert!(
-        untouched && failed.is_empty(),
-        "untouched: {untouched}\n{failed}"
+        changed.is_empty() && failed.is_empty(),
+        "changed there (bytes before, after): {changed:?}\n{failed}"
     );
 }
 

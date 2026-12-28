@@ -199,15 +199,33 @@ final class ModelChoiceTests: XCTestCase {
         let choice = ModelChoice.pinned(agent: .codex, model: "gpt-x", effort: "high", in: [])
         XCTAssertEqual(choice, ModelChoice(agent: .codex, model: "", effort: ""))
         XCTAssertEqual(choice.title(in: []), "Codex, Default model")
+        XCTAssertEqual(choice.shown(in: []).name, "Codex", "the chip says who answers")
         XCTAssertFalse(choice.isRetired(in: []))
         XCTAssertNil(choice.sentModel, "the core takes the project's setting")
         XCTAssertNil(choice.sentEffort)
+    }
+
+    /// The same words as Android's `modelWords` (composer.md, "The Model chip
+    /// says who answers").
+    func testTheChipSaysWhoAnswers() {
+        var preset = list[0]
+        preset.isDefault = true
+        preset.defaultEffort = "low"
+        let models = [preset]
+        let unnamed = ModelChoice(agent: .claudeCode, model: "", effort: "").shown(in: models)
+        XCTAssertEqual(unnamed.name, preset.name)
+        XCTAssertEqual(unnamed.effort, "low")
+        XCTAssertEqual(ModelChoice(agent: .claudeCode, model: "", effort: "high").shown(in: models).effort, "high")
+        XCTAssertEqual(ModelChoice(agent: .claudeCode, model: preset.id, effort: "").shown(in: models).name, preset.name)
+        XCTAssertEqual(ModelChoice(agent: .claudeCode, model: "old-1", effort: "").shown(in: models).name, "old-1")
+        XCTAssertEqual(ModelChoice(agent: .pi, model: "", effort: "").shown(in: []).name, "Local models")
     }
 
     /// Another device starts an unpicked chat with its own project choice,
     /// which this Mac doesn't know, so the chip names no model.
     func testAnUnpickedChatOnAnotherDeviceNamesNoModel() {
         let choice = ModelChoice.forNewChat(agent: .claudeCode, picked: nil, projectDefault: nil, here: false, in: list)
+        XCTAssertEqual(choice.shown(in: list, leavesToDevice: true).name, "Claude Code")
         XCTAssertEqual(choice.title(in: list, unnamed: ModelChoice.deviceChoice), "Claude, Device's choice")
         XCTAssertNil(choice.sentModel)
         XCTAssertNil(choice.sentEffort)

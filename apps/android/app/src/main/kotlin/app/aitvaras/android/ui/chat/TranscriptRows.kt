@@ -385,15 +385,19 @@ fun toolSymbol(name: String): Int = when (name.lowercase().removePrefix("mcp__ai
     else -> R.drawable.sym_extension
 }
 
+/** What became of a proposal, or why a call for one was refused. */
+fun proposalAnswer(proposal: ProposalLineView) = when {
+    proposal.refused -> "You rejected this earlier in this chat"
+    proposal.answer == ProposalAnswer.WAITING -> "Proposed"
+    proposal.answer == ProposalAnswer.REJECTED -> "You declined"
+    proposal.turnedDown -> "You declined a part"
+    else -> "You accepted"
+}
+
 /** A configuration proposal in the turn's details: what became of it, and what it wanted to change on Show. */
 @Composable
 private fun ProposalLine(proposal: ProposalLineView, actions: RowActions, found: Boolean) {
-    val answer = when (proposal.answer) {
-        ProposalAnswer.WAITING -> "Proposed"
-        ProposalAnswer.APPROVED -> "You accepted"
-        ProposalAnswer.REJECTED -> "You declined"
-    }
-    val line = "$answer: " + proposal.changes.joinToString(", ") { it.label }.ifEmpty { "configuration changes" }
+    val line = "${proposalAnswer(proposal)}: " + proposal.changes.joinToString(", ") { it.label }.ifEmpty { "configuration changes" }
     Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         if (proposal.changes.isEmpty()) QuietLine(R.drawable.sym_tune, line, wraps = true)
         else Opens(R.drawable.sym_tune, line, found) {
@@ -402,9 +406,9 @@ private fun ProposalLine(proposal: ProposalLineView, actions: RowActions, found:
             )
         }
         val allow = actions.allowProposalAgain
-        if (proposal.answer != ProposalAnswer.REJECTED) return@Column
+        if (!proposal.turnedDown) return@Column
         if (proposal.mayRepeat) Text("The agent can propose this again.", Modifier.padding(start = INDENT), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-        else if (allow != null) AitvarasButton("Allow Proposal Again", Modifier.padding(start = INDENT), small = true) { allow(proposal.id, proposal.revision) }
+        else if (allow != null) AitvarasButton("Allow Again", Modifier.padding(start = INDENT), small = true) { allow(proposal.id, proposal.revision) }
     }
 }
 

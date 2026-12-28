@@ -152,6 +152,8 @@ pub(crate) mod field {
     /// an agent's pick on one device never beats the user's on another.
     pub const GLYPH: &str = "glyph";
     pub const GLYPH_PICKED: &str = "glyphPicked";
+    /// Where the user put a project among the others; none until they do.
+    pub const ORDER: &str = "order";
     pub const MESH_ID: &str = "meshId";
     pub const PAIRED_MS: &str = "pairedMs";
     pub const REVOKED_MS: &str = "revokedMs";
@@ -500,6 +502,55 @@ impl WriteCtx<'_> {
         Ok(())
     }
 
+    /// Puts a project in the place of `target`; the ones between shift by
+    /// one. General is always first, so in its place means right after it.
+    pub fn move_project(&mut self, id: ProjectId, target: ProjectId) -> Result<(), StoreError> {
+        if id == ProjectId::GENERAL {
+            return Err(StoreError::Refused("General stays first."));
+        }
+        let mut projects = ordered_projects(self.conn())?;
+        projects.retain(|(project, _)| project.id != ProjectId::GENERAL);
+        let place = |of: ProjectId| projects.iter().position(|(project, _)| project.id == of);
+        let from = place(id).ok_or(StoreError::NotFound("project"))?;
+        let to = match target {
+            ProjectId::GENERAL => 0,
+            target => place(target).ok_or(StoreError::NotFound("project"))?,
+        };
+        if from == to {
+            return Ok(());
+        }
+        let moved = projects.remove(from);
+        projects.insert(to, moved);
+        let at = |index: usize| projects.get(index).and_then(|(_, order)| *order);
+        let before = to.checked_sub(1).map_or(Some(0), at);
+        let after = match projects.get(to + 1) {
+            Some((_, order)) => *order,
+            None => before
+                .map(|before| before + 2 * ORDER_STEP)
+                .filter(|after| *after <= MAX_ORDER),
+        };
+        // Between its neighbors, so one write moves it. Without room, or next
+        // to one that has no place yet, all get a new one.
+        if let (Some(before), Some(after)) = (before, after)
+            && after.saturating_sub(before) >= 2
+        {
+            let order = before + (after - before) / 2;
+            self.local_op(EntityKind::Project, id.0, field::ORDER, order.into())?;
+            return Ok(());
+        }
+        let mut order = 0;
+        for (project, _) in projects {
+            order += ORDER_STEP;
+            self.local_op(
+                EntityKind::Project,
+                project.id.0,
+                field::ORDER,
+                order.into(),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Sets which devices keep mirrors of the project's chats.
     pub fn set_project_mirrors(
         &mut self,
@@ -652,8 +703,18 @@ pub fn active_grants(conn: &Connection) -> Result<Vec<Grant>, StoreError> {
     Ok(grants)
 }
 
-/// Live projects, sorted by name (case-insensitive), then ID.
+/// The room left between two projects, so that most moves write one field.
+const ORDER_STEP: u64 = 1 << 20;
+const MAX_ORDER: u64 = u32::MAX as u64 * ORDER_STEP;
+
+/// Live projects: General, then those the user put in order, then the others
+/// by name (case-insensitive).
 pub fn list_projects(conn: &Connection) -> Result<Vec<Project>, StoreError> {
+    let projects = ordered_projects(conn)?;
+    Ok(projects.into_iter().map(|(project, _)| project).collect())
+}
+
+fn ordered_projects(conn: &Connection) -> Result<Vec<(Project, Option<u64>)>, StoreError> {
     let mut projects = Vec::new();
     for (entity, fields) in entities(conn, EntityKind::Project)? {
         if field_value(&fields, field::DELETED) == Some(&Value::Bool(true)) {
@@ -667,17 +728,25 @@ pub fn list_projects(conn: &Connection) -> Result<Vec<Project>, StoreError> {
         let created_ms = field_value(&fields, field::CREATED_MS)
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        projects.push(Project {
+        // Another device may have written anything: a large one would leave
+        // no room behind it.
+        let order = field_value(&fields, field::ORDER)
+            .and_then(Value::as_u64)
+            .filter(|order| *order <= MAX_ORDER);
+        let project = Project {
             id: ProjectId(entity),
             name: name.to_owned(),
             created_ms,
-        });
+        };
+        projects.push((project, order));
     }
-    projects.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then(a.id.cmp(&b.id))
+    projects.sort_by_cached_key(|(project, order)| {
+        (
+            project.id != ProjectId::GENERAL,
+            order.unwrap_or(u64::MAX),
+            project.name.to_lowercase(),
+            project.id,
+        )
     });
     Ok(projects)
 }

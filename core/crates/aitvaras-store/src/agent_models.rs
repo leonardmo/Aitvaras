@@ -89,15 +89,45 @@ pub fn try_again(ctx: &mut WriteCtx<'_>) -> Result<bool, StoreError> {
 }
 
 /// The account was signed in: what its CLI said before is old, also a list it
-/// gave while signed out. The list stays until the next read, which
+/// gave while signed out, and what a read says that is still under way
+/// ([`is_from`]). The list stays until the next read, which
 /// [`Change::Agents`] starts.
 pub fn signed_in(ctx: &mut WriteCtx<'_>, agent: &str) -> Result<(), StoreError> {
+    if removed(ctx, agent)? {
+        return Ok(());
+    }
+    // No CLI has this version, so the next read asks.
+    let version = format!("{BEFORE}{}", ctx.ids().new_uuid());
+    let now = ctx.now_ms();
     ctx.conn().execute(
-        "UPDATE agent_models SET version = '', problem = '' WHERE agent = ?1",
-        [agent],
+        "INSERT INTO agent_models (agent, version, models, updated_ms) VALUES (?1, ?2, '[]', ?3) \
+         ON CONFLICT (agent) DO UPDATE SET version = excluded.version, problem = ''",
+        params![agent, version, now as i64],
     )?;
     ctx.changed(Change::Agents);
     Ok(())
+}
+
+/// Starts the version of a list from before a sign-in.
+const BEFORE: &str = "before ";
+
+impl AgentModels {
+    /// The CLI's version at the last read; none since a sign-in.
+    pub fn cli_version(&self) -> Option<&str> {
+        let version = self.version.as_str();
+        (!version.is_empty() && !version.starts_with(BEFORE)).then_some(version)
+    }
+}
+
+/// Whether what a read says still counts: `started` is what was stored when
+/// it began, and the account wasn't signed in since.
+pub fn is_from(
+    conn: &rusqlite::Connection,
+    agent: &str,
+    started: Option<&AgentModels>,
+) -> Result<bool, StoreError> {
+    let version = |stored: Option<&AgentModels>| stored.map(|stored| stored.version.clone());
+    Ok(version(get(conn, agent)?.as_ref()) == version(started))
 }
 
 pub fn get(conn: &rusqlite::Connection, agent: &str) -> Result<Option<AgentModels>, StoreError> {

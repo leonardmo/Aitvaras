@@ -4670,6 +4670,16 @@ async move {
         Ok(())
     }
 
+    /// Puts a project in the place of another, on every device. In General's
+    /// place means right after it.
+    pub async fn move_project(&self, project: &str, target: &str) -> Result<(), CoreError> {
+        let (project, target) = (project_id(project)?, project_id(target)?);
+        self.store
+            .write(move |ctx| ctx.move_project(project, target))
+            .await?;
+        Ok(())
+    }
+
     /// Sets the project's icon on every device; `None` lets Aitvaras pick.
     pub async fn set_project_glyph(
         &self,

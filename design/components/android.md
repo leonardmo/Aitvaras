@@ -140,7 +140,13 @@ The one entry for everything the user wants done.
   Copies don't count: what they say may have passed since. **New project** and
   the notice line are on the same ground.
   Until #555 it doesn't ask the core's `project_status`: the dot is at the
-  row's end, not at the icon, and the app has its own order.
+  row's end, not at the icon, and the app itself decides which status is the
+  most urgent.
+- **Order of the projects** as on the Mac (`shell-and-sidebar.md`, "The user's
+  order"): hold a heading and drag it onto another box. The heading follows the
+  finger, a line shows where it lands, and the list scrolls at its edges. Held
+  and let go without moving, it opens the menu, which has Move Up and Move Down
+  too.
 - **Rows** are `layout.rowHeightTouch` (56 dp): glyph with its state dot,
   title, below it one line, and the age. The line says what the chat is doing
   or wants ("Running the sync test 20 times", "Wants to run a command"); a

@@ -235,7 +235,8 @@ one version to maintain (#225).
   one's files and table of contents, but not change them, and not its
   memories or chats. It works in that direction only and stays until the user
   removes it on the project page. Links can be added there too. An agent can
-  ask only for its own project, and not again in a chat after a no. The
+  ask only for its own project, and not again in a chat after a no,
+  until the user picks Allow Again there. The
   link is about Aitvaras's own tools: which folders an agent's shell can
   open is up to the sandbox ([agents.md](agents.md)).
 - **Where:** the linked project's folder has to be on the device the chat

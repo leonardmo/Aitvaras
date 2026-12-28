@@ -3,8 +3,18 @@
 
 use aitvaras_agents::models::{ModelInfo, effort_for, newest, safe_value};
 
+use aitvaras_store::agent_models;
+
 use super::*;
 use crate::launcher::Offer;
+
+fn unchecked() -> ChatError {
+    ChatError::Invalid("Cannot check the models for this subchat.".into())
+}
+
+/// Why there is nothing to pick although the CLI answered, as the end of the
+/// sentence on the device's page.
+const NO_MODELS: &str = "the CLI named none";
 
 /// Where a chat's model stands against the CLI's current list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,7 +178,7 @@ impl ChatService {
         }
         let name = backend.name();
         let stored = self
-            .read(move |store| store.read(|conn| aitvaras_store::agent_models::get(conn, &name)))
+            .read(move |store| store.read(|conn| agent_models::get(conn, &name)))
             .await?;
         Ok(stored
             .and_then(|stored| serde_json::from_str(&stored.models).ok())
@@ -210,7 +220,7 @@ impl ChatService {
         let name = backend.name();
         let wanted = name.clone();
         let stored = self
-            .read(move |store| store.read(|conn| aitvaras_store::agent_models::get(conn, &wanted)))
+            .read(move |store| store.read(|conn| agent_models::get(conn, &wanted)))
             .await?;
         let version = self.launcher.cli_version(backend.kind).await;
         if !force
@@ -220,30 +230,47 @@ impl ChatService {
         {
             return Ok(serde_json::from_str(&stored.models).unwrap_or_default());
         }
-        match self.launcher.models(backend).await {
-            Ok(models) => {
+        let read = self.launcher.models(backend).await;
+        // It answered, but nothing can be picked: worth a reason and another
+        // try. A subchat only needs the answer.
+        let empty = read.as_ref().is_ok_and(Vec::is_empty);
+        let started = stored.clone();
+        match read {
+            Ok(models) if !empty => {
                 let json = serde_json::to_string(&models).map_err(StoreError::from)?;
                 let version = version.unwrap_or_default();
                 self.store
                     .write(move |ctx| {
-                        aitvaras_store::agent_models::save(ctx, &name, &version, &json)
+                        // Signed in meanwhile: another read follows.
+                        if !agent_models::is_from(ctx.conn(), &name, started.as_ref())? {
+                            return Ok(());
+                        }
+                        agent_models::save(ctx, &name, &version, &json)
                     })
                     .await?;
                 Ok(models)
             }
-            Err(_) if !allow_cached => Err(ChatError::Invalid(
-                "Cannot check the models for this subchat.".into(),
-            )),
+            Err(_) if !allow_cached => Err(unchecked()),
             // The last list stays; the chip offers it until a read works.
             // The device's page says why it didn't.
-            Err(error) => {
-                let problem = error.to_string();
+            read => {
+                let problem = read.map_or_else(|error| error.to_string(), |_| NO_MODELS.to_owned());
                 self.store
-                    .write(move |ctx| aitvaras_store::agent_models::failed(ctx, &name, &problem))
+                    .write(move |ctx| {
+                        if !agent_models::is_from(ctx.conn(), &name, started.as_ref())? {
+                            return Ok(());
+                        }
+                        agent_models::failed(ctx, &name, &problem)
+                    })
                     .await?;
-                Ok(stored
+                let list: Vec<ModelInfo> = stored
                     .and_then(|stored| serde_json::from_str(&stored.models).ok())
-                    .unwrap_or_default())
+                    .unwrap_or_default();
+                // The last list can name a model that is gone.
+                if !allow_cached && !list.is_empty() {
+                    return Err(unchecked());
+                }
+                Ok(list)
             }
         }
     }

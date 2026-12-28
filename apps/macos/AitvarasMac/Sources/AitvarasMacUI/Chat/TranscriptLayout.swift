@@ -528,8 +528,9 @@ enum TranscriptLayouts {
         let secondary = AitvarasTokens.Color.Text.secondary
         let changes = proposal.changes.map(\.label)
         let answer = switch proposal.answer {
+        case _ where proposal.refused: "You rejected this earlier in this chat"
         case .waiting: "Proposed"
-        case .approved: "You accepted"
+        case .approved: proposal.turnedDown ? "You declined a part" : "You accepted"
         case .rejected: "You declined"
         }
         var layout = line(QuietLine(
@@ -545,12 +546,12 @@ enum TranscriptLayouts {
                     "\(change.label)\nBefore: \(change.before)\nAfter: \(change.after)", color: secondary)))
             }
         }
-        if proposal.answer == .rejected {
+        if proposal.turnedDown {
             if proposal.mayRepeat {
                 layout.parts.append(.text(RowStyle.caption("The agent can propose this again.", color: secondary)))
             } else if let allow = actions.allowProposalAgain {
                 layout.parts.append(.buttons([
-                    RowButton(title: "Allow Proposal Again", kind: .normal) { allow(proposal.id, proposal.revision) }
+                    RowButton(title: "Allow Again", kind: .normal) { allow(proposal.id, proposal.revision) }
                 ]))
             }
         }

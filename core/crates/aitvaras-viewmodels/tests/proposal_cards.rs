@@ -7,6 +7,7 @@ mod common;
 use aitvaras_agents::{AgentEvent, ToolStatus, TurnOrigin, TurnOutcome};
 use aitvaras_model::settings::id::APPEARANCE_MODE;
 use aitvaras_model::{ChatId, ProjectId, Provenance, Trigger};
+use aitvaras_store::StoreError;
 use aitvaras_store::proposals::{self, ChangeRequest};
 use aitvaras_viewmodels::proposals::{ProposalAnswer, ProposalLineView};
 use aitvaras_viewmodels::{ChatAgent, ChatState, TranscriptItem, WindowRequest};
@@ -26,8 +27,17 @@ fn lines(window: &Transcript) -> Vec<Option<ProposalLineView>> {
         .collect()
 }
 
+/// Which calls are among the turn's details.
+fn details(window: &Transcript) -> Vec<bool> {
+    let calls = window
+        .rows
+        .iter()
+        .filter(|row| matches!(row.item, TranscriptItem::Tool { .. }));
+    calls.map(|row| row.details).collect()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_rejected_proposal_leaves_the_chat_and_stays_in_the_details() {
+async fn a_rejected_proposal_stays_as_a_line_that_can_allow_it_again() {
     let c = open_chats().await;
     let core = &c.h.core;
     let list = ChatsMirror::new();
@@ -95,8 +105,8 @@ async fn a_rejected_proposal_leaves_the_chat_and_stays_in_the_details() {
         })
         .await
         .unwrap();
-    // One call that made the proposal, one whose answer names none, and one
-    // that names another chat's.
+    // One call that made the proposal, one whose answer names none, one that
+    // names another chat's, and one refused because of an earlier no.
     for (call, output) in [
         ("c1", format!("It is in the chat. Proposal ID: {id}")),
         (
@@ -104,6 +114,7 @@ async fn a_rejected_proposal_leaves_the_chat_and_stays_in_the_details() {
             "This turn already has a proposal. Proposal ID: none".into(),
         ),
         ("c3", format!("Proposal ID: {foreign}")),
+        ("c4", StoreError::TurnedDown(id).to_string()),
     ] {
         agent.emit(AgentEvent::ToolStarted {
             call: call.into(),
@@ -112,7 +123,11 @@ async fn a_rejected_proposal_leaves_the_chat_and_stays_in_the_details() {
         });
         agent.emit(AgentEvent::ToolFinished {
             call: call.into(),
-            status: ToolStatus::Succeeded,
+            status: if call == "c4" {
+                ToolStatus::Failed
+            } else {
+                ToolStatus::Succeeded
+            },
             output: output.into(),
         });
     }
@@ -135,11 +150,12 @@ async fn a_rejected_proposal_leaves_the_chat_and_stays_in_the_details() {
     };
     mirror
         .deliveries
-        .until(|| answered(ProposalAnswer::Waiting) && lines(&mirror.window()).len() == 3)
+        .until(|| answered(ProposalAnswer::Waiting) && lines(&mirror.window()).len() == 4)
         .await;
     let window = mirror.window();
     assert_eq!(window.live.as_ref().unwrap().proposals.len(), 1);
-    assert_eq!(lines(&window)[1..], [None, None]);
+    assert_eq!(lines(&window)[1..3], [None, None]);
+    assert_eq!(details(&window), [true, true, true, true]);
 
     core.decide_proposal(&id.to_string(), 1, false, Vec::new())
         .await
@@ -155,7 +171,12 @@ async fn a_rejected_proposal_leaves_the_chat_and_stays_in_the_details() {
     assert!(window.live.as_ref().unwrap().proposals.is_empty());
     let line = lines(&window)[0].clone().unwrap();
     assert_eq!(line.changes[0].after, "dark");
-    assert!(!line.may_repeat);
+    assert!(!line.may_repeat && line.turned_down && !line.refused);
+    // The refused call says so itself, and both lines stay in the chat.
+    let refused = lines(&window)[3].clone().unwrap();
+    assert!(refused.refused && refused.turned_down);
+    assert_eq!((&refused.id, refused.revision), (&line.id, line.revision));
+    assert_eq!(details(&window), [false, true, true, false]);
 
     // A screen opened later, as after a restart, doesn't bring it back.
     let later = TranscriptMirror::new();
@@ -173,8 +194,30 @@ async fn a_rejected_proposal_leaves_the_chat_and_stays_in_the_details() {
         .until(|| {
             lines(&mirror.window())[0]
                 .as_ref()
-                .is_some_and(|line| line.may_repeat)
+                .is_some_and(|line| line.may_repeat && line.turned_down)
         })
+        .await;
+    // Once it is made again, the lines are details like the rest.
+    core.store()
+        .write(move |ctx| {
+            let provenance = Provenance {
+                chat: Some(chat_id),
+                input: Some("later".into()),
+                trigger: Trigger::Agent,
+                ..Provenance::default()
+            };
+            let change = ChangeRequest::Setting {
+                setting: APPEARANCE_MODE.into(),
+                value: json!("dark"),
+                project: None,
+            };
+            proposals::stage(ctx, chat_id, ProjectId::GENERAL, provenance, vec![change])
+        })
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| details(&mirror.window()) == [true, true, true, true])
         .await;
     core.shutdown().await;
 }

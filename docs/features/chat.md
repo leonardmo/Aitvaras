@@ -275,10 +275,11 @@ issues from that app that are still wanted.
     that runs the chat checks every choice against its own list again.
     Unless the user picks, a new chat there starts with that device's own
     choice (its project's model, or the last one picked there): the chip
-    says "Device's choice", and its menu has that row to go back to. While
+    names the agent, its tooltip says "Device's choice", and its menu has
+    that row to go back to. While
     the device is offline its chats' models can't be changed, and a model
     that is gone doesn't hold Send. A device on an older version reports
-    no lists; there the chip offers only "Device's choice", and a running
+    no lists; there the menu offers only "Device's choice", and a running
     chat's chip stays hidden.
   - **Mode:** Ask / Auto / Full access.
   - **How:** Plan today; goals and later ways of working go here.
