@@ -1225,6 +1225,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_project(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_network(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_new_chat_defaults(
@@ -1761,6 +1763,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_model_update_notes(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_move_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`options`: RustBufferMoveOptions.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_move_project(`ptr`: Long,`projectId`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_network(`ptr`: Long,
     ): Long
@@ -2504,6 +2508,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat() and 0xFFFF) != 50634) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_project() and 0xFFFF) != 19951) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_network() and 0xFFFF) != 46976) {
@@ -4185,6 +4192,12 @@ public interface AitvarasCoreInterface {
      * Moves a chat of this device to `device`.
      */
     suspend fun `moveChat`(`chatId`: kotlin.String, `device`: kotlin.String, `options`: MoveOptions): MoveStarted
+    
+    /**
+     * Puts a project in the place of another, on every device. In General's
+     * place means right after it.
+     */
+    suspend fun `moveProject`(`projectId`: kotlin.String, `target`: kotlin.String)
     
     /**
      * Where this device answers its others ("Reachable on", "Port"), once
@@ -6342,6 +6355,34 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeMoveStarted.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Puts a project in the place of another, on every device. In General's
+     * place means right after it.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `moveProject`(`projectId`: kotlin.String, `target`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_move_project(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`projectId`),
+        FfiConverterString.lower(`target`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )

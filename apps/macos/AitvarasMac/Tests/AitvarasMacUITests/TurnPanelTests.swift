@@ -732,11 +732,13 @@ final class TurnPanelTests: XCTestCase {
 
     // MARK: Proposals
 
-    private func proposal(_ answer: ProposalAnswer, mayRepeat: Bool = false) -> RowLayout {
+    private func proposal(
+        _ answer: ProposalAnswer, mayRepeat: Bool = false, turnedDown: Bool = false, refused: Bool = false
+    ) -> RowLayout {
         TranscriptLayouts.proposalLine(
             ProposalLineView(id: "p", revision: 2, answer: answer, mayRepeat: mayRepeat, changes: [
                 ProposalChangeView(label: "Language", before: "English", after: "German", warning: nil, connect: nil),
-            ]), actions: actions, expanded: false, toggle: {})
+            ], turnedDown: turnedDown, refused: refused), actions: actions, expanded: false, toggle: {})
     }
 
     private var allowed: [String] = []
@@ -746,15 +748,26 @@ final class TurnPanelTests: XCTestCase {
         return actions
     }
 
-    func testADecidedProposalKeepsItsAnswerInTheDetails() throws {
+    func testADecidedProposalKeepsItsAnswerAndANoCanBeTakenBack() throws {
         XCTAssertEqual(proposal(.approved).fields.first?.text.string, "You accepted: Language")
-        let declined = proposal(.rejected)
+        let declined = proposal(.rejected, turnedDown: true)
         XCTAssertEqual(declined.fields.first?.text.string, "You declined: Language")
         guard case .buttons(let buttons)? = declined.parts.last else { return XCTFail("no button") }
         buttons[0].action()
         XCTAssertEqual(allowed, ["p 2"])
-        XCTAssertEqual(proposal(.rejected, mayRepeat: true).parts.count, 2)
-        guard case .text? = proposal(.rejected, mayRepeat: true).parts.last else { return XCTFail("asked for already") }
+        let allowedAgain = proposal(.rejected, mayRepeat: true, turnedDown: true)
+        XCTAssertEqual(allowedAgain.parts.count, 2)
+        guard case .text? = allowedAgain.parts.last else { return XCTFail("asked for already") }
+        // The agent proposed it again since.
+        XCTAssertEqual(proposal(.rejected, mayRepeat: true).parts.count, 1)
+        // A server in it was declined, and a call that was refused.
+        for (layout, line) in [
+            (proposal(.approved, turnedDown: true), "You declined a part: Language"),
+            (proposal(.rejected, turnedDown: true, refused: true), "You rejected this earlier in this chat: Language"),
+        ] {
+            XCTAssertEqual(layout.fields.first?.text.string, line)
+            guard case .buttons? = layout.parts.last else { return XCTFail("no button") }
+        }
     }
 
     func testAnOpenProposalMarksTheChat() {

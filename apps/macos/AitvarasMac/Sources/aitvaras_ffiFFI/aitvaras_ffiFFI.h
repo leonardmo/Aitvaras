@@ -678,6 +678,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_model_update_notes(uint64_t 
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_move_chat(uint64_t ptr, RustBuffer chat_id, RustBuffer device, RustBuffer options
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_MOVE_PROJECT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_MOVE_PROJECT
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_move_project(uint64_t ptr, RustBuffer project_id, RustBuffer target
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_NETWORK
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_NETWORK
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_network(uint64_t ptr
@@ -2395,6 +2400,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_model_update_notes(voi
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_MOVE_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_MOVE_CHAT
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_MOVE_PROJECT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_MOVE_PROJECT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_project(void
     
 );
 #endif

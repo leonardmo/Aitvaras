@@ -58,6 +58,9 @@ impl From<StoreError> for CoreError {
         match error {
             StoreError::NotFound(what) => CoreError::not_found(what),
             StoreError::Invalid(message) => CoreError::Invalid { message },
+            StoreError::TurnedDown(_) => CoreError::Invalid {
+                message: "You turned this down earlier in this chat.".into(),
+            },
             StoreError::Refused(message) => CoreError::Invalid {
                 message: message.to_owned(),
             },

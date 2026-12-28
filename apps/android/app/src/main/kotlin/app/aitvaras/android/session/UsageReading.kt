@@ -86,7 +86,7 @@ class Usage(val agent: ChatAgent, val limits: List<UsageLimitView>, val capsule:
             val usage = device?.details?.usage?.firstOrNull { it.agent == agent && it.account == account } ?: return null
             if (usage.limits.isEmpty()) return null
             // A limit names its model in words, so the name helps as well as the id.
-            val name = if (model.isEmpty()) null else runCatching { device.core.agentModels(usage.agent) }.getOrNull()?.firstOrNull { it.id == model }?.name
+            val name = if (model.isEmpty()) null else device.models(usage.agent, usage.account).firstOrNull { it.id == model }?.name
             return Usage(usage.agent, usage.limits, capsuleLimits(usage.limits, listOfNotNull(model.ifEmpty { null }, name)))
         }
     }

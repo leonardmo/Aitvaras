@@ -139,6 +139,11 @@ The one entry for everything the user wants done.
   dot. The chats' glyphs start where the project's name does; then "Show more".
   Copies don't count: what they say may have passed since. **New project** and
   the notice line are on the same ground.
+- **Order of the projects** as on the Mac (`shell-and-sidebar.md`, "The user's
+  order"): hold a heading and drag it onto another box. The heading follows the
+  finger, a line shows where it lands, and the list scrolls at its edges. Held
+  and let go without moving, it opens the menu, which has Move Up and Move Down
+  too.
   Until #555 it doesn't ask the core's `project_status`: the dot is at the
   row's end, not at the icon, and the app has its own order.
 - **Rows** are `layout.rowHeightTouch` (56 dp): glyph with its state dot,

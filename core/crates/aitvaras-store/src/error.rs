@@ -16,6 +16,14 @@ pub enum StoreError {
     NotFound(&'static str),
     #[error("{0}")]
     Refused(&'static str),
+    /// The user said no to this proposal earlier in the chat. Worded for the
+    /// agent; its call's row keeps the ID and offers the user Allow Again.
+    #[error(
+        "The user turned this proposal down earlier in this chat. Don't send it again unless they \
+         allow it: Allow Again at this answer in the chat lets you propose it once more. \
+         Proposal ID: {0}"
+    )]
+    TurnedDown(uuid::Uuid),
     /// Input that fails validation, with the reason for the user.
     #[error("{0}")]
     Invalid(String),

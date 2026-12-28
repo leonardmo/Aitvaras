@@ -40,6 +40,7 @@ import uniffi.aitvaras_viewmodels.ApprovalsListener
 import uniffi.aitvaras_viewmodels.ApprovalsPatch
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.ChatsPatch
@@ -608,6 +609,17 @@ class PairedDevice(
         private set
 
     fun chat(id: String): ChatSummary? = chats.rows.firstOrNull { it.id == id }
+
+    /**
+     * What the CLI of a chat's [account] lists there, never another account's; [account] is null for the agent's main
+     * one. The agent's list where the device named no accounts.
+     */
+    fun models(agent: ChatAgent?, account: String?): List<ChatModel> {
+        val all = details?.accounts.orEmpty()
+        if (agent == null) return emptyList()
+        if (all.isEmpty()) return runCatching { core.agentModels(agent) }.getOrDefault(emptyList())
+        return all.firstOrNull { it.id == (account ?: agent.id) }?.models.orEmpty()
+    }
 
     /** The project as that device has it, with its folder there. */
     fun project(id: String): ProjectRow? = projects.rows.firstOrNull { it.id == id }

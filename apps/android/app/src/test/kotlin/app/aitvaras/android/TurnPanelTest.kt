@@ -45,6 +45,9 @@ import uniffi.aitvaras_viewmodels.Markdown
 import uniffi.aitvaras_viewmodels.MarkerTone
 import uniffi.aitvaras_viewmodels.MdBlock
 import uniffi.aitvaras_viewmodels.MdBlockKind
+import uniffi.aitvaras_viewmodels.ProposalAnswer
+import uniffi.aitvaras_viewmodels.ProposalChangeView
+import uniffi.aitvaras_viewmodels.ProposalLineView
 import uniffi.aitvaras_viewmodels.StuckKind
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TranscriptItem
@@ -97,6 +100,37 @@ class TurnPanelTest {
         assertTrue("above the summary", top("Go") < top("the call") && top("the call") < top("Watered.") && top("Watered.") < top("the answer"))
         compose.onNodeWithText("Details").performClick()
         compose.onAllNodesWithText("the call").assertCountEquals(0)
+    }
+
+    /** activity-panel.md, "Details": a no can always be taken back. */
+    @Test
+    fun aProposalTurnedDownKeepsAllowAgain() {
+        val allowed = mutableListOf<Pair<String, UInt>>()
+        val actions = object : RowActions by FollowTest.None {
+            override val allowProposalAgain: ((String, UInt) -> Unit)? = { id, revision -> allowed += id to revision }
+        }
+        fun line(answer: ProposalAnswer, turnedDown: Boolean = true, mayRepeat: Boolean = false, refused: Boolean = false) = TranscriptRow(1uL, TranscriptItem.Tool(
+            "aitvaras_propose_configuration", "", ToolRowState.SUCCEEDED, null, "", false, emptyList(),
+            proposal = ProposalLineView("p", 2u, answer, mayRepeat, listOf(ProposalChangeView("Language", "English", "German", null, null)), turnedDown, refused),
+        ))
+        var row by mutableStateOf(line(ProposalAnswer.REJECTED))
+        compose.setContent { AitvarasTheme(dark = false) { TranscriptRowView(row, { CardInputs() }, actions) } }
+        for ((shown, words) in listOf(
+            line(ProposalAnswer.REJECTED) to "You declined: Language",
+            line(ProposalAnswer.APPROVED) to "You declined a part: Language",
+            line(ProposalAnswer.REJECTED, refused = true) to "You rejected this earlier in this chat: Language",
+        )) {
+            row = shown
+            compose.onNodeWithText(words).assertExists()
+            compose.onNodeWithText("Allow Again").performClick()
+        }
+        assertEquals(List(3) { "p" to 2u }, allowed)
+        row = line(ProposalAnswer.REJECTED, mayRepeat = true)
+        compose.onNodeWithText("The agent can propose this again.").assertExists()
+        compose.onAllNodesWithText("Allow Again").assertCountEquals(0)
+        // Proposed again since: a detail like the rest.
+        row = line(ProposalAnswer.REJECTED, turnedDown = false, mayRepeat = true)
+        compose.onAllNodesWithText("The agent can propose this again.").assertCountEquals(0)
     }
 
     /** The pill still lies behind the open panel: a tap goes to what is seen. */

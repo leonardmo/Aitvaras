@@ -62,6 +62,12 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
    stays beside the name. Archived chats, and chats whose device can't be
    reached, count for neither: what those say may have passed since.
    Each box shows its recent chats, then "Show more".
+   **The user's order.** General is always first. The others can be dragged by
+   their heading onto another box, whose place they take: a line at that box's
+   edge shows where, and Escape or a drop elsewhere changes nothing. Move Up and
+   Move Down in the project's menu do the same without dragging. Projects never
+   put in order come after the others, by name. The order is the same on every
+   device and in every list of projects.
 4. **Bottom icon row:** Memory, Activity, spacer, appearance (sun/moon), New
    project, Settings. Plain icon buttons with tooltips. Every icon button in the sidebar, the
    header's two included, is `control.heightMd` with the same glyph size. Memory, Activity and

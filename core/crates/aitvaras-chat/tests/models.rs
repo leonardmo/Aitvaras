@@ -69,6 +69,61 @@ async fn the_list_is_read_again_only_when_the_cli_changed() {
     assert_eq!(s.service.agent_models(CLAUDE).await.unwrap().len(), 2);
 }
 
+/// A read that began before a sign-in says what the CLI offered signed out:
+/// it is dropped, whether something was stored before or not, and the next
+/// one asks again.
+#[tokio::test]
+async fn a_read_from_before_a_sign_in_is_dropped() {
+    for stored in [false, true] {
+        let launcher = launcher();
+        let s = setup(launcher.clone()).await;
+        if stored {
+            s.service.refresh_models(CLAUDE, false).await.unwrap();
+        }
+        let wait = Arc::new(tokio::sync::Notify::new());
+        *launcher.models_wait.lock().unwrap() = Some(wait.clone());
+        *launcher.models.lock().unwrap() = vec![model("signed-out-1", true, &[])];
+        let before = launcher.model_reads.load(Ordering::SeqCst);
+        let service = s.service.clone();
+        let read = tokio::spawn(async move { service.refresh_models(CLAUDE, true).await });
+        while launcher.model_reads.load(Ordering::SeqCst) == before {
+            tokio::task::yield_now().await;
+        }
+        s.store
+            .write(|ctx| aitvaras_store::agent_models::signed_in(ctx, "claude"))
+            .await
+            .unwrap();
+        *launcher.models_wait.lock().unwrap() = None;
+        *launcher.models.lock().unwrap() = vec![model("signed-in-1", true, &[])];
+        wait.notify_one();
+        read.await.unwrap().unwrap();
+        let listed = s.service.agent_models(CLAUDE).await.unwrap();
+        assert!(listed.iter().all(|model| model.id != "signed-out-1"));
+        // The same version of the CLI, and still it is asked.
+        let listed = s.service.refresh_models(CLAUDE, false).await.unwrap();
+        assert_eq!(listed[0].id, "signed-in-1", "stored before: {stored}");
+    }
+}
+
+/// An answer with nothing in it says why there is nothing to pick, and is
+/// asked for again.
+#[tokio::test]
+async fn an_empty_list_has_a_reason_and_is_read_again() {
+    let launcher = launcher();
+    let s = setup(launcher.clone()).await;
+    let full = std::mem::take(&mut *launcher.models.lock().unwrap());
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    let stored = || {
+        let get = |conn: &_| aitvaras_store::agent_models::get(conn, "claude");
+        s.store.read(get).unwrap().unwrap()
+    };
+    assert_eq!(stored().problem, "the CLI named none");
+    *launcher.models.lock().unwrap() = full;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    assert_eq!(stored().problem, "");
+    assert_eq!(s.service.agent_models(CLAUDE).await.unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn a_new_chat_runs_with_the_chosen_model_and_the_project_remembers_it() {
     let launcher = launcher();

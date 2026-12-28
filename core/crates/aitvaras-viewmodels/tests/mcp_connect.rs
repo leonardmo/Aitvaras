@@ -1791,7 +1791,7 @@ async fn only_the_declined_server_of_a_card_goes() {
         .await
         .unwrap();
     let again = s.stage_all("later", changes).await.unwrap_err();
-    assert!(again.to_string().contains("declined"), "{again}");
+    assert!(again.to_string().contains("turned this"), "{again}");
 }
 
 /// After a restart the card is still there and can be declined. The key goes

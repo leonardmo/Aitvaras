@@ -176,6 +176,14 @@ chip says what they are); arrow keys and Return work in them.
   is named (a project's default), it is the list of the agent's oldest account
   in use. Without a list the only choice is **Default model**, the CLI's own;
   why there is none stands on the device's page ("Signing in an agent").
+- **The Model chip says who answers,** the same in every app and in every place
+  that shows a chat's or a default's model: the glyph for where it runs
+  (`agent-identity.md`), then the model's name. When no model is named, it is
+  the name of the model the CLI calls its default, and where that isn't known
+  (no list, or another device picks), the agent's name: "Codex". Never only
+  "Default model" or "Device's choice", which don't say who answers; those
+  words stand in the picker and the tooltip. A local model not picked yet is
+  "Local models".
 - **The Model chip names the account** where a device has several of one agent
   and the chat uses an additional one: "Opus 5.6 · Work", then the effort, both
   in secondary text. It is the name the user gave it, never "Claude Code

@@ -102,9 +102,7 @@ fun Composer(session: Session, chat: OpenChat) {
         summary?.newerModel?.let { newer ->
             NewerModelNotice(
                 newer.name,
-                remember(device, summary.agent, summary.model) {
-                    summary.agent?.let { agent -> runCatching { device.core.agentModels(agent) }.getOrNull()?.firstOrNull { it.id == summary.model }?.name }
-                } ?: summary.model,
+                remember(device, device.details, summary.agent, summary.account, summary.model) { device.models(summary.agent, summary.account).firstOrNull { it.id == summary.model }?.name } ?: summary.model,
                 { session.act { device.core.setChatModel(chat.id, newer.id, summary.effort) } },
                 { session.act { device.core.keepChatModel(chat.id) } },
             )

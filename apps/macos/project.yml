@@ -82,6 +82,11 @@ targets:
         # Never installs on its own (D32); checks follow the setting.
         SUAllowsAutomaticUpdates: false
         SUEnableAutomaticChecks: false
+        # A project dragged in the sidebar (ProjectOrder).
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: app.aitvaras.project
+            UTTypeDescription: Aitvaras project
+            UTTypeConformsTo: [public.data]
         # Quits like ⌘Q on SIGTERM (QuitSignal), so make install-mac can
         # quit it without an Apple event.
         AitvarasQuitsOnSIGTERM: true

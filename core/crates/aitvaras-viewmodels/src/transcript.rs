@@ -394,8 +394,11 @@ pub struct TranscriptRow {
 
 impl TranscriptRow {
     fn placed(&mut self, placement: Option<&Placement>) {
-        self.details = placement.is_some_and(|place| place.details);
-        self.grouped = placement.is_some_and(|place| place.grouped);
+        // What the user turned down stays in the chat: it is where they can
+        // change their mind.
+        let stays = matches!(&self.item, TranscriptItem::Tool { proposal: Some(line), .. } if line.turned_down);
+        self.details = !stays && placement.is_some_and(|place| place.details);
+        self.grouped = !stays && placement.is_some_and(|place| place.grouped);
         self.activity = placement.and_then(|place| place.activity.clone());
     }
 }
@@ -779,6 +782,7 @@ impl Context<'_> {
         &self,
         tool: &str,
         input: &serde_json::Value,
+        state: ToolRowState,
         output: &str,
     ) -> Result<Option<ProposalLineView>, StoreError> {
         if self.mirror || !aitvaras_model::is_configuration_proposal_call(tool, input) {
@@ -796,7 +800,10 @@ impl Context<'_> {
                     .as_deref()
                     == Some(&self.chat)
             })
-            .map(Into::into))
+            .map(|proposal| ProposalLineView {
+                refused: state == ToolRowState::Failed,
+                ..proposal.into()
+            }))
     }
 
     fn item(&self, seq: u64, row: &Row) -> Result<TranscriptItem, StoreError> {
@@ -883,7 +890,7 @@ impl Context<'_> {
                         Vec::new()
                     },
                     label: label(name, state),
-                    proposal: self.proposal(name, input, full)?,
+                    proposal: self.proposal(name, input, state, full)?,
                 }
             }
             Row::Conversation { message: m } => {

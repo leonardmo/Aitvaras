@@ -94,6 +94,76 @@ fn projects_sort_by_name_and_deleted_ones_disappear() {
 }
 
 #[test]
+fn the_user_puts_projects_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let store = &peer.store;
+    let ids: std::collections::BTreeMap<&str, ProjectId> = store
+        .write_blocking(|ctx| {
+            ctx.ensure_general()?;
+            let mut ids = std::collections::BTreeMap::from([("General", ProjectId::GENERAL)]);
+            for name in ["Alpha", "beta", "gamma", "delta"] {
+                ids.insert(name, ctx.create_project(name)?.id);
+            }
+            Ok(ids)
+        })
+        .unwrap();
+    let names = || {
+        let projects = store.read(list_projects).unwrap();
+        projects.into_iter().map(|p| p.name).collect::<Vec<_>>()
+    };
+    let ops = || store.read(ops::all_ops).unwrap().len();
+    let put = |name: &str, target: &str| {
+        let (id, target) = (ids[name], ids[target]);
+        store.write_blocking(move |ctx| ctx.move_project(id, target))
+    };
+    assert_eq!(names(), ["General", "Alpha", "beta", "delta", "gamma"]);
+    // Down, then up, then to the front, each taking the other's place.
+    put("Alpha", "delta").unwrap();
+    assert_eq!(names(), ["General", "beta", "delta", "Alpha", "gamma"]);
+    let before = ops();
+    put("gamma", "delta").unwrap();
+    assert_eq!(names(), ["General", "beta", "gamma", "delta", "Alpha"]);
+    put("Alpha", "General").unwrap();
+    assert_eq!(names(), ["General", "Alpha", "beta", "gamma", "delta"]);
+    put("beta", "delta").unwrap();
+    assert_eq!(names(), ["General", "Alpha", "gamma", "delta", "beta"]);
+    assert_eq!(ops(), before + 3, "one write each once they are in order");
+    put("beta", "beta").unwrap();
+    assert_eq!(ops(), before + 3);
+    // Until there is no room left between two: then all get a new place.
+    for _ in 0..60 {
+        put("beta", "gamma").unwrap();
+        assert_eq!(names(), ["General", "Alpha", "beta", "gamma", "delta"]);
+        put("gamma", "beta").unwrap();
+        assert_eq!(names(), ["General", "Alpha", "gamma", "beta", "delta"]);
+    }
+
+    assert!(put("General", "Alpha").is_err());
+    let nobody = ProjectId(uuid::Uuid::from_u128(9));
+    let alpha = ids["Alpha"];
+    for (id, target) in [(nobody, alpha), (alpha, nobody)] {
+        let moved = store.write_blocking(move |ctx| ctx.move_project(id, target));
+        assert!(moved.is_err());
+    }
+    // A new one comes last until it is put somewhere.
+    let new = store
+        .write_blocking(|ctx| Ok(ctx.create_project("Aardvark")?.id))
+        .unwrap();
+    assert_eq!(
+        names(),
+        ["General", "Alpha", "gamma", "beta", "delta", "Aardvark"]
+    );
+    store
+        .write_blocking(move |ctx| ctx.move_project(new, alpha))
+        .unwrap();
+    assert_eq!(
+        names(),
+        ["General", "Aardvark", "Alpha", "gamma", "beta", "delta"]
+    );
+}
+
+#[test]
 fn grants_are_exact() {
     let dir = tempfile::tempdir().unwrap();
     let peer = open(dir.path(), 1);

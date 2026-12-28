@@ -385,6 +385,8 @@ pub struct FakeLauncher {
     pub version: Mutex<Option<String>>,
     /// Reading the list fails.
     pub models_fail: std::sync::atomic::AtomicBool,
+    /// Holds each read, after what it says is known, until it is told.
+    pub models_wait: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// How often the list was read.
     pub model_reads: std::sync::atomic::AtomicUsize,
     /// The model and effort each chat launch got.
@@ -556,7 +558,12 @@ impl Launcher for FakeLauncher {
         if self.models_fail.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(LaunchError::Failed("no answer".into()));
         }
-        Ok(self.models.lock().unwrap().clone())
+        let models = self.models.lock().unwrap().clone();
+        let wait = self.models_wait.lock().unwrap().clone();
+        if let Some(wait) = wait {
+            wait.notified().await;
+        }
+        Ok(models)
     }
 
     fn reviewer(

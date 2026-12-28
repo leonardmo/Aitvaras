@@ -74,6 +74,15 @@ async fn projects_arrive_sorted_as_small_patches() {
             .flatten()
             .all(|p| matches!(p, aitvaras_viewmodels::ProjectsPatch::Insert { .. }))
     );
+    // The user's order.
+    let ids: Vec<String> = {
+        let rows = mirror.rows.lock().unwrap();
+        rows.iter().map(|row| row.id.clone()).collect()
+    };
+    h.core.move_project(&ids[3], &ids[1]).await.unwrap();
+    let moved = ["General", "Thesis", "Archive", "garden"];
+    mirror.deliveries.until(|| mirror.names() == moved).await;
+    assert!(h.core.move_project(&ids[0], &ids[1]).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

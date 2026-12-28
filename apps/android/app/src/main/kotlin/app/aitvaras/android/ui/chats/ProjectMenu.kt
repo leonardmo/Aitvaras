@@ -46,6 +46,9 @@ fun ProjectMenu(session: Session, project: ProjectRow, close: () -> Unit) {
             MenuRow("New chat", R.drawable.sym_edit_square, onClick = go { session.startNewChat(project.id) })
             if (!project.isGeneral) MenuRow("Rename", R.drawable.sym_edit) { asking = ProjectAsking.Name }
             MenuRow("Choose icon", project.icon.drawable) { asking = ProjectAsking.Icon }
+            val (up, down) = ProjectOrder.neighbors(project.id, session.projects.rows)
+            if (up != null) MenuRow("Move up", R.drawable.sym_arrow_upward, onClick = go { session.act { session.core.moveProject(project.id, up) } })
+            if (down != null) MenuRow("Move down", R.drawable.sym_arrow_downward, onClick = go { session.act { session.core.moveProject(project.id, down) } })
             MenuRow("Project settings", R.drawable.sym_settings, onClick = go { session.projectActions.open(project.id) })
         }
     }

@@ -95,8 +95,9 @@ the cutoff stay. The activity log records how many entries were cleared.
 - **An open proposal is a card that needs the user** like any other in the
   chat: below the activity panel, counted with the others ("1 of 3"), and the
   chat says "Needs you". It stays after the turn until it's answered. Once
-  approved or rejected it is gone, on every device and after a restart; the
-  turn's details keep it with the answer. An approved one stays while a server
+  answered the card is gone, on every device and after a restart. The turn's
+  details keep an approved one with the answer; a rejected one stays in the
+  chat as a line with Allow Again ("Not repeated" below). An approved one stays while a server
   it added still has to be checked and turned on; until then the user can still
   decline that server ("Declining a server later").
 - **A card is always needed.** Full access never skips it. The agent goes on
@@ -109,8 +110,20 @@ the cutoff stay. The activity log records how many entries were cleared.
   - enter passwords, keys and other secrets
   - delete things permanently
   - use the local-only switch
-- **Not repeated:** a rejected proposal isn't made again in that chat unless
-  the user asks.
+- **Not repeated, never a dead end:** a rejected proposal isn't made again in
+  that chat until the user allows it.
+  - The rejected proposal stays in the chat as one line, "You declined: …", with
+    **Allow Again**.
+  - An agent that sends it again gets no card. Its call shows "You rejected this
+    earlier in this chat: …", also with Allow Again, and the agent is told that
+    the user can allow it there.
+  - Only the user's click lifts it, on any of their devices; no agent's tool
+    does. One click allows one new card. After it the line says that the agent can
+    propose this again, until it does; then the line moves to the turn's details.
+  - The same goes for everything a proposal can hold (settings, links between
+    projects, servers) and for a proposal with a server the user declined later.
+    A server the user picks from their project's own list gets its card also after
+    a no: picking it is the user's word.
 - **Approve applies, Reject records.** Both are logged with provenance.
   Approving a connection starts its sign-in, and the agent never sees
   credentials.
@@ -136,8 +149,8 @@ The gateway offers `aitvaras_read_settings` and
 `aitvaras_propose_configuration`. A proposal belongs to one turn on the
 chat's owning device. It stays in the chat after the turn ends. Repeated
 identical drafts reuse their pending card. An identical rejected draft is
-refused in that chat. "Allow Proposal Again", on the rejected proposal in the
-turn's details, lets the agent draft it once more.
+refused in that chat until the user picks Allow Again ("Not repeated, never a
+dead end" above).
 
 The native Approve action compares the stored old values in the same writer
 transaction that applies the batch. If a value changed, the card refreshes
@@ -229,8 +242,8 @@ is tracked in #123.
     one loses any.
   - For the agent it is a no like the first one: if nothing of the proposal is left,
     it counts as rejected and isn't made again in that chat, unless the user picks
-    Allow Proposal Again. With other changes in it, the details say which server
-    was declined.
+    Allow Again. With other changes in it, it isn't made again either; its line,
+    "You declined a part: …", has Allow Again and says which server was declined.
   - Only the user can do it, on any of their devices. No tool of an agent does. The
     activity log keeps it.
 - **Removing a server** in any way also removes its keys and sign-in from the secret

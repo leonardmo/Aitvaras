@@ -91,6 +91,16 @@ struct ModelChoice: Equatable {
         return effort.isEmpty ? info.defaultEffort ?? "" : effort
     }
 
+    /// What the chip shows (composer.md, "The Model chip says who answers"):
+    /// without a named model the one the CLI calls its default, else the
+    /// agent. `leavesToDevice`: another device picks, so no default is known.
+    func shown(in models: [ChatModel], leavesToDevice: Bool = false) -> (name: String, effort: String) {
+        guard model.isEmpty else { return (name(in: models), shownEffort(in: models)) }
+        let preset = leavesToDevice ? nil : models.first(where: \.isDefault)
+        let name = preset?.name ?? (agent == .pi ? "Local models" : agent.title)
+        return (name, effort.isEmpty ? preset?.defaultEffort ?? "" : effort)
+    }
+
     /// Agent, model and effort, for tooltips and VoiceOver. `account`: the
     /// agent with its account, where that is known.
     func title(in models: [ChatModel], unnamed: String = Self.cliDefault, account: String? = nil) -> String {
@@ -232,7 +242,7 @@ struct ModelChip: View {
     private var localModel: LocalModel? {
         choice.agent == .pi && !choice.model.isEmpty ? (local ?? LocalModels()).model(choice.model) : nil
     }
-    private var name: String { localModel?.name ?? choice.name(in: current, unnamed: unnamed) }
+    private var name: String { localModel?.name ?? choice.shown(in: current, leavesToDevice: leavesToDevice).name }
     private var retired: Bool { localModel.map { $0.state == .gone } ?? choice.isRetired(in: current) }
     private var symbol: String {
         if gone || retired || localModel?.state == .unreachable { return "exclamationmark.triangle" }
@@ -242,7 +252,7 @@ struct ModelChip: View {
     }
 
     var body: some View {
-        let effort = choice.shownEffort(in: current)
+        let effort = choice.shown(in: current, leavesToDevice: leavesToDevice).effort
         ChipPicker(chip: Chip(
             text: gone ? "Pick an agent" : retired ? "\(name) is \(localModel == nil ? "retired" : "gone")" : name,
             symbol: symbol,

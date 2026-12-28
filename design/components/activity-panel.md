@@ -296,8 +296,20 @@ Narration from a model is data, not instructions (D19).
 
 The Details button shows the turn's rows above the panel, as the chat draws
 them: each call with its state, its warning and its output on Show, the agent's
-messages between them, answered cards, and decided proposals with the answer. A
-declined proposal has "Allow Proposal Again" there. The panel stays where it is
+messages between them, answered cards, and approved proposals with the answer.
+A proposal the user turned down isn't among them: its line stays in the chat,
+above the panel, with **Allow Again** under it, so a no can always be taken
+back. An agent's call that was refused because of that no stays there too:
+
+| Line | Under it |
+|---|---|
+| "You declined: Language" | Allow Again |
+| "You declined a part: Language, New MCP server" (a server in it) | Allow Again |
+| "You rejected this earlier in this chat: Language" (the refused call) | Allow Again |
+| any of them, once allowed | "The agent can propose this again." |
+
+Once the agent proposed it again, they are details like the rest. Without a
+connection to the chat's device, and in a copy, there is no button. The panel stays where it is
 on screen, so the button stays under the pointer; pressing it again hides them.
 They are closed at first and open for one turn at a time by the user only.
 Find opens the one row it looks at.

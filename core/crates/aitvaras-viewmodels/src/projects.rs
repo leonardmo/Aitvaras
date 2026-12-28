@@ -1,5 +1,5 @@
 //! The project list (the sidebar's folders). General comes first; the
-//! others are sorted by name.
+//! others are in the user's order, then by name.
 
 use std::sync::Arc;
 
@@ -271,7 +271,7 @@ impl Screen for ProjectsScreen {
         previous: Option<&Vec<ProjectRow>>,
         _changes: &[Change],
     ) -> Result<(Vec<ProjectRow>, Vec<ProjectsPatch>), StoreError> {
-        let mut rows: Vec<ProjectRow> = store.read(|conn| {
+        let rows: Vec<ProjectRow> = store.read(|conn| {
             let minutes = u32::try_from(chats::full_access_ms(conn)? / 60_000).ok();
             ops::list_projects(conn)?
                 .iter()
@@ -297,8 +297,6 @@ impl Screen for ProjectsScreen {
                 })
                 .collect::<Result<_, StoreError>>()
         })?;
-        // Stable: the others keep their order by name.
-        rows.sort_by_key(|row| !row.is_general);
         let patches = match previous {
             None => vec![ProjectsPatch::Reset { rows: rows.clone() }],
             Some(previous) => keyed_diff(previous, &rows, |row| row.id.clone())
