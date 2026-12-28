@@ -567,7 +567,8 @@ impl Engine {
         let left_outside = !scoped_grant
             && call.chat_mode
             && provenance.chat.is_some_and(|chat| self.left_outside(chat));
-        if !definition.risk.is_effect() && !definition.always_asks && !left_outside {
+        let is_effect = definition.risk.is_effect();
+        if !is_effect && !tool.is_logged() && !definition.always_asks && !left_outside {
             // Reads run and aren't logged as effects. A chat's reads are
             // counted per turn and tool instead, so the log stays small
             // (D14).
@@ -621,7 +622,7 @@ impl Engine {
             asks_in_full_access
         } else {
             // What the caller itself has a scope for runs in every mode.
-            definition.always_asks || ((stricter || left_outside) && !scoped_grant)
+            definition.always_asks || (((stricter && is_effect) || left_outside) && !scoped_grant)
         };
 
         let hash = definition.hash();

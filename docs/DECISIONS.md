@@ -1552,8 +1552,11 @@ the project's remote (D31, "Git that needs more than the sandbox").
 - **The project's own repository needs no card.** Both tools only read (D14).
   Aitvaras notes the project's remote before the first agent runs there. If the
   remote changes later, the user confirms it once, for the whole project.
-- **A fetch counts as a read.** It adds objects and moves `origin/…`, nothing the
-  user or an agent works on, so it has no card and no entry in the activity log.
+- **A fetch runs like a read, and is logged.** It adds objects and moves
+  `origin/…`, nothing the user or an agent works on, so it has no card in any mode
+  and no reviewer. Each one, a failed one too, is an entry in the activity log
+  (D14) with the repository, chat and agent. Reading GitHub changes nothing and
+  isn't logged.
 - **Another repository asks once per chat.**
 - **All of it is outside text (D19),** also what the user wrote on GitHub.
 - **GitHub only for now.** Other forges come through the same tools later.

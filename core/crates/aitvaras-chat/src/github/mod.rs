@@ -325,7 +325,22 @@ impl Call {
         Ok(())
     }
 
-    async fn fetch(&self) -> Result<String, ToolError> {
+    /// What the activity log says of a fetch: the project's noted remote,
+    /// the only one it fetches from outside Full access. There the result
+    /// names the address.
+    fn describe_fetch(&self) -> String {
+        let project = self.project;
+        let known = self
+            .shared
+            .store
+            .read(move |conn| repositories::remote(conn, project));
+        match known.ok().flatten().filter(|known| !known.is_empty()) {
+            Some(known) if !self.full_access() => format!("Fetch from {known}"),
+            _ => "Fetch from the project's remote".into(),
+        }
+    }
+
+    async fn fetch(&self) -> Result<ToolOutput, ToolError> {
         let address = self.own_remote().await?;
         let import = Import {
             sandbox: self.commands.sandbox.clone(),
@@ -333,9 +348,16 @@ impl Call {
         };
         let moved = git::fetch(&self.shared.git, &self.folder, &address, import)
             .await
-            .map_err(|error| failed(redact(&format!("Nothing was fetched: {error}."))))?;
+            .map_err(|error| {
+                failed(redact(&format!(
+                    "Nothing was fetched from {address}: {error}."
+                )))
+            })?;
         if moved.is_empty() {
-            return Ok("The remote's branches were up to date.".into());
+            return Ok(ToolOutput {
+                summary: "The remote's branches were up to date.".into(),
+                detail: Some(format!("From {address}: nothing new.")),
+            });
         }
         let short = |id: &str| id.get(..12).unwrap_or(id).to_owned();
         let mut out = format!("{RESULT_NOTE}\n\nThese branches of origin moved:");
@@ -347,7 +369,12 @@ impl Call {
         if moved.len() > 200 {
             out.push_str(&format!("\nand {} more", moved.len() - 200));
         }
-        Ok(clean(&out))
+        Ok(ToolOutput {
+            summary: clean(&out),
+            // For the log, so only what isn't the remote's own words: a
+            // branch can have any name.
+            detail: Some(format!("From {address}: branches moved: {}.", moved.len())),
+        })
     }
 
     /// The user said yes to `asked` on a card, or Full access did.
@@ -628,15 +655,16 @@ impl Tool for FetchTool {
     }
 
     fn describe(&self, _input: &Value) -> String {
-        self.1.title.clone()
+        self.0.describe_fetch()
+    }
+
+    /// It runs like a read and still changes the user's repository.
+    fn is_logged(&self) -> bool {
+        true
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
-        let summary = self.0.fetch().await?;
-        Ok(ToolOutput {
-            summary,
-            detail: None,
-        })
+        self.0.fetch().await
     }
 }
 

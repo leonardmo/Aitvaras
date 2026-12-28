@@ -273,6 +273,13 @@ pub trait Tool: Send + Sync + fmt::Debug {
         Screening::Usual
     }
 
+    /// Whether each call gets an entry in the activity log. True for a tool
+    /// that runs like a read, without a card, and still changes something
+    /// (`aitvaras_git_fetch`, D38). It never changes what the policy decides.
+    fn is_logged(&self) -> bool {
+        self.definition().risk.is_effect()
+    }
+
     /// Whether this call gets a card in Full access too, also when the user
     /// picks Full access while its card is already open (D14). Never false
     /// for a tool that always asks, unless it is one the mode itself runs.

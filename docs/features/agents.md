@@ -421,7 +421,9 @@ title generation, routine review, drafting a proposal, and the like.
     job logs, and searches issues. 36,000 bytes at a time (`start` continues); a
     log starts with its end. Each request is one `gh api` GET whose path the core
     builds, so an agent's input is a number, a listed word or a quoted search word.
-  - **`aitvaras_git_fetch`** updates `origin/…` and takes no input. No branch of the
+  - **`aitvaras_git_fetch`** updates `origin/…` and takes no input. It has no card and
+    is logged each time: the repository, how many branches moved or why it failed,
+    never a branch's name or git's own words. No branch of the
     user's, tag or file changes. A branch the remote deleted stays, unless a new
     one needs its name as a folder (`topic`, then `topic/x`). The fetch itself runs in a repository of
     Aitvaras's own that borrows the project's objects, so no setting, hook or link in

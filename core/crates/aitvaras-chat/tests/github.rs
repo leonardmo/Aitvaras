@@ -995,3 +995,108 @@ async fn an_ended_launch_reads_nothing_and_an_ask_is_a_card() {
     assert!(!w.store.read(allowed).unwrap());
     assert!(connect().await.is_err());
 }
+
+/// Each fetch is in the activity log, a failed one too, without a card and
+/// without anything the remote or git said. Reading GitHub isn't.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fetch_is_logged_with_its_repository_and_nothing_it_printed() {
+    let w = world(OWN).await;
+    let (remote, daemon) = remote(&w);
+    let token = format!("gho_{}", "a1B2".repeat(9));
+    remote.commit(&token, "one");
+    let address = remote.address.to_string();
+    sh(&w.repo, &["config", "remote.origin.url", &address]);
+    let (project, noted) = (w.project, address.clone());
+    w.store
+        .write(move |ctx| repositories::confirm(ctx, project, &noted))
+        .await
+        .unwrap();
+    let engine = aitvaras_policy::Engine::new(
+        w.store.clone(),
+        aitvaras_policy::ToolRegistry::new(),
+        aitvaras_testkit::RecordingNotifier::new(),
+    );
+    let fetch = GitHubTools::new(w.store.clone(), Git::new()).all()[1].clone();
+    let context = LaunchContext::new(
+        &w.spec(),
+        "claude",
+        Some(w.chat),
+        Some(w.project),
+        w.mode.subscribe(),
+    )
+    .with_commands(Some(w.commands()));
+    let invoke = async |id: u128, mode| {
+        let call = aitvaras_policy::ToolCall {
+            tool: GIT_FETCH_TOOL.into(),
+            input: json!({}),
+            project: Some(w.project),
+            provenance: aitvaras_model::Provenance {
+                chat: Some(w.chat),
+                agent: Some("claude".into()),
+                input: None,
+                device: None,
+                trigger: aitvaras_model::Trigger::Agent,
+            },
+            chat_mode: true,
+            mode,
+        };
+        let id = aitvaras_model::InvocationId(Uuid::from_u128(id));
+        let tool = fetch.for_launch(&context).unwrap();
+        engine.invoke_tool(id, tool, call).await.unwrap()
+    };
+    let log = || {
+        let all = |c: &_| aitvaras_store::activity::range(c, 1, u64::MAX >> 2);
+        w.store.read(all).unwrap()
+    };
+
+    // In Ask, the strictest mode.
+    let result = invoke(1, Mode::Ask).await;
+    assert!(
+        matches!(result, aitvaras_policy::CallResult::Succeeded(_)),
+        "{result:?}"
+    );
+    let entries = log();
+    assert_eq!(entries.len(), 1);
+    assert!(matches!(
+        entries[0].outcome,
+        aitvaras_model::Outcome::Succeeded { .. }
+    ));
+    assert_eq!(entries[0].summary, format!("Fetch from {address}"));
+    assert_eq!(
+        entries[0].detail,
+        Some(format!("From {address}: branches moved: 1."))
+    );
+    assert_eq!(entries[0].provenance.chat, Some(w.chat));
+    assert_eq!(entries[0].provenance.agent.as_deref(), Some("claude"));
+    assert_eq!(entries[0].project, Some(w.project));
+
+    // The server is gone.
+    drop(daemon);
+    let result = invoke(2, Mode::Auto).await;
+    assert!(
+        matches!(result, aitvaras_policy::CallResult::Failed(_)),
+        "{result:?}"
+    );
+    // The agent changed the remote.
+    sh(&w.repo, &["config", "remote.origin.url", OWN]);
+    invoke(3, Mode::Auto).await;
+    let entries = log();
+    assert_eq!(entries.len(), 3);
+    for failed in &entries[1..] {
+        assert!(
+            matches!(failed.outcome, aitvaras_model::Outcome::Failed { .. }),
+            "{failed:?}"
+        );
+        assert!(failed.summary.contains(&address));
+    }
+    assert!(!format!("{entries:?}").contains(&token));
+    assert!(
+        w.store
+            .read(aitvaras_store::approvals::pending)
+            .unwrap()
+            .is_empty()
+    );
+
+    assert!(!w.tool(GITHUB_TOOL).is_logged());
+    assert!(w.tool(GIT_FETCH_TOOL).is_logged());
+}
