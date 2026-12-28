@@ -353,7 +353,7 @@ pub(crate) fn fixed_mode(
 }
 
 /// The last accepted choice in this project, if any.
-fn last_choice(
+fn stored_choice(
     conn: &Connection,
     project: ProjectId,
     setting: &str,
@@ -369,11 +369,38 @@ fn last_choice(
     let Some(text) = text.filter(|text| choice_fits(def, text)) else {
         return Ok(None);
     };
-    // An account removed since is no choice any more.
-    if def.id == id::CHATS_AGENT && crate::accounts::get(conn, &text)?.is_some_and(|a| a.removed) {
-        return Ok(None);
-    }
     Ok(Some(text))
+}
+
+/// The removed account the project's last choice names, if it does.
+fn removed_choice(
+    conn: &Connection,
+    project: ProjectId,
+) -> Result<Option<crate::accounts::Account>, StoreError> {
+    let Some(agent) = stored_choice(conn, project, id::CHATS_AGENT)? else {
+        return Ok(None);
+    };
+    Ok(crate::accounts::get(conn, &agent)?.filter(|account| account.removed))
+}
+
+/// The last accepted choice in this project that still holds. An account
+/// removed since is no choice any more: its agent goes on with another
+/// account, and the model chosen with it, which that one may not have, is
+/// forgotten.
+fn last_choice(
+    conn: &Connection,
+    project: ProjectId,
+    setting: &str,
+) -> Result<Option<String>, StoreError> {
+    if [id::CHATS_AGENT, id::CHATS_MODEL].contains(&setting)
+        && let Some(gone) = removed_choice(conn, project)?
+    {
+        return match setting {
+            id::CHATS_AGENT => crate::accounts::main(conn, &gone.kind),
+            _ => Ok(None),
+        };
+    }
+    stored_choice(conn, project, setting)
 }
 
 /// Whether a project may remember `value`. Unlike the synced setting, a

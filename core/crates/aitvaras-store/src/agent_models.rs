@@ -54,13 +54,14 @@ pub fn save(
 }
 
 /// Keeps why a read failed. The list and its version stay, so the next read
-/// tries again.
+/// tries again. Only the first failure is announced: the announcement starts
+/// a read, and a reason that differs each time (a temporary folder's name)
+/// would keep the CLI starting.
 pub fn failed(ctx: &mut WriteCtx<'_>, agent: &str, problem: &str) -> Result<(), StoreError> {
-    if removed(ctx, agent)?
-        || get(ctx.conn(), agent)?.is_some_and(|stored| stored.problem == problem)
-    {
+    if removed(ctx, agent)? {
         return Ok(());
     }
+    let known = get(ctx.conn(), agent)?.is_some_and(|stored| !stored.problem.is_empty());
     let now = ctx.now_ms();
     ctx.conn().execute(
         "INSERT INTO agent_models (agent, version, models, updated_ms, problem) \
@@ -68,7 +69,9 @@ pub fn failed(ctx: &mut WriteCtx<'_>, agent: &str, problem: &str) -> Result<(), 
          ON CONFLICT (agent) DO UPDATE SET problem = excluded.problem",
         params![agent, now as i64, problem],
     )?;
-    ctx.changed(Change::Agents);
+    if !known {
+        ctx.changed(Change::Agents);
+    }
     Ok(())
 }
 

@@ -162,7 +162,8 @@ async fn names_and_ids_are_checked() {
 }
 
 /// A project remembers the account last used there, on this device only:
-/// the synced setting never names one, and a removed account is forgotten.
+/// the synced setting never names one, and a removed account is
+/// forgotten, its agent only with the last account.
 #[tokio::test]
 async fn a_project_remembers_an_account_until_it_is_removed() {
     use aitvaras_model::ProjectId;
@@ -199,6 +200,11 @@ async fn a_project_remembers_an_account_until_it_is_removed() {
     assert!(!def.accepts(&serde_json::json!("codex@b2")));
     store
         .write(|ctx| accounts::remove(ctx, "codex@b2"))
+        .await
+        .unwrap();
+    assert_eq!(agent(), "codex", "the same agent's other account");
+    store
+        .write(|ctx| accounts::remove(ctx, "codex"))
         .await
         .unwrap();
     assert_eq!(agent(), "claude");

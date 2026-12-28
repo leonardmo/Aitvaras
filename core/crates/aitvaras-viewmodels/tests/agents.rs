@@ -5,7 +5,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -668,4 +668,76 @@ async fn a_new_account_offers_its_own_models_after_another_was_removed() {
             d.start(&general, pick(), &model.id).await.unwrap();
         }
     }
+}
+
+/// A failed read starts one more, never one after the other, also where the
+/// reason names another folder each time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_list_is_not_read_in_a_loop() {
+    #[derive(Debug, Default)]
+    struct Varies(AtomicUsize);
+    #[async_trait]
+    impl Launcher for Varies {
+        async fn launch(
+            &self,
+            _kind: AgentKind,
+            _cwd: &Path,
+            _start: SessionStart,
+            _mode: LaunchMode,
+        ) -> Result<Arc<dyn Agent>, LaunchError> {
+            Err(LaunchError::Failed("nothing runs here".into()))
+        }
+        async fn models(&self, backend: &Backend) -> Result<Vec<ModelInfo>, LaunchError> {
+            if backend.kind != AgentKind::Codex {
+                return Ok(Vec::new());
+            }
+            let read = self.0.fetch_add(1, Ordering::SeqCst);
+            Err(LaunchError::Failed(format!("no folder at x-{read}")))
+        }
+    }
+    let reads = Arc::new(Varies::default());
+    let d = device_with(&["codex"], None, Some(reads.clone())).await;
+    d.core.add_agent(ChatAgent::Codex, "", None).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let count = reads.0.load(Ordering::SeqCst);
+    assert!((1..8).contains(&count), "{count} reads in a second");
+}
+
+/// The default's account was removed: new chats go on with that agent's other
+/// account, not with another agent set up before it, and without the model
+/// only the removed one had.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_chat_stays_with_its_agent_when_the_account_is_gone() {
+    let d = device_with(&["claude", "codex"], None, Some(Arc::new(Lists::default()))).await;
+    let general = ProjectId::GENERAL.to_string();
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "", None)
+        .await
+        .unwrap();
+    d.core.add_agent(ChatAgent::Codex, "", None).await.unwrap();
+    d.until("the lists", |v| {
+        (v.accounts.len() == 2 && v.accounts.iter().all(|a| !a.models.is_empty())).then_some(())
+    })
+    .await;
+    for (setting, value) in [("chats.agent", "codex"), ("chats.model", "first-b")] {
+        d.core
+            .remember_chat_choice(&general, setting, value)
+            .await
+            .unwrap();
+    }
+    let defaults = d.core.new_chat_defaults(&general).await.unwrap();
+    assert_eq!(
+        (defaults.agent, defaults.model),
+        ("codex".into(), "first-b".into())
+    );
+
+    d.core
+        .add_agent(ChatAgent::Codex, "Work", None)
+        .await
+        .unwrap();
+    d.core.remove_agent("codex", None).await.unwrap();
+    let defaults = d.core.new_chat_defaults(&general).await.unwrap();
+    assert_eq!(defaults.agent, "codex");
+    assert!(defaults.account.unwrap().starts_with("codex@"));
+    assert_eq!(defaults.model, "", "the other account may not have it");
 }
