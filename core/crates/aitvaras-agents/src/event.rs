@@ -285,6 +285,11 @@ pub enum AgentEvent {
         status: ToolStatus,
         output: Value,
     },
+    /// A call inside a subagent failed. No row shows it; it only says that
+    /// nobody waits for that call any more.
+    SubagentCallFailed {
+        call: String,
+    },
     Request {
         id: RequestId,
         call: Option<String>,

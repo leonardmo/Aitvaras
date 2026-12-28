@@ -168,6 +168,8 @@ pub enum CardState {
     /// The app ended while the card was pending; the call that waited for it
     /// no longer exists.
     Interrupted,
+    /// The agent stopped waiting for the answer, so the call never ran.
+    Expired,
 }
 
 impl CardState {
@@ -222,6 +224,8 @@ pub enum Outcome {
     Cancelled,
     /// The app ended while it waited for a decision; the tool didn't run.
     Interrupted,
+    /// The agent stopped waiting for the decision; the tool didn't run.
+    Expired,
 }
 
 impl Outcome {

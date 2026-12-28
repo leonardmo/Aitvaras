@@ -1,4 +1,5 @@
 use aitvaras_contain::Caught;
+use aitvaras_model::CardState;
 use aitvaras_policy::{DecisionError, PolicyError};
 use aitvaras_store::StoreError;
 
@@ -76,6 +77,9 @@ impl From<DecisionError> for CoreError {
     fn from(error: DecisionError) -> Self {
         match error {
             DecisionError::NotFound => CoreError::not_found("approval card"),
+            DecisionError::AlreadyDecided(CardState::Expired) => CoreError::AlreadyDecided {
+                message: "This expired: the agent stopped waiting for it. Nothing ran.".into(),
+            },
             DecisionError::AlreadyDecided(_) => CoreError::AlreadyDecided {
                 message: "This was already answered.".into(),
             },

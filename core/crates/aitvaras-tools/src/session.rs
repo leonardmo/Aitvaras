@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool as McpTool,
-    ToolAnnotations,
+    ListToolsResult, PaginatedRequestParams, RequestMetaObject, ServerCapabilities, ServerConfig,
+    Tool as McpTool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
@@ -211,6 +211,16 @@ impl Session {
     }
 }
 
+/// Claude Code's own id for the call, which its stream names too.
+const CLAUDE_CALL: &str = "claudecode/toolUseId";
+
+/// The agent's own id for a call, if the CLI sends one. It only ever finds a
+/// call of the same launch ([`crate::launch::LaunchRegistration::gave_up`]).
+fn agents_call(meta: &RequestMetaObject) -> Option<String> {
+    let id = meta.get(CLAUDE_CALL)?.as_str()?;
+    (id.len() <= 128).then(|| id.to_owned())
+}
+
 fn schema(value: Value) -> Arc<Map<String, Value>> {
     Arc::new(value.as_object().cloned().unwrap_or_default())
 }
@@ -326,20 +336,22 @@ impl ServerHandler for Session {
             )])
             .into());
         }
+        let cancelled = context.ct.child_token();
+        let _open = self
+            .launch
+            .open_call(agents_call(&context.meta), &cancelled);
         let result = match request.name.as_ref() {
             FIND_TOOLS => self.find(request.arguments.as_ref()).await,
             SET_TITLE => {
                 let input = request.arguments.map_or(Value::Null, Value::Object);
-                self.gateway
-                    .set_title(&self.launch, input, context.ct)
-                    .await
+                self.gateway.set_title(&self.launch, input, cancelled).await
             }
             RUN_OUTSIDE => {
-                self.run_outside(request.arguments.as_ref(), context.ct.clone())
+                self.run_outside(request.arguments.as_ref(), cancelled.clone())
                     .await
             }
             network::RUN_WITH_HOSTS => {
-                self.run_with_hosts(request.arguments.as_ref(), context.ct.clone())
+                self.run_with_hosts(request.arguments.as_ref(), cancelled.clone())
                     .await
             }
             CALL_TOOL => {
@@ -363,7 +375,7 @@ impl ServerHandler for Session {
                             }
                         };
                         self.gateway
-                            .call(&self.launch, &name, inner, context.ct.clone())
+                            .call(&self.launch, &name, inner, cancelled.clone())
                             .await
                     }
                     // Aitvaras's own tools aren't found either.
@@ -382,12 +394,12 @@ impl ServerHandler for Session {
                 match own {
                     Some(tool) => {
                         self.gateway
-                            .call_own(&self.launch, tool, request.arguments, context.ct.clone())
+                            .call_own(&self.launch, tool, request.arguments, cancelled.clone())
                             .await
                     }
                     None => {
                         self.gateway
-                            .call(&self.launch, name, request.arguments, context.ct.clone())
+                            .call(&self.launch, name, request.arguments, cancelled.clone())
                             .await
                     }
                 }

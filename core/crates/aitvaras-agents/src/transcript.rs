@@ -667,6 +667,7 @@ impl Transcript {
             | AgentEvent::InputsCarried { .. }
             | AgentEvent::RateLimit(_)
             | AgentEvent::Retrying { .. }
+            | AgentEvent::SubagentCallFailed { .. }
             | AgentEvent::Compacting { .. }
             | AgentEvent::Exited { .. } => {}
         }

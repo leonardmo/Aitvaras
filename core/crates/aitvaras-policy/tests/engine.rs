@@ -15,7 +15,7 @@ use aitvaras_model::{
     ToolDefinition, ToolError, ToolOutput,
 };
 use aitvaras_policy::{
-    CallResult, DecisionError, Engine, FullAccess, PolicyError, ToolCall, ToolRegistry,
+    CallResult, DecisionError, Engine, FullAccess, PolicyError, StopReason, ToolCall, ToolRegistry,
 };
 use aitvaras_store::activity;
 use aitvaras_store::approvals;
@@ -591,6 +591,40 @@ async fn a_dropped_call_stays_gone_when_its_cancel_fails() {
     assert_eq!(tool.runs(), 0);
 }
 
+/// The agent stopped waiting: the card has expired, whether the answer comes
+/// before the call is dropped or after, and the log says why nothing ran.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_the_agent_gave_up_expires() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    for (n, dropped_first) in [false, true].into_iter().enumerate() {
+        let id = s.invocation();
+        let watched = s
+            .engine
+            .watch_stop(id, Arc::new(|| Some(StopReason::GivenUp)));
+        let call = s.spawn(id, s.call("files.write"));
+        let card = s.pending_card().await;
+        if dropped_first {
+            call.abort();
+            assert!(call.await.is_err());
+        }
+        let answer = s.engine.approve(card.id, ApprovalScope::Project).await;
+        assert!(
+            matches!(
+                answer,
+                Err(DecisionError::AlreadyDecided(CardState::Expired))
+            ),
+            "{answer:?}"
+        );
+        assert_eq!(s.card(&card), CardState::Expired);
+        assert!(!s.granted(&card));
+        assert_eq!(s.entries().len(), n + 1);
+        assert_eq!(s.entries()[n].outcome, Outcome::Expired);
+        drop(watched);
+    }
+    assert_eq!(tool.runs(), 0);
+}
+
 /// A caller that stops a call by dropping it says so first (`watch_stop`).
 /// From then on an answer to the card comes too late, before the call is
 /// dropped too.
@@ -600,8 +634,14 @@ async fn a_call_its_caller_stopped_isnt_approved_any_more() {
     let s = setup(std::slice::from_ref(&tool)).await;
     let watch = |id, stopped: &Arc<AtomicBool>| {
         let stopped = stopped.clone();
-        s.engine
-            .watch_stop(id, Arc::new(move || stopped.load(Ordering::SeqCst)))
+        s.engine.watch_stop(
+            id,
+            Arc::new(move || {
+                stopped
+                    .load(Ordering::SeqCst)
+                    .then_some(StopReason::Stopped)
+            }),
+        )
     };
 
     // Watched but not stopped: an answer counts as always.

@@ -627,7 +627,9 @@ that of the project used last.
   - Nothing jumps, flashes or steals focus. Reduce Motion is respected. Look
     and behavior: `design/components/activity-panel.md`.
 - **Approval cards** show the full request and reason, with Allow once,
-  Always allow in this project, and Deny. They wait until answered (D14).
+  Always allow in this project, and Deny. They wait until answered (D14). If
+  the agent stopped waiting, the card goes and a line in the chat says that
+  it didn't run.
   Plans and questions from agents render as their own cards.
   For an agent's tool, Always allow covers that tool by name in the project
   (all of `claude.Bash`, say), not one command: CLIs don't describe their
