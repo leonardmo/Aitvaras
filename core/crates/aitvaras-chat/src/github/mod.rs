@@ -487,7 +487,7 @@ fn redact(text: &str) -> String {
         let word = &tail[..tail.find(|c| !in_word(c)).unwrap_or(tail.len())];
         out.push_str(&rest[..at]);
         // Also behind something else, as in `x_gho_…`.
-        let mut starts = word.match_indices("gh").map(|(at, _)| at);
+        let mut starts = word.match_indices('g').map(|(at, _)| at);
         match starts.find(|start| is_token(&word[*start..])) {
             Some(start) => {
                 out.push_str(&word[..start]);
@@ -689,19 +689,19 @@ mod tests {
     #[test]
     fn a_remote_is_the_same_only_where_it_leads_to_the_same_place() {
         let known = "https://github.com/alex/site.git";
+        let (scp, port) = (
+            format!("git@{HOST}:Alex/Site"),
+            format!("ssh://git@{HOST}:2222/alex/site.git"),
+        );
         for (known, now, is) in [
-            (known, &format!("git@{HOST}:Alex/Site"), true),
+            (known, scp.as_str(), true),
             (known, "https://github.com/alex/site", true),
             (known, "https://github.com/alex/other", false),
             (known, "https://github.example.com/alex/site", false),
             // Anyone on the way could change what arrives.
             (known, "http://github.com/alex/site.git", false),
             (known, "git://github.com/alex/site.git", false),
-            (
-                known,
-                &format!("ssh://git@{HOST}:2222/alex/site.git"),
-                false,
-            ),
+            (known, port.as_str(), false),
             (
                 "https://git.example.org/a/b",
                 "git@git.example.org:a/b.git",
