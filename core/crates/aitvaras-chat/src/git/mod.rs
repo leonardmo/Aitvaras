@@ -172,14 +172,19 @@ impl Repo {
         if rev.starts_with('-') {
             return None;
         }
-        self.read(
-            dir,
-            &["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")],
+        let mut command = self.command(dir);
+        // A missing object isn't fetched: the repository's settings say from
+        // where, and with which program.
+        command.env("GIT_NO_LAZY_FETCH", "1").args([
             "rev-parse",
-        )
-        .await
-        .ok()
-        .filter(|oid| object_id(oid))
+            "--verify",
+            "-q",
+            &format!("{rev}^{{commit}}"),
+        ]);
+        run(command, "rev-parse")
+            .await
+            .ok()
+            .filter(|oid| object_id(oid))
     }
 
     /// The branch checked out in `dir`, or `None` for a detached HEAD.

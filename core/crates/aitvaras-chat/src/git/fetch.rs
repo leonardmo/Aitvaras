@@ -168,6 +168,7 @@ impl Staging {
         let repo = git.open(folder).await?;
         let mut command = repo.command(folder);
         command
+            .env("GIT_NO_LAZY_FETCH", "1")
             .stdin(self.input("names", &asked)?)
             .args(["cat-file", "--batch-check=%(objectname)"]);
         let said = run(command, "cat-file").await.map_err(unquoted)?;

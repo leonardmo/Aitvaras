@@ -154,6 +154,8 @@ struct Request<'a> {
 pub enum Refused {
     /// The repository has no such thing, or the login may not see it.
     NotFound,
+    /// The user's plan doesn't have it, such as rules in a private repository.
+    NotInPlan,
     Other(String),
 }
 
@@ -164,6 +166,7 @@ impl Refused {
                 "GitHub doesn't show this. It doesn't exist, or the user's login may not see it."
                     .into()
             }
+            Refused::NotInPlan => "GitHub doesn't offer this in the user's plan.".into(),
             Refused::Other(why) => why,
         }
     }
@@ -357,6 +360,8 @@ fn why(code: Option<i32>, said: &str) -> Refused {
         return Refused::NotFound;
     } else if says(&["http 406"]) {
         "This is too long for GitHub to show. Fetch the branch and read it with git."
+    } else if says(&["http 403"]) && says(&["upgrade to github"]) {
+        return Refused::NotInPlan;
     } else if says(&["http 403", "saml", "sso"]) {
         "GitHub doesn't let the user's login do this."
     } else if says(&["http 422"]) {
@@ -450,6 +455,9 @@ mod tests {
             );
         }
         assert_eq!(why(Some(1), "gh: Not Found (HTTP 404)"), Refused::NotFound);
+        let plan = "gh: Upgrade to GitHub Pro or make this repository public to enable this \
+                    feature. (HTTP 403)";
+        assert_eq!(why(Some(1), plan), Refused::NotInPlan);
     }
 
     #[tokio::test]

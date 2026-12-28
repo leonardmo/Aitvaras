@@ -220,14 +220,21 @@ impl Reader<'_> {
         }
     }
 
-    /// The page of a post with this text on `n`: a review of `commit`, or a
-    /// comment. An error when it can't be told.
+    /// The page of the user's own post with this text on `n`: a review of
+    /// `commit` with these line comments (path and text), or a comment. An
+    /// error when it can't be told.
     pub async fn find_post(
         &self,
         n: u64,
         commit: Option<&str>,
         text: &str,
+        lines: &[(&str, &str)],
     ) -> Result<Option<String>, Refused> {
+        let user = self.json("user", &[]).await?;
+        let user = str_of(&user["login"]);
+        if user.is_empty() {
+            return Err(unreadable());
+        }
         let entries = if commit.is_some() {
             let path = self.repository.path(&format!("pulls/{n}/reviews"));
             let (reviews, more) = self.all(&path, "").await?;
@@ -249,14 +256,36 @@ impl Reader<'_> {
             }
             found
         };
-        let same = |entry: &&Value| {
-            str_of(&entry["body"]).replace("\r\n", "\n").trim() == text
-                && commit.is_none_or(|commit| entry["commit_id"] == commit)
+        let body = |entry: &Value| {
+            let body = str_of(&entry["body"]).replace("\r\n", "\n");
+            body.trim().to_owned()
         };
-        Ok(entries
-            .iter()
-            .rfind(same)
-            .map(|entry| line(&entry["html_url"])))
+        for entry in entries.iter().rev() {
+            let same = body(entry) == text
+                && str_of(&entry["user"]["login"]).eq_ignore_ascii_case(user)
+                && commit.is_none_or(|commit| entry["commit_id"] == commit);
+            if !same {
+                continue;
+            }
+            if commit.is_some() {
+                let id = entry["id"].as_u64().ok_or_else(unreadable)?;
+                let path = format!("pulls/{n}/reviews/{id}/comments");
+                let (there, more) = self.all(&self.repository.path(&path), "").await?;
+                let mut there: Vec<(String, String)> = (there.iter())
+                    .map(|one| (str_of(&one["path"]).to_owned(), body(one)))
+                    .collect();
+                let mut wanted: Vec<(String, String)> = (lines.iter())
+                    .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
+                    .collect();
+                there.sort();
+                wanted.sort();
+                if more || there != wanted {
+                    continue;
+                }
+            }
+            return Ok(Some(line(&entry["html_url"])));
+        }
+        Ok(None)
     }
 
     pub async fn default_branch(&self) -> Result<String, Refused> {
@@ -268,34 +297,37 @@ impl Reader<'_> {
     }
 
     /// Whether GitHub keeps `branch` from being changed directly, by branch
-    /// protection or a rule. One that isn't there yet can have rules, too.
-    pub async fn is_protected(&self, branch: &str) -> Result<bool, Refused> {
+    /// protection or a rule. One that isn't there yet can have rules, too;
+    /// without any it is `None`. The caller made sure that the login sees the
+    /// repository: otherwise GitHub says of everything that it isn't there.
+    pub async fn is_protected(&self, branch: &str) -> Result<Option<bool>, Refused> {
         let name = path_part(branch);
-        match self
+        let there = match self
             .json(&self.repository.path(&format!("branches/{name}")), &[])
             .await
         {
             Ok(answer) => match answer["protected"].as_bool() {
-                Some(true) => return Ok(true),
-                Some(false) => {}
+                Some(true) => return Ok(Some(true)),
+                Some(false) => Some(false),
                 None => return Err(unreadable()),
             },
-            Err(Refused::NotFound) => {}
+            Err(Refused::NotFound) => None,
             Err(refused) => return Err(refused),
-        }
+        };
         let rules = self.repository.path(&format!("rules/branches/{name}"));
         match self.json(&rules, &[("per_page", "100")]).await {
             Ok(rules) => {
                 let rules = rules.as_array().ok_or_else(unreadable)?;
-                Ok(rules.iter().any(|rule| {
+                let ruled = rules.iter().any(|rule| {
                     matches!(
                         str_of(&rule["type"]),
                         "update" | "pull_request" | "merge_queue"
                     )
-                }))
+                });
+                Ok(if ruled { Some(true) } else { there })
             }
             // Older servers have no rules.
-            Err(Refused::NotFound) => Ok(false),
+            Err(Refused::NotFound | Refused::NotInPlan) => Ok(there),
             Err(refused) => Err(refused),
         }
     }

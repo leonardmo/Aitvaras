@@ -370,6 +370,8 @@ const UNKNOWN: &str = "Aitvaras can't tell whether this branch is protected";
 enum Protected {
     No,
     Yes,
+    /// GitHub has no such branch, and no rule for one.
+    Absent,
     Unknown,
 }
 
@@ -456,8 +458,12 @@ impl Call {
             repository: repository.clone(),
             commit,
         };
-        if let Some(there) = self.already(&reader, &post).await? {
-            return Err(failed(there));
+        {
+            // Not while one is being sent: it would look as if it had failed.
+            let _one = self.shared.posting.lock().await;
+            if let Some(there) = self.already(&reader, &post).await? {
+                return Err(failed(there));
+            }
         }
         let mut why = Vec::new();
         if !self.is_own_repository(&post.repository) {
@@ -471,7 +477,7 @@ impl Call {
     }
 
     /// Words for the agent when this post is there already. An error when
-    /// nobody can tell.
+    /// nobody can tell. The caller holds `posting`.
     async fn already(&self, reader: &Reader<'_>, post: &Post) -> Result<Option<String>, ToolError> {
         let (chat, key) = (self.chat, post.key());
         let since = self.shared.store.now_ms().saturating_sub(SAME_POST_MS);
@@ -496,8 +502,12 @@ impl Call {
         )))
     }
 
-    /// Looks for a post whose answer never came, and keeps the outcome.
+    /// Looks for a post whose answer never came, and keeps the outcome. The
+    /// caller holds `posting`.
     async fn arrived(&self, reader: &Reader<'_>, post: &Post) -> Result<Option<String>, ToolError> {
+        let lines: Vec<(&str, &str)> = (post.asked.lines.iter())
+            .map(|line| (line.path.as_str(), line.text.as_str()))
+            .collect();
         let found = reader
             .find_post(
                 post.asked.number,
@@ -506,6 +516,7 @@ impl Call {
                     .then_some(post.commit.as_deref())
                     .flatten(),
                 &post.asked.text,
+                &lines,
             )
             .await
             .map_err(|_| {
@@ -637,9 +648,14 @@ impl Call {
             folder: &self.folder,
             repository: &repository,
         };
+        // A login that doesn't see the repository would find nothing protected.
+        if self.check_name_now(&reader).await.is_err() {
+            return Protected::Unknown;
+        }
         match reader.is_protected(branch).await {
-            Ok(true) => Protected::Yes,
-            Ok(false) => Protected::No,
+            Ok(Some(true)) => Protected::Yes,
+            Ok(Some(false)) => Protected::No,
+            Ok(None) => Protected::Absent,
             Err(_) => Protected::Unknown,
         }
     }
@@ -673,7 +689,7 @@ impl Call {
             why.push(WORKFLOWS);
         }
         // A branch that isn't there yet can't be protected already.
-        if protected == Protected::Unknown && push.from.is_some() {
+        if protected != Protected::No && push.from.is_some() {
             why.push(UNKNOWN);
         }
         let input = json!({

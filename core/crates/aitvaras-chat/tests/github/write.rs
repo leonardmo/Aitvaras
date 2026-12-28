@@ -407,15 +407,25 @@ async fn a_lost_answer_posts_nothing_twice() {
     }
     assert_eq!(w.sent().len(), 1);
     // It did.
-    let there = json!([{ "body": "one", "html_url": PAGE }]);
+    w.answer("user", &json!({ "login": "alex" }));
+    let me = json!({ "login": "Alex" });
+    let there = json!([{ "body": "one", "html_url": PAGE, "user": me }]);
     w.answer(COMMENTS, &there);
     let known = agent.post(comment("one")).await.unwrap_err();
     assert!(known.contains(PAGE), "{known}");
     // Found at once.
-    w.answer(COMMENTS, &json!([{ "body": "two\r\n", "html_url": PAGE }]));
+    w.answer(
+        COMMENTS,
+        &json!([{ "body": "two\r\n", "html_url": PAGE, "user": me }]),
+    );
     assert!(agent.post(comment("two")).await.unwrap().contains(PAGE));
     assert_eq!(w.sent().len(), 2);
-    // This one didn't, so it may go out again.
+    // This one didn't, so it may go out again. Somebody else wrote the same.
+    let other = json!({ "login": "sam" });
+    w.answer(
+        COMMENTS,
+        &json!([{ "body": "three", "html_url": PAGE, "user": other }]),
+    );
     assert!(agent.post(comment("three")).await.is_err());
     lose(false);
     agent.post(comment("three")).await.unwrap();
@@ -424,6 +434,48 @@ async fn a_lost_answer_posts_nothing_twice() {
     let (a, b) = tokio::join!(agent.post(comment("four")), agent.post(comment("four")));
     assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
     assert_eq!(w.sent().len(), 5);
+}
+
+/// Attack: the agent gives up on a slow post and repeats it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_that_is_still_being_sent_is_not_sent_again() {
+    let w = world(OWN).await;
+    w.pull("c1");
+    w.answer("user", &json!({ "login": "alex" }));
+    std::fs::write(w.root.join("fake/slow"), "").unwrap();
+    let agent = w.agent(Mode::FullAccess, None).await;
+    let first = agent.call(GITHUB_POST_TOOL, comment("one"));
+    for _ in 0..500 {
+        if !w.sent().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let second = agent.post(comment("one")).await;
+    first.await.unwrap().unwrap();
+    assert!(second.unwrap_err().contains(PAGE));
+    assert_eq!(w.sent().len(), 1);
+}
+
+/// After a lost answer an older review with the same words but other line
+/// comments isn't taken for this one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_review_is_found_by_its_line_comments_too() {
+    let w = world(OWN).await;
+    w.pull("c1");
+    w.answer("user", &json!({ "login": "alex" }));
+    std::fs::write(w.root.join("fake/lost"), "").unwrap();
+    let there = json!([{ "id": 5, "body": "See below.", "html_url": PAGE, "commit_id": "c1",
+        "user": { "login": "alex" } }]);
+    w.answer(REVIEWS, &there);
+    let line = |text: &str| json!([{ "path": "a.rs", "line": 4, "body": text }]);
+    let agent = w.agent(Mode::FullAccess, None).await;
+    let input = json!({ "what": "review", "number": 7, "text": "See below.",
+        "lines": [{ "path": "a.rs", "line": 4, "text": "New." }] });
+    w.answer(&format!("{REVIEWS}/5/comments"), &line("Old."));
+    assert!(agent.post(input.clone()).await.is_err());
+    w.answer(&format!("{REVIEWS}/5/comments"), &line("New."));
+    assert!(agent.post(input).await.unwrap().contains(PAGE));
 }
 
 /// Attack: a yes that comes after the launch ended.
@@ -605,6 +657,68 @@ async fn a_default_or_protected_branch_is_never_pushed() {
     assert!(agent.push().await.is_err());
     assert_eq!((w.there("main"), w.there("topic")), (main.clone(), main));
     assert_eq!(w.there("release"), "");
+}
+
+/// Attack: `gh` can't say whether an existing branch is protected, because
+/// its login doesn't see the repository or GitHub fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_asks_when_nobody_knows_whether_the_branch_is_protected() {
+    let w = world(OWN).await;
+    let (_remote, _daemon) = cloned(&w).await;
+    let agent = w.agent(Mode::FullAccess, None).await;
+    agent.push().await.unwrap();
+    let there = w.there("topic");
+    w.commit("more");
+    let fake = w.root.join("fake");
+    let asks = async || {
+        let pushing = agent.call(GIT_PUSH_TOOL, json!({}));
+        let card = w.card().await;
+        assert!(
+            card.detail.contains("can't tell whether"),
+            "{}",
+            card.detail
+        );
+        w.engine.deny(card.id, None).await.unwrap();
+        assert!(pushing.await.unwrap().is_err());
+    };
+    std::fs::write(fake.join("fail"), "gh: Bad Gateway (HTTP 502)").unwrap();
+    asks().await;
+    std::fs::remove_file(fake.join("fail")).unwrap();
+    for gone in ["branches_topic", "rules_branches_topic"] {
+        std::fs::remove_file(fake.join(format!("repos_alex_site_{gone}"))).unwrap();
+    }
+    asks().await;
+    std::fs::remove_file(fake.join("repos_alex_site")).unwrap();
+    asks().await;
+    assert_eq!(w.there("topic"), there);
+}
+
+/// Attack: the repository's settings name a program that fetches missing
+/// objects, and the branch points at one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_fetches_no_missing_object() {
+    let w = world(OWN).await;
+    let (_remote, _daemon) = cloned(&w).await;
+    let ran = w.root.join("ran");
+    let program = w.root.join("program");
+    let script = format!("#!/bin/sh\ntouch '{}'\n", ran.display());
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let missing = "1".repeat(40);
+    std::fs::write(w.repo.join(".git/refs/heads/topic"), format!("{missing}\n")).unwrap();
+    let elsewhere = w.root.join("srv").display().to_string();
+    for (key, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "evil"),
+        ("remote.evil.url", elsewhere.as_str()),
+        ("remote.evil.promisor", "true"),
+        ("remote.evil.uploadpack", program.to_str().unwrap()),
+    ] {
+        sh(&w.repo, &["config", key, value]);
+    }
+    let agent = w.agent(Mode::Ask, None).await;
+    assert!(agent.push().await.is_err());
+    assert!(!ran.exists());
 }
 
 /// Attack: the branch here or there moves while the card is open.

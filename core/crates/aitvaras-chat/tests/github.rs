@@ -79,6 +79,7 @@ case "$*" in *--method=GET*) ;; *)
   file="$file.sent"
   cat > "$FAKE/body"
   printf '%s\n' "$path" >> "$FAKE/sent"
+  if [ -f "$FAKE/slow" ]; then sleep 2; fi
   if [ -f "$FAKE/lost" ]; then echo "error connecting to api.github.com" >&2; exit 1; fi;;
 esac
 if [ -f "$FAKE/fail" ]; then cat "$FAKE/fail" >&2; exit 1; fi
