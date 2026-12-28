@@ -117,9 +117,13 @@ impl std::fmt::Display for Repository {
 }
 
 /// `github.com` and companies' own servers, which name it. Another host is
-/// never asked: `gh` has no login there anyway.
+/// never asked: `gh` has no login there anyway. Nor is a name from the user's
+/// SSH settings (`github.com-work`), which only SSH knows.
 fn is_github(host: &str) -> bool {
-    host == "github.com" || host.ends_with(".ghe.com") || host.contains("github")
+    let real = host
+        .rsplit_once('.')
+        .is_some_and(|(_, last)| last.bytes().all(|b| b.is_ascii_alphabetic()));
+    real && (host == "github.com" || host.ends_with(".ghe.com") || host.contains("github"))
 }
 
 /// Where `gh` is. Tests point it at a stand-in.
@@ -329,6 +333,8 @@ mod tests {
             "{owner}/{repo}",
             "https://github.com/alex/site/pulls",
             "https://gitlab.example.org/alex/site",
+            "ssh://git@github.com-work/alex/site",
+            "ssh://git@github-work/alex/site",
             "https://evil.example/alex/site",
             "ext::sh -c touch% x",
             "file:///home/user/site",

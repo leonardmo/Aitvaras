@@ -1551,7 +1551,9 @@ the project's remote (D31, "Git that needs more than the sandbox").
   there is no other way in.
 - **The project's own repository needs no card.** Both tools only read (D14).
   Aitvaras notes the project's remote before the first agent runs there. If the
-  remote changes later, the user confirms it once.
+  remote changes later, the user confirms it once, for the whole project.
+- **A fetch counts as a read.** It adds objects and moves `origin/…`, nothing the
+  user or an agent works on, so it has no card and no entry in the activity log.
 - **Another repository asks once per chat.**
 - **All of it is outside text (D19),** also what the user wrote on GitHub.
 - **GitHub only for now.** Other forges come through the same tools later.

@@ -221,7 +221,7 @@ impl Call {
         }
         Err(failed(format!(
             "The project's remote is {now} now, which the user hasn't confirmed. If the task \
-             needs it, ask them with {ASK_REPOSITORY_TOOL} and this address as `repository`."
+             needs it, ask them with {ASK_REPOSITORY_TOOL} and this address as `remote`."
         )))
     }
 
@@ -231,7 +231,8 @@ impl Call {
         if named.is_null() {
             return Repository::at(&own?).ok_or_else(|| {
                 failed(
-                    "The project's remote isn't on GitHub, and Aitvaras reads only GitHub so far.",
+                    "Aitvaras can't tell from the remote's address that the project is on GitHub, \
+                     the only place it reads so far. If it is there, give `repository`.",
                 )
             });
         }
@@ -340,11 +341,8 @@ impl Call {
         let mut out = format!("{RESULT_NOTE}\n\nThese branches of origin moved:");
         for branch in moved.iter().take(200) {
             let from = branch.from.as_deref().map_or("new".to_owned(), short);
-            out.push_str(&format!(
-                "\norigin/{}: {from} -> {}",
-                branch.branch,
-                short(&branch.to)
-            ));
+            let to = branch.to.as_deref().map_or("deleted".to_owned(), short);
+            out.push_str(&format!("\norigin/{}: {from} -> {to}", branch.branch));
         }
         if moved.len() > 200 {
             out.push_str(&format!("\nand {} more", moved.len() - 200));
@@ -352,79 +350,71 @@ impl Call {
         Ok(clean(&out))
     }
 
-    /// The user said yes to `text` on a card, or Full access did.
-    async fn allow(&self, text: &str) -> Result<String, ToolError> {
-        let asked = Asked::parse(text).map_err(ToolError::InvalidInput)?;
+    /// The user said yes to `asked` on a card, or Full access did.
+    async fn allow(&self, asked: Asked) -> Result<&'static str, ToolError> {
         // Nobody read a card, so nothing stays allowed after it.
         if self.full_access() {
-            return Ok("Allowed while the chat has Full access.".into());
+            return Ok("Allowed while the chat has Full access.");
         }
-        // The card named this address: only if the remote is still the same
-        // one is it the project's.
-        let own = match &asked.address {
-            Some(address) => git::origin(&self.folder)
-                .await
-                .filter(|now| same(address, now)),
-            None => None,
-        };
         let (chat, project) = (self.chat, self.project);
-        let name = asked.repository.map(|repository| repository.to_string());
-        if own.is_none() && name.is_none() {
-            return Err(failed("This isn't the project's remote any more."));
+        let store = &self.shared.store;
+        match asked {
+            Asked::Repository(repository) => {
+                let name = repository.to_string();
+                store
+                    .write(move |ctx| repositories::allow(ctx, chat, &name))
+                    .await
+                    .map_err(store_failed)?;
+                Ok("Allowed in this chat.")
+            }
+            Asked::Remote(address) => {
+                // The card named this address. Only if the remote is still
+                // the same one is it the project's.
+                let now = git::origin(&self.folder).await;
+                if !now.is_some_and(|now| same(&address, &now)) {
+                    return Err(failed("This isn't the address of the project's remote."));
+                }
+                let address = address.to_string();
+                store
+                    .write(move |ctx| repositories::confirm(ctx, project, &address))
+                    .await
+                    .map_err(store_failed)?;
+                Ok("Confirmed as the project's remote.")
+            }
         }
-        let remote = own.map(|own| own.to_string());
-        let is_own = remote.is_some();
-        self.shared
-            .store
-            .write(move |ctx| {
-                if let Some(remote) = &remote {
-                    repositories::confirm(ctx, project, remote)?;
-                }
-                match &name {
-                    Some(name) => repositories::allow(ctx, chat, name),
-                    None => Ok(()),
-                }
-            })
-            .await
-            .map_err(store_failed)?;
-        Ok(if is_own {
-            "Allowed, and confirmed as the project's remote.".into()
-        } else {
-            "Allowed in this chat.".into()
-        })
     }
 }
 
-/// A repository an agent asks for.
-struct Asked {
-    /// Where `text` was a whole address, which may be the project's remote.
-    address: Option<RepoAddress>,
-    repository: Option<Repository>,
+/// What an agent asks the user for. Two things, since the yes to the second
+/// reaches further: every chat of the project, from then on.
+enum Asked {
+    Repository(Repository),
+    Remote(RepoAddress),
 }
 
 impl Asked {
-    fn parse(text: &str) -> Result<Self, String> {
-        let repository = Repository::parse(text);
-        let address = RepoAddress::parse(text);
-        if repository.is_none() && address.is_none() {
-            return Err(
-                "`repository` must be owner/name on GitHub, or the address of the \
-                        project's remote."
-                    .into(),
-            );
+    fn parse(input: &Value) -> Result<Self, String> {
+        match (&input["repository"], &input["remote"]) {
+            (Value::String(text), Value::Null) => Repository::parse(text)
+                .map(Asked::Repository)
+                .ok_or_else(|| "`repository` must be owner/name on GitHub.".into()),
+            (Value::Null, Value::String(text)) => RepoAddress::parse(text)
+                .map(Asked::Remote)
+                .ok_or_else(|| "`remote` must be the address of the project's remote.".into()),
+            _ => Err("Give either `repository` or `remote`.".into()),
         }
-        Ok(Asked {
-            address,
-            repository,
-        })
     }
 
-    /// What the card names.
-    fn shown(&self) -> String {
-        match (&self.address, &self.repository) {
-            (Some(address), _) => address.to_string(),
-            (None, Some(repository)) => repository.to_string(),
-            (None, None) => String::new(),
+    /// What the card says: all the yes allows.
+    fn describe(&self) -> String {
+        match self {
+            Asked::Repository(repository) => {
+                format!("Read {repository} with your GitHub login in this chat")
+            }
+            Asked::Remote(address) => format!(
+                "Use {address} as this project's remote from now on: every chat in the project \
+                 may read it and fetch from it with your login, without asking"
+            ),
         }
     }
 }
@@ -586,10 +576,14 @@ fn ask_definition() -> ToolDefinition {
             "properties": {
                 "repository": {
                     "type": "string",
-                    "description": "owner/name on GitHub, or the remote's address"
+                    "description": "owner/name on GitHub, to read in this chat"
+                },
+                "remote": {
+                    "type": "string",
+                    "description": "Instead: the address of the project's remote, to confirm it \
+                                    after it changed"
                 }
-            },
-            "required": ["repository"]
+            }
         }),
     )
 }
@@ -648,27 +642,24 @@ impl Tool for AskTool {
     }
 
     fn describe(&self, input: &Value) -> String {
-        match Asked::parse(input["repository"].as_str().unwrap_or_default()) {
-            Ok(asked) => format!("Read {} with your GitHub login in this chat", asked.shown()),
-            Err(_) => self.1.title.clone(),
-        }
+        Asked::parse(input).map_or_else(|_| self.1.title.clone(), |asked| asked.describe())
     }
 
     fn screen(&self, input: &Value) -> Screening {
-        match Asked::parse(input["repository"].as_str().unwrap_or_default()) {
+        match Asked::parse(input) {
             Ok(_) => Screening::Usual,
             Err(why) => Screening::Refused(why),
         }
     }
 
-    /// The answer is for one repository in one chat.
+    /// The answer is for the one thing the card names.
     fn remembers(&self) -> bool {
         false
     }
 
     async fn run(&self, input: Value) -> Result<ToolOutput, ToolError> {
-        let text = input["repository"].as_str().unwrap_or_default();
-        let summary = self.0.allow(text).await?;
+        let asked = Asked::parse(&input).map_err(ToolError::InvalidInput)?;
+        let summary = self.0.allow(asked).await?.to_owned();
         Ok(ToolOutput {
             summary,
             detail: None,

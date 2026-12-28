@@ -422,20 +422,24 @@ title generation, routine review, drafting a proposal, and the like.
     log starts with its end. Each request is one `gh api` GET whose path the core
     builds, so an agent's input is a number, a listed word or a quoted search word.
   - **`aitvaras_git_fetch`** updates `origin/…` and takes no input. No branch of the
-    user's, tag or file changes. The fetch itself runs in a repository of
+    user's, tag or file changes. A branch the remote deleted stays, unless a new
+    one needs its name as a folder (`topic`, then `topic/x`). The fetch itself runs in a repository of
     Aitvaras's own that borrows the project's objects, so no setting, hook or link in
     the project's repository counts. What arrived is written into the project's
     repository inside the sandbox, without network.
   - **`aitvaras_ask_repository`** asks the user for another repository, for this
-    chat, or to confirm the project's remote after it changed. It is a card in Ask
+    chat (`repository`), or to confirm the project's remote after it changed, for
+    the whole project (`remote`). The card says which. It is a card in Ask
     and Auto. In Full access nothing is asked, and nothing stays allowed after it.
   - **The project's own repository** is the one its remote named before the first
     agent ran there. An agent can change the remote's address, never what
     Aitvaras noted. HTTPS and SSH addresses of the same repository count as the same.
-  - A repository that GitHub has under another name now is not followed.
+  - A repository that GitHub has under another name now is not followed, nor an
+    issue that was transferred to another one.
     GitHub tokens in the text are replaced, and `gh`'s and git's own errors
     are never passed on: git quotes files it can't read.
-  - Not supported: partial clones, and a repository whose git folder isn't
+  - Not supported: a remote whose host is a name from the user's SSH settings
+    (reading then needs `repository`), partial clones, and a repository whose git folder isn't
     `.git` in its checkout.
 - **Project history (D34).** `aitvaras_search_project_chats` finds earlier
   work and `aitvaras_read_project_chat` pages through permitted entries.

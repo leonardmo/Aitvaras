@@ -29,23 +29,27 @@ const IMPORT: Duration = Duration::from_secs(300);
 const REMOTE: &str = "refs/remotes/origin/";
 
 /// Puts the packs in `$1` and the ref changes in `$2` into the repository
-/// `$3`. The hooks stay off, and nothing is fetched on the way.
+/// `$3`, after removing the refs in `$4`: git can't remove `topic` and add
+/// `topic/x` in one go. The hooks stay off, and nothing is fetched on the way.
 const PUT: &str = r#"set -e
 g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false --git-dir="$repo" "$@"; }
-packs=$1 refs=$2 repo=$3
+packs=$1 refs=$2 repo=$3 gone=$4
 for pack in "$packs"/*.pack; do
   [ -f "$pack" ] || continue
   g index-pack --stdin < "$pack" > /dev/null
 done
+g update-ref --no-deref --stdin < "$gone"
 g update-ref --no-deref --stdin < "$refs"
 "#;
 
 /// A branch of the remote that moved: its name, where it was and where it is.
+/// `None` for one that was new, and for one that had to go because a new one
+/// takes its name as a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moved {
     pub branch: String,
     pub from: Option<String>,
-    pub to: String,
+    pub to: Option<String>,
 }
 
 /// How the commands that write into the repository run.
@@ -120,7 +124,8 @@ pub async fn fetch(
         ])
         .args(["-c", "fetch.writeCommitGraph=false", "-c", "gc.auto=0"])
         .args(["fetch", "-q", "--no-tags", "--no-recurse-submodules"])
-        .args(["--no-write-fetch-head", "--"])
+        // Only here: `topic` may be in the way of a new `topic/x`.
+        .args(["--prune", "--no-write-fetch-head", "--"])
         .args([address.as_str(), "+refs/heads/*:refs/remotes/origin/*"]);
     match tokio::time::timeout(TIMEOUT, run_whole(fetch, "fetch")).await {
         Ok(done) => drop(done.map_err(unquoted)?),
@@ -134,26 +139,48 @@ pub async fn fetch(
         REMOTE,
     ]);
     let after = parse_refs(&run(refs, "for-each-ref").await.map_err(unquoted)?);
-    let moved: Vec<Moved> = after
+    // Deleted ones stay, as in `git fetch`, unless a new one needs the name.
+    let below = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
+    let gone: BTreeMap<_, _> = before
         .iter()
-        .filter(|(name, id)| before.get(*name) != Some(*id))
-        .map(|(name, id)| Moved {
-            branch: name.trim_start_matches(REMOTE).to_owned(),
-            from: before.get(name).cloned(),
-            to: id.clone(),
-        })
+        .filter(|(old, _)| !after.contains_key(*old))
+        .filter(|(old, _)| after.keys().any(|new| below(new, old) || below(old, new)))
+        .collect();
+    let change = |name: &String, to: Option<&String>| Moved {
+        branch: name.strip_prefix(REMOTE).unwrap_or(name).to_owned(),
+        from: before.get(name).cloned(),
+        to: to.cloned(),
+    };
+    let moved: Vec<Moved> = gone
+        .keys()
+        .map(|name| change(name, None))
+        .chain(
+            after
+                .iter()
+                .filter(|(name, id)| before.get(*name) != Some(*id))
+                .map(|(name, id)| change(name, Some(id))),
+        )
         .collect();
     if moved.is_empty() {
         return Ok(moved);
     }
-    let changes = staging.path().join("refs");
+    let (changes, removed) = (staging.path().join("refs"), staging.path().join("gone"));
+    let deletes: String = gone
+        .iter()
+        .map(|(name, id)| format!("delete {name} {id}\n"))
+        .collect();
     let lines = after
         .into_iter()
         .filter(|(name, id)| before.get(name) != Some(id));
     std::fs::write(&changes, list(&lines.collect()))
+        .and_then(|()| std::fs::write(&removed, deletes))
         .map_err(|error| other(&format!("There is no room to fetch: {error}")))?;
     let _repo = git.open(folder).await?;
-    put(&own.join("objects/pack"), &changes, &common, import).await?;
+    put(
+        [&own.join("objects/pack"), &changes, &common, &removed],
+        import,
+    )
+    .await?;
     Ok(moved)
 }
 
@@ -261,7 +288,8 @@ fn parse_refs(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-async fn put(packs: &Path, refs: &Path, common: &Path, import: Import) -> Result<(), CloneError> {
+async fn put(paths: [&Path; 4], import: Import) -> Result<(), CloneError> {
+    let [_, refs, common, _] = paths;
     let Import { mut sandbox, env } = import;
     sandbox.hosts = Default::default();
     sandbox.gateway = None;
@@ -275,7 +303,8 @@ async fn put(packs: &Path, refs: &Path, common: &Path, import: Import) -> Result
             sandbox.policy.protect(&path, missing);
         }
     }
-    let path = |path: &Path| path.to_string_lossy().into_owned();
+    let mut args: Vec<String> = ["-c", PUT, "sh"].map(str::to_owned).to_vec();
+    args.extend(paths.map(|path| path.to_string_lossy().into_owned()));
     let mut env = env;
     env.retain(|(key, _)| !key.starts_with("GIT_"));
     for (key, value) in [
@@ -288,14 +317,7 @@ async fn put(packs: &Path, refs: &Path, common: &Path, import: Import) -> Result
     }
     let prepared = Prepared::new(&ProcessSpec {
         program: PathBuf::from("/bin/sh"),
-        args: vec![
-            "-c".into(),
-            PUT.into(),
-            "sh".into(),
-            path(packs),
-            path(refs),
-            path(common),
-        ],
+        args,
         cwd: common.to_path_buf(),
         env,
         sandbox: Some(sandbox),

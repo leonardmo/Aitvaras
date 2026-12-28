@@ -64,7 +64,7 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
             "Asking to read a repository",
             "Asked to read a repository",
         ],
-        &["repository"],
+        &["repository", "remote"],
     ),
     (
         &["toolsearch"],

@@ -174,6 +174,20 @@ impl Reader<'_> {
         Ok(str_of(&answer["full_name"]).to_owned())
     }
 
+    /// Whether an answer is about this repository, by the address in it. An
+    /// issue that was transferred leads to its new place, which may be a
+    /// private one nobody allowed.
+    fn is_in_it(&self, address: &Value) -> Result<(), Refused> {
+        let own = format!("/{}", self.repository.path(""));
+        if str_of(address).to_ascii_lowercase().ends_with(&own) {
+            Ok(())
+        } else {
+            Err(Refused::Other(
+                "This is in another repository now, which GitHub leads to from here.".into(),
+            ))
+        }
+    }
+
     pub async fn read(&self, ask: &Ask) -> Result<String, Refused> {
         let repo = |rest: String| self.repository.path(&rest);
         match ask {
@@ -211,21 +225,18 @@ impl Reader<'_> {
                 ];
                 let found = self.json("search/issues", &query).await?;
                 // Nothing of another repository, whatever GitHub made of it.
-                let own = format!("/{}", repo(String::new()));
                 let of_it: Vec<Value> = found["items"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter(|item| {
-                        let url = str_of(&item["repository_url"]).to_ascii_lowercase();
-                        url.ends_with(&own)
-                    })
+                    .filter(|item| self.is_in_it(&item["repository_url"]).is_ok())
                     .cloned()
                     .collect();
                 Ok(listed(&Value::Array(of_it), issue_line))
             }
             Ask::Issue(n) => {
                 let issue = self.json(&repo(format!("issues/{n}")), &[]).await?;
+                self.is_in_it(&issue["repository_url"])?;
                 let mut out = head(&issue, *n);
                 self.comments(&mut out, *n).await?;
                 Ok(out)
@@ -241,6 +252,7 @@ impl Reader<'_> {
             }
             Ask::Run(n) => {
                 let run = self.json(&repo(format!("actions/runs/{n}")), &[]).await?;
+                self.is_in_it(&run["repository"]["url"])?;
                 let mut out = String::new();
                 run_line(&mut out, &run);
                 let (jobs, more) = self
@@ -276,6 +288,7 @@ impl Reader<'_> {
         let pull = self
             .json(&self.repository.path(&format!("pulls/{n}")), &[])
             .await?;
+        self.is_in_it(&pull["base"]["repo"]["url"])?;
         let mut out = head(&pull, n);
         let _ = write!(
             out,
@@ -346,6 +359,7 @@ impl Reader<'_> {
         let pull = self
             .json(&self.repository.path(&format!("pulls/{n}")), &[])
             .await?;
+        self.is_in_it(&pull["base"]["repo"]["url"])?;
         let sha = str_of(&pull["head"]["sha"]);
         if sha.len() < 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Refused::Other("GitHub's answer can't be read.".into()));
