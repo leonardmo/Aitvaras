@@ -9691,6 +9691,16 @@ data class AgentProgram (
     var `line`: kotlin.String
     , 
     /**
+     * The version chats there run, once read.
+     */
+    var `version`: kotlin.String?
+    , 
+    /**
+     * The oldest version Aitvaras there works with, when this one is older.
+     */
+    var `needs`: kotlin.String?
+    , 
+    /**
      * How its update stands.
      */
     var `status`: kotlin.String?
@@ -9751,6 +9761,8 @@ public object FfiConverterTypeAgentProgram: FfiConverterRustBuffer<AgentProgram>
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -9765,6 +9777,8 @@ public object FfiConverterTypeAgentProgram: FfiConverterRustBuffer<AgentProgram>
             FfiConverterTypeChatAgent.allocationSize(value.`agent`) +
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterString.allocationSize(value.`line`) +
+            FfiConverterOptionalString.allocationSize(value.`version`) +
+            FfiConverterOptionalString.allocationSize(value.`needs`) +
             FfiConverterOptionalString.allocationSize(value.`status`) +
             FfiConverterBoolean.allocationSize(value.`working`) +
             FfiConverterBoolean.allocationSize(value.`failed`) +
@@ -9779,6 +9793,8 @@ public object FfiConverterTypeAgentProgram: FfiConverterRustBuffer<AgentProgram>
             FfiConverterTypeChatAgent.write(value.`agent`, buf)
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`line`, buf)
+            FfiConverterOptionalString.write(value.`version`, buf)
+            FfiConverterOptionalString.write(value.`needs`, buf)
             FfiConverterOptionalString.write(value.`status`, buf)
             FfiConverterBoolean.write(value.`working`, buf)
             FfiConverterBoolean.write(value.`failed`, buf)
@@ -11402,6 +11418,12 @@ data class DeviceRow (
      * It lets this device use it (D35); `None` until it said.
      */
     var `mayUse`: kotlin.Boolean? = null 
+    , 
+    /**
+     * Goes up when it reported other versions or models of its CLIs, which
+     * [`crate::Core::outdated_agent`] depends on. Means nothing by itself.
+     */
+    var `agentsReported`: kotlin.UInt = 0U 
     
 ){
     
@@ -11426,6 +11448,7 @@ public object FfiConverterTypeDeviceRow: FfiConverterRustBuffer<DeviceRow> {
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalBoolean.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -11437,7 +11460,8 @@ public object FfiConverterTypeDeviceRow: FfiConverterRustBuffer<DeviceRow> {
             FfiConverterOptionalString.allocationSize(value.`appVersion`) +
             FfiConverterBoolean.allocationSize(value.`newer`) +
             FfiConverterOptionalString.allocationSize(value.`syncsThrough`) +
-            FfiConverterOptionalBoolean.allocationSize(value.`mayUse`)
+            FfiConverterOptionalBoolean.allocationSize(value.`mayUse`) +
+            FfiConverterUInt.allocationSize(value.`agentsReported`)
     )
 
     override fun write(value: DeviceRow, buf: ByteBuffer) {
@@ -11449,6 +11473,7 @@ public object FfiConverterTypeDeviceRow: FfiConverterRustBuffer<DeviceRow> {
             FfiConverterBoolean.write(value.`newer`, buf)
             FfiConverterOptionalString.write(value.`syncsThrough`, buf)
             FfiConverterOptionalBoolean.write(value.`mayUse`, buf)
+            FfiConverterUInt.write(value.`agentsReported`, buf)
     }
 }
 
@@ -14046,6 +14071,63 @@ public object FfiConverterTypeNewerModel: FfiConverterRustBuffer<NewerModel> {
     override fun write(value: NewerModel, buf: ByteBuffer) {
             FfiConverterString.write(value.`id`, buf)
             FfiConverterString.write(value.`name`, buf)
+    }
+}
+
+
+
+/**
+ * The words are the core's, the same in every app.
+ */
+data class OutdatedAgent (
+    var `title`: kotlin.String
+    , 
+    var `detail`: kotlin.String
+    , 
+    /**
+     * The CLI's version, which hiding the card names.
+     */
+    var `version`: kotlin.String
+    , 
+    /**
+     * Too old to work: the card can't be hidden.
+     */
+    var `stays`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeOutdatedAgent: FfiConverterRustBuffer<OutdatedAgent> {
+    override fun read(buf: ByteBuffer): OutdatedAgent {
+        return OutdatedAgent(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: OutdatedAgent) = (
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`detail`) +
+            FfiConverterString.allocationSize(value.`version`) +
+            FfiConverterBoolean.allocationSize(value.`stays`)
+    )
+
+    override fun write(value: OutdatedAgent, buf: ByteBuffer) {
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`detail`, buf)
+            FfiConverterString.write(value.`version`, buf)
+            FfiConverterBoolean.write(value.`stays`, buf)
     }
 }
 

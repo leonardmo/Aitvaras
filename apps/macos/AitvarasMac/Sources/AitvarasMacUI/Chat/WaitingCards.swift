@@ -74,6 +74,9 @@ struct ChatCards: View {
     let answerOffer: @MainActor (_ review: Bool) async throws -> Void
     /// What waits in its subchats, below its own cards.
     var fromSubchats: [SubchatCard] = []
+    /// Its CLI is outdated: nothing waits for that, so it doesn't count.
+    var outdated: OutdatedAgent?
+    var answerOutdated: @MainActor (OutdatedAgent, _ opens: Bool) -> Void = { _, _ in }
 
     /// A subchat that started or failed only tells so.
     private var drafts: [String] { subchats.filter { $0.state == .draft }.map(\.id) }
@@ -135,6 +138,9 @@ struct ChatCards: View {
             }
             ForEach(Array(fromSubchats.enumerated()), id: \.element.id) { index, card in
                 SubchatCardBox(card: card, session: session) { waiting.count(of: .below(own + index)) }
+            }
+            if let outdated {
+                OutdatedAgentCard(card: outdated) { answerOutdated(outdated, $0) }
             }
         }
         .frame(maxWidth: RowLayout.columnMax)

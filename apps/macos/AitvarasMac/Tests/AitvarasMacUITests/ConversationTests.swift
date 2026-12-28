@@ -37,6 +37,17 @@ final class ConversationTests: XCTestCase {
         }
     }
 
+    /// One that is too old to work can't be put away.
+    func testOutdatedAgentCard() {
+        var answers: [Bool] = []
+        for (card, titles) in zip(GallerySample.outdated, [["Not now", "Open Settings"], ["Open Settings"]]) {
+            let content = OutdatedAgentCard(card: card) { answers.append($0) }.content
+            XCTAssertEqual(content.buttons.map(\.title), titles)
+            for button in content.buttons { button.action() }
+        }
+        XCTAssertEqual(answers, [false, true, true])
+    }
+
     func testAutomationPauseRow() throws {
         var resumed = false
         let row = AutomationPauseRow { resumed = true }

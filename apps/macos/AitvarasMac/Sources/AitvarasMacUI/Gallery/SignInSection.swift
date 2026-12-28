@@ -69,7 +69,7 @@ struct SignInSection: View {
     ) -> some View {
         AgentVersionRow(
             program: AgentProgram(
-                agent: .claudeCode, title: title, line: line, status: status, working: working, failed: failed,
+                agent: .claudeCode, title: title, line: line, version: nil, needs: nil, status: status, working: working, failed: failed,
                 update: update, goBack: back, card: nil, setUp: true, missing: false),
             update: { _ in }
         ) {}

@@ -2,6 +2,7 @@ package app.aitvaras.android.ui.chat
 
 import androidx.compose.ui.semantics.selected
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.OutdatedAgent
 import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.Chip
@@ -32,6 +33,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
@@ -96,7 +98,7 @@ import uniffi.aitvaras_viewmodels.WorkerState
 
 /**
  * What the chat waits for apart from its transcript: subchats to start,
- * configuration changes, Aitvaras's own tools, what waits in its subchats, a catch-up over budget. They scroll in
+ * configuration changes, Aitvaras's own tools, what waits in its subchats, a catch-up over budget, an outdated CLI. They scroll in
  * the room they get, so the composer stays reachable.
  */
 @Composable
@@ -118,7 +120,13 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
     val waiting = Approvals.outsideTranscript(device.waitingCards, chat, transcript.rows)
     val proposals = live?.proposals.orEmpty()
     val passedOn = SubchatCard.waiting(subchats)
-    if (starts.isEmpty() && passedOn.isEmpty() && proposals.isEmpty() && waiting.isEmpty() && overBudget == null) return
+    val agent = device.chat(chat)?.agent?.takeIf { it != ChatAgent.PI && device.isCurrent }
+    var outdated by remember(device, agent) { mutableStateOf<OutdatedAgent?>(null) }
+    // What any device offers counts: a newer model comes from there.
+    LaunchedEffect(device, agent, device.details?.programs, session.devices.map { it.row.agentsReported }) {
+        outdated = if (agent == null) null else runCatching { core.outdatedAgent(agent) }.getOrNull()
+    }
+    if (starts.isEmpty() && passedOn.isEmpty() && proposals.isEmpty() && waiting.isEmpty() && overBudget == null && outdated == null) return
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = T.Space.sm),
         verticalArrangement = Arrangement.spacedBy(T.Space.sm),
@@ -134,8 +142,28 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
         for (card in waiting) key(card.id) { Counted(card.id) { WaitingCardView(session, device, card, remember { CardInputs() }) } }
         for (card in passedOn) key(card.id) { Counted(card.id) { FromSubchat(session, card) } }
         if (live != null) overBudget?.let { Handover(it) { choice -> session.answerHandover(device, chat, live, choice) } }
+        outdated?.let { card ->
+            Outdated(card) { opens ->
+                if (!card.stays && agent != null) {
+                    outdated = null
+                    session.act(quiet = true) { core.hideOutdatedAgent(agent, card.version) }
+                }
+                if (opens) session.showDevice(device)
+            }
+        }
     }
 }
+
+/** The CLI a chat runs on is outdated (transcript-and-cards.md, "An outdated agent"). The words are the core's. */
+@Composable
+internal fun Outdated(card: OutdatedAgent, answer: (opens: Boolean) -> Unit) = AskCard(
+    R.drawable.sym_arrow_downward, card.title, card.detail, CardTone.Quiet,
+    listOfNotNull(
+        if (card.stays) null else CardButton("Not now", ButtonKind.Secondary) { answer(false) },
+        CardButton("Open Settings", ButtonKind.Primary) { answer(true) },
+    ),
+    remember(card) { CardInputs() },
+)
 
 /** The cards below the transcript that count, in their order. The catch-up belongs to the message beside it. */
 internal fun countedBelow(device: PairedDevice, chat: String, transcript: Transcript, subchats: List<PlacedSubchat>): List<String> {
