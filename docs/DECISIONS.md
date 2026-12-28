@@ -1516,7 +1516,7 @@ and server and updates them itself.
   release manifest and the program's hash, on a Mac also its code signature;
   Codex on Linux by the Sigstore signature of OpenAI's release workflow, on a
   Mac, for which OpenAI publishes none, by the hash in GitHub's release list
-  and OpenAI's code signature on its programs. Both CLIs work the same way, on every platform.
+  and OpenAI's code signature on every program in it. Both CLIs work the same way, on every platform.
   The signatures are checked by maintained libraries, not by our own code.
 - **Tested before use:** it starts, is signed in, lists its models and still
   asks for approval. Only then do new chats use it; a running turn finishes

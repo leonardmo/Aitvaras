@@ -76,9 +76,8 @@ impl Cli {
         }
     }
 
-    /// Every program in it that its maker signs for Macs. Codex's search
-    /// tool, `codex-path/rg`, is somebody else's: its hash is the check.
-    fn signed_programs(self) -> &'static [&'static str] {
+    /// The programs every release of it has.
+    fn programs(self) -> &'static [&'static str] {
         match self {
             Cli::Claude => &["claude"],
             Cli::Codex => &[
@@ -565,6 +564,8 @@ impl Copies {
         if files != staged {
             let _ = std::fs::remove_dir_all(&staged);
         }
+        // On the disk under its name before the record points to it.
+        sync_folder(&home)?;
         self.save(
             cli,
             &Record {
@@ -630,11 +631,17 @@ impl Copies {
                     std::fs::remove_file(&download)?;
                 }
             }
-            for name in cli.signed_programs() {
+            for name in cli.programs() {
                 let program = unpacked.join(name);
                 if !runnable(&program) {
                     return Err(UpdateError::NotGenuine(format!("it has no {name}")));
                 }
+                // Also when it is no Mac program at all.
+                code.genuine(cli, &program)
+                    .map_err(UpdateError::NotGenuine)?;
+            }
+            // Whatever else in a package is a Mac program or library.
+            for program in package::mac_code(&unpacked)? {
                 code.genuine(cli, &program)
                     .map_err(UpdateError::NotGenuine)?;
             }
@@ -810,6 +817,16 @@ fn runnable(program: &Path) -> bool {
     #[cfg(not(unix))]
     let runs = true;
     meta.is_file() && runs
+}
+
+/// What a folder names is on the disk after this, not only what is in
+/// the files.
+fn sync_folder(folder: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(folder)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = folder;
+    Ok(())
 }
 
 fn make_runnable(program: &Path) -> io::Result<()> {

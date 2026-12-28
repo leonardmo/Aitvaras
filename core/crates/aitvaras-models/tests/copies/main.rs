@@ -32,13 +32,27 @@ impl System for Room {
     }
 }
 
-/// Says a program is genuine unless told otherwise.
+/// Says a program is genuine unless told otherwise, about all or about
+/// one; remembers which it was asked about.
 #[derive(Default)]
-struct Code(Mutex<Option<String>>);
+struct Code(
+    Mutex<Option<String>>,
+    Mutex<Vec<PathBuf>>,
+    Mutex<Option<&'static str>>,
+);
 
 impl CodeCheck for Code {
     fn genuine(&self, _cli: Cli, program: &Path) -> Result<(), String> {
         assert!(program.is_file(), "checked before it is there");
+        self.1.lock().unwrap().push(program.to_owned());
+        if self
+            .2
+            .lock()
+            .unwrap()
+            .is_some_and(|bad| program.ends_with(bad))
+        {
+            return Err("the program's code signature".into());
+        }
         match self.0.lock().unwrap().clone() {
             Some(wrong) => Err(wrong),
             None => Ok(()),
@@ -698,6 +712,48 @@ async fn a_failed_codex_update_changes_nothing() {
         *s.code.0.lock().unwrap() = None;
         assert_eq!(copies.program(Cli::Codex).unwrap().1, v("0.1.0"));
     }
+}
+
+/// The Mac is asked about every program and library in a package, those
+/// Aitvaras doesn't know by name too, and one that isn't OpenAI's is
+/// enough to refuse it.
+#[tokio::test]
+async fn every_mac_program_in_a_package_is_checked() {
+    let s = Setup::new().await;
+    let copies = codex_for(&s, MAC);
+    let mut files = CODEX.to_vec();
+    files.push(("lib/new.dylib", b"\xCF\xFA\xED\xFE and so on"));
+    files.push(("lib/both.dylib", b"\xCA\xFE\xBA\xBE and so on"));
+    files.push(("lib/notes.txt", b"text"));
+    serve(&s, codex_release(&v("0.1.0"), MAC, &codex_package(&files)));
+
+    *s.code.2.lock().unwrap() = Some("lib/new.dylib");
+    let failed = copies.update(Cli::Codex, &s.tried).await;
+    assert!(matches!(failed, Err(UpdateError::NotGenuine(_))));
+    assert_eq!(copies.program(Cli::Codex), None);
+
+    *s.code.2.lock().unwrap() = None;
+    s.code.1.lock().unwrap().clear();
+    copies.update(Cli::Codex, &s.tried).await.unwrap();
+    let checked: Vec<String> = s
+        .code
+        .1
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|program| {
+            let text = program.to_str().unwrap();
+            text.split_once(".new/files/").unwrap().1.to_owned()
+        })
+        .collect();
+    let wanted = [
+        "bin/codex",
+        "bin/codex-code-mode-host",
+        "bin/codex-exec-server",
+        "lib/both.dylib",
+        "lib/new.dylib",
+    ];
+    assert_eq!(checked, wanted);
 }
 
 /// A preview is never the newest version, whatever the list says.

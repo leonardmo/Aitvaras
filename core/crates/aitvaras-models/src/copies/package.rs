@@ -4,18 +4,33 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
-/// Today's Codex has about a third of this, in five files.
+/// Today's Codex has about a third of this.
 const MAX_BYTES: u64 = 2_000_000_000;
 const MAX_ENTRIES: usize = 1_000;
+
+/// How Mac programs and libraries begin: for 32 and 64 bits, in either
+/// byte order, and for several processors in one file.
+const MACH_O: [[u8; 4]; 8] = [
+    [0xFE, 0xED, 0xFA, 0xCE],
+    [0xFE, 0xED, 0xFA, 0xCF],
+    [0xCE, 0xFA, 0xED, 0xFE],
+    [0xCF, 0xFA, 0xED, 0xFE],
+    [0xCA, 0xFE, 0xBA, 0xBE],
+    [0xCA, 0xFE, 0xBA, 0xBF],
+    [0xBE, 0xBA, 0xFE, 0xCA],
+    [0xBF, 0xBA, 0xFE, 0xCA],
+];
 
 fn bad(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
 }
 
 /// Unpacks the `.tar.gz` at `archive` into the new folder `into`: ordinary
-/// files and folders with plain names, nothing else. Blocks.
+/// files and folders with plain names, nothing else. All of it is on the
+/// disk afterwards, so that a power loss leaves no half program behind a
+/// record that names it. Blocks.
 pub(super) fn unpack(archive: &Path, into: &Path) -> io::Result<()> {
     unpack_within(archive, into, MAX_BYTES)
 }
@@ -69,8 +84,39 @@ fn unpack_within(archive: &Path, into: &Path, max: u64) -> io::Result<()> {
         if io::copy(&mut entry, &mut file)? != size {
             return Err(bad("a file in it isn't whole"));
         }
+        file.sync_all()?;
     }
-    Ok(())
+    sync_folders(into)
+}
+
+/// Every Mac program and library in `folder`, whatever its name and
+/// whether or not it is marked as runnable. Blocks.
+pub(super) fn mac_code(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            found.extend(mac_code(&entry.path())?);
+            continue;
+        }
+        let mut start = Vec::new();
+        File::open(entry.path())?.take(4).read_to_end(&mut start)?;
+        if MACH_O.iter().any(|magic| start == magic) {
+            found.push(entry.path());
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+fn sync_folders(folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            sync_folders(&entry.path())?;
+        }
+    }
+    super::sync_folder(folder)
 }
 
 #[cfg(all(test, unix))]
@@ -85,7 +131,7 @@ mod tests {
     use super::*;
 
     /// An archive with one entry of any name and kind after a good one.
-    fn with(folder: &Path, name: &str, kind: EntryType, link: Option<&str>) -> std::path::PathBuf {
+    fn with(folder: &Path, name: &str, kind: EntryType, link: Option<&str>) -> PathBuf {
         let at = folder.join("package.tar.gz");
         let mut tar = Builder::new(GzEncoder::new(
             File::create(&at).unwrap(),
