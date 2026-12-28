@@ -200,7 +200,30 @@ impl Gh {
             address.push('?');
             address.push_str(&text.finish());
         }
-        let mut command = Command::new(self.program(folder)?);
+        let program = self.program(folder)?;
+        let first = self.call(&program, repository, &address, accept, false);
+        match first.await? {
+            // Most logs have colours, which `gh` prints only when told to.
+            // Older versions don't know the flag, so it isn't always there.
+            Err((_, said)) if said.contains("--allow-escape-sequences") => {
+                let again = self.call(&program, repository, &address, accept, true);
+                again.await?
+            }
+            answer => answer,
+        }
+        .map_err(|(code, said)| why(code, &said))
+    }
+
+    /// One run of `gh`. The inner error is its exit code and what it said.
+    async fn call(
+        &self,
+        program: &Path,
+        repository: &Repository,
+        address: &str,
+        accept: &str,
+        escapes: bool,
+    ) -> Result<Result<Vec<u8>, (Option<i32>, String)>, Refused> {
+        let mut command = Command::new(program);
         command
             .env_clear()
             .envs(std::env::vars().filter(|(key, _)| PASSED.contains(&key.as_str())))
@@ -218,7 +241,8 @@ impl Gh {
             .args(["api", "--method=GET"])
             .arg(format!("--hostname={}", repository.host))
             .arg(format!("--header=Accept: {accept}"))
-            .args(["--", &address])
+            .args(escapes.then_some("--allow-escape-sequences"))
+            .args(["--", address])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -235,9 +259,12 @@ impl Gh {
             return Err(Refused::Other("GitHub didn't answer in time.".into()));
         };
         match status {
-            Ok(status) if status.success() => Ok(out),
-            Ok(status) => Err(why(status.code(), &String::from_utf8_lossy(&err))),
-            Err(_) => Err(why(None, "")),
+            Ok(status) if status.success() => Ok(Ok(out)),
+            Ok(status) => {
+                let said = String::from_utf8_lossy(&err).into_owned();
+                Ok(Err((status.code(), said)))
+            }
+            Err(_) => Ok(Err((None, String::new()))),
         }
     }
 }

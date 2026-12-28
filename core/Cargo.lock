@@ -90,6 +90,7 @@ name = "aitvaras-chat"
 version = "0.1.0"
 dependencies = [
  "aitvaras-agents",
+ "aitvaras-chat",
  "aitvaras-commands",
  "aitvaras-contain",
  "aitvaras-model",

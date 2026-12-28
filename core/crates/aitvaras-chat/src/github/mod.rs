@@ -447,13 +447,21 @@ fn answer(repository: &Repository, text: &str, start: Option<usize>, from_end: b
     out
 }
 
-/// No control characters, which could hide text, and no tokens.
+/// No colours or other control characters, which could hide text, and no
+/// tokens.
 fn clean(text: &str) -> String {
-    let text: String = text
-        .chars()
-        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-        .collect();
-    redact(&text)
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.next_if_eq(&'[').is_some() {
+            // Digits and signs up to the letter that says what it does.
+            while chars.next_if(|c| matches!(c, ' '..='?')).is_some() {}
+            chars.next_if(|c| matches!(c, '@'..='~'));
+        } else if !c.is_control() || matches!(c, '\n' | '\t') {
+            out.push(c);
+        }
+    }
+    redact(&out)
 }
 
 /// `text` without GitHub tokens: somebody may have pasted one, or a program
@@ -727,8 +735,10 @@ mod tests {
     fn tokens_and_control_characters_go() {
         let long = "aB3".repeat(15);
         for kind in ['p', 'o', 'u', 's', 'r'] {
-            let text = clean(&format!("a x_gh{kind}_{long} b\u{1b}[8m \u{0}ä gh{kind}_x"));
-            assert_eq!(text, format!("a x_[token removed] b[8m ä gh{kind}_x"));
+            let text = clean(&format!(
+                "a x_gh{kind}_{long} b\u{1b}[8;1m \u{0}ä\u{1b} gh{kind}_x"
+            ));
+            assert_eq!(text, format!("a x_[token removed] b ä gh{kind}_x"));
         }
         assert_eq!(clean(&format!("=github_{long};")), "=[token removed];");
         let more = format!("ghs_12_{long}.{long}-x {long}");

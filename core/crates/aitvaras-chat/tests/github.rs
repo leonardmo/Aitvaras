@@ -71,6 +71,12 @@ path=${last%%\?*}
 file="$FAKE/$(printf '%s' "$path" | tr / _)"
 case "$*" in *vnd.github.diff*) file="$file.diff";; esac
 if [ -f "$FAKE/fail" ]; then cat "$FAKE/fail" >&2; exit 1; fi
+# As the real one: no colours without the flag, which older ones don't have.
+case "$*" in *--allow-escape-sequences*) ;; *)
+  if [ -f "$file" ] && grep -q "$(printf '\033')" "$file"; then
+    echo "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2
+    exit 1
+  fi;; esac
 if [ -f "$file" ]; then cat "$file"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
 "#;
 
@@ -79,6 +85,9 @@ fn project() -> ProjectId {
 }
 
 async fn world(origin: &str) -> World {
+    aitvaras_sandbox::set_test_helper(Path::new(env!(
+        "CARGO_BIN_EXE_aitvaras-chat-sandbox-helper"
+    )));
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let repo = root.join("repo");
@@ -267,7 +276,8 @@ async fn checks_name_the_jobs_and_a_log_starts_at_its_end() {
     ] {
         assert!(checks.contains(part), "{checks}");
     }
-    let log = format!("first line\n{}the error\n", "x\n".repeat(40_000));
+    let red = "\u{1b}[31;1mthe error\u{1b}[0m";
+    let log = format!("first line\n{}{red}\n", "x\n".repeat(40_000));
     w.answer("repos/alex/site/actions/jobs/91/logs", &json!(log));
     let end = w
         .read(json!({ "what": "log", "number": 91 }))
