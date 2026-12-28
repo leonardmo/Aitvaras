@@ -433,10 +433,11 @@ async fn a_failed_read_keeps_the_last_list() {
     assert_eq!(s.service.agent_models(CLAUDE).await.unwrap()[0].id, "big-2");
 }
 
-/// #637: a CLI too old for Aitvaras may list nothing. Its version is kept
-/// then, so the user can be told; the list from before stays.
+/// #637: a CLI too old for Aitvaras may list nothing, and one updated since
+/// its last list isn't too old any more: the version counts also when the
+/// models can't be read. Asking again asks the CLI.
 #[tokio::test]
-async fn a_failed_read_keeps_the_version_of_a_cli_that_is_too_old() {
+async fn a_failed_read_still_says_the_version_in_use() {
     let launcher = launcher();
     let s = setup(launcher.clone()).await;
     let stored = || {
@@ -446,17 +447,31 @@ async fn a_failed_read_keeps_the_version_of_a_cli_that_is_too_old() {
             .unwrap()
     };
     launcher.models_fail.store(true, Ordering::SeqCst);
-    for (version, kept) in [
-        ("999.0.0", None),
-        ("0.0.1", Some("0.0.1")),
-        ("999.0.0", None),
-    ] {
-        *launcher.version.lock().unwrap() = Some(version.into());
-        let _ = s.service.refresh_models(CLAUDE, false).await;
-        let now = stored();
-        assert_eq!((now.cli_version(), now.models.as_str()), (kept, "[]"));
-        assert!(!now.problem.is_empty());
+    for list in [false, true] {
+        if list {
+            launcher.models_fail.store(false, Ordering::SeqCst);
+            *launcher.version.lock().unwrap() = Some("0.0.1".into());
+            s.service.refresh_models(CLAUDE, false).await.unwrap();
+            launcher.models_fail.store(true, Ordering::SeqCst);
+        }
+        for version in ["999.0.0", "0.0.2", "999.0.0"] {
+            *launcher.version.lock().unwrap() = Some(version.into());
+            let _ = s.service.refresh_models(CLAUDE, false).await;
+            let now = stored();
+            assert_eq!(now.cli_version(), Some(version));
+            assert_eq!(now.models != "[]", list, "the list stays");
+            assert!(!now.problem.is_empty());
+        }
     }
+    s.store
+        .write(aitvaras_store::agent_models::try_again)
+        .await
+        .unwrap();
+    launcher.models_fail.store(false, Ordering::SeqCst);
+    *launcher.models.lock().unwrap() = vec![model("asked-1", true, &[])];
+    let listed = s.service.refresh_models(CLAUDE, false).await.unwrap();
+    assert_eq!(listed[0].id, "asked-1");
+    assert_eq!(stored().cli_version(), Some("999.0.0"));
 }
 
 #[tokio::test]

@@ -4414,22 +4414,27 @@ async move {
         let store = self.store.clone();
         let name = aitvaras_chat::agent_name(kind);
         let stored = tokio::task::spawn_blocking(move || {
-            store.read(|conn| crate::accounts::main_models(conn, name))
+            store.read(|conn| {
+                Ok((
+                    crate::accounts::main_models(conn, name)?,
+                    crate::accounts::cli_version(conn, name)?,
+                ))
+            })
         })
         .await
         .map_err(|error| CoreError::from(Caught::from(error)))??;
-        Ok(stored
-            .map(|stored| crate::remote::models::Offered {
-                version: stored
-                    .cli_version()
-                    .and_then(aitvaras_agents::models::version_numbers),
-                needs: stored
-                    .cli_version()
-                    .and_then(|version| aitvaras_agents::probe::too_old(kind, version))
-                    .and_then(|needs| aitvaras_agents::models::version_numbers(&needs)),
-                models: serde_json::from_str(&stored.models).unwrap_or_default(),
-            })
-            .unwrap_or_default())
+        let (stored, version) = stored;
+        let numbers = |version: &str| aitvaras_agents::models::version_numbers(version);
+        let needs = version
+            .as_deref()
+            .and_then(|version| aitvaras_agents::probe::too_old(kind, version));
+        Ok(crate::remote::models::Offered {
+            version: version.as_deref().and_then(numbers),
+            needs: needs.as_deref().and_then(numbers),
+            models: stored
+                .and_then(|stored| serde_json::from_str(&stored.models).ok())
+                .unwrap_or_default(),
+        })
     }
 
     /// Why this device can't offer a model another of the user's devices

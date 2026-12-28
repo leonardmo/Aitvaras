@@ -8360,6 +8360,11 @@ public struct DeviceRow: Equatable, Hashable {
      * It lets this device use it (D35); `None` until it said.
      */
     public var mayUse: Bool?
+    /**
+     * Goes up when it reported other versions or models of its CLIs, which
+     * [`crate::Core::outdated_agent`] depends on. Means nothing by itself.
+     */
+    public var agentsReported: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8385,7 +8390,11 @@ public struct DeviceRow: Equatable, Hashable {
          */syncsThrough: String?, 
         /**
          * It lets this device use it (D35); `None` until it said.
-         */mayUse: Bool? = nil) {
+         */mayUse: Bool? = nil, 
+        /**
+         * Goes up when it reported other versions or models of its CLIs, which
+         * [`crate::Core::outdated_agent`] depends on. Means nothing by itself.
+         */agentsReported: UInt32 = UInt32(0)) {
         self.id = id
         self.name = name
         self.hasScreen = hasScreen
@@ -8394,6 +8403,7 @@ public struct DeviceRow: Equatable, Hashable {
         self.newer = newer
         self.syncsThrough = syncsThrough
         self.mayUse = mayUse
+        self.agentsReported = agentsReported
     }
 
     
@@ -8419,7 +8429,8 @@ public struct FfiConverterTypeDeviceRow: FfiConverterRustBuffer {
                 appVersion: FfiConverterOptionString.read(from: &buf), 
                 newer: FfiConverterBool.read(from: &buf), 
                 syncsThrough: FfiConverterOptionString.read(from: &buf), 
-                mayUse: FfiConverterOptionBool.read(from: &buf)
+                mayUse: FfiConverterOptionBool.read(from: &buf), 
+                agentsReported: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -8432,6 +8443,7 @@ public struct FfiConverterTypeDeviceRow: FfiConverterRustBuffer {
         FfiConverterBool.write(value.newer, into: &buf)
         FfiConverterOptionString.write(value.syncsThrough, into: &buf)
         FfiConverterOptionBool.write(value.mayUse, into: &buf)
+        FfiConverterUInt32.write(value.agentsReported, into: &buf)
     }
 }
 

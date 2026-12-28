@@ -725,6 +725,7 @@ fn remote_messages_as_json() {
             has_screen: Some(false),
             syncs_through: None,
             may_use: Some(true),
+            agents_reported: 1,
         }],
     }];
     let device = vec![DevicePatch::Reset {

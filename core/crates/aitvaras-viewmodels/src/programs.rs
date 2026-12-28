@@ -155,12 +155,10 @@ fn both<'a>(
     })
 }
 
-/// The version an account of `agent` last ran.
+/// The version the accounts of `agent` run.
 fn installed(accounts: &[AgentAccount], agent: ChatAgent) -> Option<&str> {
-    accounts
-        .iter()
-        .filter(|account| account.agent == agent)
-        .find_map(|account| account.version.as_deref())
+    let of_agent = accounts.iter().filter(|account| account.agent == agent);
+    crate::accounts::newest(of_agent.filter_map(|account| account.version.as_deref()))
 }
 
 fn with_copy(row: &mut AgentProgram, copy: &AgentCopy, installed: Option<&str>) {
@@ -263,6 +261,16 @@ mod tests {
             others: 0,
             unanswered: false,
         }
+    }
+
+    /// A signed-out account may not have read the version since an update.
+    #[test]
+    fn the_newest_version_an_account_read_is_the_one_in_use() {
+        let rows = rows(&[account("1.0.0"), account("999.0.0")], &[], &[], &[]);
+        assert_eq!(rows[0].version.as_deref(), Some("999.0.0"));
+        assert_eq!(rows[0].needs, None);
+        let rows = super::rows(&[account("1.0.0")], &[], &[], &[]);
+        assert!(rows[0].needs.is_some());
     }
 
     fn account(version: &str) -> AgentAccount {

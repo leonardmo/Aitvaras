@@ -14,7 +14,8 @@ expression: devices
         "appVersion": "1.0.0",
         "newer": false,
         "syncsThrough": null,
-        "mayUse": true
+        "mayUse": true,
+        "agentsReported": 1
       }
     ]
   }

@@ -197,6 +197,32 @@ pub(crate) fn main_models(
     }
 }
 
+/// The version of `kind`'s CLI here: all its accounts run the same one, so
+/// the newest any of them read. One that is signed out may not have read it
+/// since an update.
+pub(crate) fn cli_version(
+    conn: &rusqlite::Connection,
+    kind: &str,
+) -> Result<Option<String>, StoreError> {
+    let mut ids: Vec<String> = accounts::active(conn)?
+        .into_iter()
+        .map(|account| account.id)
+        .filter(|id| accounts::split(id).is_some_and(|(agent, _)| agent == kind))
+        .collect();
+    ids.extend(accounts::main(conn, kind)?.filter(|main| !ids.contains(main)));
+    let mut versions = Vec::new();
+    for id in ids {
+        let read = aitvaras_store::agent_models::get(conn, &id)?;
+        versions.extend(read.and_then(|read| read.cli_version().map(str::to_owned)));
+    }
+    Ok(newest(versions.iter().map(String::as_str)).map(str::to_owned))
+}
+
+/// The newest of these versions.
+pub(crate) fn newest<'a>(versions: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    versions.max_by_key(|version| aitvaras_agents::models::version_numbers(version))
+}
+
 /// What the tool does, as it is stored in the log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]

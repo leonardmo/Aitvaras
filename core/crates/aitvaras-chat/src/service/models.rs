@@ -255,15 +255,12 @@ impl ChatService {
             // The device's page says why it didn't.
             read => {
                 let problem = read.map_or_else(|error| error.to_string(), |_| NO_MODELS.to_owned());
-                let too_old = version.filter(|version| {
-                    aitvaras_agents::probe::too_old(backend.kind, version).is_some()
-                });
                 self.store
                     .write(move |ctx| {
                         if !agent_models::is_from(ctx.conn(), &name, started.as_ref())? {
                             return Ok(());
                         }
-                        agent_models::failed(ctx, &name, &problem, too_old.as_deref())
+                        agent_models::failed(ctx, &name, &problem, version.as_deref())
                     })
                     .await?;
                 let list: Vec<ModelInfo> = stored

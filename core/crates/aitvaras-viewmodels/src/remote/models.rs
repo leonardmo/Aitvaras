@@ -70,14 +70,17 @@ impl PeerHost for ReportingHost {
             let name = tool.name.clone();
             let stored = self
                 .store
-                .read(|conn| crate::accounts::main_models(conn, &name))
+                .read(|conn| {
+                    let version = crate::accounts::cli_version(conn, &name)?;
+                    Ok(crate::accounts::main_models(conn, &name)?.map(|stored| (stored, version)))
+                })
                 .ok()
                 .flatten();
-            if let Some(stored) = stored {
+            if let Some((stored, version)) = stored {
                 let models: Vec<ModelInfo> =
                     serde_json::from_str(&stored.models).unwrap_or_default();
                 tool.models = models.into_iter().map(to_wire).collect();
-                tool.version = stored.cli_version().map(str::to_owned);
+                tool.version = version;
             }
         }
         report
@@ -181,7 +184,7 @@ pub(crate) fn received_version(tools: &[ToolProbe], kind: AgentKind) -> Option<V
 }
 
 /// One device's CLI, for [`update_notes`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Offered {
     pub version: Option<Vec<u64>>,
     /// The oldest version Aitvaras there works with, when this is older.

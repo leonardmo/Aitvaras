@@ -11418,6 +11418,12 @@ data class DeviceRow (
      * It lets this device use it (D35); `None` until it said.
      */
     var `mayUse`: kotlin.Boolean? = null 
+    , 
+    /**
+     * Goes up when it reported other versions or models of its CLIs, which
+     * [`crate::Core::outdated_agent`] depends on. Means nothing by itself.
+     */
+    var `agentsReported`: kotlin.UInt = 0U 
     
 ){
     
@@ -11442,6 +11448,7 @@ public object FfiConverterTypeDeviceRow: FfiConverterRustBuffer<DeviceRow> {
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalBoolean.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -11453,7 +11460,8 @@ public object FfiConverterTypeDeviceRow: FfiConverterRustBuffer<DeviceRow> {
             FfiConverterOptionalString.allocationSize(value.`appVersion`) +
             FfiConverterBoolean.allocationSize(value.`newer`) +
             FfiConverterOptionalString.allocationSize(value.`syncsThrough`) +
-            FfiConverterOptionalBoolean.allocationSize(value.`mayUse`)
+            FfiConverterOptionalBoolean.allocationSize(value.`mayUse`) +
+            FfiConverterUInt.allocationSize(value.`agentsReported`)
     )
 
     override fun write(value: DeviceRow, buf: ByteBuffer) {
@@ -11465,6 +11473,7 @@ public object FfiConverterTypeDeviceRow: FfiConverterRustBuffer<DeviceRow> {
             FfiConverterBoolean.write(value.`newer`, buf)
             FfiConverterOptionalString.write(value.`syncsThrough`, buf)
             FfiConverterOptionalBoolean.write(value.`mayUse`, buf)
+            FfiConverterUInt.write(value.`agentsReported`, buf)
     }
 }
 

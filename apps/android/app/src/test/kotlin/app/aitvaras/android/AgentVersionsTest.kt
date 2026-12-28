@@ -127,8 +127,14 @@ class AgentVersionsTest {
             "c", "p", "A chat", "bug", false, "Claude Code", ChatAgent.CLAUDE_CODE, null, ChatState.FINISHED, false, 1uL,
             ChatMode.AUTO, true, null, null, emptyList(), null, parent = null, stuck = null,
         )))))
+        val outdated = phone.remote.outdated
+        phone.remote.outdated = null
         says(old)
         compose.setContent { AitvarasTheme(dark = false) { DecisionCards(session, device, "c", Transcript { }, emptyList()) } }
+        compose.onNodeWithText(title).assertDoesNotExist()
+        // A device reports its newer model once the chat is open.
+        phone.remote.outdated = outdated
+        phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("server", "Home server", true, DeviceLink.ONLINE, null, false, null, true, agentsReported = 1u)))))
         compose.onNodeWithText(title).assertIsDisplayed()
         compose.onNodeWithText("Not now").performClick()
         compose.waitForIdle()

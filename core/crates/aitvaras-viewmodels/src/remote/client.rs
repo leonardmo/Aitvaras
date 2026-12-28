@@ -164,6 +164,7 @@ impl RemoteClient {
                 newer: false,
                 syncs_through: None,
                 may_use: None,
+                agents_reported: 0,
             })
             .collect();
         Arc::new(RemoteClient {
@@ -298,8 +299,15 @@ impl RemoteClient {
     }
 
     /// Keeps what `device` said about itself, checked.
-    pub(crate) fn remember_report(&self, device: DeviceId, report: &aitvaras_peer::StatusReport) {
-        let before = self.last_report(&device);
+    /// Whether its CLIs' versions or models are others than before.
+    pub(crate) fn remember_report(
+        &self,
+        device: DeviceId,
+        report: &aitvaras_peer::StatusReport,
+    ) -> bool {
+        // Held until the end: its page tells the same entry what is too old.
+        let mut reports = lock(&self.reports);
+        let before = reports.remove(&device).unwrap_or_default();
         // Whether it is too old comes with the device's page.
         let offered = |kind, needs| super::models::Offered {
             version: super::models::received_version(&report.tools, kind),
@@ -317,13 +325,18 @@ impl RemoteClient {
         let report = Report {
             os,
             agents,
-            claude: offered(aitvaras_agents::AgentKind::Claude, before.claude.needs),
-            codex: offered(aitvaras_agents::AgentKind::Codex, before.codex.needs),
+            claude: offered(
+                aitvaras_agents::AgentKind::Claude,
+                before.claude.needs.clone(),
+            ),
+            codex: offered(
+                aitvaras_agents::AgentKind::Codex,
+                before.codex.needs.clone(),
+            ),
         };
-        {
-            let mut reports = lock(&self.reports);
-            reports.insert(device, report);
-        }
+        let changed = report.claude != before.claude || report.codex != before.codex;
+        reports.insert(device, report);
+        changed
     }
 
     /// What `device`'s page says of its CLIs' versions, which is there
@@ -423,6 +436,7 @@ impl RemoteClient {
                     newer: false,
                     syncs_through: None,
                     may_use: None,
+                    agents_reported: 0,
                 });
             }
         });
@@ -857,12 +871,13 @@ impl RemoteClient {
             return false;
         }
         if let Ok(report) = &report {
-            self.remember_report(device, report);
+            let reported = self.remember_report(device, report);
             let (hex, may_use) = (device.to_hex(), report.may_use);
             self.devices
                 .send_if_modified(|rows| match rows.iter_mut().find(|r| r.id == hex) {
-                    Some(row) if row.may_use != may_use => {
+                    Some(row) if row.may_use != may_use || reported => {
                         row.may_use = may_use;
+                        row.agents_reported = row.agents_reported.wrapping_add(u32::from(reported));
                         true
                     }
                     _ => false,

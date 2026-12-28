@@ -518,6 +518,8 @@ private struct TranscriptArea: View {
         var there: Bool
         var here: AgentsView?
         var programs: [AgentProgram]?
+        /// What any device offers counts: a newer model comes from there.
+        var reported: [UInt32]
     }
 
     private var outdatedAsk: OutdatedAsk {
@@ -525,7 +527,8 @@ private struct TranscriptArea: View {
         return OutdatedAsk(
             agent: session.summary(of: chat.id, on: chat.place)?.agent,
             there: !chat.isMirror && (device.map { $0?.isCurrent == true } ?? true),
-            here: session.agents, programs: device??.details?.programs)
+            here: session.agents, programs: device??.details?.programs,
+            reported: session.devices.map(\.row.agentsReported))
     }
 
     private var follow: TranscriptFollowState { chat.transcript.state }

@@ -122,7 +122,8 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
     val passedOn = SubchatCard.waiting(subchats)
     val agent = device.chat(chat)?.agent?.takeIf { it != ChatAgent.PI && device.isCurrent }
     var outdated by remember(device, agent) { mutableStateOf<OutdatedAgent?>(null) }
-    LaunchedEffect(device, agent, device.details?.programs) {
+    // What any device offers counts: a newer model comes from there.
+    LaunchedEffect(device, agent, device.details?.programs, session.devices.map { it.row.agentsReported }) {
         outdated = if (agent == null) null else runCatching { core.outdatedAgent(agent) }.getOrNull()
     }
     if (starts.isEmpty() && passedOn.isEmpty() && proposals.isEmpty() && waiting.isEmpty() && overBudget == null && outdated == null) return
