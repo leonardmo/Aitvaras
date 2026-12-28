@@ -249,3 +249,34 @@ async fn a_removed_account_lists_no_models() {
     assert_eq!(left, None);
     assert_eq!(main(store).as_deref(), Some("codex@a2"));
 }
+
+/// The update drops the lists removed accounts left behind, and only those.
+#[test]
+fn the_update_drops_removed_accounts_lists() {
+    let at = aitvaras_store::MIGRATIONS
+        .iter()
+        .position(|(name, _)| *name == "0048_account_models")
+        .unwrap() as u32;
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    aitvaras_store::migrate_to(&mut conn, at).unwrap();
+    conn.execute_batch(
+        "INSERT INTO agent_accounts (id, kind, name, state, created_ms) VALUES \
+         ('codex', 'codex', '', 'removed', 1), ('codex@a2', 'codex', 'Work', 'active', 2); \
+         INSERT INTO agent_models (agent, version, models, updated_ms) VALUES \
+         ('codex', '1', '[1]', 1), ('codex@a2', '1', '[2]', 1), ('claude', '1', '[3]', 1);",
+    )
+    .unwrap();
+    aitvaras_store::migrate_to(&mut conn, at + 1).unwrap();
+    let left: Vec<(String, String)> = conn
+        .prepare("SELECT agent, problem FROM agent_models ORDER BY agent")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let none = String::new;
+    assert_eq!(
+        left,
+        [("claude".into(), none()), ("codex@a2".into(), none())]
+    );
+}

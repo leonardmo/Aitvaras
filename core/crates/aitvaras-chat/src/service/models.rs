@@ -176,7 +176,7 @@ impl ChatService {
     }
 
     /// Reads the CLI's list again when its version changed since the last
-    /// read, or always with `force`. A failed read keeps the last list,
+    /// read or that failed, or always with `force`. A failed read keeps the last list,
     /// and why it failed.
     pub async fn refresh_models(
         &self,
@@ -216,6 +216,7 @@ impl ChatService {
         if !force
             && let (Some(stored), Some(version)) = (&stored, &version)
             && &stored.version == version
+            && stored.problem.is_empty()
         {
             return Ok(serde_json::from_str(&stored.models).unwrap_or_default());
         }

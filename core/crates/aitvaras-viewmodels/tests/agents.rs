@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aitvaras_agents::launch::ModelAccess;
 use aitvaras_agents::{Agent, AgentKind, ModelInfo, SessionStart};
-use aitvaras_chat::{Backend, LaunchError, LaunchMode, Launcher};
+use aitvaras_chat::{Backend, LaunchError, LaunchMode, Launcher, LocalModels, Offer};
 use aitvaras_model::ProjectId;
 use aitvaras_testkit::RecordingNotifier;
 use aitvaras_viewmodels::logins::{InstalledLogins, LoginStage, SignInCli, SignInState};
@@ -663,6 +664,26 @@ async fn a_new_account_offers_its_own_models_after_another_was_removed() {
             "{}",
             defaults.model
         );
+        // One bad read goes by itself, also with the CLI's version unchanged.
+        let id = work.id.clone();
+        d.core
+            .store()
+            .write(move |ctx| aitvaras_store::agent_models::failed(ctx, &id, "no answer"))
+            .await
+            .unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let id = work.id.clone();
+            let read = d
+                .core
+                .store()
+                .read(move |conn| aitvaras_store::agent_models::get(conn, &id));
+            if read.unwrap().unwrap().problem.is_empty() {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "never read again");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         for model in &models {
             assert!(model.id.starts_with("second-"), "{}", model.id);
             d.start(&general, pick(), &model.id).await.unwrap();
@@ -701,6 +722,92 @@ async fn a_failing_list_is_not_read_in_a_loop() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let count = reads.0.load(Ordering::SeqCst);
     assert!((1..8).contains(&count), "{count} reads in a second");
+
+    // Several that fail are read again together, not once for each other.
+    for name in ["Two", "Three", "Four"] {
+        d.core
+            .add_agent(ChatAgent::Codex, name, None)
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    reads.0.store(0, Ordering::SeqCst);
+    d.core.retry_sign_in_check();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let count = reads.0.load(Ordering::SeqCst);
+    assert!((4..=12).contains(&count), "{count} reads of 4 accounts");
+}
+
+/// Two local models, the first one the default now.
+#[derive(Debug)]
+struct Local;
+
+#[async_trait]
+impl LocalModels for Local {
+    async fn list(&self) -> Vec<ModelInfo> {
+        ["one", "two"]
+            .map(|name| ModelInfo {
+                id: format!("server/{name}"),
+                aliases: Vec::new(),
+                name: name.into(),
+                description: String::new(),
+                efforts: Vec::new(),
+                default_effort: None,
+                default: name == "one",
+                more: false,
+            })
+            .into()
+    }
+    async fn offer(&self, model: &str) -> Offer {
+        match model {
+            "server/one" | "server/two" => Offer::Here,
+            _ => Offer::Gone("It's gone.".into()),
+        }
+    }
+    async fn access(&self, _: &str) -> Result<(ModelAccess, aitvaras_agents::LaunchModel), String> {
+        Err("nothing runs here".into())
+    }
+    async fn counts_as_local(&self, _: &str) -> Option<bool> {
+        Some(true)
+    }
+}
+
+#[derive(Debug)]
+struct RunsLocal;
+
+#[async_trait]
+impl Launcher for RunsLocal {
+    async fn launch(
+        &self,
+        _kind: AgentKind,
+        _cwd: &Path,
+        _start: SessionStart,
+        _mode: LaunchMode,
+    ) -> Result<Arc<dyn Agent>, LaunchError> {
+        Err(LaunchError::Failed("nothing runs here".into()))
+    }
+    fn local_models(&self) -> Option<Arc<dyn LocalModels>> {
+        Some(Arc::new(Local))
+    }
+}
+
+/// A local model that is the default now is remembered as itself: it never
+/// becomes whichever one is the default later.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chosen_local_model_stays_that_one() {
+    let d = device_with(&[], None, Some(Arc::new(RunsLocal))).await;
+    let general = ProjectId::GENERAL.to_string();
+    for (setting, value) in [("chats.agent", "pi"), ("chats.model", "server/one")] {
+        d.core
+            .remember_chat_choice(&general, setting, value)
+            .await
+            .unwrap();
+    }
+    let defaults = d.core.new_chat_defaults(&general).await.unwrap();
+    assert_eq!(
+        (defaults.agent, defaults.model),
+        ("pi".into(), "server/one".into())
+    );
 }
 
 /// The default's account was removed: new chats go on with that agent's other

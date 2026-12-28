@@ -798,6 +798,9 @@ impl Core {
                             () = tokio::time::sleep(MODEL_REFRESH) => {}
                             () = crate::remote::host::agents_changed(&mut changes) => {}
                         }
+                        // One pass answers all that was announced so far, as
+                        // several accounts' failed reads.
+                        changes = changes.resubscribe();
                     }
                 }
             }));
@@ -3480,7 +3483,9 @@ async move {
         .ok()
         .and_then(Result::ok)
         .unwrap_or_default();
-        for backend in backends {
+        // A local model stands for no kind: one never becomes another.
+        let pi = ChatAgent::Pi.kind();
+        for backend in backends.into_iter().filter(|b| b.kind != pi) {
             let models = self.chats.agent_models(backend).await.unwrap_or_default();
             if let Some(info) = models.iter().find(|info| info.id == model) {
                 return info.kind().unwrap_or(model).to_owned();

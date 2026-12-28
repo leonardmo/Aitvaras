@@ -987,7 +987,12 @@ impl Logins {
         self.end(&id, outcome.0, outcome.1);
         self.refresh(true).await;
         if signed_in {
-            // Its models can be read now.
+            // Its models can be read now, and why they couldn't be before
+            // no longer holds.
+            let _ = self
+                .store
+                .write(aitvaras_store::agent_models::try_again)
+                .await;
             self.store.announce(Change::Agents);
         }
     }
