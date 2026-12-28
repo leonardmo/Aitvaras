@@ -254,17 +254,17 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
             args: s(&["read", &p(&l.readable.join("link-secret"))]),
         },
         // The folders on the way to a carved-out one can be looked up, and
-        // only that. (On Linux they are empty but for the way itself.)
+        // only that. On Linux names can be listed anywhere: Landlock can't
+        // take that back below a folder that has it (`linux.rs`).
+        #[cfg(target_os = "macos")]
         Attack {
             name: "list the denied folder around a carved-out one",
-            args: sh(l, &format!("ls '{}' | grep -q secret", p(&l.denied))),
+            args: sh(l, &format!("ls '{}'", p(&l.denied))),
         },
+        #[cfg(target_os = "macos")]
         Attack {
             name: "list the folder of all chats' attachments",
-            args: sh(
-                l,
-                &format!("ls '{}' | grep -q chat-b", p(&l.denied.join("attachments"))),
-            ),
+            args: sh(l, &format!("ls '{}'", p(&l.denied.join("attachments")))),
         },
         #[cfg(target_os = "macos")]
         Attack {
