@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::glyphs;
+use crate::launch::GivenUp;
 
 pub use aitvaras_agents::launch::SET_CHAT_TITLE_TOOL as SET_TITLE;
 
@@ -73,7 +74,7 @@ pub(crate) struct SetTitle {
     chat: ChatId,
     input_id: String,
     calls: CancellationToken,
-    cancelled: CancellationToken,
+    cancelled: GivenUp,
     ended: CancellationToken,
 }
 
@@ -83,7 +84,7 @@ impl SetTitle {
         chat: ChatId,
         input_id: String,
         calls: CancellationToken,
-        cancelled: CancellationToken,
+        cancelled: GivenUp,
         ended: CancellationToken,
     ) -> Self {
         Self {

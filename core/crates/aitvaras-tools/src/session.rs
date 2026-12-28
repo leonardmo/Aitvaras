@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::gateway::Inner;
-use crate::launch::Launch;
+use crate::launch::{GivenUp, Launch};
 use crate::network::{self, RunWithHosts};
 use crate::outside::{self, RUN_OUTSIDE, Request, RunOutside};
 use crate::own;
@@ -139,7 +139,7 @@ impl Session {
     async fn run_outside(
         &self,
         arguments: Option<&Map<String, Value>>,
-        cancelled: CancellationToken,
+        cancelled: GivenUp,
     ) -> CallToolResult {
         if !self.launch.context.may_leave_sandbox() {
             return CallToolResult::error(vec![ContentBlock::text(
@@ -161,7 +161,7 @@ impl Session {
     async fn run_with_hosts(
         &self,
         arguments: Option<&Map<String, Value>>,
-        cancelled: CancellationToken,
+        cancelled: GivenUp,
     ) -> CallToolResult {
         let context = &self.launch.context;
         let Some(commands) = context.commands() else {
@@ -188,7 +188,7 @@ impl Session {
         tool: Arc<dyn aitvaras_model::Tool>,
         result: impl Fn() -> Option<String>,
         arguments: Option<&Map<String, Value>>,
-        cancelled: CancellationToken,
+        cancelled: GivenUp,
     ) -> CallToolResult {
         let input = Value::Object(arguments.cloned().unwrap_or_default());
         let called = self
@@ -214,79 +214,6 @@ impl Session {
             Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Aitvaras couldn't run this command: {error}"
             ))]),
-        }
-    }
-}
-
-impl Session {
-    /// Runs one call until it has an answer or `cancelled` ends it.
-    async fn answer(
-        &self,
-        request: CallToolRequestParams,
-        cancelled: CancellationToken,
-    ) -> CallToolResult {
-        match request.name.as_ref() {
-            FIND_TOOLS => self.find(request.arguments.as_ref()).await,
-            SET_TITLE => {
-                let input = request.arguments.map_or(Value::Null, Value::Object);
-                self.gateway.set_title(&self.launch, input, cancelled).await
-            }
-            RUN_OUTSIDE => {
-                self.run_outside(request.arguments.as_ref(), cancelled.clone())
-                    .await
-            }
-            network::RUN_WITH_HOSTS => {
-                self.run_with_hosts(request.arguments.as_ref(), cancelled.clone())
-                    .await
-            }
-            CALL_TOOL => {
-                let arguments = request.arguments.unwrap_or_default();
-                let Some(written) = wanted(&arguments) else {
-                    return CallToolResult::error(vec![ContentBlock::text(
-                        "`name` must be the full name of a tool, as find_tools lists it.",
-                    )]);
-                };
-                match self.resolve(&written).await {
-                    Some(name) => {
-                        let inner = match arguments.get("arguments") {
-                            None | Some(Value::Null) => None,
-                            Some(Value::Object(map)) => Some(map.clone()),
-                            Some(_) => {
-                                return CallToolResult::error(vec![ContentBlock::text(
-                                    "`arguments` must be an object.",
-                                )]);
-                            }
-                        };
-                        self.gateway
-                            .call(&self.launch, &name, inner, cancelled.clone())
-                            .await
-                    }
-                    // Aitvaras's own tools aren't found either.
-                    None => CallToolResult::error(vec![ContentBlock::text(format!(
-                        "No tool of the user's MCP servers is named {written:?}. Use \
-                         {FIND_TOOLS} to see them. Call Aitvaras's own tools directly."
-                    ))]),
-                }
-            }
-            name => {
-                let own = self
-                    .gateway
-                    .own_tools(&self.launch)
-                    .into_iter()
-                    .find(|tool| tool.definition().name == name);
-                match own {
-                    Some(tool) => {
-                        self.gateway
-                            .call_own(&self.launch, tool, request.arguments, cancelled.clone())
-                            .await
-                    }
-                    None => {
-                        self.gateway
-                            .call(&self.launch, name, request.arguments, cancelled.clone())
-                            .await
-                    }
-                }
-            }
         }
     }
 }
@@ -416,21 +343,75 @@ impl ServerHandler for Session {
             )])
             .into());
         }
-        let cancelled = context.ct.child_token();
+        let request_ended = context.ct.child_token();
         let _open = self
             .launch
-            .open_call(agents_call(&context.meta), &cancelled);
-        let answer = self.answer(request, cancelled.clone());
-        tokio::pin!(answer);
-        // An agent whose connection has closed gets no result, so its open
-        // call ends at once: a later Allow runs nothing (#674).
-        let result = tokio::select! {
-            biased;
-            () = self.gone.cancelled() => {
-                cancelled.cancel();
-                answer.await
+            .open_call(agents_call(&context.meta), &request_ended);
+        let cancelled = GivenUp::new(request_ended, self.gone.clone());
+        let result = match request.name.as_ref() {
+            FIND_TOOLS => self.find(request.arguments.as_ref()).await,
+            SET_TITLE => {
+                let input = request.arguments.map_or(Value::Null, Value::Object);
+                self.gateway.set_title(&self.launch, input, cancelled).await
             }
-            result = &mut answer => result,
+            RUN_OUTSIDE => {
+                self.run_outside(request.arguments.as_ref(), cancelled.clone())
+                    .await
+            }
+            network::RUN_WITH_HOSTS => {
+                self.run_with_hosts(request.arguments.as_ref(), cancelled.clone())
+                    .await
+            }
+            CALL_TOOL => {
+                let arguments = request.arguments.unwrap_or_default();
+                let Some(written) = wanted(&arguments) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(
+                        "`name` must be the full name of a tool, as find_tools lists it.",
+                    )])
+                    .into());
+                };
+                match self.resolve(&written).await {
+                    Some(name) => {
+                        let inner = match arguments.get("arguments") {
+                            None | Some(Value::Null) => None,
+                            Some(Value::Object(map)) => Some(map.clone()),
+                            Some(_) => {
+                                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                                    "`arguments` must be an object.",
+                                )])
+                                .into());
+                            }
+                        };
+                        self.gateway
+                            .call(&self.launch, &name, inner, cancelled.clone())
+                            .await
+                    }
+                    // Aitvaras's own tools aren't found either.
+                    None => CallToolResult::error(vec![ContentBlock::text(format!(
+                        "No tool of the user's MCP servers is named {written:?}. Use \
+                         {FIND_TOOLS} to see them. Call Aitvaras's own tools directly."
+                    ))]),
+                }
+            }
+            name => {
+                let own = self
+                    .gateway
+                    .own_tools(&self.launch)
+                    .into_iter()
+                    .find(|tool| tool.definition().name == name);
+                match own {
+                    Some(tool) => {
+                        self.gateway
+                            .call_own(&self.launch, tool, request.arguments, cancelled.clone())
+                            .await
+                    }
+                    None => {
+                        self.gateway
+                            .call(&self.launch, name, request.arguments, cancelled.clone())
+                            .await
+                    }
+                }
+            }
         };
         Ok(result.into())
     }

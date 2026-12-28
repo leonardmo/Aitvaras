@@ -178,6 +178,17 @@ async fn a_rejected_proposal_stays_as_a_line_that_can_allow_it_again() {
     assert!(refused.refused && refused.turned_down);
     assert_eq!((&refused.id, refused.revision), (&line.id, line.revision));
     assert_eq!(details(&window), [false, true, true, false]);
+    // Nor does the panel take them: an app draws no row for those.
+    let mut calls = window.rows.iter();
+    assert!(!calls.any(|row| {
+        matches!(
+            &row.item,
+            TranscriptItem::Tool {
+                proposal: Some(_),
+                ..
+            }
+        ) && row.grouped
+    }));
 
     // A screen opened later, as after a restart, doesn't bring it back.
     let later = TranscriptMirror::new();

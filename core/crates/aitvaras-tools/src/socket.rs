@@ -236,6 +236,39 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One byte, then what the case says.
+    struct Ends(Vec<Option<io::Result<u8>>>);
+
+    impl AsyncRead for Ends {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            match self.0.pop() {
+                Some(Some(Ok(byte))) => buf.put_slice(&[byte]),
+                Some(Some(Err(error))) => return Poll::Ready(Err(error)),
+                Some(None) => {}
+                None => return Poll::Pending,
+            }
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// A clean end and a broken connection both count as closed.
+    #[tokio::test]
+    async fn a_closed_connection_is_noticed_however_it_ends() {
+        let reset = io::ErrorKind::ConnectionReset;
+        for end in [None, Some(Err(reset.into()))] {
+            let gone = CancellationToken::new();
+            let mut stream = Watched::new(Ends(vec![end, Some(Ok(b'x'))]), gone.clone());
+            assert_eq!(stream.read_u8().await.unwrap(), b'x');
+            assert!(!gone.is_cancelled());
+            assert!(stream.read_u8().await.is_err());
+            assert!(gone.is_cancelled());
+        }
+    }
     use tokio::io::AsyncWriteExt;
 
     async fn handshake(bytes: &[u8]) -> Option<String> {
