@@ -650,7 +650,8 @@ async fn broken_calls_ask_nothing_and_the_launch_goes_on() {
     pi.end().await;
 }
 
-/// Full access asks nothing and stays in the sandbox.
+/// Full access stays in the sandbox. Pi passes every call on there too: the
+/// core allows it without a card (D14).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Pi"]
 async fn full_access_stays_in_the_sandbox() {
@@ -665,7 +666,7 @@ async fn full_access_stays_in_the_sandbox() {
     let write = json!({"path": outside.join("file"), "content": "x"});
     let script = vec![bash(&command), Reply::call("write", write)];
     let mut pi = world.start(PermissionPolicy::FullAccess, script).await;
-    assert!(pi.turn(true).await.is_empty());
+    assert_eq!(pi.turn(true).await, ["bash", "write"]);
     let finished = pi.finished();
     // Only Pi itself waits without a limit, not what its commands start.
     assert!(finished[0].1.contains("finished, idle limit as usual"));
@@ -691,7 +692,7 @@ async fn nothing_a_command_left_running_outlives_the_launch() {
     let mut pi = world
         .start(PermissionPolicy::FullAccess, vec![bash(left)])
         .await;
-    assert!(pi.turn(true).await.is_empty());
+    assert_eq!(pi.turn(true).await, ["bash"]);
     let beat = || std::fs::metadata(world.project.join("beat")).unwrap().len();
     let before = beat();
     let runs_on = async {
