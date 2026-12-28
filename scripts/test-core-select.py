@@ -120,6 +120,8 @@ with tempfile.TemporaryDirectory() as tmp:
          ["apps/macos/App.swift", "docs/TESTING.md", ""], "none")
     case("a doc a crate's tests read runs that crate",
          ["docs/features/agent-capabilities.md"], "crates", ["aitvaras-agents"])
+    case("the script that unpacks Pi runs the crate with Pi's live tests",
+         ["scripts/pi-bundle.sh"], "crates", ["aitvaras-agents"])
 
     if shutil.which("cargo"):
         print("Real workspace:")

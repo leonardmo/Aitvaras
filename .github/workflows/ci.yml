@@ -185,18 +185,27 @@ jobs:
           PACKAGES: ${{ steps.select.outputs.packages }}
           MESH: ${{ steps.select.outputs.mesh }}
         run: |
-          args=(--locked --profile ci --no-tests=warn)
+          args=(--locked --profile ci)
           case "$SCOPE" in
             all) args+=(--workspace) ;;
             crates) for p in $PACKAGES; do args+=(-p "$p"); done ;;
             none) echo "No crate changed; tests skipped."; exit 0 ;;
             *) echo "::error::Unknown test scope '$SCOPE'"; exit 1 ;;
           esac
+          # Same crates, so nothing is built twice.
+          pi=("${args[@]}" --no-tests=fail --run-ignored only -E 'binary_id(aitvaras-agents::pi_live)')
+          args+=(--no-tests=warn)
           if [[ "$MESH" != true ]]; then
             args+=(-E 'not binary_id(aitvarasd::two_process)')
           fi
           echo "cargo nextest run ${args[*]}"
           cargo nextest run "${args[@]}"
+          # Attacks on the pinned Pi with a scripted model, when Pi's adapter,
+          # the sandbox or anything else they use changed.
+          if [[ "$SCOPE" == all || " $PACKAGES " == *" aitvaras-agents "* ]]; then
+            ../scripts/pi-bundle.sh linux-x86_64 "$RUNNER_TEMP/pi"
+            AITVARAS_PI_BINARY="$RUNNER_TEMP/pi/pi" cargo nextest run "${pi[@]}"
+          fi
       - name: Licenses, advisories, sources
         if: env.CORE == 'true'
         run: cargo deny --locked check

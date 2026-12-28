@@ -36,8 +36,9 @@ WHOLE_WORKSPACE = {
     "scripts/ci-core-select.py",
     "scripts/ci-sandbox-profile.sh",
 }
-# Files outside a crate's directory that a crate's tests read.
+# Files outside a crate's directory that a crate's tests read or need.
 EXTRA_INPUTS = {
+    "scripts/pi-bundle.sh": "aitvaras-agents",
     "docs/features/agent-capabilities.md": "aitvaras-agents",
 }
 # The crates whose own changes run the multi-process mesh suite.
