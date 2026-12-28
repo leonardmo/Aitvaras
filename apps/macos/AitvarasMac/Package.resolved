@@ -1,13 +1,13 @@
 {
-  "originHash" : "8979895607b0358293f3208f7216728e29a7c829eed2a655be866a66f0f182c6",
+  "originHash" : "09b7ed67e4f3641590c0e181743005cf82a3500628ce362990be195a3c30ab81",
   "pins" : [
     {
       "identity" : "sparkle",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sparkle-project/Sparkle.git",
       "state" : {
-        "revision" : "bef2743ccad93e1c04e70c44cd80252d90d2637f",
-        "version" : "2.11.0"
+        "revision" : "7653e0fd5fedeac1951de8059ca891396f8b808c",
+        "version" : "2.11.1"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mgriebling/SwiftMath.git",
       "state" : {
-        "revision" : "cd11ac420d1f064cea4b76378c82a9733d830da0",
-        "version" : "1.8.0"
+        "revision" : "404bdc709e43d0940e27969db0d98adc6ff39c4b",
+        "version" : "1.8.1"
       }
     }
   ],
