@@ -25,8 +25,10 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # Finds out which network a server is in.
 if-addrs = "0.16"
-aws-lc-rs = "1"
-base64.workspace = true
+# Checks the signature on a CLI's releases.
+pgp = { version = "0.23.1", default-features = false }
+# Tests: makes a release key.
+rand = { version = "0.10", optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 serde.workspace = true
 sha2.workspace = true
@@ -42,12 +44,13 @@ rustix = { version = "1", features = ["fs"] }
 
 [features]
 # The stub engine, the sandbox helper and the fake download server's client.
-testing = ["aitvaras-sandbox/testing"]
+testing = ["aitvaras-sandbox/testing", "dep:rand"]
 
 [dev-dependencies]
 # Turns on `testing` for this crate's own tests, whichever crates are tested.
 aitvaras-models = { path = ".", features = ["testing"] }
 aitvaras-testkit.workspace = true
+base64.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }
 

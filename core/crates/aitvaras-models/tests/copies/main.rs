@@ -135,8 +135,7 @@ impl Setup {
             home.clone(),
             Downloader::direct_for_tests(),
             Arc::new(Room(u64::MAX.into())),
-            server.address().to_owned(),
-            signer.key(),
+            signer.sources(server.address()),
             code.clone(),
         );
         Self {

@@ -182,9 +182,9 @@ middle of a turn.
 
   | CLI | From | Genuine when |
   |---|---|---|
-  | Claude Code, Mac and Linux | Anthropic's release folder (`downloads.claude.ai`) | the release's manifest carries a valid signature of Anthropic's release key, which ships in Aitvaras by its fingerprint, and the program has the SHA-256 the manifest names. On a Mac the program's code signature also has to be Anthropic's Developer ID, checked without the network. |
+  | Claude Code, Mac and Linux | Anthropic's release folder (`downloads.claude.ai`) | the release's manifest carries a valid signature (OpenPGP, checked by the rPGP library) of Anthropic's release key, which ships in Aitvaras by its fingerprint, and the program has the SHA-256 the manifest names. On a Mac the program's code signature also has to be Anthropic's Developer ID, checked without the network. |
   | Codex, Mac | the release on GitHub (`openai/codex`), in a later part of #637 | the program's code signature is OpenAI's Developer ID and Apple notarized it. Until that part, a Mac keeps the Codex installed there, like a server. |
-  | Codex, Linux | not downloaded | OpenAI documents no check; its releases carry Sigstore bundles, which Aitvaras can't verify yet. A server keeps the Codex installed there, and its page says "Update Codex on this server yourself". |
+  | Codex, Linux | the release on GitHub, in a later part of #637 | the release's Sigstore signature, made by OpenAI's release workflow for exactly that version. Until that part, a server keeps the Codex installed there, and its page says "Update Codex on this server yourself". |
 
   A newer version never comes from a file that fails a check, is larger than
   the limit, or is older than the one in use.

@@ -1,15 +1,16 @@
-//! The check of a release's detached OpenPGP signature (#637, D37).
+//! The check of a release's detached OpenPGP signature (#637, D37), by
+//! rPGP.
 //!
-//! Only what Anthropic's release signing uses is accepted: a version 4 RSA
-//! key, and a version 4 signature over a binary document with SHA-256 or
-//! SHA-512, made by the key whose fingerprint is built in. Everything else
-//! is a failed check. The RSA verification itself is aws-lc's; this file
-//! only takes the packets apart and builds the bytes that were signed
-//! (RFC 4880, 5.2.4).
+//! The key is built in and compared with its documented fingerprint. On
+//! top of the library's own checks, a signature has to be the only one in
+//! its file, over a binary document, with SHA-256 or SHA-512.
 
-use aws_lc_rs::{digest, signature};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
+use std::sync::Arc;
+
+use pgp::composed::{Deserializable, DetachedSignature, SignedPublicKey};
+use pgp::crypto::hash::HashAlgorithm;
+use pgp::packet::SignatureType;
+use pgp::types::KeyDetails;
 
 /// Anthropic's key for Claude Code releases, as published at
 /// `downloads.claude.ai/keys/claude-code.asc` and named in its setup
@@ -23,233 +24,69 @@ const ANTHROPIC_FINGERPRINT: [u8; 20] = [
 /// The largest armored text that is looked at.
 const MAX_ARMOR: usize = 64 * 1024;
 
-const PUBLIC_KEY: u8 = 6;
-const SIGNATURE: u8 = 2;
-const RSA: u8 = 1;
-const SHA256: u8 = 8;
-const SHA512: u8 = 10;
-const BINARY_DOCUMENT: u8 = 0;
-const ISSUER_FINGERPRINT: u8 = 33;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the signature is not the release key's")]
 pub struct BadSignature;
 
 /// A release signing key.
 #[derive(Clone, Debug)]
-pub struct ReleaseKey {
-    modulus: Vec<u8>,
-    exponent: Vec<u8>,
-    fingerprint: [u8; 20],
-}
+pub struct ReleaseKey(Arc<SignedPublicKey>);
 
 impl ReleaseKey {
     /// The built-in key for Claude Code. `None` only if the file in this
     /// build isn't the key with the documented fingerprint, which a test
     /// rules out.
     pub fn anthropic() -> Option<Self> {
-        Self::parse(ANTHROPIC_KEY).filter(|key| key.fingerprint == ANTHROPIC_FINGERPRINT)
+        Self::parse(ANTHROPIC_KEY).filter(|key| key.fingerprint() == ANTHROPIC_FINGERPRINT)
     }
 
     /// The first public key in armored `text`.
     pub fn parse(text: &str) -> Option<Self> {
-        let raw = dearmor(text.as_bytes())?;
-        let (tag, body, _) = packet(&raw)?;
-        if tag != PUBLIC_KEY {
-            return None;
-        }
-        // Version, creation time, algorithm, then the two numbers.
-        let (&version, rest) = body.split_first()?;
-        let (_, rest) = rest.split_at_checked(4)?;
-        let (&algorithm, rest) = rest.split_first()?;
-        if version != 4 || algorithm != RSA {
-            return None;
-        }
-        let (modulus, rest) = number(rest)?;
-        let (exponent, _) = number(rest)?;
-        let length = u16::try_from(body.len()).ok()?;
-        let mut hashed = digest::Context::new(&digest::SHA1_FOR_LEGACY_USE_ONLY);
-        hashed.update(&[0x99]);
-        hashed.update(&length.to_be_bytes());
-        hashed.update(body);
-        Some(Self {
-            modulus: modulus.to_vec(),
-            exponent: exponent.to_vec(),
-            fingerprint: hashed.finish().as_ref().try_into().ok()?,
-        })
+        let (key, _) = SignedPublicKey::from_armor_single(text.as_bytes()).ok()?;
+        Some(Self(Arc::new(key)))
     }
 
-    pub fn fingerprint(&self) -> [u8; 20] {
-        self.fingerprint
+    #[cfg(feature = "testing")]
+    pub(crate) fn of(key: SignedPublicKey) -> Self {
+        Self(Arc::new(key))
+    }
+
+    pub fn fingerprint(&self) -> Vec<u8> {
+        self.0.fingerprint().as_bytes().to_vec()
     }
 
     /// Whether armored `signature` is this key's signature over `document`.
     pub fn verify(&self, document: &[u8], signature: &[u8]) -> Result<(), BadSignature> {
-        self.verified(document, signature).ok_or(BadSignature)
-    }
-
-    fn verified(&self, document: &[u8], signature: &[u8]) -> Option<()> {
-        let raw = dearmor(signature)?;
-        let (tag, body, rest) = packet(&raw)?;
+        if signature.len() > MAX_ARMOR {
+            return Err(BadSignature);
+        }
+        let (mut all, _) =
+            DetachedSignature::from_armor_many(signature).map_err(|_| BadSignature)?;
         // One signature, nothing after it.
-        if tag != SIGNATURE || !rest.is_empty() {
-            return None;
-        }
-        let [version, class, key, hash, ..] = *body else {
-            return None;
+        let (Some(Ok(signed)), None) = (all.next(), all.next()) else {
+            return Err(BadSignature);
         };
-        if version != 4 || class != BINARY_DOCUMENT || key != RSA {
-            return None;
+        let binary = signed.signature.typ() == Some(SignatureType::Binary);
+        let strong = matches!(
+            signed.signature.hash_alg(),
+            Some(HashAlgorithm::Sha256 | HashAlgorithm::Sha512)
+        );
+        if !binary || !strong {
+            return Err(BadSignature);
         }
-        let algorithm = match hash {
-            SHA256 => &signature::RSA_PKCS1_2048_8192_SHA256,
-            SHA512 => &signature::RSA_PKCS1_2048_8192_SHA512,
-            _ => return None,
-        };
-        let hashed_length = usize::from(u16::from_be_bytes([*body.get(4)?, *body.get(5)?]));
-        // What the signature covers of itself: the header and the hashed
-        // subpackets.
-        let covered = body.get(..6 + hashed_length)?;
-        if issuer(covered.get(6..)?)? != self.fingerprint {
-            return None;
-        }
-        let rest = body.get(6 + hashed_length..)?;
-        let unhashed = usize::from(u16::from_be_bytes([*rest.first()?, *rest.get(1)?]));
-        // The first two bytes of the hash, then the signature's number.
-        let rest = rest.get(2 + unhashed + 2..)?;
-        let (value, rest) = number(rest)?;
-        if !rest.is_empty() || value.len() > self.modulus.len() {
-            return None;
-        }
-        // As long as the modulus, which is what PKCS#1 verification takes.
-        let mut padded = vec![0; self.modulus.len() - value.len()];
-        padded.extend_from_slice(value);
-
-        let mut message = Vec::with_capacity(document.len() + covered.len() + 6);
-        message.extend_from_slice(document);
-        message.extend_from_slice(covered);
-        message.extend_from_slice(&[4, 0xFF]);
-        message.extend_from_slice(&u32::try_from(covered.len()).ok()?.to_be_bytes());
-        signature::RsaPublicKeyComponents {
-            n: self.modulus.as_slice(),
-            e: self.exponent.as_slice(),
-        }
-        .verify(algorithm, &message, &padded)
-        .ok()
+        signed
+            .verify(self.0.as_ref(), document)
+            .map_err(|_| BadSignature)
     }
-}
-
-/// The key the signature says it is from, which is in the part it covers.
-fn issuer(mut subpackets: &[u8]) -> Option<[u8; 20]> {
-    while let Some((&first, rest)) = subpackets.split_first() {
-        let (length, rest) = match first {
-            0..192 => (usize::from(first), rest),
-            192..255 => {
-                let (&second, rest) = rest.split_first()?;
-                (
-                    ((usize::from(first) - 192) << 8) + usize::from(second) + 192,
-                    rest,
-                )
-            }
-            255 => {
-                let (length, rest) = rest.split_at_checked(4)?;
-                (
-                    usize::try_from(u32::from_be_bytes(length.try_into().ok()?)).ok()?,
-                    rest,
-                )
-            }
-        };
-        let (body, rest) = rest.split_at_checked(length)?;
-        let (&kind, body) = body.split_first()?;
-        // The top bit only says "critical".
-        if kind & 0x7F == ISSUER_FINGERPRINT {
-            let (&version, fingerprint) = body.split_first()?;
-            return (version == 4)
-                .then(|| fingerprint.try_into().ok())
-                .flatten();
-        }
-        subpackets = rest;
-    }
-    None
-}
-
-/// A packet's tag and body, and what follows it.
-fn packet(raw: &[u8]) -> Option<(u8, &[u8], &[u8])> {
-    let (&first, rest) = raw.split_first()?;
-    if first & 0x80 == 0 {
-        return None;
-    }
-    let (tag, length, rest) = if first & 0x40 == 0 {
-        // The old format: the low two bits say how long the length is.
-        let size = match first & 3 {
-            0 => 1,
-            1 => 2,
-            2 => 4,
-            _ => return None,
-        };
-        let (length, rest) = rest.split_at_checked(size)?;
-        let length = length
-            .iter()
-            .fold(0usize, |sum, &byte| (sum << 8) | usize::from(byte));
-        ((first >> 2) & 0x0F, length, rest)
-    } else {
-        let (&one, rest) = rest.split_first()?;
-        let (length, rest) = match one {
-            0..192 => (usize::from(one), rest),
-            192..224 => {
-                let (&two, rest) = rest.split_first()?;
-                (
-                    ((usize::from(one) - 192) << 8) + usize::from(two) + 192,
-                    rest,
-                )
-            }
-            255 => {
-                let (length, rest) = rest.split_at_checked(4)?;
-                (
-                    usize::try_from(u32::from_be_bytes(length.try_into().ok()?)).ok()?,
-                    rest,
-                )
-            }
-            // A body in pieces: nothing this short needs it.
-            _ => return None,
-        };
-        (first & 0x3F, length, rest)
-    };
-    let (body, rest) = rest.split_at_checked(length)?;
-    Some((tag, body, rest))
-}
-
-/// A number as OpenPGP writes it: its length in bits, then its bytes.
-fn number(raw: &[u8]) -> Option<(&[u8], &[u8])> {
-    let (bits, rest) = raw.split_at_checked(2)?;
-    let bits = usize::from(u16::from_be_bytes([bits[0], bits[1]]));
-    rest.split_at_checked(bits.div_ceil(8))
-}
-
-/// The bytes inside an armored block.
-fn dearmor(text: &[u8]) -> Option<Vec<u8>> {
-    if text.len() > MAX_ARMOR {
-        return None;
-    }
-    let text = std::str::from_utf8(text).ok()?;
-    let mut lines = text.lines().map(str::trim_end);
-    lines.find(|line| line.starts_with("-----BEGIN PGP "))?;
-    // Headers end at the empty line.
-    lines.find(|line| line.is_empty())?;
-    let mut encoded = String::new();
-    for line in lines {
-        // The checksum line, or the end.
-        if line.starts_with('=') || line.starts_with("-----END PGP ") {
-            return STANDARD.decode(encoded).ok();
-        }
-        encoded.push_str(line);
-    }
-    None
 }
 
 #[cfg(test)]
 mod tests {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+
     use super::*;
+    use crate::copies::testing::Signer;
 
     const MANIFEST: &[u8] = include_bytes!("fixtures/manifest.json");
     const SIGNED: &[u8] = include_bytes!("fixtures/manifest.json.sig");
@@ -258,10 +95,25 @@ mod tests {
         ReleaseKey::anthropic().expect("the built-in key")
     }
 
+    /// The bytes inside an armored block.
+    fn dearmor(text: &[u8]) -> Vec<u8> {
+        let text = std::str::from_utf8(text).unwrap();
+        let inside = text.split_once("\n\n").unwrap().1;
+        let encoded: String = inside
+            .lines()
+            .take_while(|line| !line.starts_with('=') && !line.starts_with('-'))
+            .collect();
+        STANDARD.decode(encoded).unwrap()
+    }
+
+    fn armored(raw: &[u8]) -> Vec<u8> {
+        let raw = STANDARD.encode(raw);
+        format!("-----BEGIN PGP SIGNATURE-----\n\n{raw}\n-----END PGP SIGNATURE-----\n").into()
+    }
+
     #[test]
     fn the_built_in_key_is_the_documented_one() {
         assert_eq!(key().fingerprint(), ANTHROPIC_FINGERPRINT);
-        assert_eq!(key().modulus.len(), 512, "RSA 4096");
     }
 
     #[test]
@@ -285,25 +137,21 @@ mod tests {
     /// number itself, fails the check.
     #[test]
     fn a_changed_signature_does_not() {
-        let raw = dearmor(SIGNED).unwrap();
-        for at in 0..raw.len() {
-            let mut changed = raw.clone();
-            changed[at] ^= 0x01;
-            let armored = format!(
-                "-----BEGIN PGP SIGNATURE-----\n\n{}\n-----END PGP SIGNATURE-----\n",
-                STANDARD.encode(&changed)
-            );
-            // Not covered, by OpenPGP's design: the unhashed subpackets
-            // (the key's short id, which nothing here reads), the two
-            // bytes that repeat the start of the hash, and the low bits
-            // of the number's length in bits.
-            let uncovered = (40..52).contains(&at) || at == 53;
-            assert_eq!(
-                key().verify(MANIFEST, armored.as_bytes()).is_ok(),
-                uncovered,
-                "byte {at}"
-            );
-        }
+        let raw = dearmor(SIGNED);
+        assert_eq!(key().verify(MANIFEST, &armored(&raw)), Ok(()));
+        let held: Vec<usize> = (0..raw.len())
+            .filter(|at| {
+                let mut changed = raw.clone();
+                changed[*at] ^= 0x01;
+                key().verify(MANIFEST, &armored(&changed)).is_ok()
+            })
+            .collect();
+        // Not covered, by OpenPGP's design: the unhashed subpackets (the
+        // key's short id) and the low bits of the number's length in bits.
+        assert!(
+            held.iter().all(|at| (40..54).contains(at)),
+            "still valid with a changed byte: {held:?}"
+        );
     }
 
     #[test]
@@ -319,23 +167,31 @@ mod tests {
             assert_eq!(key().verify(MANIFEST, text), Err(BadSignature));
         }
         // Two signatures in one block: only one was asked for.
-        let raw = dearmor(SIGNED).unwrap();
-        let twice = format!(
-            "-----BEGIN PGP SIGNATURE-----\n\n{}\n-----END PGP SIGNATURE-----\n",
-            STANDARD.encode([raw.clone(), raw].concat())
-        );
-        assert_eq!(key().verify(MANIFEST, twice.as_bytes()), Err(BadSignature));
+        let raw = dearmor(SIGNED);
+        let twice = armored(&[raw.clone(), raw].concat());
+        assert_eq!(key().verify(MANIFEST, &twice), Err(BadSignature));
     }
 
     /// A good signature by any other key is nobody's.
     #[test]
     fn another_keys_signature_does_not() {
-        let mut other = key();
-        other.fingerprint[0] ^= 1;
-        assert_eq!(other.verify(MANIFEST, SIGNED), Err(BadSignature));
-        let mut other = key();
-        let last = other.modulus.len() - 2;
-        other.modulus[last] ^= 2;
-        assert_eq!(other.verify(MANIFEST, SIGNED), Err(BadSignature));
+        let other = Signer::new();
+        let signed = other.sign(MANIFEST);
+        assert_eq!(other.key().verify(MANIFEST, &signed), Ok(()));
+        assert_eq!(key().verify(MANIFEST, &signed), Err(BadSignature));
+        assert_eq!(other.key().verify(MANIFEST, SIGNED), Err(BadSignature));
+    }
+
+    /// The right key's signature of another kind isn't a release's.
+    #[test]
+    fn a_text_signature_or_another_hash_does_not() {
+        let signer = Signer::new();
+        for (text, hash) in [
+            (true, HashAlgorithm::Sha512),
+            (false, HashAlgorithm::Sha384),
+        ] {
+            let signed = signer.sign_as(MANIFEST, text, hash);
+            assert_eq!(signer.key().verify(MANIFEST, &signed), Err(BadSignature));
+        }
     }
 }

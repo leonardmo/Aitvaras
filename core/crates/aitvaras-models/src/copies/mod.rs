@@ -9,6 +9,7 @@
 
 pub mod code;
 pub mod signature;
+pub mod source;
 #[cfg(feature = "testing")]
 pub mod testing;
 
@@ -23,18 +24,11 @@ use tokio::sync::watch;
 
 pub use code::{CodeCheck, SystemCodeCheck};
 pub use signature::{BadSignature, ReleaseKey};
+pub use source::{ClaudeReleases, CodexReleases, Program, Source, this_platform};
 
 use crate::installed::download::Remote;
-use crate::installed::{DownloadError, Downloader, Sha256Hex, System};
+use crate::installed::{DownloadError, Downloader, System};
 
-/// Anthropic's release folder for Claude Code.
-pub const CLAUDE_RELEASES: &str = "https://downloads.claude.ai/claude-code-releases";
-
-/// No program is larger. Today's is about a third of this.
-const MAX_PROGRAM: u64 = 1_000_000_000;
-const MAX_VERSION: usize = 64;
-const MAX_MANIFEST: usize = 64 * 1024;
-const MAX_SIGNATURE: usize = 16 * 1024;
 /// How often the source is asked for its newest version by itself.
 const LOOK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long a source that didn't answer is left alone, unless the user
@@ -278,10 +272,10 @@ pub struct Copies {
     folder: PathBuf,
     downloader: Downloader,
     system: Arc<dyn System>,
-    releases: String,
-    key: ReleaseKey,
+    /// Where each CLI's releases are and how they are checked, in the
+    /// order of [`Cli::ALL`].
+    sources: [Arc<dyn Source>; 2],
     code: Arc<dyn CodeCheck>,
-    platform: Option<&'static str>,
     /// Held by a CLI's update for as long as it runs, and for a moment by
     /// a prune, which never runs during an update.
     busy: [tokio::sync::Mutex<()>; 2],
@@ -305,18 +299,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The name Anthropic's manifest has for this build's platform.
-pub fn this_platform() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Some("darwin-arm64"),
-        ("linux", "x86_64") if cfg!(target_env = "musl") => Some("linux-x64-musl"),
-        ("linux", "aarch64") if cfg!(target_env = "musl") => Some("linux-arm64-musl"),
-        ("linux", "x86_64") => Some("linux-x64"),
-        ("linux", "aarch64") => Some("linux-arm64"),
-        _ => None,
-    }
-}
-
 impl Copies {
     /// The copies in `folder`, from the official sources. `None` only if
     /// this build's release key isn't the documented one.
@@ -325,8 +307,10 @@ impl Copies {
             folder,
             Downloader::direct().ok()?,
             system,
-            CLAUDE_RELEASES.to_owned(),
-            ReleaseKey::anthropic()?,
+            [
+                Arc::new(ClaudeReleases::official()?),
+                Arc::new(CodexReleases),
+            ],
             Arc::new(SystemCodeCheck),
         ))
     }
@@ -336,18 +320,15 @@ impl Copies {
         folder: PathBuf,
         downloader: Downloader,
         system: Arc<dyn System>,
-        releases: String,
-        key: ReleaseKey,
+        sources: [Arc<dyn Source>; 2],
         code: Arc<dyn CodeCheck>,
     ) -> Arc<Self> {
         Arc::new(Self {
             folder,
             downloader,
             system,
-            releases,
-            key,
+            sources,
             code,
-            platform: this_platform(),
             busy: Default::default(),
             updating: Default::default(),
             live: Mutex::default(),
@@ -379,16 +360,8 @@ impl Copies {
         self.home(cli).join(version.as_str()).join(cli.name())
     }
 
-    /// Why `cli` has no own copy on this device.
-    fn not_offered(&self, cli: Cli) -> Option<String> {
-        match cli {
-            // Its downloads can't be checked here yet (agents.md).
-            Cli::Codex => Some("Update Codex on this device yourself.".to_owned()),
-            Cli::Claude if self.platform.is_none() => {
-                Some("Claude Code has no download for this kind of device.".to_owned())
-            }
-            Cli::Claude => None,
-        }
+    fn source(&self, cli: Cli) -> &dyn Source {
+        self.sources[cli as usize].as_ref()
     }
 
     fn record(&self, cli: Cli) -> Record {
@@ -420,7 +393,7 @@ impl Copies {
     }
 
     pub fn state(&self, cli: Cli) -> CopyState {
-        if let Some(reason) = self.not_offered(cli) {
+        if let Some(reason) = self.source(cli).not_offered() {
             return CopyState {
                 not_offered: Some(reason),
                 ..CopyState::default()
@@ -449,7 +422,7 @@ impl Copies {
     /// Asks the source for its newest version; by itself at most once a
     /// day, with `now` whenever asked. It sends nothing but the request.
     pub async fn newest(&self, cli: Cli, now: bool) -> Result<Version, UpdateError> {
-        if let Some(reason) = self.not_offered(cli) {
+        if let Some(reason) = self.source(cli).not_offered() {
             return Err(UpdateError::NotOffered(reason));
         }
         let known = lock(&self.live)
@@ -467,21 +440,10 @@ impl Copies {
         if !now && unanswered.is_some_and(|at| at.elapsed() < LOOK_AGAIN) {
             return Err(UpdateError::Source("It didn't answer a moment ago.".into()));
         }
-        let asked = async {
-            let text = self
-                .downloader
-                .small(&format!("{}/latest", self.releases), MAX_VERSION)
-                .await
-                .map_err(|error| UpdateError::Source(error.to_string()))?;
-            std::str::from_utf8(&text)
-                .ok()
-                .and_then(|text| Version::parse(text.trim()))
-                .ok_or_else(|| UpdateError::Source("its newest version isn't a version".into()))
-        };
         // Noted before asking: a caller that stops waiting, as a page
         // does, has still asked.
         lock(&self.live).entry(cli).or_default().unanswered = Some(Instant::now());
-        let answer = asked.await;
+        let answer = self.source(cli).newest(&self.downloader).await;
         self.set(cli, |live| {
             if let Ok(version) = &answer {
                 live.newest = Some((Instant::now(), version.clone()));
@@ -592,34 +554,18 @@ impl Copies {
         program: &Path,
         trial: &dyn Trial,
     ) -> Result<(), UpdateError> {
-        let platform = self
-            .platform
-            .ok_or_else(|| UpdateError::NotOffered("No download for this device.".into()))?;
-        let base = format!("{}/{version}", self.releases);
-        let source = |error: DownloadError| UpdateError::Source(error.to_string());
-        let manifest = self
-            .downloader
-            .small(&format!("{base}/manifest.json"), MAX_MANIFEST)
-            .await
-            .map_err(source)?;
-        let signed = self
-            .downloader
-            .small(&format!("{base}/manifest.json.sig"), MAX_SIGNATURE)
-            .await
-            .map_err(source)?;
-        self.set(cli, |live| live.running = Some(Step::Check));
-        // Nothing of the manifest is read before its signature holds.
-        self.key
-            .verify(&manifest, &signed)
-            .map_err(|_| UpdateError::NotGenuine("the manifest's signature".into()))?;
-        let file = Manifest::file(&manifest, version, platform, cli)?;
+        let checking = || self.set(cli, |live| live.running = Some(Step::Check));
+        let file = self
+            .source(cli)
+            .program(&self.downloader, version, &checking)
+            .await?;
 
         self.set(cli, |live| live.running = Some(Step::Download));
         create_private(staged)?;
         let remote = Remote {
-            url: format!("{base}/{platform}/{}", cli.name()),
+            url: file.url,
             size: file.size,
-            sha256: file.checksum,
+            sha256: file.sha256,
         };
         let (done, _) = watch::channel(0);
         let (_go, stop) = watch::channel(false);
@@ -787,56 +733,6 @@ impl Drop for Lease {
     }
 }
 
-/// The part of Anthropic's release manifest that is used.
-#[derive(Debug, Deserialize)]
-struct Manifest {
-    version: String,
-    platforms: HashMap<String, ManifestFile>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ManifestFile {
-    binary: String,
-    checksum: String,
-    size: u64,
-}
-
-struct Checked {
-    checksum: Sha256Hex,
-    size: u64,
-}
-
-impl Manifest {
-    /// What a verified manifest says about this platform's program. It has
-    /// to be about `version`: a signed manifest of an older release, served
-    /// under the newer one's address, is refused.
-    fn file(
-        text: &[u8],
-        version: &Version,
-        platform: &str,
-        cli: Cli,
-    ) -> Result<Checked, UpdateError> {
-        let wrong = |what: &str| UpdateError::NotGenuine(what.to_owned());
-        let manifest: Manifest =
-            serde_json::from_slice(text).map_err(|_| wrong("the manifest can't be read"))?;
-        if manifest.version != version.as_str() {
-            return Err(wrong("the manifest is for another version"));
-        }
-        let file = manifest
-            .platforms
-            .get(platform)
-            .ok_or_else(|| wrong("the manifest has no program for this device"))?;
-        if file.binary != cli.name() || file.size == 0 || file.size > MAX_PROGRAM {
-            return Err(wrong("the manifest names a program that can't be right"));
-        }
-        Ok(Checked {
-            checksum: Sha256Hex::try_from(file.checksum.clone())
-                .map_err(|_| wrong("the manifest's checksum isn't one"))?,
-            size: file.size,
-        })
-    }
-}
-
 /// An ordinary file the user may run: no link, no folder.
 fn runnable(program: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(program) else {
@@ -903,20 +799,5 @@ mod tests {
         assert!(v("2.10.0") > v("2.9.9"));
         assert!(v("2.1") < v("2.1.0"));
         assert_eq!(v("2.1.5"), v("2.1.5"));
-    }
-
-    /// The real manifest, as far as it is used.
-    #[test]
-    fn a_real_manifest_names_this_devices_program() {
-        let text = include_bytes!("fixtures/manifest.json");
-        let version = Version::parse("2.1.358").unwrap();
-        let file = Manifest::file(text, &version, "darwin-arm64", Cli::Claude)
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(file.size, 339_743_312);
-        assert!(file.checksum.as_str().starts_with("82c0947e"));
-        let other = Version::parse("2.1.359").unwrap();
-        assert!(Manifest::file(text, &other, "darwin-arm64", Cli::Claude).is_err());
-        assert!(Manifest::file(text, &version, "plan9-mips", Cli::Claude).is_err());
-        assert!(Manifest::file(text, &version, "darwin-arm64", Cli::Codex).is_err());
     }
 }

@@ -5658,8 +5658,7 @@ impl Releases {
             dir.path().join("agents"),
             aitvaras_models::installed::Downloader::direct_for_tests(),
             Arc::new(aitvaras_models::installed::ThisSystem),
-            server.address().to_owned(),
-            signer.key(),
+            signer.sources(server.address()),
             Arc::new(Passes),
         );
         Releases {
