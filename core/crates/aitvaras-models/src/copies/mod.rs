@@ -868,6 +868,11 @@ impl Drop for Lease {
                 }
             }
         }
+        // The user's install has no folder here, so nothing is free now.
+        if self.folder.ends_with(INSTALLED) {
+            self.copies.tell();
+            return;
+        }
         // Not during an update: its folders aren't recorded yet, and it
         // prunes when it is done.
         if let Ok(_idle) = self.copies.busy[self.cli as usize].try_lock() {

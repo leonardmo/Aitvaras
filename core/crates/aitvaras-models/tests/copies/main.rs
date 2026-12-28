@@ -1145,6 +1145,17 @@ async fn a_chat_on_the_users_install_is_counted_once_a_copy_is_used() {
     assert_eq!(s.folders(), ["1.0.0", "copies.json"]);
 }
 
+/// The end of a chat on the user's install deletes no copy, also not one
+/// that nothing names yet.
+#[tokio::test]
+async fn a_chat_on_the_users_install_ends_without_a_clean_up() {
+    let s = Setup::new().await;
+    let version = s.home.join("claude/1.0.0");
+    std::fs::create_dir_all(&version).unwrap();
+    drop(s.copies.running(Cli::Claude, Path::new("/usr/bin/true")));
+    assert!(version.exists());
+}
+
 /// The page can tell a failed way back from a failed update.
 #[tokio::test]
 async fn a_failed_way_back_is_told_apart() {

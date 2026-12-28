@@ -5707,6 +5707,15 @@ impl Releases {
     }
 }
 
+/// This device's own page.
+struct OwnPage(Mutex<Vec<aitvaras_viewmodels::AgentProgram>>);
+
+impl aitvaras_viewmodels::AgentsListener for OwnPage {
+    fn on_agents(&self, agents: aitvaras_viewmodels::AgentsView) {
+        *self.0.lock().unwrap() = agents.programs;
+    }
+}
+
 /// A device with no CLI but the copies of Aitvaras.
 #[derive(Debug)]
 struct OnlyCopies(Arc<aitvaras_models::copies::Copies>);
@@ -5814,8 +5823,9 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
     let net = MemoryNetwork::new();
     let window = Duration::from_secs(60);
     let info = Arc::new(Info("server"));
+    let models = vec![listed("old", &[], true)];
     let with_copies = Intercept::Copies(releases.copies.clone());
-    let server = peer_with(&net, 1, true, None, window, info, Vec::new(), with_copies).await;
+    let server = peer_with(&net, 1, true, None, window, info, models, with_copies).await;
     let mac = peer(&net, 2, false, None, window).await;
     mac.core
         .pair(&server.mesh.open_pairing().encode())
@@ -5912,10 +5922,24 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
     );
 
     // Approved from the Mac: downloaded, checked, tested, in use.
+    let own_page = Arc::new(OwnPage(Mutex::default()));
+    let _own_page = server.core.subscribe_agents(own_page.clone());
+    eventually("the server's own page is there", || {
+        !own_page.0.lock().unwrap().is_empty()
+    })
+    .await;
     let card = remote
         .update_agent(ChatAgent::ClaudeCode, UpdateTo::Newest)
         .await
         .unwrap();
+    eventually("the server's own page has the card too", || {
+        let rows = own_page.0.lock().unwrap();
+        rows.iter()
+            .any(|row| row.card.as_deref() == Some(card.as_str()))
+    })
+    .await;
+    // The new version offers a model the one before didn't.
+    *server.launcher.models.lock().unwrap() = vec![listed("new", &[], true)];
     remote.approve(&card, false).await.unwrap();
     releases
         .until("the update", |state| state.current.is_some())
@@ -5930,6 +5954,18 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
         claude_row().is_some_and(|row| row.line == own)
     })
     .await;
+
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let models = server.core.agent_models(ChatAgent::ClaudeCode).await;
+            if models.unwrap().iter().any(|model| model.id == "new") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the models are read again");
 
     // "Always allow" is no way around the next card.
     releases.release("1.1.0", b"two");
