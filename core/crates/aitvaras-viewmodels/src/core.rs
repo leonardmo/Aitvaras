@@ -2228,6 +2228,11 @@ async move {
         }
     }
 
+    /// Changes whenever a state of [`Core::agent_copies`] does.
+    pub(crate) fn copies_changed(&self) -> Option<watch::Receiver<u64>> {
+        Some(self.updates.as_ref()?.copies().watch())
+    }
+
     /// Asks for an update of `agent`'s own copy: a call that always asks,
     /// so a card waits here, and the update runs once a paired device
     /// approves it. Answers with the card.
@@ -2241,6 +2246,17 @@ async move {
             message: "Aitvaras keeps no copy of its own for this agent.".into(),
         })?;
         let store = self.store.clone();
+        // One card is enough, whoever asked first.
+        let reader = store.clone();
+        let waiting = tokio::task::spawn_blocking(move || reader.read(crate::programs::waiting))
+            .await
+            .map_err(|error| CoreError::from(Caught::from(error)))??;
+        if let Some((.., card)) = waiting
+            .into_iter()
+            .find(|(of, wants, _)| (*of, *wants) == (agent, to))
+        {
+            return Ok(card);
+        }
         let invocation = InvocationId::new(store.ids().as_ref());
         let call = ToolCall {
             tool: UPDATE_TOOL.to_owned(),
@@ -2353,12 +2369,14 @@ async move {
     pub fn subscribe_agents(&self, listener: Arc<dyn AgentsListener>) -> Subscription {
         let (store, logins) = (self.store.clone(), self.logins.clone());
         let owner = self.store.device_hex();
+        let updates = self.updates.clone();
         Subscription::from_task(self.runtime.spawn(supervised(move || {
             let (store, logins, owner) = (store.clone(), logins.clone(), owner.clone());
-            let listener = listener.clone();
+            let (listener, updates) = (listener.clone(), updates.clone());
             async move {
                 let mut changed = logins.watch();
                 let mut stored = store.subscribe();
+                let mut copies = updates.as_ref().map(|updates| updates.copies().watch());
                 let refresh = logins.clone();
                 // Ends with this task: it waits in the same select.
                 let checking = async move {
@@ -2371,16 +2389,27 @@ async move {
                 let mut last: Option<AgentsView> = None;
                 loop {
                     let (reader, states) = (store.clone(), logins.clone());
-                    let accounts = tokio::task::spawn_blocking(move || {
-                        reader.read(|conn| crate::accounts::load(conn, &states))
+                    let read = tokio::task::spawn_blocking(move || {
+                        reader.read(|conn| {
+                            Ok((
+                                crate::accounts::load(conn, &states)?,
+                                crate::programs::waiting(conn)?,
+                            ))
+                        })
                     })
                     .await
                     .ok()
                     .and_then(Result::ok);
-                    if let Some(accounts) = accounts {
+                    if let Some((accounts, cards)) = read {
+                        let clis = logins.clis();
+                        let own = match &updates {
+                            Some(updates) => updates.list(false).await,
+                            None => Vec::new(),
+                        };
                         let view = AgentsView {
+                            programs: crate::programs::rows(&accounts, &clis, &own, &cards),
                             accounts,
-                            clis: logins.clis(),
+                            clis,
                             logins: logins.rows_for(&owner),
                             pi: Some(crate::accounts::BundledPi::here()),
                         };
@@ -2392,6 +2421,7 @@ async move {
                     tokio::select! {
                         r = changed.changed() => if r.is_err() { return },
                         () = crate::remote::host::agents_changed(&mut stored) => {}
+                        () = crate::updates::changed(&mut copies) => {}
                         () = &mut checking => {}
                     }
                 }
@@ -5405,7 +5435,10 @@ impl RemoteDevice {
             self.device,
             ScreenSpec::Device,
             None,
-            move |patches: Vec<DevicePatch>| {
+            move |mut patches: Vec<DevicePatch>| {
+                for DevicePatch::Reset { details } in &mut patches {
+                    details.name_programs();
+                }
                 // Before the app sees them: it may start the next sign-in on
                 // the same port at once.
                 if let (Some(client), Some(DevicePatch::Reset { details })) =

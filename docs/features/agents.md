@@ -240,14 +240,18 @@ middle of a turn.
   at the device itself is the approval. A paired device that may use this one
   can ask for it: the card then waits on the device that runs the update, and
   the user approves it from any device that shows its cards.
+  Asking again while that card waits makes no second one.
 - **Looking for a newer version** asks the official source for its newest
   version number when the device's page opens, at most once a day, and a
   source that didn't answer not again for ten minutes. The page doesn't wait
   for it longer than a few seconds. It sends nothing but the request.
-- **What the apps get** (the page and the cards are #637's third part): per
-  CLI the version in use, where it comes from (own copy or the user's
-  install), the newest version, the version to go back to, and a running
-  update's step or the last failure.
+- **What the user sees** is the group "Agent versions" on the device's page
+  (`design/components/devices-and-sign-in.md`): per CLI the version in use, where
+  it comes from (own copy or the user's install), the newest version, the
+  version to go back to, a waiting card, a running update's step or the last
+  failure, and how many CLIs still run another version. The core writes the
+  words, so both apps say the same. The page of a device with an older Aitvaras
+  says that Aitvaras there comes first.
 
 ## Signing in from another device
 

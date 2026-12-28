@@ -237,6 +237,8 @@ pub enum UpdateError {
     NoNewer(Version),
     #[error("The source offers {offered}, which is older than {current}. Nothing was changed.")]
     Older { offered: Version, current: Version },
+    #[error("The official source didn't answer. Check this device's network.")]
+    NoAnswer,
     #[error("The official source didn't answer as expected: {0}")]
     Source(String),
     #[error("The download isn't genuine ({0}), so it was deleted.")]
@@ -255,7 +257,10 @@ pub enum UpdateError {
 
 impl From<io::Error> for UpdateError {
     fn from(error: io::Error) -> Self {
-        UpdateError::Disk(error.to_string())
+        match DownloadError::from(error) {
+            DownloadError::Disk(why) => UpdateError::Disk(why),
+            full => UpdateError::Download(full),
+        }
     }
 }
 
@@ -292,6 +297,10 @@ pub struct CopyState {
     pub failed: Option<String>,
     /// Why this device gets no own copy of it; then nothing else is set.
     pub not_offered: Option<String>,
+    /// How many running CLIs are another own copy than the one in use.
+    pub others: u32,
+    /// The source didn't answer when it was last asked.
+    pub unanswered: bool,
 }
 
 #[derive(Debug, Default)]
@@ -301,6 +310,8 @@ struct Live {
     newest: Option<(Instant, Version)>,
     /// When the source was last asked and didn't answer.
     unanswered: Option<Instant>,
+    /// The last question got no answer; false while one is under way.
+    silent: bool,
 }
 
 /// The copies of every CLI on this device.
@@ -436,10 +447,22 @@ impl Copies {
             };
         }
         let record = self.record(cli);
+        let current = self.program(cli).map(|(_, version)| version);
+        let home = self.home(cli);
+        let in_use = current.as_ref().map(|version| home.join(version.as_str()));
+        let others = lock(&self.used)
+            .iter()
+            .filter(|(folder, _)| {
+                folder.parent() == Some(&home) && Some(*folder) != in_use.as_ref()
+            })
+            .map(|(_, count)| *count)
+            .sum::<usize>();
         let live = lock(&self.live);
         let live = live.get(&cli);
         CopyState {
-            current: self.program(cli).map(|(_, version)| version),
+            current,
+            others: u32::try_from(others).unwrap_or(u32::MAX),
+            unanswered: live.is_some_and(|live| live.silent),
             previous: record
                 .previous
                 .filter(|version| runnable(&self.program_in(cli, version))),
@@ -478,9 +501,14 @@ impl Copies {
         }
         // Noted before asking: a caller that stops waiting, as a page
         // does, has still asked.
-        lock(&self.live).entry(cli).or_default().unanswered = Some(Instant::now());
+        {
+            let mut live = lock(&self.live);
+            let live = live.entry(cli).or_default();
+            (live.unanswered, live.silent) = (Some(Instant::now()), false);
+        }
         let answer = self.source(cli).newest(&self.downloader).await;
         self.set(cli, |live| {
+            live.silent = matches!(answer, Err(UpdateError::NoAnswer));
             if let Ok(version) = &answer {
                 live.newest = Some((Instant::now(), version.clone()));
                 live.unanswered = None;
@@ -728,6 +756,7 @@ impl Copies {
             Some((cli, self.home(cli).join(version)))
         })?;
         *lock(&self.used).entry(folder.clone()).or_default() += 1;
+        self.tell();
         Some(Lease {
             copies: self.clone(),
             cli,
@@ -819,6 +848,7 @@ impl Drop for Lease {
         if let Ok(_idle) = self.copies.busy[self.cli as usize].try_lock() {
             self.copies.prune(self.cli, false);
         }
+        self.copies.tell();
     }
 }
 

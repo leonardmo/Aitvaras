@@ -135,7 +135,21 @@ expression: device
           "problem": null
         },
         "webAccess": true
-      }
+      },
+      "programs": [
+        {
+          "agent": "claudeCode",
+          "title": "Claude Code",
+          "line": "Version 2.1.0. Aitvaras's own copy.",
+          "status": "Version 2.2.0 is available.",
+          "working": false,
+          "failed": false,
+          "update": "Update",
+          "goBack": "Go Back to 2.0.0",
+          "setUp": true,
+          "missing": false
+        }
+      ]
     }
   }
 ]

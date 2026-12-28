@@ -14,7 +14,7 @@ Groups, top to bottom, each only where it applies:
    system's settings, never a model number where there is a better one. A new
    name reaches every device with the next sync.
    **Version:** an update and its button, "Update on its own".
-2. **Agents:** each CLI with its version, and Sign In… when signed out. With
+2. **Agents:** each account, and Sign In… when signed out. With
    none, "No agents yet" says that chats need one, unless a local model there
    can run them or a model server just doesn't answer.
    Then **Pi**, which comes with Aitvaras and needs no sign-in: its version and
@@ -22,12 +22,13 @@ Groups, top to bottom, each only where it applies:
    on that device. On This Mac its row has Licenses…, a sheet with the license of
    Pi and of everything compiled into it. The phone shows no licenses, because
    it carries no Pi; a server keeps them in a file next to its own.
-3. **Model servers** and **Web search:** see below.
-4. **Notifications.**
-5. **May use “Home server”** ("May use this Mac" there): see below. Then where it
+3. **Agent versions:** which Claude Code and Codex chats there run, see below.
+4. **Model servers** and **Web search:** see below.
+5. **Notifications.**
+6. **May use “Home server”** ("May use this Mac" there): see below. Then where it
    is reachable.
-6. **Activity:** how long entries are kept, Clear….
-7. **Unpair…** (destructive, asks first); not on this Mac.
+7. **Activity:** how long entries are kept, Clear….
+8. **Unpair…** (destructive, asks first); not on this Mac.
 
 Offline: a bar says since when, and its settings are greyed.
 
@@ -66,6 +67,46 @@ switch on the phone). The words are the core's, the same in both apps.
 - **Names are other devices' words.** They are one line, without quotation marks
   and shortened, so a name can't end its quotation marks and go on as a part
   of the card. The code is what tells two devices apart.
+
+## Agent versions
+
+Which version of Claude Code and Codex that device's chats run, and Aitvaras's
+own copies of them (D37; `docs/features/agents.md`, "Aitvaras's own copies of the
+CLIs"). One row for each CLI that has an account there; the version isn't
+repeated at the accounts. The words are the core's, the same in both apps, for
+this Mac and for a paired device.
+
+- **Label:** the CLI. **First line:** the version and whose it is: "Version 2.1.0.
+  Aitvaras's own copy." or "Version 2.1.0. The one you installed."
+- **Second line,** the first of these that applies:
+  - a card waits: "Waiting for your approval." The card itself is in the row, as
+    for a sign-in from another device. On this Mac the click is the approval.
+  - an update runs, with a spinner: "Downloading the new version…", "Checking that
+    the download is genuine…", "Starting the new version…", "Checking that it is
+    signed in…", "Reading its models…", "Checking that it still asks first…"
+  - the last one failed, in the warning color: "The update didn't work." and why.
+    The version in use stays.
+  - chats run another version: "2 chats still run another version. They switch with
+    their next message."
+  - "Version 2.2.0 is available." or "Up to date."
+  - the newest version isn't known: "Couldn't look for a newer version, because the
+    official source didn't answer." Aitvaras looks again by itself.
+- **Buttons:** **Update** when there is a newer version, **Try Again** after a
+  failure, and in the menu (•••) **Go Back to 2.0.0** while the version before is
+  there and older. None while an update runs or its card waits.
+- **An older Aitvaras there** can't do this: "Update Aitvaras on Home server first.
+  Then it can update Claude Code from here." No button.
+- **Why it failed, in plain words:** no answer from the source (check the network),
+  an interrupted download (goes on from where it stopped), not genuine (deleted),
+  not enough space, or which test the new version failed.
+- **Add Agent…** for a CLI that isn't there: "Claude Code isn't on Home server yet.
+  Aitvaras can get its own copy from Anthropic." with **Install**, the same second
+  line while it runs, and then Add. A device with an older Aitvaras keeps the
+  command to copy.
+- Opening the page asks the source for its newest version, at most once a day.
+- The phone shows the same rows on the page of each device it may use. Update and
+  Try Again are in the row; a tap on a row with a version to go back to opens a
+  sheet with **Go Back to 2.0.0**.
 
 ## Model servers
 

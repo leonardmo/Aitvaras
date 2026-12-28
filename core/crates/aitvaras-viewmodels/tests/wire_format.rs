@@ -650,6 +650,8 @@ fn remote_messages_as_json() {
                     step: Some(aitvaras_viewmodels::UpdateStep::SignedIn),
                     failed: Some("It didn't start.".into()),
                     not_offered: None,
+                    others: 1,
+                    unanswered: false,
                 },
                 aitvaras_viewmodels::AgentCopy {
                     agent: ChatAgent::Codex,
@@ -659,6 +661,8 @@ fn remote_messages_as_json() {
                     step: None,
                     failed: None,
                     not_offered: Some("Update Codex on this device yourself.".into()),
+                    others: 1,
+                    unanswered: false,
                 },
             ],
         },
@@ -725,6 +729,19 @@ fn remote_messages_as_json() {
         details: DeviceDetails {
             may_use: true,
             model_servers: Vec::new(),
+            programs: Some(vec![aitvaras_viewmodels::AgentProgram {
+                agent: ChatAgent::ClaudeCode,
+                title: "Claude Code".into(),
+                line: "Version 2.1.0. Aitvaras's own copy.".into(),
+                status: Some("Version 2.2.0 is available.".into()),
+                working: false,
+                failed: false,
+                update: Some("Update".into()),
+                go_back: Some("Go Back to 2.0.0".into()),
+                card: None,
+                set_up: true,
+                missing: false,
+            }]),
             web_search: Some(aitvaras_viewmodels::WebSearchView {
                 service: Some(aitvaras_viewmodels::WebSearchService {
                     kind: aitvaras_viewmodels::SearchServiceKind::Searxng,

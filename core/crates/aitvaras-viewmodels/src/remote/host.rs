@@ -1161,6 +1161,7 @@ async fn device_screen(
     let viewer = viewer.to_hex();
     let mut changed = logins.watch();
     let mut stored = store.subscribe();
+    let mut copies = here.upgrade().and_then(|core| core.copies_changed());
     // Stops with the screen: the screen's task is aborted when it closes,
     // which drops this guard.
     let _refresh = AbortOnDrop(tokio::spawn({
@@ -1214,7 +1215,7 @@ async fn device_screen(
     let mut could_use = true;
     loop {
         answers.mark_unchanged();
-        let (mut report, usage, accounts, may_use, access) = {
+        let (mut report, usage, accounts, may_use, access, cards) = {
             let (info, store, logins) = (info.clone(), store.clone(), logins.clone());
             let (me, viewer) = (me.clone(), viewer.clone());
             tokio::task::spawn_blocking(move || {
@@ -1230,6 +1231,7 @@ async fn device_screen(
                     store
                         .read(|conn| crate::access::rows(conn, &me, Some(&viewer), store.now_ms()))
                         .unwrap_or_default(),
+                    store.read(crate::programs::waiting).unwrap_or_default(),
                 )
             })
             .await
@@ -1255,6 +1257,15 @@ async fn device_screen(
         could_use = may_use;
         details.pi = may_use.then(BundledPi::here);
         details.access = access;
+        let own = match here.upgrade() {
+            Some(core) if may_use => core.agent_copies(false).await,
+            _ => Vec::new(),
+        };
+        // None at all for a device that may not use this one.
+        details.programs = Some(match may_use {
+            true => crate::programs::rows(&details.accounts, &details.clis, &own, &cards),
+            false => Vec::new(),
+        });
         if may_use && let Some(core) = here.upgrade() {
             details.network = core.network().await.unwrap_or_default();
             details.web_search = core.web_search().await.ok();
@@ -1268,6 +1279,7 @@ async fn device_screen(
         tokio::select! {
             r = changed.changed() => if r.is_err() { break },
             () = usage_changed(&mut stored) => {}
+            () = crate::updates::changed(&mut copies) => {}
             r = answers.changed() => if r.is_err() { break },
             () = crate::core::model_servers_changed(&mut listed) => ask_again.notify_one(),
             () = tokio::time::sleep(DEVICE_REFRESH) => {}
@@ -1279,7 +1291,9 @@ async fn device_screen(
 pub(crate) async fn agents_changed(changes: &mut broadcast::Receiver<Change>) {
     loop {
         match changes.recv().await {
-            Ok(Change::Agents) | Err(broadcast::error::RecvError::Lagged(_)) => return,
+            // A card for an update stands at its CLI.
+            Ok(Change::Agents | Change::Approvals)
+            | Err(broadcast::error::RecvError::Lagged(_)) => return,
             Ok(_) => {}
             Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
         }
@@ -1292,6 +1306,7 @@ async fn usage_changed(changes: &mut broadcast::Receiver<Change>) {
             Ok(
                 Change::Usage
                 | Change::Agents
+                | Change::Approvals
                 | Change::Devices
                 | Change::Settings
                 | Change::WebSearch,

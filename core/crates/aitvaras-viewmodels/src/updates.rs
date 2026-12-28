@@ -83,6 +83,24 @@ pub struct AgentCopy {
     /// set then, and no update is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_offered: Option<String>,
+    /// How many running CLIs are another own copy than the one in use.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = 0))]
+    pub others: u32,
+    /// The source didn't answer when it was last asked.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub unanswered: bool,
+}
+
+/// Resolves when a copy's state changed; never where there are none.
+pub(crate) async fn changed(copies: &mut Option<tokio::sync::watch::Receiver<u64>>) {
+    if let Some(copies) = copies
+        && copies.changed().await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
 }
 
 pub(crate) fn cli_of(agent: ChatAgent) -> Option<Cli> {
@@ -155,6 +173,8 @@ impl Updates {
                 step: state.running.map(UpdateStep::from),
                 failed: state.failed,
                 not_offered: state.not_offered,
+                others: state.others,
+                unanswered: state.unanswered,
             });
         }
         list
@@ -229,6 +249,12 @@ impl UpdateInput {
         let cli = Cli::ALL.into_iter().find(|cli| cli.name() == input.cli)?;
         Some((cli, input.to))
     }
+}
+
+/// What a card's call, as the card shows it, asks for.
+pub(crate) fn asked(detail: &str) -> Option<(ChatAgent, UpdateTo)> {
+    let (cli, to) = UpdateInput::read(&serde_json::from_str(detail).ok()?)?;
+    Some((agent_of(cli), to))
 }
 
 pub(crate) fn input(cli: Cli, to: UpdateTo) -> serde_json::Value {

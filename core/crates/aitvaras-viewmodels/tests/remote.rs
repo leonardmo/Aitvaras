@@ -5731,6 +5731,18 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let cards = ApprovalsMirror::new();
     let _cards = remote.subscribe_approvals(cards.clone());
+    let page = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, _told) = mpsc::unbounded_channel();
+    let feed = DeviceFeed {
+        details: page.clone(),
+        tx,
+    };
+    let _page = remote.subscribe_device(Arc::new(feed));
+    let programs = || {
+        let page = page.lock().unwrap();
+        page.as_ref().and_then(|details| details.programs.clone())
+    };
+    let claude_row = || programs().and_then(|rows| rows.into_iter().next());
 
     // Looking asks the source for the newest version, and downloads nothing.
     let seen = remote.agent_copies(true).await.unwrap();
@@ -5771,6 +5783,22 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
         None
     );
 
+    // The page has the card at its CLI, and nothing to press meanwhile;
+    // asking again makes no second one.
+    eventually("the card is in its row", || {
+        claude_row().is_some_and(|row| row.card.is_some())
+    })
+    .await;
+    let row = claude_row().unwrap();
+    assert_eq!(row.card.as_deref(), Some(card.as_str()));
+    assert_eq!((row.update, row.go_back), (None, None));
+    let again = remote
+        .update_agent(ChatAgent::ClaudeCode, UpdateTo::Newest)
+        .await
+        .unwrap();
+    assert_eq!(again, card);
+    assert_eq!(cards.cards().len(), 1);
+
     // Refused: nothing changes.
     remote.deny(&card, None).await.unwrap();
     cards.deliveries.until(|| cards.cards().is_empty()).await;
@@ -5794,6 +5822,13 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
     let seen = remote.agent_copies(false).await.unwrap();
     assert_eq!(seen[0].current.as_deref(), Some("1.0.0"));
     assert_eq!((seen[0].step, seen[0].failed.clone()), (None, None));
+
+    // The page follows by itself.
+    let own = "Version 1.0.0. Aitvaras's own copy.";
+    eventually("the page says the new version", || {
+        claude_row().is_some_and(|row| row.line == own)
+    })
+    .await;
 
     // "Always allow" is no way around the next card.
     releases.release("1.1.0", b"two");
@@ -5863,6 +5898,11 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
             .is_err()
     );
     assert!(remote.agent_copies(false).await.is_err());
+    // Nor does its page say which versions run there.
+    eventually("the page forgets the versions", || {
+        programs() == Some(Vec::new())
+    })
+    .await;
     // And one that never paired.
     let stranger = peer(&net, 5, false, None, window).await;
     let from_stranger = stranger.core.on(&device(1).to_hex());
