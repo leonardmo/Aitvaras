@@ -7,3 +7,6 @@ CREATE TABLE agent_limits_seen (
     version TEXT NOT NULL,
     PRIMARY KEY (device, agent)
 ) WITHOUT ROWID, STRICT;
+-- The CLI's version when its models couldn't be read and it is too old for
+-- Aitvaras; empty otherwise.
+ALTER TABLE agent_models ADD COLUMN too_old TEXT NOT NULL DEFAULT '';

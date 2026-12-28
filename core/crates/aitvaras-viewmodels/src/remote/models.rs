@@ -77,7 +77,7 @@ impl PeerHost for ReportingHost {
                 let models: Vec<ModelInfo> =
                     serde_json::from_str(&stored.models).unwrap_or_default();
                 tool.models = models.into_iter().map(to_wire).collect();
-                tool.version = Some(stored.version).filter(|version| !version.is_empty());
+                tool.version = stored.cli_version().map(str::to_owned);
             }
         }
         report

@@ -4420,8 +4420,12 @@ async move {
         .map_err(|error| CoreError::from(Caught::from(error)))??;
         Ok(stored
             .map(|stored| crate::remote::models::Offered {
-                version: aitvaras_agents::models::version_numbers(&stored.version),
-                needs: aitvaras_agents::probe::too_old(kind, &stored.version)
+                version: stored
+                    .cli_version()
+                    .and_then(aitvaras_agents::models::version_numbers),
+                needs: stored
+                    .cli_version()
+                    .and_then(|version| aitvaras_agents::probe::too_old(kind, version))
                     .and_then(|needs| aitvaras_agents::models::version_numbers(&needs)),
                 models: serde_json::from_str(&stored.models).unwrap_or_default(),
             })

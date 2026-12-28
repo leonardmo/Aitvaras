@@ -16,6 +16,9 @@ pub struct AgentModels {
     /// Why the last read failed; empty when it worked. The list is then the
     /// one from before, empty when there never was one.
     pub problem: String,
+    /// The CLI's version at a failed read, when it is too old for Aitvaras;
+    /// `version` stays that of the list.
+    pub too_old: String,
 }
 
 /// A removed account lists nothing: a read that was under way when it was
@@ -47,7 +50,7 @@ pub fn save(
     ctx.conn().execute(
         "INSERT INTO agent_models (agent, version, models, updated_ms) VALUES (?1, ?2, ?3, ?4) \
          ON CONFLICT (agent) DO UPDATE SET version = excluded.version, models = excluded.models, \
-         updated_ms = excluded.updated_ms, problem = ''",
+         updated_ms = excluded.updated_ms, problem = '', too_old = ''",
         params![agent, version, models, now as i64],
     )?;
     Ok(())
@@ -56,27 +59,27 @@ pub fn save(
 /// Keeps why a read failed. The list and its version stay, so the next read
 /// tries again. Only the first failure is announced: the announcement starts
 /// a read, and a reason that differs each time (a temporary folder's name)
-/// would keep the CLI starting. `version` replaces the stored one: the user
-/// is told when it is too old for Aitvaras.
+/// would keep the CLI starting. `too_old` is the CLI's version when it is too
+/// old for Aitvaras, which the user is told.
 pub fn failed(
     ctx: &mut WriteCtx<'_>,
     agent: &str,
     problem: &str,
-    version: Option<&str>,
+    too_old: Option<&str>,
 ) -> Result<(), StoreError> {
     if removed(ctx, agent)? {
         return Ok(());
     }
-    let known = get(ctx.conn(), agent)?.is_some_and(|stored| {
-        !stored.problem.is_empty() && version.is_none_or(|version| stored.version == version)
-    });
+    let too_old = too_old.unwrap_or_default();
+    let known = get(ctx.conn(), agent)?
+        .is_some_and(|stored| !stored.problem.is_empty() && stored.too_old == too_old);
     let now = ctx.now_ms();
     ctx.conn().execute(
-        "INSERT INTO agent_models (agent, version, models, updated_ms, problem) \
-         VALUES (?1, COALESCE(?4, ''), '[]', ?2, ?3) \
+        "INSERT INTO agent_models (agent, version, models, updated_ms, problem, too_old) \
+         VALUES (?1, '', '[]', ?2, ?3, ?4) \
          ON CONFLICT (agent) DO UPDATE SET problem = excluded.problem, \
-         version = COALESCE(?4, version)",
-        params![agent, now as i64, problem, version],
+         too_old = excluded.too_old",
+        params![agent, now as i64, problem, too_old],
     )?;
     if !known {
         ctx.changed(Change::Agents);
@@ -154,6 +157,9 @@ const BEFORE: &str = "before ";
 impl AgentModels {
     /// The CLI's version at the last read; none since a sign-in.
     pub fn cli_version(&self) -> Option<&str> {
+        if !self.too_old.is_empty() {
+            return Some(&self.too_old);
+        }
         let version = self.version.as_str();
         (!version.is_empty() && !version.starts_with(BEFORE)).then_some(version)
     }
@@ -173,7 +179,7 @@ pub fn is_from(
 pub fn get(conn: &rusqlite::Connection, agent: &str) -> Result<Option<AgentModels>, StoreError> {
     Ok(conn
         .query_row(
-            "SELECT version, models, updated_ms, problem FROM agent_models WHERE agent = ?1",
+            "SELECT version, models, updated_ms, problem, too_old FROM agent_models WHERE agent = ?1",
             [agent],
             |row| {
                 Ok(AgentModels {
@@ -181,6 +187,7 @@ pub fn get(conn: &rusqlite::Connection, agent: &str) -> Result<Option<AgentModel
                     models: row.get(1)?,
                     updated_ms: row.get::<_, i64>(2)? as u64,
                     problem: row.get(3)?,
+                    too_old: row.get(4)?,
                 })
             },
         )

@@ -446,11 +446,15 @@ async fn a_failed_read_keeps_the_version_of_a_cli_that_is_too_old() {
             .unwrap()
     };
     launcher.models_fail.store(true, Ordering::SeqCst);
-    for (version, kept) in [("999.0.0", ""), ("0.0.1", "0.0.1"), ("999.0.0", "")] {
+    for (version, kept) in [
+        ("999.0.0", None),
+        ("0.0.1", Some("0.0.1")),
+        ("999.0.0", None),
+    ] {
         *launcher.version.lock().unwrap() = Some(version.into());
         let _ = s.service.refresh_models(CLAUDE, false).await;
         let now = stored();
-        assert_eq!((now.version.as_str(), now.models.as_str()), (kept, "[]"));
+        assert_eq!((now.cli_version(), now.models.as_str()), (kept, "[]"));
         assert!(!now.problem.is_empty());
     }
 }
