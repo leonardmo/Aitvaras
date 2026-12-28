@@ -90,6 +90,23 @@ A **well** is `surface.cardWell`, `radius.sm`.
 | Start a subchat: the reason as the secondary line, then the brief as the well itself, editable, and chips for device, agent and model, effort, permissions and Own worktree | Don't start (secondary), Start (primary) |
 | Catch-up over budget, below the waiting message: "Codex hasn't seen 212 messages (about 80k tokens), more than the 50k it takes at once." | Cancel (plain; the message goes back into the editor), Shorten (secondary), Send everything (secondary; only when it fits), Summarize with Claude Code (primary; greyed with its reason when that agent can't run) |
 
+**An outdated agent.** A quiet card (neutral tile with the update glyph, no
+count) below the other cards of a chat whose device has an outdated Claude Code
+or Codex. The words are the core's:
+
+- **It keeps a newer model from the user:** "Home server needs a Claude Code update
+  for Opus 6", and below "It is version 2.1.0. Chats there go on working with it."
+  **Not now** (secondary) and **Open Settings** (primary), which leads to "Agent
+  versions" on that device's page. Either hides it on this device for good for that
+  version of the CLI; the model picker goes on saying it.
+- **Aitvaras doesn't work with it any more:** "Claude Code on Home server is too
+  old", and below "It is version 2.0.0, and Aitvaras needs at least 2.1.0. Chats
+  there may not work until it is updated." Only **Open Settings**. The card stays
+  until the CLI is updated.
+
+It shows in every chat on that agent and device, while the device is there and may
+be used from here. It goes by itself once the CLI is updated.
+
 **Subchats.** Each proposed subchat is a card of its own ("Start a subchat?");
 several say "1 of 3". Started, it becomes the resolved line "Started: Check the
 migration" with Open, which stays until the chat proposes another one. If the device can't start it: "Couldn't start. Its device,

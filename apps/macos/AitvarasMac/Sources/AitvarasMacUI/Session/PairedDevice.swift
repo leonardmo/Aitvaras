@@ -227,6 +227,21 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    /// The card for a chat whose CLI is outdated there (#637).
+    func outdated(_ agent: ChatAgent) async throws -> OutdatedAgent? {
+        switch self {
+        case .mac(let c): try await c.outdatedAgent(agent: agent)
+        case .device(let r): try await r.outdatedAgent(agent: agent)
+        }
+    }
+
+    func hideOutdated(_ agent: ChatAgent, version: String) async throws {
+        switch self {
+        case .mac(let c): try await c.hideOutdatedAgent(agent: agent, version: version)
+        case .device(let r): try await r.hideOutdatedAgent(agent: agent, version: version)
+        }
+    }
+
     /// The chat stays on its model's version (#637).
     func keepModel(chat: String) async throws {
         switch self {

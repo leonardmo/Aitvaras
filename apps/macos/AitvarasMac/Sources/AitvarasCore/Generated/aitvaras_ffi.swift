@@ -1076,6 +1076,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func eraseMemory(memoryId: String, listener: MemoryEraseListener) async throws  -> Bool
     
     /**
+     * Hides that on this device for this version of the CLI.
+     */
+    func hideOutdatedAgent(agent: ChatAgent, version: String) async throws 
+    
+    /**
      * Keeps the chat on its model's version: the newer one is no longer
      * offered there (#637).
      */
@@ -1172,6 +1177,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Opens the request after its card. Returns its URL.
      */
     func openPullRequest(chatId: String, request: PullRequestDraft) async throws  -> String
+    
+    /**
+     * What to tell the user in a chat with `agent` on this device when its CLI is
+     * outdated (#637).
+     */
+    func outdatedAgent(agent: ChatAgent) async throws  -> OutdatedAgent?
     
     /**
      * Pairs with the device that showed `link`; returns its id.
@@ -2586,6 +2597,25 @@ open func eraseMemory(memoryId: String, listener: MemoryEraseListener)async thro
 }
     
     /**
+     * Hides that on this device for this version of the CLI.
+     */
+open func hideOutdatedAgent(agent: ChatAgent, version: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_hide_outdated_agent(
+                        self.uniffiCloneHandle(),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(version)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Keeps the chat on its model's version: the newer one is no longer
      * offered there (#637).
      */
@@ -2938,6 +2968,26 @@ open func openPullRequest(chatId: String, request: PullRequestDraft)async throws
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * What to tell the user in a chat with `agent` on this device when its CLI is
+     * outdated (#637).
+     */
+open func outdatedAgent(agent: ChatAgent)async throws  -> OutdatedAgent?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_outdated_agent(
+                        self.uniffiCloneHandle(),FfiConverterTypeChatAgent_lower(agent)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeOutdatedAgent.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -5816,6 +5866,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
     
+    /**
+     * Hides that on this device for this version of the CLI.
+     */
+    func hideOutdatedAgent(agent: ChatAgent, version: String) async throws 
+    
     func id()  -> String
     
     /**
@@ -5859,6 +5914,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * it. Returns where the copy is on this device.
      */
     func openProjectFile(projectId: String, path: String) async throws  -> String
+    
+    /**
+     * What to tell the user in a chat with `agent` there when its CLI is
+     * outdated (#637).
+     */
+    func outdatedAgent(agent: ChatAgent) async throws  -> OutdatedAgent?
     
     func pasteLoginCode(login: String, code: String) async throws 
     
@@ -6475,6 +6536,25 @@ open func enterServerKey(proposal: String, server: String, keys: [ProposalCreden
         )
 }
     
+    /**
+     * Hides that on this device for this version of the CLI.
+     */
+open func hideOutdatedAgent(agent: ChatAgent, version: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_hide_outdated_agent(
+                        self.uniffiCloneHandle(),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(version)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func id() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
@@ -6648,6 +6728,26 @@ open func openProjectFile(projectId: String, path: String)async throws  -> Strin
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * What to tell the user in a chat with `agent` there when its CLI is
+     * outdated (#637).
+     */
+open func outdatedAgent(agent: ChatAgent)async throws  -> OutdatedAgent?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_outdated_agent(
+                        self.uniffiCloneHandle(),FfiConverterTypeChatAgent_lower(agent)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeOutdatedAgent.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -7983,6 +8083,30 @@ fileprivate struct FfiConverterOptionTypeNetworkView: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeOutdatedAgent: FfiConverterRustBuffer {
+    typealias SwiftType = OutdatedAgent?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeOutdatedAgent.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeOutdatedAgent.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeProjectStatus: FfiConverterRustBuffer {
     typealias SwiftType = ProjectStatus?
 
@@ -8730,6 +8854,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() != 26714) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent() != 35833) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model() != 52695) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8785,6 +8912,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_pull_request() != 22127) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_outdated_agent() != 64088) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_pair() != 56358) {
@@ -9156,6 +9286,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() != 26702) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_hide_outdated_agent() != 38285) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_id() != 20622) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9184,6 +9317,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_open_project_file() != 41752) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_outdated_agent() != 31408) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_paste_login_code() != 46685) {

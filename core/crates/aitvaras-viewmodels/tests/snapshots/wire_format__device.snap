@@ -141,6 +141,8 @@ expression: device
           "agent": "claudeCode",
           "title": "Claude Code",
           "line": "Version 2.1.0. Aitvaras's own copy.",
+          "version": "2.1.0",
+          "needs": "2.1.341",
           "status": "Version 2.2.0 is available.",
           "working": false,
           "failed": false,

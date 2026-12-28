@@ -668,7 +668,7 @@ async fn a_new_account_offers_its_own_models_after_another_was_removed() {
         let id = work.id.clone();
         d.core
             .store()
-            .write(move |ctx| aitvaras_store::agent_models::failed(ctx, &id, "no answer"))
+            .write(move |ctx| aitvaras_store::agent_models::failed(ctx, &id, "no answer", None))
             .await
             .unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);

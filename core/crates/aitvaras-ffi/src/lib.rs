@@ -25,10 +25,11 @@ use aitvaras_viewmodels::{
     HandoverChoice, LoginRequest, McpServerInput, McpServersListener, McpSignInsListener,
     MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription,
     MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView,
-    NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectFiles,
-    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
-    RemoteDevice, ReturnedMessage, SendTiming, SignInCli, Subscription, TranscriptListener,
-    TurnAction, UpdateTo, UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    NewChatsRunOn, NewMemoryInput, NewProject, OpenError, OutdatedAgent, PairingOffer,
+    ProjectFiles, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft,
+    QuestionAnswer, RemoteDevice, ReturnedMessage, SendTiming, SignInCli, Subscription,
+    TranscriptListener, TurnAction, UpdateTo, UsageListener, WindowRequest, WindowSubscription,
+    WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -955,6 +956,28 @@ impl AitvarasCore {
     pub async fn model_update_notes(&self, agent: ChatAgent) -> Result<Vec<String>, CoreError> {
         let core = self.core.clone();
         self.run(async move { core.model_update_notes(agent).await })
+            .await
+    }
+
+    /// What to tell the user in a chat with `agent` on this device when its CLI is
+    /// outdated (#637).
+    pub async fn outdated_agent(
+        &self,
+        agent: ChatAgent,
+    ) -> Result<Option<OutdatedAgent>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.outdated_agent(agent).await })
+            .await
+    }
+
+    /// Hides that on this device for this version of the CLI.
+    pub async fn hide_outdated_agent(
+        &self,
+        agent: ChatAgent,
+        version: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.hide_outdated_agent(agent, version).await })
             .await
     }
 
@@ -2073,6 +2096,28 @@ impl RemoteCore {
     pub async fn model_update_notes(&self, agent: ChatAgent) -> Result<Vec<String>, CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.model_update_notes(agent).await })
+            .await
+    }
+
+    /// What to tell the user in a chat with `agent` there when its CLI is
+    /// outdated (#637).
+    pub async fn outdated_agent(
+        &self,
+        agent: ChatAgent,
+    ) -> Result<Option<OutdatedAgent>, CoreError> {
+        let core = self.remote.clone();
+        self.run(async move { core.outdated_agent(agent).await })
+            .await
+    }
+
+    /// Hides that on this device for this version of the CLI.
+    pub async fn hide_outdated_agent(
+        &self,
+        agent: ChatAgent,
+        version: String,
+    ) -> Result<(), CoreError> {
+        let core = self.remote.clone();
+        self.run(async move { core.hide_outdated_agent(agent, version).await })
             .await
     }
 

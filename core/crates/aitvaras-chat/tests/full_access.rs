@@ -500,16 +500,18 @@ async fn leaving_full_access_during_the_cleanup_after_a_panic_reaches_the_new_ag
 }
 
 /// "Stop and continue" on a silent agent that doesn't stop, whose turn then
-/// breaks: another session replaces the one the click waits for (#576). It
-/// goes on waiting until its time is up, unless it looks in the instant between
-/// the two turns: then it ends early, and the test tries again. The quiet
-/// limit is short already.
+/// breaks: another session replaces the one the click waits for (#576). While
+/// the agent holds the interrupt, the click can't look whether the turn ended,
+/// so it misses the instant between the two turns and goes on waiting. Without
+/// that it may look right then and end early. The quiet limit is short already.
 async fn click_then_break(
     s: &Setup,
     chat: ChatId,
     agent: &FakeAgent,
+    waits: bool,
 ) -> tokio::task::JoinHandle<()> {
     agent.late_interrupt.store(true, Ordering::SeqCst);
+    agent.holds_interrupt.store(waits, Ordering::SeqCst);
     s.wait_until("silence", |s| s.service.live(chat).stuck.map(|_| ()))
         .await;
     s.service
@@ -523,9 +525,22 @@ async fn click_then_break(
     click
 }
 
+/// The new turn runs: the click that waited so far waits for its time to be
+/// up, then ends.
+async fn click_ends(agent: &FakeAgent, click: tokio::task::JoinHandle<()>, waits: bool) {
+    if waits {
+        assert!(!click.is_finished(), "it holds the interrupt");
+        agent.holds_interrupt.store(false, Ordering::SeqCst);
+    }
+    click.await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_and_continue_never_brings_full_access_back_after_a_panic() {
-    for _ in 0..5 {
+    // The card comes while the click waits, once the click's time was up, or
+    // whenever the click ends early.
+    for (waits, card_first) in [(true, true), (true, false), (false, true)] {
         let mut w = outside(Mode::Ask, Says::NoReviewer).await;
         w.s.service
             .set_quiet_after(std::time::Duration::from_millis(100));
@@ -535,31 +550,34 @@ async fn stop_and_continue_never_brings_full_access_back_after_a_panic() {
             item: None,
             text: "x".into(),
         });
-        // Long, so a busy machine still gets through the rest before.
-        w.agent.shutdown_ms.store(1500, Ordering::SeqCst);
-        let click = click_then_break(&w.s, w.chat, &w.agent).await;
+        w.agent.shutdown_ms.store(300, Ordering::SeqCst);
+        let old = w.agent.clone();
+        let click = click_then_break(&w.s, w.chat, &old, waits).await;
         w.s.service.set_mode(w.chat, Mode::Ask).await.unwrap();
         w.s.service.send(w.chat, "after").await.unwrap();
         poll("the new agent", || w.fake.launched() == 3).await;
         w.agent = w.fake.latest();
+        poll("the message", || !w.agent.sent().is_empty()).await;
         // Full access, even for a moment, would answer the card with yes.
-        w.ask("late", "Bash", shell("make test"));
-        w.wait_cards(1).await;
-        if click.is_finished() {
-            continue;
+        if card_first {
+            w.ask("late", "Bash", shell("make test"));
+            w.wait_cards(1).await;
+            click_ends(&old, click, waits).await;
+        } else {
+            click_ends(&old, click, waits).await;
+            assert_eq!(w.s.chat(w.chat).status, ChatStatus::Running);
+            assert_eq!(w.fake.launched(), 3, "the new turn goes on");
+            w.ask("late", "Bash", shell("make test"));
+            w.wait_cards(1).await;
         }
-        click.await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert_eq!(w.allowed("late"), None, "Full access came back");
         assert_eq!(w.cards().len(), 1);
-        return;
     }
-    panic!("the click always ended early");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_and_continue_keeps_the_session_of_an_agent_that_came_after_a_panic() {
-    for _ in 0..5 {
+    for waits in [true, false] {
         let fake = Arc::new(FakeLauncher::default());
         // It never took the message, so the click would forget its session.
         fake.no_ack.store(true, Ordering::SeqCst);
@@ -574,9 +592,8 @@ async fn stop_and_continue_keeps_the_session_of_an_agent_that_came_after_a_panic
         poll("the agent", || fake.launched() == 1).await;
         let first = fake.latest();
         poll("the message", || !first.sent().is_empty()).await;
-        // Long, so a busy machine still gets through the rest before.
-        first.shutdown_ms.store(1500, Ordering::SeqCst);
-        let click = click_then_break(&s, chat, &first).await;
+        first.shutdown_ms.store(300, Ordering::SeqCst);
+        let click = click_then_break(&s, chat, &first, waits).await;
         fake.no_ack.store(false, Ordering::SeqCst);
         s.service.send(chat, "after").await.unwrap();
         poll("the new agent", || fake.launched() == 2).await;
@@ -584,14 +601,9 @@ async fn stop_and_continue_keeps_the_session_of_an_agent_that_came_after_a_panic
             session: "native-2".into(),
         });
         poll("its session", || s.chat(chat).session.is_some()).await;
-        if click.is_finished() {
-            continue;
-        }
-        click.await.unwrap();
+        click_ends(&first, click, waits).await;
         assert_eq!(s.chat(chat).session.as_deref(), Some("native-2"));
-        return;
     }
-    panic!("the click always ended early");
 }
 
 /// After an outage the chat has the limits it has then: Full access that

@@ -510,6 +510,26 @@ private struct TranscriptArea: View {
     /// answered that offer. Only for chats on this Mac: the file and its
     /// commands are on the device the chat runs on.
     @State private var offered: [String] = []
+    @State private var outdated: OutdatedAgent?
+
+    /// What says that the chat's CLI is outdated can have changed.
+    private struct OutdatedAsk: Equatable {
+        var agent: ChatAgent?
+        var there: Bool
+        var here: AgentsView?
+        var programs: [AgentProgram]?
+        /// What any device offers counts: a newer model comes from there.
+        var reported: [UInt32]
+    }
+
+    private var outdatedAsk: OutdatedAsk {
+        let device = chat.place.deviceId.map { session.device($0) }
+        return OutdatedAsk(
+            agent: session.summary(of: chat.id, on: chat.place)?.agent,
+            there: !chat.isMirror && (device.map { $0?.isCurrent == true } ?? true),
+            here: session.agents, programs: device??.details?.programs,
+            reported: session.devices.map(\.row.agentsReported))
+    }
 
     private var follow: TranscriptFollowState { chat.transcript.state }
 
@@ -523,11 +543,20 @@ private struct TranscriptArea: View {
         let signIns = chat.place == .mac ? project.map(session.settings.endedSignIns) ?? [] : []
         let passedOn = SubchatCard.waiting(in: session.openSubchats.filter { session.mayAnswer(on: $0.place) })
         guard !subchats.isEmpty || !live.proposals.isEmpty || !signIns.isEmpty || !approvals.isEmpty || !offered.isEmpty
-            || !passedOn.isEmpty
+            || !passedOn.isEmpty || outdated != nil
         else { return nil }
         return ChatCards(
             session: session, chat: chat, subchats: subchats, proposals: live.proposals, signIns: signIns,
-            approvals: approvals, offered: offered, answerOffer: answerOffer, fromSubchats: passedOn)
+            approvals: approvals, offered: offered, answerOffer: answerOffer, fromSubchats: passedOn,
+            outdated: outdated, answerOutdated: answerOutdated)
+    }
+
+    private func answerOutdated(_ card: OutdatedAgent, opens: Bool) {
+        let (target, agent) = (chat.target, outdatedAsk.agent)
+        if opens { session.showDevice(chat.place) }
+        guard !card.stays, let agent else { return }
+        outdated = nil
+        Task { try? await target.hideOutdated(agent, version: card.version) }
     }
 
     private func answerOffer(_ review: Bool) async throws {
@@ -552,6 +581,12 @@ private struct TranscriptArea: View {
             // A file that can't be read is no offer.
             guard case .mac(let core) = chat.target, !chat.isMirror else { return }
             offered = (try? await core.listedServers(chat: chat.id)) ?? []
+        }
+        .task(id: outdatedAsk) {
+            let ask = outdatedAsk
+            guard ask.there, let agent = ask.agent, agent != .pi else { return outdated = nil }
+            let card = (try? await chat.target.outdated(agent)) ?? nil
+            if !Task.isCancelled { outdated = card }
         }
     }
 }

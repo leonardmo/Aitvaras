@@ -9,6 +9,8 @@ import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasTheme
+import app.aitvaras.android.session.Transcript
+import app.aitvaras.android.ui.chat.DecisionCards
 import app.aitvaras.android.ui.settings.AgentInstall
 import app.aitvaras.android.ui.settings.AgentVersions
 import app.aitvaras.android.ui.settings.offersInstall
@@ -28,12 +30,17 @@ import uniffi.aitvaras_viewmodels.AgentProgram
 import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.ApprovalsPatch
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.ChatsPatch
 import uniffi.aitvaras_viewmodels.DeviceDetails
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DevicePatch
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.DeviceUpdate
 import uniffi.aitvaras_viewmodels.DevicesPatch
+import uniffi.aitvaras_viewmodels.OutdatedAgent
 import uniffi.aitvaras_viewmodels.UpdateTo
 
 /** The CLIs' versions on a device's page (devices-and-sign-in.md, "Agent versions"). */
@@ -49,7 +56,7 @@ class AgentVersionsTest {
     private val device get() = session.devices.single()
 
     private val old = AgentProgram(
-        ChatAgent.CLAUDE_CODE, "Claude Code", "Version 2.1.0. Aitvaras's own copy.", "Version 2.2.0 is available.",
+        ChatAgent.CLAUDE_CODE, "Claude Code", "Version 2.1.0. Aitvaras's own copy.", "2.1.0", null, "Version 2.2.0 is available.",
         working = false, failed = false, update = "Update", goBack = "Go Back to 2.0.0", card = null, setUp = true, missing = false,
     )
 
@@ -109,5 +116,51 @@ class AgentVersionsTest {
         compose.onNodeWithText("Install").performClick()
         compose.waitForIdle()
         assertEquals(listOf(ChatAgent.CLAUDE_CODE to UpdateTo.NEWEST), phone.remote.updates)
+    }
+
+    /** The card in a chat (transcript-and-cards.md, "An outdated agent"). */
+    @Test
+    fun aChatSaysOncePerVersionThatItsCliIsOutdated() {
+        val title = "Home server needs a Claude Code update for Opus 6"
+        phone.remote.outdated = OutdatedAgent(title, "It is version 2.1.0. Chats there go on working with it.", "2.1.0", stays = false)
+        phone.remote.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(ChatSummary(
+            "c", "p", "A chat", "bug", false, "Claude Code", ChatAgent.CLAUDE_CODE, null, ChatState.FINISHED, false, 1uL,
+            ChatMode.AUTO, true, null, null, emptyList(), null, parent = null, stuck = null,
+        )))))
+        val outdated = phone.remote.outdated
+        phone.remote.outdated = null
+        says(old)
+        compose.setContent { AitvarasTheme(dark = false) { DecisionCards(session, device, "c", Transcript { }, emptyList()) } }
+        compose.onNodeWithText(title).assertDoesNotExist()
+        // A device reports its newer model once the chat is open.
+        phone.remote.outdated = outdated
+        phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("server", "Home server", true, DeviceLink.ONLINE, null, false, null, true, agentsReported = 1u)))))
+        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.onNodeWithText("Not now").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(title).assertDoesNotExist()
+        assertEquals(listOf("2.1.0"), phone.remote.hidden)
+
+        // The next version is said once more, and Open Settings leads to its page.
+        phone.remote.outdated = phone.remote.outdated!!.copy(version = "2.1.1")
+        says(old.copy(version = "2.1.1"))
+        compose.onNodeWithText("Open Settings").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("2.1.0", "2.1.1"), phone.remote.hidden)
+        assertEquals("server", session.settingsPage)
+        compose.onNodeWithText(title).assertDoesNotExist()
+
+        // Too old to work: nothing puts it away.
+        phone.remote.outdated = OutdatedAgent("Claude Code on Home server is too old", "It is version 2.0.0.", "2.0.0", stays = true)
+        says(old.copy(version = "2.0.0", needs = "2.1.0"))
+        compose.onNodeWithText("Claude Code on Home server is too old").assertIsDisplayed()
+        compose.onNodeWithText("Not now").assertDoesNotExist()
+        compose.onNodeWithText("Open Settings").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Claude Code on Home server is too old").assertIsDisplayed()
+
+        // The device is away: its page couldn't update it now.
+        phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("server", "Home server", true, DeviceLink.OFFLINE, null, false, null, true)))))
+        compose.onNodeWithText("Claude Code on Home server is too old").assertDoesNotExist()
     }
 }

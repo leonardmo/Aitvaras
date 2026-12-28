@@ -260,7 +260,7 @@ impl ChatService {
                         if !agent_models::is_from(ctx.conn(), &name, started.as_ref())? {
                             return Ok(());
                         }
-                        agent_models::failed(ctx, &name, &problem)
+                        agent_models::failed(ctx, &name, &problem, version.as_deref())
                     })
                     .await?;
                 let list: Vec<ModelInfo> = stored

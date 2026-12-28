@@ -6097,6 +6097,14 @@ public struct AgentProgram: Equatable, Hashable {
      */
     public var line: String
     /**
+     * The version chats there run, once read.
+     */
+    public var version: String?
+    /**
+     * The oldest version Aitvaras there works with, when this one is older.
+     */
+    public var needs: String?
+    /**
      * How its update stands.
      */
     public var status: String?
@@ -6138,6 +6146,12 @@ public struct AgentProgram: Equatable, Hashable {
          * The version in use and whose it is.
          */line: String, 
         /**
+         * The version chats there run, once read.
+         */version: String?, 
+        /**
+         * The oldest version Aitvaras there works with, when this one is older.
+         */needs: String?, 
+        /**
          * How its update stands.
          */status: String?, 
         /**
@@ -6166,6 +6180,8 @@ public struct AgentProgram: Equatable, Hashable {
         self.agent = agent
         self.title = title
         self.line = line
+        self.version = version
+        self.needs = needs
         self.status = status
         self.working = working
         self.failed = failed
@@ -6195,6 +6211,8 @@ public struct FfiConverterTypeAgentProgram: FfiConverterRustBuffer {
                 agent: FfiConverterTypeChatAgent.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
                 line: FfiConverterString.read(from: &buf), 
+                version: FfiConverterOptionString.read(from: &buf), 
+                needs: FfiConverterOptionString.read(from: &buf), 
                 status: FfiConverterOptionString.read(from: &buf), 
                 working: FfiConverterBool.read(from: &buf), 
                 failed: FfiConverterBool.read(from: &buf), 
@@ -6210,6 +6228,8 @@ public struct FfiConverterTypeAgentProgram: FfiConverterRustBuffer {
         FfiConverterTypeChatAgent.write(value.agent, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterString.write(value.line, into: &buf)
+        FfiConverterOptionString.write(value.version, into: &buf)
+        FfiConverterOptionString.write(value.needs, into: &buf)
         FfiConverterOptionString.write(value.status, into: &buf)
         FfiConverterBool.write(value.working, into: &buf)
         FfiConverterBool.write(value.failed, into: &buf)
@@ -8340,6 +8360,11 @@ public struct DeviceRow: Equatable, Hashable {
      * It lets this device use it (D35); `None` until it said.
      */
     public var mayUse: Bool?
+    /**
+     * Goes up when it reported other versions or models of its CLIs, which
+     * [`crate::Core::outdated_agent`] depends on. Means nothing by itself.
+     */
+    public var agentsReported: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8365,7 +8390,11 @@ public struct DeviceRow: Equatable, Hashable {
          */syncsThrough: String?, 
         /**
          * It lets this device use it (D35); `None` until it said.
-         */mayUse: Bool? = nil) {
+         */mayUse: Bool? = nil, 
+        /**
+         * Goes up when it reported other versions or models of its CLIs, which
+         * [`crate::Core::outdated_agent`] depends on. Means nothing by itself.
+         */agentsReported: UInt32 = UInt32(0)) {
         self.id = id
         self.name = name
         self.hasScreen = hasScreen
@@ -8374,6 +8403,7 @@ public struct DeviceRow: Equatable, Hashable {
         self.newer = newer
         self.syncsThrough = syncsThrough
         self.mayUse = mayUse
+        self.agentsReported = agentsReported
     }
 
     
@@ -8399,7 +8429,8 @@ public struct FfiConverterTypeDeviceRow: FfiConverterRustBuffer {
                 appVersion: FfiConverterOptionString.read(from: &buf), 
                 newer: FfiConverterBool.read(from: &buf), 
                 syncsThrough: FfiConverterOptionString.read(from: &buf), 
-                mayUse: FfiConverterOptionBool.read(from: &buf)
+                mayUse: FfiConverterOptionBool.read(from: &buf), 
+                agentsReported: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -8412,6 +8443,7 @@ public struct FfiConverterTypeDeviceRow: FfiConverterRustBuffer {
         FfiConverterBool.write(value.newer, into: &buf)
         FfiConverterOptionString.write(value.syncsThrough, into: &buf)
         FfiConverterOptionBool.write(value.mayUse, into: &buf)
+        FfiConverterUInt32.write(value.agentsReported, into: &buf)
     }
 }
 
@@ -11892,6 +11924,83 @@ public func FfiConverterTypeNewerModel_lift(_ buf: RustBuffer) throws -> NewerMo
 #endif
 @Sendable public func FfiConverterTypeNewerModel_lower(_ value: NewerModel) -> RustBuffer {
     return FfiConverterTypeNewerModel.lower(value)
+}
+
+
+/**
+ * The words are the core's, the same in every app.
+ */
+public struct OutdatedAgent: Equatable, Hashable {
+    public var title: String
+    public var detail: String
+    /**
+     * The CLI's version, which hiding the card names.
+     */
+    public var version: String
+    /**
+     * Too old to work: the card can't be hidden.
+     */
+    public var stays: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, detail: String, 
+        /**
+         * The CLI's version, which hiding the card names.
+         */version: String, 
+        /**
+         * Too old to work: the card can't be hidden.
+         */stays: Bool) {
+        self.title = title
+        self.detail = detail
+        self.version = version
+        self.stays = stays
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OutdatedAgent: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOutdatedAgent: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OutdatedAgent {
+        return
+            try OutdatedAgent(
+                title: FfiConverterString.read(from: &buf), 
+                detail: FfiConverterString.read(from: &buf), 
+                version: FfiConverterString.read(from: &buf), 
+                stays: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OutdatedAgent, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.detail, into: &buf)
+        FfiConverterString.write(value.version, into: &buf)
+        FfiConverterBool.write(value.stays, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOutdatedAgent_lift(_ buf: RustBuffer) throws -> OutdatedAgent {
+    return try FfiConverterTypeOutdatedAgent.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOutdatedAgent_lower(_ value: OutdatedAgent) -> RustBuffer {
+    return FfiConverterTypeOutdatedAgent.lower(value)
 }
 
 

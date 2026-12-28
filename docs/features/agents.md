@@ -253,6 +253,13 @@ middle of a turn.
   words, so both apps say the same. The page of a device with an older Aitvaras
   says that Aitvaras there comes first.
 
+- **In a chat** a card says when the CLI there is outdated
+  (`design/components/transcript-and-cards.md`, "An outdated agent"): once per
+  version when another of the user's devices has a newer model through a newer CLI,
+  and for as long as it lasts when the CLI is older than the oldest version the
+  adapter works with. The card only leads to "Agent versions"; the update
+  needs its own click there.
+
 ## Signing in from another device
 
 The server (or any peer) signs its CLIs in without anyone typing on it

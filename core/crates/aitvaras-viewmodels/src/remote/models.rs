@@ -77,7 +77,7 @@ impl PeerHost for ReportingHost {
                 let models: Vec<ModelInfo> =
                     serde_json::from_str(&stored.models).unwrap_or_default();
                 tool.models = models.into_iter().map(to_wire).collect();
-                tool.version = Some(stored.version).filter(|version| !version.is_empty());
+                tool.version = stored.list_version().map(str::to_owned);
             }
         }
         report
@@ -181,9 +181,15 @@ pub(crate) fn received_version(tools: &[ToolProbe], kind: AgentKind) -> Option<V
 }
 
 /// One device's CLI, for [`update_notes`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Offered {
+    /// The version `models` came from.
     pub version: Option<Vec<u64>>,
+    /// The version in use, where that is known: another one than `version`
+    /// while its models weren't read yet.
+    pub in_use: Option<Vec<u64>>,
+    /// The oldest version Aitvaras there works with, when this is older.
+    pub needs: Option<Vec<u64>>,
     pub models: Vec<ModelInfo>,
 }
 
@@ -201,13 +207,22 @@ pub(crate) fn update_notes(
     here: &Offered,
     others: &[Offered],
 ) -> Vec<String> {
+    missing(here, others)
+        .into_iter()
+        .map(|model| format!("{device} needs a {cli} update for {}", model.name))
+        .collect()
+}
+
+/// The models [`update_notes`] names, at most [`MAX_NOTES`].
+pub(crate) fn missing<'a>(here: &Offered, others: &'a [Offered]) -> Vec<&'a ModelInfo> {
     let Some(version) = &here.version else {
         return Vec::new();
     };
-    if here.models.is_empty() {
+    let unread = here.in_use.as_ref().is_some_and(|now| now != version);
+    if here.models.is_empty() || unread {
         return Vec::new();
     }
-    let mut missing: Vec<&ModelInfo> = Vec::new();
+    let mut missing: Vec<&'a ModelInfo> = Vec::new();
     for other in others {
         if !other
             .version
@@ -224,11 +239,8 @@ pub(crate) fn update_notes(
             }
         }
     }
+    missing.truncate(MAX_NOTES);
     missing
-        .into_iter()
-        .take(MAX_NOTES)
-        .map(|model| format!("{device} needs a {cli} update for {}", model.name))
-        .collect()
 }
 
 fn value_ok(value: &str) -> bool {
@@ -267,6 +279,48 @@ mod tests {
                 ..StatusReport::default()
             }
         }
+    }
+
+    /// A CLI that was updated and whose models can't be read: its old list
+    /// goes out with the version it came from, not with the one in use.
+    #[tokio::test]
+    async fn a_list_is_reported_with_its_own_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(aitvaras_store::StoreConfig {
+            path: dir.path().join("core.sqlite"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 1,
+        })
+        .unwrap();
+        let logins = Logins::new(
+            store.clone(),
+            Arc::new(crate::logins::InstalledLogins::with_env(Vec::new(), None)),
+            dir.path().join("scratch"),
+            std::time::Duration::from_secs(1),
+        );
+        store
+            .write(|ctx| {
+                aitvaras_store::agent_models::save(ctx, "claude", "900.0.0", "[]")?;
+                aitvaras_store::agent_models::failed(ctx, "claude", "no", Some("902.0.0"))
+            })
+            .await
+            .unwrap();
+        let said = || {
+            let host = ReportingHost {
+                inner: Arc::new(Host(vec![tool("claude", true, vec![])])),
+                store: store.clone(),
+                logins: logins.clone(),
+            };
+            host.status().tools.remove(0).version
+        };
+        assert_eq!(said().as_deref(), Some("900.0.0"));
+        // What marks a list from before a sign-in stays here.
+        store
+            .write(|ctx| aitvaras_store::agent_models::signed_in(ctx, "claude"))
+            .await
+            .unwrap();
+        assert_eq!(said(), None);
     }
 
     #[test]
@@ -439,6 +493,8 @@ mod tests {
             )
         }];
         Offered {
+            needs: None,
+            in_use: None,
             version: received_version(&tools, AgentKind::Claude),
             models: received(&tools, AgentKind::Claude),
         }
@@ -523,6 +579,8 @@ mod tests {
                 .is_empty()
         );
         let new = Offered {
+            needs: None,
+            in_use: None,
             version: received_version(&tools, AgentKind::Claude),
             models,
         };

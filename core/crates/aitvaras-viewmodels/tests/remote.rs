@@ -6219,6 +6219,134 @@ async fn a_chat_on_another_device_offers_the_newer_model() {
         .await;
 }
 
+/// #637: the card in a chat comes once per version of the CLI and device,
+/// and stays when Aitvaras doesn't work with that version.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_outdated_cli_is_shown_once_per_version_unless_it_is_too_old() {
+    let (server, mac, _net) = pair(
+        Some(Arc::new(AccountRunner::default())),
+        Duration::from_secs(60),
+    )
+    .await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    // The apps keep every device's page open: a change there arrives with it.
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: Arc::default(),
+        tx,
+    }));
+    let claude = ChatAgent::ClaudeCode;
+    server
+        .core
+        .store()
+        .write(|ctx| aitvaras_store::accounts::add(ctx, "claude", "", "a1").map(|_| ()))
+        .await
+        .unwrap();
+    offers(&server, "900.0.0", &[("big-1", "big")]).await;
+    offers(&mac, "901.0.0", &[("big-2", "big"), ("big-1", "")]).await;
+    let card = async |version: &str| {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            // The next round of status reports.
+            mac.core.look_for_devices().await;
+            let card = remote.outdated_agent(claude).await.unwrap();
+            if let Some(card) = card.filter(|card| card.version == version) {
+                return card;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "no {version}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let first = card("900.0.0").await;
+    // The apps ask again when a report says something new.
+    let rows = Arc::new(Mutex::new(Vec::new()));
+    let (rows_tx, mut rows_rx) = mpsc::unbounded_channel();
+    let _rows = mac.core.subscribe_devices(Arc::new(DevicesFeed {
+        rows: rows.clone(),
+        tx: rows_tx,
+    }));
+    wait_on(&mut rows_rx, || {
+        let rows = rows.lock().unwrap();
+        rows.first()
+            .is_some_and(|row: &DeviceRow| row.agents_reported > 0)
+    })
+    .await;
+    assert!(
+        !first.stays && first.title.ends_with("for BIG-2"),
+        "{first:?}"
+    );
+    assert_eq!(mac.core.outdated_agent(claude).await.unwrap(), None);
+    // A click on an older card doesn't hide the one for this version.
+    remote
+        .hide_outdated_agent(claude, "899.0.0".into())
+        .await
+        .unwrap();
+    assert!(remote.outdated_agent(claude).await.unwrap().is_some());
+    remote
+        .hide_outdated_agent(claude, first.version)
+        .await
+        .unwrap();
+    assert_eq!(remote.outdated_agent(claude).await.unwrap(), None);
+    // The picker goes on saying it, and the next version is told once more.
+    let notes = remote.model_update_notes(claude).await.unwrap();
+    assert_eq!(notes.len(), 1);
+    offers(&server, "900.1.0", &[("big-1", "big")]).await;
+    card("900.1.0").await;
+    // Too old for the Aitvaras there: that stays until it is updated.
+    offers(&server, "0.0.1", &[("big-1", "big")]).await;
+    let old = card("0.0.1").await;
+    assert!(old.stays && old.title.ends_with(" is too old"), "{old:?}");
+    remote
+        .hide_outdated_agent(claude, old.version)
+        .await
+        .unwrap();
+    // The next status report, which doesn't say so, takes nothing back.
+    offers(&server, "0.0.1", &[("big-1", "big"), ("small-1", "")]).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while remote.agent_models(claude).len() != 2 {
+        // The next round of status reports.
+        mac.core.look_for_devices().await;
+        assert!(tokio::time::Instant::now() < deadline, "no report");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(remote.outdated_agent(claude).await.unwrap().unwrap().stays);
+    offers(&server, "901.0.0", &[("big-2", "big")]).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while remote.outdated_agent(claude).await.unwrap().is_some() {
+        assert!(tokio::time::Instant::now() < deadline, "still outdated");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Every account runs the same CLI: a stale one doesn't make it old.
+    let two = |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+        aitvaras_store::accounts::add(ctx, "claude", "", "a1")?;
+        let work = aitvaras_store::accounts::add(ctx, "claude", "Work", "a2")?;
+        aitvaras_store::agent_models::save(ctx, "claude", "0.0.1", "[]")?;
+        aitvaras_store::agent_models::save(ctx, &work.id, "901.0.0", "[]")
+    };
+    mac.core.store().write(two).await.unwrap();
+    assert_eq!(mac.core.outdated_agent(claude).await.unwrap(), None);
+
+    // Too old here: said without another device's word, and it stays.
+    mac.core
+        .store()
+        .write(|ctx| {
+            for account in aitvaras_store::accounts::active(ctx.conn())? {
+                aitvaras_store::agent_models::save(ctx, &account.id, "0.0.1", "[]")?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let old = mac.core.outdated_agent(claude).await.unwrap().unwrap();
+    assert!(old.stays, "{old:?}");
+    mac.core
+        .hide_outdated_agent(claude, old.version.clone())
+        .await
+        .unwrap();
+    assert_eq!(mac.core.outdated_agent(claude).await.unwrap(), Some(old));
+}
+
 /// #637: the device with the older CLI says which update it needs for the
 /// model another one has; the newer one says nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

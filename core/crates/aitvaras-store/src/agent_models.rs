@@ -16,6 +16,9 @@ pub struct AgentModels {
     /// Why the last read failed; empty when it worked. The list is then the
     /// one from before, empty when there never was one.
     pub problem: String,
+    /// The CLI's version at the last read, when that failed; `version` stays
+    /// that of the list.
+    pub tried: String,
 }
 
 /// A removed account lists nothing: a read that was under way when it was
@@ -47,7 +50,7 @@ pub fn save(
     ctx.conn().execute(
         "INSERT INTO agent_models (agent, version, models, updated_ms) VALUES (?1, ?2, ?3, ?4) \
          ON CONFLICT (agent) DO UPDATE SET version = excluded.version, models = excluded.models, \
-         updated_ms = excluded.updated_ms, problem = ''",
+         updated_ms = excluded.updated_ms, problem = '', tried = ''",
         params![agent, version, models, now as i64],
     )?;
     Ok(())
@@ -56,22 +59,59 @@ pub fn save(
 /// Keeps why a read failed. The list and its version stay, so the next read
 /// tries again. Only the first failure is announced: the announcement starts
 /// a read, and a reason that differs each time (a temporary folder's name)
-/// would keep the CLI starting.
-pub fn failed(ctx: &mut WriteCtx<'_>, agent: &str, problem: &str) -> Result<(), StoreError> {
+/// would keep the CLI starting. `tried` is the CLI's version at this read.
+pub fn failed(
+    ctx: &mut WriteCtx<'_>,
+    agent: &str,
+    problem: &str,
+    tried: Option<&str>,
+) -> Result<(), StoreError> {
     if removed(ctx, agent)? {
         return Ok(());
     }
-    let known = get(ctx.conn(), agent)?.is_some_and(|stored| !stored.problem.is_empty());
+    let tried = tried.unwrap_or_default();
+    let known = get(ctx.conn(), agent)?
+        .is_some_and(|stored| !stored.problem.is_empty() && stored.tried == tried);
     let now = ctx.now_ms();
     ctx.conn().execute(
-        "INSERT INTO agent_models (agent, version, models, updated_ms, problem) \
-         VALUES (?1, '', '[]', ?2, ?3) \
-         ON CONFLICT (agent) DO UPDATE SET problem = excluded.problem",
-        params![agent, now as i64, problem],
+        "INSERT INTO agent_models (agent, version, models, updated_ms, problem, tried) \
+         VALUES (?1, '', '[]', ?2, ?3, ?4) \
+         ON CONFLICT (agent) DO UPDATE SET problem = excluded.problem, \
+         tried = excluded.tried",
+        params![agent, now as i64, problem, tried],
     )?;
     if !known {
         ctx.changed(Change::Agents);
     }
+    Ok(())
+}
+
+/// Whether the user already saw that `agent`'s CLI limits them on `device`
+/// in this version (#637).
+pub fn limit_seen(
+    conn: &rusqlite::Connection,
+    device: &str,
+    agent: &str,
+    version: &str,
+) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM agent_limits_seen \
+         WHERE device = ?1 AND agent = ?2 AND version = ?3)",
+        [device, agent, version],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn set_limit_seen(
+    ctx: &mut WriteCtx<'_>,
+    device: &str,
+    agent: &str,
+    version: &str,
+) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "INSERT OR IGNORE INTO agent_limits_seen (device, agent, version) VALUES (?1, ?2, ?3)",
+        [device, agent, version],
+    )?;
     Ok(())
 }
 
@@ -101,7 +141,8 @@ pub fn signed_in(ctx: &mut WriteCtx<'_>, agent: &str) -> Result<(), StoreError> 
     let now = ctx.now_ms();
     ctx.conn().execute(
         "INSERT INTO agent_models (agent, version, models, updated_ms) VALUES (?1, ?2, '[]', ?3) \
-         ON CONFLICT (agent) DO UPDATE SET version = excluded.version, problem = ''",
+         ON CONFLICT (agent) DO UPDATE SET version = excluded.version, problem = '', \
+         tried = ''",
         params![agent, version, now as i64],
     )?;
     ctx.changed(Change::Agents);
@@ -114,6 +155,14 @@ const BEFORE: &str = "before ";
 impl AgentModels {
     /// The CLI's version at the last read; none since a sign-in.
     pub fn cli_version(&self) -> Option<&str> {
+        if !self.tried.is_empty() {
+            return Some(&self.tried);
+        }
+        self.list_version()
+    }
+
+    /// The version the list came from.
+    pub fn list_version(&self) -> Option<&str> {
         let version = self.version.as_str();
         (!version.is_empty() && !version.starts_with(BEFORE)).then_some(version)
     }
@@ -133,7 +182,7 @@ pub fn is_from(
 pub fn get(conn: &rusqlite::Connection, agent: &str) -> Result<Option<AgentModels>, StoreError> {
     Ok(conn
         .query_row(
-            "SELECT version, models, updated_ms, problem FROM agent_models WHERE agent = ?1",
+            "SELECT version, models, updated_ms, problem, tried FROM agent_models WHERE agent = ?1",
             [agent],
             |row| {
                 Ok(AgentModels {
@@ -141,6 +190,7 @@ pub fn get(conn: &rusqlite::Connection, agent: &str) -> Result<Option<AgentModel
                     models: row.get(1)?,
                     updated_ms: row.get::<_, i64>(2)? as u64,
                     problem: row.get(3)?,
+                    tried: row.get(4)?,
                 })
             },
         )

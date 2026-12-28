@@ -20,6 +20,12 @@ pub struct AgentProgram {
     pub title: String,
     /// The version in use and whose it is.
     pub line: String,
+    /// The version chats there run, once read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The oldest version Aitvaras there works with, when this one is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<String>,
     /// How its update stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -84,6 +90,11 @@ pub(crate) fn rows(
                     (row.update, row.go_back) = (None, None);
                 }
             }
+            let kind = row.agent.kind();
+            row.needs = row
+                .version
+                .as_deref()
+                .and_then(|version| aitvaras_agents::probe::too_old(kind, version));
             row
         })
         .collect()
@@ -128,6 +139,10 @@ fn both<'a>(
                 Some(version) => format!("Version {version}. The one you installed."),
                 None => "The one you installed.".into(),
             },
+            version: installed(accounts, agent)
+                .filter(|_| !missing)
+                .map(str::to_owned),
+            needs: None,
             status: None,
             working: false,
             failed: false,
@@ -140,17 +155,16 @@ fn both<'a>(
     })
 }
 
-/// The version an account of `agent` last ran.
+/// The version the accounts of `agent` run.
 fn installed(accounts: &[AgentAccount], agent: ChatAgent) -> Option<&str> {
-    accounts
-        .iter()
-        .filter(|account| account.agent == agent)
-        .find_map(|account| account.version.as_deref())
+    let of_agent = accounts.iter().filter(|account| account.agent == agent);
+    crate::accounts::newest(of_agent.filter_map(|account| account.version.as_deref()))
 }
 
 fn with_copy(row: &mut AgentProgram, copy: &AgentCopy, installed: Option<&str>) {
     if let Some(version) = &copy.current {
         row.line = format!("Version {version}. Aitvaras's own copy.");
+        row.version = Some(version.clone());
         row.missing = false;
     }
     if let Some(why) = &copy.not_offered {
@@ -247,6 +261,16 @@ mod tests {
             others: 0,
             unanswered: false,
         }
+    }
+
+    /// A signed-out account may not have read the version since an update.
+    #[test]
+    fn the_newest_version_an_account_read_is_the_one_in_use() {
+        let rows = rows(&[account("1.0.0"), account("999.0.0")], &[], &[], &[]);
+        assert_eq!(rows[0].version.as_deref(), Some("999.0.0"));
+        assert_eq!(rows[0].needs, None);
+        let rows = super::rows(&[account("1.0.0")], &[], &[], &[]);
+        assert!(rows[0].needs.is_some());
     }
 
     fn account(version: &str) -> AgentAccount {

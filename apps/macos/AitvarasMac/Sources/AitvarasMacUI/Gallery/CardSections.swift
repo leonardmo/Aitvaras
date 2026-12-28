@@ -32,6 +32,7 @@ struct CardsSection: View {
                 AskCard(content: content, inputs: inputs)
             }
             ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil) { "11 of 11" }
+            ForEach(GallerySample.outdated, id: \.version) { OutdatedAgentCard(card: $0) { _ in } }
         }
     }
 }
@@ -43,6 +44,16 @@ struct RowsSection: View {
 }
 
 extension GallerySample {
+    static let outdated = [
+        OutdatedAgent(
+            title: "Home server needs a Claude Code update for Opus 6",
+            detail: "It is version 2.1.0. Chats there go on working with it.", version: "2.1.0", stays: false),
+        OutdatedAgent(
+            title: "Claude Code on Home server is too old",
+            detail: "It is version 2.0.0, and Aitvaras needs at least 2.1.0. Chats there may not work until it is updated.",
+            version: "2.0.0", stays: true),
+    ]
+
     private static func allow(always: Bool = true) -> [RowButton] {
         (always ? [RowButton(title: "Always allow in this project", kind: .plain) {}] : []) + [
             RowButton(title: "Deny", kind: .normal) {}, RowButton(title: "Allow once", kind: .primary) {},

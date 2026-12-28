@@ -49,6 +49,11 @@ pub struct DeviceRow {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub may_use: Option<bool>,
+    /// Goes up when it reported other versions or models of its CLIs, which
+    /// [`crate::Core::outdated_agent`] depends on. Means nothing by itself.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub agents_reported: u32,
 }
 
 /// What a device is called that never said its name.
@@ -275,6 +280,7 @@ mod tests {
             newer: false,
             syncs_through: None,
             may_use: None,
+            agents_reported: 0,
         }
     }
 
