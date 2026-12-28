@@ -39,12 +39,20 @@ struct Code(
     Mutex<Option<String>>,
     Mutex<Vec<PathBuf>>,
     Mutex<Option<&'static str>>,
+    /// What a program is signed as, whatever it was asked about.
+    Mutex<Option<(&'static str, &'static str)>>,
 );
 
 impl CodeCheck for Code {
-    fn genuine(&self, _cli: Cli, program: &Path) -> Result<(), String> {
+    fn genuine(&self, _cli: Cli, program: &Path, identifier: Option<&str>) -> Result<(), String> {
         assert!(program.is_file(), "checked before it is there");
         self.1.lock().unwrap().push(program.to_owned());
+        if let Some((name, signed_as)) = *self.3.lock().unwrap()
+            && program.ends_with(name)
+            && identifier.is_some_and(|wanted| wanted != signed_as)
+        {
+            return Err("the program's code signature".into());
+        }
         if self
             .2
             .lock()
@@ -759,9 +767,46 @@ async fn every_mac_program_in_a_package_is_checked() {
         "lib/both.dylib",
         "lib/new.dylib",
     ];
-    // The three it always has are checked by name first.
-    assert_eq!(checked[..3], wanted[..3]);
-    assert_eq!(checked[3..], wanted);
+    // Those it always has are checked by name first.
+    let always = [&wanted[..3], &["codex-path/rg"]].concat();
+    assert_eq!(checked[..4], always);
+    assert_eq!(checked[4..], wanted);
+}
+
+/// What OpenAI's signature alone can't tell on a Mac: another genuine
+/// program of theirs in Codex's place, and a genuine older Codex under a
+/// newer version's name.
+#[tokio::test]
+async fn a_genuine_program_that_isnt_the_release_is_refused() {
+    let s = Setup::new().await;
+    let copies = codex_for(&s, MAC);
+    serve(&s, codex_release(&v("0.1.0"), MAC, &codex_package(CODEX)));
+    copies.update(Cli::Codex, &s.tried).await.unwrap();
+    serve(&s, codex_release(&v("0.2.0"), MAC, &codex_package(CODEX)));
+    for (name, signed_as) in [
+        ("bin/codex", "codex-exec-server"),
+        ("bin/codex", "com.openai.chat"),
+        ("bin/codex-code-mode-host", "codex"),
+        ("codex-path/rg", "codex"),
+    ] {
+        *s.code.3.lock().unwrap() = Some((name, signed_as));
+        let failed = copies.update(Cli::Codex, &s.tried).await;
+        assert!(
+            matches!(failed, Err(UpdateError::NotGenuine(_))),
+            "{name} is {signed_as}: {failed:?}"
+        );
+        assert_eq!(copies.program(Cli::Codex).unwrap().1, v("0.1.0"));
+    }
+    *s.code.3.lock().unwrap() = None;
+    // The older build says its own version when it starts; that check is
+    // `aitvaras_chat::copies`'s, with its own test.
+    *s.tried.fails.lock().unwrap() = Some(Step::Starts);
+    let failed = copies.update(Cli::Codex, &s.tried).await;
+    let at_start = matches!(&failed, Err(UpdateError::Trial { step, .. }) if *step == Step::Starts);
+    assert!(at_start, "{failed:?}");
+    assert_eq!(copies.program(Cli::Codex).unwrap().1, v("0.1.0"));
+    assert!(!s.home.join("codex/0.2.0").exists());
+    assert!(!s.home.join("codex/0.2.0.new").exists());
 }
 
 /// A Mac's disk takes `Bin` for `bin`: a package that spells its folders

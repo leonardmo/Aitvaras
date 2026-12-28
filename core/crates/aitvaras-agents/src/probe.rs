@@ -63,6 +63,18 @@ pub async fn version(program: &Path, env: &[(String, String)]) -> Option<String>
     }
 }
 
+/// The version word `--version` prints, exactly as it is there: a preview
+/// (`1.2.0-alpha.3`) isn't the release it is named after.
+pub async fn exact_version(program: &Path, env: &[(String, String)]) -> Option<String> {
+    match run(program, &["--version"], env).await {
+        Ok((true, out)) => out
+            .split_whitespace()
+            .find(|word| word.starts_with(|first: char| first.is_ascii_digit()))
+            .map(str::to_owned),
+        _ => None,
+    }
+}
+
 /// Check one CLI for one profile. `program` is the located executable
 /// (`None` when it wasn't found); `env` is the profile's child environment.
 pub async fn probe(

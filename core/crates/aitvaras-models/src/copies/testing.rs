@@ -196,7 +196,12 @@ impl super::Trial for Passes {
 }
 
 impl super::code::CodeCheck for Passes {
-    fn genuine(&self, _cli: super::Cli, _program: &std::path::Path) -> Result<(), String> {
+    fn genuine(
+        &self,
+        _cli: super::Cli,
+        _program: &std::path::Path,
+        _identifier: Option<&str>,
+    ) -> Result<(), String> {
         Ok(())
     }
 }

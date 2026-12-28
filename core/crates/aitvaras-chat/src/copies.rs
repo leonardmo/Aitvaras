@@ -75,9 +75,9 @@ impl Trial for CliTrial {
     async fn starts(&self, cli: Cli, program: &Path, version: &Version) -> Result<(), TrialFailed> {
         let kind = kind_of(cli);
         let tried = self.launcher.trying(kind, program.to_owned());
-        let said = tried.cli_version(kind).await;
-        match said.as_deref().and_then(Version::parse) {
-            Some(said) if said == *version => Ok(()),
+        let said = tried.exact_version(kind).await;
+        match said {
+            Some(said) if said == version.as_str() => Ok(()),
             Some(said) => Err(failed(
                 Step::Starts,
                 format!("It says it is version {said}, not {version}."),
@@ -433,6 +433,7 @@ mod tests {
         assert_eq!(trial.starts(Cli::Claude, &copy, &version).await, Ok(()));
         for (says, what) in [
             ("2.1.399 (Claude Code)", "another version"),
+            ("2.1.400-beta (Claude Code)", "a preview of it"),
             ("hello", "no version"),
             ("", "nothing"),
         ] {
@@ -453,6 +454,30 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// A genuine older Codex under a newer version's name. On a Mac no
+    /// signature names the release, so this is what tells.
+    #[tokio::test]
+    async fn an_older_codex_under_a_newer_name_fails() {
+        let s = Setup::new();
+        let newer = Version::parse("0.181.0").unwrap();
+        let step = |step| s.steps.lock().unwrap().push(step);
+        for says in [
+            "codex-cli 0.180.0",
+            "codex-cli 0.181.0-alpha.3",
+            "codex-cli 0.18.0",
+            "codex-cli",
+        ] {
+            s.steps.lock().unwrap().clear();
+            let copy = cli(&s.root.join("copy"), "codex", says, Some(true));
+            let failed = s.trial().all(Cli::Codex, &copy, &newer, &step).await;
+            assert_eq!(failed.unwrap_err().step, Step::Starts, "{says}");
+            assert_eq!(s.steps(), [Step::Starts], "{says}: nothing else runs");
+        }
+        let copy = cli(&s.root.join("copy"), "codex", "codex-cli 0.181.0", None);
+        let right = s.trial().starts(Cli::Codex, &copy, &newer).await;
+        assert_eq!(right, Ok(()));
     }
 
     /// The sign-in in use must not be lost with the new version.

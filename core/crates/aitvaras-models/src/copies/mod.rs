@@ -85,14 +85,17 @@ impl Cli {
         }
     }
 
-    /// The programs every release of it has.
-    fn programs(self) -> &'static [&'static str] {
+    /// The programs every release of it has, each with the identifier its
+    /// maker signs it with for Macs: another genuine program of the same
+    /// maker in its place isn't it.
+    fn programs(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Cli::Claude => &["claude"],
+            Cli::Claude => &[("claude", "com.anthropic.claude-code")],
             Cli::Codex => &[
-                "bin/codex",
-                "bin/codex-code-mode-host",
-                "bin/codex-exec-server",
+                ("bin/codex", "codex"),
+                ("bin/codex-code-mode-host", "codex-code-mode-host"),
+                ("bin/codex-exec-server", "codex-exec-server"),
+                ("codex-path/rg", "com.openai.codex.rg"),
             ],
         }
     }
@@ -644,17 +647,17 @@ impl Copies {
                     std::fs::remove_file(&download)?;
                 }
             }
-            for name in cli.programs() {
+            for (name, identifier) in cli.programs() {
                 let program = unpacked.join(name);
                 if !runnable(&program) {
                     return Err(UpdateError::NotGenuine(format!("it has no {name}")));
                 }
                 // By its own name, whatever the search below finds.
-                code.genuine(cli, &program)
+                code.genuine(cli, &program, Some(identifier))
                     .map_err(UpdateError::NotGenuine)?;
             }
             for program in package::code_in(&unpacked, cli.program_folders())? {
-                code.genuine(cli, &program)
+                code.genuine(cli, &program, None)
                     .map_err(UpdateError::NotGenuine)?;
             }
             Ok(())

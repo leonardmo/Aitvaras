@@ -5686,6 +5686,7 @@ impl Releases {
             ("bin/codex", b""),
             ("bin/codex-code-mode-host", b""),
             ("bin/codex-exec-server", b""),
+            ("codex-path/rg", b""),
         ]);
         for (path, file) in codex_release(&number, LINUX, &package) {
             self.server.serve_at(&path, file);
