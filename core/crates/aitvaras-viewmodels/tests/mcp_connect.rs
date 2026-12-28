@@ -1832,6 +1832,52 @@ async fn only_the_declined_server_of_a_card_goes() {
     assert!(proposal().repeated);
 }
 
+/// However its card ended and whether it names a field for a key, a declined
+/// server isn't proposed again on its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declined_server_stays_declined_on_its_own() {
+    let s = setup().await;
+    let store = s.core.store();
+    let server = |name: &str, headers: Vec<Field>| {
+        let mut request = add("https://mcp.example.com/mcp".into(), headers);
+        if let ChangeRequest::AddMcpServer { name: own, .. } = &mut request {
+            *own = name.into();
+        }
+        request
+    };
+    let secret = || {
+        vec![Field {
+            name: "Authorization".into(),
+            public_value: None,
+        }]
+    };
+    let both = vec![server("first", secret()), server("second", vec![])];
+    let card = s.stage_all("both", both).await.unwrap();
+    let id = card.parse().unwrap();
+    store
+        .write(move |ctx| proposals::decide(ctx, id, 1, true, &|_, _, _| Ok(())).map(drop))
+        .await
+        .unwrap();
+    let proposal = || store.read(|c| proposals::get(c, id)).unwrap().unwrap();
+    for (at, name) in ["first", "second"].into_iter().enumerate() {
+        let review = proposal().servers[at].id.to_string();
+        s.core
+            .decline_proposal_server(&card, &review)
+            .await
+            .unwrap();
+        for (turn, headers) in [("key", secret()), ("plain", vec![])] {
+            let again = s
+                .stage_all(&format!("{name} {turn}"), vec![server("first", headers)])
+                .await
+                .unwrap_err();
+            assert!(again.to_string().contains("turned this"), "{again}");
+        }
+    }
+    assert_eq!(proposal().status, proposals::Status::Rejected);
+    let other = vec![server("other", vec![])];
+    s.stage_all("another one", other).await.unwrap();
+}
+
 /// After a restart the card is still there and can be declined. The key goes
 /// once the closed secret store opens.
 #[tokio::test(flavor = "multi_thread")]

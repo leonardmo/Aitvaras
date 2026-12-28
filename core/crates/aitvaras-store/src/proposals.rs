@@ -288,19 +288,26 @@ impl Proposal {
         }
     }
 
-    /// Whether `requests` would bring back a server the user declined while
-    /// the rest of its card was approved. That rest is there already, so the
-    /// agent has to propose the server without it.
+    /// Whether `requests` would bring back a server the user declined on its
+    /// card. What else was on that card may be there already, so the agent has
+    /// to propose the server without it. With or without a key it is the same
+    /// server: an approved card no longer names the fields for one.
     fn brings_back(&self, requests: &[ChangeRequest]) -> bool {
+        let plain = |request: &ChangeRequest| {
+            let mut request = request.clone();
+            if let ChangeRequest::AddMcpServer { transport, .. } = &mut request {
+                transport.take_keys();
+            }
+            request
+        };
         let declined = |name: &str| {
             let mut servers = self.servers.iter();
             servers.any(|server| server.name == name && server.check == ServerCheck::Declined)
         };
-        self.status == Status::Approved
-            && self.requests.iter().any(|request| {
-                matches!(request, ChangeRequest::AddMcpServer { name, .. } if declined(name))
-                    && requests.contains(request)
-            })
+        self.requests.iter().any(|request| {
+            matches!(request, ChangeRequest::AddMcpServer { name, .. } if declined(name))
+                && requests.iter().any(|new| plain(new) == plain(request))
+        })
     }
 
     fn has_declined(&self) -> bool {

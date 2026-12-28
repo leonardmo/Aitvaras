@@ -127,11 +127,12 @@ async fn an_empty_list_has_a_reason_and_is_read_again() {
     assert_eq!(stored().problem, "the CLI named none");
 
     // The same when a subchat's start asks: it never takes the place of a
-    // good list.
+    // good list, and the subchat doesn't start with a model from that.
     *launcher.models.lock().unwrap() = full.clone();
     s.service.refresh_models(CLAUDE, false).await.unwrap();
     launcher.models.lock().unwrap().clear();
-    s.service.verify_worker_models(CLAUDE).await.unwrap();
+    let refused = s.service.verify_worker_models(CLAUDE).await.unwrap_err();
+    assert!(refused.to_string().contains("Cannot check"), "{refused}");
     assert_eq!(stored().problem, "the CLI named none");
     assert_eq!(s.service.agent_models(CLAUDE).await.unwrap().len(), 2);
     *launcher.models.lock().unwrap() = full;

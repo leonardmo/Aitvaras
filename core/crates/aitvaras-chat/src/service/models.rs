@@ -8,6 +8,10 @@ use aitvaras_store::agent_models;
 use super::*;
 use crate::launcher::Offer;
 
+fn unchecked() -> ChatError {
+    ChatError::Invalid("Cannot check the models for this subchat.".into())
+}
+
 /// Why there is nothing to pick although the CLI answered, as the end of the
 /// sentence on the device's page.
 const NO_MODELS: &str = "the CLI named none";
@@ -246,9 +250,7 @@ impl ChatService {
                     .await?;
                 Ok(models)
             }
-            Err(_) if !allow_cached => Err(ChatError::Invalid(
-                "Cannot check the models for this subchat.".into(),
-            )),
+            Err(_) if !allow_cached => Err(unchecked()),
             // The last list stays; the chip offers it until a read works.
             // The device's page says why it didn't.
             read => {
@@ -261,12 +263,14 @@ impl ChatService {
                         agent_models::failed(ctx, &name, &problem)
                     })
                     .await?;
-                if !allow_cached {
-                    return Ok(Vec::new());
-                }
-                Ok(stored
+                let list: Vec<ModelInfo> = stored
                     .and_then(|stored| serde_json::from_str(&stored.models).ok())
-                    .unwrap_or_default())
+                    .unwrap_or_default();
+                // The last list can name a model that is gone.
+                if !allow_cached && !list.is_empty() {
+                    return Err(unchecked());
+                }
+                Ok(list)
             }
         }
     }
