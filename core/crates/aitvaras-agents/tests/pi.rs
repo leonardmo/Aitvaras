@@ -642,3 +642,49 @@ async fn a_long_repetition_at_the_end_of_a_turn_ends_nothing() {
         transport.close().await;
     }
 }
+
+/// Aitvaras's step list: no question in any mode of a chat, also in Plan,
+/// where the gate asks about the gateway's other tools.
+#[tokio::test(start_paused = true)]
+async fn the_step_list_asks_nothing() {
+    let tool = "mcp__aitvaras__aitvaras_set_steps";
+    let input = json!({ "steps": [{ "text": "Read", "status": "done" }] });
+    let turn = |args: Value| {
+        let mut call = started("c1", tool);
+        call["args"] = args.clone();
+        vec![call, question(1, "c1", tool, args), ended("c1", tool, true)]
+    };
+    let lists = |events: &[AgentEvent]| {
+        let steps = events.iter().filter_map(|event| match event {
+            AgentEvent::PlanUpdated { steps } => Some(steps.len()),
+            _ => None,
+        });
+        steps.collect::<Vec<_>>()
+    };
+    let asked = |events: &[AgentEvent]| {
+        events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Request { .. }))
+    };
+    for policy in [
+        PermissionPolicy::Plan,
+        PermissionPolicy::Ask,
+        PermissionPolicy::Auto,
+        PermissionPolicy::FullAccess,
+    ] {
+        let sink = pi_that_waits(turn(input.clone()));
+        let agent = running(&sink, policy).await;
+        let events = events(&agent).await;
+        assert_eq!(lists(&events), [1], "{policy:?}");
+        assert!(!asked(&events), "{policy:?}");
+        assert_eq!(verdicts(&sink)[0].1["allow"], true, "{policy:?}");
+    }
+    // Garbage shows nothing; the gateway tells the agent.
+    let sink = pi_that_waits(turn(json!({ "steps": "Read" })));
+    let agent = running(&sink, PermissionPolicy::Ask).await;
+    assert!(lists(&events(&agent).await).is_empty());
+    // The Aitvaras chat has no such tool.
+    let sink = pi_that_waits(turn(input));
+    let agent = running(&sink, PermissionPolicy::Lockdown).await;
+    assert!(lists(&events(&agent).await).is_empty());
+}

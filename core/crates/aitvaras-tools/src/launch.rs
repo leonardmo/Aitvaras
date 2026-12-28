@@ -71,6 +71,8 @@ pub struct LaunchContext {
     /// the tool.
     commands: Option<crate::network::Commands>,
     pub(crate) title_input: Option<String>,
+    /// The agent has Aitvaras's step list (`steps.rs`).
+    pub(crate) steps: bool,
     /// The chat is a subchat (#595).
     pub subchat: bool,
     /// The Auto reviewer for the launch's calls; `None` without one.
@@ -106,6 +108,7 @@ impl LaunchContext {
             may_leave_sandbox: may_leave_sandbox(spec),
             commands: None,
             title_input: None,
+            steps: false,
             subchat: false,
             reviewer: None,
             server_changes_ask: false,
@@ -150,6 +153,13 @@ impl LaunchContext {
     /// Whether [`LaunchContext::with_server_changes_asking`] is on.
     pub fn server_changes_ask(&self) -> bool {
         self.server_changes_ask
+    }
+
+    /// Gives the launch the step list, where the spec offers it
+    /// ([`LaunchSpec::offers_steps`]).
+    pub fn with_steps(mut self, steps: bool) -> Self {
+        self.steps = steps;
+        self
     }
 
     /// Binds the title grant to one particular user input for this launch.

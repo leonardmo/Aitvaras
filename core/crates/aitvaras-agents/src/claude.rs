@@ -28,9 +28,10 @@ use crate::event::{
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{
     GATEWAY_SERVER, GATEWAY_TOOL_TIMEOUT, Gateway, LaunchSpec, McpOrigin, McpReach,
-    RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL, SET_CHAT_TITLE_TOOL,
+    RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL, SET_CHAT_TITLE_TOOL, SET_STEPS_TOOL,
 };
 use crate::link::{Link, Out, Protocol};
+use crate::steps;
 use crate::transport::Transport;
 
 pub static CAPABILITIES: CapabilityTable = CapabilityTable::new("Claude Code", support);
@@ -188,11 +189,17 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     }
     if let Some(gateway) = spec.gateway.as_ref().filter(|_| !spec.one_shot) {
         args.extend(["--mcp-config".into(), mcp_config(gateway).to_string()]);
-        if spec.allow_chat_title {
-            args.extend([
-                "--allowedTools".into(),
-                format!("mcp__{GATEWAY_SERVER}__{SET_CHAT_TITLE_TOOL}"),
-            ]);
+        // They never have a card, also where the CLI asks for the others.
+        let free: Vec<String> = [
+            (spec.allow_chat_title, SET_CHAT_TITLE_TOOL),
+            (spec.offers_steps(AgentKind::Claude), SET_STEPS_TOOL),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, tool)| format!("mcp__{GATEWAY_SERVER}__{tool}"))
+        .collect();
+        if !free.is_empty() {
+            args.extend(["--allowedTools".into(), free.join(",")]);
         }
     }
     if !spec.mcp_reach().cli_servers {
@@ -1258,10 +1265,16 @@ impl ClaudeProtocol {
                         }
                         _ => self.last_wake,
                     };
-                    // The todo list is the turn's step list.
-                    if name == "TodoWrite"
-                        && let Some(steps) = todo_steps(&block["input"]["todos"])
-                    {
+                    // The todo list, or Aitvaras's own, is the turn's step
+                    // list. A subagent's never comes here.
+                    let steps = if name == "TodoWrite" {
+                        todo_steps(&block["input"]["todos"])
+                    } else if steps::is_call(&name) && !self.lockdown {
+                        steps::read(&block["input"]).ok()
+                    } else {
+                        None
+                    };
+                    if let Some(steps) = steps {
                         out.events.push(AgentEvent::PlanUpdated { steps });
                     }
                     if self.started_tools.insert(call.to_owned()) {

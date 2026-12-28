@@ -14,6 +14,8 @@ Notable changes per release. The format follows
   maker, checks it and tests it before new chats use it; running chats stay on
   theirs. You can go back to the version before, install a missing one from Add
   Agent, and do all of it for a paired device after approving its card.
+- **Steps from Claude Code and Pi:** on a longer task the activity panel now shows
+  the agent's steps and how far it is, as it did only for Codex.
 
 ## [0.3.0] - 2026-12-28
 

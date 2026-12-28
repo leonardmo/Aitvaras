@@ -1,11 +1,17 @@
-//! The step list: Claude's TodoWrite becomes `PlanUpdated`. (No current
-//! Claude CLI offers TodoWrite in `-p` mode, so this is a scripted frame;
-//! Codex's `turn/plan/updated` is covered by its plan fixture.)
+//! The step list: a call of Aitvaras's own tool becomes `PlanUpdated`, and so
+//! does Claude's TodoWrite. (No current Claude CLI offers TodoWrite in `-p`
+//! mode, which is why Aitvaras has a tool. These are scripted frames; Pi's
+//! are in `pi.rs`, and Codex's `turn/plan/updated` is in its plan fixture.)
+
+// Helpers unwrap like the tests do.
+#![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
 
 use aitvaras_agents::claude::ClaudeAdapter;
-use aitvaras_agents::{Agent, AgentEvent, PlanStep, SessionStart, StepStatus, TurnInput};
+use aitvaras_agents::{
+    Agent, AgentEvent, PermissionPolicy, PlanStep, SessionStart, StepStatus, TurnInput,
+};
 use aitvaras_testkit::Sink;
 use aitvaras_testkit::scenario::{PROJECT, input_id};
 use serde_json::json;
@@ -148,4 +154,76 @@ async fn claude_reports_calls_it_gave_up_without_a_row() {
     }
     assert_eq!(failed, ["failed", "ended"]);
     agent.shutdown().await;
+}
+
+/// The steps a Claude turn with these calls reports, in order.
+async fn reported(
+    policy: PermissionPolicy,
+    calls: Vec<(Option<&'static str>, serde_json::Value)>,
+) -> Vec<Vec<PlanStep>> {
+    let sink = Arc::new(Sink::new(move |frame| match frame["type"].as_str() {
+        Some("control_request") => vec![json!({
+            "type": "control_response",
+            "response": { "subtype": "success", "request_id": frame["request_id"], "response": { "commands": [] } }
+        })],
+        Some("user") => {
+            let mut frames = vec![
+                json!({ "type": "user", "isReplay": true, "message": frame["message"], "uuid": frame["uuid"], "session_id": "s" }),
+            ];
+            for (n, (parent, input)) in calls.iter().enumerate() {
+                frames.push(json!({ "type": "assistant", "session_id": "s", "uuid": format!("u{n}"), "parent_tool_use_id": parent, "message": {
+                    "id": format!("m{n}"), "model": "m", "role": "assistant", "content": [
+                        { "type": "tool_use", "id": format!("t{n}"), "name": "mcp__aitvaras__aitvaras_set_steps", "input": input }
+                    ] } }));
+            }
+            frames.push(
+                json!({ "type": "result", "is_error": false, "session_id": "s", "uuid": "r1" }),
+            );
+            frames
+        }
+        _ => vec![],
+    }));
+    let agent = ClaudeAdapter::new(sink, PROJECT, None).with_policy(policy);
+    agent.start(SessionStart::New).await.unwrap();
+    agent
+        .send(TurnInput::text(input_id(1), "fix it"))
+        .await
+        .unwrap();
+    let mut lists = Vec::new();
+    while let Some(event) = agent.next_event().await {
+        match event {
+            AgentEvent::PlanUpdated { steps } => lists.push(steps),
+            AgentEvent::TurnEnded { .. } => break,
+            _ => {}
+        }
+    }
+    agent.shutdown().await;
+    lists
+}
+
+#[tokio::test(start_paused = true)]
+async fn claudes_calls_of_aitvarass_list_are_the_step_list() {
+    let list = |status: &str| json!({ "steps": [{ "text": "Fix the bug", "status": status }] });
+    let step = |status| {
+        vec![PlanStep {
+            text: "Fix the bug".into(),
+            status,
+        }]
+    };
+    let calls = vec![
+        (None, list("in_progress")),
+        // Garbage changes nothing, and neither does a subagent's own list.
+        (None, json!({ "steps": [{ "text": "Half a list" }] })),
+        (
+            Some("t0"),
+            json!({ "steps": [{ "text": "A subagent's", "status": "done" }] }),
+        ),
+        (None, list("done")),
+    ];
+    assert_eq!(
+        reported(PermissionPolicy::Ask, calls.clone()).await,
+        [step(StepStatus::InProgress), step(StepStatus::Completed)]
+    );
+    // The Aitvaras chat has no such tool.
+    assert!(reported(PermissionPolicy::Lockdown, calls).await.is_empty());
 }

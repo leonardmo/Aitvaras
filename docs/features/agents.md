@@ -426,6 +426,17 @@ title generation, routine review, drafting a proposal, and the like.
 - **`aitvaras_set_title`** sets the chat's title and glyph once, in the
   first turn. It needs no card. Besides the chat's own label it can only
   pick an icon for a project that has none yet.
+- **`aitvaras_set_steps`** sends the steps of the agent's task, the whole
+  list each time, for the activity panel (#680). Claude Code and Pi get it, since
+  they have no such tool with `-p` or at all; Codex keeps its own plan. It is
+  loaded from the start, and the instructions name it.
+  - It changes nothing but what the chat shows, so it has no card and no entry
+    in the activity log. The gateway only checks the list; the adapter reads
+    the steps from the agent's own call, so they can't reach another chat.
+  - At most 30 steps of 200 characters, shown as plain text. A list with a bad
+    step is refused whole, and the last one stays.
+  - A subagent's list isn't shown. The Aitvaras chat and background jobs don't
+    have the tool.
 - **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is
   added with `Gateway::add_tool`. Its risk level decides about cards and the
   activity log, so it needs no policy code of its own.

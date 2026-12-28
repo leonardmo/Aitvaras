@@ -517,6 +517,7 @@ impl Transcript {
             // Claude's step list: PlanUpdated has it.
             AgentEvent::ToolStarted { name, input, .. }
                 if name == "TodoWrite" && input["todos"].is_array() => {}
+            AgentEvent::ToolStarted { name, .. } if crate::steps::is_call(name) => {}
             AgentEvent::ToolStarted { call, name, input } => {
                 if self.tool(call).is_none() {
                     self.flush_streaming();

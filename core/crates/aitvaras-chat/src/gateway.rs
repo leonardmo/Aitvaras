@@ -125,6 +125,7 @@ fn context(spec: &LaunchSpec, kind: AgentKind, launch: &ChatLaunch) -> LaunchCon
         launch.state.clone(),
     )
     .with_title_input(launch.title_input.clone())
+    .with_steps(spec.offers_steps(kind))
     .with_parent(launch.subchat)
     .with_reviewer(launch.reviewer.clone())
     // Pi has no reviewer, and D30's fallback knows only commands.

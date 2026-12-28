@@ -17,6 +17,7 @@ use crate::launch::{GivenUp, Launch};
 use crate::network::{self, RunWithHosts};
 use crate::outside::{self, RUN_OUTSIDE, Request, RunOutside};
 use crate::own;
+use crate::steps::{self, SET_STEPS};
 use crate::title::{self, SET_TITLE};
 use crate::tool::{shorten, with_note};
 use crate::{CALL_TOOL, FIND_TOOLS};
@@ -313,6 +314,9 @@ impl ServerHandler for Session {
         if self.launch.context.chat.is_some() && self.launch.context.title_input.is_some() {
             tools.push(title::exposed());
         }
+        if self.launch.context.steps {
+            tools.push(steps::exposed());
+        }
         tools.extend(
             self.gateway
                 .own_tools(&self.launch)
@@ -354,6 +358,7 @@ impl ServerHandler for Session {
                 let input = request.arguments.map_or(Value::Null, Value::Object);
                 self.gateway.set_title(&self.launch, input, cancelled).await
             }
+            SET_STEPS if self.launch.context.steps => steps::answer(request.arguments),
             RUN_OUTSIDE => {
                 self.run_outside(request.arguments.as_ref(), cancelled.clone())
                     .await

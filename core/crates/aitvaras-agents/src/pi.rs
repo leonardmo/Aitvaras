@@ -39,6 +39,7 @@ use crate::launch::{
     GATEWAY_SERVER, GATEWAY_TOOL_TIMEOUT, LaunchSpec, McpOrigin, ModelAccess, PROXY_ENV, TOKEN_ENV,
 };
 use crate::link::{Link, Out, Protocol, parse_line};
+use crate::steps;
 use crate::transport::Transport;
 
 /// The gate's source, written into a folder of its own at every launch.
@@ -1188,7 +1189,8 @@ impl PiProtocol {
         // The gateway asks for its own tools, so a call has one card.
         // Every other call goes on to Aitvaras, also in Full access: only the
         // core knows the mode, which can change during a turn (D14).
-        if gateway && self.gateway_decides {
+        // Its step list never has a card (steps.rs).
+        if gateway && (self.gateway_decides || steps::is_call(tool)) {
             let frame = self.decide(question, id, None);
             out.frames.push(frame);
             return;
@@ -1560,6 +1562,13 @@ impl PiProtocol {
                         finished: false,
                     },
                 );
+                if steps::is_call(tool)
+                    && !self.no_tools
+                    && self.policy != PermissionPolicy::Lockdown
+                    && let Ok(steps) = steps::read(&frame["args"])
+                {
+                    out.events.push(AgentEvent::PlanUpdated { steps });
+                }
                 out.events.push(AgentEvent::ToolStarted {
                     call: shown_as,
                     name: tool.to_owned(),
