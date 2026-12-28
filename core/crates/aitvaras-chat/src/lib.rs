@@ -22,6 +22,7 @@
 pub mod attachments;
 mod bridge;
 pub mod caches;
+pub mod copies;
 mod edit_audit;
 mod gateway;
 pub mod git;

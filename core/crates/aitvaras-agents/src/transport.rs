@@ -384,6 +384,9 @@ pub struct ProcessTransport {
     _temp: Option<tempfile::TempDir>,
     _gate: Option<tempfile::TempDir>,
     _placeholders: Option<Placeholders>,
+    /// What has to last as long as the process, such as the hold on the
+    /// folder its program is in.
+    _kept: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
 const STDERR_TAIL_BYTES: usize = 8 * 1024;
@@ -397,6 +400,11 @@ impl std::fmt::Debug for ProcessTransport {
 }
 
 impl ProcessTransport {
+    /// Keeps `guard` until the process is gone.
+    pub fn keep(&mut self, guard: Box<dyn std::any::Any + Send + Sync>) {
+        self._kept = Some(guard);
+    }
+
     /// Starts the process, inside its sandbox if the spec has one. Call
     /// inside a Tokio runtime.
     pub fn spawn(spec: &ProcessSpec) -> Result<Self, TransportError> {
@@ -446,6 +454,7 @@ impl ProcessTransport {
             _temp: temp,
             _gate: gate,
             _placeholders: placeholders,
+            _kept: None,
         })
     }
 

@@ -323,6 +323,8 @@ fn child_environment_drops_keys_and_overrides() {
             "AITVARAS_MCP_TOKEN",
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
             "CLAUDE_CONFIG_DIR",
+            "DISABLE_AUTOUPDATER",
+            "DISABLE_UPDATES",
             "ENABLE_CLAUDEAI_MCP_SERVERS",
             "HOME",
             "LC_ALL",
@@ -792,6 +794,31 @@ fn a_codex_login_creates_its_home() {
     let env = aitvaras_agents::login::login_env(&[("HOME".to_owned(), home)]);
     let codex = env.iter().find(|(k, _)| k == "CODEX_HOME").unwrap();
     assert!(std::path::Path::new(&codex.1).is_dir());
+}
+
+/// Claude Code doesn't update itself when Aitvaras runs it to sign in, to
+/// say its status or to sign out (D37), whatever the environment says.
+#[test]
+fn a_login_runs_without_the_clis_own_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_string_lossy().into_owned();
+    let parent = [
+        ("HOME".to_owned(), home.clone()),
+        ("DISABLE_UPDATES".to_owned(), "0".to_owned()),
+    ];
+    let account = dir.path().join("account");
+    let for_account =
+        aitvaras_agents::login::account_env(&parent, AgentKind::Claude, &account).unwrap();
+    for env in [aitvaras_agents::login::login_env(&parent), for_account] {
+        for key in aitvaras_agents::launch::NO_UPDATES {
+            let values: Vec<&str> = env
+                .iter()
+                .filter(|(k, _)| k == key)
+                .map(|(_, value)| value.as_str())
+                .collect();
+            assert_eq!(values, ["1"], "{key}");
+        }
+    }
 }
 
 /// A rollout with a second name (a planted hard link to a file the agent

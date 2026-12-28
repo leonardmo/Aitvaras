@@ -30,6 +30,7 @@ pub enum Answer {
 #[derive(Debug, Default)]
 struct State {
     file: Mutex<Vec<u8>>,
+    at: Mutex<std::collections::HashMap<String, Vec<u8>>>,
     next: Mutex<VecDeque<Answer>>,
     requests: Mutex<Vec<String>>,
 }
@@ -78,6 +79,12 @@ impl FakeFileServer {
         *lock(&self.state.file) = file.into();
     }
 
+    /// Another file at this path, as the request's first line names it
+    /// (lower case, with its `/`).
+    pub fn serve_at(&self, path: &str, file: impl Into<Vec<u8>>) {
+        lock(&self.state.at).insert(path.to_ascii_lowercase(), file.into());
+    }
+
     /// The next requests' answers; those after them get the whole file.
     pub fn next(&self, answers: impl IntoIterator<Item = Answer>) {
         lock(&self.state.next).extend(answers);
@@ -115,7 +122,11 @@ async fn serve(mut stream: TcpStream, state: &State) -> std::io::Result<()> {
         None => first.to_owned(),
     });
     let answer = lock(&state.next).pop_front().unwrap_or(Answer::Whole);
-    let file = lock(&state.file).clone();
+    let path = first.split(' ').nth(1).unwrap_or_default();
+    let file = match lock(&state.at).get(path) {
+        Some(file) => file.clone(),
+        None => lock(&state.file).clone(),
+    };
     let from: usize = range
         .as_deref()
         .and_then(|range| range.strip_suffix('-'))
