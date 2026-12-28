@@ -462,6 +462,10 @@ title generation, routine review, drafting a proposal, and the like.
     so the chat matches that step with the call by Claude's id for it. A step
     that Claude moves to the background has not failed and keeps its card until
     Claude says that it was stopped.
+  - **An agent whose connection to the gateway closes** while its launch goes on
+    has given up in the same way: its open calls end as soon as the connection
+    does, their cards expire and the chat says so. When Aitvaras itself ends the
+    agent, the cards are cancelled, as with Stop.
   - Other cards and steps of the turn go on. Claude Code runs the steps of
     one message one after another, so what follows a waiting card starts when
     it is answered.

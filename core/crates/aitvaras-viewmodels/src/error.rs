@@ -62,6 +62,9 @@ impl From<StoreError> for CoreError {
             StoreError::TurnedDown(_) => CoreError::Invalid {
                 message: "You turned this down earlier in this chat.".into(),
             },
+            StoreError::TurnedDownByParent(_) => CoreError::Invalid {
+                message: "The parent chat turned this down earlier.".into(),
+            },
             StoreError::Refused(message) => CoreError::Invalid {
                 message: message.to_owned(),
             },

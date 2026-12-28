@@ -243,6 +243,35 @@ impl Launch {
     }
 }
 
+/// Whether the agent still waits for a call's result: not once its request is
+/// cancelled or its connection has closed. Either counts at once, also for an
+/// Allow that arrives before the call's own task has noticed (#337, #674).
+#[derive(Clone, Debug)]
+pub(crate) struct GivenUp {
+    request: CancellationToken,
+    connection: CancellationToken,
+}
+
+impl GivenUp {
+    pub(crate) fn new(request: CancellationToken, connection: CancellationToken) -> Self {
+        Self {
+            request,
+            connection,
+        }
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.request.is_cancelled() || self.connection.is_cancelled()
+    }
+
+    pub(crate) async fn cancelled(&self) {
+        tokio::select! {
+            () = self.request.cancelled() => {}
+            () = self.connection.cancelled() => {}
+        }
+    }
+}
+
 /// One unanswered call of a launch ([`Launch::open_call`]).
 pub(crate) struct OpenCall {
     launch: Arc<Launch>,

@@ -187,9 +187,6 @@ val TurnActivity.stopsBy: TurnStuck? get() = if (phase == TurnPhase.WORKING) stu
 /** Only a silent agent needs the user. */
 val TurnActivity.offersStop get() = stopsBy?.kind == StuckKind.SILENT
 
-/** Whether there is anything to list. */
-val TurnActivity.hasDetails get() = calls > 0u || entries.isNotEmpty() || below > first
-
 /** "0:07", "62:30". */
 fun clock(ms: Long): String {
     val seconds = (ms / 1000).coerceAtLeast(0)

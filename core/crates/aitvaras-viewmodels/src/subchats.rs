@@ -4,7 +4,7 @@
 //! merges by [`SubchatRow::urgency`]. All of it comes from the app's own data,
 //! so it costs no tokens, and no agent sees it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use aitvaras_chat::ChatService;
@@ -141,6 +141,7 @@ impl SubchatsScreen {
                 streaming: "",
                 thinking: "",
                 reviewing: &[],
+                turned_down: &BTreeSet::new(),
                 stuck: None,
                 total,
                 files_here: false,

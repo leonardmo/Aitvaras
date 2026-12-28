@@ -162,9 +162,9 @@ new.
 
 | | |
 | --- | --- |
-| ✅ **Mac app and server** | Chats, git, memory, moving between devices |
+| ✅ **Mac app and server** | Chats and subchats, git, memory, moving between devices, local models of your own model server |
 | 🧪 **Android app** | Chats, approvals, memory, projects and settings; not in a release yet |
-| 🚧 **In progress** | Chats on local models |
+| 🚧 **In progress** | Installing local models and updating Claude Code and Codex from the app |
 | 🔜 **Next** | One chat across all projects, calendars and mail, voice |
 | 🗺️ **Later** | Meeting transcription, Windows and Linux desktop, iOS |
 

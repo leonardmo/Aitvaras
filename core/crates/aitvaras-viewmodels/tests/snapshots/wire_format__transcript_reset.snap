@@ -52,7 +52,8 @@ expression: fresh.patches()
           "first": 1,
           "below": 5,
           "commands": 0,
-          "memories": 0
+          "memories": 0,
+          "hasDetails": true
         }
       },
       {

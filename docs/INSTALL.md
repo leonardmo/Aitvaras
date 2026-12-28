@@ -7,8 +7,8 @@ stops and asks you to move it away first.
 
 The Mac app is always a signed Release build: either a published release,
 or one you build yourself and sign with your own self-signed certificate,
-the same one the releases use. The server is built from source until its
-releases are published.
+the same one the releases use. The server comes from a release too, or you
+build it from source.
 
 ## What you need
 
@@ -24,6 +24,10 @@ releases are published.
 ## 1. The Mac app
 
 ### From a release
+
+**Coming from 0.1.0 or 0.2.0?** Those can't update themselves to 0.3.0 or later.
+Before you open the new app for the first time, follow the steps under "Changed"
+in the [changelog](../CHANGELOG.md) for 0.3.0, or it starts without your chats.
 
 Download `Aitvaras-<version>-macos-arm64.zip` from the project's
 GitHub Releases, unzip it and move `Aitvaras.app` to
@@ -132,9 +136,15 @@ from the signing one above, where the answer stays **Allow**.
 ## 2. The server
 
 Pick one. The native install is the stronger sandbox (agents get a user
-namespace that keeps git hooks and the CLIs' settings read-only) and will
-update itself once releases exist; the container is simpler if the
+namespace that keeps git hooks and the CLIs' settings read-only), and from
+a release archive it updates itself; the container is simpler if the
 server already runs Docker.
+
+### From a release
+
+Every release has an archive, a `.deb` and a container image.
+[deploy/README.md](../deploy/README.md) has the commands for each. The two
+sections below build the server from source instead.
 
 ### Native (systemd user service)
 
@@ -266,16 +276,17 @@ would use the wrong folder.
 
 - **Mac:** a copy installed from a release, or built with the update key,
   updates through its Update button once a newer release is published.
+  From 0.1.0 and 0.2.0 it can't ("From a release" above).
   The update is checked against the release's Ed25519 signature
   before anything is replaced (D32). Otherwise `git pull` and run the
   build-and-install lines again.
-- **Server:** until server releases are published, `git pull`, build again
-  and run `install.sh` again (native), or rebuild the image and recreate
-  the container (Docker; the volume keeps your data and sign-ins). A
-  server you built has no update key. Once releases exist, install the
-  release archive (or image) once; from then on the Devices page offers
-  its updates: the native server updates itself after you approve its
-  card, the `.deb` and the image show the command to run.
+- **Server from a release:** the Devices page offers its updates. The
+  release archive updates itself after you approve its card, the `.deb`
+  and the image show the command to run.
+- **Server you built:** it has no update key. `git pull`, build again and
+  run `install.sh` again (native), or rebuild the image and recreate the
+  container (Docker; the volume keeps your data and sign-ins). To switch,
+  install the release archive or image once.
 
 Both apps back up their database before every migration (the last three
 are kept) and restore it if a migration fails.

@@ -265,6 +265,9 @@ pub struct Proposal {
     /// The agent did.
     #[serde(default)]
     pub repeated: bool,
+    /// Rejected by the agent of the chat's parent, not by the user.
+    #[serde(default)]
+    pub by_parent: bool,
 }
 
 impl Proposal {
@@ -277,8 +280,8 @@ impl Proposal {
         })
     }
 
-    /// Whether the user turned it down, all of it or a server in it: it isn't
-    /// made again in this chat until they allow it.
+    /// Whether the user or the parent's agent turned it down, all of it or a
+    /// server in it: it isn't made again in this chat until the user allows it.
     pub fn turned_down(&self) -> bool {
         match self.status {
             Status::Pending => false,
@@ -1141,7 +1144,11 @@ fn stage_from(
         match previous.status {
             Status::Pending if same_request && applicable => return Ok(previous.id),
             _ if same_request && previous.turned_down() && !previous.may_repeat && !by_user => {
-                return Err(StoreError::TurnedDown(previous.id));
+                return Err(if previous.by_parent {
+                    StoreError::TurnedDownByParent(previous.id)
+                } else {
+                    StoreError::TurnedDown(previous.id)
+                });
             }
             _ if previous.provenance.input.as_deref() == Some(turn) => {
                 return Err(StoreError::Refused("This turn already has a proposal."));
@@ -1174,6 +1181,7 @@ fn stage_from(
         servers: Vec::new(),
         may_repeat: false,
         repeated: false,
+        by_parent: false,
     };
     for previous in used {
         save(ctx, &previous)?;
@@ -1414,6 +1422,7 @@ pub fn decline(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, S
         return Ok(false);
     };
     proposal.status = Status::Rejected;
+    proposal.by_parent = true;
     save(ctx, &proposal)?;
     Ok(true)
 }

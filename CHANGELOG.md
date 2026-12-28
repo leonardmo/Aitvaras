@@ -7,6 +7,8 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
 ### Added
 
 - **Subchats:** a chat can hand parts of its work to subchats, on any of your
@@ -18,8 +20,32 @@ Notable changes per release. The format follows
 - **Local models in chats:** pick a model of your own model server, such as
   Ollama, in a chat's Model chip. **Pi** runs it; it comes with Aitvaras on the
   Mac and the server, and the Agents page shows its version and its licenses.
-- **Android app:** chats, approvals, memory, projects and settings of your
-  devices on the phone. Agents run on a Mac or a server, not on the phone.
+- **Git projects on every device:** choose Git for a project's files and each of its
+  devices gets the code by itself, from the remote or from another of your devices.
+  The project's page shows how every device's folder stands and what is missing.
+- **Files of a project on one device:** look at them from your other devices, or
+  copy them to the device the project moves to.
+- **Write to an agent while it works:** a message goes into the running turn and is
+  read at the agent's next step. You can still send it after the turn, or stop
+  and send.
+- **The newest model by default:** choosing "Opus" means the newest Opus. An older
+  chat keeps its model and offers the newer one, and a device whose Claude Code or
+  Codex is too old for it says so.
+- **Every usage limit** your account has, also those of a single model, with the
+  account's name.
+- **Ask to use a device:** a device without permission can ask, and you say yes on
+  one that may decide. Every device can have a name of your choice.
+- **Sensitive memories for local models:** a chat that uses one is marked "Local
+  models only", and only you can lift that.
+- **Projects** have an icon and an order you set by dragging, and chats without a
+  name get one.
+- A proposal you turned down stays in the chat with **Allow Again**.
+- **Always allow one command** in a project's chats on Pi, such as `npm test`.
+- **Use a Mac from your other devices:** a phone you allowed can run and steer chats
+  on a Mac, not only on a server.
+- **Android app** (not part of the release's downloads yet): chats, approvals,
+  memory, projects and settings of your devices on the phone. Agents run on a Mac
+  or a server, not on the phone.
   It stays connected in the background, so a chat that needs you can say so.
   Settings switches that off.
 - Connect a hosted MCP server from one card in the chat, or with Add Server in
@@ -79,6 +105,8 @@ Notable changes per release. The format follows
   the agent does, and commands and in-between messages are in its details.
 - Mac: what needs you, configuration proposals included, is right below that
   panel, with "1 of 3" when several wait.
+- In Aitvaras's chats, Claude Code no longer updates itself in the middle of your
+  work. Update it yourself for now, as you installed it.
 - A chat's mode counts from the agent's next step, not from its next turn.
   Choosing Full access also lets the ordinary requests that wait go through;
   critical ones stay. Ending it while the agent works outside the sandbox makes
@@ -101,6 +129,17 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- An approval card no longer runs out while you are away. If the agent gives up
+  waiting anyway, or its connection closes, the card goes away, a late Allow runs
+  nothing, and the chat says so.
+- In the sandbox on the Mac, commands with a here-document (`<<EOF`) failed.
+- Mac: a second Codex account never started, so it had no models and no chats.
+  Each account now has a model list of its own, and when one is missing the page
+  says why.
+- When the parent chat's agent declines a subchat's proposal, the subchat says so
+  and no longer that you did.
+- A finished turn has a Details button only when there is something to show.
+- A Move that failed deletes only the files it wrote itself.
 - An MCP server with more than 100 tools can be connected; the limit is 1,000 now.
   Its card says how many tools there are and what they may do, with a long list
   folded.
@@ -120,43 +159,6 @@ Notable changes per release. The format follows
 - "Always allow" showed on cards that ask every time, where it did nothing. It
   no longer does, and what such clicks stored is removed from Settings,
   Permissions.
-
-### Security
-
-- The Mac app always requires a valid signature on the update feed (D32).
-- More of a project's Claude Code and Codex files (workflows, output styles,
-  hook scripts, saved schedules, `loop.md`, Codex's agents and skills) are
-  read-only for agents in the sandbox, except in the Docker image. A sandboxed
-  Claude Code chat can't save a schedule to the project any more; one for the
-  session alone still works. An overdue schedule already saved in a project
-  comes up again in each sandboxed chat; to stop it, delete it from the
-  project's `.claude/scheduled_tasks.json` yourself.
-- One more folder in Claude Code's home (`rm-guard`) is read-only for agents in
-  the sandbox, except in the Docker image.
-- A device that lost its access while its files were on their way could still
-  send them with a message to a chat here.
-- Linux: protected settings files stay protected when several chats run in one
-  project, and an agent can't change the permissions of files it may not read.
-- An agent in the sandbox can't change the shell snapshots and hook variables
-  that other sessions of its account load, except in the Docker image. Two
-  things no longer work in sandboxed chats: your shell's aliases and functions,
-  and Claude Code hooks that set variables for later commands
-  (`CLAUDE_ENV_FILE`); a hook that fails because of that also loses what it
-  printed for the chat. Your `PATH` and tool folders such as `JAVA_HOME` still
-  apply, unless your shell files take longer than 5 seconds; other variables
-  from them don't.
-- One more folder in Codex's home is read-only for agents in the sandbox,
-  except in the Docker image.
-- Agents can no longer read passwords for package registries in pip's and
-  Gradle's settings. If Aitvaras was started with a variable that moves the
-  credentials of npm, pip, cargo, Gradle or gh, or the whole `~/.config`
-  folder, they stay hidden there too.
-- A command with a redirect or a here-document written so that the warnings
-  could miss a part of it (`rm 2>/dev/null -rf x`) now says "Can't be fully
-  checked" and always asks, in Auto too.
-
-### Fixed
-
 - Asked to connect a service or change a setting, Claude Code and Codex now
   propose it in the chat instead of sending you to a terminal or to `/mcp`,
   which never reached Aitvaras's chats.
@@ -206,6 +208,40 @@ Notable changes per release. The format follows
   delivered, and you can delete it.
 - A change of this device's key that broke off no longer keeps the old key's
   pairings, or announces the device's own new key as a new device.
+
+### Security
+
+- The Mac app always requires a valid signature on the update feed (D32).
+- More of a project's Claude Code and Codex files (workflows, output styles,
+  hook scripts, saved schedules, `loop.md`, Codex's agents and skills) are
+  read-only for agents in the sandbox, except in the Docker image. A sandboxed
+  Claude Code chat can't save a schedule to the project any more; one for the
+  session alone still works. An overdue schedule already saved in a project
+  comes up again in each sandboxed chat; to stop it, delete it from the
+  project's `.claude/scheduled_tasks.json` yourself.
+- One more folder in Claude Code's home (`rm-guard`) is read-only for agents in
+  the sandbox, except in the Docker image.
+- A device that lost its access while its files were on their way could still
+  send them with a message to a chat here.
+- Linux: protected settings files stay protected when several chats run in one
+  project, and an agent can't change the permissions of files it may not read.
+- An agent in the sandbox can't change the shell snapshots and hook variables
+  that other sessions of its account load, except in the Docker image. Two
+  things no longer work in sandboxed chats: your shell's aliases and functions,
+  and Claude Code hooks that set variables for later commands
+  (`CLAUDE_ENV_FILE`); a hook that fails because of that also loses what it
+  printed for the chat. Your `PATH` and tool folders such as `JAVA_HOME` still
+  apply, unless your shell files take longer than 5 seconds; other variables
+  from them don't.
+- One more folder in Codex's home is read-only for agents in the sandbox,
+  except in the Docker image.
+- Agents can no longer read passwords for package registries in pip's and
+  Gradle's settings. If Aitvaras was started with a variable that moves the
+  credentials of npm, pip, cargo, Gradle or gh, or the whole `~/.config`
+  folder, they stay hidden there too.
+- A command with a redirect or a here-document written so that the warnings
+  could miss a part of it (`rm 2>/dev/null -rf x`) now says "Can't be fully
+  checked" and always asks, in Auto too.
 
 ## [0.2.0] - 2026-12-22
 

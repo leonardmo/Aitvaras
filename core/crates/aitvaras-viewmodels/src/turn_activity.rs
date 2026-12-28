@@ -12,11 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use aitvaras_agents::transcript::{Marker, PLAN_TOOL, Row, RowTimes};
 use aitvaras_agents::{PlanStep, StepStatus, TurnOutcome};
-use aitvaras_model::is_memory_call;
+use aitvaras_model::{is_configuration_proposal_call, is_memory_call};
 use aitvaras_store::StoreError;
 use aitvaras_store::chats::StoredRow;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::transcript::{ToolRowState, label, one_line};
 use crate::turn_facts::{self, Check, CheckResult, FileChange, Lines};
@@ -185,6 +186,16 @@ pub struct TurnActivity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub stuck: Option<TurnStuck>,
+    /// Whether any of the turn's rows is among its details. Without one there
+    /// is no Details button.
+    #[serde(default = "yes")]
+    #[cfg_attr(feature = "ffi", uniffi(default = true))]
+    pub has_details: bool,
+}
+
+/// From an older peer: its app decided by itself.
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,6 +267,8 @@ struct Call {
     files: Vec<String>,
     /// The files an edit counts as changed.
     counted: Vec<Counted>,
+    /// The proposal it made or was refused for.
+    proposal: Option<Uuid>,
     /// Stays a row of its own on a screen without a list of details: a
     /// warning (D30) or a memory operation.
     visible: bool,
@@ -353,7 +366,7 @@ enum Brief {
         /// All of it, when it is one sentence.
         sentence: Option<String>,
     },
-    Call(Call),
+    Call(Box<Call>),
     Plan(Vec<ActivityStep>),
     Card {
         answered: bool,
@@ -381,6 +394,9 @@ pub(crate) struct Now<'a> {
     pub(crate) thinking: &'a str,
     /// Rows of requests the Auto reviewer judges: they don't need the user.
     pub(crate) reviewing: &'a [u64],
+    /// Rows of proposals that were turned down: they stay in the chat, where
+    /// the user can allow them again ([`Turns::proposals`] has the calls).
+    pub(crate) turned_down: &'a BTreeSet<u64>,
     pub(crate) stuck: Option<&'a TurnStuck>,
     pub(crate) total: u64,
     /// The chat's files are on this device: a copy of another device's
@@ -483,6 +499,14 @@ impl Turns {
         }
     }
 
+    /// The held calls that name a proposal, with its ID.
+    pub(crate) fn proposals(&self) -> impl Iterator<Item = (u64, Uuid)> {
+        self.rows.iter().filter_map(|(seq, row)| match &row.brief {
+            Brief::Call(call) => Some((*seq, call.proposal?)),
+            _ => None,
+        })
+    }
+
     /// The turn at the chat's end, if it is held.
     fn newest(&self, total: u64) -> Option<Turn<'_>> {
         self.turns()
@@ -549,9 +573,12 @@ impl Turns {
                 continue;
             }
             let running = now.active && index + 1 == count && *high == now.total;
-            let Some((mut activity, rows)) = turn.activity(running.then_some(now)) else {
+            let Some((mut activity, mut rows)) = turn.activity(running.then_some(now)) else {
                 continue;
             };
+            rows.grouped.retain(|seq| !now.turned_down.contains(seq));
+            rows.details.retain(|seq| !now.turned_down.contains(seq));
+            activity.has_details = !rows.details.is_empty();
             if !now.files_here {
                 // No file to preview here: the entries keep their text.
                 for entry in &mut activity.entries {
@@ -601,7 +628,7 @@ struct Turn<'a> {
 impl Turn<'_> {
     fn calls(&self) -> impl Iterator<Item = (u64, &Call)> {
         self.rows.iter().filter_map(|(seq, row)| match &row.brief {
-            Brief::Call(call) => Some((*seq, call)),
+            Brief::Call(call) => Some((*seq, &**call)),
             _ => None,
         })
     }
@@ -922,6 +949,7 @@ impl Turn<'_> {
                 stuck: now
                     .filter(|_| phase == TurnPhase::Working)
                     .and_then(|now| now.stuck.cloned()),
+                has_details: !details.is_empty(),
             },
             Rows {
                 grouped,
@@ -1094,8 +1122,12 @@ fn brief(row: Row) -> Brief {
             };
             let memory = is_memory_call(&name, &input);
             let called = format!("{name} {} {}", input["name"], input["tool"]);
-            Brief::Call(Call {
+            let proposal = is_configuration_proposal_call(&name, &input)
+                .then(|| output.trim().parse().ok())
+                .flatten();
+            Brief::Call(Box::new(Call {
                 kind,
+                proposal,
                 text,
                 files,
                 counted,
@@ -1116,7 +1148,7 @@ fn brief(row: Row) -> Brief {
                         .iter()
                         .any(|tool| called.contains(tool)),
                 name,
-            })
+            }))
         }
         Row::Card { answered, .. } => Brief::Card { answered },
         Row::Marker(Marker::Reconnected) => Brief::Stopped { failed: false },
@@ -1345,6 +1377,8 @@ mod tests {
             .unwrap();
     }
 
+    static NONE: BTreeSet<u64> = BTreeSet::new();
+
     fn now(active: bool, total: u64) -> Now<'static> {
         Now {
             active,
@@ -1352,6 +1386,7 @@ mod tests {
             streaming: "",
             thinking: "",
             reviewing: &[],
+            turned_down: &NONE,
             stuck: None,
             total,
             files_here: true,
@@ -2300,6 +2335,7 @@ mod tests {
             Some((1, 3)),
             &Now {
                 reviewing: &[3],
+                turned_down: &NONE,
                 ..now(true, 3)
             },
         );

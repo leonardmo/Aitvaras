@@ -528,10 +528,11 @@ enum TranscriptLayouts {
         let secondary = AitvarasTokens.Color.Text.secondary
         let changes = proposal.changes.map(\.label)
         let answer = switch proposal.answer {
-        case _ where proposal.refused: "You rejected this earlier in this chat"
+        case _ where proposal.refused:
+            proposal.byParent ? "The parent chat rejected this earlier" : "You rejected this earlier in this chat"
         case .waiting: "Proposed"
         case .approved: proposal.turnedDown ? "You declined a part" : "You accepted"
-        case .rejected: "You declined"
+        case .rejected: proposal.byParent ? "The parent chat declined" : "You declined"
         }
         var layout = line(QuietLine(
             mark: .symbol("slider.horizontal.3", secondary),

@@ -28,6 +28,7 @@ use aitvaras_store::mirrors;
 use aitvaras_store::{Change, Store, StoreError, approvals};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::activity::WindowRequest;
 use crate::approvals::labels;
@@ -394,11 +395,8 @@ pub struct TranscriptRow {
 
 impl TranscriptRow {
     fn placed(&mut self, placement: Option<&Placement>) {
-        // What the user turned down stays in the chat: it is where they can
-        // change their mind.
-        let stays = matches!(&self.item, TranscriptItem::Tool { proposal: Some(line), .. } if line.turned_down);
-        self.details = !stays && placement.is_some_and(|place| place.details);
-        self.grouped = !stays && placement.is_some_and(|place| place.grouped);
+        self.details = placement.is_some_and(|place| place.details);
+        self.grouped = placement.is_some_and(|place| place.grouped);
         self.activity = placement.and_then(|place| place.activity.clone());
     }
 }
@@ -772,6 +770,20 @@ struct Context<'a> {
     attachments: Option<(&'a aitvaras_chat::attachments::Attachments, ChatId)>,
 }
 
+/// The proposal `id`, if this chat made it.
+fn proposal_line(
+    conn: &Connection,
+    chat: &str,
+    id: Uuid,
+) -> Result<Option<ProposalLineView>, StoreError> {
+    Ok(aitvaras_store::proposals::get(conn, id)?
+        .filter(|proposal| {
+            let made_by = proposal.provenance.chat.map(|chat| chat.to_string());
+            made_by.as_deref() == Some(chat)
+        })
+        .map(ProposalLineView::from))
+}
+
 impl Context<'_> {
     fn markdown(&self, text: &str) -> Markdown {
         Markdown::parse_in(text, self.folder.as_deref())
@@ -791,19 +803,12 @@ impl Context<'_> {
         let Ok(id) = output.trim().parse() else {
             return Ok(None);
         };
-        Ok(aitvaras_store::proposals::get(self.conn, id)?
-            .filter(|proposal| {
-                proposal
-                    .provenance
-                    .chat
-                    .map(|chat| chat.to_string())
-                    .as_deref()
-                    == Some(&self.chat)
-            })
-            .map(|proposal| ProposalLineView {
+        Ok(
+            proposal_line(self.conn, &self.chat, id)?.map(|line| ProposalLineView {
                 refused: state == ToolRowState::Failed,
-                ..proposal.into()
-            }))
+                ..line
+            }),
+        )
     }
 
     fn item(&self, seq: u64, row: &Row) -> Result<TranscriptItem, StoreError> {
@@ -1463,7 +1468,17 @@ impl Screen for TranscriptScreen {
                         .and_then(|r| parse_agent(r.running_agent()).ok()),
                 )
                 .map(|(stuck, agent)| TurnStuck::new(stuck, agent));
+            let mut turned_down = BTreeSet::new();
+            if !self.mirror {
+                for (seq, id) in self.turns.proposals() {
+                    let line = proposal_line(conn, &chat.to_string(), id)?;
+                    if line.is_some_and(|line| line.turned_down) {
+                        turned_down.insert(seq);
+                    }
+                }
+            }
             let now = Now {
+                turned_down: &turned_down,
                 stuck: stuck.as_ref(),
                 active: status.is_active(),
                 waiting: status == ChatStatus::NeedsYou,

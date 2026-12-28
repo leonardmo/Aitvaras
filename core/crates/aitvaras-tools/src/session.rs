@@ -10,9 +10,10 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use serde_json::{Map, Value, json};
+use tokio_util::sync::CancellationToken;
 
 use crate::gateway::Inner;
-use crate::launch::Launch;
+use crate::launch::{GivenUp, Launch};
 use crate::network::{self, RunWithHosts};
 use crate::outside::{self, RUN_OUTSIDE, Request, RunOutside};
 use crate::own;
@@ -62,11 +63,17 @@ fn ends_with_name(written: &str, name: &str) -> bool {
 pub(crate) struct Session {
     gateway: Arc<Inner>,
     launch: Arc<Launch>,
+    /// Cancelled when the agent's end of the connection closes.
+    gone: CancellationToken,
 }
 
 impl Session {
-    pub(crate) fn new(gateway: Arc<Inner>, launch: Arc<Launch>) -> Self {
-        Self { gateway, launch }
+    pub(crate) fn new(gateway: Arc<Inner>, launch: Arc<Launch>, gone: CancellationToken) -> Self {
+        Self {
+            gateway,
+            launch,
+            gone,
+        }
     }
 
     /// The current tool a `call_tool` request means, found among the tools
@@ -132,7 +139,7 @@ impl Session {
     async fn run_outside(
         &self,
         arguments: Option<&Map<String, Value>>,
-        cancelled: tokio_util::sync::CancellationToken,
+        cancelled: GivenUp,
     ) -> CallToolResult {
         if !self.launch.context.may_leave_sandbox() {
             return CallToolResult::error(vec![ContentBlock::text(
@@ -154,7 +161,7 @@ impl Session {
     async fn run_with_hosts(
         &self,
         arguments: Option<&Map<String, Value>>,
-        cancelled: tokio_util::sync::CancellationToken,
+        cancelled: GivenUp,
     ) -> CallToolResult {
         let context = &self.launch.context;
         let Some(commands) = context.commands() else {
@@ -181,7 +188,7 @@ impl Session {
         tool: Arc<dyn aitvaras_model::Tool>,
         result: impl Fn() -> Option<String>,
         arguments: Option<&Map<String, Value>>,
-        cancelled: tokio_util::sync::CancellationToken,
+        cancelled: GivenUp,
     ) -> CallToolResult {
         let input = Value::Object(arguments.cloned().unwrap_or_default());
         let called = self
@@ -336,10 +343,11 @@ impl ServerHandler for Session {
             )])
             .into());
         }
-        let cancelled = context.ct.child_token();
+        let request_ended = context.ct.child_token();
         let _open = self
             .launch
-            .open_call(agents_call(&context.meta), &cancelled);
+            .open_call(agents_call(&context.meta), &request_ended);
+        let cancelled = GivenUp::new(request_ended, self.gone.clone());
         let result = match request.name.as_ref() {
             FIND_TOOLS => self.find(request.arguments.as_ref()).await,
             SET_TITLE => {

@@ -12561,16 +12561,19 @@ public struct ProposalLineView: Equatable, Hashable {
     public var mayRepeat: Bool
     public var changes: [ProposalChangeView]
     /**
-     * The user turned it down, all of it or a server in it, and the agent
-     * hasn't made it again since: the row shows in the chat, with Allow
+     * It was turned down, all of it or a server in it, and the agent hasn't made it again since: the row shows in the chat, with Allow
      * Again until the user picked it.
      */
     public var turnedDown: Bool
     /**
      * This call wasn't the one that made it: it was refused, because the
-     * user had turned the proposal down before.
+     * proposal had been turned down before.
      */
     public var refused: Bool
+    /**
+     * The agent of the chat's parent turned it down, not the user.
+     */
+    public var byParent: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -12579,14 +12582,16 @@ public struct ProposalLineView: Equatable, Hashable {
          * The agent may make a rejected proposal again.
          */mayRepeat: Bool, changes: [ProposalChangeView], 
         /**
-         * The user turned it down, all of it or a server in it, and the agent
-         * hasn't made it again since: the row shows in the chat, with Allow
+         * It was turned down, all of it or a server in it, and the agent hasn't made it again since: the row shows in the chat, with Allow
          * Again until the user picked it.
          */turnedDown: Bool = false, 
         /**
          * This call wasn't the one that made it: it was refused, because the
-         * user had turned the proposal down before.
-         */refused: Bool = false) {
+         * proposal had been turned down before.
+         */refused: Bool = false, 
+        /**
+         * The agent of the chat's parent turned it down, not the user.
+         */byParent: Bool = false) {
         self.id = id
         self.revision = revision
         self.answer = answer
@@ -12594,6 +12599,7 @@ public struct ProposalLineView: Equatable, Hashable {
         self.changes = changes
         self.turnedDown = turnedDown
         self.refused = refused
+        self.byParent = byParent
     }
 
     
@@ -12618,7 +12624,8 @@ public struct FfiConverterTypeProposalLineView: FfiConverterRustBuffer {
                 mayRepeat: FfiConverterBool.read(from: &buf), 
                 changes: FfiConverterSequenceTypeProposalChangeView.read(from: &buf), 
                 turnedDown: FfiConverterBool.read(from: &buf), 
-                refused: FfiConverterBool.read(from: &buf)
+                refused: FfiConverterBool.read(from: &buf), 
+                byParent: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -12630,6 +12637,7 @@ public struct FfiConverterTypeProposalLineView: FfiConverterRustBuffer {
         FfiConverterSequenceTypeProposalChangeView.write(value.changes, into: &buf)
         FfiConverterBool.write(value.turnedDown, into: &buf)
         FfiConverterBool.write(value.refused, into: &buf)
+        FfiConverterBool.write(value.byParent, into: &buf)
     }
 }
 
@@ -14750,6 +14758,11 @@ public struct TurnActivity: Equatable, Hashable {
      * The running turn doesn't get on. An older peer sends none.
      */
     public var stuck: TurnStuck?
+    /**
+     * Whether any of the turn's rows is among its details. Without one there
+     * is no Details button.
+     */
+    public var hasDetails: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -14808,7 +14821,11 @@ public struct TurnActivity: Equatable, Hashable {
          */memories: UInt32 = UInt32(0), 
         /**
          * The running turn doesn't get on. An older peer sends none.
-         */stuck: TurnStuck? = nil) {
+         */stuck: TurnStuck? = nil, 
+        /**
+         * Whether any of the turn's rows is among its details. Without one there
+         * is no Details button.
+         */hasDetails: Bool = true) {
         self.phase = phase
         self.panel = panel
         self.steps = steps
@@ -14829,6 +14846,7 @@ public struct TurnActivity: Equatable, Hashable {
         self.warned = warned
         self.memories = memories
         self.stuck = stuck
+        self.hasDetails = hasDetails
     }
 
     
@@ -14866,7 +14884,8 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
                 alerts: FfiConverterSequenceString.read(from: &buf), 
                 warned: FfiConverterOptionString.read(from: &buf), 
                 memories: FfiConverterUInt32.read(from: &buf), 
-                stuck: FfiConverterOptionTypeTurnStuck.read(from: &buf)
+                stuck: FfiConverterOptionTypeTurnStuck.read(from: &buf), 
+                hasDetails: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -14891,6 +14910,7 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.warned, into: &buf)
         FfiConverterUInt32.write(value.memories, into: &buf)
         FfiConverterOptionTypeTurnStuck.write(value.stuck, into: &buf)
+        FfiConverterBool.write(value.hasDetails, into: &buf)
     }
 }
 

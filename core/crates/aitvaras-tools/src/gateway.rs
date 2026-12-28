@@ -22,7 +22,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::launch::{self, Launch, LaunchContext, LaunchRegistration, Launches};
+use crate::launch::{self, GivenUp, Launch, LaunchContext, LaunchRegistration, Launches};
 use crate::oauth::{self, Prompt, SignInError, SignInState, SignIns};
 use crate::own::AitvarasTool;
 use crate::secrets::McpSecrets;
@@ -381,7 +381,10 @@ impl Inner {
         if launch.ended.is_cancelled() {
             return;
         }
-        let session = Session::new(self.clone(), launch.clone());
+        // The library ends the calls only some seconds after the connection.
+        let gone = CancellationToken::new();
+        let session = Session::new(self.clone(), launch.clone(), gone.clone());
+        let stream = socket::Watched::new(stream, gone);
         let Ok(running) = serve_server(session, stream).await else {
             return;
         };
@@ -419,7 +422,7 @@ impl Inner {
         launch: &Launch,
         tool: Arc<dyn Tool>,
         arguments: Option<Map<String, Value>>,
-        cancelled: CancellationToken,
+        cancelled: GivenUp,
     ) -> CallToolResult {
         let input = Value::Object(arguments.unwrap_or_default());
         let id = InvocationId::new(self.store.ids().as_ref());
@@ -680,7 +683,7 @@ impl Inner {
         launch: &Launch,
         name: &str,
         arguments: Option<Map<String, Value>>,
-        cancelled: CancellationToken,
+        cancelled: GivenUp,
     ) -> CallToolResult {
         // Before the server starts, which takes a while: a stop meanwhile is
         // this call's, also when the next turn began.
@@ -732,7 +735,7 @@ impl Inner {
         &self,
         launch: &Launch,
         input: Value,
-        cancelled: CancellationToken,
+        cancelled: GivenUp,
     ) -> CallToolResult {
         let state = launch.context.state.borrow().clone();
         let (Some(chat), Some(input_id)) =
@@ -799,7 +802,7 @@ impl Inner {
         calls: CancellationToken,
         tool: Arc<dyn Tool>,
         input: Value,
-        cancelled: CancellationToken,
+        cancelled: GivenUp,
     ) -> Result<CallResult, aitvaras_policy::PolicyError> {
         let id = InvocationId::new(self.store.ids().as_ref());
         self.invoke_with_id(id, launch, calls, tool, input, cancelled)
@@ -813,7 +816,7 @@ impl Inner {
         calls: CancellationToken,
         tool: Arc<dyn Tool>,
         input: Value,
-        cancelled: CancellationToken,
+        cancelled: GivenUp,
     ) -> Result<CallResult, aitvaras_policy::PolicyError> {
         if calls.is_cancelled() || cancelled.is_cancelled() || launch.ended.is_cancelled() {
             return Ok(CallResult::Cancelled);
@@ -1148,7 +1151,7 @@ mod tests {
                 .resolve(registration.token().expose())
                 .unwrap();
             let (ours, theirs) = tokio::io::duplex(1 << 16);
-            let session = Session::new(gateway.inner.clone(), launch);
+            let session = Session::new(gateway.inner.clone(), launch, CancellationToken::new());
             let (client, server) = tokio::join!(().serve(ours), serve_server(session, theirs));
             (registration, client.unwrap(), server.unwrap())
         };
@@ -1181,7 +1184,7 @@ mod tests {
     /// another while this one stands still, the call can't end in between.
     #[tokio::test]
     async fn an_approval_comes_too_late_after_each_kind_of_stop() {
-        for stop in ["turn", "request", "launch"] {
+        for stop in ["turn", "request", "connection", "launch"] {
             let dir = tempfile::tempdir().unwrap();
             let workdir = tempfile::tempdir().unwrap();
             let store = Store::open(StoreConfig {
@@ -1218,10 +1221,10 @@ mod tests {
                 .resolve(registration.token().expose())
                 .unwrap();
             let tool = FakeTool::new("files.write", Risk::Confirmable);
-            let request = CancellationToken::new();
+            let (request, connection) = (CancellationToken::new(), CancellationToken::new());
             let call = {
-                let (inner, launch, request) =
-                    (gateway.inner.clone(), launch.clone(), request.clone());
+                let (inner, launch) = (gateway.inner.clone(), launch.clone());
+                let request = GivenUp::new(request.clone(), connection.clone());
                 let tool: Arc<dyn Tool> = tool.clone();
                 tokio::spawn(async move {
                     let calls = launch.calls();
@@ -1241,6 +1244,7 @@ mod tests {
             match stop {
                 "turn" => registration.stop_calls(),
                 "request" => request.cancel(),
+                "connection" => connection.cancel(),
                 _ => drop(registration),
             }
             let answer = {
@@ -1255,7 +1259,7 @@ mod tests {
                 .unwrap()
             };
             let ended = match stop {
-                "request" => CardState::Expired,
+                "request" | "connection" => CardState::Expired,
                 _ => CardState::Cancelled,
             };
             assert!(
