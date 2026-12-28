@@ -1,15 +1,17 @@
 //! The check of a release's detached OpenPGP signature (#637, D37), by
 //! rPGP.
 //!
-//! The key is built in and compared with its documented fingerprint. On
-//! top of the library's own checks, a signature has to be the only one in
-//! its file, over a binary document, with SHA-256 or SHA-512.
+//! The library reads much more than a release needs, so what is accepted
+//! is pinned here to what Anthropic uses: the built-in RSA key with its
+//! documented fingerprint, and one version 4 signature by it, over a
+//! binary document, with SHA-512. Anything else is a failed check.
 
 use std::sync::Arc;
 
 use pgp::composed::{Deserializable, DetachedSignature, SignedPublicKey};
 use pgp::crypto::hash::HashAlgorithm;
-use pgp::packet::SignatureType;
+use pgp::crypto::public_key::PublicKeyAlgorithm;
+use pgp::packet::{SignatureType, SignatureVersion};
 use pgp::types::KeyDetails;
 
 /// Anthropic's key for Claude Code releases, as published at
@@ -21,8 +23,9 @@ const ANTHROPIC_FINGERPRINT: [u8; 20] = [
     0x1A, 0x7E, 0xCA, 0xCE,
 ];
 
-/// The largest armored text that is looked at.
-const MAX_ARMOR: usize = 64 * 1024;
+/// The largest signature file that is looked at. A real one has less than
+/// 1 KB, and rPGP 0.23 panics on some endless ones above 10 KB.
+pub(crate) const MAX_SIGNATURE: usize = 4 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the signature is not the release key's")]
@@ -37,7 +40,10 @@ impl ReleaseKey {
     /// build isn't the key with the documented fingerprint, which a test
     /// rules out.
     pub fn anthropic() -> Option<Self> {
-        Self::parse(ANTHROPIC_KEY).filter(|key| key.fingerprint() == ANTHROPIC_FINGERPRINT)
+        Self::parse(ANTHROPIC_KEY).filter(|key| {
+            key.fingerprint() == ANTHROPIC_FINGERPRINT
+                && key.0.algorithm() == PublicKeyAlgorithm::RSA
+        })
     }
 
     /// The first public key in armored `text`.
@@ -57,21 +63,21 @@ impl ReleaseKey {
 
     /// Whether armored `signature` is this key's signature over `document`.
     pub fn verify(&self, document: &[u8], signature: &[u8]) -> Result<(), BadSignature> {
-        if signature.len() > MAX_ARMOR {
+        if signature.len() > MAX_SIGNATURE {
             return Err(BadSignature);
         }
         let (mut all, _) =
             DetachedSignature::from_armor_many(signature).map_err(|_| BadSignature)?;
-        // One signature, nothing after it.
+        // Exactly one signature.
         let (Some(Ok(signed)), None) = (all.next(), all.next()) else {
             return Err(BadSignature);
         };
-        let binary = signed.signature.typ() == Some(SignatureType::Binary);
-        let strong = matches!(
-            signed.signature.hash_alg(),
-            Some(HashAlgorithm::Sha256 | HashAlgorithm::Sha512)
-        );
-        if !binary || !strong {
+        let made = &signed.signature;
+        let pinned = made.version() == SignatureVersion::V4
+            && made.typ() == Some(SignatureType::Binary)
+            && made.hash_alg() == Some(HashAlgorithm::Sha512)
+            && made.config().map(|config| config.pub_alg) == Some(self.0.algorithm());
+        if !pinned {
             return Err(BadSignature);
         }
         signed
@@ -188,10 +194,28 @@ mod tests {
         let signer = Signer::new();
         for (text, hash) in [
             (true, HashAlgorithm::Sha512),
+            (false, HashAlgorithm::Sha256),
             (false, HashAlgorithm::Sha384),
         ] {
             let signed = signer.sign_as(MANIFEST, text, hash);
             assert_eq!(signer.key().verify(MANIFEST, &signed), Err(BadSignature));
+        }
+    }
+
+    /// Neither a panic nor a pass: a packet that is longer than its file, at
+    /// any size, also one the source would never serve.
+    #[test]
+    fn a_signature_that_never_ends_does_not() {
+        for size in [1_000_u32, 2_500, 9_000, 40_000] {
+            let mut packet = vec![0xC2, 0xFF];
+            packet.extend(size.to_be_bytes());
+            packet.extend(vec![4; size as usize]);
+            let packet = STANDARD.encode(packet);
+            let text = format!("-----BEGIN PGP SIGNATURE-----\n\n{packet}\n");
+            for end in ["", "-----END PGP SIGNATURE-----\n"] {
+                let text = format!("{text}{end}");
+                assert_eq!(key().verify(MANIFEST, text.as_bytes()), Err(BadSignature));
+            }
         }
     }
 }
