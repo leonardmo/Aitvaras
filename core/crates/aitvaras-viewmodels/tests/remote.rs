@@ -5656,7 +5656,7 @@ impl Releases {
         let signer = Signer::new();
         let copies = aitvaras_models::copies::Copies::with(
             dir.path().join("agents"),
-            aitvaras_models::installed::Downloader::direct_for_tests(),
+            aitvaras_models::installed::Downloader::for_copies_in_tests(),
             Arc::new(aitvaras_models::installed::ThisSystem),
             signer.sources(server.address()),
             Arc::new(Passes),
@@ -5676,6 +5676,20 @@ impl Releases {
             self.server.serve_at(&path, file);
         }
         self.server.serve_at("/latest", version);
+    }
+
+    /// A Codex release, whose package holds only empty programs.
+    fn codex(&self, version: &str) {
+        use aitvaras_models::copies::testing::{LINUX, codex_package, codex_release};
+        let number = aitvaras_models::copies::Version::parse(version).unwrap();
+        let package = codex_package(&[
+            ("bin/codex", b""),
+            ("bin/codex-code-mode-host", b""),
+            ("bin/codex-exec-server", b""),
+        ]);
+        for (path, file) in codex_release(&number, LINUX, &package) {
+            self.server.serve_at(&path, file);
+        }
     }
 
     /// Waits until Claude Code's copy is as `done` says.
@@ -5701,6 +5715,7 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
 
     let releases = Releases::new().await;
     releases.release("1.0.0", b"one");
+    releases.codex("0.1.0");
     let net = MemoryNetwork::new();
     let window = Duration::from_secs(60);
     let info = Arc::new(Info("server"));
@@ -5728,8 +5743,10 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
         .iter()
         .find(|copy| copy.agent == ChatAgent::Codex)
         .unwrap();
-    assert!(codex.not_offered.is_some() && codex.newest.is_none());
-    assert_eq!(releases.server.requests(), ["get /latest http/1.1"]);
+    assert_eq!(codex.not_offered, None);
+    assert_eq!(codex.newest.as_deref(), Some("0.1.0"));
+    let looked = ["get /latest http/1.1", "get /list/latest http/1.1"];
+    assert_eq!(releases.server.requests(), looked);
     // The Mac keeps no copies in this test.
     assert!(mac.core.agent_copies(true).await.is_empty());
 
@@ -5745,7 +5762,7 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
             .summary
             .contains("Update Claude Code on this device")
     );
-    assert_eq!(releases.server.requests().len(), 1);
+    assert_eq!(releases.server.requests().len(), looked.len());
     assert_eq!(
         releases
             .copies
@@ -5756,7 +5773,7 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
     // Refused: nothing changes.
     remote.deny(&card, None).await.unwrap();
     cards.deliveries.until(|| cards.cards().is_empty()).await;
-    assert_eq!(releases.server.requests().len(), 1);
+    assert_eq!(releases.server.requests().len(), looked.len());
     assert_eq!(
         releases
             .copies

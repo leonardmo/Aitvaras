@@ -8,7 +8,10 @@
 //! ([`Trial`]), which knows accounts, models and approvals.
 
 pub mod code;
+mod codex;
+mod package;
 pub mod signature;
+pub mod sigstore;
 pub mod source;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -23,8 +26,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 pub use code::{CodeCheck, SystemCodeCheck};
+pub use codex::CodexReleases;
 pub use signature::{BadSignature, ReleaseKey};
-pub use source::{ClaudeReleases, CodexReleases, Program, Source, this_platform};
+pub use source::{ClaudeReleases, Form, Program, Source, this_platform};
 
 use crate::installed::download::Remote;
 use crate::installed::{DownloadError, Downloader, System};
@@ -61,6 +65,27 @@ impl Cli {
         match self {
             Cli::Claude => "Claude Code",
             Cli::Codex => "Codex",
+        }
+    }
+
+    /// The program in a copy's folder.
+    pub fn program(self) -> &'static str {
+        match self {
+            Cli::Claude => "claude",
+            Cli::Codex => "bin/codex",
+        }
+    }
+
+    /// Every program in it that its maker signs for Macs. Codex's search
+    /// tool, `codex-path/rg`, is somebody else's: its hash is the check.
+    fn signed_programs(self) -> &'static [&'static str] {
+        match self {
+            Cli::Claude => &["claude"],
+            Cli::Codex => &[
+                "bin/codex",
+                "bin/codex-code-mode-host",
+                "bin/codex-exec-server",
+            ],
         }
     }
 }
@@ -305,11 +330,11 @@ impl Copies {
     pub fn new(folder: PathBuf, system: Arc<dyn System>) -> Option<Arc<Self>> {
         Some(Self::with(
             folder,
-            Downloader::direct().ok()?,
+            Downloader::for_copies().ok()?,
             system,
             [
                 Arc::new(ClaudeReleases::official()?),
-                Arc::new(CodexReleases),
+                Arc::new(CodexReleases::official()),
             ],
             Arc::new(SystemCodeCheck),
         ))
@@ -357,7 +382,7 @@ impl Copies {
     }
 
     fn program_in(&self, cli: Cli, version: &Version) -> PathBuf {
-        self.home(cli).join(version.as_str()).join(cli.name())
+        self.home(cli).join(version.as_str()).join(cli.program())
     }
 
     fn source(&self, cli: Cli) -> &dyn Source {
@@ -518,23 +543,28 @@ impl Copies {
             return Err(UpdateError::Busy);
         }
         let staged = home.join(format!("{newest}{STAGED}"));
-        let program = staged.join(cli.name());
-        if let Err(error) = self.staged(cli, &newest, &staged, &program, trial).await {
-            // An interrupted download goes on from its part next time.
-            if !matches!(
-                error,
-                UpdateError::Download(DownloadError::Interrupted | DownloadError::Paused)
-            ) {
-                let _ = std::fs::remove_dir_all(&staged);
+        let files = match self.staged(cli, &newest, &staged, trial).await {
+            Ok(files) => files,
+            Err(error) => {
+                // An interrupted download goes on from its part next time.
+                if !matches!(
+                    error,
+                    UpdateError::Download(DownloadError::Interrupted | DownloadError::Paused)
+                ) {
+                    let _ = std::fs::remove_dir_all(&staged);
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
+        };
         // Passed: it gets its name, and the record points to it. Nothing
         // is pruned meanwhile: this update holds the lock a prune needs.
         if folder.exists() {
             std::fs::remove_dir_all(&folder)?;
         }
-        std::fs::rename(&staged, &folder)?;
+        std::fs::rename(&files, &folder)?;
+        if files != staged {
+            let _ = std::fs::remove_dir_all(&staged);
+        }
         self.save(
             cli,
             &Record {
@@ -551,9 +581,8 @@ impl Copies {
         cli: Cli,
         version: &Version,
         staged: &Path,
-        program: &Path,
         trial: &dyn Trial,
-    ) -> Result<(), UpdateError> {
+    ) -> Result<PathBuf, UpdateError> {
         let checking = || self.set(cli, |live| live.running = Some(Step::Check));
         let file = self
             .source(cli)
@@ -562,6 +591,11 @@ impl Copies {
 
         self.set(cli, |live| live.running = Some(Step::Download));
         create_private(staged)?;
+        // The version's folder as it will be, and what is downloaded.
+        let (files, download) = match file.form {
+            Form::Plain => (staged.to_owned(), staged.join(cli.program())),
+            Form::Package => (staged.join("files"), staged.join("package.tar.gz")),
+        };
         let remote = Remote {
             url: file.url,
             size: file.size,
@@ -570,27 +604,51 @@ impl Copies {
         let (done, _) = watch::channel(0);
         let (_go, stop) = watch::channel(false);
         self.downloader
-            .fetch(&remote, program, self.system.as_ref(), &done, stop)
+            .fetch(&remote, &download, self.system.as_ref(), &done, stop)
             .await
             .map_err(|error| match error {
                 DownloadError::WrongFile => {
-                    UpdateError::NotGenuine("the program isn't the one the manifest names".into())
+                    UpdateError::NotGenuine("it isn't the file the release names".into())
                 }
                 other => UpdateError::Download(other),
             })?;
 
         self.set(cli, |live| live.running = Some(Step::Check));
-        make_runnable(program)?;
-        let (code, checked) = (self.code.clone(), program.to_owned());
-        tokio::task::spawn_blocking(move || code.genuine(cli, &checked))
-            .await
-            .map_err(io::Error::other)?
-            .map_err(UpdateError::NotGenuine)?;
+        let (code, unpacked, form) = (self.code.clone(), files.clone(), file.form);
+        tokio::task::spawn_blocking(move || {
+            match form {
+                Form::Plain => make_runnable(&download)?,
+                Form::Package => {
+                    // What a crash left of an earlier try.
+                    if unpacked.exists() {
+                        std::fs::remove_dir_all(&unpacked)?;
+                    }
+                    package::unpack(&download, &unpacked).map_err(|error| match error.kind() {
+                        io::ErrorKind::InvalidData => UpdateError::NotGenuine(error.to_string()),
+                        _ => UpdateError::from(error),
+                    })?;
+                    std::fs::remove_file(&download)?;
+                }
+            }
+            for name in cli.signed_programs() {
+                let program = unpacked.join(name);
+                if !runnable(&program) {
+                    return Err(UpdateError::NotGenuine(format!("it has no {name}")));
+                }
+                code.genuine(cli, &program)
+                    .map_err(UpdateError::NotGenuine)?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(io::Error::other)??;
 
         self.set(cli, |live| live.running = Some(Step::Starts));
         let step = |step: Step| self.set(cli, |live| live.running = Some(step));
-        trial.all(cli, program, version, &step).await?;
-        Ok(())
+        trial
+            .all(cli, &files.join(cli.program()), version, &step)
+            .await?;
+        Ok(files)
     }
 
     /// Makes the version before the one in use again, after it started.
@@ -634,10 +692,19 @@ impl Copies {
     /// A CLI runs from `program`: its version's folder stays until the
     /// lease is dropped, whatever updates happen meanwhile.
     pub fn lease(self: &Arc<Self>, program: &Path) -> Option<Lease> {
-        let folder = program.parent()?.to_owned();
-        let cli = Cli::ALL
-            .into_iter()
-            .find(|cli| folder.parent() == Some(self.home(*cli).as_path()))?;
+        let (cli, folder) = Cli::ALL.into_iter().find_map(|cli| {
+            let inside = program.strip_prefix(self.home(cli)).ok()?;
+            let version = inside
+                .to_str()?
+                .strip_suffix(cli.program())?
+                .strip_suffix('/')?;
+            let version = Path::new(version);
+            let mut parts = version.components();
+            let (Some(_), None) = (parts.next(), parts.next()) else {
+                return None;
+            };
+            Some((cli, self.home(cli).join(version)))
+        })?;
         *lock(&self.used).entry(folder.clone()).or_default() += 1;
         Some(Lease {
             copies: self.clone(),

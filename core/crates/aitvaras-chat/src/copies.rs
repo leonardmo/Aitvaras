@@ -159,9 +159,15 @@ impl Trial for CliTrial {
 
         step(Step::Approval);
         // On its smallest model, where it names one.
+        let small = |model: &&aitvaras_agents::ModelInfo| match cli {
+            Cli::Claude => model.aliases.iter().any(|alias| alias == "haiku"),
+            Cli::Codex => ["-luna", "-mini"]
+                .iter()
+                .any(|size| model.id.ends_with(size)),
+        };
         let model = models
             .iter()
-            .find(|model| model.aliases.iter().any(|alias| alias == "haiku"))
+            .find(small)
             .map(|model| model.id.clone())
             .unwrap_or_default();
         let folder =

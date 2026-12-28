@@ -28,7 +28,7 @@ const ANTHROPIC_FINGERPRINT: [u8; 20] = [
 pub(crate) const MAX_SIGNATURE: usize = 4 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("the signature is not the release key's")]
+#[error("the signature is not the maker's")]
 pub struct BadSignature;
 
 /// A release signing key.

@@ -1514,9 +1514,9 @@ and server and updates them itself.
 - **The user's installs are never touched,** and sign-ins stay (D13).
 - **Official source only, and checked:** Claude Code by Anthropic's signed
   release manifest and the program's hash, on a Mac also its code signature;
-  Codex on a Mac by OpenAI's code signature and Apple's notarization (a later
-  part of #637), on Linux by the Sigstore signature of OpenAI's release
-  workflow (the same part). Both CLIs work the same way, on every platform.
+  Codex on Linux by the Sigstore signature of OpenAI's release workflow, on a
+  Mac, for which OpenAI publishes none, by the hash in GitHub's release list
+  and OpenAI's code signature on its programs. Both CLIs work the same way, on every platform.
   The signatures are checked by maintained libraries, not by our own code.
 - **Tested before use:** it starts, is signed in, lists its models and still
   asks for approval. Only then do new chats use it; a running turn finishes

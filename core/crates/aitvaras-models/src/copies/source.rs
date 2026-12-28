@@ -16,6 +16,16 @@ pub struct Program {
     pub url: String,
     pub size: u64,
     pub sha256: Sha256Hex,
+    pub form: Form,
+}
+
+/// What is downloaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// The program itself.
+    Plain,
+    /// A `.tar.gz` with the program and what it needs.
+    Package,
 }
 
 /// One CLI's official releases.
@@ -38,39 +48,13 @@ pub trait Source: Send + Sync {
 }
 
 /// No program is larger. Today's is about a third of this.
-const MAX_PROGRAM: u64 = 1_000_000_000;
+pub(super) const MAX_PROGRAM: u64 = 1_000_000_000;
 const MAX_VERSION: usize = 64;
 /// Today's has 2 KB.
 const MAX_MANIFEST: usize = 16 * 1024;
 
-fn unreached(error: DownloadError) -> UpdateError {
+pub(super) fn unreached(error: DownloadError) -> UpdateError {
     UpdateError::Source(error.to_string())
-}
-
-/// Codex: its downloads can't be checked here yet (agents.md).
-#[derive(Clone, Copy, Debug)]
-pub struct CodexReleases;
-
-const CODEX_NOT_YET: &str = "Update Codex on this device yourself.";
-
-#[async_trait::async_trait]
-impl Source for CodexReleases {
-    fn not_offered(&self) -> Option<String> {
-        Some(CODEX_NOT_YET.to_owned())
-    }
-
-    async fn newest(&self, _: &Downloader) -> Result<Version, UpdateError> {
-        Err(UpdateError::NotOffered(CODEX_NOT_YET.to_owned()))
-    }
-
-    async fn program(
-        &self,
-        _: &Downloader,
-        _: &Version,
-        _: &(dyn Fn() + Send + Sync),
-    ) -> Result<Program, UpdateError> {
-        Err(UpdateError::NotOffered(CODEX_NOT_YET.to_owned()))
-    }
 }
 
 /// Anthropic's release folder for Claude Code.
@@ -202,6 +186,7 @@ impl Manifest {
             sha256: Sha256Hex::try_from(file.checksum.clone())
                 .map_err(|_| wrong("the manifest's checksum isn't one"))?,
             size: file.size,
+            form: Form::Plain,
         })
     }
 }

@@ -94,22 +94,23 @@ impl Downloader {
         }
     }
 
-    /// For a source that serves its files itself (#637): a redirect, to
-    /// whatever host, ends the download.
-    pub fn direct() -> reqwest::Result<Self> {
+    /// For the CLIs' own sources (#637). A redirect ends the download, but
+    /// for the one GitHub makes from a release's file to its file server.
+    pub fn for_copies() -> reqwest::Result<Self> {
         Ok(Self {
-            client: client_with(true, reqwest::redirect::Policy::none())?,
+            client: client_with(true, reqwest::redirect::Policy::custom(github_files))?,
             github: String::new(),
             hugging_face: String::new(),
             wait: Duration::from_secs(2),
         })
     }
 
-    /// Tests: [`Downloader::direct`] without TLS.
+    /// Tests: [`Downloader::for_copies`] without TLS.
     #[cfg(feature = "testing")]
-    pub fn direct_for_tests() -> Self {
+    pub fn for_copies_in_tests() -> Self {
         Self {
-            client: client_with(false, reqwest::redirect::Policy::none()).expect("a client"),
+            client: client_with(false, reqwest::redirect::Policy::custom(github_files))
+                .expect("a client"),
             github: String::new(),
             hugging_face: String::new(),
             wait: Duration::from_millis(5),
@@ -314,6 +315,29 @@ impl Downloader {
     }
 }
 
+/// Follows a release's file on GitHub to GitHub's file server, once.
+/// Any other redirect is the answer itself, which isn't a file.
+fn github_files(attempt: reqwest::redirect::Attempt<'_>) -> reqwest::redirect::Action {
+    let known = match attempt.previous() {
+        [from] => is_github_file(from, attempt.url()),
+        _ => false,
+    };
+    if known {
+        attempt.follow()
+    } else {
+        attempt.stop()
+    }
+}
+
+fn is_github_file(from: &reqwest::Url, to: &reqwest::Url) -> bool {
+    let https = |url: &reqwest::Url| url.scheme() == "https" && url.port().is_none();
+    https(from)
+        && https(to)
+        && from.host_str() == Some("github.com")
+        && from.path().contains("/releases/download/")
+        && to.host_str() == Some("release-assets.githubusercontent.com")
+}
+
 fn client(https_only: bool) -> reqwest::Result<reqwest::Client> {
     // Both hosts send downloads on to their file servers.
     client_with(https_only, reqwest::redirect::Policy::limited(5))
@@ -359,6 +383,32 @@ async fn open(part: &Path) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_githubs_own_file_server_is_followed() {
+        let url = |text: &str| reqwest::Url::parse(text).unwrap();
+        let file = "https://github.com/openai/codex/releases/download/rust-v1.0.0/a.tar.gz";
+        let server = "https://release-assets.githubusercontent.com/a?b=c";
+        assert!(is_github_file(&url(file), &url(server)));
+        for (from, to) in [
+            (file, "https://example.org/a"),
+            (file, "http://release-assets.githubusercontent.com/a"),
+            (file, "https://release-assets.githubusercontent.com:8443/a"),
+            (
+                file,
+                "https://release-assets.githubusercontent.com.example.org/a",
+            ),
+            (
+                file,
+                "https://github.com/someone/else/releases/download/1/a",
+            ),
+            ("https://github.com/openai/codex/login", server),
+            ("https://downloads.claude.ai/a/releases/download/b", server),
+            (server, server),
+        ] {
+            assert!(!is_github_file(&url(from), &url(to)), "{from} to {to}");
+        }
+    }
 
     #[test]
     fn a_disk_that_fills_up_meanwhile_is_a_full_disk() {
