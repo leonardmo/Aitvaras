@@ -7,10 +7,20 @@ import SwiftUI
 struct SignInSection: View {
     var body: some View {
         SettingsGroup(title: "Agents") {
-            row("Claude Code", .signedIn, hint: "Version 2.1.0")
+            row("Claude Code", .signedIn)
             row("Claude Code (Work)", .signedOut)
             row("Codex", .unknown)
             row("Codex (API)", .apiKey, hint: "Signed in with an API key. Sign In switches to your subscription.")
+        }
+        SettingsGroup(title: "Agent versions") {
+            version("Claude Code", "Version 2.1.0. Aitvaras's own copy.", "Version 2.2.0 is available.", update: "Update", back: "Go Back to 2.0.0")
+            version("Codex", "Version 0.9.0. The one you installed.", "Downloading the new version…", working: true)
+            version(
+                "Claude Code", "Version 2.1.0. Aitvaras's own copy.", "The update didn't work. Not enough space on the disk.",
+                failed: true, update: "Try Again")
+            version(
+                "Codex", "Version 0.9.0. The one you installed.",
+                "Update Aitvaras on Home server first. Then it can update Codex from here.")
         }
         SettingsGroup(title: "On Home server, waiting for your OK, then the site") {
             row("Codex", .signedOut, AccountSignIn(login: login(.approval)))
@@ -51,6 +61,18 @@ struct SignInSection: View {
                     ]),
                 inputs: CardInputs())
         }
+    }
+
+    private func version(
+        _ title: String, _ line: String, _ status: String, working: Bool = false, failed: Bool = false,
+        update: String? = nil, back: String? = nil
+    ) -> some View {
+        AgentVersionRow(
+            program: AgentProgram(
+                agent: .claudeCode, title: title, line: line, status: status, working: working, failed: failed,
+                update: update, goBack: back, card: nil, setUp: true, missing: false),
+            update: { _ in }
+        ) {}
     }
 
     private func login(_ stage: LoginStage, relays: Bool = false, title: String? = nil, code: String? = nil) -> LoginRow {

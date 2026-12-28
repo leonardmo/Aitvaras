@@ -628,6 +628,20 @@ impl Core {
         });
         let logins = Logins::new(store.clone(), runner, scratch, config.login_window);
         tools.register(LoginTool::new(logins.clone()));
+        if let Some(updates) = &updates {
+            // A CLI that is there now is no longer missing, and another
+            // version may offer other models.
+            let (logins, store) = (Arc::downgrade(&logins), store.clone());
+            updates.then(move || {
+                let (Some(logins), store) = (logins.upgrade(), store.clone()) else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    logins.refresh(true).await;
+                    let _ = store.write(aitvaras_store::agent_models::try_again).await;
+                });
+            });
+        }
         tools.register(crate::access::AccessTool::new(store.clone()));
         tools.register(crate::accounts::AccountsTool::new(
             store.clone(),

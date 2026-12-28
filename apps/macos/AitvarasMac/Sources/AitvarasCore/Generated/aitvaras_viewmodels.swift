@@ -5970,6 +5970,14 @@ public struct AgentCopy: Equatable, Hashable {
      * set then, and no update is offered.
      */
     public var notOffered: String?
+    /**
+     * How many running CLIs are another own copy than the one in use.
+     */
+    public var others: UInt32
+    /**
+     * The source didn't answer when it was last asked.
+     */
+    public var unanswered: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5993,7 +6001,13 @@ public struct AgentCopy: Equatable, Hashable {
         /**
          * Why Aitvaras keeps no own copy of this CLI here. Nothing else is
          * set then, and no update is offered.
-         */notOffered: String?) {
+         */notOffered: String?, 
+        /**
+         * How many running CLIs are another own copy than the one in use.
+         */others: UInt32 = UInt32(0), 
+        /**
+         * The source didn't answer when it was last asked.
+         */unanswered: Bool = false) {
         self.agent = agent
         self.current = current
         self.previous = previous
@@ -6001,6 +6015,8 @@ public struct AgentCopy: Equatable, Hashable {
         self.step = step
         self.failed = failed
         self.notOffered = notOffered
+        self.others = others
+        self.unanswered = unanswered
     }
 
     
@@ -6025,7 +6041,9 @@ public struct FfiConverterTypeAgentCopy: FfiConverterRustBuffer {
                 newest: FfiConverterOptionString.read(from: &buf), 
                 step: FfiConverterOptionTypeUpdateStep.read(from: &buf), 
                 failed: FfiConverterOptionString.read(from: &buf), 
-                notOffered: FfiConverterOptionString.read(from: &buf)
+                notOffered: FfiConverterOptionString.read(from: &buf), 
+                others: FfiConverterUInt32.read(from: &buf), 
+                unanswered: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -6037,6 +6055,8 @@ public struct FfiConverterTypeAgentCopy: FfiConverterRustBuffer {
         FfiConverterOptionTypeUpdateStep.write(value.step, into: &buf)
         FfiConverterOptionString.write(value.failed, into: &buf)
         FfiConverterOptionString.write(value.notOffered, into: &buf)
+        FfiConverterUInt32.write(value.others, into: &buf)
+        FfiConverterBool.write(value.unanswered, into: &buf)
     }
 }
 
@@ -6053,6 +6073,157 @@ public func FfiConverterTypeAgentCopy_lift(_ buf: RustBuffer) throws -> AgentCop
 #endif
 @Sendable public func FfiConverterTypeAgentCopy_lower(_ value: AgentCopy) -> RustBuffer {
     return FfiConverterTypeAgentCopy.lower(value)
+}
+
+
+/**
+ * One CLI on a device.
+ */
+public struct AgentProgram: Equatable, Hashable {
+    public var agent: ChatAgent
+    public var title: String
+    /**
+     * The version in use and whose it is.
+     */
+    public var line: String
+    /**
+     * How its update stands.
+     */
+    public var status: String?
+    /**
+     * An update runs.
+     */
+    public var working: Bool
+    /**
+     * The status says what went wrong.
+     */
+    public var failed: Bool
+    /**
+     * The button that gets the newest version: "Update", "Try Again" or
+     * "Install".
+     */
+    public var update: String?
+    /**
+     * The version before: "Go Back to 2.0.0".
+     */
+    public var goBack: String?
+    /**
+     * The card that waits for the user's yes to an update.
+     */
+    public var card: String?
+    /**
+     * It has an account there, so it is a row of the page. Without one it
+     * is only in Add Agent….
+     */
+    public var setUp: Bool
+    /**
+     * It isn't there at all.
+     */
+    public var missing: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(agent: ChatAgent, title: String, 
+        /**
+         * The version in use and whose it is.
+         */line: String, 
+        /**
+         * How its update stands.
+         */status: String?, 
+        /**
+         * An update runs.
+         */working: Bool, 
+        /**
+         * The status says what went wrong.
+         */failed: Bool, 
+        /**
+         * The button that gets the newest version: "Update", "Try Again" or
+         * "Install".
+         */update: String?, 
+        /**
+         * The version before: "Go Back to 2.0.0".
+         */goBack: String?, 
+        /**
+         * The card that waits for the user's yes to an update.
+         */card: String?, 
+        /**
+         * It has an account there, so it is a row of the page. Without one it
+         * is only in Add Agent….
+         */setUp: Bool, 
+        /**
+         * It isn't there at all.
+         */missing: Bool) {
+        self.agent = agent
+        self.title = title
+        self.line = line
+        self.status = status
+        self.working = working
+        self.failed = failed
+        self.update = update
+        self.goBack = goBack
+        self.card = card
+        self.setUp = setUp
+        self.missing = missing
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AgentProgram: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAgentProgram: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AgentProgram {
+        return
+            try AgentProgram(
+                agent: FfiConverterTypeChatAgent.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                line: FfiConverterString.read(from: &buf), 
+                status: FfiConverterOptionString.read(from: &buf), 
+                working: FfiConverterBool.read(from: &buf), 
+                failed: FfiConverterBool.read(from: &buf), 
+                update: FfiConverterOptionString.read(from: &buf), 
+                goBack: FfiConverterOptionString.read(from: &buf), 
+                card: FfiConverterOptionString.read(from: &buf), 
+                setUp: FfiConverterBool.read(from: &buf), 
+                missing: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AgentProgram, into buf: inout [UInt8]) {
+        FfiConverterTypeChatAgent.write(value.agent, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.line, into: &buf)
+        FfiConverterOptionString.write(value.status, into: &buf)
+        FfiConverterBool.write(value.working, into: &buf)
+        FfiConverterBool.write(value.failed, into: &buf)
+        FfiConverterOptionString.write(value.update, into: &buf)
+        FfiConverterOptionString.write(value.goBack, into: &buf)
+        FfiConverterOptionString.write(value.card, into: &buf)
+        FfiConverterBool.write(value.setUp, into: &buf)
+        FfiConverterBool.write(value.missing, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentProgram_lift(_ buf: RustBuffer) throws -> AgentProgram {
+    return try FfiConverterTypeAgentProgram.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAgentProgram_lower(_ value: AgentProgram) -> RustBuffer {
+    return FfiConverterTypeAgentProgram.lower(value)
 }
 
 
@@ -6146,6 +6317,10 @@ public struct AgentsView: Equatable, Hashable {
      * What runs local models here.
      */
     public var pi: BundledPi?
+    /**
+     * Which version of each CLI chats run, and its updates.
+     */
+    public var programs: [AgentProgram]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6158,11 +6333,15 @@ public struct AgentsView: Equatable, Hashable {
          */logins: [LoginRow], 
         /**
          * What runs local models here.
-         */pi: BundledPi?) {
+         */pi: BundledPi?, 
+        /**
+         * Which version of each CLI chats run, and its updates.
+         */programs: [AgentProgram]) {
         self.accounts = accounts
         self.clis = clis
         self.logins = logins
         self.pi = pi
+        self.programs = programs
     }
 
     
@@ -6184,7 +6363,8 @@ public struct FfiConverterTypeAgentsView: FfiConverterRustBuffer {
                 accounts: FfiConverterSequenceTypeAgentAccount.read(from: &buf), 
                 clis: FfiConverterSequenceTypeCliRow.read(from: &buf), 
                 logins: FfiConverterSequenceTypeLoginRow.read(from: &buf), 
-                pi: FfiConverterOptionTypeBundledPi.read(from: &buf)
+                pi: FfiConverterOptionTypeBundledPi.read(from: &buf), 
+                programs: FfiConverterSequenceTypeAgentProgram.read(from: &buf)
         )
     }
 
@@ -6193,6 +6373,7 @@ public struct FfiConverterTypeAgentsView: FfiConverterRustBuffer {
         FfiConverterSequenceTypeCliRow.write(value.clis, into: &buf)
         FfiConverterSequenceTypeLoginRow.write(value.logins, into: &buf)
         FfiConverterOptionTypeBundledPi.write(value.pi, into: &buf)
+        FfiConverterSequenceTypeAgentProgram.write(value.programs, into: &buf)
     }
 }
 
@@ -7985,6 +8166,12 @@ public struct DeviceDetails: Equatable, Hashable {
      * Its search service. An older peer has none to set up.
      */
     public var webSearch: WebSearchView?
+    /**
+     * Which version of each CLI its chats run, and their updates. An older
+     * peer sends none; the device looking fills in that Aitvaras there
+     * has to be updated first.
+     */
+    public var programs: [AgentProgram]?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8020,7 +8207,12 @@ public struct DeviceDetails: Equatable, Hashable {
          */modelServers: [ModelServerRow] = [], 
         /**
          * Its search service. An older peer has none to set up.
-         */webSearch: WebSearchView? = nil) {
+         */webSearch: WebSearchView? = nil, 
+        /**
+         * Which version of each CLI its chats run, and their updates. An older
+         * peer sends none; the device looking fills in that Aitvaras there
+         * has to be updated first.
+         */programs: [AgentProgram]? = nil) {
         self.name = name
         self.appVersion = appVersion
         self.update = update
@@ -8035,6 +8227,7 @@ public struct DeviceDetails: Equatable, Hashable {
         self.pi = pi
         self.modelServers = modelServers
         self.webSearch = webSearch
+        self.programs = programs
     }
 
     
@@ -8066,7 +8259,8 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
                 network: FfiConverterOptionTypeNetworkView.read(from: &buf), 
                 pi: FfiConverterOptionTypeBundledPi.read(from: &buf), 
                 modelServers: FfiConverterSequenceTypeModelServerRow.read(from: &buf), 
-                webSearch: FfiConverterOptionTypeWebSearchView.read(from: &buf)
+                webSearch: FfiConverterOptionTypeWebSearchView.read(from: &buf), 
+                programs: FfiConverterOptionSequenceTypeAgentProgram.read(from: &buf)
         )
     }
 
@@ -8085,6 +8279,7 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
         FfiConverterOptionTypeBundledPi.write(value.pi, into: &buf)
         FfiConverterSequenceTypeModelServerRow.write(value.modelServers, into: &buf)
         FfiConverterOptionTypeWebSearchView.write(value.webSearch, into: &buf)
+        FfiConverterOptionSequenceTypeAgentProgram.write(value.programs, into: &buf)
     }
 }
 
@@ -25398,6 +25593,30 @@ fileprivate struct FfiConverterOptionTypeUpdateStep: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionSequenceTypeAgentProgram: FfiConverterRustBuffer {
+    typealias SwiftType = [AgentProgram]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeAgentProgram.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeAgentProgram.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionSequenceTypeModelServerRow: FfiConverterRustBuffer {
     typealias SwiftType = [ModelServerRow]?
 
@@ -25664,6 +25883,31 @@ fileprivate struct FfiConverterSequenceTypeAgentAccount: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeAgentAccount.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeAgentProgram: FfiConverterRustBuffer {
+    typealias SwiftType = [AgentProgram]
+
+    public static func write(_ value: [AgentProgram], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAgentProgram.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AgentProgram] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AgentProgram]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAgentProgram.read(from: &buf))
         }
         return seq
     }

@@ -108,7 +108,6 @@ fun AgentRows(session: Session, device: PairedDevice) {
     for (login in details.logins) Box(Modifier.padding(bottom = T.Space.xl)) { SignInCard(session, device, signIns, login) }
     options?.let { account ->
         Sheet(account.title, { options = null }) {
-            account.version?.let { AskText("Version $it", Modifier.padding(start = 10.dp, end = 10.dp, bottom = T.Space.sm)) }
             MenuRow("Rename", R.drawable.sym_edit) {
                 options = null
                 renaming = account
@@ -155,11 +154,14 @@ private fun AddAgent(session: Session, device: PairedDevice, close: () -> Unit) 
     var name by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     val cli = details.clis.firstOrNull { it.cli == agent.cli }
+    val program = details.programs.orEmpty().firstOrNull { it.agent == agent }
     val needsName = details.accounts.any { it.agent == agent }
     Sheet("Add an agent on ${device.row.name}", close) {
         Segments(listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX).map { Option(it, it.title) }, agent) { agent = it }
         Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
-            if (cli?.state == SignInState.MISSING) {
+            if (cli?.state == SignInState.MISSING && program?.offersInstall == true) {
+                AgentInstall(session, device, program)
+            } else if (cli?.state == SignInState.MISSING) {
                 Text("${agent.title} isn't installed on ${device.row.name}. Install it there, then come back.", color = T.Color.Text.secondary(), style = TypeRole.Body.style())
                 details.tools.firstOrNull { it.name == cli.title }?.install?.let { command ->
                     SelectionContainer { Text(command, color = T.Color.Text.primary(), style = TypeRole.Footnote.style().copy(fontFamily = FontFamily.Monospace)) }

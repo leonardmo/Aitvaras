@@ -5707,6 +5707,89 @@ impl Releases {
     }
 }
 
+/// A device with no CLI but the copies of Aitvaras.
+#[derive(Debug)]
+struct OnlyCopies(Arc<aitvaras_models::copies::Copies>);
+
+#[async_trait]
+impl LoginRunner for OnlyCopies {
+    fn installed(&self, cli: LoginCli) -> bool {
+        cli == LoginCli::ClaudeCode
+            && self
+                .0
+                .program(aitvaras_models::copies::Cli::Claude)
+                .is_some()
+    }
+    async fn sign_out(&self, _: LoginCli, _: Option<&str>) -> SignOut {
+        SignOut::Done
+    }
+    fn command(&self, _: LoginCli, _: Option<&str>, _: PathBuf) -> Result<LoginCommand, String> {
+        Err("no sign-in here".into())
+    }
+    async fn check(&self, cli: LoginCli, _: Option<&str>) -> aitvaras_viewmodels::Checked {
+        if self.installed(cli) {
+            aitvaras_viewmodels::SignInState::SignedOut.into()
+        } else {
+            aitvaras_viewmodels::SignInState::Missing.into()
+        }
+    }
+}
+
+/// A server without Claude Code gets Aitvaras's own copy from the Mac, and
+/// is then no longer said to miss it: the user can go on with Add.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_cli_is_installed_from_the_mac() {
+    let releases = Releases::new().await;
+    releases.release("1.0.0", b"one");
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let server = peer_with(
+        &net,
+        1,
+        true,
+        Some(Arc::new(OnlyCopies(releases.copies.clone()))),
+        window,
+        Arc::new(Info("server")),
+        Vec::new(),
+        Intercept::Copies(releases.copies.clone()),
+    )
+    .await;
+    let mac = peer(&net, 2, false, None, window).await;
+    mac.core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let page = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, _told) = mpsc::unbounded_channel();
+    let feed = DeviceFeed {
+        details: page.clone(),
+        tx,
+    };
+    let _page = remote.subscribe_device(Arc::new(feed));
+    let row = || {
+        let page = page.lock().unwrap();
+        let programs = page.as_ref()?.programs.clone()?;
+        programs
+            .into_iter()
+            .find(|row| row.agent == ChatAgent::ClaudeCode)
+    };
+    eventually("the page offers to install it", || {
+        row().is_some_and(|row| row.missing && row.update.as_deref() == Some("Install"))
+    })
+    .await;
+    let card = remote
+        .update_agent(ChatAgent::ClaudeCode, aitvaras_viewmodels::UpdateTo::Newest)
+        .await
+        .unwrap();
+    remote.approve(&card, false).await.unwrap();
+    eventually("it is no longer missing", || {
+        row().is_some_and(|row| !row.missing && row.line == "Version 1.0.0. Aitvaras's own copy.")
+    })
+    .await;
+}
+
 /// A server's Claude Code is updated from the Mac (D37): asking makes a
 /// card there and nothing else; the update runs after a paired device
 /// approved it; a refused one changes nothing.

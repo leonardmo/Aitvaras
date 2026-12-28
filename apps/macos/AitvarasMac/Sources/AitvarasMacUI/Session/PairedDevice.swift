@@ -272,6 +272,20 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func lookForVersions() async throws {
+        switch self {
+        case .mac(let c): _ = try await c.agentCopies(look: true)
+        case .device(let r): _ = try await r.agentCopies(look: true)
+        }
+    }
+
+    func updateAgent(_ agent: ChatAgent, to version: UpdateTo) async throws {
+        switch self {
+        case .mac(let c): try await c.updateAgent(agent: agent, to: version)
+        case .device(let r): _ = try await r.updateAgent(agent: agent, to: version)
+        }
+    }
+
     func cancelLogin(_ login: String) async throws {
         switch self {
         case .mac(let c): try await c.cancelLogin(login: login)

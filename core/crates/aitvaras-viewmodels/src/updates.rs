@@ -123,6 +123,8 @@ pub struct Updates {
     copies: Arc<Copies>,
     /// Set once the launcher exists; without it nothing is updated.
     trial: OnceLock<Arc<dyn Trial>>,
+    /// Told once chats use another version.
+    switched: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl std::fmt::Debug for Updates {
@@ -136,11 +138,16 @@ impl Updates {
         Arc::new(Updates {
             copies,
             trial: OnceLock::new(),
+            switched: OnceLock::new(),
         })
     }
 
     pub(crate) fn tested_by(&self, trial: Arc<dyn Trial>) {
         let _ = self.trial.set(trial);
+    }
+
+    pub(crate) fn then(&self, switched: impl Fn() + Send + Sync + 'static) {
+        let _ = self.switched.set(Box::new(switched));
     }
 
     pub(crate) fn copies(&self) -> &Arc<Copies> {
@@ -190,6 +197,9 @@ impl Updates {
             UpdateTo::Newest => self.copies.update(cli, trial.as_ref()).await?,
             UpdateTo::Previous => self.copies.go_back(cli, trial.as_ref()).await?,
         };
+        if let Some(switched) = self.switched.get() {
+            switched();
+        }
         Ok(format!(
             "{} is version {version} now. Chats use it from their next message.",
             cli.title()

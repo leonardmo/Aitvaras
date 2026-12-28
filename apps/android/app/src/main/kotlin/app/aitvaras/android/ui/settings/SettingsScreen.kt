@@ -309,6 +309,7 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
         item(key = "state") { DeviceState(device) }
         registry(device.settings.rows.filter { it.id == DEVICE_NAME }, online) { row, json -> session.act { device.core.setSetting(row.id, json) } }
         if (device.takesChats) item(key = "agents") { AgentRows(session, device) }
+        if (device.takesChats) item(key = "agent versions") { AgentVersions(session, device) }
         if (device.takesChats) item(key = "model servers") { ModelServers(session, device) }
         if (device.takesChats) item(key = "web search") { WebSearch(session, device) }
         val access = device.details?.access.orEmpty()

@@ -18,6 +18,11 @@ Notable changes per release. The format follows
 - **Local models in chats:** pick a model of your own model server, such as
   Ollama, in a chat's Model chip. **Pi** runs it; it comes with Aitvaras on the
   Mac and the server, and the Agents page shows its version and its licenses.
+- **Agent versions:** a device's page shows which Claude Code and Codex its chats
+  run and whether a newer one is there. Update gets Aitvaras's own copy from the
+  maker, checks it and tests it before new chats use it; running chats stay on
+  theirs. You can go back to the version before, install a missing one from Add
+  Agent, and do all of it for a paired device after approving its card.
 - **Android app:** chats, approvals, memory, projects and settings of your
   devices on the phone. Agents run on a Mac or a server, not on the phone.
   It stays connected in the background, so a chat that needs you can say so.

@@ -147,6 +147,7 @@ struct ThisMacPage: View {
             RegistryGroups(model: session.settings, rows: rows.filter { $0.id == SettingIds.name })
             UpdateSection(updates: session.updates)
             AgentsGroup(session: session, place: .mac)
+            AgentVersionsGroup(session: session, place: .mac)
             ModelServersGroup(session: session, place: .mac)
             WebSearchGroup(session: session, place: .mac)
             AccessGroup(session: session, place: .mac, rows: access) { Task { await reload() } }
@@ -383,6 +384,7 @@ struct DevicePage: View {
             if device.isOnline, let details = device.details {
                 if details.mayUse {
                     AgentsGroup(session: session, place: .device(device.id))
+                    AgentVersionsGroup(session: session, place: .device(device.id))
                     ModelServersGroup(session: session, place: .device(device.id))
                     WebSearchGroup(session: session, place: .device(device.id))
                 }
