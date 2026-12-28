@@ -124,6 +124,8 @@ pub struct AgentsView {
     pub logins: Vec<LoginRow>,
     /// What runs local models here.
     pub pi: Option<BundledPi>,
+    /// Which version of each CLI chats run, and its updates.
+    pub programs: Vec<crate::AgentProgram>,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]

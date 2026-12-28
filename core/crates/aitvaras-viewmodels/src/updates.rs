@@ -83,6 +83,28 @@ pub struct AgentCopy {
     /// set then, and no update is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_offered: Option<String>,
+    /// `failed` is about going back, not about an update.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub back_failed: bool,
+    /// How many CLIs still run another version than the own copy in use.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = 0))]
+    pub others: u32,
+    /// The source didn't answer when it was last asked.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub unanswered: bool,
+}
+
+/// Resolves when a copy's state changed; never where there are none.
+pub(crate) async fn changed(copies: &mut Option<tokio::sync::watch::Receiver<u64>>) {
+    if let Some(copies) = copies
+        && copies.changed().await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
 }
 
 pub(crate) fn cli_of(agent: ChatAgent) -> Option<Cli> {
@@ -105,6 +127,8 @@ pub struct Updates {
     copies: Arc<Copies>,
     /// Set once the launcher exists; without it nothing is updated.
     trial: OnceLock<Arc<dyn Trial>>,
+    /// Told once chats use another version.
+    switched: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl std::fmt::Debug for Updates {
@@ -118,11 +142,16 @@ impl Updates {
         Arc::new(Updates {
             copies,
             trial: OnceLock::new(),
+            switched: OnceLock::new(),
         })
     }
 
     pub(crate) fn tested_by(&self, trial: Arc<dyn Trial>) {
         let _ = self.trial.set(trial);
+    }
+
+    pub(crate) fn then(&self, switched: impl Fn() + Send + Sync + 'static) {
+        let _ = self.switched.set(Box::new(switched));
     }
 
     pub(crate) fn copies(&self) -> &Arc<Copies> {
@@ -154,7 +183,10 @@ impl Updates {
                 newest: state.newest.map(|version| version.to_string()),
                 step: state.running.map(UpdateStep::from),
                 failed: state.failed,
+                back_failed: state.back_failed,
                 not_offered: state.not_offered,
+                others: state.others,
+                unanswered: state.unanswered,
             });
         }
         list
@@ -170,6 +202,9 @@ impl Updates {
             UpdateTo::Newest => self.copies.update(cli, trial.as_ref()).await?,
             UpdateTo::Previous => self.copies.go_back(cli, trial.as_ref()).await?,
         };
+        if let Some(switched) = self.switched.get() {
+            switched();
+        }
         Ok(format!(
             "{} is version {version} now. Chats use it from their next message.",
             cli.title()
@@ -229,6 +264,12 @@ impl UpdateInput {
         let cli = Cli::ALL.into_iter().find(|cli| cli.name() == input.cli)?;
         Some((cli, input.to))
     }
+}
+
+/// What a card's call, as the card shows it, asks for.
+pub(crate) fn asked(detail: &str) -> Option<(ChatAgent, UpdateTo)> {
+    let (cli, to) = UpdateInput::read(&serde_json::from_str(detail).ok()?)?;
+    Some((agent_of(cli), to))
 }
 
 pub(crate) fn input(cli: Cli, to: UpdateTo) -> serde_json::Value {

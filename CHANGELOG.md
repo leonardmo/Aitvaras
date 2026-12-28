@@ -7,6 +7,14 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Agent versions:** a device's page shows which Claude Code and Codex its chats
+  run and whether a newer one is there. Update gets Aitvaras's own copy from the
+  maker, checks it and tests it before new chats use it; running chats stay on
+  theirs. You can go back to the version before, install a missing one from Add
+  Agent, and do all of it for a paired device after approving its card.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

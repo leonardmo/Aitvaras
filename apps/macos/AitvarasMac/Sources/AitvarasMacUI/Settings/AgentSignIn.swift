@@ -172,7 +172,7 @@ struct AccountRow<Options: View, Approval: View>: View {
     }
 }
 
-private struct ProblemLine: View {
+struct ProblemLine: View {
     let text: String
 
     var body: some View {

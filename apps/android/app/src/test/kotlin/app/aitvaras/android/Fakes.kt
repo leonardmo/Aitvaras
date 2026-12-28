@@ -10,6 +10,7 @@ import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_ffi.ScreenSubscription
 import uniffi.aitvaras_ffi.WindowScreenSubscription
 import uniffi.aitvaras_viewmodels.ActivityListener
+import uniffi.aitvaras_viewmodels.AgentCopy
 import uniffi.aitvaras_viewmodels.ApprovalsListener
 import uniffi.aitvaras_viewmodels.AttachmentKind
 import uniffi.aitvaras_viewmodels.AttachmentView
@@ -31,6 +32,7 @@ import uniffi.aitvaras_viewmodels.NewChatDefaultsView
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.SettingsListener
+import uniffi.aitvaras_viewmodels.UpdateTo
 import uniffi.aitvaras_viewmodels.WindowRequest
 
 /** Ends quietly: without a core, the real one throws into whichever test runs next. */
@@ -79,7 +81,14 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     val subchats = mutableMapOf<String, SubchatsListener>()
     override fun subscribeSubchats(parentId: String, listener: SubchatsListener) = SilentSubscription().also { subchats[parentId] = listener }
     override fun subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow()
-    override fun subscribeApprovals(listener: ApprovalsListener) = SilentSubscription()
+    var approvals: ApprovalsListener? = null
+    override fun subscribeApprovals(listener: ApprovalsListener) = SilentSubscription().also { approvals = listener }
+
+    /** Each update asked for, and how often the page looked for new versions. */
+    val updates = mutableListOf<Pair<ChatAgent, UpdateTo>>()
+    var looks = 0
+    override suspend fun updateAgent(agent: ChatAgent, to: UpdateTo) = "card".also { updates += agent to to }
+    override suspend fun agentCopies(look: Boolean): List<AgentCopy> = emptyList<AgentCopy>().also { if (look) looks++ }
     override fun subscribeChats(listener: ChatsListener) = SilentSubscription().also { chats = listener }
     override fun subscribeDevice(listener: DeviceListener) = SilentSubscription().also { details = listener }
     override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription().also { projects = listener }
