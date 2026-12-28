@@ -14540,17 +14540,21 @@ data class ProposalLineView (
     var `changes`: List<ProposalChangeView>
     , 
     /**
-     * The user turned it down, all of it or a server in it, and the agent
-     * hasn't made it again since: the row shows in the chat, with Allow
+     * It was turned down, all of it or a server in it, and the agent hasn't made it again since: the row shows in the chat, with Allow
      * Again until the user picked it.
      */
     var `turnedDown`: kotlin.Boolean = false 
     , 
     /**
      * This call wasn't the one that made it: it was refused, because the
-     * user had turned the proposal down before.
+     * proposal had been turned down before.
      */
     var `refused`: kotlin.Boolean = false 
+    , 
+    /**
+     * The agent of the chat's parent turned it down, not the user.
+     */
+    var `byParent`: kotlin.Boolean = false 
     
 ){
     
@@ -14574,6 +14578,7 @@ public object FfiConverterTypeProposalLineView: FfiConverterRustBuffer<ProposalL
             FfiConverterSequenceTypeProposalChangeView.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -14584,7 +14589,8 @@ public object FfiConverterTypeProposalLineView: FfiConverterRustBuffer<ProposalL
             FfiConverterBoolean.allocationSize(value.`mayRepeat`) +
             FfiConverterSequenceTypeProposalChangeView.allocationSize(value.`changes`) +
             FfiConverterBoolean.allocationSize(value.`turnedDown`) +
-            FfiConverterBoolean.allocationSize(value.`refused`)
+            FfiConverterBoolean.allocationSize(value.`refused`) +
+            FfiConverterBoolean.allocationSize(value.`byParent`)
     )
 
     override fun write(value: ProposalLineView, buf: ByteBuffer) {
@@ -14595,6 +14601,7 @@ public object FfiConverterTypeProposalLineView: FfiConverterRustBuffer<ProposalL
             FfiConverterSequenceTypeProposalChangeView.write(value.`changes`, buf)
             FfiConverterBoolean.write(value.`turnedDown`, buf)
             FfiConverterBoolean.write(value.`refused`, buf)
+            FfiConverterBoolean.write(value.`byParent`, buf)
     }
 }
 
@@ -16207,6 +16214,12 @@ data class TurnActivity (
      * The running turn doesn't get on. An older peer sends none.
      */
     var `stuck`: TurnStuck? = null 
+    , 
+    /**
+     * Whether any of the turn's rows is among its details. Without one there
+     * is no Details button.
+     */
+    var `hasDetails`: kotlin.Boolean = true 
     
 ){
     
@@ -16243,6 +16256,7 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterOptionalString.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterOptionalTypeTurnStuck.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -16266,7 +16280,8 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterSequenceString.allocationSize(value.`alerts`) +
             FfiConverterOptionalString.allocationSize(value.`warned`) +
             FfiConverterUInt.allocationSize(value.`memories`) +
-            FfiConverterOptionalTypeTurnStuck.allocationSize(value.`stuck`)
+            FfiConverterOptionalTypeTurnStuck.allocationSize(value.`stuck`) +
+            FfiConverterBoolean.allocationSize(value.`hasDetails`)
     )
 
     override fun write(value: TurnActivity, buf: ByteBuffer) {
@@ -16290,6 +16305,7 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterOptionalString.write(value.`warned`, buf)
             FfiConverterUInt.write(value.`memories`, buf)
             FfiConverterOptionalTypeTurnStuck.write(value.`stuck`, buf)
+            FfiConverterBoolean.write(value.`hasDetails`, buf)
     }
 }
 

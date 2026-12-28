@@ -113,7 +113,9 @@ the cutoff stay. The activity log records how many entries were cleared.
 - **Not repeated, never a dead end:** a rejected proposal isn't made again in
   that chat until the user allows it.
   - The rejected proposal stays in the chat as one line, "You declined: …", with
-    **Allow Again**.
+    **Allow Again**. If the agent of the parent chat declined it, the line says
+    "The parent chat declined: …" instead, and the subchat's agent hears that
+    it wasn't the user. Allow Again is the user's there too.
   - An agent that sends it again gets no card. Its call shows "You rejected this
     earlier in this chat: …", also with Allow Again, and the agent is told that
     the user can allow it there.

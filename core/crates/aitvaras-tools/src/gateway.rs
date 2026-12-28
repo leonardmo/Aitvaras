@@ -1151,7 +1151,7 @@ mod tests {
                 .resolve(registration.token().expose())
                 .unwrap();
             let (ours, theirs) = tokio::io::duplex(1 << 16);
-            let session = Session::new(gateway.inner.clone(), launch);
+            let session = Session::new(gateway.inner.clone(), launch, CancellationToken::new());
             let (client, server) = tokio::join!(().serve(ours), serve_server(session, theirs));
             (registration, client.unwrap(), server.unwrap())
         };

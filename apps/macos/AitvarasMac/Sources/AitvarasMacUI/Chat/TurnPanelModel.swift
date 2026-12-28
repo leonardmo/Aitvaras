@@ -358,7 +358,7 @@ final class TurnPanelModel {
     }
 
     /// Whether there is anything to list.
-    var hasDetails: Bool { activity.calls > 0 || !activity.entries.isEmpty || activity.below > activity.first }
+    var hasDetails: Bool { activity.hasDetails }
     /// Where the tool bar starts.
     var toolBarTop: CGFloat {
         Self.headHeight + (activity.steps.isEmpty ? 0 : Self.progressHeight + stepsHeight)

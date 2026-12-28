@@ -8,6 +8,7 @@ use aitvaras_model::{
 };
 use aitvaras_store::chats::{self, NewChat};
 use aitvaras_store::proposals::{self, ChangeRequest, Decision, Scope, Status, Transport};
+use aitvaras_store::subchats::{self, Ask, AskKind};
 use aitvaras_store::{Store, StoreError, mcp, ops, settings};
 use serde_json::json;
 use uuid::Uuid;
@@ -788,4 +789,43 @@ fn a_model_server_is_added_by_approval_and_vouched_for_by_nobody() {
     let id = stage(&store, chat, "second", remove.collect()).unwrap();
     assert_eq!(decide(&store, id, 1, true).unwrap(), Decision::Approved);
     assert!(store.read(model_servers::list).unwrap().is_empty());
+}
+
+/// A no of the parent's agent isn't the user's, and the agent hears whose it
+/// was. Only the user lifts it.
+#[test]
+fn a_no_of_the_parent_is_not_the_users() {
+    let (_dir, store, chat) = fixture();
+    let id = stage(&store, chat, "first", changes()).unwrap();
+    let decline = || {
+        store
+            .write_blocking(move |ctx| {
+                subchats::open_ask(
+                    ctx,
+                    &Ask {
+                        ask: id,
+                        chat,
+                        other: ChatId(Uuid::from_u128(77)),
+                        kind: AskKind::Proposal,
+                        until_ms: None,
+                    },
+                )?;
+                proposals::decline(ctx, chat, id)
+            })
+            .unwrap()
+    };
+    assert!(decline());
+    let refused = stage(&store, chat, "second", changes()).unwrap_err();
+    assert!(matches!(refused, StoreError::TurnedDownByParent(of) if of == id));
+    let words = refused.to_string();
+    assert!(words.contains("not the user") && words.contains("Allow Again"));
+    assert!(words.ends_with(&format!("Proposal ID: {id}")));
+    store
+        .write_blocking(move |ctx| proposals::allow_again(ctx, id, 1))
+        .unwrap();
+    // The next one is the user's own no.
+    let again = stage(&store, chat, "third", changes()).unwrap();
+    assert_eq!(decide(&store, again, 1, false).unwrap(), Decision::Rejected);
+    let refused = stage(&store, chat, "fourth", changes()).unwrap_err();
+    assert!(matches!(refused, StoreError::TurnedDown(of) if of == again));
 }

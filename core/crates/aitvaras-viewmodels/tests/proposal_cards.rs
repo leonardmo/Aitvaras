@@ -9,8 +9,9 @@ use aitvaras_model::settings::id::APPEARANCE_MODE;
 use aitvaras_model::{ChatId, ProjectId, Provenance, Trigger};
 use aitvaras_store::StoreError;
 use aitvaras_store::proposals::{self, ChangeRequest};
+use aitvaras_store::subchats::{self, Ask, AskKind};
 use aitvaras_viewmodels::proposals::{ProposalAnswer, ProposalLineView};
-use aitvaras_viewmodels::{ChatAgent, ChatState, TranscriptItem, WindowRequest};
+use aitvaras_viewmodels::{ChatAgent, ChatState, TranscriptItem, TurnPhase, WindowRequest};
 use common::chat::{ChatsMirror, Transcript, TranscriptMirror, open_chats};
 use serde_json::json;
 
@@ -220,4 +221,125 @@ async fn a_rejected_proposal_stays_as_a_line_that_can_allow_it_again() {
         .until(|| details(&mirror.window()) == [true, true, true, true])
         .await;
     core.shutdown().await;
+}
+
+/// The line says whose no it was, and a turn with nothing else to list has no
+/// details.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_with_only_a_declined_proposal_has_no_details() {
+    for by_parent in [false, true] {
+        let c = open_chats().await;
+        let core = &c.h.core;
+        let project = ProjectId::GENERAL.to_string();
+        let chat = core
+            .start_chat(&project, ChatAgent::ClaudeCode, "Use dark mode")
+            .await
+            .unwrap();
+        let mirror = TranscriptMirror::new();
+        let _sub = core
+            .subscribe_transcript(&chat, WindowRequest::Tail { rows: 50 }, mirror.clone())
+            .unwrap();
+        let agent = c.launcher.latest().await;
+        agent.emit(AgentEvent::TurnStarted {
+            origin: TurnOrigin::User,
+        });
+        let chat: ChatId = chat.parse().unwrap();
+        let id = core
+            .store()
+            .write(move |ctx| {
+                let provenance = Provenance {
+                    chat: Some(chat),
+                    input: Some("turn".into()),
+                    trigger: Trigger::Agent,
+                    ..Provenance::default()
+                };
+                let change = ChangeRequest::Setting {
+                    setting: APPEARANCE_MODE.into(),
+                    value: json!("dark"),
+                    project: None,
+                };
+                proposals::stage(ctx, chat, ProjectId::GENERAL, provenance, vec![change])
+            })
+            .await
+            .unwrap();
+        agent.emit(AgentEvent::ToolStarted {
+            call: "c1".into(),
+            name: PROPOSE.into(),
+            input: json!({"changes": []}),
+        });
+        agent.emit(AgentEvent::ToolFinished {
+            call: "c1".into(),
+            status: ToolStatus::Succeeded,
+            output: format!("Proposal ID: {id}").into(),
+        });
+        agent.emit(AgentEvent::TurnEnded {
+            inputs: Vec::new(),
+            outcome: TurnOutcome::Completed,
+            without_answer: false,
+            fork_point: None,
+        });
+        let has_details = || {
+            let rows = mirror.window().rows;
+            let activity = rows.into_iter().find_map(|row| row.activity);
+            activity
+                .filter(|activity| activity.phase == TurnPhase::Finished)
+                .map(|activity| activity.has_details)
+        };
+        // While it waits, the call is a detail.
+        mirror
+            .deliveries
+            .until(|| has_details() == Some(true))
+            .await;
+
+        if by_parent {
+            let decline = core.store().write(move |ctx| {
+                let ask = Ask {
+                    ask: id,
+                    chat,
+                    other: ChatId(uuid::Uuid::from_u128(77)),
+                    kind: AskKind::Proposal,
+                    until_ms: None,
+                };
+                subchats::open_ask(ctx, &ask)?;
+                proposals::decline(ctx, chat, id)
+            });
+            assert!(decline.await.unwrap());
+        } else {
+            core.decide_proposal(&id.to_string(), 1, false, Vec::new())
+                .await
+                .unwrap();
+        }
+        mirror
+            .deliveries
+            .until(|| has_details() == Some(false))
+            .await;
+        let window = mirror.window();
+        assert_eq!(details(&window), [false]);
+        let line = lines(&window)[0].clone().unwrap();
+        assert_eq!((line.turned_down, line.by_parent), (true, by_parent));
+
+        // Allowed and made again, the old line is a detail like the rest.
+        core.store()
+            .write(move |ctx| {
+                proposals::allow_again(ctx, id, 1)?;
+                let provenance = Provenance {
+                    chat: Some(chat),
+                    input: Some("next".into()),
+                    trigger: Trigger::Agent,
+                    ..Provenance::default()
+                };
+                let change = ChangeRequest::Setting {
+                    setting: APPEARANCE_MODE.into(),
+                    value: json!("dark"),
+                    project: None,
+                };
+                proposals::stage(ctx, chat, ProjectId::GENERAL, provenance, vec![change])
+            })
+            .await
+            .unwrap();
+        mirror
+            .deliveries
+            .until(|| has_details() == Some(true))
+            .await;
+    }
 }

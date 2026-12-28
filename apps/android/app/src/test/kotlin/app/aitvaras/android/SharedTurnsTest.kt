@@ -93,12 +93,13 @@ class SharedTurnsTest {
             val rows = case.getJSONArray("rows").map { row ->
                 row as JSONObject
                 val seq = row.getLong("seq").toULong()
-                val turn = row.optJSONObject("activity")?.let { activity(first = it.optLong("first", seq.toLong()).toULong(), below = it.getLong("below").toULong()) }
+                val turn = row.optJSONObject("activity")?.let { activity(first = it.optLong("first", seq.toLong()).toULong(), below = it.getLong("below").toULong()).copy(hasDetails = it.optBoolean("hasDetails", true)) }
                 TranscriptRow(seq, item(row.getString("item")), grouped = row.optBoolean("grouped"), details = row.optBoolean("details"), activity = turn)
             }
             val placed = place(rows, case.optJSONArray("open").map { (it as Int).toULong() }.toSet())
             val shown = placed.map { if (it is Placed.Panel) "turn ${it.turn}" else "${it.seq}" }
             assertEquals(name, case.getJSONArray("shown").map { it as String }, shown)
+            if (case.has("details")) assertEquals(name, case.getJSONArray("details").map { (it as Int).toULong() }, rows.filter { it.activity?.hasDetails == true }.map { it.seq })
             val waiting = placed.count { it is Placed.Row && it.row.item.waits }
             assertEquals(name, case.optJSONArray("waiting").map { it as String? }, List(waiting) { cardCount(it, waiting) })
         }

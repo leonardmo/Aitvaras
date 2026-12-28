@@ -26,7 +26,6 @@ import app.aitvaras.android.R
 import app.aitvaras.android.session.Fact
 import app.aitvaras.android.session.TurnFacts
 import app.aitvaras.android.session.TurnWords
-import app.aitvaras.android.session.hasDetails
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.StateDot
