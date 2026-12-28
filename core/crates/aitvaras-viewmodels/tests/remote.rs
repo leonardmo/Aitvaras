@@ -6247,7 +6247,8 @@ async fn an_outdated_cli_is_shown_once_per_version_unless_it_is_too_old() {
     let card = async |version: &str| {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
         loop {
-            let _ = remote.list_folder(None, false).await;
+            // The next round of status reports.
+            mac.core.look_for_devices().await;
             let card = remote.outdated_agent(claude).await.unwrap();
             if let Some(card) = card.filter(|card| card.version == version) {
                 return card;
@@ -6301,10 +6302,10 @@ async fn an_outdated_cli_is_shown_once_per_version_unless_it_is_too_old() {
         .unwrap();
     // The next status report, which doesn't say so, takes nothing back.
     offers(&server, "0.0.1", &[("big-1", "big"), ("small-1", "")]).await;
-    offers(&mac, "901.0.0", &[("big-2", "big"), ("big-3", "")]).await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while remote.agent_models(claude).len() != 2 {
-        let _ = remote.list_folder(None, false).await;
+        // The next round of status reports.
+        mac.core.look_for_devices().await;
         assert!(tokio::time::Instant::now() < deadline, "no report");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -6316,8 +6317,27 @@ async fn an_outdated_cli_is_shown_once_per_version_unless_it_is_too_old() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
+    // Every account runs the same CLI: a stale one doesn't make it old.
+    let two = |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+        aitvaras_store::accounts::add(ctx, "claude", "", "a1")?;
+        let work = aitvaras_store::accounts::add(ctx, "claude", "Work", "a2")?;
+        aitvaras_store::agent_models::save(ctx, "claude", "0.0.1", "[]")?;
+        aitvaras_store::agent_models::save(ctx, &work.id, "901.0.0", "[]")
+    };
+    mac.core.store().write(two).await.unwrap();
+    assert_eq!(mac.core.outdated_agent(claude).await.unwrap(), None);
+
     // Too old here: said without another device's word, and it stays.
-    offers(&mac, "0.0.1", &[]).await;
+    mac.core
+        .store()
+        .write(|ctx| {
+            for account in aitvaras_store::accounts::active(ctx.conn())? {
+                aitvaras_store::agent_models::save(ctx, &account.id, "0.0.1", "[]")?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
     let old = mac.core.outdated_agent(claude).await.unwrap().unwrap();
     assert!(old.stays, "{old:?}");
     mac.core

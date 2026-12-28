@@ -308,10 +308,11 @@ impl RemoteClient {
         // Held until the end: its page tells the same entry what is too old.
         let mut reports = lock(&self.reports);
         let before = reports.remove(&device).unwrap_or_default();
-        // Whether it is too old comes with the device's page.
-        let offered = |kind, needs| super::models::Offered {
+        // What is in use now comes with the device's page.
+        let offered = |kind, before: &super::models::Offered| super::models::Offered {
             version: super::models::received_version(&report.tools, kind),
-            needs,
+            in_use: before.in_use.clone(),
+            needs: before.needs.clone(),
             models: super::models::received(&report.tools, kind),
         };
         let agents = report
@@ -325,14 +326,8 @@ impl RemoteClient {
         let report = Report {
             os,
             agents,
-            claude: offered(
-                aitvaras_agents::AgentKind::Claude,
-                before.claude.needs.clone(),
-            ),
-            codex: offered(
-                aitvaras_agents::AgentKind::Codex,
-                before.codex.needs.clone(),
-            ),
+            claude: offered(aitvaras_agents::AgentKind::Claude, &before.claude),
+            codex: offered(aitvaras_agents::AgentKind::Codex, &before.codex),
         };
         let changed = report.claude != before.claude || report.codex != before.codex;
         reports.insert(device, report);
@@ -344,6 +339,9 @@ impl RemoteClient {
     pub(crate) fn remember_programs(&self, device: DeviceId, details: &crate::DeviceDetails) {
         let mut reports = lock(&self.reports);
         let report = reports.entry(device).or_default();
+        for offered in [&mut report.claude, &mut report.codex] {
+            (offered.in_use, offered.needs) = (None, None);
+        }
         for program in details.programs.iter().flatten() {
             let offered = match program.agent {
                 crate::ChatAgent::ClaudeCode => &mut report.claude,
@@ -356,9 +354,7 @@ impl RemoteClient {
                 )
             };
             offered.needs = numbers(program.needs.as_deref());
-            if let Some(version) = numbers(program.version.as_deref()) {
-                offered.version = Some(version);
-            }
+            offered.in_use = numbers(program.version.as_deref());
         }
     }
 

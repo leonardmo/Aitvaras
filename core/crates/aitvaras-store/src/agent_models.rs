@@ -158,6 +158,11 @@ impl AgentModels {
         if !self.tried.is_empty() {
             return Some(&self.tried);
         }
+        self.list_version()
+    }
+
+    /// The version the list came from.
+    pub fn list_version(&self) -> Option<&str> {
         let version = self.version.as_str();
         (!version.is_empty() && !version.starts_with(BEFORE)).then_some(version)
     }

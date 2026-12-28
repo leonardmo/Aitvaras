@@ -33,7 +33,7 @@ pub(crate) fn card(
     others: &[Offered],
 ) -> Option<OutdatedAgent> {
     let cli = aitvaras_chat::agent_title(agent.kind());
-    let version = dotted(here.version.as_ref()?);
+    let version = dotted(here.in_use.as_ref().or(here.version.as_ref())?);
     if let Some(needs) = &here.needs {
         return Some(OutdatedAgent {
             title: format!("{cli} on {device} is too old"),
@@ -76,6 +76,7 @@ mod tests {
         Offered {
             version: aitvaras_agents::models::version_numbers(version),
             needs: None,
+            in_use: None,
             models: newest
                 .iter()
                 .map(|name| ModelInfo {
@@ -111,6 +112,15 @@ mod tests {
         assert_eq!((said.version.as_str(), said.stays), ("1.0.0", false));
         assert_eq!(say(&new, std::slice::from_ref(&old)), None);
         assert_eq!(say(&old, &[]), None);
+        let updated = Offered {
+            in_use: new.version.clone(),
+            ..old
+        };
+        assert_eq!(
+            say(&updated, std::slice::from_ref(&new)),
+            None,
+            "its list is old"
+        );
         assert_eq!(say(&Offered::default(), &[new]), None, "no version known");
     }
 

@@ -4429,7 +4429,11 @@ async move {
             .as_deref()
             .and_then(|version| aitvaras_agents::probe::too_old(kind, version));
         Ok(crate::remote::models::Offered {
-            version: version.as_deref().and_then(numbers),
+            version: stored
+                .as_ref()
+                .and_then(|stored| stored.list_version())
+                .and_then(numbers),
+            in_use: version.as_deref().and_then(numbers),
             needs: needs.as_deref().and_then(numbers),
             models: stored
                 .and_then(|stored| serde_json::from_str(&stored.models).ok())
