@@ -321,14 +321,14 @@ async fn the_mac_signs_claude_code_in_on_the_server_without_typing_there() {
         .await
         .expect("browser");
     browser
-        .write_all(b"GET /callback?code=c0de&state=st4te HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .write_all(b"GET /callback?code=c0de-of-this-test&state=st4te HTTP/1.1\r\nHost: localhost\r\n\r\n")
         .await
         .expect("get");
     let mut page = String::new();
     browser.read_to_string(&mut page).await.expect("page");
     assert!(page.starts_with("HTTP/1.1 200"), "{page}");
     let relayed = cli_task.await.expect("cli");
-    assert!(relayed.starts_with("GET /callback?code=c0de&state=st4te "));
+    assert!(relayed.starts_with("GET /callback?code=c0de-of-this-test&state=st4te "));
 
     until(&mut rx, || {
         details.lock().expect("lock").as_ref().is_some_and(|d| {
@@ -342,7 +342,7 @@ async fn the_mac_signs_claude_code_in_on_the_server_without_typing_there() {
     // Nothing in the server's log carries the code, the state or the link.
     std::thread::sleep(Duration::from_millis(200));
     let log = server.log();
-    for secret in ["c0de", "st4te", "redirect_uri", "claude.invalid"] {
+    for secret in ["c0de-of-this-test", "st4te", "redirect_uri", "claude.invalid"] {
         assert!(!log.contains(secret), "{secret} in the server log:\n{log}");
     }
 }
