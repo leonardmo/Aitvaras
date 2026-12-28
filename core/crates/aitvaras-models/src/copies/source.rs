@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
+use super::signature::MAX_SIGNATURE;
 use super::{ReleaseKey, UpdateError, Version};
 use crate::installed::{DownloadError, Downloader, Sha256Hex};
 
@@ -39,8 +40,8 @@ pub trait Source: Send + Sync {
 /// No program is larger. Today's is about a third of this.
 const MAX_PROGRAM: u64 = 1_000_000_000;
 const MAX_VERSION: usize = 64;
-const MAX_MANIFEST: usize = 64 * 1024;
-const MAX_SIGNATURE: usize = 16 * 1024;
+/// Today's has 2 KB.
+const MAX_MANIFEST: usize = 16 * 1024;
 
 fn unreached(error: DownloadError) -> UpdateError {
     UpdateError::Source(error.to_string())
