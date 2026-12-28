@@ -156,8 +156,8 @@ public final class AppController: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Where this app keeps its data: separate from the frozen app's, so both
-/// run side by side. `AITVARAS_STATE_DIR` moves it (isolated profiles).
+/// Where this app keeps its data. `AITVARAS_STATE_DIR` moves it (isolated
+/// profiles).
 enum StateDirectory {
     static func resolve() throws -> URL {
         let directory: URL
@@ -166,7 +166,7 @@ enum StateDirectory {
         } else {
             directory = try FileManager.default
                 .url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                .appendingPathComponent("Aitvaras Next", isDirectory: true)
+                .appendingPathComponent("Aitvaras", isDirectory: true)
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory

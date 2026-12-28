@@ -1,8 +1,7 @@
-# Mac app (new) rules
+# Mac app rules
 
-The rewrite's Mac app (D3). It runs next to the frozen Swift app as
-"Aitvaras" (`app.aitvaras.next`, state in
-`~/Library/Application Support/Aitvaras Next`, the folder keeps the app's earlier name).
+The Mac app (D3): `app.aitvaras.mac`, state in
+`~/Library/Application Support/Aitvaras`.
 
 ## Layout
 

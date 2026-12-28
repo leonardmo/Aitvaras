@@ -183,7 +183,7 @@ make_app() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Aitvaras</string>
-<key>CFBundleIdentifier</key><string>app.aitvaras.next</string>
+<key>CFBundleIdentifier</key><string>app.aitvaras.mac</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$2</string>
 <key>CFBundleVersion</key><string>$3</string>
@@ -192,7 +192,7 @@ make_app() {
 <key>AitvarasQuitsOnSIGTERM</key><true/>
 </dict></plist>
 EOF
-    sed -e 's/Aitvaras/Helper/; s/app.aitvaras.next/app.aitvaras.next.helper/' "$app/Contents/Info.plist" \
+    sed -e 's/Aitvaras/Helper/; s/app.aitvaras.mac/app.aitvaras.mac.helper/' "$app/Contents/Info.plist" \
         > "$app/Contents/Helpers/Helper.app/Contents/Info.plist"
     cp "$work/bin" "$app/Contents/MacOS/Aitvaras"
     cp "$work/bin" "$app/Contents/MacOS/aitvaras-mcp"
@@ -334,54 +334,11 @@ run_install "$kc_a" ALLOW_OLDER=1
 [ "$status" = 0 ] && [ "$(installed_build)" = 1.3.0.4 ] || { echo "$out" >&2; fail "ALLOW_OLDER=1"; }
 ok "ALLOW_OLDER=1 installs it anyway"
 
-say "the copy from before the rename (Aitvaras Next.app)"
-old_named="$apps/Aitvaras Next.app"
-# An older checkout over a newer copy under the old name: refused like any other.
-install_old 1.3.0.9
-mv "$installed" "$old_named"
-make_app "$work/new" 1.3.0 1.3.0.4 "$key"
-run_install "$kc_a"
-[ "$status" != 0 ] && grep -q "older than the installed 1.3.0.9" <<< "$out" \
-    && [ -d "$old_named" ] && [ ! -e "$installed" ] && [ "$(state "$kc_a")" = locked ] \
-    || { echo "$out" >&2; fail "an older version replaced the copy under the old name"; }
-ok "the old-name copy's version counts"
-run_install "$kc_a" MAC_SIGNING_CERT_SHA1="$cert_b"
-[ "$status" != 0 ] && grep -q "but the installed app is signed with" <<< "$out" && [ -d "$old_named" ] \
-    || { echo "$out" >&2; fail "another certificate replaced the copy under the old name"; }
-ok "the old-name copy's certificate counts"
-# A good upgrade: found without naming the certificate, its update key kept,
-# the running copy quit although its program is called Aitvaras (an update
-# in place keeps the old folder name), the old folder gone.
-install_old 1.2.3
-mv "$installed" "$old_named"
-rm -f "$work/quit"
-"$old_named/Contents/MacOS/Aitvaras" &
-old_pid=$!
-pids+=("$old_pid")
-sleep 0.5
-run_install "$kc_a"
-[ "$status" = 0 ] || { echo "$out" >&2; fail "upgrading from the old name failed"; }
-[ "$(installed_build)" = 1.3.0.4 ] || fail "installed $(installed_build), not 1.3.0.4"
-[ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$installed/Contents/Info.plist")" = "$key" ] \
-    || fail "the update key was lost in the rename"
-[ ! -e "$old_named" ] || fail "the copy under the old name is still there"
-kill -0 "$old_pid" 2>/dev/null && fail "the running old-name copy wasn't quit"
-ok "an old-name copy is upgraded with its key, certificate and version checked, and quit first"
-
-# Copies under both names: only one could be checked, so neither is replaced.
-install_old 1.2.3
-ditto "$installed" "$old_named"
-run_install "$kc_a"
-[ "$status" != 0 ] && grep -q "Remove the one you don't use" <<< "$out" \
-    && [ -d "$old_named" ] && [ "$(installed_build)" = 1.2.3 ] \
-    || { echo "$out" >&2; fail "copies under both names were replaced"; }
-ok "copies under both names are left alone"
-
 say "another app with the same name"
-# The frozen Swift app installs as Aitvaras.app too. It is never replaced.
+# Another app that is called Aitvaras.app too is never replaced.
 rm -rf "$apps"; mkdir -p "$apps"
 make_app "$work/other" 9.9.9 9.9.9 ""
-/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier app.aitvaras.Aitvaras' "$work/other/Aitvaras.app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier org.example.other' "$work/other/Aitvaras.app/Contents/Info.plist"
 codesign -s - -f "$work/other/Aitvaras.app" 2>/dev/null
 ditto "$work/other/Aitvaras.app" "$installed"
 run_install "$kc_a" MAC_SIGNING_CERT_SHA1="$cert_a"

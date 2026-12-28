@@ -1,6 +1,6 @@
 # Architecture
 
-Target architecture of the rewrite (D3, D5). The frozen Swift app's module
+Target architecture of the rewrite (D3, D5). The first Swift app's module
 map is in git history (`docs/ARCHITECTURE.md` at `d89a81e`).
 
 ## Shape

@@ -12,10 +12,9 @@ Android, a Linux server, later desktop and iOS). User data stays on the
 user's own devices, and the app can always run fully local. It's named after
 the Lithuanian household dragon (`docs/AITVARAS.md`).
 
-**The project is in a clean-slate rewrite** (D3): a Rust core with native apps
-per platform. The Swift app in `App/`, `Sources/` and `Tests/` is **frozen**
-(bugfixes only, no new features) until the new Mac app replaces it. New work
-goes into the rewrite layout (`docs/ARCHITECTURE.md`).
+It is a Rust core with native apps per platform (`docs/ARCHITECTURE.md`). The
+first version, a Swift app for the Mac, was replaced (D3) and is only in git
+history.
 
 | Doc | Role |
 |---|---|
@@ -24,12 +23,12 @@ goes into the rewrite layout (`docs/ARCHITECTURE.md`).
 | `docs/ARCHITECTURE.md` | Core, apps, peers, repository layout. |
 | `docs/ROADMAP.md` | Milestones and their scope. |
 | `docs/TESTING.md` | Test layers, CI gates, weekly suites, time budget. |
-| `docs/CARRY-OVER.md` | Input from the Swift app's issues, per feature. Read the feature's section before building it and tick off what you built. |
+| `docs/CARRY-OVER.md` | Input from the first Swift app's issues and code, per feature. Read the feature's section before building it and tick off what you built. |
 | `docs/README.md` | Index of all other docs. |
 
-The frozen Swift app's own docs (its decisions, test guide, plans) are in git
-history at `d89a81e`; read them there (`git show d89a81e:docs/TESTING.md`)
-when fixing a bug in that code.
+The first Swift app's docs (its decisions, test guide, plans) are in git
+history at `d89a81e` (`git show d89a81e:docs/TESTING.md`), its code at
+`f7ab356b` (`App/`, `Sources/`, `Tests/`).
 
 Machine-specific context (paths, accounts, hardware, homelab) goes in a
 gitignored `CLAUDE.local.md` / `AGENTS.local.md`, never in tracked files.
@@ -41,27 +40,24 @@ Use `make` targets so every agent runs the same thing:
 | Command | What it does |
 |---|---|
 | `make setup` | Once per clone: installs the git hooks (pre-commit, commit-msg, pre-push) for all worktrees and the private denylist template. |
-| `make test` | `swift test --no-parallel` on the AitvarasKit package, as in CI. Works without Xcode. |
-| `make app` | `xcodegen generate` plus a Debug app build into `.build-xcode`. |
 | `make privacy` | Privacy and secret sweep over tracked files, including the private denylist. |
-| `make rules` | The hard rules a script can check: no cloud LLM endpoints, no email sending, no edits to migrations already on `main` (Swift and Rust), no test that reaches the user's Keychain items. |
-| `make core` | The Rust workspace of the rewrite: fmt, clippy, tests, cargo-deny (as the CI "Core (Rust)" job). |
-| `make bindings` | Builds the core as an arm64 static library for the new Mac app and regenerates its Swift bindings (commit them). |
+| `make rules` | The hard rules a script can check: no model provider's API address in the code, no email sending, no edits to migrations already on `main`, no test that reaches the user's Keychain items. |
+| `make core` | The Rust workspace: fmt, clippy, tests, cargo-deny (as the CI "Core (Rust)" job). |
+| `make bindings` | Builds the core as an arm64 static library for the Mac app and regenerates its Swift bindings (commit them). |
 | `make bindings-check` | Fails if the checked-in Swift bindings differ from the core. |
 | `make pi` | Downloads the pinned Pi for local models once (about 50 MB), checks its hash and unpacks it for the Mac app. Without it `make app-mac` builds an app without Pi and says so. |
-| `make test-mac` | The new Mac app's package tests (`apps/macos/AitvarasMac`) against the real core. |
-| `make app-mac` | Builds the new Mac app ("Aitvaras") into `apps/macos/.build-xcode`. |
+| `make test-mac` | The Mac app's package tests (`apps/macos/AitvarasMac`) against the real core. |
+| `make app-mac` | Builds the Mac app into `apps/macos/.build-xcode`. |
 | `make bindings-android` | Builds the core for Android (needs the NDK) and regenerates its Kotlin bindings (commit them). |
 | `make test-android` | The Android app's unit and layout tests (`apps/android`), on the JVM. |
 | `make app-android` | Builds the Android app (debug). |
-| `make check` | privacy + rules + core + bindings-check + test. Run it before every commit. |
+| `make check` | privacy + rules + Pi's download check + core + bindings-check + design. Run it before every commit. |
 | `make disk` / `make disk-clean` | Build size and state of every worktree / remove merged worktrees and idle builds (see "Clean up" below). |
-| `make smoke` | check + app. Run it before every PR that touches `App/` or `project.yml`; run `make test-mac app-mac` for `apps/macos/` or `core/`, `make test-android app-android` for `apps/android/` or `core/`. |
 
-Run a single suite with `swift test --filter <Suite>`. The app needs full
-Xcode 27 (Xcode 26.6's compiler crashes on the app target); the package
-also builds with Xcode 26. Both `-skipMacroValidation` and
-`-skipPackagePluginValidation` are required; `make app` passes them.
+Before a PR also run `make test-mac app-mac` when it touches `apps/macos/` or
+`core/`, and `make test-android app-android` when it touches `apps/android/` or
+`core/`. The Mac app needs full Xcode 27; its package's tests run on their own
+with `swift test --filter <Suite>` in `apps/macos/AitvarasMac`.
 
 ## Hard rules
 
@@ -106,13 +102,6 @@ also builds with Xcode 26. Both `-skipMacroValidation` and
   No workflow expands outsider text (titles, bodies, branch names) with
   `${{ }}` into a command; it goes through `env:`. `make rules` enforces
   this.
-
-Rules for the frozen Swift code only, until it's removed:
-- Swift 6 strict concurrency.
-- GRDB UUID columns only through record APIs; the FTS mirror tables are the
-  exception.
-- `make rules` still enforces that app's old local-only and no-send checks.
-  It will be rewritten for the Rust workspace.
 
 ## One design, every app
 
@@ -253,7 +242,7 @@ recorded in its description.
    is open, merge `origin/main` into it when it falls behind: a rebase would
    drop the commit its review is recorded for. Never force-push `main`; force-push your own branch
    only with `--force-with-lease`.
-5. **Ship.** `make check` (plus `make app` for UI work), then
+5. **Ship.** `make check` (plus the app's tests and build, "Commands"), then
    `gh pr create --fill`. Run `review-pr` on it ("Review grades" below), fix
    what it finds, record it in the description, then
    `gh pr merge --auto --squash`. The PR merges itself when CI passes. Fix red
@@ -276,68 +265,26 @@ recorded in its description.
 
 Small doc-only fixes may go straight to a PR without an issue.
 
-### Skipping the builds
+### What CI runs
 
-CI skips the macOS jobs (package tests, app build) for docs-only PRs. For
-other changes that can't affect them, such as a helper script that no test or
-build runs, end the PR's latest commit message with a trailer that gives the
-reason:
-
-```
-CI-Build: skip (codex-task.sh only; no test or build runs it)
-```
-
-Never use it when the PR touches `core/`, `Sources/`, `App/`, `Tests/`, `Package.*`,
-`project.yml`, `apps/`, `.github/workflows/` or a script that CI or `make check` runs.
-
-To skip only the package tests (about 10–15 minutes) and keep the app build,
-use `skip-package`:
-
-```
-CI-Build: skip-package (App/ only; package unchanged)
-CI-Build: skip-package (make check passed on a rebase onto current origin/main)
-```
-
-Use it when the package tests can't catch anything new: the change is
-outside `Sources/`, `Tests/`, `Package.*` and the Node helpers, or you ran
-`make check` on a branch rebased onto current `origin/main` and nothing
-changed since. Update again and drop the trailer if `main` moved in a way
-that touches your code.
-
-Both trailers cover only the commit they are on: a later commit without one
-gets full CI again. The privacy, rule and commit checks always run, and
-pushes to `main` always build and test. Don't use
-GitHub's own skip markers (`skip ci` or `ci skip` in square brackets, a
-`skip-checks` trailer) either: they skip the required checks too, and the PR
+CI runs only the jobs for the parts a PR touches (`scripts/ci-changes.sh`), and
+a docs-only PR builds nothing. The privacy, rule and commit checks always run.
+Don't use GitHub's own skip markers (`skip ci` or `ci skip` in square brackets,
+a `skip-checks` trailer): they skip the required checks too, and the PR
 can never merge. GitHub reacts to the text alone, so don't even quote them
 in a commit message.
-
-### Switching PR package tests off
-
-The maintainer can switch the package tests off for PRs while they are
-slowing work down:
-
-```sh
-gh variable set PR_PACKAGE_TESTS --body off   # off for PRs
-gh variable delete PR_PACKAGE_TESTS           # back on
-```
-
-While it is off, "Package tests" passes on PRs without running, and the
-local `make check` is the only package-test run before merge, so never skip
-it. Pushes to `main` still run them; if one fails there, fix it before
-anything else. Agents never change this variable themselves.
 
 ### Collision hotspots
 
 Parallel branches tend to collide in a few places. Rules for each:
 
-- **DB migrations** (`Sources/AitvarasStore/Database.swift`) are numbered
-  `vN-topic` and run in registration order. Take the next free number
-  *when you rebase*, append at the end, and never renumber or edit a
+- **DB migrations** (`core/crates/aitvaras-store/migrations`) are numbered
+  and run in the order of the list in `src/migrate.rs`. Take the next free
+  number *when you rebase*, append at the end, and never renumber or edit a
   migration that is already on `main` (`make rules` and CI enforce this).
 - **Decisions.** A new `D<n>` entry takes the next free number at rebase
   time. If someone else took it first, renumber yours and its references.
-- **`project.yml` / `Package.swift`:** keep the diff minimal; one dependency
+- **`project.yml`, `Package.swift`, `Cargo.toml`:** keep the diff minimal; one dependency
   change per PR.
 - **Shared docs** (`ROADMAP.md`, `TESTING.md`): append to the relevant
   section instead of rewriting others' sections. Session logs, overnight
@@ -392,7 +339,7 @@ grade, and review ends when nothing graded Must fix is left:
 - New behavior has tests, including the failure path (engine down, garbage
   output, duplicate input, bogus IDs). A pipeline test that covers only the
   happy path is incomplete.
-- UI changes build (`make app`) and were checked in an isolated profile
+- UI changes build (`make app-mac`, `make app-android`) and were checked in an isolated profile
   (`docs/TESTING.md`, "Isolated profiles") when behavior is visible.
 - The feature's entries in `docs/CARRY-OVER.md` are ticked with this PR,
   moved to an issue, or still open on purpose (say which in the PR).
@@ -420,16 +367,6 @@ a tool that can't load them starts a fresh subagent that follows the file.
 Keep both usable with every provider: frontmatter may name a Claude model
 alias, but the text describes the model by what it must be good at, never only
 by one provider's name.
-
-### Supervised Codex runs
-
-An agent session can supervise Codex CLI as its worker with the `supervise`
-skill (`.claude/skills/supervise/SKILL.md`) and `scripts/codex-task.sh`. Codex
-runs in a sandbox with no network, no access to the home folder, and read-only
-access to the guards (`.git`, `.githooks`, `.github`, `.claude`, `.agents`, the check and
-harness scripts). It leaves its work uncommitted, and the supervisor reviews,
-verifies and commits it through the hooks. Inside the sandbox, build and test
-with `scripts/codex-swift.sh`, because plain `swift` fails there.
 
 ## Boundaries
 

@@ -4,20 +4,17 @@ Milestones of the rewrite (D27). A milestone lists what must work, not every
 task. Tasks become GitHub issues that link back to a feature doc. Order
 changes only through a DECISIONS entry.
 
-The frozen Swift app gets bugfixes only until M1.1 replaces it.
-
 ## M0: Foundation
 - Monorepo layout, Rust workspace, CI and test harness ([TESTING.md](TESTING.md)).
 - Design system v1: tokens, the first component specs, the catalog, generated
   SwiftUI code ([features/design-system.md](features/design-system.md)).
 - ✅ #118 Core skeleton: store with the op log, policy and activity log,
   view-model plumbing through UniFFI into a minimal Mac window
-  (`apps/macos`, runs next to the Swift app as "Aitvaras").
+  (`apps/macos`).
 - Spike: `claude` and `codex app-server` adapters against recorded fixtures.
 
 ## M1: First build (Mac + server)
-Claude Code and Codex chats good enough for daily use, with regular updates.
-The Swift app stays installed for everything else. M1 skips features that
+Claude Code and Codex chats good enough for daily use, with regular updates. M1 skips features that
 are easy to add later, never architecture that would have to be redone. In
 scope:
 - **The design system in the Mac app** (#176). It comes first, so new screens
@@ -53,7 +50,7 @@ scope:
 The first build has no local models, so it can't work in local-only mode.
 Nothing may be built in a way that prevents them (D4).
 
-## M1.1: Replace the Swift app
+## M1.1: Everything the first Swift app did
 Order decided as it starts:
 - **The Aitvaras chat (dispatcher):** cross-project reading, answers,
   delegation cards, the waiting count, share sheet and overlay
