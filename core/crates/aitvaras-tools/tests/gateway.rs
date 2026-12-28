@@ -4116,6 +4116,9 @@ async fn the_step_list_is_checked_and_leaves_no_trace() {
     // Claude Code has it from the start, without a search.
     let meta = serde_json::to_value(tool).unwrap()["_meta"].clone();
     assert_eq!(meta, json!({"anthropic/alwaysLoad": true}));
+    // Without the hint it refuses the call in Plan.
+    let hints = tool.annotations.as_ref().unwrap();
+    assert_eq!(hints.read_only_hint, Some(true));
     let before = s.entries().len();
     let shown = call(&with, SET_STEPS_TOOL, good.clone()).await;
     assert_ne!(shown.is_error, Some(true));
