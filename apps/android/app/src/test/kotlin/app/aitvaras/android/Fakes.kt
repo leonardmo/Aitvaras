@@ -29,6 +29,7 @@ import uniffi.aitvaras_viewmodels.MemoryFilter
 import uniffi.aitvaras_viewmodels.MemoryListener
 import uniffi.aitvaras_viewmodels.MirrorsListener
 import uniffi.aitvaras_viewmodels.NewChatDefaultsView
+import uniffi.aitvaras_viewmodels.OutdatedAgent
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.SettingsListener
@@ -72,6 +73,12 @@ internal class SilentRemote : RemoteCore(NoHandle) {
         started += Started(agent, model, account, mode)
         return starts.await()
     }
+
+    /** The card for a chat whose CLI is outdated there, and which versions were put away. */
+    var outdated: OutdatedAgent? = null
+    val hidden = mutableListOf<String>()
+    override suspend fun outdatedAgent(agent: ChatAgent) = outdated?.takeIf { it.stays || it.version !in hidden }
+    override suspend fun hideOutdatedAgent(agent: ChatAgent, version: String) { hidden += version }
 
     /** The devices "Stop all" doesn't reach. */
     var unreached = emptyList<String>()
