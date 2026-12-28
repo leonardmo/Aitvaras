@@ -390,6 +390,22 @@ impl CliLauncher {
         aitvaras_agents::probe::signed_in(kind, &program, &env).await
     }
 
+    /// The CLI and the environment its `--version` runs with.
+    fn for_version(&self, kind: AgentKind) -> Option<(PathBuf, Vec<(String, String)>)> {
+        let program = self.program(kind).ok()?;
+        let spec = LaunchSpec::new(self.home.clone().unwrap_or_default(), self.profile.clone());
+        let mut env = launch::child_env(kind, &self.parent_env, &spec);
+        env.retain(|(key, _)| key != "PATH");
+        env.push(("PATH".to_owned(), self.child_path(&program)));
+        Some((program, env))
+    }
+
+    /// The version as the CLI says it, a preview's ending included.
+    pub(crate) async fn exact_version(&self, kind: AgentKind) -> Option<String> {
+        let (program, env) = self.for_version(kind)?;
+        aitvaras_agents::probe::exact_version(&program, &env).await
+    }
+
     /// A launch for [`crate::copies::asks_first`]: on `model` (empty: the
     /// CLI's default), in `folder`, in Ask, inside the sandbox, with none
     /// of Aitvaras's tools.
@@ -589,11 +605,7 @@ impl Launcher for CliLauncher {
     }
 
     async fn cli_version(&self, kind: AgentKind) -> Option<String> {
-        let program = self.program(kind).ok()?;
-        let spec = LaunchSpec::new(self.home.clone().unwrap_or_default(), self.profile.clone());
-        let mut env = launch::child_env(kind, &self.parent_env, &spec);
-        env.retain(|(key, _)| key != "PATH");
-        env.push(("PATH".to_owned(), self.child_path(&program)));
+        let (program, env) = self.for_version(kind)?;
         aitvaras_agents::probe::version(&program, &env).await
     }
 

@@ -10,8 +10,76 @@ use pgp::crypto::hash::HashAlgorithm;
 use pgp::types::Password;
 use sha2::{Digest, Sha256};
 
-use super::source::{ClaudeReleases, CodexReleases, Source};
-use super::{ReleaseKey, Version};
+use crate::installed::Sha256Hex;
+
+use super::signature::BadSignature;
+use super::sigstore::PackageSignature;
+use super::source::{ClaudeReleases, Source};
+use super::{CodexReleases, ReleaseKey, Version};
+
+/// A target whose packages are signed, and one whose aren't.
+pub const LINUX: &str = "x86_64-unknown-linux-musl";
+pub const MAC: &str = "aarch64-apple-darwin";
+
+/// Stands in for OpenAI's workflow, whose signatures no test can make: a
+/// "signature" is the signer's name, the version and the hash. The real
+/// check has its own tests, on real signatures.
+#[derive(Clone, Copy, Debug)]
+pub struct FakeWorkflow;
+
+impl PackageSignature for FakeWorkflow {
+    fn signed(&self, bundle: &[u8], version: &Version) -> Result<Sha256Hex, BadSignature> {
+        let text = std::str::from_utf8(bundle).map_err(|_| BadSignature)?;
+        let hash = text.strip_prefix(&format!("openai {version} "));
+        hash.and_then(|hash| Sha256Hex::try_from(hash.to_owned()).ok())
+            .ok_or(BadSignature)
+    }
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    let hash = Sha256::digest(bytes);
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Codex's package with these files, each runnable.
+#[allow(clippy::expect_used)]
+pub fn codex_package(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut tar = tar::Builder::new(gz);
+    for (name, bytes) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o755);
+        tar.append_data(&mut header, name, *bytes).expect("a file");
+    }
+    tar.into_inner()
+        .and_then(flate2::write::GzEncoder::finish)
+        .expect("an archive")
+}
+
+/// A Codex release as the files a server has, the newest one's list entry
+/// included.
+pub fn codex_release(version: &Version, target: &str, package: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let hash = sha256(package);
+    let name = format!("codex-package-{target}.tar.gz");
+    let list = serde_json::json!({
+        "tag_name": format!("rust-v{version}"), "draft": false, "prerelease": false,
+        "assets": [
+            { "name": "codex-other.tar.gz", "size": 1, "digest": null },
+            { "name": name, "size": package.len(), "digest": format!("sha256:{hash}") },
+        ],
+    })
+    .to_string()
+    .into_bytes();
+    let file = format!("/files/rust-v{version}/{name}");
+    let signature = format!("openai {version} {hash}");
+    vec![
+        ("/list/latest".to_owned(), list.clone()),
+        (format!("/list/tags/rust-v{version}"), list),
+        (format!("{file}.sigstore"), signature.into_bytes()),
+        (file, package.to_vec()),
+    ]
+}
 
 /// Signs like the release key does.
 #[derive(Debug)]
@@ -35,11 +103,11 @@ impl Signer {
     }
 
     /// Where each CLI's copies come from: Claude Code's from `address`, in
-    /// releases this key signs.
+    /// releases this key signs, and Codex's Linux packages from there too.
     pub fn sources(&self, address: &str) -> [Arc<dyn Source>; 2] {
         [
             Arc::new(ClaudeReleases::at(address.to_owned(), self.key())),
-            Arc::new(CodexReleases),
+            Arc::new(CodexReleases::at(address, LINUX, Arc::new(FakeWorkflow))),
         ]
     }
 
@@ -63,10 +131,7 @@ impl Signer {
 
     /// The manifest of `version` whose program for `platform` is `program`.
     pub fn manifest(version: &Version, platform: &str, program: &[u8]) -> Vec<u8> {
-        let checksum: String = Sha256::digest(program)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let checksum = sha256(program);
         serde_json::json!({
             "version": version.as_str(),
             "platforms": { platform: {
@@ -131,7 +196,12 @@ impl super::Trial for Passes {
 }
 
 impl super::code::CodeCheck for Passes {
-    fn genuine(&self, _cli: super::Cli, _program: &std::path::Path) -> Result<(), String> {
+    fn genuine(
+        &self,
+        _cli: super::Cli,
+        _program: &std::path::Path,
+        _identifier: Option<&str>,
+    ) -> Result<(), String> {
         Ok(())
     }
 }

@@ -715,6 +715,20 @@ fn codexs_own_memory_is_off() {
     assert!(args.iter().any(|arg| arg == "features.memories=false"));
 }
 
+/// A Codex that Aitvaras runs never looks for its own updates (D37).
+#[test]
+fn codexs_own_update_check_is_off() {
+    for policy in [
+        PermissionPolicy::Auto,
+        PermissionPolicy::FullAccess,
+        PermissionPolicy::Lockdown,
+    ] {
+        let args = codex::arguments(&spec(policy));
+        let off = |arg: &&String| *arg == "check_for_update_on_startup=false";
+        assert_eq!(args.iter().filter(off).count(), 1, "{args:?}");
+    }
+}
+
 /// Codex runs and signs in with Aitvaras's own folder, never the user's
 /// `~/.codex`, whose saved command rules would skip Aitvaras (D13, #251);
 /// a profile with its own home keeps it.

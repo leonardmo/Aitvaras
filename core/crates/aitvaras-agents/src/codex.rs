@@ -96,6 +96,9 @@ pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
         "features.apps".into(),
         json!(spec.mcp_reach().account_connectors),
     );
+    // A CLI Aitvaras runs never updates itself (D37). Only Codex's own
+    // terminal app asks today; this keeps it off wherever it asks.
+    set("check_for_update_on_startup".into(), json!(false));
     // One memory, Aitvaras's (D20). `AGENTS.md` still loads.
     set("features.memories".into(), json!(false));
     if !spec.unsandboxed {

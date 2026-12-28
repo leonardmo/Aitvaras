@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aitvaras_models::copies::testing::Signer;
+use aitvaras_models::copies::testing::{
+    FakeWorkflow, LINUX, MAC, Signer, codex_package, codex_release,
+};
 use aitvaras_models::copies::{
-    Cli, CodeCheck, Copies, Step, Trial, TrialFailed, UpdateError, Version, this_platform,
+    Cli, CodeCheck, CodexReleases, Copies, Step, Trial, TrialFailed, UpdateError, Version,
+    this_platform,
 };
 use aitvaras_models::installed::{Downloader, System};
 use aitvaras_testkit::file_server::{Answer, FakeFileServer};
@@ -29,13 +32,35 @@ impl System for Room {
     }
 }
 
-/// Says a program is genuine unless told otherwise.
+/// Says a program is genuine unless told otherwise, about all or about
+/// one; remembers which it was asked about.
 #[derive(Default)]
-struct Code(Mutex<Option<String>>);
+struct Code(
+    Mutex<Option<String>>,
+    Mutex<Vec<PathBuf>>,
+    Mutex<Option<&'static str>>,
+    /// What a program is signed as, whatever it was asked about.
+    Mutex<Option<(&'static str, &'static str)>>,
+);
 
 impl CodeCheck for Code {
-    fn genuine(&self, _cli: Cli, program: &Path) -> Result<(), String> {
+    fn genuine(&self, _cli: Cli, program: &Path, identifier: Option<&str>) -> Result<(), String> {
         assert!(program.is_file(), "checked before it is there");
+        self.1.lock().unwrap().push(program.to_owned());
+        if let Some((name, signed_as)) = *self.3.lock().unwrap()
+            && program.ends_with(name)
+            && identifier.is_some_and(|wanted| wanted != signed_as)
+        {
+            return Err("the program's code signature".into());
+        }
+        if self
+            .2
+            .lock()
+            .unwrap()
+            .is_some_and(|bad| program.ends_with(bad))
+        {
+            return Err("the program's code signature".into());
+        }
         match self.0.lock().unwrap().clone() {
             Some(wrong) => Err(wrong),
             None => Ok(()),
@@ -133,7 +158,7 @@ impl Setup {
         let code = Arc::new(Code::default());
         let copies = Copies::with(
             home.clone(),
-            Downloader::direct_for_tests(),
+            Downloader::for_copies_in_tests(),
             Arc::new(Room(u64::MAX.into())),
             signer.sources(server.address()),
             code.clone(),
@@ -479,17 +504,376 @@ async fn going_back_takes_the_version_before_after_it_started() {
     );
 }
 
-/// Codex's downloads can't be checked here yet: nothing is asked for.
+const CODEX: &[(&str, &[u8])] = &[
+    ("codex-package.json", b"{}"),
+    ("bin/codex", b"codex"),
+    ("bin/codex-code-mode-host", b"host"),
+    ("bin/codex-exec-server", b"executor"),
+    ("codex-path/rg", b"rg"),
+];
+
+/// Codex's copies from `s`'s server, for a device of this kind.
+fn codex_for(s: &Setup, target: &'static str) -> Arc<Copies> {
+    let codex = CodexReleases::at(s.server.address(), target, Arc::new(FakeWorkflow));
+    let [claude, _] = s.signer.sources(s.server.address());
+    Copies::with(
+        s.home.clone(),
+        Downloader::for_copies_in_tests(),
+        Arc::new(Room(u64::MAX.into())),
+        [claude, Arc::new(codex)],
+        s.code.clone(),
+    )
+}
+
+/// Paths and what is there.
+type Files = Vec<(String, Vec<u8>)>;
+
+fn serve(s: &Setup, files: Files) {
+    for (path, file) in files {
+        s.server.serve_at(&path, file);
+    }
+}
+
+/// The same life as Claude Code's, with a package of several files; on a
+/// Mac without a signature file, which OpenAI doesn't publish there.
 #[tokio::test]
-async fn codex_is_not_downloaded() {
+async fn codex_is_updated_the_same_way() {
+    for target in [LINUX, MAC] {
+        let s = Setup::new().await;
+        let copies = codex_for(&s, target);
+        assert_eq!(copies.state(Cli::Codex), Default::default());
+        serve(
+            &s,
+            codex_release(&v("0.1.0"), target, &codex_package(CODEX)),
+        );
+        assert_eq!(copies.update(Cli::Codex, &s.tried).await, Ok(v("0.1.0")));
+
+        let (program, _) = copies.program(Cli::Codex).unwrap();
+        assert_eq!(program, s.home.join("codex/0.1.0/bin/codex"));
+        for (name, bytes) in CODEX {
+            let file = s.home.join("codex/0.1.0").join(name);
+            assert_eq!(std::fs::read(file).unwrap(), *bytes, "{name}");
+        }
+        // Neither the archive nor a staged folder is left.
+        let names = |folder: &str| {
+            let mut names: Vec<_> = std::fs::read_dir(s.home.join(folder))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names("codex"), ["0.1.0", "copies.json"]);
+        assert_eq!(
+            names("codex/0.1.0"),
+            ["bin", "codex-package.json", "codex-path"]
+        );
+        let package = format!("get /files/rust-v0.1.0/codex-package-{target}.tar.gz");
+        let mut asked = vec![
+            "get /list/latest http/1.1".to_owned(),
+            "get /list/tags/rust-v0.1.0 http/1.1".to_owned(),
+        ];
+        if target == LINUX {
+            asked.push(format!("{package}.sigstore http/1.1"));
+        }
+        asked.push(format!("{package} http/1.1"));
+        assert_eq!(s.server.requests(), asked);
+
+        // A running Codex keeps its version through two updates.
+        let lease = copies.lease(&program).expect("a copy's program");
+        assert!(
+            copies
+                .lease(&s.home.join("codex/0.1.0/bin/other"))
+                .is_none()
+        );
+        assert!(copies.lease(&s.home.join("codex/bin/codex")).is_none());
+        for version in ["0.2.0", "0.10.0"] {
+            serve(
+                &s,
+                codex_release(&v(version), target, &codex_package(CODEX)),
+            );
+            assert_eq!(copies.update(Cli::Codex, &s.tried).await, Ok(v(version)));
+        }
+        assert_eq!(names("codex"), ["0.1.0", "0.10.0", "0.2.0", "copies.json"]);
+        drop(lease);
+        assert_eq!(names("codex"), ["0.10.0", "0.2.0", "copies.json"]);
+        assert_eq!(copies.go_back(Cli::Codex, &s.tried).await, Ok(v("0.2.0")));
+        // Claude Code's copies are not touched by any of it.
+        assert_eq!(copies.program(Cli::Claude), None);
+    }
+}
+
+#[tokio::test]
+async fn a_failed_codex_update_changes_nothing() {
     let s = Setup::new().await;
-    s.release("1.0.0", b"one");
-    let failed = s.copies.update(Cli::Codex, &s.tried).await.unwrap_err();
-    assert!(matches!(failed, UpdateError::NotOffered(_)), "{failed}");
-    assert!(s.copies.newest(Cli::Codex, true).await.is_err());
-    assert!(s.copies.state(Cli::Codex).not_offered.is_some());
-    assert_eq!(s.copies.program(Cli::Codex), None);
-    assert_eq!(s.server.requests(), Vec::<String>::new());
+    let good = codex_package(CODEX);
+    for target in [LINUX, MAC] {
+        let copies = codex_for(&s, target);
+        if copies.program(Cli::Codex).is_none() {
+            serve(&s, codex_release(&v("0.1.0"), target, &good));
+            copies.update(Cli::Codex, &s.tried).await.unwrap();
+        }
+        let file = format!("/files/rust-v0.2.0/codex-package-{target}.tar.gz");
+        let list = "/list/tags/rust-v0.2.0";
+        // Each starts from a good release and spoils one thing.
+        let release = codex_release(&v("0.2.0"), target, &good);
+        let listed = String::from_utf8(release[0].1.clone()).unwrap();
+        let older = codex_release(&v("0.1.0"), target, &good);
+        let without = |name: &str| {
+            let files: Vec<_> = CODEX
+                .iter()
+                .filter(|file| file.0 != name)
+                .copied()
+                .collect();
+            codex_release(&v("0.2.0"), target, &codex_package(&files))
+        };
+        let mut cases: Vec<(&str, Files)> = vec![
+            (
+                "another package",
+                vec![(file.clone(), vec![b'x'; good.len()])],
+            ),
+            (
+                "a longer package",
+                vec![(file.clone(), [&good[..], b"x"].concat())],
+            ),
+            ("no package", vec![(file.clone(), Vec::new())]),
+            (
+                "an older release again",
+                vec![(list.into(), older[1].1.clone())],
+            ),
+            (
+                "a list that isn't one",
+                vec![(list.into(), b"<html>".to_vec())],
+            ),
+            (
+                "a preview",
+                vec![(
+                    list.into(),
+                    listed
+                        .replace("\"prerelease\":false", "\"prerelease\":true")
+                        .into(),
+                )],
+            ),
+            (
+                "no hash",
+                vec![(list.into(), listed.replace("sha256:", "md5:").into())],
+            ),
+            (
+                "no package for this device",
+                vec![(list.into(), listed.replace(target, "other").into())],
+            ),
+            ("no program", without("bin/codex")),
+            ("a helper is missing", without("bin/codex-exec-server")),
+            (
+                "not an archive",
+                codex_release(&v("0.2.0"), target, b"#!/bin/sh"),
+            ),
+        ];
+        if target == LINUX {
+            let at = format!("{file}.sigstore");
+            let signed = String::from_utf8(release[2].1.clone()).unwrap();
+            for (what, bundle) in [
+                (
+                    "somebody else's signature",
+                    signed.replace("openai", "other"),
+                ),
+                (
+                    "another version's signature",
+                    signed.replace("0.2.0", "0.1.0"),
+                ),
+                ("no signature", String::new()),
+                (
+                    "OpenAI's signature of another file",
+                    format!("openai 0.2.0 {}", "0".repeat(64)),
+                ),
+            ] {
+                cases.push((what, vec![(at.clone(), bundle.into_bytes())]));
+            }
+        }
+        for (what, spoiled) in cases {
+            serve(&s, release.clone());
+            serve(&s, spoiled);
+            let failed = copies.update(Cli::Codex, &s.tried).await;
+            assert!(failed.is_err(), "{target}: {what}");
+            if what.contains("signature") {
+                assert!(
+                    matches!(failed, Err(UpdateError::NotGenuine(_))),
+                    "{what}: {failed:?}"
+                );
+                let asked = s.server.requests();
+                assert!(
+                    asked.last().unwrap().contains(".sigstore "),
+                    "{what}: nothing unsigned is downloaded"
+                );
+            }
+            let (program, version) = copies.program(Cli::Codex).unwrap();
+            assert_eq!(version, v("0.1.0"), "{target}: {what}");
+            assert_eq!(std::fs::read(program).unwrap(), b"codex");
+            assert!(!s.home.join("codex/0.2.0").exists(), "{what}");
+            assert!(!s.home.join("codex/0.2.0.new").exists(), "{what}");
+        }
+        // The Mac says one of its programs isn't OpenAI's.
+        serve(&s, release.clone());
+        *s.code.0.lock().unwrap() = Some("the program's code signature".into());
+        let failed = copies.update(Cli::Codex, &s.tried).await;
+        assert!(matches!(failed, Err(UpdateError::NotGenuine(_))));
+        *s.code.0.lock().unwrap() = None;
+        assert_eq!(copies.program(Cli::Codex).unwrap().1, v("0.1.0"));
+    }
+}
+
+/// The Mac is asked about every program and library in a package, those
+/// Aitvaras doesn't know by name too, and one that isn't OpenAI's is
+/// enough to refuse it.
+#[tokio::test]
+async fn every_mac_program_in_a_package_is_checked() {
+    let s = Setup::new().await;
+    let copies = codex_for(&s, MAC);
+    let mut files = CODEX.to_vec();
+    files.push(("codex-path/git", b"#!/bin/sh\n"));
+    files.push(("lib/new.dylib", b"\xCF\xFA\xED\xFE and so on"));
+    files.push(("lib/both.dylib", b"\xCA\xFE\xBA\xBE and so on"));
+    files.push(("lib/notes.txt", b"text"));
+    serve(&s, codex_release(&v("0.1.0"), MAC, &codex_package(&files)));
+
+    // A library, and a script where Codex looks for programs.
+    for bad in ["lib/new.dylib", "codex-path/rg", "codex-path/git"] {
+        *s.code.2.lock().unwrap() = Some(bad);
+        let failed = copies.update(Cli::Codex, &s.tried).await;
+        assert!(matches!(failed, Err(UpdateError::NotGenuine(_))), "{bad}");
+        assert_eq!(copies.program(Cli::Codex), None);
+    }
+
+    *s.code.2.lock().unwrap() = None;
+    s.code.1.lock().unwrap().clear();
+    copies.update(Cli::Codex, &s.tried).await.unwrap();
+    let checked: Vec<String> = s
+        .code
+        .1
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|program| {
+            let text = program.to_str().unwrap();
+            text.split_once(".new/files/").unwrap().1.to_owned()
+        })
+        .collect();
+    let wanted = [
+        "bin/codex",
+        "bin/codex-code-mode-host",
+        "bin/codex-exec-server",
+        "codex-path/git",
+        "codex-path/rg",
+        "lib/both.dylib",
+        "lib/new.dylib",
+    ];
+    // Those it always has are checked by name first.
+    let always = [&wanted[..3], &["codex-path/rg"]].concat();
+    assert_eq!(checked[..4], always);
+    assert_eq!(checked[4..], wanted);
+}
+
+/// What OpenAI's signature alone can't tell on a Mac: another genuine
+/// program of theirs in Codex's place, and a genuine older Codex under a
+/// newer version's name.
+#[tokio::test]
+async fn a_genuine_program_that_isnt_the_release_is_refused() {
+    let s = Setup::new().await;
+    let copies = codex_for(&s, MAC);
+    serve(&s, codex_release(&v("0.1.0"), MAC, &codex_package(CODEX)));
+    copies.update(Cli::Codex, &s.tried).await.unwrap();
+    serve(&s, codex_release(&v("0.2.0"), MAC, &codex_package(CODEX)));
+    for (name, signed_as) in [
+        ("bin/codex", "codex-exec-server"),
+        ("bin/codex", "com.openai.chat"),
+        ("bin/codex-code-mode-host", "codex"),
+        ("codex-path/rg", "codex"),
+    ] {
+        *s.code.3.lock().unwrap() = Some((name, signed_as));
+        let failed = copies.update(Cli::Codex, &s.tried).await;
+        assert!(
+            matches!(failed, Err(UpdateError::NotGenuine(_))),
+            "{name} is {signed_as}: {failed:?}"
+        );
+        assert_eq!(copies.program(Cli::Codex).unwrap().1, v("0.1.0"));
+    }
+    *s.code.3.lock().unwrap() = None;
+    // The older build says its own version when it starts; that check is
+    // `aitvaras_chat::copies`'s, with its own test.
+    *s.tried.fails.lock().unwrap() = Some(Step::Starts);
+    let failed = copies.update(Cli::Codex, &s.tried).await;
+    let at_start = matches!(&failed, Err(UpdateError::Trial { step, .. }) if *step == Step::Starts);
+    assert!(at_start, "{failed:?}");
+    assert_eq!(copies.program(Cli::Codex).unwrap().1, v("0.1.0"));
+    assert!(!s.home.join("codex/0.2.0").exists());
+    assert!(!s.home.join("codex/0.2.0.new").exists());
+}
+
+/// A Mac's disk takes `Bin` for `bin`: a package that spells its folders
+/// another way isn't unchecked for that.
+#[tokio::test]
+async fn folders_in_another_spelling_are_checked_too() {
+    const SCRIPT: &[u8] = b"#!/bin/sh\n";
+    let s = Setup::new().await;
+    let copies = codex_for(&s, MAC);
+    let programs = |bin: &str| {
+        ["codex", "codex-code-mode-host", "codex-exec-server"].map(|name| format!("{bin}/{name}"))
+    };
+    for (bin, tools, bad) in [
+        ("Bin", "codex-path", "bin/codex"),
+        ("BIN", "Codex-Path", "bin/codex-exec-server"),
+        ("bin", "Codex-Path", "codex-path/rg"),
+        (
+            "bin",
+            "codex-path",
+            "codex-resources/voice/bin/codex-voice-host",
+        ),
+    ] {
+        let (rg, voice) = (
+            format!("{tools}/rg"),
+            "codex-resources/Voice/bin/codex-voice-host",
+        );
+        let names = programs(bin);
+        let mut files: Vec<(&str, &[u8])> =
+            names.iter().map(|name| (name.as_str(), SCRIPT)).collect();
+        files.extend([(rg.as_str(), SCRIPT), (voice, SCRIPT)]);
+        serve(&s, codex_release(&v("0.1.0"), MAC, &codex_package(&files)));
+        *s.code.2.lock().unwrap() = Some(bad);
+        let updated = copies.update(Cli::Codex, &s.tried).await;
+        // Where the disk does tell them apart, Codex doesn't find a file in
+        // the other spelling either, and nothing would run it.
+        let there = |name: &str| {
+            copies
+                .program(Cli::Codex)
+                .is_some_and(|(program, _)| program.ancestors().nth(2).unwrap().join(name).exists())
+        };
+        assert!(
+            matches!(updated, Err(UpdateError::NotGenuine(_))) || !there(bad),
+            "{bin}, {tools}: {updated:?}"
+        );
+        let _ = std::fs::remove_dir_all(s.home.join("codex"));
+    }
+}
+
+/// A preview is never the newest version, whatever the list says.
+#[tokio::test]
+async fn a_preview_of_codex_is_not_offered() {
+    let s = Setup::new().await;
+    let copies = codex_for(&s, LINUX);
+    let release = codex_release(&v("0.2.0"), LINUX, b"x");
+    let listed = String::from_utf8(release[0].1.clone()).unwrap();
+    for wrong in [
+        listed.replace("\"prerelease\":false", "\"prerelease\":true"),
+        listed.replace("\"draft\":false", "\"draft\":true"),
+        listed.replace("rust-v0.2.0", "rust-v0.2.0-alpha.1"),
+        listed.replace("rust-v0.2.0", "rust-v../0.2.0"),
+        listed.replace("rust-v0.2.0", "v0.2.0"),
+    ] {
+        s.server.serve_at("/list/latest", wrong.clone());
+        assert!(copies.newest(Cli::Codex, true).await.is_err(), "{wrong}");
+    }
+    s.server.serve_at("/list/latest", listed);
+    assert_eq!(copies.newest(Cli::Codex, true).await, Ok(v("0.2.0")));
 }
 
 #[tokio::test]
