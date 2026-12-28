@@ -856,6 +856,8 @@ struct Turn {
     accepted: Vec<InputId>,
     /// The last thing that happened was a tool finishing.
     after_tool: bool,
+    /// It said something since the last tool result, step lists aside.
+    said: bool,
     /// It hit a limit: when that resets, and its name.
     usage_limit: Option<(Option<u64>, Option<String>)>,
     failure: Option<FailureKind>,
@@ -1297,6 +1299,7 @@ impl ClaudeProtocol {
         if !text.trim().is_empty() {
             if let Some(turn) = &mut self.turn {
                 turn.after_tool = false;
+                turn.said = true;
             }
             out.events.push(AgentEvent::Message {
                 item,
@@ -1386,8 +1389,9 @@ impl ClaudeProtocol {
             self.task_answered(call, &block["content"].to_string());
             // An answer may come with the last step list. It is still one.
             let steps = self.step_calls.remove(call);
-            if let Some(turn) = self.turn.as_mut().filter(|_| !steps) {
-                turn.after_tool = true;
+            if let Some(turn) = &mut self.turn {
+                turn.said &= steps;
+                turn.after_tool = !turn.said;
             }
             out.events.push(AgentEvent::ToolFinished {
                 call: call.to_owned(),

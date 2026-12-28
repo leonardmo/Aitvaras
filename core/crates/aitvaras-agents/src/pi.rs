@@ -31,8 +31,8 @@ use crate::codex::{IMPLEMENT_PLAN, PLAN_INSTRUCTION, widens_sandbox};
 use crate::error::AgentError;
 use crate::event::{
     AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, RequestId,
-    RequestKind, RetryCause, Role, SetupReport, ToolStatus, TurnOrigin, TurnOutcome, Usage,
-    WakeReason,
+    RequestKind, RetryCause, Role, SetupReport, StepStatus, ToolStatus, TurnOrigin, TurnOutcome,
+    Usage, WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{
@@ -936,6 +936,8 @@ struct Pending {
 struct Turn {
     accepted: Vec<InputId>,
     after_tool: bool,
+    /// It said something since the last tool result, step lists aside.
+    said: bool,
     failure: Option<FailureKind>,
     interrupted: bool,
     last_text: Option<String>,
@@ -1329,13 +1331,22 @@ impl PiProtocol {
             .into_iter()
             .flatten()
             .filter(|part| part["type"] == "toolCall")
-            // An answer may come with the last step list. It is still one.
-            .any(|part| !part["name"].as_str().is_some_and(steps::is_call));
+            // An answer may come with the last step list, which has nothing
+            // left to do. It is still one.
+            .any(|part| {
+                !part["name"].as_str().is_some_and(steps::is_call)
+                    || !steps::read(&part["arguments"]).is_ok_and(|steps| {
+                        steps
+                            .iter()
+                            .all(|step| step.status == StepStatus::Completed)
+                    })
+            });
         let failed = message["stopReason"] == "error";
         if let Some(turn) = &mut self.turn {
             turn.failure = failed.then(|| failure_kind(&message["errorMessage"]));
             if !text.trim().is_empty() {
                 turn.after_tool = false;
+                turn.said = true;
                 turn.last_text = Some(text.clone());
             }
         }
@@ -1443,8 +1454,9 @@ impl PiProtocol {
                 id: RequestId(question),
             });
         }
-        if let Some(turn) = self.turn.as_mut().filter(|_| !steps) {
-            turn.after_tool = true;
+        if let Some(turn) = &mut self.turn {
+            turn.said &= steps;
+            turn.after_tool = !turn.said;
         }
         let status = match denied {
             Some(reason) => ToolStatus::Denied { reason },

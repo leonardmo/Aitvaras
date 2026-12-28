@@ -2609,6 +2609,62 @@ async fn git_reads_after(steps: &[Step<'_>]) -> bool {
     .await
 }
 
+/// Aitvaras's own step list goes out with the next action, which keeps the
+/// thinking before both.
+#[tokio::test]
+async fn thinking_before_a_step_list_stays_with_the_next_call() {
+    use aitvaras_store::find::{self, Options};
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.emit(AgentEvent::ThinkingDelta {
+        item: None,
+        text: "considering".into(),
+    });
+    agent.emit(AgentEvent::PlanUpdated {
+        steps: vec![aitvaras_agents::PlanStep {
+            text: "outline".into(),
+            status: aitvaras_agents::StepStatus::InProgress,
+        }],
+    });
+    for (call, name) in [
+        ("steps", "mcp__aitvaras__aitvaras_set_steps"),
+        ("one", "Read"),
+    ] {
+        agent.emit(AgentEvent::ToolStarted {
+            call: call.into(),
+            name: name.into(),
+            input: serde_json::json!({"path": "notefile"}),
+        });
+        agent.emit(AgentEvent::ToolFinished {
+            call: call.into(),
+            status: aitvaras_agents::ToolStatus::Succeeded,
+            output: serde_json::json!("readresult"),
+        });
+    }
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    let found = |query| {
+        let options = Options {
+            output: true,
+            thinking: true,
+            names: true,
+        };
+        s.store
+            .read(|conn| find::search(conn, Some(chat), query, options, None))
+            .unwrap()
+    };
+    assert_eq!(found("considering").len(), 1);
+    assert_eq!(found("considering")[0].rows, found("readresult")[0].rows);
+}
+
 #[tokio::test]
 async fn find_while_streaming_keeps_the_displayed_summary_through_tool_updates() {
     use aitvaras_store::find::{self, Options};

@@ -231,9 +231,11 @@ async fn claudes_calls_of_aitvarass_list_are_the_step_list() {
 /// The last list may come with the answer, and nothing after it.
 #[tokio::test(start_paused = true)]
 async fn an_answer_before_the_last_list_is_the_answer() {
-    for (tool, without) in [
-        ("mcp__aitvaras__aitvaras_set_steps", false),
-        ("mcp__aitvaras__aitvaras_memory_save", true),
+    for (text, tool, without) in [
+        ("All fixed.", "mcp__aitvaras__aitvaras_set_steps", false),
+        ("All fixed.", "mcp__aitvaras__aitvaras_memory_save", true),
+        // A list alone is no answer.
+        ("", "mcp__aitvaras__aitvaras_set_steps", true),
     ] {
         let sink = Arc::new(Sink::new(move |frame| match frame["type"].as_str() {
             Some("control_request") => vec![json!({
@@ -247,7 +249,7 @@ async fn an_answer_before_the_last_list_is_the_answer() {
                 };
                 vec![
                     json!({ "type": "user", "isReplay": true, "message": frame["message"], "uuid": frame["uuid"], "session_id": "s" }),
-                    says("u1", json!({ "type": "text", "text": "All fixed." })),
+                    says("u1", json!({ "type": "text", "text": text })),
                     says(
                         "u2",
                         json!({ "type": "tool_use", "id": "t1", "name": tool, "input": { "steps": [{ "text": "Fix", "status": "done" }] } }),
@@ -268,7 +270,7 @@ async fn an_answer_before_the_last_list_is_the_answer() {
         loop {
             if let AgentEvent::TurnEnded { without_answer, .. } = agent.next_event().await.unwrap()
             {
-                assert_eq!(without_answer, without, "{tool}");
+                assert_eq!(without_answer, without, "{tool} {text:?}");
                 break;
             }
         }
