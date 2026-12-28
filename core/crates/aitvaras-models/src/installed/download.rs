@@ -94,6 +94,53 @@ impl Downloader {
         }
     }
 
+    /// For a source that serves its files itself (#637): a redirect, to
+    /// whatever host, ends the download.
+    pub fn direct() -> reqwest::Result<Self> {
+        Ok(Self {
+            client: client_with(true, reqwest::redirect::Policy::none())?,
+            github: String::new(),
+            hugging_face: String::new(),
+            wait: Duration::from_secs(2),
+        })
+    }
+
+    /// Tests: [`Downloader::direct`] without TLS.
+    #[cfg(feature = "testing")]
+    pub fn direct_for_tests() -> Self {
+        Self {
+            client: client_with(false, reqwest::redirect::Policy::none()).expect("a client"),
+            github: String::new(),
+            hugging_face: String::new(),
+            wait: Duration::from_millis(5),
+        }
+    }
+
+    /// A short text at `url`, at most `max` bytes: a version number, a
+    /// manifest, a signature. Longer, or not a plain 200, is refused.
+    pub async fn small(&self, url: &str, max: usize) -> Result<Vec<u8>, DownloadError> {
+        let mut answer = self
+            .client
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| DownloadError::Interrupted)?;
+        if answer.status() != StatusCode::OK {
+            return Err(DownloadError::Refused(answer.status().as_u16()));
+        }
+        let mut text = Vec::new();
+        loop {
+            match tokio::time::timeout(SILENCE, answer.chunk()).await {
+                Ok(Ok(Some(chunk))) if text.len() + chunk.len() <= max => {
+                    text.extend_from_slice(&chunk);
+                }
+                Ok(Ok(Some(_))) => return Err(DownloadError::WrongFile),
+                Ok(Ok(None)) => return Ok(text),
+                Ok(Err(_)) | Err(_) => return Err(DownloadError::Interrupted),
+            }
+        }
+    }
+
     pub(super) fn engine_url(&self, release: &super::EngineRelease, name: &str) -> String {
         let (base, repository, version) = (&self.github, &release.repository, &release.version);
         format!("{base}/{repository}/releases/download/{version}/{name}")
@@ -268,11 +315,18 @@ impl Downloader {
 }
 
 fn client(https_only: bool) -> reqwest::Result<reqwest::Client> {
+    // Both hosts send downloads on to their file servers.
+    client_with(https_only, reqwest::redirect::Policy::limited(5))
+}
+
+fn client_with(
+    https_only: bool,
+    redirects: reqwest::redirect::Policy,
+) -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .connect_timeout(CONNECT)
         .read_timeout(SILENCE)
-        // Both hosts send downloads on to their file servers.
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(redirects)
         .https_only(https_only)
         .referer(false)
         .user_agent("aitvaras")

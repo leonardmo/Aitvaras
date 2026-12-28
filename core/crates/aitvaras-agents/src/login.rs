@@ -242,6 +242,10 @@ pub fn login_env(parent: &[(String, String)]) -> Vec<(String, String)> {
     // user's own (`launch::CLAUDE_HOME`, `launch::CODEX_HOME_DIR`, the
     // latter from `child_env`); the other CLIs ignore it.
     env.extend(launch::claude_config_env(parent));
+    // Claude Code never updates itself when Aitvaras runs it (D37), also
+    // to sign in, to say its status or to sign out.
+    env.retain(|(key, _)| !launch::NO_UPDATES.contains(&key.as_str()));
+    env.extend(launch::NO_UPDATES.map(|key| (key.to_owned(), "1".to_owned())));
     env.push(("NO_COLOR".to_owned(), "1".to_owned()));
     env
 }

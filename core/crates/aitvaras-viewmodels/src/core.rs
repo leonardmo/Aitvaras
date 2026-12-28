@@ -90,6 +90,7 @@ use crate::subscription::{Subscription, WindowSubscription, spawn};
 use crate::transcript::AttachmentView;
 use crate::transcript::TranscriptPatch;
 use crate::transcript::{TranscriptListener, TranscriptScreen};
+use crate::updates::{AgentCopy, UPDATE_TOOL, UpdateTo};
 use crate::usage::{UsageListener, UsageScreen};
 use aitvaras_mesh::{DeviceId, Incoming, PairingLink};
 use aitvaras_peer::{PeerHost, PeerServer};
@@ -188,6 +189,12 @@ pub struct CoreConfig {
     /// Where to look for this device's own Ollama, which is then added once
     /// ([`crate::OLLAMA_ADDRESS`]); `None` looks for none.
     pub ollama: Option<String>,
+    /// This device's own copies of the agent CLIs (D37); in `agents/` next
+    /// to the database when `None` and the installed CLIs run. Tests
+    /// inject one with a fake source.
+    pub copies: Option<Arc<aitvaras_models::copies::Copies>>,
+    /// How a new copy is tested; by running it when `None`.
+    pub copy_trial: Option<Arc<dyn aitvaras_models::copies::Trial>>,
 }
 
 /// How long a Move may take by default: enough for a large branch.
@@ -251,6 +258,8 @@ impl CoreConfig {
             search_at: None,
             chat_network: None,
             ollama: None,
+            copies: None,
+            copy_trial: None,
         }
     }
 }
@@ -285,6 +294,8 @@ pub struct Core {
     /// Numbers demo calls ("Note 3"), so their entries can be told apart.
     demo_count: AtomicU64,
     logins: Arc<Logins>,
+    /// This device's own copies of the agent CLIs (D37).
+    updates: Option<Arc<crate::updates::Updates>>,
     model_servers: Arc<aitvaras_models::ModelServers>,
     search_service: Arc<crate::web_search::SearchServiceTool>,
     /// The devices that asked for a sign-in here: whose sign-ins
@@ -591,8 +602,24 @@ impl Core {
             workspace.clone(),
         ));
         let agents_off = matches!(&config.agents, AgentSource::Disabled);
+        let copies = match (config.copies, &config.agents, &state_dir) {
+            (Some(copies), ..) => Some(copies),
+            (None, AgentSource::Installed, Some(dir)) => aitvaras_models::copies::Copies::new(
+                dir.join("agents"),
+                Arc::new(aitvaras_models::installed::ThisSystem),
+            ),
+            _ => None,
+        };
+        let updates = copies.clone().map(crate::updates::Updates::new);
+        tools.register(crate::updates::UpdateTool::new(updates.clone()));
+        if let (Some(updates), Some(trial)) = (&updates, config.copy_trial) {
+            updates.tested_by(trial);
+        }
         let runner = config.logins.unwrap_or_else(|| {
-            let installed = InstalledLogins::from_environment();
+            let mut installed = InstalledLogins::from_environment();
+            if let Some(copies) = &copies {
+                installed = installed.with_copies(Arc::clone(copies));
+            }
             Arc::new(if agents_off {
                 installed.keeping_first_accounts()
             } else {
@@ -661,6 +688,9 @@ impl Core {
                     let models = aitvaras_chat::ServerModels(model_servers.clone());
                     launcher = launcher.with_pi(pi, Arc::new(models));
                 }
+                if let Some(updates) = &updates {
+                    launcher = launcher.with_copies(Arc::clone(updates.copies()));
+                }
                 #[cfg(test)]
                 if let Some((kind, home)) = config.recording_profile.clone() {
                     let profile = aitvaras_agents::launch::Profile {
@@ -687,6 +717,12 @@ impl Core {
                         helper,
                     )));
                     gateway = Some(running);
+                }
+                if let Some(updates) = &updates {
+                    // A copy is tested the way chats would run it.
+                    updates.tested_by(Arc::new(aitvaras_chat::copies::CliTrial::new(
+                        launcher.clone(),
+                    )));
                 }
                 (Arc::new(launcher), Arc::new(RandomIds))
             }
@@ -825,6 +861,7 @@ impl Core {
             metrics: Arc::new(Metrics::default()),
             demo_count: AtomicU64::new(0),
             logins,
+            updates,
             model_servers,
             search_service,
             sign_in_owners: std::sync::Mutex::default(),
@@ -2186,6 +2223,85 @@ async move {
                 }
             }
         }
+    }
+
+    /// This device's own copies of the agent CLIs (D37); empty where it
+    /// keeps none. With `look`, their source is asked for its newest
+    /// versions first, at most once a day.
+    pub async fn agent_copies(&self, look: bool) -> Vec<AgentCopy> {
+        match &self.updates {
+            Some(updates) => updates.list(look).await,
+            None => Vec::new(),
+        }
+    }
+
+    /// Asks for an update of `agent`'s own copy: a call that always asks,
+    /// so a card waits here, and the update runs once a paired device
+    /// approves it. Answers with the card.
+    pub(crate) async fn ask_update(
+        &self,
+        owner: String,
+        agent: ChatAgent,
+        to: UpdateTo,
+    ) -> Result<String, CoreError> {
+        let cli = crate::updates::cli_of(agent).ok_or_else(|| CoreError::Invalid {
+            message: "Aitvaras keeps no copy of its own for this agent.".into(),
+        })?;
+        let store = self.store.clone();
+        let invocation = InvocationId::new(store.ids().as_ref());
+        let call = ToolCall {
+            tool: UPDATE_TOOL.to_owned(),
+            input: crate::updates::input(cli, to),
+            project: None,
+            provenance: Provenance {
+                input: Some(format!(
+                    "request from device {}",
+                    owner.chars().take(12).collect::<String>()
+                )),
+                trigger: Trigger::User,
+                ..Provenance::default()
+            },
+            chat_mode: false,
+            mode: Mode::Ask,
+        };
+        let mut changes = store.subscribe();
+        let engine = self.engine.clone();
+        let task = tokio::spawn(async move { engine.invoke(invocation, call).await });
+        let failed = || CoreError::Invalid {
+            message: "The update couldn't be asked for.".into(),
+        };
+        let deadline = tokio::time::Instant::now() + LOGIN_CARD_WAIT;
+        loop {
+            let reader = store.clone();
+            let card = tokio::task::spawn_blocking(move || {
+                reader.read(|conn| aitvaras_store::approvals::by_invocation(conn, invocation))
+            })
+            .await
+            .map_err(|error| CoreError::from(Caught::from(error)))??;
+            if let Some(card) = card {
+                return Ok(card.id.to_string());
+            }
+            if task.is_finished() {
+                return Err(failed());
+            }
+            match tokio::time::timeout_at(deadline, changes.recv()).await {
+                Ok(Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                _ => return Err(failed()),
+            }
+        }
+    }
+
+    /// Updates `agent`'s own copy on this device, or goes back, for the
+    /// user at this device: asking is their click here, so it answers its
+    /// own card. Answers once the update has started;
+    /// [`Core::agent_copies`] says how it goes on.
+    pub async fn update_agent(
+        self: &Arc<Self>,
+        agent: ChatAgent,
+        to: UpdateTo,
+    ) -> Result<(), CoreError> {
+        let card = self.ask_update(self.store.device_hex(), agent, to).await?;
+        self.approve(&card, false).await
     }
 
     /// Signs an account of this device in, for the user at this device:
@@ -5965,6 +6081,23 @@ impl RemoteDevice {
         })
         .await?;
         self.put_on(project, true).await
+    }
+
+    /// That device's own copies of the agent CLIs ([`Core::agent_copies`]).
+    pub async fn agent_copies(&self, look: bool) -> Result<Vec<AgentCopy>, CoreError> {
+        match self.act(Action::AgentCopies { look }).await? {
+            Reply::AgentCopies { copies } => Ok(copies),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Asks the device to update `agent`'s own copy, or to go back; an
+    /// approval card waits there. Answers with the card.
+    pub async fn update_agent(&self, agent: ChatAgent, to: UpdateTo) -> Result<String, CoreError> {
+        match self.act(Action::UpdateAgent { agent, to }).await? {
+            Reply::Created { id } => Ok(id),
+            _ => Err(unexpected()),
+        }
     }
 
     /// Asks the device to sign `cli` in; an approval card waits there.

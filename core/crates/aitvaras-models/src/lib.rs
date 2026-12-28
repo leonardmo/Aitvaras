@@ -15,6 +15,7 @@
 //! Whatever a server answers is outside content (D19): it is read narrowly,
 //! and a part that doesn't fit is left out.
 
+pub mod copies;
 pub mod endpoint;
 pub mod installed;
 pub mod place;

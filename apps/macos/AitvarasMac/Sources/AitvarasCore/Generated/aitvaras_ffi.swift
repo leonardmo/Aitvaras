@@ -874,6 +874,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func addModelServer(name: String, address: String) async throws 
     
     /**
+     * This device's own copies of the agent CLIs (D37); empty where it
+     * keeps none. With `look`, their source is asked for its newest
+     * versions first, at most once a day.
+     */
+    func agentCopies(look: Bool) async throws  -> [AgentCopy]
+    
+    /**
      * The models an agent offers on this device, as last read.
      */
     func agentModels(agent: ChatAgent) async throws  -> [ChatModel]
@@ -1564,6 +1571,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func unpair(device: String) async throws 
     
     /**
+     * Updates a CLI's own copy on this device, or goes back to the
+     * version before. Answers once it has started; `agent_copies` says
+     * how it goes on.
+     */
+    func updateAgent(agent: ChatAgent, to: UpdateTo) async throws 
+    
+    /**
      * The Update button (D32): a card for `running` → `offered`, then
      * `installer` installs that version. `false` when the user says no.
      * `keychain_asks`: this build has no Apple team, so the card says
@@ -1757,6 +1771,27 @@ open func addModelServer(name: String, address: String)async throws   {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * This device's own copies of the agent CLIs (D37); empty where it
+     * keeps none. With `look`, their source is asked for its newest
+     * versions first, at most once a day.
+     */
+open func agentCopies(look: Bool)async throws  -> [AgentCopy]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_agent_copies(
+                        self.uniffiCloneHandle(),FfiConverterBool.lower(look)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeAgentCopy.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -4414,6 +4449,27 @@ open func unpair(device: String)async throws   {
 }
     
     /**
+     * Updates a CLI's own copy on this device, or goes back to the
+     * version before. Answers once it has started; `agent_copies` says
+     * how it goes on.
+     */
+open func updateAgent(agent: ChatAgent, to: UpdateTo)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_update_agent(
+                        self.uniffiCloneHandle(),FfiConverterTypeChatAgent_lower(agent),FfiConverterTypeUpdateTo_lower(to)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * The Update button (D32): a card for `running` → `offered`, then
      * `installer` installs that version. `false` when the user says no.
      * `keychain_asks`: this build has no Apple team, so the card says
@@ -5663,6 +5719,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func addModelServer(name: String, address: String) async throws 
     
     /**
+     * That device's own copies of the agent CLIs.
+     */
+    func agentCopies(look: Bool) async throws  -> [AgentCopy]
+    
+    /**
      * The models an agent offers on that device, from its last status
      * report (#282).
      */
@@ -5920,6 +5981,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func unconfirmModelServer(serverId: String) async throws 
     
+    /**
+     * Asks that device to update a CLI's own copy, or to go back; its
+     * approval card waits there. Answers with the card's id.
+     */
+    func updateAgent(agent: ChatAgent, to: UpdateTo) async throws  -> String
+    
 }
 /**
  * A paired device's screens and actions, the same listeners as this
@@ -6032,6 +6099,25 @@ open func addModelServer(name: String, address: String)async throws   {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * That device's own copies of the agent CLIs.
+     */
+open func agentCopies(look: Bool)async throws  -> [AgentCopy]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_agent_copies(
+                        self.uniffiCloneHandle(),FfiConverterBool.lower(look)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeAgentCopy.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -7208,6 +7294,26 @@ open func unconfirmModelServer(serverId: String)async throws   {
         )
 }
     
+    /**
+     * Asks that device to update a CLI's own copy, or to go back; its
+     * approval card waits there. Answers with the card's id.
+     */
+open func updateAgent(agent: ChatAgent, to: UpdateTo)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_update_agent(
+                        self.uniffiCloneHandle(),FfiConverterTypeChatAgent_lower(agent),FfiConverterTypeUpdateTo_lower(to)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 
     
 }
@@ -8021,6 +8127,31 @@ fileprivate struct FfiConverterSequenceTypeAccessRow: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeAgentCopy: FfiConverterRustBuffer {
+    typealias SwiftType = [AgentCopy]
+
+    public static func write(_ value: [AgentCopy], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAgentCopy.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AgentCopy] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AgentCopy]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAgentCopy.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeChatDraft: FfiConverterRustBuffer {
     typealias SwiftType = [ChatDraft]
 
@@ -8436,6 +8567,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_model_server() != 15313) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_copies() != 4883) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_models() != 9462) {
@@ -8894,6 +9028,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair() != 43038) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_agent() != 43798) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app() != 52525) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8928,6 +9065,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_model_server() != 11437) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_agent_copies() != 1392) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models() != 19273) {
@@ -9135,6 +9275,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_unconfirm_model_server() != 8099) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_update_agent() != 46339) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_screensubscription_close() != 6165) {
