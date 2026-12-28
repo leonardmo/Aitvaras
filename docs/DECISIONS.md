@@ -9,7 +9,7 @@ Status: ✅ decided · 🔍 decided in principle, to be confirmed by a spike or
 before its milestone.
 
 This log restarted on 2026-12-01 with the rewrite (D3). The earlier log
-belongs to the frozen Swift app and stays in git history (last version at
+belongs to the first Swift app and stays in git history (last version at
 `d89a81e`). Ideas from it that still fit were carried into the entries and
 feature docs below; everything else was dropped on purpose.
 
@@ -44,10 +44,17 @@ one (D5).
 The Swift app is rebuilt on a new architecture instead of being ported piece
 by piece. Reasons: parts of the old design are outdated, and new features
 written in Swift now would have to be carried over again later.
-- The Swift app is **frozen**: bugfixes only, no new features. It stays in use
-  until the new Mac app covers daily use (D27), then it's replaced.
+- The Swift app was frozen, and removed from the repository on 2026-12-27, once
+  the new Mac app covered daily use. What only the old one could do (mail,
+  calendar, voice, meetings) comes back with its milestone (D27). Its code is in
+  git history at `f7ab356b`, what it taught in the feature docs.
+- The Mac app was called "Aitvaras Next" while both existed. It is now Aitvaras
+  everywhere: bundle id `app.aitvaras.mac`, data in
+  `~/Library/Application Support/Aitvaras`. Nothing moves old data over. The few
+  installed copies are changed by hand, so D32's "updates cleanly" starts anew
+  with the first release under this id.
 - No data moves over from the Swift app: there is no import, and no
-  migration framework. The new app starts empty next to it.
+  migration framework. The new app starts empty.
 - The old docs are replaced. Old decisions survive only where an entry here
   carries them over.
 
@@ -1275,9 +1282,9 @@ background process, or a job that runs on a schedule or a trigger.
    - **First build (M1):** Claude Code and Codex chats on Mac and server for
      daily use, with the design system in the Mac app, memory and a mesh for
      any number of devices. It skips what is easy to add later, not
-     architecture. The Swift app stays for the rest. It has no local models
+     architecture. It has no local models
      yet, so D4's local-only mode comes with M1.1.
-   - **M1.1:** what is left to replace the Swift app.
+   - **M1.1:** what is left of what the first Swift app did.
 2. Meeting mode on Mac.
 3. Android as a full peer. It starts next to M1.1 instead of after meeting
    mode, without agents on the phone: chats run on the user's Mac or server.
@@ -1385,9 +1392,9 @@ background process, or a job that runs on a schedule or a trigger.
   code. A server build that isn't a release says 0.1.0+7 (or 0.1.0+dev
   without the tags): its update check compares Semantic Versions, which
   have no fourth number, and sorts that the same way.
-- **Upgrades from v0.1.0 on:** until v0.1.0 was installed nothing needed an
-  upgrade path. From then on every release updates cleanly from every
-  release since v0.1.0, since a pinned device can skip several: database
+- **Upgrades:** every release updates cleanly from every release since v0.1.0,
+  on the Mac since it became `app.aitvaras.mac` (D3),
+  since a pinned device can skip several: database
   and file format changes migrate the existing data step by step, and
   nothing a user has is dropped or made unreadable by an update.
 - Release signing is security-relevant (AGENTS.md).

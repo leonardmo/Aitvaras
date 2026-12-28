@@ -160,16 +160,6 @@ fi
 
 # Repository-state checks, only meaningful for the working tree.
 if [[ "$MODE" == tree ]]; then
-    # Live speech recognition itself never saves audio. Source-audio persistence
-    # belongs exclusively to the separately consented CaptureAudioRecorder path.
-    if git grep -q -F -e "AVAudioFile" -- Sources/AitvarasVoice/TranscriberSession.swift; then
-        fail "live transcriber contains an audio-file persistence path"
-    fi
-    # Focus sampling is explicitly memory-only. App names may influence a local
-    # nudge or spoken session summary, but must never enter the durable event JSON.
-    if git grep -q -F -e "detailJSON" -- App/FocusCoach.swift; then
-        fail "Focus Coach contains a durable detail payload for memory-only app usage"
-    fi
     # Machine-local notes must stay untracked.
     for local in CLAUDE.local.md AGENTS.local.md .claude/settings.local.json; do
         if git ls-files --error-unmatch "$local" >/dev/null 2>&1; then

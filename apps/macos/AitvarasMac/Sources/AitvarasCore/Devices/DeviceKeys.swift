@@ -52,7 +52,7 @@ public final class KeychainKeyStore: DeviceKeyStore, KeyAccessCheck, @unchecked 
     private var failure: String?
 
     public init(
-        service: String = "app.aitvaras.next.device", account: String,
+        service: String = "app.aitvaras.mac.device", account: String,
         backend: KeychainBackend
     ) {
         self.service = service

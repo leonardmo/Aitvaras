@@ -1,7 +1,8 @@
 # Documentation
 
-Aitvaras is being rewritten (D3). These docs describe the new app. The
-frozen Swift app's docs are in git history at `d89a81e`.
+The first version of Aitvaras, a Swift app for the Mac, was replaced by a
+rewrite (D3). Its docs are in git history at `d89a81e`, its code at
+`f7ab356b`.
 
 ## Core references
 
@@ -10,10 +11,10 @@ frozen Swift app's docs are in git history at `d89a81e`.
 | [DECISIONS.md](DECISIONS.md) | Source of truth: numbered decisions, short. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Core, apps, peers, repository layout. |
 | [ROADMAP.md](ROADMAP.md) | Milestones and their scope. |
-| [INSTALL.md](INSTALL.md) | Installing the new Mac app and `aitvarasd` on a server, pairing, sign-ins, updates. |
+| [INSTALL.md](INSTALL.md) | Installing the Mac app and `aitvarasd` on a server, pairing, sign-ins, updates. |
 | [TESTING.md](TESTING.md) | Test layers, CI gates, weekly suites, time budget. |
 | [IDEAS.md](IDEAS.md) | Kept ideas that aren't scheduled. |
-| [CARRY-OVER.md](CARRY-OVER.md) | Every useful item from the Swift app's issues, per feature, to tick off while building. |
+| [CARRY-OVER.md](CARRY-OVER.md) | Every useful item from the first Swift app's issues and code, per feature, to tick off while building. |
 
 ## Feature docs
 

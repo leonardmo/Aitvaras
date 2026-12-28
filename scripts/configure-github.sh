@@ -8,8 +8,8 @@ REPO="${1:-leonardmo/Aitvaras}"
 
 echo "── Merge settings: squash/rebase only, auto-merge, delete merged branches"
 gh repo edit "$REPO" \
-    --description "Local-first agentic AI assistant for macOS with a 3D companion and DE/EN voice" \
-    --add-topic macos --add-topic swift --add-topic swiftui --add-topic mlx \
+    --description "Personal agent app for one person across their own devices: Rust core, Mac, Android and Linux server" \
+    --add-topic macos --add-topic android --add-topic rust --add-topic swiftui \
     --add-topic local-llm --add-topic ai-assistant \
     --enable-merge-commit=false --enable-squash-merge --enable-rebase-merge \
     --enable-auto-merge --delete-branch-on-merge \
@@ -50,9 +50,9 @@ RULESET=$(cat <<'JSON'
       "strict_required_status_checks_policy": false,
       "required_status_checks": [
         {"context": "Privacy & commit hygiene"},
-        {"context": "Package tests"},
-        {"context": "App build"},
         {"context": "Core (Rust)"},
+        {"context": "Mac app"},
+        {"context": "Android app"},
         {"context": "Deep review recorded"}]}}
   ]
 }
