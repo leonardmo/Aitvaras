@@ -140,11 +140,19 @@ pub async fn fetch(
     ]);
     let after = parse_refs(&run(refs, "for-each-ref").await.map_err(unquoted)?);
     // Deleted ones stay, as in `git fetch`, unless a new one needs the name.
-    let below = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
+    // The case doesn't tell two names apart on a Mac's disk.
+    let in_the_way = |old: &str, new: &str| {
+        let (old, new) = (old.to_lowercase(), new.to_lowercase());
+        let below = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
+        old == new || below(&old, &new) || below(&new, &old)
+    };
+    let added: Vec<&String> = (after.keys())
+        .filter(|name| !before.contains_key(*name))
+        .collect();
     let gone: BTreeMap<_, _> = before
         .iter()
         .filter(|(old, _)| !after.contains_key(*old))
-        .filter(|(old, _)| after.keys().any(|new| below(new, old) || below(old, new)))
+        .filter(|(old, _)| added.iter().any(|new| in_the_way(old, new)))
         .collect();
     let change = |name: &String, to: Option<&String>| Moved {
         branch: name.strip_prefix(REMOTE).unwrap_or(name).to_owned(),

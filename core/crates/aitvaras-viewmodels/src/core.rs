@@ -906,7 +906,13 @@ impl Core {
             gateway.add_tool(Arc::new(DevicesTool::new(core.device_directory())));
             gateway.add_tool(Arc::new(aitvaras_tools::PageTool::new(core.store.clone())));
             let git = Arc::clone(core.chats.git());
-            for tool in aitvaras_chat::github::GitHubTools::new(core.store.clone(), git).all() {
+            for tool in aitvaras_chat::github::GitHubTools::new(
+                core.store.clone(),
+                core.engine.clone(),
+                git,
+            )
+            .all()
+            {
                 gateway.add_tool(tool);
             }
             let search = core.search_service.search.clone();

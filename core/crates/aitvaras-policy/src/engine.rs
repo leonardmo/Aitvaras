@@ -344,13 +344,6 @@ impl Engine {
         answer: oneshot::Sender<Decision>,
     ) -> (Mode, bool) {
         let mut waiters = self.lock_waiters();
-        let known = chat.and_then(|chat| {
-            self.full_access
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&chat)
-                .copied()
-        });
         waiters.insert(
             id,
             Waiter {
@@ -358,6 +351,25 @@ impl Engine {
                 released_in: chat.filter(|_| !asks_in_full_access),
             },
         );
+        self.mode_now(chat, mode)
+    }
+
+    /// Whether a call of `chat` made in `mode` counts as made in Full access
+    /// right now. For a tool that itself opens more in Full access: the mode
+    /// its launch was told can be a moment old.
+    pub fn in_full_access(&self, chat: ChatId, mode: Mode) -> bool {
+        self.mode_now(Some(chat), mode).0 == Mode::FullAccess
+    }
+
+    /// What [`Engine::wait`] returns.
+    fn mode_now(&self, chat: Option<ChatId>, mode: Mode) -> (Mode, bool) {
+        let known = chat.and_then(|chat| {
+            self.full_access
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&chat)
+                .copied()
+        });
         let limited = self.limited(chat, mode);
         if limited != mode {
             return (limited, true);

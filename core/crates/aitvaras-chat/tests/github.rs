@@ -16,6 +16,7 @@ use aitvaras_model::{
     ASK_REPOSITORY_TOOL, ChatId, GIT_FETCH_TOOL, GITHUB_TOOL, Mode, ProjectId, RESULT_NOTE, Risk,
     Tool, ToolError,
 };
+use aitvaras_policy::Engine;
 use aitvaras_store::chats::{self, NewChat};
 use aitvaras_store::{Store, StoreConfig, repositories};
 use aitvaras_tools::network::Commands;
@@ -56,6 +57,7 @@ struct World {
     chat: ChatId,
     project: ProjectId,
     mode: watch::Sender<CallState>,
+    engine: Arc<Engine>,
     tools: Vec<Arc<dyn Tool>>,
 }
 
@@ -125,6 +127,11 @@ async fn world(origin: &str) -> World {
         mode: Mode::Auto,
         turn: Some("turn".into()),
     });
+    let engine = Engine::new(
+        store.clone(),
+        aitvaras_policy::ToolRegistry::new(),
+        aitvaras_testkit::RecordingNotifier::new(),
+    );
     let mut w = World {
         _dir: dir,
         root,
@@ -133,9 +140,11 @@ async fn world(origin: &str) -> World {
         chat,
         project,
         mode,
+        engine,
         tools: Vec::new(),
     };
-    let tools = GitHubTools::new(w.store.clone(), Git::new()).with_gh(Gh::at(gh, env));
+    let tools =
+        GitHubTools::new(w.store.clone(), w.engine.clone(), Git::new()).with_gh(Gh::at(gh, env));
     let spec = w.spec();
     let context = LaunchContext::new(&spec, "claude", Some(chat), Some(project), state)
         .with_commands(Some(w.commands()));
@@ -452,6 +461,34 @@ async fn full_access_leaves_no_permission_behind() {
     assert!(w.read(input).await.is_err());
 }
 
+/// Attack: a subchat reads on after its parent's Full access ended, before
+/// its launch hears of it.
+#[tokio::test]
+async fn full_access_that_ended_opens_no_other_repository() {
+    let w = world(OWN).await;
+    w.answer("repos/other/lib", &json!({ "full_name": "other/lib" }));
+    w.answer("repos/other/lib/issues", &json!([]));
+    let input = json!({ "what": "issues", "repository": "other/lib" });
+    w.set_mode(Mode::FullAccess);
+    w.read(input.clone()).await.unwrap();
+    w.engine.set_limit(w.chat, Some((0, Mode::Auto)));
+    assert!(w.read(input).await.is_err());
+    sh(
+        &w.repo,
+        &[
+            "config",
+            "remote.origin.url",
+            "https://github.com/other/lib",
+        ],
+    );
+    assert!(
+        w.run(GIT_FETCH_TOOL, json!({}))
+            .await
+            .unwrap_err()
+            .contains("confirmed")
+    );
+}
+
 #[tokio::test]
 async fn a_changed_remote_counts_after_the_users_yes() {
     let w = world("https://github.com/alex/moved.git").await;
@@ -574,7 +611,8 @@ async fn a_gh_in_the_project_never_runs() {
     let link = w.root.join("link");
     symlink(&planted, &link).unwrap();
     for program in [planted, link, w.root.join("missing")] {
-        let tools = GitHubTools::new(w.store.clone(), Git::new()).with_gh(Gh::at(program, vec![]));
+        let tools = GitHubTools::new(w.store.clone(), w.engine.clone(), Git::new())
+            .with_gh(Gh::at(program, vec![]));
         let context = LaunchContext::new(
             &w.spec(),
             "claude",
@@ -596,7 +634,7 @@ async fn only_a_chat_that_may_write_and_browse_gets_them() {
     let offered = |chat, project, commands| {
         let context = LaunchContext::new(&w.spec(), "claude", chat, project, w.mode.subscribe())
             .with_commands(commands);
-        let tools = GitHubTools::new(w.store.clone(), Git::new());
+        let tools = GitHubTools::new(w.store.clone(), w.engine.clone(), Git::new());
         tools
             .all()
             .iter()
@@ -747,6 +785,19 @@ async fn a_branch_that_became_a_folder_blocks_no_fetch() {
     assert_eq!(sh(&w.repo, &["rev-parse", "origin/main"]), main);
     // Others the remote deleted stay, as in `git fetch`.
     sh(&w.repo, &["rev-parse", "origin/stale"]);
+
+    // On a Mac, `Case` is in the way of `case/y`, too, and `Name` of `name`.
+    sh(
+        &remote.work,
+        &["push", "-q", "origin", ":topic/x", "main:Case", "main:Name"],
+    );
+    fetch(&w, &remote).await.unwrap();
+    let new = ["main:case/y", "main:name"];
+    sh(&remote.work, &["push", "-q", "origin", ":Case", ":Name"]);
+    sh(&remote.work, &["push", "-q", "origin", new[0], new[1]]);
+    fetch(&w, &remote).await.unwrap();
+    assert_eq!(sh(&w.repo, &["rev-parse", "origin/case/y"]), main);
+    assert_eq!(sh(&w.repo, &["rev-parse", "origin/name"]), main);
 }
 
 /// In Full access the launch has no sandbox, but what arrived is written in
@@ -924,14 +975,11 @@ async fn an_ended_launch_reads_nothing_and_an_ask_is_a_card() {
     );
     std::fs::write(&slow, script).unwrap();
     std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let engine = aitvaras_policy::Engine::new(
-        w.store.clone(),
-        aitvaras_policy::ToolRegistry::new(),
-        aitvaras_testkit::RecordingNotifier::new(),
-    );
+    let engine = w.engine.clone();
     let secrets = Arc::new(aitvaras_tools::MemorySecrets::new());
     let gateway = aitvaras_tools::Gateway::new(w.store.clone(), engine, secrets);
-    let tools = GitHubTools::new(w.store.clone(), Git::new()).with_gh(Gh::at(slow, vec![]));
+    let tools = GitHubTools::new(w.store.clone(), w.engine.clone(), Git::new())
+        .with_gh(Gh::at(slow, vec![]));
     for tool in tools.all() {
         gateway.add_tool(tool);
     }
@@ -1011,12 +1059,8 @@ async fn a_fetch_is_logged_with_its_repository_and_nothing_it_printed() {
         .write(move |ctx| repositories::confirm(ctx, project, &noted))
         .await
         .unwrap();
-    let engine = aitvaras_policy::Engine::new(
-        w.store.clone(),
-        aitvaras_policy::ToolRegistry::new(),
-        aitvaras_testkit::RecordingNotifier::new(),
-    );
-    let fetch = GitHubTools::new(w.store.clone(), Git::new()).all()[1].clone();
+    let engine = w.engine.clone();
+    let fetch = GitHubTools::new(w.store.clone(), w.engine.clone(), Git::new()).all()[1].clone();
     let context = LaunchContext::new(
         &w.spec(),
         "claude",

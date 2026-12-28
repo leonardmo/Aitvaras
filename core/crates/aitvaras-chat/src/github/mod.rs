@@ -22,9 +22,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aitvaras_model::{
-    ASK_REPOSITORY_TOOL, ChatId, GIT_FETCH_TOOL, GITHUB_TOOL, Mode, ProjectId, RESULT_NOTE, Risk,
+    ASK_REPOSITORY_TOOL, ChatId, GIT_FETCH_TOOL, GITHUB_TOOL, ProjectId, RESULT_NOTE, Risk,
     Screening, Tool, ToolDefinition, ToolError, ToolOutput,
 };
+use aitvaras_policy::Engine;
 use aitvaras_store::{Store, StoreError, repositories, restricted};
 use aitvaras_tools::network::Commands;
 use aitvaras_tools::{AitvarasTool, CallState, LaunchContext};
@@ -94,6 +95,7 @@ fn store_failed(_: StoreError) -> ToolError {
 /// What the tools of all launches share.
 struct Shared {
     store: Store,
+    engine: Arc<Engine>,
     git: Arc<Git>,
     gh: Mutex<Gh>,
     names: Mutex<HashMap<Repository, Instant>>,
@@ -123,9 +125,10 @@ struct Offer {
 }
 
 impl GitHubTools {
-    pub fn new(store: Store, git: Arc<Git>) -> Self {
+    pub fn new(store: Store, engine: Arc<Engine>, git: Arc<Git>) -> Self {
         GitHubTools(Arc::new(Shared {
             store,
+            engine,
             git,
             gh: Mutex::default(),
             names: Mutex::default(),
@@ -200,7 +203,8 @@ impl std::fmt::Debug for Call {
 
 impl Call {
     fn full_access(&self) -> bool {
-        self.state.borrow().mode == Mode::FullAccess
+        let mode = self.state.borrow().mode;
+        self.shared.engine.in_full_access(self.chat, mode)
     }
 
     /// The project's own remote: the one in the repository's settings, if it
