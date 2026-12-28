@@ -9606,7 +9606,12 @@ data class AgentCopy (
     var `notOffered`: kotlin.String?
     , 
     /**
-     * How many running CLIs are another own copy than the one in use.
+     * `failed` is about going back, not about an update.
+     */
+    var `backFailed`: kotlin.Boolean = false 
+    , 
+    /**
+     * How many CLIs still run another version than the own copy in use.
      */
     var `others`: kotlin.UInt = 0u 
     , 
@@ -9637,6 +9642,7 @@ public object FfiConverterTypeAgentCopy: FfiConverterRustBuffer<AgentCopy> {
             FfiConverterOptionalTypeUpdateStep.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterBoolean.read(buf),
         )
@@ -9650,6 +9656,7 @@ public object FfiConverterTypeAgentCopy: FfiConverterRustBuffer<AgentCopy> {
             FfiConverterOptionalTypeUpdateStep.allocationSize(value.`step`) +
             FfiConverterOptionalString.allocationSize(value.`failed`) +
             FfiConverterOptionalString.allocationSize(value.`notOffered`) +
+            FfiConverterBoolean.allocationSize(value.`backFailed`) +
             FfiConverterUInt.allocationSize(value.`others`) +
             FfiConverterBoolean.allocationSize(value.`unanswered`)
     )
@@ -9662,6 +9669,7 @@ public object FfiConverterTypeAgentCopy: FfiConverterRustBuffer<AgentCopy> {
             FfiConverterOptionalTypeUpdateStep.write(value.`step`, buf)
             FfiConverterOptionalString.write(value.`failed`, buf)
             FfiConverterOptionalString.write(value.`notOffered`, buf)
+            FfiConverterBoolean.write(value.`backFailed`, buf)
             FfiConverterUInt.write(value.`others`, buf)
             FfiConverterBoolean.write(value.`unanswered`, buf)
     }

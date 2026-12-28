@@ -638,7 +638,14 @@ impl Core {
                 };
                 tokio::spawn(async move {
                     logins.refresh(true).await;
-                    let _ = store.write(aitvaras_store::agent_models::try_again).await;
+                    // Always announced: the lists are read again.
+                    let _ = store
+                        .write(|ctx| {
+                            aitvaras_store::agent_models::try_again(ctx)?;
+                            ctx.changed(Change::Agents);
+                            Ok(())
+                        })
+                        .await;
                 });
             });
         }
@@ -2434,7 +2441,7 @@ async move {
                     }
                     tokio::select! {
                         r = changed.changed() => if r.is_err() { return },
-                        () = crate::remote::host::agents_changed(&mut stored) => {}
+                        () = crate::remote::host::agents_or_cards_changed(&mut stored) => {}
                         () = crate::updates::changed(&mut copies) => {}
                         () = &mut checking => {}
                     }

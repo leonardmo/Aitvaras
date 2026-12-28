@@ -5788,6 +5788,17 @@ async fn a_missing_cli_is_installed_from_the_mac() {
         row().is_some_and(|row| !row.missing && row.line == "Version 1.0.0. Aitvaras's own copy.")
     })
     .await;
+    // Add Agent goes by the CLI's own check, which ran again.
+    eventually("it can be added", || {
+        let page = page.lock().unwrap();
+        page.as_ref().is_some_and(|details| {
+            details.clis.iter().any(|row| {
+                row.cli == aitvaras_viewmodels::SignInCli::ClaudeCode
+                    && row.state == aitvaras_viewmodels::SignInState::SignedOut
+            })
+        })
+    })
+    .await;
 }
 
 /// A server's Claude Code is updated from the Mac (D37): asking makes a
@@ -5881,6 +5892,13 @@ async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
         .unwrap();
     assert_eq!(again, card);
     assert_eq!(cards.cards().len(), 1);
+    // The other direction is another question, with a card of its own.
+    let back = remote
+        .update_agent(ChatAgent::ClaudeCode, UpdateTo::Previous)
+        .await
+        .unwrap();
+    assert_ne!(back, card);
+    remote.deny(&back, None).await.unwrap();
 
     // Refused: nothing changes.
     remote.deny(&card, None).await.unwrap();

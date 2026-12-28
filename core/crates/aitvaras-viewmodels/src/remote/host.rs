@@ -1291,7 +1291,18 @@ async fn device_screen(
 pub(crate) async fn agents_changed(changes: &mut broadcast::Receiver<Change>) {
     loop {
         match changes.recv().await {
-            // A card for an update stands at its CLI.
+            Ok(Change::Agents) | Err(broadcast::error::RecvError::Lagged(_)) => return,
+            Ok(_) => {}
+            Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
+        }
+    }
+}
+
+/// As [`agents_changed`], for the page: the card for an update stands at
+/// its CLI. Not for the model lists, which every card would read again.
+pub(crate) async fn agents_or_cards_changed(changes: &mut broadcast::Receiver<Change>) {
+    loop {
+        match changes.recv().await {
             Ok(Change::Agents | Change::Approvals)
             | Err(broadcast::error::RecvError::Lagged(_)) => return,
             Ok(_) => {}

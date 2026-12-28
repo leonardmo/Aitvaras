@@ -297,7 +297,10 @@ pub struct CopyState {
     pub failed: Option<String>,
     /// Why this device gets no own copy of it; then nothing else is set.
     pub not_offered: Option<String>,
-    /// How many running CLIs are another own copy than the one in use.
+    /// `failed` is about going back, not about an update.
+    pub back_failed: bool,
+    /// How many CLIs still run another version than the own copy in use,
+    /// the user's install included.
     pub others: u32,
     /// The source didn't answer when it was last asked.
     pub unanswered: bool,
@@ -307,12 +310,17 @@ pub struct CopyState {
 struct Live {
     running: Option<Step>,
     failed: Option<String>,
+    back_failed: bool,
     newest: Option<(Instant, Version)>,
     /// When the source was last asked and didn't answer.
     unanswered: Option<Instant>,
     /// The last question got no answer; false while one is under way.
     silent: bool,
 }
+
+/// Stands for the user's install among the version folders in use. No
+/// version, so never a folder.
+const INSTALLED: &str = "installed";
 
 /// The copies of every CLI on this device.
 pub struct Copies {
@@ -453,7 +461,10 @@ impl Copies {
         let others = lock(&self.used)
             .iter()
             .filter(|(folder, _)| {
-                folder.parent() == Some(&home) && Some(*folder) != in_use.as_ref()
+                folder.parent() == Some(&home)
+                    && Some(*folder) != in_use.as_ref()
+                    // Without a copy in use, the user's install is the one.
+                    && (in_use.is_some() || !folder.ends_with(INSTALLED))
             })
             .map(|(_, count)| *count)
             .sum::<usize>();
@@ -469,6 +480,7 @@ impl Copies {
             newest: live.and_then(|live| live.newest.clone().map(|(_, version)| version)),
             running: live.and_then(|live| live.running),
             failed: live.and_then(|live| live.failed.clone()),
+            back_failed: live.is_some_and(|live| live.back_failed),
             not_offered: None,
         }
     }
@@ -528,6 +540,7 @@ impl Copies {
         let _busy = self.busy[cli as usize].lock().await;
         self.set(cli, |live| {
             live.running = Some(Step::Download);
+            live.back_failed = false;
             live.failed = None;
         });
         let result = self.updated(cli, trial).await;
@@ -735,6 +748,7 @@ impl Copies {
         self.set(cli, |live| {
             live.running = None;
             live.failed = result.as_ref().err().map(ToString::to_string);
+            live.back_failed = live.failed.is_some();
         });
         result.map(|()| previous)
     }
@@ -755,13 +769,24 @@ impl Copies {
             };
             Some((cli, self.home(cli).join(version)))
         })?;
+        Some(self.hold(cli, folder))
+    }
+
+    /// A CLI runs from `program`, a copy or the user's install: it counts
+    /// among those on another version once chats use another one.
+    pub fn running(self: &Arc<Self>, cli: Cli, program: &Path) -> Lease {
+        self.lease(program)
+            .unwrap_or_else(|| self.hold(cli, self.home(cli).join(INSTALLED)))
+    }
+
+    fn hold(self: &Arc<Self>, cli: Cli, folder: PathBuf) -> Lease {
         *lock(&self.used).entry(folder.clone()).or_default() += 1;
         self.tell();
-        Some(Lease {
+        Lease {
             copies: self.clone(),
             cli,
             folder,
-        })
+        }
     }
 
     /// Deletes what nothing needs: versions other than the one in use and

@@ -953,10 +953,16 @@ impl CliLauncher {
             })?;
         }
         // Its version's folder stays while this process runs (D37).
+        let cli = match kind {
+            AgentKind::Claude => Some(aitvaras_models::copies::Cli::Claude),
+            AgentKind::Codex => Some(aitvaras_models::copies::Cli::Codex),
+            AgentKind::Pi => None,
+        };
         let lease = self
             .copies
             .as_ref()
-            .and_then(|copies| copies.lease(&program));
+            .zip(cli)
+            .map(|(copies, cli)| copies.running(cli, &program));
         let mut transport = ProcessTransport::spawn(&ProcessSpec {
             program,
             args,

@@ -21,12 +21,14 @@ expression: replies
         "newest": "2.1.410",
         "step": "signedIn",
         "failed": "It didn't start.",
+        "backFailed": true,
         "others": 1,
         "unanswered": false
       },
       {
         "agent": "codex",
         "notOffered": "Update Codex on this device yourself.",
+        "backFailed": true,
         "others": 1,
         "unanswered": false
       }

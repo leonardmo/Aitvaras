@@ -1127,6 +1127,42 @@ async fn no_network_is_said_in_plain_words() {
     assert!(!s.copies.state(Cli::Claude).unanswered);
 }
 
+/// A chat from before the first copy runs the user's install.
+#[tokio::test]
+async fn a_chat_on_the_users_install_is_counted_once_a_copy_is_used() {
+    let s = Setup::new().await;
+    let chat = s.copies.running(Cli::Claude, Path::new("/usr/bin/true"));
+    assert_eq!(s.copies.state(Cli::Claude).others, 0, "on the one in use");
+    s.release("1.0.0", b"one");
+    s.update().await.unwrap();
+    assert_eq!(s.copies.state(Cli::Claude).others, 1);
+    drop(chat);
+    assert_eq!(s.copies.state(Cli::Claude).others, 0);
+    // A copy's program holds its folder, as before.
+    let program = s.copies.program(Cli::Claude).unwrap().0;
+    let _chat = s.copies.running(Cli::Claude, &program);
+    assert_eq!(s.copies.state(Cli::Claude).others, 0);
+    assert_eq!(s.folders(), ["1.0.0", "copies.json"]);
+}
+
+/// The page can tell a failed way back from a failed update.
+#[tokio::test]
+async fn a_failed_way_back_is_told_apart() {
+    let s = Setup::new().await;
+    for (version, bytes) in [("1.0.0", "one"), ("1.1.0", "two")] {
+        s.release(version, bytes.as_bytes());
+        s.update().await.unwrap();
+    }
+    *s.tried.fails.lock().unwrap() = Some(Step::Starts);
+    assert!(s.copies.go_back(Cli::Claude, &s.tried).await.is_err());
+    let state = s.copies.state(Cli::Claude);
+    assert!(state.back_failed && state.failed.is_some());
+    s.release("1.2.0", b"three");
+    assert!(s.update().await.is_err());
+    let state = s.copies.state(Cli::Claude);
+    assert!(!state.back_failed && state.failed.is_some());
+}
+
 /// The page counts the CLIs that still run another copy than the one in use.
 #[tokio::test]
 async fn chats_on_another_version_are_counted() {

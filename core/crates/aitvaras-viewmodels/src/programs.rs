@@ -179,16 +179,24 @@ fn with_copy(row: &mut AgentProgram, copy: &AgentCopy, installed: Option<&str>) 
         .and_then(version)
         .filter(|before| running.as_ref().is_some_and(|now| before < now))
         .map(|before| format!("Go Back to {before}"));
-    row.update = if copy.failed.is_some() && (newest.is_none() || newer.is_some()) {
-        Some("Try Again".into())
-    } else if row.missing {
-        Some("Install".into())
-    } else {
-        newer.is_some().then(|| "Update".into())
-    };
+    // Update always leads to the newest: never "Try Again" after a failed
+    // way back.
+    row.update =
+        if copy.failed.is_some() && !copy.back_failed && (newest.is_none() || newer.is_some()) {
+            Some("Try Again".into())
+        } else if row.missing {
+            Some("Install".into())
+        } else {
+            newer.is_some().then(|| "Update".into())
+        };
     row.failed = copy.failed.is_some();
     row.status = if let Some(why) = &copy.failed {
-        Some(format!("The update didn't work. {why}"))
+        let what = if copy.back_failed {
+            "Going back"
+        } else {
+            "The update"
+        };
+        Some(format!("{what} didn't work. {why}"))
     } else if copy.others > 0 {
         Some(if copy.others == 1 {
             "1 chat still runs another version. It switches with its next message.".into()
@@ -234,6 +242,7 @@ mod tests {
             newest: None,
             step: None,
             failed: None,
+            back_failed: false,
             not_offered: None,
             others: 0,
             unanswered: false,
@@ -415,7 +424,35 @@ mod tests {
                 "Try Again",
                 "",
             ),
-            // Going back failed: there is nothing newer to try.
+            // Going back failed: what leads to a newer one is an update.
+            (
+                AgentCopy {
+                    current: some("2.1.0"),
+                    previous: some("2.0.5"),
+                    newest: some("2.2.0"),
+                    failed: some("It didn't start."),
+                    back_failed: true,
+                    ..copy()
+                },
+                own,
+                "Going back didn't work. It didn't start.",
+                "Update",
+                "Go Back to 2.0.5",
+            ),
+            (
+                AgentCopy {
+                    current: some("2.1.0"),
+                    previous: some("2.0.5"),
+                    failed: some("It didn't start."),
+                    back_failed: true,
+                    ..copy()
+                },
+                own,
+                "Going back didn't work. It didn't start.",
+                "",
+                "Go Back to 2.0.5",
+            ),
+            // The newest failed its test and isn't newer any more.
             (
                 AgentCopy {
                     current: some("2.1.0"),
@@ -435,6 +472,24 @@ mod tests {
             assert_eq!(row.failed, given.failed.is_some());
             assert!(!row.working && row.set_up && !row.missing);
         }
+    }
+
+    /// A card makes the page look again, and never the model lists: those
+    /// would ask every CLI at each card.
+    #[tokio::test(start_paused = true)]
+    async fn a_card_wakes_the_page_and_not_the_model_lists() {
+        use crate::remote::host::{agents_changed, agents_or_cards_changed};
+        let soon = std::time::Duration::from_secs(1);
+        let (tx, mut page) = tokio::sync::broadcast::channel(4);
+        let mut lists = tx.subscribe();
+        tx.send(aitvaras_store::Change::Approvals).unwrap();
+        let woken = tokio::time::timeout(soon, agents_or_cards_changed(&mut page)).await;
+        assert!(woken.is_ok());
+        let woken = tokio::time::timeout(soon, agents_changed(&mut lists)).await;
+        assert!(woken.is_err());
+        tx.send(aitvaras_store::Change::Agents).unwrap();
+        let woken = tokio::time::timeout(soon, agents_changed(&mut lists)).await;
+        assert!(woken.is_ok());
     }
 
     #[test]

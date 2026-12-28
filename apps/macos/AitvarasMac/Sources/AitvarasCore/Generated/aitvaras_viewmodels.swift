@@ -5971,7 +5971,11 @@ public struct AgentCopy: Equatable, Hashable {
      */
     public var notOffered: String?
     /**
-     * How many running CLIs are another own copy than the one in use.
+     * `failed` is about going back, not about an update.
+     */
+    public var backFailed: Bool
+    /**
+     * How many CLIs still run another version than the own copy in use.
      */
     public var others: UInt32
     /**
@@ -6003,7 +6007,10 @@ public struct AgentCopy: Equatable, Hashable {
          * set then, and no update is offered.
          */notOffered: String?, 
         /**
-         * How many running CLIs are another own copy than the one in use.
+         * `failed` is about going back, not about an update.
+         */backFailed: Bool = false, 
+        /**
+         * How many CLIs still run another version than the own copy in use.
          */others: UInt32 = UInt32(0), 
         /**
          * The source didn't answer when it was last asked.
@@ -6015,6 +6022,7 @@ public struct AgentCopy: Equatable, Hashable {
         self.step = step
         self.failed = failed
         self.notOffered = notOffered
+        self.backFailed = backFailed
         self.others = others
         self.unanswered = unanswered
     }
@@ -6042,6 +6050,7 @@ public struct FfiConverterTypeAgentCopy: FfiConverterRustBuffer {
                 step: FfiConverterOptionTypeUpdateStep.read(from: &buf), 
                 failed: FfiConverterOptionString.read(from: &buf), 
                 notOffered: FfiConverterOptionString.read(from: &buf), 
+                backFailed: FfiConverterBool.read(from: &buf), 
                 others: FfiConverterUInt32.read(from: &buf), 
                 unanswered: FfiConverterBool.read(from: &buf)
         )
@@ -6055,6 +6064,7 @@ public struct FfiConverterTypeAgentCopy: FfiConverterRustBuffer {
         FfiConverterOptionTypeUpdateStep.write(value.step, into: &buf)
         FfiConverterOptionString.write(value.failed, into: &buf)
         FfiConverterOptionString.write(value.notOffered, into: &buf)
+        FfiConverterBool.write(value.backFailed, into: &buf)
         FfiConverterUInt32.write(value.others, into: &buf)
         FfiConverterBool.write(value.unanswered, into: &buf)
     }

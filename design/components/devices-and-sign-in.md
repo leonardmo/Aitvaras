@@ -85,12 +85,13 @@ this Mac and for a paired device.
     the download is genuine…", "Starting the new version…", "Checking that it is
     signed in…", "Reading its models…", "Checking that it still asks first…"
   - the last one failed, in the warning color: "The update didn't work." and why.
-    The version in use stays.
+    The version in use stays. After a failed Go Back it is "Going back didn't
+    work.", and the button stays Update.
   - chats run another version: "2 chats still run another version. They switch with
     their next message."
   - "Version 2.2.0 is available." or "Up to date."
   - the newest version isn't known: "Couldn't look for a newer version, because the
-    official source didn't answer." Aitvaras looks again by itself.
+    official source didn't answer." Opening the page again later looks again.
 - **Buttons:** **Update** when there is a newer version, **Try Again** after a
   failure, and in the menu (•••) **Go Back to 2.0.0** while the version before is
   there and older. None while an update runs or its card waits.

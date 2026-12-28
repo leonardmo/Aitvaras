@@ -83,7 +83,11 @@ pub struct AgentCopy {
     /// set then, and no update is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_offered: Option<String>,
-    /// How many running CLIs are another own copy than the one in use.
+    /// `failed` is about going back, not about an update.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub back_failed: bool,
+    /// How many CLIs still run another version than the own copy in use.
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default = 0))]
     pub others: u32,
@@ -179,6 +183,7 @@ impl Updates {
                 newest: state.newest.map(|version| version.to_string()),
                 step: state.running.map(UpdateStep::from),
                 failed: state.failed,
+                back_failed: state.back_failed,
                 not_offered: state.not_offered,
                 others: state.others,
                 unanswered: state.unanswered,
