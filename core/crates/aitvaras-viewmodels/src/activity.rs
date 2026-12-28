@@ -175,6 +175,10 @@ fn describe(outcome: &Outcome) -> (ActivityOutcome, String) {
             ActivityOutcome::Interrupted,
             "Not run: Aitvaras quit while it waited for you".to_owned(),
         ),
+        Outcome::Expired => (
+            ActivityOutcome::Cancelled,
+            "Not run: the agent stopped waiting for it".to_owned(),
+        ),
     }
 }
 

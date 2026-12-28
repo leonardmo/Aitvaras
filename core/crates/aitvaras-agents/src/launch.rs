@@ -486,9 +486,11 @@ pub const TOKEN_ENV: &str = "AITVARAS_MCP_TOKEN";
 pub const PROXY_ENV: &str = "AITVARAS_MCP_PROXY";
 
 /// How long a CLI waits for one gateway tool call. Approval cards wait until
-/// the user answers (D14), so this is long; the CLIs' defaults (Codex 60 s)
-/// would fail a call while its card is still open.
-pub const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+/// the user answers (D14), and every CLI's default (Codex 60 s, Claude 30
+/// minutes of silence) would fail a call while its card is still open. No
+/// CLI takes "no limit", so it's the longest they all keep: one more day and
+/// it no longer fits their timers, which then fire at once.
+pub const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(24 * 24 * 60 * 60);
 
 /// How long a CLI waits for the gateway to start and list its tools. The
 /// gateway starts the user's servers for the first listing, which a first

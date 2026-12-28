@@ -29,9 +29,10 @@ use aitvaras_tools::{
     MemorySecrets, Timeouts,
 };
 use rmcp::model::{
-    CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
+    CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ClientRequest,
+    Implementation, Request,
 };
-use rmcp::service::{NotificationContext, RunningService};
+use rmcp::service::{NotificationContext, PeerRequestOptions, RunningService};
 use rmcp::transport::TokioChildProcess;
 use rmcp::{ClientHandler, RoleClient, ServiceExt};
 use serde_json::{Map, Value, json};
@@ -1364,6 +1365,168 @@ async fn an_answer_after_stop_comes_too_late() {
         s.engine.deny(next.id, None).await.unwrap();
         again.await.unwrap();
     }
+}
+
+/// Starts a call as Claude Code does, with its own id for it.
+fn claudes_call(
+    agent: &Connected,
+    id: &str,
+    note: &str,
+) -> tokio::task::JoinHandle<CallToolResult> {
+    claudes_call_of(agent, id, "fake__note", json!({ "text": note }))
+}
+
+fn claudes_call_of(
+    agent: &Connected,
+    id: &str,
+    tool: &str,
+    arguments: Value,
+) -> tokio::task::JoinHandle<CallToolResult> {
+    let peer = agent.client.peer().clone();
+    let request: CallToolRequestParams = serde_json::from_value(json!({
+        "name": tool,
+        "arguments": arguments,
+        "_meta": { "claudecode/toolUseId": id },
+    }))
+    .unwrap();
+    tokio::spawn(async move { peer.call_tool(request).await.unwrap() })
+}
+
+/// The card has no time limit: answered after more than a day, the call runs
+/// and the agent gets its result.
+#[tokio::test]
+async fn a_card_answered_much_later_still_works() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+    let pending = claudes_call(&agent, "toolu_1", "milk");
+    let card = s.pending_card().await;
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(26 * 60 * 60)).await;
+    tokio::time::resume();
+    assert!(!pending.is_finished());
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    assert_eq!(text(&pending.await.unwrap()), "noted milk");
+}
+
+/// An agent that gave up on a call gets no result, so an Allow after that
+/// runs nothing. Claude Code only says so in its stream; the others cancel
+/// the request. Another card of the same turn waits on.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_after_the_agent_gave_up_runs_nothing() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+    let registration = agent.registration.as_ref().unwrap();
+    let given_up = claudes_call(&agent, "toolu_1", "milk");
+    let first = s.pending_card().await;
+    let kept = claudes_call(&agent, "toolu_2", "eggs");
+    let second = loop {
+        let cards = s.store.read(approvals::pending).unwrap();
+        if let Some(card) = cards.into_iter().find(|card| card.id != first.id) {
+            break card;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+
+    // Another call's id, and none at all, end nothing.
+    for other in ["toolu_3", ""] {
+        registration.gave_up(other);
+    }
+    assert_eq!(s.store.read(approvals::pending).unwrap().len(), 2);
+
+    registration.gave_up("toolu_1");
+    let late = s.engine.approve(first.id, ApprovalScope::Project).await;
+    assert!(
+        matches!(late, Err(DecisionError::AlreadyDecided(CardState::Expired))),
+        "{late:?}"
+    );
+    assert_ne!(text(&given_up.await.unwrap()), "noted milk");
+    let entries = s.entry_count(1).await;
+    assert_eq!(entries[0].outcome, Outcome::Expired);
+    let grant = Grant {
+        project: s.project,
+        tool: "fake__note".into(),
+        definition_hash: first.definition_hash.clone(),
+    };
+    assert!(!s.store.read(move |c| has_grant(c, &grant)).unwrap());
+
+    s.engine
+        .approve(second.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    assert_eq!(text(&kept.await.unwrap()), "noted eggs");
+
+    // Codex and Pi: the request itself is cancelled.
+    let request: CallToolRequestParams = serde_json::from_value(json!({
+        "name": "fake__note", "arguments": { "text": "bread" },
+    }))
+    .unwrap();
+    let handle = agent
+        .client
+        .peer()
+        .send_cancellable_request(
+            ClientRequest::CallToolRequest(Request::new(request)),
+            PeerRequestOptions::no_options(),
+        )
+        .await
+        .unwrap();
+    let card = s.pending_card().await;
+    handle.cancel(None).await.unwrap();
+    let entries = s.entry_count(3).await;
+    assert_eq!(entries[2].outcome, Outcome::Expired);
+    let late = s.engine.approve(card.id, ApprovalScope::Once).await;
+    assert!(
+        matches!(late, Err(DecisionError::AlreadyDecided(CardState::Expired))),
+        "{late:?}"
+    );
+}
+
+/// The same for the commands that get more than the sandbox gives.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_the_agent_gave_up_on_never_runs() {
+    let s = setup().await;
+    let agent = s.connect_commands(Mode::Ask, None, |_| {}).await;
+    let outside = json!({ "command": "touch ran", "reason": "r" });
+    for (n, (tool, input)) in [
+        ("run_outside_sandbox", outside),
+        (WITH_HOSTS, with_hosts("touch ran")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pending = claudes_call_of(&agent, "toolu_1", tool, input);
+        let card = s.pending_card().await;
+        agent.registration.as_ref().unwrap().gave_up("toolu_1");
+        let late = s.engine.approve(card.id, ApprovalScope::Once).await;
+        assert!(
+            matches!(late, Err(DecisionError::AlreadyDecided(CardState::Expired))),
+            "{tool}: {late:?}"
+        );
+        assert_eq!(pending.await.unwrap().is_error, Some(true), "{tool}");
+        assert_eq!(s.entry_count(n + 1).await[n].outcome, Outcome::Expired);
+    }
+    assert!(!s.workdir.path().join("ran").exists());
+}
+
+/// The id is the agent's word: one launch's never ends another's call, and
+/// after Stop the call counts as stopped, whatever the agent says.
+#[tokio::test(flavor = "multi_thread")]
+async fn giving_up_reaches_only_the_launchs_own_calls() {
+    let s = setup().await;
+    let (one, two) = (s.connect(Mode::Ask).await, s.connect(Mode::Ask).await);
+    let pending = claudes_call(&one, "toolu_1", "milk");
+    let card = s.pending_card().await;
+    two.registration.as_ref().unwrap().gave_up("toolu_1");
+    let registration = one.registration.as_ref().unwrap();
+    assert_eq!(s.store.read(approvals::pending).unwrap().len(), 1);
+    registration.stop_calls();
+    registration.gave_up("toolu_1");
+    pending.await.unwrap();
+    s.entry_count(1).await;
+    let stored = s.store.read(move |c| approvals::get(c, card.id)).unwrap();
+    assert_eq!(stored.unwrap().state, CardState::Cancelled);
 }
 
 /// An answer that was stored before the stop stands: the user gave it. The

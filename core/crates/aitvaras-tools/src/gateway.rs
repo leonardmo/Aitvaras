@@ -9,7 +9,7 @@ use aitvaras_model::{
     DefinitionHash, Grant, InvocationId, ProjectId, Provenance, Risk, StoredMark, Tool,
     ToolDefinition, Trigger,
 };
-use aitvaras_policy::{CallResult, CallReview, Engine, ReviewVerdict, ToolCall};
+use aitvaras_policy::{CallResult, CallReview, Engine, ReviewVerdict, StopReason, ToolCall};
 use aitvaras_store::mcp::{self, McpServerRecord};
 use aitvaras_store::ops::active_grants;
 use aitvaras_store::{Change, Store, StoreError};
@@ -889,7 +889,11 @@ impl Inner {
             let (cancelled, calls, ended) =
                 (cancelled.clone(), calls.clone(), launch.ended.clone());
             Arc::new(move || {
-                cancelled.is_cancelled() || calls.is_cancelled() || ended.is_cancelled()
+                if calls.is_cancelled() || ended.is_cancelled() {
+                    Some(StopReason::Stopped)
+                } else {
+                    cancelled.is_cancelled().then_some(StopReason::GivenUp)
+                }
             })
         });
         let result = tokio::select! {
@@ -1250,11 +1254,12 @@ mod tests {
                 .join()
                 .unwrap()
             };
+            let ended = match stop {
+                "request" => CardState::Expired,
+                _ => CardState::Cancelled,
+            };
             assert!(
-                matches!(
-                    answer,
-                    Err(DecisionError::AlreadyDecided(CardState::Cancelled))
-                ),
+                matches!(&answer, Err(DecisionError::AlreadyDecided(state)) if *state == ended),
                 "{stop}: {answer:?}"
             );
             let grant = Grant {

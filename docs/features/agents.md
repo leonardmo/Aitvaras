@@ -104,8 +104,8 @@ Every agent process starts through one place (`ProcessSpec` in
   their variables (`sandbox::CACHE_ENV`), and reach their registries
   (`REGISTRY_HOSTS`). Caches no agent used for 30 days are deleted at the
   next start. Lockdown and one-shot runs get neither.
-- **Per launch:** a temp folder (`TMPDIR`, `TMP`, `TEMP` and
-  `CLAUDE_CODE_TMPDIR` point at it) and a `CONNECT` proxy on loopback
+- **Per launch:** a temp folder (`TMPDIR`, `TMP`, `TEMP`,
+  `CLAUDE_CODE_TMPDIR` and, for zsh's here-documents, `TMPPREFIX` point at it) and a `CONNECT` proxy on loopback
   (`HTTPS_PROXY` and friends point at it). Both end with the process. The
   launch's own values for these variables are dropped.
 - **macOS:** `/usr/bin/sandbox-exec` with a closed-by-default Seatbelt
@@ -448,6 +448,23 @@ title generation, routine review, drafting a proposal, and the like.
     stores nothing. An Allow given before Stop stands, but the stopped call
     still doesn't run. A Deny in that moment is recorded as a denial. The
     same holds for the cards of the agent's own tools.
+  - **Waiting has no limit.** Every CLI gives up on a silent call by itself
+    (Codex after 60 seconds, Claude Code after 30 minutes). Each launch sets
+    that limit for the gateway to 24 days, the longest their timers take: for
+    Claude Code as `timeout` in the gateway's own entry, which covers silent
+    calls too and which no variable or settings file of the user lowers, for
+    Codex as `tool_timeout_sec`, for Pi as `timeout`.
+  - **An agent that gives up anyway** can't be given the result any more. The
+    call ends, its card expires, a later Allow or Always allow runs and stores
+    nothing, and the chat says "Claude Code stopped waiting for your answer, so
+    this didn't run: …". The activity log says the same. Codex and Pi cancel
+    the request. Claude Code tells only its own stream that the step failed,
+    so the chat matches that step with the call by Claude's id for it. A step
+    that Claude moves to the background has not failed and keeps its card until
+    Claude says that it was stopped.
+  - Other cards and steps of the turn go on. Claude Code runs the steps of
+    one message one after another, so what follows a waiting card starts when
+    it is answered.
   - The chat's mode (Ask / Auto / Full access) applies to MCP tools like to
     the agent's own. A server has no mode of its own; per project it's on or
     off.

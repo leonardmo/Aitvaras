@@ -178,6 +178,7 @@ fn state_tag(state: &CardState) -> &'static str {
         CardState::Denied { .. } => "denied",
         CardState::Cancelled => "cancelled",
         CardState::Interrupted => "interrupted",
+        CardState::Expired => "expired",
     }
 }
 

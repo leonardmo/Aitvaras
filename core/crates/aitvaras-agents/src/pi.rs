@@ -1778,7 +1778,7 @@ mod tests {
         ] {
             env.push((key.to_owned(), "x".to_owned()));
         }
-        let folder = Folder::new(&spec(&root)).unwrap();
+        let mut folder = Folder::new(&spec(&root)).unwrap();
         folder
             .write(
                 &temp,
@@ -1813,6 +1813,10 @@ mod tests {
         let settings: Value = serde_json::from_str(&settings).unwrap();
         assert_eq!(settings["compaction"]["reserveTokens"], 8_192);
         assert_eq!(settings["httpIdleTimeoutMs"], 0, "it waits for its turn");
+        // As long as a card may wait, in seconds.
+        folder.gateway = Some(("aitvaras-mcp".into(), Vec::new()));
+        let server = &folder.mcp()["mcpServers"][GATEWAY_SERVER];
+        assert_eq!(server["timeout"], 24 * 24 * 60 * 60);
         assert_eq!(
             settings["shellCommandPrefix"],
             "unset BUN_CONFIG_HTTP_IDLE_TIMEOUT"

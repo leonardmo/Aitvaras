@@ -1,5 +1,5 @@
 use aitvaras_contain::{caught, lock};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -131,9 +131,35 @@ pub const STOPPED_WHILE_RUNNING: &str = "stopped while it was running; it may ha
 
 type Waiters = Arc<Mutex<HashMap<InvocationId, Waiter>>>;
 
-/// Whether whoever made a call has stopped it, asked at any time and from
-/// any thread. It never blocks.
-pub type Stopped = Arc<dyn Fn() -> bool + Send + Sync>;
+/// Why a call ended before its card's answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    /// The turn or the launch was stopped.
+    Stopped,
+    /// The agent no longer waits for the call, so nobody would get its
+    /// result: its card has expired.
+    GivenUp,
+}
+
+impl StopReason {
+    fn card(self) -> CardState {
+        match self {
+            StopReason::Stopped => CardState::Cancelled,
+            StopReason::GivenUp => CardState::Expired,
+        }
+    }
+
+    fn outcome(self) -> Outcome {
+        match self {
+            StopReason::Stopped => Outcome::Cancelled,
+            StopReason::GivenUp => Outcome::Expired,
+        }
+    }
+}
+
+/// Whether whoever made a call has stopped it, and why, asked at any time
+/// and from any thread. It never blocks.
+pub type Stopped = Arc<dyn Fn() -> Option<StopReason> + Send + Sync>;
 
 /// Calls that end without their card's answer, while the card is still
 /// pending: an approval of it comes too late.
@@ -143,16 +169,15 @@ struct StopState {
     watched: HashMap<InvocationId, Stopped>,
     /// Calls dropped before they ran, until their guard's write (which
     /// cancels the card) is committed.
-    dropped: HashSet<InvocationId>,
+    dropped: HashMap<InvocationId, StopReason>,
 }
 
 impl StopState {
-    fn is_stopped(&self, invocation: InvocationId) -> bool {
-        self.dropped.contains(&invocation)
-            || self
-                .watched
-                .get(&invocation)
-                .is_some_and(|stopped| stopped())
+    fn stopped(&self, invocation: InvocationId) -> Option<StopReason> {
+        self.dropped
+            .get(&invocation)
+            .copied()
+            .or_else(|| self.watched.get(&invocation).and_then(|stopped| stopped()))
     }
 }
 
@@ -349,7 +374,8 @@ impl Engine {
     /// turn, an ended launch) rather than through [`Engine::stop`]. Between
     /// its stop and the drop the card is still pending; from the moment
     /// `stopped` says so, an approval of it comes too late: the card is
-    /// cancelled instead and no grant is stored. Hold the returned watch
+    /// cancelled (or has expired, [`StopReason`]) instead and no grant is
+    /// stored. Hold the returned watch
     /// until the call has been dropped; from the drop on, the engine knows
     /// by itself.
     pub fn watch_stop(&self, invocation: InvocationId, stopped: Stopped) -> StopWatch {
@@ -858,12 +884,11 @@ impl Engine {
         let stops = self.stops.clone();
         self.store
             .write(move |ctx| {
-                let state = if lock_stops(&stops).is_stopped(invocation) {
-                    CardState::Cancelled
-                } else {
-                    CardState::Approved {
+                let state = match lock_stops(&stops).stopped(invocation) {
+                    Some(reason) => reason.card(),
+                    None => CardState::Approved {
                         scope: ApprovalScope::Once,
-                    }
+                    },
                 };
                 Ok(
                     match approvals::decide_by_invocation(ctx, invocation, &state)? {
@@ -918,17 +943,16 @@ impl Engine {
                 let Some(current) = approvals::get(ctx.conn(), card)? else {
                     return Ok(Err(DecisionError::NotFound));
                 };
-                if lock_stops(&stops).is_stopped(current.invocation) {
-                    return Ok(Err(
-                        match approvals::decide(ctx, card, &CardState::Cancelled)? {
-                            Decide::Decided(card) => {
-                                log_once(ctx, entry_for_card(&card, Outcome::Cancelled))?;
-                                DecisionError::AlreadyDecided(CardState::Cancelled)
-                            }
-                            Decide::AlreadyDecided(state) => DecisionError::AlreadyDecided(state),
-                            Decide::NotFound => DecisionError::NotFound,
-                        },
-                    ));
+                let stopped = lock_stops(&stops).stopped(current.invocation);
+                if let Some(reason) = stopped {
+                    return Ok(Err(match approvals::decide(ctx, card, &reason.card())? {
+                        Decide::Decided(card) => {
+                            log_once(ctx, entry_for_card(&card, reason.outcome()))?;
+                            DecisionError::AlreadyDecided(reason.card())
+                        }
+                        Decide::AlreadyDecided(state) => DecisionError::AlreadyDecided(state),
+                        Decide::NotFound => DecisionError::NotFound,
+                    }));
                 }
                 // Older clients send Once even when they cannot display the
                 // connection choices. That click never creates a grant.
@@ -1096,18 +1120,26 @@ impl Drop for EntryGuard {
         if !self.armed {
             return;
         }
-        let entry = self.entry.clone();
+        let mut entry = self.entry.clone();
         let invocation = entry.invocation;
         lock(&self.waiters).remove(&invocation);
         // An approval whose write is queued already runs before the write
         // below: it must find the call gone.
-        lock_stops(&self.stops).dropped.insert(invocation);
+        let reason = {
+            let mut stops = lock_stops(&self.stops);
+            let reason = stops.stopped(invocation).unwrap_or(StopReason::Stopped);
+            stops.dropped.insert(invocation, reason);
+            reason
+        };
+        if entry.outcome == Outcome::Cancelled {
+            entry.outcome = reason.outcome();
+        }
         // Queued after every write this call made, so it sees them.
         let queued = self.store.write_queued(move |ctx| {
             if let Decide::Decided(card) =
-                approvals::decide_by_invocation(ctx, invocation, &CardState::Cancelled)?
+                approvals::decide_by_invocation(ctx, invocation, &reason.card())?
             {
-                return log_once(ctx, entry_for_card(&card, Outcome::Cancelled));
+                return log_once(ctx, entry_for_card(&card, reason.outcome()));
             }
             log_once(ctx, entry)
         });

@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use aitvaras_agents::launch::{self, LaunchSpec, McpOrigin, Profile};
 use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_agents::{
-    Agent, AgentEvent, AgentKind, FailureKind, McpServerInfo, SessionStart, SetupReport,
-    TurnOrigin, WakeReason,
+    Agent, AgentEvent, AgentKind, FailureKind, McpServerInfo, Role, SessionStart, SetupReport,
+    ToolStatus, TurnOrigin, WakeReason,
 };
 use aitvaras_chat::{ChatGateway, ChatLaunch, Helper, LaunchError, LaunchMode, Launched, Launcher};
 use aitvaras_model::{
@@ -485,6 +485,148 @@ async fn the_chat_waits_until_every_card_is_answered() {
         .unwrap();
     pending.await.unwrap();
     t.status(chat, ChatStatus::Running).await;
+}
+
+/// The note about an expired card comes while the agent writes: the answer
+/// stays one message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_about_an_expired_card_splits_no_text() {
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    let client = t.connect(0).await;
+    let agent = t.launcher.agent(0);
+    let peer = client.peer().clone();
+    let request: CallToolRequestParams = serde_json::from_value(serde_json::json!({
+        "name": "aitvaras_publish",
+        "_meta": { "claudecode/toolUseId": "toolu_1" },
+    }))
+    .unwrap();
+    let pending = tokio::spawn(async move { peer.call_tool(request).await.unwrap() });
+    t.s.pending_card().await;
+    t.status(chat, ChatStatus::NeedsYou).await;
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: "First half, ".into(),
+    });
+    agent.emit(AgentEvent::CallGivenUp {
+        call: "toolu_1".into(),
+    });
+    pending.await.unwrap();
+    t.s.wait_until("the note", |s| {
+        let mut rows = s.rows(chat).into_iter();
+        rows.any(|row| matches!(row, Row::Marker(Marker::Notice(_))))
+            .then_some(())
+    })
+    .await;
+    agent.emit(AgentEvent::Message {
+        item: "m1".into(),
+        role: Role::Assistant,
+        text: "First half, second half.".into(),
+        input: None,
+        commentary: false,
+    });
+    let texts =
+        t.s.wait_until("the answer", |s| {
+            let texts: Vec<String> = (s.rows(chat).into_iter())
+                .filter_map(|row| match row {
+                    Row::Assistant { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect();
+            texts
+                .iter()
+                .any(|text| text.ends_with("half."))
+                .then_some(texts)
+        })
+        .await;
+    assert_eq!(texts, ["First half, second half."]);
+}
+
+/// The agent's step failed while its card waits: the card goes, the chat says
+/// so and works on, and the late Allow runs nothing. A step that only moved
+/// to the background keeps its card.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_the_agent_gave_up_on_expires_with_a_note() {
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    let client = t.connect(0).await;
+    let agent = t.launcher.agent(0);
+    let start = |id: &str| {
+        let peer = client.peer().clone();
+        let request: CallToolRequestParams = serde_json::from_value(serde_json::json!({
+            "name": "aitvaras_publish",
+            "_meta": { "claudecode/toolUseId": id },
+        }))
+        .unwrap();
+        tokio::spawn(async move { peer.call_tool(request).await.unwrap() })
+    };
+    let finished = |call: &str, status| AgentEvent::ToolFinished {
+        call: call.into(),
+        status,
+        output: "no response".into(),
+    };
+    for (call, event) in [
+        ("toolu_1", finished("toolu_1", ToolStatus::Failed)),
+        (
+            "toolu_2",
+            AgentEvent::CallGivenUp {
+                call: "toolu_2".into(),
+            },
+        ),
+    ] {
+        let pending = start(call);
+        let card = t.s.pending_card().await;
+        t.status(chat, ChatStatus::NeedsYou).await;
+        agent.emit(finished(call, ToolStatus::Succeeded));
+        agent.emit(finished("toolu_other", ToolStatus::Failed));
+        t.status(chat, ChatStatus::NeedsYou).await;
+        assert!(!pending.is_finished());
+
+        agent.emit(event);
+        assert_eq!(pending.await.unwrap().is_error, Some(true));
+        t.status(chat, ChatStatus::Running).await;
+        let answer = t.s.engine.approve(card.id, ApprovalScope::Once).await;
+        assert!(
+            matches!(
+                answer,
+                Err(DecisionError::AlreadyDecided(CardState::Expired))
+            ),
+            "{answer:?}"
+        );
+    }
+    assert_eq!(t.published.load(Ordering::SeqCst), 0);
+
+    // Moved to the background, the call is still wanted.
+    let pending = start("toolu_3");
+    let card = t.s.pending_card().await;
+    agent.emit(finished("toolu_3", ToolStatus::Succeeded));
+    agent.emit(AgentEvent::Message {
+        item: "m1".into(),
+        role: Role::Assistant,
+        text: "Goes on.".into(),
+        input: None,
+        commentary: false,
+    });
+    t.s.wait_until("the step's end to be handled", |s| {
+        let mut rows = s.rows(chat).into_iter();
+        rows.any(|row| matches!(row, Row::Assistant { item, .. } if item == "m1"))
+            .then_some(())
+    })
+    .await;
+    t.s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    assert_eq!(text(&pending.await.unwrap()), "published");
+
+    t.s.wait_until("both notes", |s| {
+        let notes = s.rows(chat).into_iter().filter(|row| {
+            matches!(row, Row::Marker(Marker::Notice(text))
+                if text.starts_with("Claude Code stopped waiting for your answer, so this didn't run: "))
+        });
+        (notes.count() == 2).then_some(())
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -98,3 +98,54 @@ async fn claude_todo_list_well_formed() {
     );
     agent.shutdown().await;
 }
+
+/// A subagent's calls have no row, but a failed one is reported: the gateway
+/// may still work on it.
+#[tokio::test(start_paused = true)]
+async fn claude_reports_calls_it_gave_up_without_a_row() {
+    let sink = Arc::new(Sink::new(|frame| match frame["type"].as_str() {
+        Some("control_request") => vec![json!({
+            "type": "control_response",
+            "response": { "subtype": "success", "request_id": frame["request_id"], "response": { "commands": [] } }
+        })],
+        Some("user") => {
+            let result = |id: &str, error: bool| {
+                json!({ "type": "user", "session_id": "s", "uuid": format!("u-{id}"), "parent_tool_use_id": "t0",
+                    "message": { "role": "user", "content": [
+                        { "type": "tool_result", "tool_use_id": id, "is_error": error, "content": "x" }
+                    ] } })
+            };
+            // What was moved to the background: its step is over already.
+            let task = |id: &str, status: &str| {
+                json!({ "type": "system", "subtype": "task_notification", "session_id": "s",
+                    "uuid": format!("t-{id}"), "task_id": id, "tool_use_id": id, "status": status })
+            };
+            vec![
+                json!({ "type": "user", "isReplay": true, "message": frame["message"], "uuid": frame["uuid"], "session_id": "s" }),
+                result("worked", false),
+                result("failed", true),
+                task("done", "completed"),
+                task("ended", "stopped"),
+                json!({ "type": "result", "is_error": false, "session_id": "s", "uuid": "r1" }),
+            ]
+        }
+        _ => vec![],
+    }));
+    let agent = ClaudeAdapter::new(sink, PROJECT, None);
+    agent.start(SessionStart::New).await.unwrap();
+    agent
+        .send(TurnInput::text(input_id(1), "go"))
+        .await
+        .unwrap();
+    let mut failed = Vec::new();
+    while let Some(event) = agent.next_event().await {
+        match event {
+            AgentEvent::CallGivenUp { call } => failed.push(call),
+            AgentEvent::ToolFinished { call, .. } => panic!("{call} has no row"),
+            AgentEvent::TurnEnded { .. } => break,
+            _ => {}
+        }
+    }
+    assert_eq!(failed, ["failed", "ended"]);
+    agent.shutdown().await;
+}

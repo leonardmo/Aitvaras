@@ -852,6 +852,7 @@ async fn a_launchs_own_proxy_and_temp_settings_are_replaced() {
             ("HTTPS_PROXY".into(), format!("http://{tcp}")),
             ("AITVARAS_MCP_PROXY".into(), tcp.to_string()),
             ("TMPDIR".into(), path(&layout.outside)),
+            ("TMPPREFIX".into(), path(&layout.outside.join("zsh"))),
         ],
         sandbox: Some(sandbox),
         pi: None,
@@ -878,6 +879,45 @@ async fn a_launchs_own_proxy_and_temp_settings_are_replaced() {
         .canonicalize()
         .expect("temp");
     assert!(env.contains(&("CLAUDE_CODE_TMPDIR".into(), path(&temp))));
+    let zsh = env.iter().filter(|(key, _)| key == "TMPPREFIX");
+    let zsh: Vec<&str> = zsh.map(|(_, value)| value.as_str()).collect();
+    assert_eq!(zsh, [path(&temp.join("zsh"))]);
+}
+
+/// zsh and bash write here-documents and here-strings to a file first, zsh
+/// not where `TMPDIR` says.
+#[tokio::test(flavor = "multi_thread")]
+async fn here_documents_work() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let sandbox = for_launch(
+        AgentKind::Claude,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    // Longer than a pipe holds: a shell may pass a short one through a pipe.
+    // In a file, since Linux takes no argument that long.
+    let long = "x".repeat(200_000);
+    let script = layout.project.join("here.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "[ \"$(cat <<'END' | tail -c 5\n{long}\nlast\nEND\n)\" = last ] && \
+             [ \"$(cat <<< string)\" = string ]\n"
+        ),
+    )
+    .expect("script");
+    for (shell, _) in shells() {
+        let out = run_in(
+            &sandbox,
+            &layout,
+            &home.path,
+            &args(&["run", shell, &path(&script)]),
+        )
+        .await;
+        assert!(out.contains("succeeded"), "{shell}: {out}");
+    }
 }
 
 /// The shells this machine has, with the file each reads.

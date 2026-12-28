@@ -27,8 +27,8 @@ use crate::event::{
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{
-    GATEWAY_SERVER, Gateway, LaunchSpec, McpOrigin, McpReach, RUN_OUTSIDE_TOOL,
-    RUN_WITH_HOSTS_TOOL, SET_CHAT_TITLE_TOOL,
+    GATEWAY_SERVER, GATEWAY_TOOL_TIMEOUT, Gateway, LaunchSpec, McpOrigin, McpReach,
+    RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL, SET_CHAT_TITLE_TOOL,
 };
 use crate::link::{Link, Out, Protocol};
 use crate::transport::Transport;
@@ -226,11 +226,16 @@ fn permission_mode(policy: PermissionPolicy) -> &'static str {
 
 /// The one MCP entry of every launch. The token isn't in it: Claude Code
 /// passes its own environment to stdio servers.
+///
+/// `timeout` is this server's own limit for a call, silent or not. It counts
+/// before `MCP_TOOL_TIMEOUT` and the separate limit for silence, which the
+/// user's settings file and the profile's variables could lower.
 fn mcp_config(gateway: &Gateway) -> Value {
     json!({ "mcpServers": { GATEWAY_SERVER: {
         "type": "stdio",
         "command": gateway.helper.to_string_lossy(),
         "args": gateway.args,
+        "timeout": GATEWAY_TOOL_TIMEOUT.as_millis() as u64,
     } } })
 }
 
@@ -1099,6 +1104,15 @@ impl ClaudeProtocol {
                 if let Some(task) = task_of(frame) {
                     self.tasks.remove(task);
                 }
+                // A call moved to the background has its result already, so
+                // only this says that it ended.
+                if let (Some("failed" | "stopped"), Some(call)) =
+                    (frame["status"].as_str(), frame["tool_use_id"].as_str())
+                {
+                    out.events.push(AgentEvent::CallGivenUp {
+                        call: call.to_owned(),
+                    });
+                }
             }
             _ => {
                 if let Some(output) = local_output(frame) {
@@ -1687,8 +1701,21 @@ impl Protocol for ClaudeProtocol {
             }
             Some("system") => self.system(&frame, out),
             // Subagent internals stay inside the subagent's tool row.
-            Some("stream_event" | "assistant" | "user")
-                if !frame["parent_tool_use_id"].is_null() => {}
+            Some("user") if !frame["parent_tool_use_id"].is_null() => {
+                let content = frame["message"]["content"].as_array();
+                let failed = content
+                    .into_iter()
+                    .flatten()
+                    .filter(|block| block["type"] == "tool_result" && block["is_error"] == true);
+                out.events.extend(
+                    failed
+                        .filter_map(|block| block["tool_use_id"].as_str())
+                        .map(|call| AgentEvent::CallGivenUp {
+                            call: call.to_owned(),
+                        }),
+                );
+            }
+            Some("stream_event" | "assistant") if !frame["parent_tool_use_id"].is_null() => {}
             Some("stream_event") => {
                 self.ensure_turn(None, out);
                 self.stream(&frame["event"], out);

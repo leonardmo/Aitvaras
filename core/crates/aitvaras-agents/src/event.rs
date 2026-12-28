@@ -285,6 +285,11 @@ pub enum AgentEvent {
         status: ToolStatus,
         output: Value,
     },
+    /// The CLI no longer waits for a call that has no row to say so: one
+    /// inside a subagent failed, or one in the background was stopped.
+    CallGivenUp {
+        call: String,
+    },
     Request {
         id: RequestId,
         call: Option<String>,

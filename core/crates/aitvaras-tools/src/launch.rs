@@ -195,6 +195,8 @@ pub(crate) struct Launch {
     /// Stops the calls of the current turn
     /// ([`LaunchRegistration::stop_calls`]).
     calls: Mutex<CancellationToken>,
+    /// The calls that haven't been answered, by the agent's own id for them.
+    open: Mutex<Vec<(String, CancellationToken)>>,
     memory_receipts: Mutex<VecDeque<(aitvaras_model::InvocationId, aitvaras_model::MemoryReceipt)>>,
 }
 
@@ -219,10 +221,40 @@ impl Launch {
         receipts.push_back((id, receipt));
     }
 
+    /// Notes a call under the agent's id for it until the returned guard
+    /// drops, so that [`LaunchRegistration::gave_up`] finds it.
+    pub(crate) fn open_call(
+        self: &Arc<Self>,
+        id: Option<String>,
+        cancelled: &CancellationToken,
+    ) -> Option<OpenCall> {
+        let id = id?;
+        lock(&self.open).push((id.clone(), cancelled.clone()));
+        Some(OpenCall {
+            launch: self.clone(),
+            id,
+        })
+    }
+
     fn lock_calls(&self) -> std::sync::MutexGuard<'_, CancellationToken> {
         self.calls
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// One unanswered call of a launch ([`Launch::open_call`]).
+pub(crate) struct OpenCall {
+    launch: Arc<Launch>,
+    id: String,
+}
+
+impl Drop for OpenCall {
+    fn drop(&mut self) {
+        let mut open = lock(&self.launch.open);
+        if let Some(index) = open.iter().position(|(id, _)| *id == self.id) {
+            open.swap_remove(index);
+        }
     }
 }
 
@@ -245,6 +277,7 @@ impl Launches {
             context,
             ended: CancellationToken::new(),
             calls: Mutex::default(),
+            open: Mutex::default(),
             memory_receipts: Mutex::default(),
         });
         self.lock().insert(key, launch.clone());
@@ -310,6 +343,17 @@ impl LaunchRegistration {
         let mut calls = self.launch.lock_calls();
         if calls.is_cancelled() {
             *calls = CancellationToken::new();
+        }
+    }
+
+    /// The agent said that `call`, by its own id, has failed. If the gateway
+    /// still works on it, the agent gave up waiting without telling the
+    /// gateway, as Claude Code does: the call ends and its card expires.
+    pub fn gave_up(&self, call: &str) {
+        for (id, cancelled) in lock(&self.launch.open).iter() {
+            if id == call {
+                cancelled.cancel();
+            }
         }
     }
 

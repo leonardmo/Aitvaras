@@ -17,7 +17,7 @@ use aitvaras_model::{
     AllowedCommand, CommandWarning, InvocationId, Risk, Tool, ToolDefinition, ToolError,
     ToolOutput, is_configuration_proposal_call, is_memory_call,
 };
-use aitvaras_policy::Engine;
+use aitvaras_policy::{Engine, StopReason};
 use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -560,7 +560,11 @@ impl ApprovalGate {
         let gate = Arc::clone(self);
         let watch = engine.watch_stop(
             invocation,
-            Arc::new(move || gate.claimed.load(Ordering::Acquire)),
+            Arc::new(move || {
+                gate.claimed
+                    .load(Ordering::Acquire)
+                    .then_some(StopReason::Stopped)
+            }),
         );
         let result = tokio::select! {
             biased;

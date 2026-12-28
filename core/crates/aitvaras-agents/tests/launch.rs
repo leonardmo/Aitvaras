@@ -94,6 +94,9 @@ fn claude_mcp_config_is_only_the_gateway() {
             "type": "stdio",
             "command": "/opt/aitvaras/aitvaras-mcp",
             "args": ["--socket", "/tmp/gateway.sock"],
+            // 24 days, for silent calls too: a card may wait that long. It
+            // has to fit a 32-bit timer.
+            "timeout": 2_073_600_000_u32,
         } } })
     );
 }
@@ -260,7 +263,7 @@ fn codex_arguments() {
         "mcp_servers.aitvaras.command=\"/opt/aitvaras/aitvaras-mcp\"",
         "mcp_servers.aitvaras.args=[\"--socket\",\"/tmp/gateway.sock\"]",
         "mcp_servers.aitvaras.env_vars=[\"AITVARAS_MCP_TOKEN\",\"AITVARAS_MCP_PROXY\"]",
-        "mcp_servers.aitvaras.tool_timeout_sec=86400",
+        "mcp_servers.aitvaras.tool_timeout_sec=2073600",
     ] {
         assert!(has_pair(&args, "-c", expected), "{expected}: {args:?}");
     }
@@ -335,7 +338,7 @@ fn child_environment_drops_keys_and_overrides() {
     );
     assert!(env.contains(&(TOKEN_ENV.into(), TOKEN.into())));
     assert!(env.contains(&("ENABLE_CLAUDEAI_MCP_SERVERS".into(), "false".into())));
-    assert!(env.contains(&("MCP_TOOL_TIMEOUT".into(), "86400000".into())));
+    assert!(env.contains(&("MCP_TOOL_TIMEOUT".into(), "2073600000".into())));
     assert!(env.contains(&(
         "CLAUDE_CONFIG_DIR".into(),
         "/home/user/.claude-second".into()

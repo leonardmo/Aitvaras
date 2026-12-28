@@ -13,8 +13,8 @@ use aitvaras_agents::{
 };
 use aitvaras_contain::{caught, lock, supervised};
 use aitvaras_model::{
-    AllowedCommand, ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance,
-    Tool, Trigger,
+    AllowedCommand, CardId, CardState, ChatId, CommandWarning, IdSource, InvocationId, Mode,
+    ProjectId, Provenance, Tool, Trigger,
 };
 use aitvaras_policy::{
     CallResult, CallReview, Engine, FullAccess, PolicyError, Review, ToolCall, Verdict, decide,
@@ -759,6 +759,14 @@ impl Session {
     fn stop_tool_calls(&self) {
         if let Some(tools) = lock(&self.tools).as_ref() {
             tools.connection.registration().stop_calls();
+        }
+    }
+
+    /// The agent reports that this call of its failed. One that still waits
+    /// for its card has nobody to give its result to any more.
+    fn agent_gave_up(&self, call: &str) {
+        if let Some(tools) = lock(&self.tools).as_ref() {
+            tools.connection.registration().gave_up(call);
         }
     }
 
@@ -3430,6 +3438,8 @@ impl ChatService {
     ) {
         let chat = session.chat;
         let mut waiting = false;
+        // The cards that were open at the last look.
+        let mut open: Vec<CardId> = Vec::new();
         loop {
             let relevant = match changes.recv().await {
                 Ok(Change::Approvals) => true,
@@ -3442,17 +3452,41 @@ impl ChatService {
             if !relevant {
                 continue;
             }
+            let before = open.clone();
             let read = self
                 .read(move |store| {
                     store.read(|conn| {
-                        let card = approvals::waits_in_chat(conn, chat)?;
-                        Ok((card, chats::get(conn, chat)?.map(|record| record.status)))
+                        let mut cards = approvals::pending(conn)?;
+                        cards.retain(|card| card.provenance.chat == Some(chat));
+                        let now: Vec<CardId> = cards.iter().map(|card| card.id).collect();
+                        let mut expired = Vec::new();
+                        for id in before.iter().filter(|id| !now.contains(id)) {
+                            expired.extend(
+                                approvals::get(conn, *id)?
+                                    .filter(|card| card.state == CardState::Expired),
+                            );
+                        }
+                        let status = chats::get(conn, chat)?.map(|record| record.status);
+                        Ok((now, expired, status))
                     })
                 })
                 .await;
-            let Ok((card, status)) = read else {
+            let Ok((now, expired, status)) = read else {
                 continue;
             };
+            let card = !now.is_empty();
+            open = now;
+            for card in expired {
+                // The card is gone, so the chat says why.
+                let agent = crate::bridge::agent_title(session.kind);
+                let text = format!(
+                    "{agent} stopped waiting for your answer, so this didn't run: {}",
+                    card.summary
+                );
+                let mut state = session.state.lock().await;
+                state.transcript.add_note(Marker::Notice(text));
+                let _ = self.flush(&session, &mut state).await;
+            }
             let was_waiting = std::mem::replace(&mut waiting, card);
             let wrong = match status {
                 Some(ChatStatus::Running) => card,
@@ -3959,12 +3993,19 @@ impl ChatService {
                 state.transcript.warn(&event, &warnings);
                 return true;
             }
+            AgentEvent::CallGivenUp { call } => {
+                session.agent_gave_up(call);
+                return false;
+            }
             AgentEvent::ToolFinished {
                 call,
                 status,
                 output,
             } => {
                 session.shell_finished(call, status, output);
+                if matches!(status, aitvaras_agents::ToolStatus::Failed) {
+                    session.agent_gave_up(call);
+                }
                 // A wake-up counts once the CLI accepted it: one the user or
                 // the policy denied, or that failed, never fires.
                 let input = lock(&session.wakeup_calls).remove(call);
