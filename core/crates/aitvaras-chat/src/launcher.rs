@@ -1121,6 +1121,9 @@ impl CliLauncher {
                     }
                 }
             }
+            if connection.is_some() && spec.offers_steps(kind) {
+                spec.instructions.get_or_insert_default().push_str(STEPS);
+            }
             if kind != AgentKind::Codex && spec.web && spec.gateway_decides() {
                 spec.instructions.get_or_insert_default().push_str(PAGES);
             }
@@ -1251,6 +1254,14 @@ files for it.";
 pub const PAGES: &str = "\n\n\
 To read a web page, call the aitvaras MCP server's tool aitvaras_open_page. It opens any public \
 page; curl and other commands reach only a few hosts.";
+
+/// The step list of an agent without one (`aitvaras_agents::steps`), like
+/// [`PAGES`] at every launch.
+pub const STEPS: &str = "\n\n\
+Your tool for the step list is aitvaras_set_steps of the aitvaras MCP server. For a task of three \
+or more steps, call it before the first step with the whole list, and again when a step starts or \
+ends, in the same message as your next tool calls. Before your final reply, send it once more with \
+what is done. Never call it for a shorter task, and don't mention it to the user.";
 
 /// Which hosts commands reach, and how to reach another (D31), for both
 /// CLIs: a refused `curl` alone says only "403".
@@ -1846,6 +1857,8 @@ done
             assert_eq!(open, note == Some(SETUP), "{args}");
             let pages = args.contains(PAGES.trim());
             assert_eq!(pages, kind == claude && note == Some(SETUP), "{args}");
+            let steps = args.contains(STEPS.trim());
+            assert_eq!(steps, kind == claude && note == Some(SETUP), "{args}");
         }
     }
 

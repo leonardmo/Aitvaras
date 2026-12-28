@@ -3543,17 +3543,25 @@ impl ChatService {
             self.acknowledge(session, *input).await;
             self.catch_up_acknowledged(session, *input).await;
         }
+        // Aitvaras's own step list goes out together with the next action,
+        // which decides whether the thinking may be kept (a memory's isn't).
+        let steps = match &event {
+            AgentEvent::PlanUpdated { .. } => session.kind != AgentKind::Codex,
+            AgentEvent::ToolStarted { name, .. } => aitvaras_agents::steps::is_call(name),
+            _ => false,
+        };
         // Keep the panel's bounded summary with the action that replaces it.
-        let summary = if matches!(
-            event,
-            AgentEvent::TurnStarted { .. }
-                | AgentEvent::Message { .. }
-                | AgentEvent::PlanUpdated { .. }
-                | AgentEvent::ToolStarted { .. }
-                | AgentEvent::Request { .. }
-                | AgentEvent::TurnEnded { .. }
-                | AgentEvent::Exited { .. }
-        ) {
+        let summary = if !steps
+            && matches!(
+                event,
+                AgentEvent::TurnStarted { .. }
+                    | AgentEvent::Message { .. }
+                    | AgentEvent::PlanUpdated { .. }
+                    | AgentEvent::ToolStarted { .. }
+                    | AgentEvent::Request { .. }
+                    | AgentEvent::TurnEnded { .. }
+                    | AgentEvent::Exited { .. }
+            ) {
             std::mem::take(&mut lock(&session.live).thinking)
         } else {
             String::new()

@@ -13,6 +13,9 @@ use tokio::net::{TcpListener, TcpStream, UnixStream};
 use tokio::sync::Notify;
 use tokio::task::{JoinHandle, JoinSet};
 
+/// The one model in its list.
+const MODEL: &str = "scripted:1b";
+
 /// One answer of the model. With none left it says "done".
 #[derive(Clone, Debug)]
 pub enum Reply {
@@ -193,6 +196,22 @@ async fn answer(mut client: TcpStream, shared: &Shared) -> std::io::Result<()> {
         upstream.write_all(&data[head..]).await?;
         tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
         return Ok(());
+    }
+    // What Aitvaras asks a model server before a chat: nothing of the script.
+    if text.starts_with("GET ") {
+        let (status, body) = if text.starts_with("GET /v1/models ") {
+            let list = json!({ "object": "list", "data": [{ "id": MODEL, "object": "model", "context_length": 65_536 }] });
+            ("200 OK", list.to_string())
+        } else {
+            ("404 Not Found", String::new())
+        };
+        let head = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        client.write_all(head.as_bytes()).await?;
+        return client.write_all(body.as_bytes()).await;
     }
     let length: usize = header("content-length")
         .and_then(|length| length.parse().ok())

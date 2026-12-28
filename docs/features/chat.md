@@ -622,8 +622,9 @@ that of the project used last.
     summary. There is no extra model call. What isn't known isn't claimed: a
     test whose result can't be told is never "passed".
   - **Steps are the agent's.** Aitvaras asks it for a step list on longer
-    tasks and never invents one. Without one the panel shows the current
-    action alone.
+    tasks and never invents one. Claude Code and Pi have no tool for it, so
+    Aitvaras gives them one ([agents.md](agents.md)). Without a list the panel
+    shows the current action alone.
   - Nothing jumps, flashes or steals focus. Reduce Motion is respected. Look
     and behavior: `design/components/activity-panel.md`.
 - **Approval cards** show the full request and reason, with Allow once,

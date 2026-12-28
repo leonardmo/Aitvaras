@@ -263,7 +263,7 @@ async fn codex_thread_keeps_the_gateway_and_drops_the_rest() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn only_the_chat_title_tool_skips_the_clis_approval() {
+async fn only_the_chats_title_and_steps_skip_the_clis_approval() {
     let mut launch = spec(PermissionPolicy::Ask, McpReach::default());
     launch.allow_chat_title = true;
     let codex_flags = codex::arguments(&launch);
@@ -271,11 +271,17 @@ async fn only_the_chat_title_tool_skips_the_clis_approval() {
         flag == "mcp_servers.aitvaras.tools.aitvaras_set_title.approval_mode=\"approve\""
     }));
     let claude_flags = claude::arguments(&launch, &SessionStart::New);
-    assert!(
-        claude_flags
-            .windows(2)
-            .any(|pair| { pair == ["--allowedTools", "mcp__aitvaras__aitvaras_set_title"] })
-    );
+    assert!(claude_flags.windows(2).any(|pair| {
+        pair == [
+            "--allowedTools",
+            "mcp__aitvaras__aitvaras_set_title,mcp__aitvaras__aitvaras_set_steps",
+        ]
+    }));
+    // The Aitvaras chat has no step list.
+    let mut locked = launch.clone();
+    locked.policy = PermissionPolicy::Lockdown;
+    let flags = claude::arguments(&locked, &SessionStart::New);
+    assert!(!flags.iter().any(|flag| flag.contains("aitvaras_set_steps")));
     let (config, _) = codex_start(launch).await;
     assert_eq!(
         config["mcp_servers"]["aitvaras"]["tools"],

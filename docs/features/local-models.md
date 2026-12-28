@@ -36,7 +36,7 @@ Aitvaras's own agent interface sets the features, not a harness's protocol.
 | Sandbox (D31) | yes | yes | yes on the Mac; Pi itself not tried on Linux yet | |
 | Plan mode | native | generic | generic | core (#133) |
 | Questions | native | as text | none; a gateway tool | gateway; Codex gains it too |
-| Step list | yes | yes | none | a gateway tool, later |
+| Step list | none; a gateway tool | yes | none; a gateway tool | gateway: `aitvaras_set_steps` (#680) |
 | Message into a running turn, queue, Stop | yes | yes | yes; a message it has can't be taken back | |
 | Continue, Retry | core | core | core | |
 | Resume | native | native | native | |

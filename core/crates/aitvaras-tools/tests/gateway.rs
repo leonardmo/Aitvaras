@@ -4079,3 +4079,70 @@ async fn a_commands_output_comes_with_the_note() {
         assert!(text(&result).contains("ATTACK"));
     }
 }
+
+// --- The step list ---
+
+/// Only a launch that offers it has the tool. A call changes nothing in the
+/// store: no card, no entry in the activity log.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_step_list_is_checked_and_leaves_no_trace() {
+    use aitvaras_agents::launch::SET_STEPS_TOOL;
+
+    let s = setup().await;
+    let connect = async |offered: bool, id: u128| {
+        let chat = s.chat(id).await;
+        let (_mode, state) = watch::channel(CallState {
+            mode: Mode::Ask,
+            turn: Some("turn-1".into()),
+        });
+        let spec = LaunchSpec::new(s.workdir.path(), Profile::default_home("default"));
+        let context = LaunchContext::new(&spec, "claude", Some(chat), Some(s.project), state)
+            .with_steps(offered);
+        let registration = s.gateway.register_launch(context).unwrap();
+        let (mut ours, theirs) = tokio::io::duplex(1 << 16);
+        ours.write_all(format!("{HANDSHAKE} {}\n", registration.token().expose()).as_bytes())
+            .await
+            .unwrap();
+        tokio::spawn(s.gateway.serve_stream(theirs));
+        let (tx, _changed) = mpsc::unbounded_channel();
+        let client = Agent { changed: tx }.serve(ours).await.unwrap();
+        (client, registration)
+    };
+    let good = json!({"steps": [{"text": "Read", "status": "in_progress"}]});
+
+    let (with, launch) = connect(true, 21).await;
+    let tools = with.peer().list_all_tools().await.unwrap();
+    let tool = tools.iter().find(|t| t.name == SET_STEPS_TOOL).unwrap();
+    // Claude Code has it from the start, without a search.
+    let meta = serde_json::to_value(tool).unwrap()["_meta"].clone();
+    assert_eq!(meta, json!({"anthropic/alwaysLoad": true}));
+    // Without the hint it refuses the call in Plan.
+    let hints = tool.annotations.as_ref().unwrap();
+    assert_eq!(hints.read_only_hint, Some(true));
+    let before = s.entries().len();
+    let shown = call(&with, SET_STEPS_TOOL, good.clone()).await;
+    assert_ne!(shown.is_error, Some(true));
+    for bad in [
+        json!({}),
+        json!({"steps": []}),
+        json!({"steps": [{"text": "Read", "status": "failed"}]}),
+    ] {
+        let refused = call(&with, SET_STEPS_TOOL, bad).await;
+        assert_eq!(refused.is_error, Some(true));
+    }
+    assert_eq!(s.entries().len(), before);
+    assert!(s.cards().is_empty());
+
+    let (without, _launch) = connect(false, 22).await;
+    let tools = without.peer().list_all_tools().await.unwrap();
+    assert!(tools.iter().all(|t| t.name != SET_STEPS_TOOL));
+    let refused = call(&without, SET_STEPS_TOOL, good.clone()).await;
+    assert_eq!(refused.is_error, Some(true));
+
+    // An ended launch's call is refused, or its connection is gone.
+    drop(launch);
+    let arguments = good.as_object().cloned().unwrap();
+    let params = CallToolRequestParams::new(SET_STEPS_TOOL).with_arguments(arguments);
+    let late = with.peer().call_tool(params).await;
+    assert!(late.is_err() || late.is_ok_and(|result| result.is_error == Some(true)));
+}

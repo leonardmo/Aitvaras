@@ -92,7 +92,8 @@ marked `→ #n` moved into a new issue for the rewrite.
   compact windows. Explicitly not wanted: a second full main window, tabs
   alone.
 - [ ] **Less text-heavy turns** (#61): a live step list from plan/todo
-  events (Codex `turn/plan/updated`, Claude `TodoWrite`), an inline terminal
+  events (Codex `turn/plan/updated`, Aitvaras's own tool for the others, #680),
+  an inline terminal
   with streamed output where the agent provides it, result cards, a "files
   touched" pile, calm cues. Nothing jumps or steals focus.
 - ✅ #218 **Readable answers and visuals** (#49): more line height and spacing

@@ -31,14 +31,15 @@ use crate::codex::{IMPLEMENT_PLAN, PLAN_INSTRUCTION, widens_sandbox};
 use crate::error::AgentError;
 use crate::event::{
     AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, RequestId,
-    RequestKind, RetryCause, Role, SetupReport, ToolStatus, TurnOrigin, TurnOutcome, Usage,
-    WakeReason,
+    RequestKind, RetryCause, Role, SetupReport, StepStatus, ToolStatus, TurnOrigin, TurnOutcome,
+    Usage, WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{
     GATEWAY_SERVER, GATEWAY_TOOL_TIMEOUT, LaunchSpec, McpOrigin, ModelAccess, PROXY_ENV, TOKEN_ENV,
 };
 use crate::link::{Link, Out, Protocol, parse_line};
+use crate::steps;
 use crate::transport::Transport;
 
 /// The gate's source, written into a folder of its own at every launch.
@@ -935,6 +936,8 @@ struct Pending {
 struct Turn {
     accepted: Vec<InputId>,
     after_tool: bool,
+    /// It said something since the last tool result, step lists aside.
+    said: bool,
     failure: Option<FailureKind>,
     interrupted: bool,
     last_text: Option<String>,
@@ -1188,7 +1191,8 @@ impl PiProtocol {
         // The gateway asks for its own tools, so a call has one card.
         // Every other call goes on to Aitvaras, also in Full access: only the
         // core knows the mode, which can change during a turn (D14).
-        if gateway && self.gateway_decides {
+        // Its step list never has a card (steps.rs).
+        if gateway && (self.gateway_decides || steps::is_call(tool)) {
             let frame = self.decide(question, id, None);
             out.frames.push(frame);
             return;
@@ -1326,12 +1330,23 @@ impl PiProtocol {
             .as_array()
             .into_iter()
             .flatten()
-            .any(|part| part["type"] == "toolCall");
+            .filter(|part| part["type"] == "toolCall")
+            // An answer may come with the last step list, which has nothing
+            // left to do. It is still one.
+            .any(|part| {
+                !part["name"].as_str().is_some_and(steps::is_call)
+                    || !steps::read(&part["arguments"]).is_ok_and(|steps| {
+                        steps
+                            .iter()
+                            .all(|step| step.status == StepStatus::Completed)
+                    })
+            });
         let failed = message["stopReason"] == "error";
         if let Some(turn) = &mut self.turn {
             turn.failure = failed.then(|| failure_kind(&message["errorMessage"]));
             if !text.trim().is_empty() {
                 turn.after_tool = false;
+                turn.said = true;
                 turn.last_text = Some(text.clone());
             }
         }
@@ -1422,6 +1437,7 @@ impl PiProtocol {
         }
         let denied = call.denied.clone();
         let shown_as = call.shown_as.clone();
+        let steps = steps::is_call(&call.tool);
         if last {
             self.calls.remove(id);
         }
@@ -1439,7 +1455,8 @@ impl PiProtocol {
             });
         }
         if let Some(turn) = &mut self.turn {
-            turn.after_tool = true;
+            turn.said &= steps;
+            turn.after_tool = !turn.said;
         }
         let status = match denied {
             Some(reason) => ToolStatus::Denied { reason },
@@ -1560,6 +1577,13 @@ impl PiProtocol {
                         finished: false,
                     },
                 );
+                if steps::is_call(tool)
+                    && !self.no_tools
+                    && self.policy != PermissionPolicy::Lockdown
+                    && let Ok(steps) = steps::read(&frame["args"])
+                {
+                    out.events.push(AgentEvent::PlanUpdated { steps });
+                }
                 out.events.push(AgentEvent::ToolStarted {
                     call: shown_as,
                     name: tool.to_owned(),

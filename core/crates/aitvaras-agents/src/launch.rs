@@ -474,6 +474,9 @@ pub const RUN_WITH_HOSTS_TOOL: &str = aitvaras_model::RUN_WITH_HOSTS_TOOL;
 /// The gateway's one-turn chat label tool.
 pub const SET_CHAT_TITLE_TOOL: &str = "aitvaras_set_title";
 
+/// The gateway's step list, for agents without one ([`crate::steps`]).
+pub const SET_STEPS_TOOL: &str = "aitvaras_set_steps";
+
 /// The variable that carries a launch's token to `aitvaras-mcp`. It is set
 /// in the CLI's environment, never on its command line, and the CLI passes
 /// it on to the helper.
@@ -694,6 +697,16 @@ impl LaunchSpec {
             )
     }
 
+    /// Whether an agent of `kind` gets Aitvaras's step list
+    /// ([`crate::steps`]): not Codex, which has its own, and only where the
+    /// agent works on a task and its model can call tools.
+    pub fn offers_steps(&self, kind: AgentKind) -> bool {
+        kind != AgentKind::Codex
+            && !self.one_shot
+            && self.policy != PermissionPolicy::Lockdown
+            && self.model_access.as_ref().is_none_or(|model| model.tools)
+    }
+
     /// The MCP reach this launch actually gets: lockdown and one-shot runs
     /// load only the gateway, whatever the profile says.
     pub fn mcp_reach(&self) -> McpReach {
@@ -845,5 +858,27 @@ mod tests {
             assert!(text.contains("accounts/codex-a1 can't be used: "), "{text}");
             assert_eq!(text.contains(hint), hinted, "{text}");
         }
+    }
+
+    #[test]
+    fn only_a_working_agent_without_a_list_gets_aitvarass() {
+        let mut spec = LaunchSpec::new("/p", Profile::default_home("default"));
+        assert!(spec.offers_steps(AgentKind::Claude) && spec.offers_steps(AgentKind::Pi));
+        assert!(!spec.offers_steps(AgentKind::Codex));
+        spec.one_shot = true;
+        assert!(!spec.offers_steps(AgentKind::Claude));
+        spec.one_shot = false;
+        spec.model_access = Some(ModelAccess {
+            token: LaunchToken::new("t"),
+            model: "m".into(),
+            context_tokens: 65_536,
+            images: false,
+            tools: false,
+            local: true,
+        });
+        assert!(!spec.offers_steps(AgentKind::Pi));
+        spec.model_access = None;
+        spec.policy = PermissionPolicy::Lockdown;
+        assert!(!spec.offers_steps(AgentKind::Claude) && !spec.offers_steps(AgentKind::Pi));
     }
 }

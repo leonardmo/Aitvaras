@@ -95,8 +95,11 @@ which row the panel is below (`below`).
    green dot with a check, active is the running dot on a selection-tinted row,
    pending is a ring, failed is a red dot with an exclamation mark (dot glyphs,
    see "Glyphs in shapes"). A 2 pt line joins the marks.
-   - The agent is asked to keep a plan on longer tasks. Aitvaras never invents
-     steps: a run without a plan shows no steps and no progress bar.
+   - The agent is asked to keep a plan on longer tasks. Codex has a tool for
+     it; Claude Code and Pi have none, so they get Aitvaras's own
+     (`aitvaras_set_steps`). The panel looks the same for all of them, and the
+     call itself shows nowhere. Aitvaras never invents steps: a run without a
+     plan shows no steps and no progress bar.
 4. **Tool bar.** A capsule row; each tool call (or batch, below) adds a 28 pt
    bubble with the tool's symbol at the right end. It keeps the ground its live
    view had: `surface.terminal` with the symbol in `text.terminal` for a
@@ -167,8 +170,9 @@ narration.
 
 ## Live views
 
-The panel shows only what the CLI reports. A part a CLI doesn't report (steps, a
-summary, a line range) is left out, never guessed.
+The panel shows only what the CLI reports. A part a CLI doesn't report (a
+summary, a line range) is left out, never guessed. So are steps the agent
+didn't list.
 
 | Tool | Live view |
 |---|---|
@@ -288,6 +292,16 @@ repeat the paragraph in the answer after it.
 Entries are plain text only: no Markdown, no emoji, no lists, no filler such as "Let me" or
 "I'll now". Use the user's language. Keep names exact. Narration is a progress
 report, not the answer: the answer still goes into your normal reply.
+```
+
+An agent that gets Aitvaras's step list also hears its name:
+
+```text
+Your tool for the step list is aitvaras_set_steps of the aitvaras MCP server.
+For a task of three or more steps, call it before the first step with the whole
+list, and again when a step starts or ends, in the same message as your next tool
+calls. Before your final reply, send it once more with what is done. Never call
+it for a shorter task, and don't mention it to the user.
 ```
 
 The adapter shows text that doesn't fit the shape as it is, never drops it.

@@ -49,6 +49,7 @@ pub mod secrets;
 mod session;
 mod signed_in;
 pub mod socket;
+mod steps;
 pub mod title;
 mod tool;
 pub mod upstream;

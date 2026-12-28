@@ -31,6 +31,7 @@ pub mod pi;
 pub mod pi_release;
 pub mod probe;
 pub mod sandbox;
+pub mod steps;
 pub mod transcript;
 mod transport;
 pub mod user_shell;

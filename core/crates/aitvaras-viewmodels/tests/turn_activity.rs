@@ -97,7 +97,20 @@ async fn a_turns_work_shows_in_one_panel() {
     let kinds: Vec<_> = working.entries.iter().map(|e| e.kind).collect();
     assert_eq!(kinds, [ActivityKind::Narration, ActivityKind::Terminal]);
 
+    // Aitvaras's own list: the call itself is no entry of the panel.
     agent.emit(step(StepStatus::Completed));
+    agent.emit(AgentEvent::ToolStarted {
+        call: "steps".into(),
+        name: "mcp__aitvaras__aitvaras_set_steps".into(),
+        input: serde_json::json!({"steps": [{"text": "Find the cause", "status": "done"}]}),
+    });
+    agent.emit(AgentEvent::ToolFinished {
+        call: "steps".into(),
+        status: aitvaras_agents::ToolStatus::Succeeded,
+        output: serde_json::json!("Shown."),
+    });
+    until(&|w| panel(w).is_some_and(|p| p.steps[0].state == ActivityStepState::Done)).await;
+    assert_eq!(panel(&mirror.window()).unwrap().entries.len(), 2);
     agent.emit(says("Finished: fixed it.\n\nIt works now.", false));
     agent.emit(AgentEvent::TurnEnded {
         inputs: Vec::new(),
