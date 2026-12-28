@@ -61,6 +61,16 @@ type Tamper<'a> = &'a dyn Fn(&Prepared);
 
 impl World {
     fn new() -> Self {
+        // The server release runs this binary next to the sandbox helper it
+        // ships, which is the one to test. Cargo puts none there.
+        let shipped = std::env::current_exe()
+            .unwrap()
+            .with_file_name("aitvaras-sandbox");
+        if !shipped.is_file() {
+            aitvaras_sandbox::set_test_helper(Path::new(env!(
+                "CARGO_BIN_EXE_aitvaras-agents-sandbox-helper"
+            )));
+        }
         let dir = tempfile::tempdir().unwrap();
         let root = aitvaras_sandbox::real_path(dir.path()).unwrap();
         let (home, project) = (root.join("home"), root.join("project"));
