@@ -92,25 +92,40 @@ fn unpack_within(archive: &Path, into: &Path, max: u64) -> io::Result<()> {
 /// What in `folder` can be run: every file in its `programs` folders,
 /// whatever it is, and every Mac program or library anywhere else, whatever
 /// its name and whether or not it is marked as runnable. Blocks.
+///
+/// The `programs` folders are opened by these names, as the CLI does, never
+/// compared with the names in the package: a Mac's disk takes `Bin` for
+/// `bin`.
 pub(super) fn code_in(folder: &Path, programs: &[&str]) -> io::Result<Vec<PathBuf>> {
-    let programs: Vec<PathBuf> = programs.iter().map(|name| folder.join(name)).collect();
     let mut found = Vec::new();
-    let mut folders = vec![folder.to_owned()];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder)? {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_type()?.is_dir() {
-                folders.push(path);
-            } else if programs.iter().any(|programs| path.starts_with(programs))
-                || is_mac_code(&path)?
-            {
-                found.push(path);
-            }
+    for name in programs {
+        let programs = folder.join(name);
+        if programs.exists() {
+            files_in(&programs, &mut found)?;
+        }
+    }
+    let mut all = Vec::new();
+    files_in(folder, &mut all)?;
+    for file in all {
+        if is_mac_code(&file)? {
+            found.push(file);
         }
     }
     found.sort();
+    found.dedup();
     Ok(found)
+}
+
+fn files_in(folder: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            files_in(&entry.path(), found)?;
+        } else {
+            found.push(entry.path());
+        }
+    }
+    Ok(())
 }
 
 fn is_mac_code(file: &Path) -> io::Result<bool> {

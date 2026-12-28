@@ -759,7 +759,55 @@ async fn every_mac_program_in_a_package_is_checked() {
         "lib/both.dylib",
         "lib/new.dylib",
     ];
-    assert_eq!(checked, wanted);
+    // The three it always has are checked by name first.
+    assert_eq!(checked[..3], wanted[..3]);
+    assert_eq!(checked[3..], wanted);
+}
+
+/// A Mac's disk takes `Bin` for `bin`: a package that spells its folders
+/// another way isn't unchecked for that.
+#[tokio::test]
+async fn folders_in_another_spelling_are_checked_too() {
+    const SCRIPT: &[u8] = b"#!/bin/sh\n";
+    let s = Setup::new().await;
+    let copies = codex_for(&s, MAC);
+    let programs = |bin: &str| {
+        ["codex", "codex-code-mode-host", "codex-exec-server"].map(|name| format!("{bin}/{name}"))
+    };
+    for (bin, tools, bad) in [
+        ("Bin", "codex-path", "bin/codex"),
+        ("BIN", "Codex-Path", "bin/codex-exec-server"),
+        ("bin", "Codex-Path", "codex-path/rg"),
+        (
+            "bin",
+            "codex-path",
+            "codex-resources/voice/bin/codex-voice-host",
+        ),
+    ] {
+        let (rg, voice) = (
+            format!("{tools}/rg"),
+            "codex-resources/Voice/bin/codex-voice-host",
+        );
+        let names = programs(bin);
+        let mut files: Vec<(&str, &[u8])> =
+            names.iter().map(|name| (name.as_str(), SCRIPT)).collect();
+        files.extend([(rg.as_str(), SCRIPT), (voice, SCRIPT)]);
+        serve(&s, codex_release(&v("0.1.0"), MAC, &codex_package(&files)));
+        *s.code.2.lock().unwrap() = Some(bad);
+        let updated = copies.update(Cli::Codex, &s.tried).await;
+        // Where the disk does tell them apart, Codex doesn't find a file in
+        // the other spelling either, and nothing would run it.
+        let there = |name: &str| {
+            copies
+                .program(Cli::Codex)
+                .is_some_and(|(program, _)| program.ancestors().nth(2).unwrap().join(name).exists())
+        };
+        assert!(
+            matches!(updated, Err(UpdateError::NotGenuine(_))) || !there(bad),
+            "{bin}, {tools}: {updated:?}"
+        );
+        let _ = std::fs::remove_dir_all(s.home.join("codex"));
+    }
 }
 
 /// A preview is never the newest version, whatever the list says.

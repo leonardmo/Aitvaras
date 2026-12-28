@@ -81,7 +81,7 @@ impl Cli {
     fn program_folders(self) -> &'static [&'static str] {
         match self {
             Cli::Claude => &[""],
-            Cli::Codex => &["bin", "codex-path"],
+            Cli::Codex => &["bin", "codex-path", "codex-resources/voice/bin"],
         }
     }
 
@@ -649,6 +649,9 @@ impl Copies {
                 if !runnable(&program) {
                     return Err(UpdateError::NotGenuine(format!("it has no {name}")));
                 }
+                // By its own name, whatever the search below finds.
+                code.genuine(cli, &program)
+                    .map_err(UpdateError::NotGenuine)?;
             }
             for program in package::code_in(&unpacked, cli.program_folders())? {
                 code.genuine(cli, &program)
