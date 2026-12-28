@@ -66,13 +66,15 @@ Notable changes per release. The format follows
 
 - **The Mac app is called Aitvaras everywhere** (`app.aitvaras.mac`), no longer
   "Aitvaras Next" anywhere. A copy of 0.1.0 or 0.2.0 can't update itself to this
-  version. To keep its chats, memory and settings: quit it, delete the app, and
-  before the new one starts for the first time, rename
+  version. To keep its chats, memory and settings, before the new one starts for
+  the first time: quit it, delete the app, and copy
   `~/Library/Application Support/Aitvaras Next` to `Aitvaras`. If there is an
   `Aitvaras` folder already (from the first Swift app), move that one away first.
-  Delete old folders you don't need: only the folder in use is closed to agents.
-  Saved keys and sign-ins of MCP servers are entered again. The Mac gets a new
-  device key: remove its old entry on your other devices and pair it again.
+  When the new app shows your chats, and before you start one, move the older
+  folders into `Aitvaras/before-rename` or delete them: agents are kept out of
+  the folder in use and everything in it, not of folders next to it. Saved keys
+  and sign-ins of MCP servers are entered again. The Mac gets a new device key:
+  remove its old entry on your other devices and pair it again.
 - Mac: chats are easier to read. One panel at the end of the chat shows what
   the agent does, and commands and in-between messages are in its details.
 - Mac: what needs you, configuration proposals included, is right below that

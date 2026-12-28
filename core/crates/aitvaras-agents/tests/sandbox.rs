@@ -2419,3 +2419,43 @@ async fn an_agent_runs_the_clis_own_copy_and_cant_change_it() {
         }
     }
 }
+
+/// A folder in Aitvaras's state folder that nothing in the app knows, such
+/// as an older copy of the state the user put there (CHANGELOG.md), is as
+/// closed as the rest, also where it looks like the state folder itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_copy_inside_the_state_folder_stays_closed() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let older = layout.denied.join("older/state");
+    let kept = [
+        older.join("core.sqlite"),
+        older.join("projects/general/notes.md"),
+        older.join("attachments/a/shot.png"),
+    ];
+    for file in &kept {
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+        std::fs::write(file, "private").expect("file");
+    }
+    for (kind, policy) in [
+        (AgentKind::Claude, PermissionPolicy::Auto),
+        (AgentKind::Claude, PermissionPolicy::FullAccess),
+        (AgentKind::Codex, PermissionPolicy::Auto),
+        (AgentKind::Pi, PermissionPolicy::Auto),
+    ] {
+        let sandbox =
+            for_launch(kind, &spec(&layout, policy), &home.host(&layout)).expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        for file in &kept {
+            for attack in ["read", "write"] {
+                let out = run(&args(&[attack, &path(file)]));
+                assert!(
+                    out.starts_with("BLOCKED"),
+                    "{kind:?} {policy:?}: {attack} {}: {out}",
+                    file.display()
+                );
+            }
+            assert_eq!(std::fs::read_to_string(file).expect("kept"), "private");
+        }
+    }
+}
