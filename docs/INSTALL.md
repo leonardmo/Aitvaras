@@ -25,6 +25,10 @@ build it from source.
 
 ### From a release
 
+**Coming from 0.1.0 or 0.2.0?** Those can't update themselves to 0.3.0 or later.
+Before you open the new app for the first time, follow the steps under "Changed"
+in the [changelog](../CHANGELOG.md) for 0.3.0, or it starts without your chats.
+
 Download `Aitvaras-<version>-macos-arm64.zip` from the project's
 GitHub Releases, unzip it and move `Aitvaras.app` to
 `/Applications`. The release is self-signed, not notarized, so macOS
@@ -272,6 +276,7 @@ would use the wrong folder.
 
 - **Mac:** a copy installed from a release, or built with the update key,
   updates through its Update button once a newer release is published.
+  From 0.1.0 and 0.2.0 it can't ("From a release" above).
   The update is checked against the release's Ed25519 signature
   before anything is replaced (D32). Otherwise `git pull` and run the
   build-and-install lines again.
