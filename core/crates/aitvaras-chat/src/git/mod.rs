@@ -18,6 +18,7 @@ mod clone;
 mod fetch;
 mod forge;
 mod hooks;
+mod push;
 mod worktree;
 
 use std::collections::HashMap;
@@ -35,9 +36,10 @@ pub use clone::{
     CloneError, Contents, Staging, contents, foreign_repository, may_read, origin,
     repository_around,
 };
-pub use fetch::{Import, Moved, fetch};
+pub use fetch::{Fetched, Import, Moved, fetch};
 pub use forge::{Forge, ForgeKind, PullRequest};
 pub use hooks::{HookPolicy, HooksSnapshot};
+pub use push::Push;
 pub use worktree::{Included, MAX_INCLUDED_FILES, WorktreeEntry};
 
 #[derive(Debug, thiserror::Error)]
@@ -296,9 +298,13 @@ fn failed(what: &str, output: &std::process::Output) -> GitError {
 }
 
 async fn ok(mut command: Command) -> bool {
-    command
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+    command.stdout(std::process::Stdio::null());
+    ok_with_output(command).await
+}
+
+/// [`ok`] for a command whose output goes where the caller set it.
+async fn ok_with_output(mut command: Command) -> bool {
+    command.stderr(std::process::Stdio::null());
     command.status().await.is_ok_and(|s| s.success())
 }
 

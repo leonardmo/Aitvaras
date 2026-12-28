@@ -57,3 +57,63 @@ pub fn allow(ctx: &mut WriteCtx<'_>, chat: ChatId, repository: &str) -> Result<(
     )?;
     Ok(())
 }
+/// A post an agent made on GitHub.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Post {
+    pub started_ms: u64,
+    /// `None`: nobody knows whether it arrived.
+    pub address: Option<String>,
+}
+
+/// The same post from `chat`, if one started at or after `since_ms`.
+pub fn posted(
+    conn: &Connection,
+    chat: ChatId,
+    post: &str,
+    since_ms: u64,
+) -> Result<Option<Post>, StoreError> {
+    let since = i64::try_from(since_ms).unwrap_or(i64::MAX);
+    Ok(conn
+        .prepare_cached(
+            "SELECT started_ms, address FROM github_posts \
+             WHERE chat = ?1 AND post = ?2 AND started_ms >= ?3",
+        )?
+        .query_row(
+            rusqlite::params![chat.as_bytes().as_slice(), post, since],
+            |row| {
+                Ok(Post {
+                    started_ms: row.get::<_, i64>(0)?.unsigned_abs(),
+                    address: row.get(1)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// Before it is sent: it may arrive although no answer comes.
+pub fn post_started(ctx: &mut WriteCtx<'_>, chat: ChatId, post: &str) -> Result<(), StoreError> {
+    let now = i64::try_from(ctx.now_ms()).unwrap_or(i64::MAX);
+    ctx.conn().execute(
+        "INSERT OR REPLACE INTO github_posts (chat, post, started_ms) VALUES (?1, ?2, ?3)",
+        rusqlite::params![chat.as_bytes().as_slice(), post, now],
+    )?;
+    Ok(())
+}
+
+/// How it ended: its address, or `None` when it certainly didn't arrive.
+pub fn post_ended(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    post: &str,
+    address: Option<&str>,
+) -> Result<(), StoreError> {
+    let sql = match address {
+        Some(_) => "UPDATE github_posts SET address = ?3 WHERE chat = ?1 AND post = ?2",
+        None => "DELETE FROM github_posts WHERE chat = ?1 AND post = ?2 AND ?3 IS NULL",
+    };
+    ctx.conn().execute(
+        sql,
+        rusqlite::params![chat.as_bytes().as_slice(), post, address],
+    )?;
+    Ok(())
+}

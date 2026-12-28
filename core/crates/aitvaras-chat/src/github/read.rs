@@ -118,6 +118,20 @@ fn search_words(text: &str) -> Result<String, String> {
     Ok(words.join(" "))
 }
 
+fn unreadable() -> Refused {
+    Refused::Other("GitHub's answer can't be read.".into())
+}
+
+/// A branch's name as one part of a path.
+fn path_part(name: &str) -> String {
+    name.bytes()
+        .map(|b| match b {
+            b if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') => char::from(b).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 /// The user's `gh` for one repository.
 pub struct Reader<'a> {
     pub gh: &'a Gh,
@@ -131,8 +145,7 @@ impl Reader<'_> {
             .gh
             .get(self.folder, self.repository, path, query, JSON)
             .await?;
-        serde_json::from_slice(&bytes)
-            .map_err(|_| Refused::Other("GitHub's answer can't be read.".into()))
+        serde_json::from_slice(&bytes).map_err(|_| unreadable())
     }
 
     async fn text(&self, path: &str, accept: &str) -> Result<String, Refused> {
@@ -186,6 +199,147 @@ impl Reader<'_> {
                 "This is in another repository now, which GitHub leads to from here.".into(),
             ))
         }
+    }
+
+    /// The commit of pull request `n`, or `None` if it is an issue.
+    pub async fn commit_of(&self, n: u64) -> Result<Option<String>, Refused> {
+        let issue = self
+            .json(&self.repository.path(&format!("issues/{n}")), &[])
+            .await?;
+        self.is_in_it(&issue["repository_url"])?;
+        if issue["pull_request"].is_null() {
+            return Ok(None);
+        }
+        let pull = self
+            .json(&self.repository.path(&format!("pulls/{n}")), &[])
+            .await?;
+        self.is_in_it(&pull["base"]["repo"]["url"])?;
+        match str_of(&pull["head"]["sha"]) {
+            "" => Err(unreadable()),
+            commit => Ok(Some(commit.to_owned())),
+        }
+    }
+
+    /// The page of a post with this text on `n`: a review of `commit`, or a
+    /// comment. An error when it can't be told.
+    pub async fn find_post(
+        &self,
+        n: u64,
+        commit: Option<&str>,
+        text: &str,
+    ) -> Result<Option<String>, Refused> {
+        let entries = if commit.is_some() {
+            let path = self.repository.path(&format!("pulls/{n}/reviews"));
+            let (reviews, more) = self.all(&path, "").await?;
+            if more {
+                return Err(unreadable());
+            }
+            reviews
+        } else {
+            // The newest are on the last page.
+            let issue = self.repository.path(&format!("issues/{n}"));
+            let count = self.json(&issue, &[]).await?["comments"].as_u64();
+            let last = count.ok_or_else(unreadable)? / 100 + 1;
+            let mut found = Vec::new();
+            for page in last.saturating_sub(1).max(1)..=last + 1 {
+                let page = page.to_string();
+                let query = [("per_page", "100"), ("page", page.as_str())];
+                let list = self.json(&format!("{issue}/comments"), &query).await?;
+                found.extend(list.as_array().cloned().ok_or_else(unreadable)?);
+            }
+            found
+        };
+        let same = |entry: &&Value| {
+            str_of(&entry["body"]).replace("\r\n", "\n").trim() == text
+                && commit.is_none_or(|commit| entry["commit_id"] == commit)
+        };
+        Ok(entries
+            .iter()
+            .rfind(same)
+            .map(|entry| line(&entry["html_url"])))
+    }
+
+    pub async fn default_branch(&self) -> Result<String, Refused> {
+        let answer = self.json(&self.repository.path(""), &[]).await?;
+        match str_of(&answer["default_branch"]) {
+            "" => Err(unreadable()),
+            name => Ok(name.to_owned()),
+        }
+    }
+
+    /// Whether GitHub keeps `branch` from being changed directly, by branch
+    /// protection or a rule. One that isn't there yet can have rules, too.
+    pub async fn is_protected(&self, branch: &str) -> Result<bool, Refused> {
+        let name = path_part(branch);
+        match self
+            .json(&self.repository.path(&format!("branches/{name}")), &[])
+            .await
+        {
+            Ok(answer) => match answer["protected"].as_bool() {
+                Some(true) => return Ok(true),
+                Some(false) => {}
+                None => return Err(unreadable()),
+            },
+            Err(Refused::NotFound) => {}
+            Err(refused) => return Err(refused),
+        }
+        let rules = self.repository.path(&format!("rules/branches/{name}"));
+        match self.json(&rules, &[("per_page", "100")]).await {
+            Ok(rules) => {
+                let rules = rules.as_array().ok_or_else(unreadable)?;
+                Ok(rules.iter().any(|rule| {
+                    matches!(
+                        str_of(&rule["type"]),
+                        "update" | "pull_request" | "merge_queue"
+                    )
+                }))
+            }
+            // Older servers have no rules.
+            Err(Refused::NotFound) => Ok(false),
+            Err(refused) => Err(refused),
+        }
+    }
+
+    /// The open pull request from `branch` of this repository into `into`: its
+    /// number and commit.
+    pub async fn pull_of(
+        &self,
+        branch: &str,
+        into: &str,
+    ) -> Result<Option<(u64, String)>, Refused> {
+        let head = format!("{}:{branch}", self.repository.owner());
+        let query = [("state", "open"), ("head", head.as_str()), ("base", into)];
+        let list = self.json(&self.repository.path("pulls"), &query).await?;
+        let list = list.as_array().ok_or_else(unreadable)?;
+        Ok(list.iter().find_map(|pull| {
+            // Also what GitHub was asked for: a fork can have the same names.
+            let own = self.is_in_it(&pull["head"]["repo"]["url"]).is_ok()
+                && self.is_in_it(&pull["base"]["repo"]["url"]).is_ok()
+                && pull["head"]["ref"] == branch
+                && pull["base"]["ref"] == into;
+            let commit = str_of(&pull["head"]["sha"]);
+            (own && !commit.is_empty())
+                .then_some(pull["number"].as_u64()?)
+                .map(|number| (number, commit.to_owned()))
+        }))
+    }
+
+    /// Sends `body` to `rest` in the repository. With a refusal comes whether
+    /// it is certain that nothing happened.
+    pub async fn send(
+        &self,
+        method: &'static str,
+        rest: &str,
+        body: &Value,
+    ) -> Result<Value, (Refused, bool)> {
+        let path = self.repository.path(rest);
+        let body = body.to_string();
+        let answer = self
+            .gh
+            .send(self.folder, self.repository, method, &path, JSON, &body)
+            .await?;
+        // It happened, whatever the answer looks like.
+        Ok(serde_json::from_slice(&answer).unwrap_or_default())
     }
 
     pub async fn read(&self, ask: &Ask) -> Result<String, Refused> {

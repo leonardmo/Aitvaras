@@ -1,10 +1,12 @@
 //! GitHub for agents, through the user's own `gh` and git login (#686).
 //!
-//! Three tools behind the gateway:
+//! Five tools behind the gateway:
 //! - `aitvaras_github` reads pull requests, issues and Actions runs.
 //! - `aitvaras_git_fetch` brings the remote's branches up to date.
 //! - `aitvaras_ask_repository` asks the user for a repository the other two
 //!   don't open by themselves.
+//!
+//! - `aitvaras_github_post` and `aitvaras_git_push` write there (`write.rs`).
 //!
 //! The first two are reads, so no mode asks about them (D14). What they open is
 //! bound instead: the project's own repository, and what the user allowed
@@ -15,6 +17,7 @@
 
 mod gh;
 mod read;
+mod write;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -36,6 +39,7 @@ use tokio::sync::watch;
 use crate::git::{self, Git, Import, RepoAddress};
 pub use gh::{Gh, Refused, Repository};
 use read::{Ask, Reader};
+pub use write::{WriteCard, write_card};
 
 /// How much of an answer one call returns, in bytes: what both CLIs keep.
 const PART: usize = 36_000;
@@ -99,6 +103,7 @@ struct Shared {
     git: Arc<Git>,
     gh: Mutex<Gh>,
     names: Mutex<HashMap<Repository, Instant>>,
+    posting: tokio::sync::Mutex<()>,
 }
 
 /// The tools, for [`aitvaras_tools::Gateway::add_tool`].
@@ -116,6 +121,8 @@ enum Kind {
     Read,
     Fetch,
     Ask,
+    Post,
+    Push,
 }
 
 #[derive(Debug)]
@@ -132,6 +139,7 @@ impl GitHubTools {
             git,
             gh: Mutex::default(),
             names: Mutex::default(),
+            posting: Default::default(),
         }))
     }
 
@@ -142,7 +150,7 @@ impl GitHubTools {
     }
 
     pub fn all(&self) -> Vec<Arc<dyn AitvarasTool>> {
-        [Kind::Read, Kind::Fetch, Kind::Ask]
+        [Kind::Read, Kind::Fetch, Kind::Ask, Kind::Post, Kind::Push]
             .into_iter()
             .map(|kind| {
                 let tools = self.clone();
@@ -179,6 +187,8 @@ impl AitvarasTool for Offer {
             Kind::Read => Arc::new(ReadTool(call, read_definition())),
             Kind::Fetch => Arc::new(FetchTool(call, fetch_definition())),
             Kind::Ask => Arc::new(AskTool(call, ask_definition())),
+            Kind::Post => Arc::new(write::WriteTool(Arc::new(call), write::post_definition())),
+            Kind::Push => Arc::new(write::WriteTool(Arc::new(call), write::push_definition())),
         })
     }
 }
@@ -202,6 +212,22 @@ impl std::fmt::Debug for Call {
 }
 
 impl Call {
+    fn gh(&self) -> Gh {
+        let gh = self
+            .shared
+            .gh
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        gh.clone()
+    }
+
+    fn import(&self) -> Import {
+        Import {
+            sandbox: self.commands.sandbox.clone(),
+            env: self.commands.env.clone(),
+        }
+    }
+
     fn full_access(&self) -> bool {
         let mode = self.state.borrow().mode;
         self.shared.engine.in_full_access(self.chat, mode)
@@ -274,14 +300,7 @@ impl Call {
             ),
         };
         let repository = self.repository(&input["repository"]).await?;
-        let gh = {
-            let gh = self
-                .shared
-                .gh
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            gh.clone()
-        };
+        let gh = self.gh();
         let reader = Reader {
             gh: &gh,
             folder: &self.folder,
@@ -301,16 +320,18 @@ impl Call {
     /// GitHub leads an old name on to the repository's new one, which may be
     /// anybody's.
     async fn check_name(&self, reader: &Reader<'_>) -> Result<(), ToolError> {
-        let names = || {
-            self.shared
-                .names
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+        let checked = {
+            let names = self.shared.names.lock();
+            let names = names.unwrap_or_else(PoisonError::into_inner);
+            names.get(reader.repository).copied()
         };
-        let checked = names().get(reader.repository).copied();
         if checked.is_some_and(|at| at.elapsed() < NAME_CHECKED) {
             return Ok(());
         }
+        self.check_name_now(reader).await
+    }
+
+    async fn check_name_now(&self, reader: &Reader<'_>) -> Result<(), ToolError> {
         let now = reader
             .name_now()
             .await
@@ -325,7 +346,12 @@ impl Call {
                 None => "GitHub's answer can't be read.".to_owned(),
             }));
         }
-        names().insert(reader.repository.clone(), Instant::now());
+        let mut names = self
+            .shared
+            .names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        names.insert(reader.repository.clone(), Instant::now());
         Ok(())
     }
 
@@ -346,20 +372,22 @@ impl Call {
 
     async fn fetch(&self) -> Result<ToolOutput, ToolError> {
         let address = self.own_remote().await?;
-        let import = Import {
-            sandbox: self.commands.sandbox.clone(),
-            env: self.commands.env.clone(),
-        };
-        let moved = git::fetch(&self.shared.git, &self.folder, &address, import)
+        let fetched = git::fetch(&self.shared.git, &self.folder, &address, self.import())
             .await
             .map_err(|error| {
                 failed(redact(&format!(
                     "Nothing was fetched from {address}: {error}."
                 )))
             })?;
+        let moved = fetched.moved;
+        let left_out = match fetched.left_out {
+            0 => String::new(),
+            1 => "\n1 branch was left out, whose name isn't valid text.".into(),
+            n => format!("\n{n} branches were left out, whose names aren't valid text."),
+        };
         if moved.is_empty() {
             return Ok(ToolOutput {
-                summary: "The remote's branches were up to date.".into(),
+                summary: format!("The remote's branches were up to date.{left_out}"),
                 detail: Some(format!("From {address}: nothing new.")),
             });
         }
@@ -373,6 +401,7 @@ impl Call {
         if moved.len() > 200 {
             out.push_str(&format!("\nand {} more", moved.len() - 200));
         }
+        out.push_str(&left_out);
         Ok(ToolOutput {
             summary: clean(&out),
             // For the log, so only what isn't the remote's own words: a

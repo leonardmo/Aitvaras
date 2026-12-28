@@ -10,7 +10,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use aitvaras_agents::login::{LoginCli, locate};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use crate::git::RepoAddress;
@@ -103,6 +103,10 @@ impl Repository {
         format!("{}/{}", self.owner, self.name)
     }
 
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
     /// The path of `rest` in it, such as `pulls/7`.
     pub fn path(&self, rest: &str) -> String {
         let end = if rest.is_empty() { "" } else { "/" };
@@ -133,6 +137,16 @@ pub struct Gh {
     program: Option<PathBuf>,
     /// More variables, for the stand-in.
     env: Vec<(String, String)>,
+}
+
+/// One call of `gh api`.
+struct Request<'a> {
+    method: &'static str,
+    address: &'a str,
+    accept: &'a str,
+    /// Logs have colours, which `gh` prints only when told to.
+    escapes: bool,
+    body: Option<&'a str>,
 }
 
 /// Why there is no answer, for the agent.
@@ -185,6 +199,35 @@ impl Gh {
             })
     }
 
+    /// Sends `body` to `path` (from [`Repository::path`]). With a refusal comes
+    /// whether it is certain that nothing happened.
+    pub async fn send(
+        &self,
+        folder: &Path,
+        repository: &Repository,
+        method: &'static str,
+        path: &str,
+        accept: &str,
+        body: &str,
+    ) -> Result<Vec<u8>, (Refused, bool)> {
+        let program = self.program(folder).map_err(|refused| (refused, true))?;
+        let request = Request {
+            method,
+            address: path,
+            accept,
+            escapes: false,
+            body: Some(body),
+        };
+        let answer = self.call(&program, repository, request).await;
+        answer
+            .map_err(|refused| (refused, false))?
+            .map_err(|(code, said)| {
+                // GitHub answered no, or `gh` had no login to ask with.
+                let no = said.contains("(HTTP 4") || code == Some(4);
+                (why(code, &said), no)
+            })
+    }
+
     /// GETs `path` (from [`Repository::path`]) with `query`, as `accept`.
     pub async fn get(
         &self,
@@ -202,13 +245,18 @@ impl Gh {
             address.push_str(&text.finish());
         }
         let program = self.program(folder)?;
-        let first = self.call(&program, repository, &address, accept, false);
-        match first.await? {
+        let request = |escapes| Request {
+            method: "GET",
+            address: &address,
+            accept,
+            escapes,
+            body: None,
+        };
+        match self.call(&program, repository, request(false)).await? {
             // Most logs have colours, which `gh` prints only when told to.
             // Older versions don't know the flag, so it isn't always there.
             Err((_, said)) if said.contains("--allow-escape-sequences") => {
-                let again = self.call(&program, repository, &address, accept, true);
-                again.await?
+                self.call(&program, repository, request(true)).await?
             }
             answer => answer,
         }
@@ -220,9 +268,7 @@ impl Gh {
         &self,
         program: &Path,
         repository: &Repository,
-        address: &str,
-        accept: &str,
-        escapes: bool,
+        request: Request<'_>,
     ) -> Result<Result<Vec<u8>, (Option<i32>, String)>, Refused> {
         let mut command = Command::new(program);
         command
@@ -239,21 +285,31 @@ impl Gh {
             .envs(self.env.iter().cloned())
             // Not in the project, where a repository could speak for itself.
             .current_dir("/")
-            .args(["api", "--method=GET"])
+            .args(["api", &format!("--method={}", request.method)])
             .arg(format!("--hostname={}", repository.host))
-            .arg(format!("--header=Accept: {accept}"))
-            .args(escapes.then_some("--allow-escape-sequences"))
-            .args(["--", address])
-            .stdin(Stdio::null())
+            .arg(format!("--header=Accept: {}", request.accept))
+            .args(request.escapes.then_some("--allow-escape-sequences"))
+            .args(request.body.map(|_| "--input=-"))
+            .args(["--", request.address])
+            .stdin(match request.body {
+                Some(_) => Stdio::piped(),
+                None => Stdio::null(),
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         let mut child = command.spawn().map_err(|_| {
             Refused::Other("GitHub's command line tool (gh) doesn't start on this device.".into())
         })?;
-        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let (stdin, stdout, stderr) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let work = async {
-            let (out, err) = tokio::join!(tail(stdout, MAX), tail(stderr, 8192));
+            let write = async {
+                if let (Some(mut stdin), Some(body)) = (stdin, request.body) {
+                    let _ = stdin.write_all(body.as_bytes()).await;
+                }
+            };
+            let (out, err, ()) = tokio::join!(tail(stdout, MAX), tail(stderr, 8192), write);
             (child.wait().await, out, err)
         };
         let Ok((status, out, err)) = tokio::time::timeout(TIMEOUT, work).await else {
@@ -302,7 +358,9 @@ fn why(code: Option<i32>, said: &str) -> Refused {
     } else if says(&["http 406"]) {
         "This is too long for GitHub to show. Fetch the branch and read it with git."
     } else if says(&["http 403", "saml", "sso"]) {
-        "GitHub doesn't let the user's login read this."
+        "GitHub doesn't let the user's login do this."
+    } else if says(&["http 422"]) {
+        "GitHub refuses it as it is, such as a comment on a line the changes don't show."
     } else if says(&["http 5"]) {
         "GitHub has a problem of its own. Try again later."
     } else if says(&[
