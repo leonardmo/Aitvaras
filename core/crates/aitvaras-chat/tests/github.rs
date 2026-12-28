@@ -800,6 +800,34 @@ async fn a_branch_that_became_a_folder_blocks_no_fetch() {
     assert_eq!(sh(&w.repo, &["rev-parse", "origin/name"]), main);
 }
 
+/// Two live branches whose folders differ only in case: on a Mac's disk they
+/// share one, and neither may count as deleted.
+#[tokio::test]
+async fn branches_that_differ_only_in_case_both_stay() {
+    let w = world(OWN).await;
+    let (remote, _daemon) = remote(&w);
+    let id = remote.commit("main", "one");
+    fetch(&w, &remote).await.unwrap();
+    let names = ["Feature/a", "feature/b", "main"];
+    // Packed, as a clone has them, they keep their exact names.
+    let pack = |git: &Path, prefix: &str| {
+        let lines: String = names.map(|name| format!("{id} {prefix}{name}\n")).concat();
+        let _ = std::fs::remove_file(git.join(format!("{prefix}main")));
+        let head = "# pack-refs with: peeled fully-peeled sorted \n";
+        std::fs::write(git.join("packed-refs"), format!("{head}{lines}")).unwrap();
+    };
+    pack(&w.root.join("srv/site.git"), "refs/heads/");
+    pack(&w.repo.join(".git"), "refs/remotes/origin/");
+    let moved = fetch(&w, &remote).await.unwrap();
+    assert!(moved.iter().all(|m| m.to.is_some()), "{moved:?}");
+    sh(&w.repo, &["pack-refs", "--all"]);
+    let refs = sh(&w.repo, &["for-each-ref", "--format=%(refname)"]);
+    for name in names {
+        let name = format!("refs/remotes/origin/{name}");
+        assert!(refs.lines().any(|line| line == name), "{name}: {refs}");
+    }
+}
+
 /// In Full access the launch has no sandbox, but what arrived is written in
 /// one all the same.
 #[tokio::test]
