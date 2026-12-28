@@ -20,6 +20,12 @@ pub struct AgentProgram {
     pub title: String,
     /// The version in use and whose it is.
     pub line: String,
+    /// The version chats there run, once read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The oldest version Aitvaras there works with, when this one is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<String>,
     /// How its update stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -84,6 +90,11 @@ pub(crate) fn rows(
                     (row.update, row.go_back) = (None, None);
                 }
             }
+            let kind = row.agent.kind();
+            row.needs = row
+                .version
+                .as_deref()
+                .and_then(|version| aitvaras_agents::probe::too_old(kind, version));
             row
         })
         .collect()
@@ -128,6 +139,10 @@ fn both<'a>(
                 Some(version) => format!("Version {version}. The one you installed."),
                 None => "The one you installed.".into(),
             },
+            version: installed(accounts, agent)
+                .filter(|_| !missing)
+                .map(str::to_owned),
+            needs: None,
             status: None,
             working: false,
             failed: false,
@@ -151,6 +166,7 @@ fn installed(accounts: &[AgentAccount], agent: ChatAgent) -> Option<&str> {
 fn with_copy(row: &mut AgentProgram, copy: &AgentCopy, installed: Option<&str>) {
     if let Some(version) = &copy.current {
         row.line = format!("Version {version}. Aitvaras's own copy.");
+        row.version = Some(version.clone());
         row.missing = false;
     }
     if let Some(why) = &copy.not_offered {

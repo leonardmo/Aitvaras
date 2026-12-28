@@ -433,6 +433,28 @@ async fn a_failed_read_keeps_the_last_list() {
     assert_eq!(s.service.agent_models(CLAUDE).await.unwrap()[0].id, "big-2");
 }
 
+/// #637: a CLI too old for Aitvaras may list nothing. Its version is kept
+/// then, so the user can be told; the list from before stays.
+#[tokio::test]
+async fn a_failed_read_keeps_the_version_of_a_cli_that_is_too_old() {
+    let launcher = launcher();
+    let s = setup(launcher.clone()).await;
+    let stored = || {
+        s.store
+            .read(|conn| aitvaras_store::agent_models::get(conn, "claude"))
+            .unwrap()
+            .unwrap()
+    };
+    launcher.models_fail.store(true, Ordering::SeqCst);
+    for (version, kept) in [("999.0.0", ""), ("0.0.1", "0.0.1"), ("999.0.0", "")] {
+        *launcher.version.lock().unwrap() = Some(version.into());
+        let _ = s.service.refresh_models(CLAUDE, false).await;
+        let now = stored();
+        assert_eq!((now.version.as_str(), now.models.as_str()), (kept, "[]"));
+        assert!(!now.problem.is_empty());
+    }
+}
+
 #[tokio::test]
 async fn the_last_choice_in_a_project_wins_and_stays_with_its_agent() {
     let launcher = launcher();

@@ -52,6 +52,14 @@ pub fn minimum_version(kind: AgentKind) -> (u32, u32, u32) {
     }
 }
 
+/// The oldest version Aitvaras works with, when `version` is older.
+/// `None`: it is new enough, or no version can be read from it.
+pub fn too_old(kind: AgentKind, version: &str) -> Option<String> {
+    let numbers = crate::models::version_numbers(version)?;
+    let (a, b, c) = minimum_version(kind);
+    (numbers < vec![u64::from(a), u64::from(b), u64::from(c)]).then(|| format!("{a}.{b}.{c}"))
+}
+
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The CLI's version as `major.minor.patch`, or `None` when `--version`

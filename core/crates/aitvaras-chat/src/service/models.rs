@@ -255,12 +255,26 @@ impl ChatService {
             // The device's page says why it didn't.
             read => {
                 let problem = read.map_or_else(|error| error.to_string(), |_| NO_MODELS.to_owned());
+                // Too old is said in its chats; one that no longer is isn't.
+                let too_old = |version: &str| {
+                    aitvaras_agents::probe::too_old(backend.kind, version).is_some()
+                };
+                let was = stored
+                    .as_ref()
+                    .is_some_and(|stored| too_old(&stored.version));
+                let version = version.and_then(|version| {
+                    if too_old(&version) {
+                        Some(version)
+                    } else {
+                        was.then(String::new)
+                    }
+                });
                 self.store
                     .write(move |ctx| {
                         if !agent_models::is_from(ctx.conn(), &name, started.as_ref())? {
                             return Ok(());
                         }
-                        agent_models::failed(ctx, &name, &problem)
+                        agent_models::failed(ctx, &name, &problem, version.as_deref())
                     })
                     .await?;
                 let list: Vec<ModelInfo> = stored

@@ -37,12 +37,9 @@ struct Report {
     os: Option<String>,
     /// The agent CLIs it found.
     agents: Vec<String>,
-    /// Their models, checked ([`super::models::received`]).
-    claude: Vec<aitvaras_agents::ModelInfo>,
-    codex: Vec<aitvaras_agents::ModelInfo>,
-    /// Each CLI's version, as numbers.
-    claude_version: Option<Vec<u64>>,
-    codex_version: Option<Vec<u64>>,
+    /// Their versions and models, checked ([`super::models::received`]).
+    claude: super::models::Offered,
+    codex: super::models::Offered,
 }
 
 /// Deadline for a screen request or an action.
@@ -278,13 +275,7 @@ impl RemoteClient {
         device: &DeviceId,
         kind: aitvaras_agents::AgentKind,
     ) -> Vec<aitvaras_agents::ModelInfo> {
-        let report = self.last_report(device);
-        match kind {
-            aitvaras_agents::AgentKind::Claude => report.claude,
-            aitvaras_agents::AgentKind::Codex => report.codex,
-            // No device reports local models yet (#511).
-            aitvaras_agents::AgentKind::Pi => Vec::new(),
-        }
+        self.offered(device, kind).models
     }
 
     /// `kind`'s CLI on `device`, from its last status report (#637).
@@ -294,12 +285,12 @@ impl RemoteClient {
         kind: aitvaras_agents::AgentKind,
     ) -> super::models::Offered {
         let report = self.last_report(device);
-        let (version, models) = match kind {
-            aitvaras_agents::AgentKind::Claude => (report.claude_version, report.claude),
-            aitvaras_agents::AgentKind::Codex => (report.codex_version, report.codex),
-            aitvaras_agents::AgentKind::Pi => (None, Vec::new()),
-        };
-        super::models::Offered { version, models }
+        match kind {
+            aitvaras_agents::AgentKind::Claude => report.claude,
+            aitvaras_agents::AgentKind::Codex => report.codex,
+            // No device reports local models yet (#511).
+            aitvaras_agents::AgentKind::Pi => super::models::Offered::default(),
+        }
     }
 
     fn last_report(&self, device: &DeviceId) -> Report {
@@ -308,7 +299,13 @@ impl RemoteClient {
 
     /// Keeps what `device` said about itself, checked.
     pub(crate) fn remember_report(&self, device: DeviceId, report: &aitvaras_peer::StatusReport) {
-        use super::models::received;
+        let before = self.last_report(&device);
+        // Whether it is too old comes with the device's page.
+        let offered = |kind, needs| super::models::Offered {
+            version: super::models::received_version(&report.tools, kind),
+            needs,
+            models: super::models::received(&report.tools, kind),
+        };
         let agents = report
             .tools
             .iter()
@@ -320,20 +317,35 @@ impl RemoteClient {
         let report = Report {
             os,
             agents,
-            claude: received(&report.tools, aitvaras_agents::AgentKind::Claude),
-            codex: received(&report.tools, aitvaras_agents::AgentKind::Codex),
-            claude_version: super::models::received_version(
-                &report.tools,
-                aitvaras_agents::AgentKind::Claude,
-            ),
-            codex_version: super::models::received_version(
-                &report.tools,
-                aitvaras_agents::AgentKind::Codex,
-            ),
+            claude: offered(aitvaras_agents::AgentKind::Claude, before.claude.needs),
+            codex: offered(aitvaras_agents::AgentKind::Codex, before.codex.needs),
         };
         {
             let mut reports = lock(&self.reports);
             reports.insert(device, report);
+        }
+    }
+
+    /// What `device`'s page says of its CLIs' versions, which is there
+    /// sooner than its next status report.
+    pub(crate) fn remember_programs(&self, device: DeviceId, details: &crate::DeviceDetails) {
+        let mut reports = lock(&self.reports);
+        let report = reports.entry(device).or_default();
+        for program in details.programs.iter().flatten() {
+            let offered = match program.agent {
+                crate::ChatAgent::ClaudeCode => &mut report.claude,
+                crate::ChatAgent::Codex => &mut report.codex,
+                _ => continue,
+            };
+            let numbers = |text: Option<&str>| {
+                aitvaras_agents::models::version_numbers(
+                    text.filter(|text| text.len() <= super::models::MAX_VALUE)?,
+                )
+            };
+            offered.needs = numbers(program.needs.as_deref());
+            if let Some(version) = numbers(program.version.as_deref()) {
+                offered.version = Some(version);
+            }
         }
     }
 

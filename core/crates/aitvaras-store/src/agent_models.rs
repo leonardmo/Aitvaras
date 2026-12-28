@@ -56,22 +56,62 @@ pub fn save(
 /// Keeps why a read failed. The list and its version stay, so the next read
 /// tries again. Only the first failure is announced: the announcement starts
 /// a read, and a reason that differs each time (a temporary folder's name)
-/// would keep the CLI starting.
-pub fn failed(ctx: &mut WriteCtx<'_>, agent: &str, problem: &str) -> Result<(), StoreError> {
+/// would keep the CLI starting. `version` replaces the stored one: the user
+/// is told when it is too old for Aitvaras.
+pub fn failed(
+    ctx: &mut WriteCtx<'_>,
+    agent: &str,
+    problem: &str,
+    version: Option<&str>,
+) -> Result<(), StoreError> {
     if removed(ctx, agent)? {
         return Ok(());
     }
-    let known = get(ctx.conn(), agent)?.is_some_and(|stored| !stored.problem.is_empty());
+    let known = get(ctx.conn(), agent)?.is_some_and(|stored| {
+        !stored.problem.is_empty() && version.is_none_or(|version| stored.version == version)
+    });
     let now = ctx.now_ms();
     ctx.conn().execute(
         "INSERT INTO agent_models (agent, version, models, updated_ms, problem) \
-         VALUES (?1, '', '[]', ?2, ?3) \
-         ON CONFLICT (agent) DO UPDATE SET problem = excluded.problem",
-        params![agent, now as i64, problem],
+         VALUES (?1, COALESCE(?4, ''), '[]', ?2, ?3) \
+         ON CONFLICT (agent) DO UPDATE SET problem = excluded.problem, \
+         version = COALESCE(?4, version)",
+        params![agent, now as i64, problem, version],
     )?;
     if !known {
         ctx.changed(Change::Agents);
     }
+    Ok(())
+}
+
+/// Whether the user already saw that `agent`'s CLI limits them on `device`
+/// in this version (#637).
+pub fn limit_seen(
+    conn: &rusqlite::Connection,
+    device: &str,
+    agent: &str,
+    version: &str,
+) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM agent_limits_seen \
+         WHERE device = ?1 AND agent = ?2 AND version = ?3)",
+        [device, agent, version],
+        |row| row.get(0),
+    )?)
+}
+
+/// Only the last version is kept: an update makes a new one.
+pub fn set_limit_seen(
+    ctx: &mut WriteCtx<'_>,
+    device: &str,
+    agent: &str,
+    version: &str,
+) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "INSERT INTO agent_limits_seen (device, agent, version) VALUES (?1, ?2, ?3) \
+         ON CONFLICT (device, agent) DO UPDATE SET version = excluded.version",
+        [device, agent, version],
+    )?;
     Ok(())
 }
 

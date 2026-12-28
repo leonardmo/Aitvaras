@@ -113,6 +113,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeNewChatsRunOn
 import uniffi.aitvaras_viewmodels.FfiConverterTypeNewMemoryInput
 import uniffi.aitvaras_viewmodels.FfiConverterTypeNewProject
 import uniffi.aitvaras_viewmodels.FfiConverterTypeOpenError
+import uniffi.aitvaras_viewmodels.FfiConverterTypeOutdatedAgent
 import uniffi.aitvaras_viewmodels.FfiConverterTypePairingOffer
 import uniffi.aitvaras_viewmodels.FfiConverterTypePermissionsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeProjectFiles
@@ -167,6 +168,7 @@ import uniffi.aitvaras_viewmodels.NewChatsRunOn
 import uniffi.aitvaras_viewmodels.NewMemoryInput
 import uniffi.aitvaras_viewmodels.NewProject
 import uniffi.aitvaras_viewmodels.OpenException
+import uniffi.aitvaras_viewmodels.OutdatedAgent
 import uniffi.aitvaras_viewmodels.PairingOffer
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectFiles
@@ -246,6 +248,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferNewChatsRunOn
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferNewMemoryInput
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferNewProject
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferOpenError
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferOutdatedAgent
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPairingOffer
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPermissionsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProjectFiles
@@ -1199,6 +1202,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_lift_restriction(
@@ -1236,6 +1241,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_pairing(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_pull_request(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_outdated_agent(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_pair(
     ): Int
@@ -1483,6 +1490,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_hide_outdated_agent(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_id(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_keep_chat_model(
@@ -1502,6 +1511,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_open_attachment(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_open_project_file(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_outdated_agent(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_paste_login_code(
     ): Int
@@ -1738,6 +1749,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`listener`: Long,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_hide_outdated_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,`version`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_keep_chat_model(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_lift_restriction(`ptr`: Long,`chatId`: RustBuffer.ByValue,
@@ -1775,6 +1788,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_open_pairing(`ptr`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_open_pull_request(`ptr`: Long,`chatId`: RustBuffer.ByValue,`request`: RustBufferPullRequestDraft.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_outdated_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_pair(`ptr`: Long,`link`: RustBuffer.ByValue,
     ): Long
@@ -2060,6 +2075,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_enter_server_key(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`keys`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_hide_outdated_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,`version`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_id(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_keep_chat_model(`ptr`: Long,`chatId`: RustBuffer.ByValue,
@@ -2079,6 +2096,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_open_attachment(`ptr`: Long,`chatId`: RustBuffer.ByValue,`seq`: Long,`attachmentId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_open_project_file(`ptr`: Long,`projectId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_outdated_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_paste_login_code(`ptr`: Long,`login`: RustBuffer.ByValue,`code`: RustBuffer.ByValue,
     ): Long
@@ -2471,6 +2490,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() and 0xFFFF) != 26714) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent() and 0xFFFF) != 35833) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model() and 0xFFFF) != 52695) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2526,6 +2548,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_pull_request() and 0xFFFF) != 22127) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_outdated_agent() and 0xFFFF) != 64088) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_pair() and 0xFFFF) != 56358) {
@@ -2897,6 +2922,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() and 0xFFFF) != 26702) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_hide_outdated_agent() and 0xFFFF) != 38285) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_id() and 0xFFFF) != 20622) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2925,6 +2953,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_open_project_file() and 0xFFFF) != 41752) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_outdated_agent() and 0xFFFF) != 31408) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_paste_login_code() and 0xFFFF) != 46685) {
@@ -4126,6 +4157,11 @@ public interface AitvarasCoreInterface {
     suspend fun `eraseMemory`(`memoryId`: kotlin.String, `listener`: MemoryEraseListener): kotlin.Boolean
     
     /**
+     * Hides that on this device for this version of the CLI.
+     */
+    suspend fun `hideOutdatedAgent`(`agent`: ChatAgent, `version`: kotlin.String)
+    
+    /**
      * Keeps the chat on its model's version: the newer one is no longer
      * offered there (#637).
      */
@@ -4222,6 +4258,12 @@ public interface AitvarasCoreInterface {
      * Opens the request after its card. Returns its URL.
      */
     suspend fun `openPullRequest`(`chatId`: kotlin.String, `request`: PullRequestDraft): kotlin.String
+    
+    /**
+     * What to tell the user in a chat with `agent` on this device when its CLI is
+     * outdated (#637).
+     */
+    suspend fun `outdatedAgent`(`agent`: ChatAgent): OutdatedAgent?
     
     /**
      * Pairs with the device that showed `link`; returns its id.
@@ -6038,6 +6080,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Hides that on this device for this version of the CLI.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `hideOutdatedAgent`(`agent`: ChatAgent, `version`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_hide_outdated_agent(
+                uniffiHandle,
+                
+        FfiConverterTypeChatAgent.lower(`agent`),
+        FfiConverterString.lower(`version`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Keeps the chat on its model's version: the newer one is no longer
      * offered there (#637).
      */
@@ -6509,6 +6578,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * What to tell the user in a chat with `agent` on this device when its CLI is
+     * outdated (#637).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `outdatedAgent`(`agent`: ChatAgent) : OutdatedAgent? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_outdated_agent(
+                uniffiHandle,
+                
+        FfiConverterTypeChatAgent.lower(`agent`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalTypeOutdatedAgent.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -10874,6 +10969,11 @@ public interface RemoteCoreInterface {
     
     suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>)
     
+    /**
+     * Hides that on this device for this version of the CLI.
+     */
+    suspend fun `hideOutdatedAgent`(`agent`: ChatAgent, `version`: kotlin.String)
+    
     fun `id`(): kotlin.String
     
     /**
@@ -10917,6 +11017,12 @@ public interface RemoteCoreInterface {
      * it. Returns where the copy is on this device.
      */
     suspend fun `openProjectFile`(`projectId`: kotlin.String, `path`: kotlin.String): kotlin.String
+    
+    /**
+     * What to tell the user in a chat with `agent` there when its CLI is
+     * outdated (#637).
+     */
+    suspend fun `outdatedAgent`(`agent`: ChatAgent): OutdatedAgent?
     
     suspend fun `pasteLoginCode`(`login`: kotlin.String, `code`: kotlin.String)
     
@@ -11765,6 +11871,33 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     )
     }
 
+    
+    /**
+     * Hides that on this device for this version of the CLI.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `hideOutdatedAgent`(`agent`: ChatAgent, `version`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_hide_outdated_agent(
+                uniffiHandle,
+                
+        FfiConverterTypeChatAgent.lower(`agent`),
+        FfiConverterString.lower(`version`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
     override fun `id`(): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -12006,6 +12139,32 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * What to tell the user in a chat with `agent` there when its CLI is
+     * outdated (#637).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `outdatedAgent`(`agent`: ChatAgent) : OutdatedAgent? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_outdated_agent(
+                uniffiHandle,
+                
+        FfiConverterTypeChatAgent.lower(`agent`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalTypeOutdatedAgent.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -13926,6 +14085,38 @@ public object FfiConverterOptionalTypeNetworkView: FfiConverterRustBuffer<Networ
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeOutdatedAgent: FfiConverterRustBuffer<OutdatedAgent?> {
+    override fun read(buf: ByteBuffer): OutdatedAgent? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeOutdatedAgent.read(buf)
+    }
+
+    override fun allocationSize(value: OutdatedAgent?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeOutdatedAgent.allocationSize(value)
+        }
+    }
+
+    override fun write(value: OutdatedAgent?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeOutdatedAgent.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeProjectStatus: FfiConverterRustBuffer<ProjectStatus?> {
     override fun read(buf: ByteBuffer): ProjectStatus? {
         if (buf.get().toInt() == 0) {
@@ -14471,6 +14662,8 @@ public object FfiConverterSequenceTypeSubchatSignal: FfiConverterRustBuffer<List
         }
     }
 }
+
+
 
 
 

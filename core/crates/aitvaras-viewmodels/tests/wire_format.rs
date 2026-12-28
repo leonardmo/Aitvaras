@@ -735,6 +735,8 @@ fn remote_messages_as_json() {
                 agent: ChatAgent::ClaudeCode,
                 title: "Claude Code".into(),
                 line: "Version 2.1.0. Aitvaras's own copy.".into(),
+                version: Some("2.1.0".into()),
+                needs: Some("2.1.341".into()),
                 status: Some("Version 2.2.0 is available.".into()),
                 working: false,
                 failed: false,

@@ -65,6 +65,8 @@ export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
   ${lbl('Nothing to decide')}
   ${card('bulb', 'Prefers short answers with the result first', '', btn('Forget', 'plain') + btn('Edit'), { tone: 'quiet', sub: 'Remembered in “Plan the week”, only local models' })}
   ${card('check', 'The sync test waits for the merged event', '<p>All 20 CI runs passed.</p><div class="row" style="gap:6px"><span class="chip">sync_test.rs</span><span class="chip">ci.yml</span></div>', '', { tone: 'done', sub: '2 files changed' })}
+  ${card('download', 'Home server needs a Claude Code update for Opus 6', '', btn('Not now') + btn('Open Settings', 'primary'), { tone: 'quiet', sub: 'It is version 2.1.0. Chats there go on working with it.' })}
+  ${card('download', 'Claude Code on Home server is too old', '', btn('Open Settings', 'primary'), { tone: 'quiet', sub: 'It is version 2.0.0, and Aitvaras needs at least 2.1.0. Chats there may not work until it is updated.' })}
   ${lbl('One quiet line each')}${memoryLines}
   ${lbl('Once decided')}<div class="ask-after">${resolved('Allowed: npm run build &amp;&amp; npm test')}${resolved('Denied: git push --force', 'x')}${resolved('Answered on Phone')}${resolved('No longer waiting', 'clock')}</div>`;
 };

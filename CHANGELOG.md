@@ -14,6 +14,9 @@ Notable changes per release. The format follows
   maker, checks it and tests it before new chats use it; running chats stay on
   theirs. You can go back to the version before, install a missing one from Add
   Agent, and do all of it for a paired device after approving its card.
+- **Outdated agents:** a chat says once per version when its device needs a Claude
+  Code or Codex update for a newer model, and keeps saying it when the version there
+  is too old for Aitvaras. The card leads to the page with the update.
 
 ## [0.3.0] - 2026-12-28
 

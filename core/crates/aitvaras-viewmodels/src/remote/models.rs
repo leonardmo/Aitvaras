@@ -184,6 +184,8 @@ pub(crate) fn received_version(tools: &[ToolProbe], kind: AgentKind) -> Option<V
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Offered {
     pub version: Option<Vec<u64>>,
+    /// The oldest version Aitvaras there works with, when this is older.
+    pub needs: Option<Vec<u64>>,
     pub models: Vec<ModelInfo>,
 }
 
@@ -201,13 +203,21 @@ pub(crate) fn update_notes(
     here: &Offered,
     others: &[Offered],
 ) -> Vec<String> {
+    missing(here, others)
+        .into_iter()
+        .map(|model| format!("{device} needs a {cli} update for {}", model.name))
+        .collect()
+}
+
+/// The models [`update_notes`] names, at most [`MAX_NOTES`].
+pub(crate) fn missing<'a>(here: &Offered, others: &'a [Offered]) -> Vec<&'a ModelInfo> {
     let Some(version) = &here.version else {
         return Vec::new();
     };
     if here.models.is_empty() {
         return Vec::new();
     }
-    let mut missing: Vec<&ModelInfo> = Vec::new();
+    let mut missing: Vec<&'a ModelInfo> = Vec::new();
     for other in others {
         if !other
             .version
@@ -224,11 +234,8 @@ pub(crate) fn update_notes(
             }
         }
     }
+    missing.truncate(MAX_NOTES);
     missing
-        .into_iter()
-        .take(MAX_NOTES)
-        .map(|model| format!("{device} needs a {cli} update for {}", model.name))
-        .collect()
 }
 
 fn value_ok(value: &str) -> bool {
@@ -439,6 +446,7 @@ mod tests {
             )
         }];
         Offered {
+            needs: None,
             version: received_version(&tools, AgentKind::Claude),
             models: received(&tools, AgentKind::Claude),
         }
@@ -523,6 +531,7 @@ mod tests {
                 .is_empty()
         );
         let new = Offered {
+            needs: None,
             version: received_version(&tools, AgentKind::Claude),
             models,
         };

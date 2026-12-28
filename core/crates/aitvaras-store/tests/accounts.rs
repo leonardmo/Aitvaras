@@ -224,7 +224,7 @@ async fn a_removed_account_lists_no_models() {
         .write(|ctx| {
             accounts::add(ctx, "codex", "", "a1")?;
             agent_models::save(ctx, "codex", "1", "[1]")?;
-            agent_models::failed(ctx, "codex", "no answer")?;
+            agent_models::failed(ctx, "codex", "no answer", None)?;
             let kept = agent_models::get(ctx.conn(), "codex")?.unwrap();
             assert_eq!(
                 (kept.models.as_str(), kept.problem.as_str()),
@@ -240,7 +240,7 @@ async fn a_removed_account_lists_no_models() {
     store
         .write(|ctx| {
             agent_models::save(ctx, "codex", "1", "[1]")?;
-            agent_models::failed(ctx, "codex", "no answer")?;
+            agent_models::failed(ctx, "codex", "no answer", None)?;
             accounts::add(ctx, "codex", "Work", "a2").map(|_| ())
         })
         .await

@@ -69,6 +69,7 @@ use crate::memory::{
 };
 use crate::metrics::{Metrics, MetricsSnapshot};
 use crate::model_servers::{ModelServerRow, ModelServersListener};
+use crate::outdated::{OutdatedAgent, THIS_DEVICE};
 use crate::projects::ProjectsPatch;
 use crate::projects::{
     NewChatsRunOn, NewProject, NewProjectFolder, ProjectRow, ProjectStorage, ProjectsListener,
@@ -4420,6 +4421,8 @@ async move {
         Ok(stored
             .map(|stored| crate::remote::models::Offered {
                 version: aitvaras_agents::models::version_numbers(&stored.version),
+                needs: aitvaras_agents::probe::too_old(kind, &stored.version)
+                    .and_then(|needs| aitvaras_agents::models::version_numbers(&needs)),
                 models: serde_json::from_str(&stored.models).unwrap_or_default(),
             })
             .unwrap_or_default())
@@ -4447,6 +4450,80 @@ async move {
             &here,
             &others,
         ))
+    }
+
+    /// What to tell the user in a chat with `agent` on this device when its
+    /// CLI is outdated (#637).
+    pub async fn outdated_agent(
+        &self,
+        agent: ChatAgent,
+    ) -> Result<Option<OutdatedAgent>, CoreError> {
+        let kind = agent.kind();
+        let here = self.offered_here(kind).await?;
+        let (name, others) = match self.link.get() {
+            Some(mesh) => (
+                mesh.joiner.own_name().await,
+                mesh.client
+                    .paired()
+                    .iter()
+                    .map(|device| mesh.client.offered(device, kind))
+                    .collect(),
+            ),
+            None => ("this device".to_owned(), Vec::new()),
+        };
+        self.outdated(THIS_DEVICE.to_owned(), &name, agent, &here, &others)
+            .await
+    }
+
+    /// Hides that for good for this version of the CLI. One that is too old
+    /// to work keeps its card.
+    pub async fn hide_outdated_agent(
+        &self,
+        agent: ChatAgent,
+        version: String,
+    ) -> Result<(), CoreError> {
+        self.hide_outdated(THIS_DEVICE.to_owned(), agent, version)
+            .await
+    }
+
+    async fn outdated(
+        &self,
+        device: String,
+        name: &str,
+        agent: ChatAgent,
+        here: &crate::remote::models::Offered,
+        others: &[crate::remote::models::Offered],
+    ) -> Result<Option<OutdatedAgent>, CoreError> {
+        let Some(card) = crate::outdated::card(name, agent, here, others) else {
+            return Ok(None);
+        };
+        if card.stays {
+            return Ok(Some(card));
+        }
+        let (store, version) = (self.store.clone(), card.version.clone());
+        let cli = aitvaras_chat::agent_name(agent.kind());
+        let seen = tokio::task::spawn_blocking(move || {
+            store
+                .read(|conn| aitvaras_store::agent_models::limit_seen(conn, &device, cli, &version))
+        })
+        .await
+        .map_err(|error| CoreError::from(Caught::from(error)))??;
+        Ok((!seen).then_some(card))
+    }
+
+    async fn hide_outdated(
+        &self,
+        device: String,
+        agent: ChatAgent,
+        version: String,
+    ) -> Result<(), CoreError> {
+        let cli = aitvaras_chat::agent_name(agent.kind());
+        Ok(self
+            .store
+            .write(move |ctx| {
+                aitvaras_store::agent_models::set_limit_seen(ctx, &device, cli, &version)
+            })
+            .await?)
     }
 
     /// Switches the chat to another agent from its next turn (#282): the
@@ -5466,6 +5543,7 @@ impl RemoteDevice {
                     (client.upgrade(), patches.last())
                 {
                     client.stop_ended_relays(device, &details.logins);
+                    client.remember_programs(device, details);
                     client.tell_asks(device, details);
                 }
                 listener.on_patches(patches);
@@ -5687,6 +5765,45 @@ impl RemoteDevice {
             &here,
             &others,
         ))
+    }
+
+    /// What to tell the user in a chat with `agent` there when that device's
+    /// CLI is outdated ([`Core::outdated_agent`]).
+    pub async fn outdated_agent(
+        &self,
+        agent: ChatAgent,
+    ) -> Result<Option<OutdatedAgent>, CoreError> {
+        let kind = agent.kind();
+        let Some(core) = self.core.upgrade() else {
+            return Ok(None);
+        };
+        let here = self.client.offered(&self.device, kind);
+        let mut others = vec![core.offered_here(kind).await?];
+        others.extend(
+            self.client
+                .paired()
+                .iter()
+                .filter(|device| **device != self.device)
+                .map(|device| self.client.offered(device, kind)),
+        );
+        let name = core.device_name(&self.device);
+        core.outdated(self.device.to_hex(), &name, agent, &here, &others)
+            .await
+    }
+
+    /// Hides it here ([`Core::hide_outdated_agent`]); nothing is sent there.
+    pub async fn hide_outdated_agent(
+        &self,
+        agent: ChatAgent,
+        version: String,
+    ) -> Result<(), CoreError> {
+        match self.core.upgrade() {
+            Some(core) => {
+                core.hide_outdated(self.device.to_hex(), agent, version)
+                    .await
+            }
+            None => Ok(()),
+        }
     }
 
     /// Keeps a chat there on its model's version ([`Core::keep_chat_model`]).
