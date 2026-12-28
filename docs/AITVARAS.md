@@ -47,9 +47,9 @@ Die vollständige Namensidentität lautet **Aitvaras**:
 
 - App und ausführbares Produkt: `Aitvaras.app` / `Aitvaras`;
 - Xcode-Projekt und Scheme: `Aitvaras.xcodeproj` / `Aitvaras`;
-- SwiftPM-Paket und Module: `AitvarasKit`, `AitvarasCore` usw.;
-- Bundle Identifier: `app.aitvaras.Aitvaras`;
-- Zustandsverzeichnis: `~/Library/Application Support/Aitvaras/`;
+- Swift-Paket und Module: `AitvarasMac`, `AitvarasCore` usw.;
+- Kennung der Apps: `app.aitvaras.mac`, `app.aitvaras.android`;
+- Zustandsverzeichnis auf dem Mac: `~/Library/Application Support/Aitvaras/`;
 - Umgebungsvariablen und interne Präfixe: `AITVARAS_*` / `aitvaras`;
 - Kalender, Erinnerungslisten und Besitzmarkierungen: `Aitvaras` / `aitvaras://`.
 

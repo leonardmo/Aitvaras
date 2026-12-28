@@ -248,7 +248,8 @@ struct ComposerSection: View {
 
     private static func account(_ id: String, _ agent: ChatAgent, _ title: String, _ name: String) -> AgentAccount {
         AgentAccount(
-            id: id, agent: agent, title: title, name: name, state: .signedIn, problem: nil, version: nil, models: [])
+            id: id, agent: agent, title: title, name: name, state: .signedIn, problem: nil, version: nil,
+            models: models[agent] ?? [], modelsProblem: nil)
     }
 
     static let accounts = [

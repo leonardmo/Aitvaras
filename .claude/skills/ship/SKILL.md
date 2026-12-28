@@ -9,8 +9,9 @@ Follow `AGENTS.md` → "How work flows". Steps:
 
 1. **Branch.** If you are on `main`, create a branch first:
    `git switch -c <agent>/<topic>`. Never push to `main` directly.
-2. **Check.** Run `make check`. If anything under `App/` or `project.yml`
-   changed, run `make smoke` instead. Fix failures; never skip a check.
+2. **Check.** Run `make check`. For `apps/macos/` or `core/` also run
+   `make test-mac app-mac`, for `apps/android/` or `core/` also
+   `make test-android app-android`. Fix failures; never skip a check.
 3. **Stage.** Review `git status` and stage only files that belong to this
    task. Leave other agents' untracked or modified files alone. Read
    `git diff --cached` once in full.
@@ -20,10 +21,7 @@ Follow `AGENTS.md` → "How work flows". Steps:
    small, cheap model that follows `.claude/agents/privacy-auditor.md`.
 5. **Commit.** Write an imperative subject of 72 characters or fewer and a
    body that says why. Add no attribution trailers; the commit-msg hook
-   rejects them. If the change can't affect the package tests or the app
-   build, end the message with `CI-Build: skip (<reason>)`; if only the
-   package tests can't catch anything new, use
-   `CI-Build: skip-package (<reason>)` (`AGENTS.md`, "Skipping the builds").
+   rejects them.
 6. **Update and push.** `git fetch origin`, then `git rebase origin/main`
    before the PR exists, or `git merge origin/main` once it is open (a rebase
    would drop the commit its review is recorded for). On conflicts in migrations

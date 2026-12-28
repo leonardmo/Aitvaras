@@ -98,7 +98,7 @@ class LocalModelsTest {
     /** A default from another device is no reason to fail on one without local models, and nobody lands on an agent that isn't set up. */
     @Test
     fun aNewChatRunsWhereTheDeviceCan() {
-        val claude = AgentAccount("claude", ChatAgent.CLAUDE_CODE, "Claude Code", "", SignInState.SIGNED_IN, null, null, emptyList())
+        val claude = AgentAccount("claude", ChatAgent.CLAUDE_CODE, "Claude Code", "", SignInState.SIGNED_IN, null, null, emptyList(), null)
         fun details(accounts: List<AgentAccount> = listOf(claude), found: Boolean = true, vararg servers: ModelServerRow) = DeviceDetails(
             "Server", "1", DeviceUpdate.UpToDate, emptyList(), emptyList(), emptyList(), accounts = accounts, pi = BundledPi("1", found), modelServers = servers.toList(),
         )

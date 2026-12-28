@@ -5,7 +5,8 @@
 ## How it was verified
 
 - [ ] `make check`
-- [ ] `make app` (if `App/` or `project.yml` changed)
+- [ ] `make test-mac app-mac` (if `apps/macos/` or `core/` changed)
+- [ ] `make test-android app-android` (if `apps/android/` or `core/` changed)
 - [ ] Isolated-profile run (if behavior is visible), see `docs/TESTING.md`, "Isolated profiles"
 
 ## Design

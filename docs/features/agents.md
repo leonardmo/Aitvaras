@@ -44,6 +44,10 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
     old installer) is refused with a reason. A chat started earlier keeps
     its session: resuming or forking it copies that one session over
     (for Codex, that thread's rollout file).
+  - Each profile has its own model list, read by its own CLI after it signs in
+    and when the CLI's version changes. A read that fails keeps the last list
+    and its reason, which the device's Agents page shows with Try Again.
+    Removing a profile deletes its list.
   - Removing a profile keeps its chats readable. When its CLI can't sign it
     out, whoever removed it reads that at once, and the log keeps it.
   - A profile whose folder can't be made isn't added; the error names the

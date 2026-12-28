@@ -85,7 +85,8 @@ expression: device
           "name": "Work",
           "state": "signedIn",
           "version": "1.2.3",
-          "models": []
+          "models": [],
+          "modelsProblem": "Its models couldn't be read: the CLI exited."
         }
       ],
       "mayUse": true,

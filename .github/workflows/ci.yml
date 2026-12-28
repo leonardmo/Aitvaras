@@ -55,17 +55,12 @@ jobs:
           scripts/check-commits.sh "$RANGE"
           scripts/check-privacy.sh --commits "$RANGE"
 
-  # Docs-only changes skip the macOS builds. The build jobs still run (on Ubuntu,
-  # doing nothing), so their required checks report success instead of pending.
+  # Each job below runs only for the parts it checks. Otherwise it still runs (on
+  # Ubuntu, doing nothing), so their required checks report success instead of pending.
   # They also run when this job fails (`!cancelled()`) and then fail themselves:
   # a job skipped because a dependency failed counts as passed for a required
-  # check, which would let an auto-merging PR through untested.
-  # A PR whose latest commit carries `CI-Build: skip (<reason>)` is treated
-  # like docs-only; `CI-Build: skip-package (<reason>)` skips only the package
-  # tests (AGENTS.md, "Skipping the builds"). Pushes to main always
-  # build, so main stays verified and the build caches stay fresh.
-  # The repository variable PR_PACKAGE_TESTS=off switches package tests off
-  # for PRs only (AGENTS.md, "Switching PR package tests off").
+  # check, which would let an auto-merging PR through untested. Pushes to main
+  # keep the build caches fresh.
   changes:
     name: Detect code changes
     runs-on: ubuntu-latest
@@ -73,12 +68,10 @@ jobs:
     # What each output means, and which files count: scripts/ci-changes.sh.
     # A change to this workflow counts as all of them.
     outputs:
-      code: ${{ steps.diff.outputs.code }}
       core: ${{ steps.diff.outputs.core }}
       design: ${{ steps.diff.outputs.design }}
       mac: ${{ steps.diff.outputs.mac }}
       android: ${{ steps.diff.outputs.android }}
-      package: ${{ steps.diff.outputs.code == 'true' && steps.diff.outputs.package != 'false' && (github.event_name != 'pull_request' || vars.PR_PACKAGE_TESTS != 'off') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -94,40 +87,20 @@ jobs:
           case "$EVENT" in
             pull_request) range="$PR_BASE...$PR_HEAD" ;;
             push) range="$PUSH_BEFORE..$PUSH_AFTER" ;;
-            *) printf 'code=true\ncore=true\ndesign=true\nmac=true\nandroid=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
+            *) printf 'core=true\ndesign=true\nmac=true\nandroid=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
-          # Unknown ranges (new branch, force push) count as code changes.
+          # Unknown ranges (new branch, force push) count as everything.
           # A moved file counts at its old place too.
           if ! files="$(git -c core.quotepath=false diff --no-renames --name-only "$range" 2>/dev/null)"; then
-            printf 'code=true\ncore=true\ndesign=true\nmac=true\nandroid=true\n' >> "$GITHUB_OUTPUT"; exit 0
+            printf 'core=true\ndesign=true\nmac=true\nandroid=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           parts="$(scripts/ci-changes.sh <<< "$files")"
           echo "$parts"
-          # `code` follows below, once the trailers are read.
-          grep -v '^code=' <<< "$parts" >> "$GITHUB_OUTPUT"
-          code="$(sed -n 's/^code=//p' <<< "$parts")"
-          if [[ "$code" == true && "$EVENT" == pull_request ]]; then
-            skip="$(git log -1 --format='%(trailers:key=CI-Build,valueonly)' "$PR_HEAD" | head -1)"
-            all='^skip([[:space:]]|[(]|$)'
-            package_only='^skip-package([[:space:]]|[(]|$)'
-            if [[ "$skip" =~ $all ]]; then
-              echo "::notice title=Builds skipped::CI-Build: $skip"
-              code=false
-            elif [[ "$skip" =~ $package_only ]]; then
-              echo "::notice title=Package tests skipped::CI-Build: $skip"
-              echo "package=false" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "Code changed: $code"
-      - name: PR package tests switch
-        if: github.event_name == 'pull_request' && vars.PR_PACKAGE_TESTS == 'off'
-        run: echo "::notice title=PR package tests off::Repository variable PR_PACKAGE_TESTS=off. Run make check locally; main still runs the package tests after merge."
+          echo "$parts" >> "$GITHUB_OUTPUT"
 
-  # The Rust workspace of the rewrite (docs/TESTING.md, "PR gate"). Runs on
-  # Linux and reports success without work when core/ is unchanged, like the
-  # macOS jobs do for docs-only changes. Format, lint and cargo-deny cover the
-  # whole workspace; on PRs the tests cover only the changed crates and their
+  # The Rust workspace (docs/TESTING.md, "PR gate"). Runs on Linux and reports
+  # success without work when core/ is unchanged. Format, lint and cargo-deny
+  # cover the whole workspace; on PRs the tests cover only the changed crates and their
   # dependents (scripts/ci-core-select.py), and the multi-process mesh suite
   # only when aitvarasd, mesh, sync or store changed. Pushes to main and
   # manual runs test everything.
@@ -337,11 +310,11 @@ jobs:
         if: env.ANDROID == 'true'
         run: make test-android app-android -o bindings-android
 
-  # The new Mac app (apps/macos): binding drift, its package tests against
+  # The Mac app (apps/macos): binding drift, its package tests against
   # the real core, and the app build. Success without work when neither the
   # app nor the FFI surface changed.
   mac:
-    name: Mac app (new)
+    name: Mac app
     needs: changes
     if: ${{ !cancelled() }}
     runs-on: ${{ needs.changes.outputs.mac == 'true' && 'xcode-27' || 'ubuntu-latest' }}
@@ -438,122 +411,19 @@ jobs:
           name: mac-app-build-log
           path: apps/macos/.build-xcode/build.log
 
+  # Checked nothing since the first Swift app was removed. The rules for `main`
+  # still require both names, and a required check that never reports blocks
+  # every PR. Delete both once the rules no longer list them (#465).
   package:
     name: Package tests
-    needs: changes
-    if: ${{ !cancelled() }}
-    runs-on: ${{ needs.changes.outputs.package == 'true' && 'macos-26' || 'ubuntu-latest' }}
-    timeout-minutes: 120
-    env:
-      CODE: ${{ needs.changes.outputs.package }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Require change detection
-        if: needs.changes.result != 'success'
-        run: |
-          echo "::error::Detect code changes ended with '${{ needs.changes.result }}'; not reporting package tests as passed."
-          exit 1
-      - name: Not needed
-        if: env.CODE != 'true'
-        run: echo "Package tests skipped (docs-only, CI-Build trailer or PR switch; see Detect code changes)."
-      - uses: actions/checkout@v7
-        if: env.CODE == 'true'
-        with:
-          fetch-depth: 0
-      - name: Set file times to their last commit
-        if: env.CODE == 'true'
-        run: scripts/ci-restore-mtimes.py
-      - uses: actions/setup-node@v7
-        if: env.CODE == 'true'
-        with:
-          node-version: 24
-      - name: Toolchain
-        if: env.CODE == 'true'
-        run: |
-          xcodebuild -version
-          swift --version
-      # Cache from main or a manual run, refreshed with every commit there,
-      # so PR builds only recompile what the PR changed.
-      - uses: actions/cache/restore@v6
-        if: env.CODE == 'true'
-        with:
-          path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
-          restore-keys: |
-            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
-            spm-${{ runner.os }}-
-      - name: Build tests
-        if: env.CODE == 'true'
-        run: swift build --build-tests
-      # PR runs only read the cache; saving per PR would evict main's entries.
-      - uses: actions/cache/save@v6
-        if: env.CODE == 'true' && github.event_name != 'pull_request'
-        with:
-          path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
-      # Hosted runners have 3 cores; the subprocess-heavy suites starve each
-      # other when run in parallel, so CI runs them serially.
-      # Unbuffered output, and a watchdog that names the test and samples its
-      # stack when nothing moves for 5 minutes instead of idling for an hour.
-      - name: swift test
-        if: env.CODE == 'true'
-        timeout-minutes: 60
-        run: scripts/ci-swift-test.sh --skip-build --no-parallel
+      - run: echo "Nothing to test here; see Core (Rust), Mac app and Android app."
 
   app:
     name: App build
-    needs: changes
-    if: ${{ !cancelled() }}
-    # Xcode 26.6's Swift 6.3 compiler crashes in IRGen on the app target;
-    # build with the same Xcode 27 the app is developed with.
-    runs-on: ${{ needs.changes.outputs.code == 'true' && 'xcode-27' || 'ubuntu-latest' }}
-    timeout-minutes: 60
-    env:
-      CODE: ${{ needs.changes.outputs.code }}
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Require change detection
-        if: needs.changes.result != 'success'
-        run: |
-          echo "::error::Detect code changes ended with '${{ needs.changes.result }}'; not reporting app build as passed."
-          exit 1
-      - name: Docs-only change
-        if: env.CODE != 'true'
-        run: echo "No code changed; app build skipped."
-      - uses: actions/checkout@v7
-        if: env.CODE == 'true'
-        with:
-          fetch-depth: 0
-      - name: Set file times to their last commit
-        if: env.CODE == 'true'
-        run: scripts/ci-restore-mtimes.py
-      - name: Tools
-        if: env.CODE == 'true'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: |
-          brew install xcodegen
-          xcodebuild -downloadComponent MetalToolchain || true
-      # The whole derived data, so unchanged app sources are not recompiled.
-      - uses: actions/cache/restore@v6
-        if: env.CODE == 'true'
-        with:
-          path: .build-xcode
-          key: xcode-dd-${{ runner.os }}-${{ hashFiles('Package.resolved', 'project.yml') }}-${{ github.sha }}
-          restore-keys: |
-            xcode-dd-${{ runner.os }}-${{ hashFiles('Package.resolved', 'project.yml') }}-
-            xcode-dd-${{ runner.os }}-
-      - name: Build (Debug)
-        if: env.CODE == 'true'
-        run: make app
-      - uses: actions/cache/save@v6
-        if: env.CODE == 'true' && github.event_name != 'pull_request'
-        with:
-          path: .build-xcode
-          key: xcode-dd-${{ runner.os }}-${{ hashFiles('Package.resolved', 'project.yml') }}-${{ github.sha }}
-      - name: Upload build log
-        if: failure() && env.CODE == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: xcodebuild-log
-          path: .build-xcode/build.log
+      - run: echo "Nothing to build here; see Mac app and Android app."

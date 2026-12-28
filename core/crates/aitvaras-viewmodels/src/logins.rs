@@ -20,8 +20,8 @@ use aitvaras_agents::probe::{self, SetupState};
 use aitvaras_chat::Backend;
 use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use aitvaras_sandbox::spawn::default_signals;
+use aitvaras_store::Store;
 use aitvaras_store::accounts::Account;
-use aitvaras_store::{Change, Store};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -1001,12 +1001,21 @@ impl Logins {
             }
         };
         drop(session);
-        let signed_in = outcome.0 == LoginStage::SignedIn;
+        let signed_in = (outcome.0 == LoginStage::SignedIn)
+            .then(|| {
+                let inner = self.lock();
+                let row = &inner.entries.get(&id)?.row;
+                row.account_id().map(str::to_owned)
+            })
+            .flatten();
         self.end(&id, outcome.0, outcome.1);
         self.refresh(true).await;
-        if signed_in {
+        if let Some(account) = signed_in {
             // Its models can be read now.
-            self.store.announce(Change::Agents);
+            let _ = self
+                .store
+                .write(move |ctx| aitvaras_store::agent_models::signed_in(ctx, &account))
+                .await;
         }
     }
 

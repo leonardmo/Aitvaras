@@ -272,10 +272,3 @@ screenshots changed.
 - Behavior that contradicts a `docs/DECISIONS.md` entry without updating
   that entry.
 - `docs/CARRY-OVER.md` entries ticked for things the diff doesn't build.
-
-## I. Frozen Swift app (`App/`, `Sources/`, `Tests/`)
-
-Bugfixes only. Flag any new feature. Migrations in
-`Sources/AitvarasStore/Database.swift` are append-only; `make rules` checks
-that. Read `git show d89a81e:docs/TESTING.md` before judging test coverage
-there.

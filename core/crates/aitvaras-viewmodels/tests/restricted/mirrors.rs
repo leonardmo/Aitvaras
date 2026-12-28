@@ -512,6 +512,12 @@ async fn a_copy_from_before_the_mark_passes_on_and_heals() {
     let chat = mac.chat(&project, "Garden", vec![user("beds")]).await;
     eventually(|| server.mirror(chat).is_some() && phone.mirror(chat).is_some()).await;
     net.set_online(mac.mesh.local_id(), false);
+    // Nor do these two talk while their copies are changed: the server would
+    // take the mark back from the phone's copy. A round that runs ends first.
+    net.set_online(phone.mesh.local_id(), false);
+    for peer in [&server, &phone] {
+        peer.core.pull_mirrors().await.unwrap();
+    }
     let key = chat.as_bytes().as_slice().to_vec();
     server
         .store()
@@ -528,6 +534,7 @@ async fn a_copy_from_before_the_mark_passes_on_and_heals() {
         .write(move |ctx| mirrors::drop_mirror(ctx, chat))
         .await
         .unwrap();
+    net.set_online(phone.mesh.local_id(), true);
     phone.core.pull_mirrors().await.unwrap();
     eventually(|| phone.mirror(chat).is_some()).await;
     assert!(phone.mirror(chat).unwrap().unsaid());

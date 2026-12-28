@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Regression tests for the Keychain checks in scripts/check-rules.sh: each
-# planted test that could reach the user's Keychain must fail the check, and
-# the safe shapes this repository uses must pass. Every case runs in a
+# Regression tests for scripts/check-rules.sh: each planted breach (a test that
+# could reach the user's Keychain, a provider's API address, mail sending, an
+# edited migration) must fail the check, and the safe shapes this repository
+# uses must pass. Every case runs in a
 # throwaway detached worktree of HEAD, so this checkout is never changed.
 # Runs in CI next to the workflow checker's tests.
 set -euo pipefail
@@ -54,12 +55,7 @@ expect fail "generate_appcast without a key file" scripts/test-zz.sh <<< '"$tool
 expect fail "generate_keys" scripts/test-zz.sh <<< '"$tools/generate_keys" -x "$tmp/key"'
 expect fail "SecItemCopyMatching in a Mac test" apps/macos/AitvarasMac/Tests/AitvarasMacUITests/ZZ.swift <<< 'SecItemCopyMatching(q as CFDictionary, &out)'
 expect fail "SystemKeychain in a Mac test" apps/macos/AitvarasMac/Tests/AitvarasMacUITests/ZZ.swift <<< 'let k = KeychainKeyStore(account: "/p", backend: SystemKeychain())'
-expect fail "the frozen app's KeychainStore in a Swift package test" Tests/AitvarasCoreTests/ZZ.swift <<< 'let c = Connector(keychain: KeychainStore())'
-expect fail "a KeychainStore with its own service" Tests/AitvarasCoreTests/ZZ.swift <<< 'let k = KeychainStore(service: "test")'
-expect fail "a KeychainStore built with .init()" Tests/AitvarasCoreTests/ZZ.swift <<< 'let c = Connector(keychain: .init())'
-expect fail "a typed KeychainStore variable" Tests/AitvarasCoreTests/ZZ.swift <<< 'let k: KeychainStore = .init()'
-expect pass "checking a KeychainStore's service name" Tests/AitvarasCoreTests/ZZ.swift <<< '#expect(KeychainStore(service: service).service == service)'
-expect fail "the login keychain in a Swift package test" Tests/AitvarasCoreTests/ZZ.swift <<< 'let p = "login.keychain-db"'
+expect fail "the login keychain in a Mac test" apps/macos/AitvarasMac/Tests/AitvarasMacUITests/ZZ.swift <<< 'let p = "login.keychain-db"'
 expect fail "security-framework in a core test" core/crates/aitvaras-ffi/tests/zz.rs <<< 'fn t() { set_generic_password("a", "b", b"c").unwrap(); }'
 expect fail "the keyring crate in a server test" core/bins/aitvarasd/tests/zz.rs <<< 'fn t() { keyring::Entry::new("a", "b"); }'
 expect fail "the keychain only in a comment" scripts/test-zz.sh <<< 'security unlock-keychain -p pw # see "$keychain"'
@@ -70,9 +66,40 @@ expect fail "a single-quoted security call" scripts/test-zz.sh <<< "'security' i
 expect fail "security through a variable" scripts/test-zz.sh <<< 'security=$(command -v security); "$security" unlock-keychain -p pw'
 expect fail "security-framework's search in a core test" core/crates/aitvaras-ffi/tests/zz.rs <<< 'use security_framework::item::ItemSearchOptions;'
 expect fail "find_generic_password in a core test" core/crates/aitvaras-ffi/tests/zz.rs <<< 'fn t() { k.find_generic_password("a", "b").unwrap(); }'
-expect fail "SecPKCS12Import in a Swift test" Tests/AitvarasCoreTests/ZZ.swift <<< 'SecPKCS12Import(data as CFData, options as CFDictionary, &items)'
+expect fail "SecPKCS12Import in a Mac test" apps/macos/AitvarasMac/Tests/AitvarasMacUITests/ZZ.swift <<< 'SecPKCS12Import(data as CFData, options as CFDictionary, &items)'
 expect fail "SecKeychainSetSearchList in a Mac test" apps/macos/AitvarasMac/Tests/AitvarasMacUITests/ZZ.swift <<< 'SecKeychainSetSearchList(list as CFArray)'
 expect fail "a fixture using the default keychain" scripts/fixtures/zz.swift <<< 'SecKeychainCopyDefault(&k)'
+
+echo "Provider addresses and mail"
+expect fail "a provider's API address in the core" core/crates/aitvaras-chat/src/zz.rs <<< 'const URL: &str = "https://api.anthropic.com/v1/messages";'
+expect fail "a provider's API address in the Mac app" apps/macos/AitvarasMac/Sources/AitvarasMacUI/ZZ.swift <<< 'let url = "https://api.openai.com/v1"'
+expect fail "a provider's API address in the Android app" apps/android/app/src/main/kotlin/ZZ.kt <<< 'val url = "https://openrouter.ai/api"'
+expect fail "a provider's API address in a script" scripts/zz.sh <<< 'curl https://api.anthropic.com/v1/messages'
+expect fail "a provider's API address in the server's install files" deploy/zz.sh <<< 'curl https://api.openai.com/v1'
+expect fail "an SMTP address in a script" scripts/zz.sh <<< 'curl smtp://mail.example.org'
+expect fail "an SMTP address in the server's install files" deploy/zz.sh <<< 'curl smtp://mail.example.org'
+expect pass "a provider's name without an address" core/crates/aitvaras-chat/src/zz.rs <<< '// Anthropic and OpenAI'
+expect fail "an SMTP client in the core" core/crates/aitvaras-chat/src/zz.rs <<< 'use lettre::Message;'
+expect fail "a mail composer in the Mac app" apps/macos/AitvarasMac/Sources/AitvarasMacUI/ZZ.swift <<< 'let s = NSSharingService(named: .composeEmail)'
+expect fail "an SMTP address in the Android app" apps/android/app/src/main/kotlin/ZZ.kt <<< 'val s = "smtp://mail.example.org"'
+
+echo "Migrations"
+# expect_change <description> <command run in the tree>: must fail the check.
+expect_change() {
+    (cd "$tree" && eval "$2")
+    if (cd "$tree" && scripts/check-rules.sh --base HEAD) > /dev/null 2>&1; then
+        echo "  WRONG $1 (expected fail, got pass)" >&2
+        FAILED=1
+    else
+        echo "  ok    $1"
+    fi
+    git -C "$tree" checkout -q HEAD -- core/crates/aitvaras-store
+}
+first=$(git ls-files 'core/crates/aitvaras-store/migrations/*' | head -n 1)
+expect_change "an edited migration" "echo '-- edited' >> '$first'"
+expect_change "a deleted migration" "rm '$first'"
+expect_change "a migration taken off the list" \
+    "sed -i.bak '/MIGRATIONS: &\\[/,/^\\];/{/\"0001_/d;}' core/crates/aitvaras-store/src/migrate.rs && rm core/crates/aitvaras-store/src/migrate.rs.bak"
 
 # An awk that fails on the test-script check must fail the run, not pass it.
 wrap="$tmp/awk-fails"

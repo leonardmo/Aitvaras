@@ -24,7 +24,7 @@ struct AgentsGroup: View {
             SettingsGroup(title: "Agents") {
                 ForEach(accounts, id: \.id) { account in
                     if let cli = account.agent.signIn {
-                        row(account.title, hint(account), cli, account.id, account.state, account.problem) {
+                        row(account.title, hint(account), cli, account.id, account.state, account.problem, account.modelsProblem) {
                             Menu {
                                 Button("Rename…") { renaming = account }
                                 Button("Remove…", role: .destructive) { removing = account }
@@ -91,10 +91,12 @@ struct AgentsGroup: View {
 
     private func row(
         _ title: String, _ hint: String, _ cli: SignInCli, _ account: String?, _ state: SignInState,
-        _ unchecked: String?, @ViewBuilder options: () -> some View
+        _ unchecked: String?, _ unlisted: String? = nil, @ViewBuilder options: () -> some View
     ) -> some View {
         let spot = SignInSpot(place: place, cli: cli, account: account)
-        let signIn = AccountSignIn(spot, state: state, unchecked: unchecked, logins: logins, problem: session.signInProblems[spot])
+        let signIn = AccountSignIn(
+            spot, state: state, unchecked: unchecked, unlisted: unlisted, logins: logins,
+            problem: session.signInProblems[spot])
         let card = signIn.login.flatMap { device?.card(forLogin: $0.id) }
         return AccountRow(
             title: title, hint: hint, state: state, signIn: signIn, starting: session.signInsStarting.contains(spot),

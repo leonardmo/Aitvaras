@@ -495,7 +495,7 @@ class SharedSamplesTest {
         Usage(ChatAgent.CLAUDE_CODE, it, it.take(2))
     }
 
-    private fun account(id: String, agent: ChatAgent, title: String, name: String = "", models: List<ChatModel> = emptyList()) = AgentAccount(id, agent, title, name, SignInState.SIGNED_IN, null, null, models)
+    private fun account(id: String, agent: ChatAgent, title: String, name: String = "", models: List<ChatModel> = emptyList()) = AgentAccount(id, agent, title, name, SignInState.SIGNED_IN, null, null, models, null)
 
     private val models = listOf("Opus" to "Strongest", "Sonnet" to "Faster", "Haiku" to "Quick tasks").map { (name, hint) ->
         ChatModel(name, name, hint, listOf("low", "medium", "high"), null, name == "Sonnet", false)

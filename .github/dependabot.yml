@@ -31,14 +31,11 @@ updates:
     groups:
       gradle-minor:
         update-types: [minor, patch]
+  # The Mac app's package (apps/macos).
   - package-ecosystem: swift
-    directory: /
+    directory: /apps/macos/AitvarasMac
     schedule:
       interval: monthly
     groups:
       swift-minor:
         update-types: [minor, patch]
-    # MLX packages move together; bump them deliberately in one PR.
-    ignore:
-      - dependency-name: "*mlx*"
-        update-types: [version-update:semver-major]

@@ -29,19 +29,21 @@ expect "design mac" apps/macos/AitvarasMac/Sources/AitvarasMacUI/Chat/TurnPanel.
 expect "design android" apps/android/app/src/main/kotlin/app/aitvaras/android/ui/Dock.kt
 expect "core mac android" core/crates/aitvaras-viewmodels/src/chats.rs
 expect "core" docs/features/agent-capabilities.md
-expect "code core" scripts/ci-core-select.py
+expect "core" scripts/ci-core-select.py
 expect "mac" scripts/mac-sign.sh
 expect "mac" scripts/mac-pi-check.sh
 expect "core mac" scripts/pi-bundle.sh
 expect "android" scripts/core-android.sh
-expect "code mac android" Makefile
-expect "code" Sources/AitvarasStore/Database.swift
-expect "code" scripts/something-new.sh
-expect "code core design mac android" .github/workflows/ci.yml
-expect "code core design mac android" scripts/ci-changes.sh
-expect "code core design mac android" design/README.md core/Cargo.toml App/Main.swift
+expect "core design mac android" Makefile
+expect "core design mac android" scripts/something-new.sh
+expect "core design mac android" new-folder/file.txt
+expect "" .claude/settings.json .githooks/pre-commit .github/workflows/weekly.yml scripts/check-rules.sh scripts/rules-regression.sh
+expect "core" scripts/check-rules.sh docs/features/agent-capabilities.md
+expect "core design mac android" .github/workflows/ci.yml
+expect "core design mac android" scripts/ci-changes.sh
+expect "core design mac android" design/README.md core/Cargo.toml
 got=$("$script" < /dev/null)
-[[ "$got" == $'code=false\ncore=false\ndesign=false\nmac=false\nandroid=false' ]] || { echo "  WRONG no files: $got" >&2; FAILED=1; }
+[[ "$got" == $'core=false\ndesign=false\nmac=false\nandroid=false' ]] || { echo "  WRONG no files: $got" >&2; FAILED=1; }
 
 [[ "$FAILED" -eq 0 ]] && echo "✓ change detection tests passed"
 exit "$FAILED"

@@ -53,7 +53,7 @@ workflow's list) or in this one:
 ^\.claude/(settings\.json$|agents/|skills/review-pr/)
 ^\.agents/
 ^scripts/(check|test|ci)-
-^scripts/(rules-regression|security-paths|install-hooks|configure-github|codex-task)\.sh$
+^scripts/(rules-regression|security-paths|install-hooks|configure-github)\.sh$
 ^core/crates/[^/]+/migrations/
 ```
 
