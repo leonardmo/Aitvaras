@@ -500,7 +500,8 @@ format (UUIDv7) and ownership and version fields from the start.
 - Every non-read action goes into the activity log with provenance: which
   chat, agent, input, device and trigger caused it.
 - Approval cards wait until answered, with no automatic timeout, and the
-  agents wait with them. If an agent gives up on a call all the same, nobody
+  agents wait with them. If an agent gives up on a call all the same, or its
+  connection closes, nobody
   is left to get its result, so its card expires and a later Allow runs
   nothing (`docs/features/agents.md`, "MCP gateway"). One other
   thing settles them: when the user picks Full access, the chat's open cards

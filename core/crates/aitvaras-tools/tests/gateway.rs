@@ -1483,6 +1483,58 @@ async fn an_answer_after_the_agent_gave_up_runs_nothing() {
     );
 }
 
+/// An agent whose connection closed gets no result either. Its card ends with
+/// the connection, not when the library has cleaned up seconds later (#674).
+/// The launch's other connection keeps its own card.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_after_the_connection_closed_runs_nothing() {
+    let s = setup().await;
+    let mut agent = s.connect(Mode::Ask).await;
+    let token = agent.registration.as_ref().unwrap().token().expose();
+    let (mut ours, theirs) = tokio::io::duplex(1 << 16);
+    ours.write_all(format!("{HANDSHAKE} {token}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::spawn(s.gateway.serve_stream(theirs));
+    let (changed, _changed) = mpsc::unbounded_channel();
+    let other = Agent { changed }.serve(ours).await.unwrap();
+
+    let call = |note: &str| {
+        let mut call = CallToolRequestParams::new("fake__note");
+        call.arguments = json!({ "text": note }).as_object().cloned();
+        call
+    };
+    let (peer, lost) = (agent.client.peer().clone(), call("milk"));
+    let lost = tokio::spawn(async move { peer.call_tool(lost).await });
+    let first = s.pending_card().await;
+    let (peer, kept) = (other.peer().clone(), call("eggs"));
+    let kept = tokio::spawn(async move { peer.call_tool(kept).await.unwrap() });
+    let second = loop {
+        let cards = s.store.read(approvals::pending).unwrap();
+        if let Some(card) = cards.into_iter().find(|card| card.id != first.id) {
+            break card;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+
+    agent.client.close().await.unwrap();
+    assert!(lost.await.unwrap().is_err());
+    let entries = tokio::time::timeout(Duration::from_secs(3), s.entry_count(1))
+        .await
+        .expect("the card ends with the connection");
+    assert_eq!(entries[0].outcome, Outcome::Expired);
+    let late = s.engine.approve(first.id, ApprovalScope::Project).await;
+    assert!(
+        matches!(late, Err(DecisionError::AlreadyDecided(CardState::Expired))),
+        "{late:?}"
+    );
+    s.engine
+        .approve(second.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    assert_eq!(text(&kept.await.unwrap()), "noted eggs");
+}
+
 /// The same for the commands that get more than the sandbox gives.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_the_agent_gave_up_on_never_runs() {

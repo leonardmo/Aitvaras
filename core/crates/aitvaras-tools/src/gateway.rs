@@ -381,7 +381,10 @@ impl Inner {
         if launch.ended.is_cancelled() {
             return;
         }
-        let session = Session::new(self.clone(), launch.clone());
+        // The library ends the calls only some seconds after the connection.
+        let gone = CancellationToken::new();
+        let session = Session::new(self.clone(), launch.clone(), gone.clone());
+        let stream = socket::Watched::new(stream, gone);
         let Ok(running) = serve_server(session, stream).await else {
             return;
         };
