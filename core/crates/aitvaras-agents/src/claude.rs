@@ -1104,6 +1104,15 @@ impl ClaudeProtocol {
                 if let Some(task) = task_of(frame) {
                     self.tasks.remove(task);
                 }
+                // A call moved to the background has its result already, so
+                // only this says that it ended.
+                if let (Some("failed" | "stopped"), Some(call)) =
+                    (frame["status"].as_str(), frame["tool_use_id"].as_str())
+                {
+                    out.events.push(AgentEvent::CallGivenUp {
+                        call: call.to_owned(),
+                    });
+                }
             }
             _ => {
                 if let Some(output) = local_output(frame) {
@@ -1701,7 +1710,7 @@ impl Protocol for ClaudeProtocol {
                 out.events.extend(
                     failed
                         .filter_map(|block| block["tool_use_id"].as_str())
-                        .map(|call| AgentEvent::SubagentCallFailed {
+                        .map(|call| AgentEvent::CallGivenUp {
                             call: call.to_owned(),
                         }),
                 );

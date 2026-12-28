@@ -285,9 +285,9 @@ pub enum AgentEvent {
         status: ToolStatus,
         output: Value,
     },
-    /// A call inside a subagent failed. No row shows it; it only says that
-    /// nobody waits for that call any more.
-    SubagentCallFailed {
+    /// The CLI no longer waits for a call that has no row to say so: one
+    /// inside a subagent failed, or one in the background was stopped.
+    CallGivenUp {
         call: String,
     },
     Request {

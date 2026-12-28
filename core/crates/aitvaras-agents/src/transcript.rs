@@ -409,6 +409,12 @@ impl Transcript {
         self.push(Row::Marker(marker));
     }
 
+    /// Adds a marker that comes from beside the turn: text that streams now
+    /// goes on below it, in one piece.
+    pub fn add_note(&mut self, marker: Marker) {
+        self.push(Row::Marker(marker));
+    }
+
     /// Says otherwise how a turn ended. Whether the row at `index` is such an
     /// end.
     pub fn restate_stop(&mut self, index: usize, marker: Marker) -> bool {
@@ -667,7 +673,7 @@ impl Transcript {
             | AgentEvent::InputsCarried { .. }
             | AgentEvent::RateLimit(_)
             | AgentEvent::Retrying { .. }
-            | AgentEvent::SubagentCallFailed { .. }
+            | AgentEvent::CallGivenUp { .. }
             | AgentEvent::Compacting { .. }
             | AgentEvent::Exited { .. } => {}
         }

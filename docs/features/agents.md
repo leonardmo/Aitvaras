@@ -460,7 +460,8 @@ title generation, routine review, drafting a proposal, and the like.
     this didn't run: …". The activity log says the same. Codex and Pi cancel
     the request. Claude Code tells only its own stream that the step failed,
     so the chat matches that step with the call by Claude's id for it. A step
-    that Claude moves to the background has not failed and keeps its card.
+    that Claude moves to the background has not failed and keeps its card until
+    Claude says that it was stopped.
   - Other cards and steps of the turn go on. Claude Code runs the steps of
     one message one after another, so what follows a waiting card starts when
     it is answered.

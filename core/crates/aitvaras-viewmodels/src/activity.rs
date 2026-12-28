@@ -177,7 +177,7 @@ fn describe(outcome: &Outcome) -> (ActivityOutcome, String) {
         ),
         Outcome::Expired => (
             ActivityOutcome::Cancelled,
-            "Not run: the agent stopped waiting for your answer".to_owned(),
+            "Not run: the agent stopped waiting for it".to_owned(),
         ),
     }
 }

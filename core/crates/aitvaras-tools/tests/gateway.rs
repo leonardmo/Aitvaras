@@ -1373,10 +1373,19 @@ fn claudes_call(
     id: &str,
     note: &str,
 ) -> tokio::task::JoinHandle<CallToolResult> {
+    claudes_call_of(agent, id, "fake__note", json!({ "text": note }))
+}
+
+fn claudes_call_of(
+    agent: &Connected,
+    id: &str,
+    tool: &str,
+    arguments: Value,
+) -> tokio::task::JoinHandle<CallToolResult> {
     let peer = agent.client.peer().clone();
     let request: CallToolRequestParams = serde_json::from_value(json!({
-        "name": "fake__note",
-        "arguments": { "text": note },
+        "name": tool,
+        "arguments": arguments,
         "_meta": { "claudecode/toolUseId": id },
     }))
     .unwrap();
@@ -1472,6 +1481,33 @@ async fn an_answer_after_the_agent_gave_up_runs_nothing() {
         matches!(late, Err(DecisionError::AlreadyDecided(CardState::Expired))),
         "{late:?}"
     );
+}
+
+/// The same for the commands that get more than the sandbox gives.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_the_agent_gave_up_on_never_runs() {
+    let s = setup().await;
+    let agent = s.connect_commands(Mode::Ask, None, |_| {}).await;
+    let outside = json!({ "command": "touch ran", "reason": "r" });
+    for (n, (tool, input)) in [
+        ("run_outside_sandbox", outside),
+        (WITH_HOSTS, with_hosts("touch ran")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pending = claudes_call_of(&agent, "toolu_1", tool, input);
+        let card = s.pending_card().await;
+        agent.registration.as_ref().unwrap().gave_up("toolu_1");
+        let late = s.engine.approve(card.id, ApprovalScope::Once).await;
+        assert!(
+            matches!(late, Err(DecisionError::AlreadyDecided(CardState::Expired))),
+            "{tool}: {late:?}"
+        );
+        assert_eq!(pending.await.unwrap().is_error, Some(true), "{tool}");
+        assert_eq!(s.entry_count(n + 1).await[n].outcome, Outcome::Expired);
+    }
+    assert!(!s.workdir.path().join("ran").exists());
 }
 
 /// The id is the agent's word: one launch's never ends another's call, and

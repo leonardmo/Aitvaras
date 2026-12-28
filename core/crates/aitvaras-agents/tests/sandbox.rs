@@ -897,16 +897,23 @@ async fn here_documents_work() {
     )
     .expect("sandboxed");
     // Longer than a pipe holds: a shell may pass a short one through a pipe.
+    // In a file, since Linux takes no argument that long.
     let long = "x".repeat(200_000);
-    let command = format!(
-        "[ \"$(cat <<'END' | tail -c 5\n{long}\nlast\nEND\n)\" = last ] && [ \"$(cat <<< string)\" = string ]"
-    );
+    let script = layout.project.join("here.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "[ \"$(cat <<'END' | tail -c 5\n{long}\nlast\nEND\n)\" = last ] && \
+             [ \"$(cat <<< string)\" = string ]\n"
+        ),
+    )
+    .expect("script");
     for (shell, _) in shells() {
         let out = run_in(
             &sandbox,
             &layout,
             &home.path,
-            &args(&["run", shell, "-c", &command]),
+            &args(&["run", shell, &path(&script)]),
         )
         .await;
         assert!(out.contains("succeeded"), "{shell}: {out}");

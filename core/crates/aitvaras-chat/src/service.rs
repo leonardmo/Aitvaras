@@ -3483,7 +3483,9 @@ impl ChatService {
                     "{agent} stopped waiting for your answer, so this didn't run: {}",
                     card.summary
                 );
-                let _ = self.notice(chat, &text).await;
+                let mut state = session.state.lock().await;
+                state.transcript.add_note(Marker::Notice(text));
+                let _ = self.flush(&session, &mut state).await;
             }
             let was_waiting = std::mem::replace(&mut waiting, card);
             let wrong = match status {
@@ -3991,7 +3993,7 @@ impl ChatService {
                 state.transcript.warn(&event, &warnings);
                 return true;
             }
-            AgentEvent::SubagentCallFailed { call } => {
+            AgentEvent::CallGivenUp { call } => {
                 session.agent_gave_up(call);
                 return false;
             }
