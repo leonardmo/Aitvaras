@@ -2485,7 +2485,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4195,7 +4195,7 @@ checksum = "8f566bcfd6630cfa42b19ad511d8cfe81ce91eed1811c38606219c8c9456ed80"
 dependencies = [
  "jiff",
  "sigstore-types",
- "thiserror 2.0.21",
+ "thiserror 2.0.25",
 ]
 
 [[package]]
@@ -4213,7 +4213,7 @@ dependencies = [
  "rustls-pki-types",
  "sigstore-types",
  "spki 0.7.3",
- "thiserror 2.0.21",
+ "thiserror 2.0.25",
  "x509-cert",
 ]
 
@@ -4225,7 +4225,7 @@ checksum = "013cc52e6b748768944282e8a20c557beffc403511bb76a9ed62d62e0f79e07d"
 dependencies = [
  "sigstore-crypto",
  "sigstore-types",
- "thiserror 2.0.21",
+ "thiserror 2.0.25",
 ]
 
 [[package]]
@@ -4240,7 +4240,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sigstore-types",
- "thiserror 2.0.21",
+ "thiserror 2.0.25",
 ]
 
 [[package]]
@@ -4254,7 +4254,7 @@ dependencies = [
  "serde_json",
  "sigstore-crypto",
  "sigstore-types",
- "thiserror 2.0.21",
+ "thiserror 2.0.25",
 ]
 
 [[package]]
@@ -4272,7 +4272,7 @@ dependencies = [
  "rustls-webpki",
  "sigstore-crypto",
  "sigstore-types",
- "thiserror 2.0.21",
+ "thiserror 2.0.25",
  "tracing",
  "x509-cert",
 ]
@@ -4290,7 +4290,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "thiserror 2.0.21",
+ "thiserror 2.0.25",
 ]
 
 [[package]]
@@ -4316,7 +4316,7 @@ dependencies = [
  "sigstore-trust-root",
  "sigstore-tsa",
  "sigstore-types",
- "thiserror 2.0.21",
+ "thiserror 2.0.25",
  "tls_codec",
  "tracing",
  "url",
