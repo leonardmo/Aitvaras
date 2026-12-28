@@ -14,6 +14,7 @@ use crate::error::CoreError;
 use crate::folders::FolderListing;
 use crate::logins::SignInCli;
 use crate::turn_flow::SendTiming;
+use crate::updates::{AgentCopy, UpdateTo};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -778,6 +779,16 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
     },
+    /// The device's own copies of the agent CLIs (D37); with `look` it
+    /// asks their source for the newest versions first.
+    AgentCopies {
+        look: bool,
+    },
+    /// Updates a CLI's own copy there, or goes back: asks for the card.
+    UpdateAgent {
+        agent: ChatAgent,
+        to: UpdateTo,
+    },
     /// Changes the device's agents and their accounts (#344).
     AddAgent {
         agent: ChatAgent,
@@ -963,6 +974,9 @@ pub enum Reply {
     },
     Folder {
         listing: FolderListing,
+    },
+    AgentCopies {
+        copies: Vec<AgentCopy>,
     },
     Kept {
         unknown: Vec<u64>,

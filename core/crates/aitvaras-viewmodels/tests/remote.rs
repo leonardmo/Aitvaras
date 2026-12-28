@@ -145,6 +145,9 @@ async fn peer(
 /// How a test peer answers besides its core.
 enum Intercept {
     No,
+    /// Nothing is intercepted: the peer keeps these copies of the agent
+    /// CLIs, and every new one passes its test.
+    Copies(Arc<aitvaras_models::copies::Copies>),
     /// Like a build from before protocol 1.7, which can't read the
     /// actions that name a model.
     Before17,
@@ -221,6 +224,10 @@ async fn peer_with(
     };
     config.logins = runner;
     config.login_window = window;
+    if let Intercept::Copies(copies) = &intercept {
+        config.copies = Some(copies.clone());
+        config.copy_trial = Some(Arc::new(aitvaras_models::copies::testing::Passes));
+    }
     config.home = Some(dir.path().join("home"));
     config.gateway_helper = Some(aitvaras_viewmodels::GatewayHelper {
         program: "/nonexistent/aitvaras-mcp".into(),
@@ -239,7 +246,7 @@ async fn peer_with(
         assert!(!stored.is_empty());
     }
     let (mesh, mut inbox) = net.join_identity(key(n));
-    if !matches!(intercept, Intercept::No) {
+    if !matches!(intercept, Intercept::No | Intercept::Copies(_)) {
         let (forward, received) = tokio::sync::mpsc::channel(32);
         let mut all = std::mem::replace(&mut inbox, received);
         tokio::spawn(async move {
@@ -5631,6 +5638,273 @@ async fn a_paired_devices_search_service_is_set_up_from_here() {
 
 #[path = "restricted/remote.rs"]
 mod restricted_chats;
+
+/// A release folder of the test's own, and a device's copies that
+/// download from it.
+struct Releases {
+    _dir: tempfile::TempDir,
+    server: aitvaras_testkit::file_server::FakeFileServer,
+    signer: aitvaras_models::copies::testing::Signer,
+    copies: Arc<aitvaras_models::copies::Copies>,
+}
+
+impl Releases {
+    async fn new() -> Self {
+        use aitvaras_models::copies::testing::{Passes, Signer};
+        let dir = tempfile::tempdir().unwrap();
+        let server = aitvaras_testkit::file_server::FakeFileServer::start(Vec::new()).await;
+        let signer = Signer::new();
+        let copies = aitvaras_models::copies::Copies::with(
+            dir.path().join("agents"),
+            aitvaras_models::installed::Downloader::direct_for_tests(),
+            Arc::new(aitvaras_models::installed::ThisSystem),
+            signer.sources(server.address()),
+            Arc::new(Passes),
+        );
+        Releases {
+            _dir: dir,
+            server,
+            signer,
+            copies,
+        }
+    }
+
+    fn release(&self, version: &str, program: &[u8]) {
+        let platform = aitvaras_models::copies::this_platform().unwrap();
+        let number = aitvaras_models::copies::Version::parse(version).unwrap();
+        for (path, file) in self.signer.release(&number, platform, program) {
+            self.server.serve_at(&path, file);
+        }
+        self.server.serve_at("/latest", version);
+    }
+
+    /// Waits until Claude Code's copy is as `done` says.
+    async fn until(&self, what: &str, done: impl Fn(&aitvaras_models::copies::CopyState) -> bool) {
+        let mut watch = self.copies.watch();
+        let wait = async {
+            while !done(&self.copies.state(aitvaras_models::copies::Cli::Claude)) {
+                watch.changed().await.unwrap();
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), wait)
+            .await
+            .unwrap_or_else(|_| panic!("{what}"));
+    }
+}
+
+/// A server's Claude Code is updated from the Mac (D37): asking makes a
+/// card there and nothing else; the update runs after a paired device
+/// approved it; a refused one changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_servers_cli_is_updated_from_the_mac_after_its_card() {
+    use aitvaras_viewmodels::UpdateTo;
+
+    let releases = Releases::new().await;
+    releases.release("1.0.0", b"one");
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let info = Arc::new(Info("server"));
+    let with_copies = Intercept::Copies(releases.copies.clone());
+    let server = peer_with(&net, 1, true, None, window, info, Vec::new(), with_copies).await;
+    let mac = peer(&net, 2, false, None, window).await;
+    mac.core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let cards = ApprovalsMirror::new();
+    let _cards = remote.subscribe_approvals(cards.clone());
+
+    // Looking asks the source for the newest version, and downloads nothing.
+    let seen = remote.agent_copies(true).await.unwrap();
+    let claude = seen.iter().find(|copy| copy.agent == ChatAgent::ClaudeCode);
+    let claude = claude.expect("Claude Code");
+    assert_eq!(
+        (claude.current.as_deref(), claude.newest.as_deref()),
+        (None, Some("1.0.0"))
+    );
+    let codex = seen
+        .iter()
+        .find(|copy| copy.agent == ChatAgent::Codex)
+        .unwrap();
+    assert!(codex.not_offered.is_some() && codex.newest.is_none());
+    assert_eq!(releases.server.requests(), ["get /latest http/1.1"]);
+    // The Mac keeps no copies in this test.
+    assert!(mac.core.agent_copies(true).await.is_empty());
+
+    // Asking: a card on the server, nothing downloaded.
+    let card = remote
+        .update_agent(ChatAgent::ClaudeCode, UpdateTo::Newest)
+        .await
+        .unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    assert_eq!(cards.cards()[0].id, card);
+    assert!(
+        cards.cards()[0]
+            .summary
+            .contains("Update Claude Code on this device")
+    );
+    assert_eq!(releases.server.requests().len(), 1);
+    assert_eq!(
+        releases
+            .copies
+            .program(aitvaras_models::copies::Cli::Claude),
+        None
+    );
+
+    // Refused: nothing changes.
+    remote.deny(&card, None).await.unwrap();
+    cards.deliveries.until(|| cards.cards().is_empty()).await;
+    assert_eq!(releases.server.requests().len(), 1);
+    assert_eq!(
+        releases
+            .copies
+            .program(aitvaras_models::copies::Cli::Claude),
+        None
+    );
+
+    // Approved from the Mac: downloaded, checked, tested, in use.
+    let card = remote
+        .update_agent(ChatAgent::ClaudeCode, UpdateTo::Newest)
+        .await
+        .unwrap();
+    remote.approve(&card, false).await.unwrap();
+    releases
+        .until("the update", |state| state.current.is_some())
+        .await;
+    let seen = remote.agent_copies(false).await.unwrap();
+    assert_eq!(seen[0].current.as_deref(), Some("1.0.0"));
+    assert_eq!((seen[0].step, seen[0].failed.clone()), (None, None));
+
+    // "Always allow" is no way around the next card.
+    releases.release("1.1.0", b"two");
+    let card = remote
+        .update_agent(ChatAgent::ClaudeCode, UpdateTo::Newest)
+        .await
+        .unwrap();
+    assert!(remote.approve(&card, true).await.is_err());
+    let claude = aitvaras_models::copies::Cli::Claude;
+    assert_eq!(releases.copies.state(claude).previous, None);
+    remote.approve(&card, false).await.unwrap();
+    releases
+        .until("the second", |state| state.previous.is_some())
+        .await;
+    releases.release("1.2.0", b"three");
+    let before = releases.server.requests().len();
+    let card = remote
+        .update_agent(ChatAgent::ClaudeCode, UpdateTo::Newest)
+        .await
+        .unwrap();
+    cards
+        .deliveries
+        .until(|| cards.cards().iter().any(|c| c.id == card))
+        .await;
+    assert_eq!(releases.server.requests().len(), before, "it asks again");
+    remote.deny(&card, None).await.unwrap();
+
+    // Go back, the same way.
+    let card = remote
+        .update_agent(ChatAgent::ClaudeCode, UpdateTo::Previous)
+        .await
+        .unwrap();
+    remote.approve(&card, false).await.unwrap();
+    releases
+        .until("going back", |state| {
+            state
+                .current
+                .as_ref()
+                .is_some_and(|version| version.to_string() == "1.0.0")
+        })
+        .await;
+    assert_eq!(
+        releases.server.requests().len(),
+        before,
+        "without a download"
+    );
+
+    // Local models have no CLI to update.
+    assert!(
+        remote
+            .update_agent(ChatAgent::Pi, UpdateTo::Newest)
+            .await
+            .is_err()
+    );
+
+    // A device that may not use the server can't ask, or look.
+    let me = device(2).to_hex();
+    server
+        .core
+        .set_device_access(&me, false, None)
+        .await
+        .unwrap();
+    assert!(
+        remote
+            .update_agent(ChatAgent::ClaudeCode, UpdateTo::Newest)
+            .await
+            .is_err()
+    );
+    assert!(remote.agent_copies(false).await.is_err());
+    // And one that never paired.
+    let stranger = peer(&net, 5, false, None, window).await;
+    let from_stranger = stranger.core.on(&device(1).to_hex());
+    if let Ok(from_stranger) = from_stranger {
+        let asked = from_stranger
+            .update_agent(ChatAgent::ClaudeCode, UpdateTo::Newest)
+            .await;
+        assert!(asked.is_err());
+    }
+    assert_eq!(releases.server.requests().len(), before);
+}
+
+/// At the device itself, the user's click is the approval: no second
+/// card. A failed update changes nothing and says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_update_at_the_device_itself_runs_at_once_and_a_failed_one_changes_nothing() {
+    use aitvaras_viewmodels::UpdateTo;
+
+    let releases = Releases::new().await;
+    releases.release("1.0.0", b"one");
+    let net = MemoryNetwork::new();
+    let info = Arc::new(Info("server"));
+    let with_copies = Intercept::Copies(releases.copies.clone());
+    let window = Duration::from_secs(60);
+    let server = peer_with(&net, 1, true, None, window, info, Vec::new(), with_copies).await;
+    server
+        .core
+        .update_agent(ChatAgent::ClaudeCode, UpdateTo::Newest)
+        .await
+        .unwrap();
+    releases
+        .until("the update", |state| state.current.is_some())
+        .await;
+
+    // A newer release whose program isn't the signed one.
+    releases.release("1.1.0", b"two");
+    let platform = aitvaras_models::copies::this_platform().unwrap();
+    releases
+        .server
+        .serve_at(&format!("/1.1.0/{platform}/claude"), &b"evil"[..]);
+    server
+        .core
+        .update_agent(ChatAgent::ClaudeCode, UpdateTo::Newest)
+        .await
+        .unwrap();
+    releases
+        .until("the failure", |state| state.failed.is_some())
+        .await;
+    let seen = server.core.agent_copies(false).await;
+    assert_eq!(seen[0].current.as_deref(), Some("1.0.0"));
+    assert!(
+        seen[0].failed.as_deref().unwrap().contains("isn't genuine"),
+        "{seen:?}"
+    );
+    let (program, _) = releases
+        .copies
+        .program(aitvaras_models::copies::Cli::Claude)
+        .unwrap();
+    assert_eq!(std::fs::read(program).unwrap(), b"one");
+}
 
 /// What `peer`'s Claude Code offers: its version and `(id, kind)` per model.
 async fn offers(peer: &Peer, version: &str, models: &[(&str, &str)]) {

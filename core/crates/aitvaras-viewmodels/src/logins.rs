@@ -252,6 +252,8 @@ pub struct InstalledLogins {
     keep_first: bool,
     /// [`CHECK_WITHIN`], shorter in a test.
     check_within: Duration,
+    /// Aitvaras's own copies of the CLIs (D37).
+    copies: Option<Arc<aitvaras_models::copies::Copies>>,
 }
 
 impl InstalledLogins {
@@ -261,6 +263,7 @@ impl InstalledLogins {
             home: std::env::var_os("HOME").map(PathBuf::from),
             keep_first: false,
             check_within: CHECK_WITHIN,
+            copies: None,
         }
     }
 
@@ -271,6 +274,7 @@ impl InstalledLogins {
             home,
             keep_first: false,
             check_within: CHECK_WITHIN,
+            copies: None,
         }
     }
 
@@ -282,7 +286,21 @@ impl InstalledLogins {
         self
     }
 
+    /// Runs a CLI from Aitvaras's own copy where one is in use (D37).
+    pub fn with_copies(mut self, copies: Arc<aitvaras_models::copies::Copies>) -> Self {
+        self.copies = Some(copies);
+        self
+    }
+
     fn program(&self, cli: LoginCli) -> Option<PathBuf> {
+        let own = match cli {
+            LoginCli::ClaudeCode => Some(aitvaras_models::copies::Cli::Claude),
+            LoginCli::Codex => Some(aitvaras_models::copies::Cli::Codex),
+            LoginCli::GitHub => None,
+        };
+        if let Some((program, _)) = own.and_then(|cli| self.copies.as_ref()?.program(cli)) {
+            return Some(program);
+        }
         let path = self
             .parent_env
             .iter()

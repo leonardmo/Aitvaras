@@ -162,6 +162,87 @@ Every agent process starts through one place (`ProcessSpec` in
   socket (the gateway's included, past the proxy). A new way
   out becomes a new attack there.
 
+## Aitvaras's own copies of the CLIs
+
+Decision: D37. Issue: #637.
+
+Aitvaras keeps its own copy of Claude Code and of Codex on every Mac and
+server, so it can update them safely and a chat never loses its CLI in the
+middle of a turn.
+
+- **Where.** `<state>/agents/<cli>/<version>/`, one folder per version, never
+  replaced in place: a running CLI reads its own program while it works.
+  `copies.json` next to them names the version in use and the one before.
+- **The user's installs stay untouched.** A CLI from npm, Homebrew or the
+  vendor's installer is never updated, changed or removed. Until the first own
+  copy is downloaded and tested, chats keep using it, found as before.
+  Sign-ins stay as they are: the copy runs with the same CLI home
+  (`~/.aitvaras/claude`, `~/.aitvaras/codex`, the accounts' folders).
+- **A device without the CLI** gets it the same way: "Add Agent…" downloads
+  and checks the copy, then the sign-in follows.
+- **Only the official source, checked before anything runs.** The addresses
+  are fixed in the code, HTTPS only, and a redirect to another host than the
+  ones listed there ends the download.
+
+  | CLI | From | Genuine when |
+  |---|---|---|
+  | Claude Code, Mac and Linux | Anthropic's release folder (`downloads.claude.ai`) | the release's manifest carries a valid signature (OpenPGP, checked by the rPGP library) of Anthropic's release key, which ships in Aitvaras by its fingerprint, and the program has the SHA-256 the manifest names. On a Mac the program's code signature also has to be Anthropic's Developer ID, checked without the network. |
+  | Codex, Mac | the release on GitHub (`openai/codex`), in a later part of #637 | the program's code signature is OpenAI's Developer ID and Apple notarized it. Until that part, a Mac keeps the Codex installed there, like a server. |
+  | Codex, Linux | the release on GitHub, in a later part of #637 | the release's Sigstore signature, made by OpenAI's release workflow for exactly that version. Until that part, a server keeps the Codex installed there, and its page says "Update Codex on this server yourself". |
+
+  A newer version never comes from a file that fails a check, is larger than
+  the limit, or is older than the one in use.
+- **Tested before it is used.** In this order, each step with a time limit:
+  1. It starts and says it is the version that was downloaded. A version
+     older than the CLI chats use now (such as a newer one the user
+     installed themself) isn't even downloaded.
+  2. It is signed in: the CLI's first account, which is signed in with the
+     version in use, is still signed in with the new one, and not with an
+     API key (D13).
+  3. It lists its models.
+  4. It still asks before it acts: one short turn on its cheapest model, in
+     an empty folder, asks it to run a command. Aitvaras has to receive the
+     request for approval, and refuses it; the turn then has to end without
+     the command having run.
+
+  A device where the CLI isn't signed in yet runs only step 1: there is no
+  sign-in to lose, and the others run with the next update. That is only
+  when the new copy says it isn't signed in and the CLI in use says the same
+  or isn't there. A CLI in use that is too old or gives no answer skips
+  nothing.
+- **Then new chats use it.** A chat with a turn in progress finishes it on the
+  version it started with, and takes the new one with its next message: its
+  CLI process ends then and resumes the session on the new version.
+- **Go back.** The version before stays on the disk, and "Go back" makes it
+  the one in use again, after step 1. Update then switches forward again
+  without a new download, after all four steps. Older versions are deleted
+  once no chat runs on them.
+- **If a download or a test fails, nothing changes.** The files are deleted,
+  the version in use stays, and the page says which step failed and why. Only
+  a download that was interrupted keeps its part and goes on from there.
+- **Their own updates are off.** Every Claude Code that Aitvaras starts runs
+  with `DISABLE_UPDATES=1` and `DISABLE_AUTOUPDATER=1`, which no profile can
+  switch back: its own copy changes only this way, and the user's install is
+  never updated by a chat. Codex's update check goes off with its own copy.
+- **Agents run the copies but can't change them.** The folder is read-only in
+  the sandbox, for every agent and every mode that has one. The update is the
+  tool `agent.update` (`confirmable`, D14): fixed code that takes only the
+  CLI's name and "newest" or "previous", never an address, a version or a
+  path. It asks every time and can't be allowed for good, and it is not
+  among the tools agents get; an agent that wants a newer CLI says so in the
+  chat, and the card there is #637's third part. The user's click in Settings
+  at the device itself is the approval. A paired device that may use this one
+  can ask for it: the card then waits on the device that runs the update, and
+  the user approves it from any device that shows its cards.
+- **Looking for a newer version** asks the official source for its newest
+  version number when the device's page opens, at most once a day, and a
+  source that didn't answer not again for ten minutes. The page doesn't wait
+  for it longer than a few seconds. It sends nothing but the request.
+- **What the apps get** (the page and the cards are #637's third part): per
+  CLI the version in use, where it comes from (own copy or the user's
+  install), the newest version, the version to go back to, and a running
+  update's step or the last failure.
+
 ## Signing in from another device
 
 The server (or any peer) signs its CLIs in without anyone typing on it

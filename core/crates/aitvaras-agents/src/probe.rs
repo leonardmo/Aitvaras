@@ -129,6 +129,26 @@ pub async fn probe(
     }
 }
 
+/// Whether the CLI says it is signed in, whatever its version: [`probe`]
+/// doesn't ask one that is too old. `None` when it can't tell.
+pub async fn signed_in(kind: AgentKind, program: &Path, env: &[(String, String)]) -> Option<bool> {
+    let (succeeded, out) = match kind {
+        AgentKind::Claude => run(program, &["auth", "status", "--json"], env).await,
+        AgentKind::Codex => run(program, &["login", "status"], env).await,
+        AgentKind::Pi => return Some(true),
+    }
+    .ok()?;
+    let state = match kind {
+        AgentKind::Claude => claude_login(&out, String::new()),
+        _ => codex_login(succeeded, &out, String::new()),
+    };
+    match state {
+        SetupState::Ready { .. } | SetupState::ApiKey { .. } => Some(true),
+        SetupState::SignedOut { .. } => Some(false),
+        _ => None,
+    }
+}
+
 /// `claude auth status --json`: only `loggedIn` and `authMethod` are read.
 pub fn claude_login(out: &str, version: String) -> SetupState {
     let Ok(status) = serde_json::from_str::<serde_json::Value>(out) else {

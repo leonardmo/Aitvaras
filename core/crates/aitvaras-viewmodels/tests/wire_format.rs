@@ -416,6 +416,21 @@ fn remote_messages_as_json() {
             },
         },
         AppMessage::Action {
+            action: Action::AgentCopies { look: true },
+        },
+        AppMessage::Action {
+            action: Action::UpdateAgent {
+                agent: ChatAgent::ClaudeCode,
+                to: aitvaras_viewmodels::UpdateTo::Newest,
+            },
+        },
+        AppMessage::Action {
+            action: Action::UpdateAgent {
+                agent: ChatAgent::Codex,
+                to: aitvaras_viewmodels::UpdateTo::Previous,
+            },
+        },
+        AppMessage::Action {
             action: Action::AddAgent {
                 agent: ChatAgent::Codex,
                 name: "Work".into(),
@@ -624,6 +639,28 @@ fn remote_messages_as_json() {
         Reply::LoginRequested {
             login: "l".into(),
             card: "c".into(),
+        },
+        Reply::AgentCopies {
+            copies: vec![
+                aitvaras_viewmodels::AgentCopy {
+                    agent: ChatAgent::ClaudeCode,
+                    current: Some("2.1.400".into()),
+                    previous: Some("2.1.390".into()),
+                    newest: Some("2.1.410".into()),
+                    step: Some(aitvaras_viewmodels::UpdateStep::SignedIn),
+                    failed: Some("It didn't start.".into()),
+                    not_offered: None,
+                },
+                aitvaras_viewmodels::AgentCopy {
+                    agent: ChatAgent::Codex,
+                    current: None,
+                    previous: None,
+                    newest: None,
+                    step: None,
+                    failed: None,
+                    not_offered: Some("Update Codex on this device yourself.".into()),
+                },
+            ],
         },
         Reply::Folder {
             listing: FolderListing {

@@ -12,6 +12,23 @@ expression: replies
     "card": "c"
   },
   {
+    "type": "agentCopies",
+    "copies": [
+      {
+        "agent": "claudeCode",
+        "current": "2.1.400",
+        "previous": "2.1.390",
+        "newest": "2.1.410",
+        "step": "signedIn",
+        "failed": "It didn't start."
+      },
+      {
+        "agent": "codex",
+        "notOffered": "Update Codex on this device yourself."
+      }
+    ]
+  },
+  {
     "type": "folder",
     "listing": {
       "path": "/home/user",

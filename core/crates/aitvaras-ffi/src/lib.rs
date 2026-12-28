@@ -17,7 +17,7 @@ use aitvaras_contain::{Caught, caught, caught_now, lock};
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
-    AccessRow, ActivityListener, ActivitySearch, AgentPick, AgentSource, AgentsListener,
+    AccessRow, ActivityListener, ActivitySearch, AgentCopy, AgentPick, AgentSource, AgentsListener,
     AppDatabase, AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent,
     ChatDraft, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core,
     CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets,
@@ -28,7 +28,7 @@ use aitvaras_viewmodels::{
     NewChatsRunOn, NewMemoryInput, NewProject, OpenError, PairingOffer, ProjectFiles,
     ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
     RemoteDevice, ReturnedMessage, SendTiming, SignInCli, Subscription, TranscriptListener,
-    TurnAction, UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    TurnAction, UpdateTo, UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -893,6 +893,24 @@ impl AitvarasCore {
     pub async fn remove_agent(&self, account: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.remove_agent(&account, None).await })
+            .await
+    }
+
+    /// This device's own copies of the agent CLIs (D37); empty where it
+    /// keeps none. With `look`, their source is asked for its newest
+    /// versions first, at most once a day.
+    pub async fn agent_copies(&self, look: bool) -> Result<Vec<AgentCopy>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { Ok(core.agent_copies(look).await) })
+            .await
+    }
+
+    /// Updates a CLI's own copy on this device, or goes back to the
+    /// version before. Answers once it has started; `agent_copies` says
+    /// how it goes on.
+    pub async fn update_agent(&self, agent: ChatAgent, to: UpdateTo) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.update_agent(agent, to).await })
             .await
     }
 
@@ -2497,6 +2515,20 @@ impl RemoteCore {
     pub async fn remove_web_search(&self) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.remove_web_search().await }).await
+    }
+
+    /// That device's own copies of the agent CLIs.
+    pub async fn agent_copies(&self, look: bool) -> Result<Vec<AgentCopy>, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.agent_copies(look).await }).await
+    }
+
+    /// Asks that device to update a CLI's own copy, or to go back; its
+    /// approval card waits there. Answers with the card's id.
+    pub async fn update_agent(&self, agent: ChatAgent, to: UpdateTo) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.update_agent(agent, to).await })
+            .await
     }
 
     /// Asks that device to sign `cli` in; its approval card waits there.

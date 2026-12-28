@@ -9568,6 +9568,92 @@ public object FfiConverterTypeAgentAccount: FfiConverterRustBuffer<AgentAccount>
 
 
 /**
+ * One CLI's own copy on a device, for its settings page.
+ */
+data class AgentCopy (
+    var `agent`: ChatAgent
+    , 
+    /**
+     * The version of the own copy chats use; `None`: the CLI the user
+     * installed, or none.
+     */
+    var `current`: kotlin.String?
+    , 
+    /**
+     * What "Go back" would switch to.
+     */
+    var `previous`: kotlin.String?
+    , 
+    /**
+     * The official source's newest version, as last asked.
+     */
+    var `newest`: kotlin.String?
+    , 
+    /**
+     * The running update's step.
+     */
+    var `step`: UpdateStep?
+    , 
+    /**
+     * Why the last update changed nothing.
+     */
+    var `failed`: kotlin.String?
+    , 
+    /**
+     * Why Aitvaras keeps no own copy of this CLI here. Nothing else is
+     * set then, and no update is offered.
+     */
+    var `notOffered`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAgentCopy: FfiConverterRustBuffer<AgentCopy> {
+    override fun read(buf: ByteBuffer): AgentCopy {
+        return AgentCopy(
+            FfiConverterTypeChatAgent.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeUpdateStep.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AgentCopy) = (
+            FfiConverterTypeChatAgent.allocationSize(value.`agent`) +
+            FfiConverterOptionalString.allocationSize(value.`current`) +
+            FfiConverterOptionalString.allocationSize(value.`previous`) +
+            FfiConverterOptionalString.allocationSize(value.`newest`) +
+            FfiConverterOptionalTypeUpdateStep.allocationSize(value.`step`) +
+            FfiConverterOptionalString.allocationSize(value.`failed`) +
+            FfiConverterOptionalString.allocationSize(value.`notOffered`)
+    )
+
+    override fun write(value: AgentCopy, buf: ByteBuffer) {
+            FfiConverterTypeChatAgent.write(value.`agent`, buf)
+            FfiConverterOptionalString.write(value.`current`, buf)
+            FfiConverterOptionalString.write(value.`previous`, buf)
+            FfiConverterOptionalString.write(value.`newest`, buf)
+            FfiConverterOptionalTypeUpdateStep.write(value.`step`, buf)
+            FfiConverterOptionalString.write(value.`failed`, buf)
+            FfiConverterOptionalString.write(value.`notOffered`, buf)
+    }
+}
+
+
+
+/**
  * One account's limits. Accounts that reported none are left out.
  */
 data class AgentUsage (
@@ -24265,6 +24351,90 @@ public object FfiConverterTypeTurnPhase: FfiConverterRustBuffer<TurnPhase> {
 
 
 
+/**
+ * Where a running update is.
+ */
+
+enum class UpdateStep {
+    
+    DOWNLOAD,
+    CHECK,
+    STARTS,
+    SIGNED_IN,
+    MODELS,
+    APPROVAL;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeUpdateStep: FfiConverterRustBuffer<UpdateStep> {
+    override fun read(buf: ByteBuffer) = try {
+        UpdateStep.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: UpdateStep) = 4UL
+
+    override fun write(value: UpdateStep, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Which version of a CLI's own copy to make the one in use.
+ */
+
+enum class UpdateTo {
+    
+    /**
+     * The official source's newest, downloaded, checked and tested first.
+     */
+    NEWEST,
+    /**
+     * The one from before the last update ("Go back").
+     */
+    PREVIOUS;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeUpdateTo: FfiConverterRustBuffer<UpdateTo> {
+    override fun read(buf: ByteBuffer) = try {
+        UpdateTo.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: UpdateTo) = 4UL
+
+    override fun write(value: UpdateTo, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 sealed class UsagePatch {
     
     data class Reset(
@@ -26008,6 +26178,38 @@ public object FfiConverterOptionalTypeToolRowState: FfiConverterRustBuffer<ToolR
         } else {
             buf.put(1)
             FfiConverterTypeToolRowState.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeUpdateStep: FfiConverterRustBuffer<UpdateStep?> {
+    override fun read(buf: ByteBuffer): UpdateStep? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeUpdateStep.read(buf)
+    }
+
+    override fun allocationSize(value: UpdateStep?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeUpdateStep.allocationSize(value)
+        }
+    }
+
+    override fun write(value: UpdateStep?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeUpdateStep.write(value, buf)
         }
     }
 }
