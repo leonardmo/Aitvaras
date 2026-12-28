@@ -15,6 +15,7 @@
 mod address;
 mod changes;
 mod clone;
+mod fetch;
 mod forge;
 mod hooks;
 mod worktree;
@@ -34,6 +35,7 @@ pub use clone::{
     CloneError, Contents, Staging, contents, foreign_repository, may_read, origin,
     repository_around,
 };
+pub use fetch::{Import, Moved, fetch};
 pub use forge::{Forge, ForgeKind, PullRequest};
 pub use hooks::{HookPolicy, HooksSnapshot};
 pub use worktree::{Included, MAX_INCLUDED_FILES, WorktreeEntry};

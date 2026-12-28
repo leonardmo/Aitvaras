@@ -1016,6 +1016,10 @@ impl CliLauncher {
     ) -> Result<Launched, LaunchError> {
         let program = self.program(kind)?;
         self.ensure_home(kind, &start)?;
+        // Before anything of the agent runs, which could change it.
+        if let (Some(store), Some(chat)) = (&self.memory, chat) {
+            crate::github::note_remote(store, chat.project, cwd).await;
+        }
         let resumed_codex = kind == AgentKind::Codex && !matches!(&start, SessionStart::New);
         let mut spec = self.spec(cwd, mode, chat, resumed_codex).await;
         let mut answers = None;
@@ -1120,6 +1124,9 @@ impl CliLauncher {
                         ));
                     }
                 }
+            }
+            if connection.is_some() && opens_hosts {
+                spec.instructions.get_or_insert_default().push_str(GITHUB);
             }
             if connection.is_some() && spec.offers_steps(kind) {
                 spec.instructions.get_or_insert_default().push_str(STEPS);
@@ -1254,6 +1261,13 @@ files for it.";
 pub const PAGES: &str = "\n\n\
 To read a web page, call the aitvaras MCP server's tool aitvaras_open_page. It opens any public \
 page; curl and other commands reach only a few hosts.";
+
+/// `gh` finds no login inside the sandbox, so agents asked to leave it for
+/// every look at GitHub (#686). Like [`PAGES`] at every launch.
+pub const GITHUB: &str = "\n\n\
+Inside your commands, gh and git have no login. Where the aitvaras MCP server has them, use \
+aitvaras_github to read pull requests, issues, checks and Actions logs, and aitvaras_git_fetch \
+to update origin's branches.";
 
 /// The step list of an agent without one (`aitvaras_agents::steps`), like
 /// [`PAGES`] at every launch.

@@ -195,6 +195,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0049_agent_limits_seen",
         include_str!("../migrations/0049_agent_limits_seen.sql"),
     ),
+    (
+        "0050_repositories",
+        include_str!("../migrations/0050_repositories.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

@@ -1,0 +1,763 @@
+//! GitHub for agents, through the user's own `gh` and git login (#686).
+//!
+//! Three tools behind the gateway:
+//! - `aitvaras_github` reads pull requests, issues and Actions runs.
+//! - `aitvaras_git_fetch` brings the remote's branches up to date.
+//! - `aitvaras_ask_repository` asks the user for a repository the other two
+//!   don't open by themselves.
+//!
+//! The first two are reads, so no mode asks about them (D14). What they open is
+//! bound instead: the project's own repository, and what the user allowed
+//! in the chat. "Own" is never the agent's word. The remote stands in the
+//! repository's settings, which an agent may have written, so Aitvaras notes
+//! it before the first agent runs in the project ([`note_remote`]) and
+//! compares.
+
+mod gh;
+mod read;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use aitvaras_model::{
+    ASK_REPOSITORY_TOOL, ChatId, GIT_FETCH_TOOL, GITHUB_TOOL, Mode, ProjectId, RESULT_NOTE, Risk,
+    Screening, Tool, ToolDefinition, ToolError, ToolOutput,
+};
+use aitvaras_store::{Store, StoreError, repositories, restricted};
+use aitvaras_tools::network::Commands;
+use aitvaras_tools::{AitvarasTool, CallState, LaunchContext};
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+use crate::git::{self, Git, Import, RepoAddress};
+pub use gh::{Gh, Refused, Repository};
+use read::{Ask, Reader};
+
+/// How much of an answer one call returns, in bytes: what both CLIs keep.
+const PART: usize = 36_000;
+/// How long a repository's name on GitHub counts as checked.
+const NAME_CHECKED: Duration = Duration::from_secs(300);
+
+/// Notes the project's remote, once, before an agent runs in `folder`.
+pub(crate) async fn note_remote(store: &Store, project: ProjectId, folder: &Path) {
+    let noted = store.read(move |conn| repositories::remote(conn, project));
+    if project == ProjectId::GENERAL || !matches!(noted, Ok(None)) {
+        return;
+    }
+    let address = git::origin(folder).await.map(|address| address.to_string());
+    let note = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+        repositories::note(ctx, project, address.as_deref().unwrap_or_default())
+    };
+    // Without a note the user is asked, so nothing is lost.
+    let _ = store.write(note).await;
+}
+
+/// Whether two addresses lead to the same repository, in ways that are both
+/// safe: over HTTPS or SSH, on the same host and port.
+fn same(a: &RepoAddress, b: &RepoAddress) -> bool {
+    if a == b {
+        return true;
+    }
+    let place = |address: &RepoAddress| match url::Url::parse(address.as_str()) {
+        Ok(url) if matches!(url.scheme(), "https" | "ssh") => {
+            Some((url.port(), url.path().to_owned()))
+        }
+        Ok(_) => None,
+        Err(_) => Some((None, address.as_str().split_once(':')?.1.to_owned())),
+    };
+    let tidy = |(port, path): (Option<u16>, String)| {
+        let path = path.trim_matches('/');
+        (port, path.strip_suffix(".git").unwrap_or(path).to_owned())
+    };
+    let (Some(one), Some(other)) = (place(a).map(tidy), place(b).map(tidy)) else {
+        return false;
+    };
+    one.0 == other.0
+        && match (Repository::at(a), Repository::at(b)) {
+            // GitHub ignores the case.
+            (Some(a), Some(b)) => a == b,
+            _ => a.host().eq_ignore_ascii_case(b.host()) && one.1 == other.1,
+        }
+}
+
+fn failed(why: impl Into<String>) -> ToolError {
+    ToolError::Failed(why.into())
+}
+
+fn store_failed(_: StoreError) -> ToolError {
+    failed("Aitvaras can't read its own settings right now.")
+}
+
+/// What the tools of all launches share.
+struct Shared {
+    store: Store,
+    git: Arc<Git>,
+    gh: Mutex<Gh>,
+    names: Mutex<HashMap<Repository, Instant>>,
+}
+
+/// The tools, for [`aitvaras_tools::Gateway::add_tool`].
+#[derive(Clone)]
+pub struct GitHubTools(Arc<Shared>);
+
+impl std::fmt::Debug for GitHubTools {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GitHubTools")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Read,
+    Fetch,
+    Ask,
+}
+
+#[derive(Debug)]
+struct Offer {
+    tools: GitHubTools,
+    kind: Kind,
+}
+
+impl GitHubTools {
+    pub fn new(store: Store, git: Arc<Git>) -> Self {
+        GitHubTools(Arc::new(Shared {
+            store,
+            git,
+            gh: Mutex::default(),
+            names: Mutex::default(),
+        }))
+    }
+
+    /// Another `gh`, for tests.
+    pub fn with_gh(self, gh: Gh) -> Self {
+        *self.0.gh.lock().unwrap_or_else(PoisonError::into_inner) = gh;
+        self
+    }
+
+    pub fn all(&self) -> Vec<Arc<dyn AitvarasTool>> {
+        [Kind::Read, Kind::Fetch, Kind::Ask]
+            .into_iter()
+            .map(|kind| {
+                let tools = self.clone();
+                Arc::new(Offer { tools, kind }) as Arc<dyn AitvarasTool>
+            })
+            .collect()
+    }
+}
+
+impl AitvarasTool for Offer {
+    fn for_launch(&self, launch: &LaunchContext) -> Option<Arc<dyn Tool>> {
+        let chat = launch.chat?;
+        let project = launch.project.filter(|p| *p != ProjectId::GENERAL)?;
+        // Not for one that only reads its project (Lockdown, background jobs).
+        let commands = launch.writing()?;
+        let shared = self.tools.0.clone();
+        // A search names what the chat is about, like one on the web.
+        let mark = shared
+            .store
+            .read(|conn| restricted::mark(conn, chat))
+            .ok()?;
+        if !restricted::may_browse(mark) {
+            return None;
+        }
+        let call = Call {
+            shared,
+            chat,
+            project,
+            folder: launch.cwd.clone(),
+            state: launch.state.clone(),
+            commands,
+        };
+        Some(match self.kind {
+            Kind::Read => Arc::new(ReadTool(call, read_definition())),
+            Kind::Fetch => Arc::new(FetchTool(call, fetch_definition())),
+            Kind::Ask => Arc::new(AskTool(call, ask_definition())),
+        })
+    }
+}
+
+/// One launch's view.
+struct Call {
+    shared: Arc<Shared>,
+    chat: ChatId,
+    project: ProjectId,
+    folder: PathBuf,
+    state: watch::Receiver<CallState>,
+    commands: Commands,
+}
+
+impl std::fmt::Debug for Call {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Call")
+            .field("chat", &self.chat)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Call {
+    fn full_access(&self) -> bool {
+        self.state.borrow().mode == Mode::FullAccess
+    }
+
+    /// The project's own remote: the one in the repository's settings, if it
+    /// is the one Aitvaras knows. The error is for the agent.
+    async fn own_remote(&self) -> Result<RepoAddress, ToolError> {
+        let now = git::origin(&self.folder).await.ok_or_else(|| {
+            failed("The project's repository has no remote called origin that Aitvaras can use.")
+        })?;
+        let project = self.project;
+        let known = self
+            .shared
+            .store
+            .read(move |conn| repositories::remote(conn, project))
+            .map_err(store_failed)?
+            .and_then(|known| RepoAddress::parse(&known));
+        if known.is_some_and(|known| same(&known, &now)) || self.full_access() {
+            return Ok(now);
+        }
+        Err(failed(format!(
+            "The project's remote is {now} now, which the user hasn't confirmed. If the task \
+             needs it, ask them with {ASK_REPOSITORY_TOOL} and this address as `repository`."
+        )))
+    }
+
+    /// The repository to read: `named` if the user allowed it, or the own one.
+    async fn repository(&self, named: &Value) -> Result<Repository, ToolError> {
+        let own = self.own_remote().await;
+        if named.is_null() {
+            return Repository::at(&own?).ok_or_else(|| {
+                failed(
+                    "The project's remote isn't on GitHub, and Aitvaras reads only GitHub so far.",
+                )
+            });
+        }
+        let named = named.as_str().and_then(Repository::parse).ok_or_else(|| {
+            ToolError::InvalidInput("`repository` must be owner/name on GitHub.".into())
+        })?;
+        if own.is_ok_and(|own| Repository::at(&own).as_ref() == Some(&named)) || self.full_access()
+        {
+            return Ok(named);
+        }
+        let (chat, name) = (self.chat, named.to_string());
+        let allowed = self
+            .shared
+            .store
+            .read(move |conn| repositories::is_allowed(conn, chat, &name))
+            .map_err(store_failed)?;
+        if allowed {
+            return Ok(named);
+        }
+        Err(failed(format!(
+            "The user hasn't allowed {named} in this chat. If the task needs it, ask them with \
+             {ASK_REPOSITORY_TOOL}."
+        )))
+    }
+
+    async fn read(&self, input: &Value) -> Result<String, ToolError> {
+        let ask = Ask::parse(input).map_err(ToolError::InvalidInput)?;
+        let start = match &input["start"] {
+            Value::Null => None,
+            start => Some(
+                start
+                    .as_u64()
+                    .and_then(|start| usize::try_from(start).ok())
+                    .ok_or_else(|| ToolError::InvalidInput("`start` must be a number.".into()))?,
+            ),
+        };
+        let repository = self.repository(&input["repository"]).await?;
+        let gh = {
+            let gh = self
+                .shared
+                .gh
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            gh.clone()
+        };
+        let reader = Reader {
+            gh: &gh,
+            folder: &self.folder,
+            repository: &repository,
+        };
+        let refused = |refused: Refused| failed(refused.words());
+        self.check_name(&reader).await?;
+        let text = reader.read(&ask).await.map_err(refused)?;
+        Ok(answer(
+            &repository,
+            &clean(&text),
+            start,
+            ask.starts_at_end(),
+        ))
+    }
+
+    /// GitHub leads an old name on to the repository's new one, which may be
+    /// anybody's.
+    async fn check_name(&self, reader: &Reader<'_>) -> Result<(), ToolError> {
+        let names = || {
+            self.shared
+                .names
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        let checked = names().get(reader.repository).copied();
+        if checked.is_some_and(|at| at.elapsed() < NAME_CHECKED) {
+            return Ok(());
+        }
+        let now = reader
+            .name_now()
+            .await
+            .map_err(|error| failed(error.words()))?;
+        if !now.eq_ignore_ascii_case(&reader.repository.full_name()) {
+            return Err(failed(match Repository::parse(&now) {
+                Some(_) => format!(
+                    "{} is now {now} on GitHub. Ask the user to change the project's remote, or \
+                     ask for the new name with {ASK_REPOSITORY_TOOL}.",
+                    reader.repository.full_name()
+                ),
+                None => "GitHub's answer can't be read.".to_owned(),
+            }));
+        }
+        names().insert(reader.repository.clone(), Instant::now());
+        Ok(())
+    }
+
+    async fn fetch(&self) -> Result<String, ToolError> {
+        let address = self.own_remote().await?;
+        let import = Import {
+            sandbox: self.commands.sandbox.clone(),
+            env: self.commands.env.clone(),
+        };
+        let moved = git::fetch(&self.shared.git, &self.folder, &address, import)
+            .await
+            .map_err(|error| failed(redact(&format!("Nothing was fetched: {error}."))))?;
+        if moved.is_empty() {
+            return Ok("The remote's branches were up to date.".into());
+        }
+        let short = |id: &str| id.get(..12).unwrap_or(id).to_owned();
+        let mut out = format!("{RESULT_NOTE}\n\nThese branches of origin moved:");
+        for branch in moved.iter().take(200) {
+            let from = branch.from.as_deref().map_or("new".to_owned(), short);
+            out.push_str(&format!(
+                "\norigin/{}: {from} -> {}",
+                branch.branch,
+                short(&branch.to)
+            ));
+        }
+        if moved.len() > 200 {
+            out.push_str(&format!("\nand {} more", moved.len() - 200));
+        }
+        Ok(clean(&out))
+    }
+
+    /// The user said yes to `text` on a card, or Full access did.
+    async fn allow(&self, text: &str) -> Result<String, ToolError> {
+        let asked = Asked::parse(text).map_err(ToolError::InvalidInput)?;
+        // Nobody read a card, so nothing stays allowed after it.
+        if self.full_access() {
+            return Ok("Allowed while the chat has Full access.".into());
+        }
+        // The card named this address: only if the remote is still the same
+        // one is it the project's.
+        let own = match &asked.address {
+            Some(address) => git::origin(&self.folder)
+                .await
+                .filter(|now| same(address, now)),
+            None => None,
+        };
+        let (chat, project) = (self.chat, self.project);
+        let name = asked.repository.map(|repository| repository.to_string());
+        if own.is_none() && name.is_none() {
+            return Err(failed("This isn't the project's remote any more."));
+        }
+        let remote = own.map(|own| own.to_string());
+        let is_own = remote.is_some();
+        self.shared
+            .store
+            .write(move |ctx| {
+                if let Some(remote) = &remote {
+                    repositories::confirm(ctx, project, remote)?;
+                }
+                match &name {
+                    Some(name) => repositories::allow(ctx, chat, name),
+                    None => Ok(()),
+                }
+            })
+            .await
+            .map_err(store_failed)?;
+        Ok(if is_own {
+            "Allowed, and confirmed as the project's remote.".into()
+        } else {
+            "Allowed in this chat.".into()
+        })
+    }
+}
+
+/// A repository an agent asks for.
+struct Asked {
+    /// Where `text` was a whole address, which may be the project's remote.
+    address: Option<RepoAddress>,
+    repository: Option<Repository>,
+}
+
+impl Asked {
+    fn parse(text: &str) -> Result<Self, String> {
+        let repository = Repository::parse(text);
+        let address = RepoAddress::parse(text);
+        if repository.is_none() && address.is_none() {
+            return Err(
+                "`repository` must be owner/name on GitHub, or the address of the \
+                        project's remote."
+                    .into(),
+            );
+        }
+        Ok(Asked {
+            address,
+            repository,
+        })
+    }
+
+    /// What the card names.
+    fn shown(&self) -> String {
+        match (&self.address, &self.repository) {
+            (Some(address), _) => address.to_string(),
+            (None, Some(repository)) => repository.to_string(),
+            (None, None) => String::new(),
+        }
+    }
+}
+
+/// The note that this is data (D19), then the part that was asked for.
+fn answer(repository: &Repository, text: &str, start: Option<usize>, from_end: bool) -> String {
+    let length = text.len();
+    let start = start.unwrap_or(if from_end {
+        length.saturating_sub(PART)
+    } else {
+        0
+    });
+    let start = text.floor_char_boundary(start);
+    let end = text.floor_char_boundary(start.saturating_add(PART));
+    let mut out = format!("{RESULT_NOTE}\nFrom {repository}:\n\n");
+    if start > 0 && start < length {
+        out.push_str(&format!(
+            "[Starts at {start} of {length}. Call again with a smaller \"start\" for what is before.]\n\n"
+        ));
+    }
+    match &text[start..end] {
+        "" => out.push_str("[Nothing here.]"),
+        part => out.push_str(part),
+    }
+    if end < length {
+        out.push_str(&format!(
+            "\n\n[Part {start} to {end} of {length}. For more, call again with \"start\": {end}.]"
+        ));
+    }
+    out
+}
+
+/// No control characters, which could hide text, and no tokens.
+fn clean(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect();
+    redact(&text)
+}
+
+/// `text` without GitHub tokens: somebody may have pasted one, or a program
+/// printed it. A token starts with `gh`, a letter for its kind and `_`, or with
+/// `github_`, and has a long part without `_`, which names in code don't.
+fn redact(text: &str) -> String {
+    const REMOVED: &str = "[token removed]";
+    let in_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let has_run = |rest: &str| rest.split('_').any(|part| part.len() >= 20);
+    let is_token = |word: &str| {
+        let short = word.strip_prefix("gh").and_then(|rest| {
+            let rest = rest.strip_prefix(['p', 'o', 'u', 's', 'r'])?;
+            rest.strip_prefix('_')
+        });
+        short.is_some_and(has_run) || word.strip_prefix("github_").is_some_and(has_run)
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(in_word) {
+        let tail = &rest[at..];
+        let word = &tail[..tail.find(|c| !in_word(c)).unwrap_or(tail.len())];
+        out.push_str(&rest[..at]);
+        // Also behind something else, as in `x_gho_…`.
+        let mut starts = word.match_indices("gh").map(|(at, _)| at);
+        match starts.find(|start| is_token(&word[*start..])) {
+            Some(start) => {
+                out.push_str(&word[..start]);
+                out.push_str(REMOVED);
+            }
+            None => out.push_str(word),
+        }
+        rest = &tail[word.len()..];
+        if out.ends_with(REMOVED) {
+            // Some kinds go on after a dot or a dash.
+            rest = rest.trim_start_matches(|c| in_word(c) || matches!(c, '.' | '-'));
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn definition(
+    name: &str,
+    title: &str,
+    description: &str,
+    risk: Risk,
+    input: Value,
+) -> ToolDefinition {
+    ToolDefinition {
+        name: name.into(),
+        title: title.into(),
+        description: description.into(),
+        risk,
+        input_schema: input,
+        annotations: None,
+        always_asks: false,
+    }
+}
+
+fn read_definition() -> ToolDefinition {
+    definition(
+        GITHUB_TOOL,
+        "Read GitHub",
+        "Reads the project's repository on GitHub with the user's login: pull requests (with \
+         description, reviews and comments), their changes and checks, issues with comments, \
+         Actions runs and their logs. Use it instead of the gh command, which isn't signed in \
+         inside the sandbox. It only reads.",
+        Risk::Read,
+        json!({
+            "type": "object",
+            "properties": {
+                "what": {
+                    "type": "string",
+                    "enum": read::WHAT,
+                    "description": "pull_requests, issues and runs are lists. pull_request, diff, \
+                                    checks and issue take that number, run a run's, log a job's \
+                                    (checks and run name the jobs). search looks for `text` in \
+                                    issues and pull requests."
+                },
+                "number": { "type": "integer", "minimum": 1 },
+                "state": { "type": "string", "enum": ["open", "closed", "all"] },
+                "text": { "type": "string", "description": "Plain words to search for" },
+                "page": { "type": "integer", "minimum": 1, "description": "Of a list" },
+                "start": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "For a long answer: where to continue, as the last one said"
+                },
+                "repository": {
+                    "type": "string",
+                    "description": "owner/name of another repository, which the user must allow \
+                                    first. Leave it out for the project's own."
+                }
+            },
+            "required": ["what"]
+        }),
+    )
+}
+
+fn fetch_definition() -> ToolDefinition {
+    definition(
+        GIT_FETCH_TOOL,
+        "Fetch from the remote",
+        "Fetches the branches of the project's remote with the user's login, like `git fetch \
+         origin`. It updates origin/… only: no branch of the project, no file, no tag.",
+        Risk::Read,
+        json!({ "type": "object", "properties": {} }),
+    )
+}
+
+fn ask_definition() -> ToolDefinition {
+    definition(
+        ASK_REPOSITORY_TOOL,
+        "Read a repository",
+        "Asks the user to let this chat read another repository on GitHub with their login, or \
+         to confirm the project's remote after it changed. Only when the task needs it.",
+        Risk::Confirmable,
+        json!({
+            "type": "object",
+            "properties": {
+                "repository": {
+                    "type": "string",
+                    "description": "owner/name on GitHub, or the remote's address"
+                }
+            },
+            "required": ["repository"]
+        }),
+    )
+}
+
+#[derive(Debug)]
+struct ReadTool(Call, ToolDefinition);
+
+#[async_trait]
+impl Tool for ReadTool {
+    fn definition(&self) -> &ToolDefinition {
+        &self.1
+    }
+
+    fn describe(&self, input: &Value) -> String {
+        Ask::parse(input).map_or_else(|_| self.1.title.clone(), |ask| ask.describe())
+    }
+
+    async fn run(&self, input: Value) -> Result<ToolOutput, ToolError> {
+        let summary = self.0.read(&input).await?;
+        Ok(ToolOutput {
+            summary,
+            detail: None,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct FetchTool(Call, ToolDefinition);
+
+#[async_trait]
+impl Tool for FetchTool {
+    fn definition(&self) -> &ToolDefinition {
+        &self.1
+    }
+
+    fn describe(&self, _input: &Value) -> String {
+        self.1.title.clone()
+    }
+
+    async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
+        let summary = self.0.fetch().await?;
+        Ok(ToolOutput {
+            summary,
+            detail: None,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct AskTool(Call, ToolDefinition);
+
+#[async_trait]
+impl Tool for AskTool {
+    fn definition(&self) -> &ToolDefinition {
+        &self.1
+    }
+
+    fn describe(&self, input: &Value) -> String {
+        match Asked::parse(input["repository"].as_str().unwrap_or_default()) {
+            Ok(asked) => format!("Read {} with your GitHub login in this chat", asked.shown()),
+            Err(_) => self.1.title.clone(),
+        }
+    }
+
+    fn screen(&self, input: &Value) -> Screening {
+        match Asked::parse(input["repository"].as_str().unwrap_or_default()) {
+            Ok(_) => Screening::Usual,
+            Err(why) => Screening::Refused(why),
+        }
+    }
+
+    /// The answer is for one repository in one chat.
+    fn remembers(&self) -> bool {
+        false
+    }
+
+    async fn run(&self, input: Value) -> Result<ToolOutput, ToolError> {
+        let text = input["repository"].as_str().unwrap_or_default();
+        let summary = self.0.allow(text).await?;
+        Ok(ToolOutput {
+            summary,
+            detail: None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOST: &str = "github.com";
+
+    fn address(text: &str) -> RepoAddress {
+        RepoAddress::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_remote_is_the_same_only_where_it_leads_to_the_same_place() {
+        let known = "https://github.com/alex/site.git";
+        for (known, now, is) in [
+            (known, &format!("git@{HOST}:Alex/Site"), true),
+            (known, "https://github.com/alex/site", true),
+            (known, "https://github.com/alex/other", false),
+            (known, "https://github.example.com/alex/site", false),
+            // Anyone on the way could change what arrives.
+            (known, "http://github.com/alex/site.git", false),
+            (known, "git://github.com/alex/site.git", false),
+            (
+                known,
+                &format!("ssh://git@{HOST}:2222/alex/site.git"),
+                false,
+            ),
+            (
+                "https://git.example.org/a/b",
+                "git@git.example.org:a/b.git",
+                true,
+            ),
+            (
+                "https://git.example.org/a/b",
+                "https://git.example.org/A/b",
+                false,
+            ),
+            (
+                "https://git.example.org/a/b",
+                "https://git.example.org:8443/a/b",
+                false,
+            ),
+            (
+                "https://git.example.org/a/b",
+                "http://git.example.org/a/b",
+                false,
+            ),
+            (
+                "http://git.example.org/a/b",
+                "http://git.example.org/a/b",
+                true,
+            ),
+        ] {
+            assert_eq!(same(&address(known), &address(now)), is, "{known} {now}");
+        }
+    }
+
+    #[test]
+    fn tokens_and_control_characters_go() {
+        let long = "aB3".repeat(15);
+        for kind in ['p', 'o', 'u', 's', 'r'] {
+            let text = clean(&format!("a x_gh{kind}_{long} b\u{1b}[8m \u{0}ä gh{kind}_x"));
+            assert_eq!(text, format!("a x_[token removed] b[8m ä gh{kind}_x"));
+        }
+        assert_eq!(clean(&format!("=github_{long};")), "=[token removed];");
+        let more = format!("ghs_12_{long}.{long}-x {long}");
+        assert_eq!(clean(&more), format!("[token removed] {long}"));
+        let fine = "github_actions_workflow_configuration right_click_context_menu laughs_at_it";
+        assert_eq!(clean(fine), fine);
+    }
+
+    #[test]
+    fn a_long_answer_comes_in_parts() {
+        let repository = Repository::parse("alex/site").unwrap();
+        let text = "ä1".repeat(PART);
+        let first = answer(&repository, &text, None, false);
+        assert!(first.starts_with(RESULT_NOTE));
+        assert!(first.ends_with("call again with \"start\": 36000.]"));
+        assert!(first.len() < 38_000);
+        let last = answer(&repository, &text, None, true);
+        assert!(last.contains(&format!("of {}. Call again with a smaller", text.len())));
+        assert!(last.ends_with("ä1"));
+        assert!(answer(&repository, &text, Some(usize::MAX), false).contains("Nothing here"));
+        assert!(answer(&repository, &text, Some(1), false).contains("ä1"));
+    }
+}

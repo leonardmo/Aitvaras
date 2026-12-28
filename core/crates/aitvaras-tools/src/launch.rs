@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 
 use aitvaras_agents::launch::LaunchSpec;
-use aitvaras_agents::sandbox::may_leave_sandbox;
+use aitvaras_agents::sandbox::{leaves_sandbox, may_leave_sandbox};
 use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::restricted::Reach;
 use base64::Engine as _;
@@ -70,6 +70,8 @@ pub struct LaunchContext {
     /// How `run_with_hosts` runs its commands; `None` for a launch without
     /// the tool.
     commands: Option<crate::network::Commands>,
+    /// The launch runs without a sandbox (Full access in the user's chat).
+    unsandboxed: bool,
     pub(crate) title_input: Option<String>,
     /// The agent has Aitvaras's step list (`steps.rs`).
     pub(crate) steps: bool,
@@ -107,6 +109,7 @@ impl LaunchContext {
             state,
             may_leave_sandbox: may_leave_sandbox(spec),
             commands: None,
+            unsandboxed: leaves_sandbox(spec),
             title_input: None,
             steps: false,
             subchat: false,
@@ -117,6 +120,22 @@ impl LaunchContext {
                 web: spec.web,
             },
         }
+    }
+
+    /// How Aitvaras runs a command of its own that writes where this launch
+    /// may; `None` for one that writes nowhere (Lockdown, background jobs).
+    pub fn writing(&self) -> Option<crate::network::Commands> {
+        self.commands.clone().or_else(|| {
+            self.unsandboxed.then(|| crate::network::Commands {
+                sandbox: aitvaras_agents::sandbox::SandboxSpec {
+                    policy: aitvaras_sandbox::Policy::new(),
+                    hosts: Default::default(),
+                    env: Vec::new(),
+                    gateway: None,
+                },
+                env: crate::outside::passed_env(std::env::vars()),
+            })
+        })
     }
 
     /// Gives the launch `run_with_hosts` (D31), unless it never leaves its
