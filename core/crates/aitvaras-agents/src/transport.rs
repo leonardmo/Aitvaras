@@ -105,11 +105,16 @@ const COMMAND_ENV_FILE: &str = "CLAUDE_ENV_FILE";
 /// Codex's own flag that applies the patch in the next argument.
 const APPLY_PATCH_FLAG: &str = "--codex-run-as-apply-patch";
 
+/// Where zsh writes here-documents, as the start of a file name. It doesn't
+/// look at `TMPDIR`, and its own `/tmp/zsh` is outside the sandbox.
+const ZSH_TEMP: &str = "TMPPREFIX";
+
 /// Variables the sandbox sets itself; the launch's own values are dropped.
 const SANDBOX_ENV: &[&str] = &[
     "TMPDIR",
     "TMP",
     "TEMP",
+    ZSH_TEMP,
     "CLAUDE_CODE_TMPDIR",
     COMMAND_ENV_FILE,
     PROXY_ENV,
@@ -291,6 +296,7 @@ fn set_temp(env: &mut Vec<(String, String)>, dir: &Path) {
     for key in ["TMP", "TEMP", "CLAUDE_CODE_TMPDIR"] {
         env.push((key.to_owned(), dir.display().to_string()));
     }
+    env.push((ZSH_TEMP.to_owned(), format!("{}/zsh", dir.display())));
 }
 
 /// Where curl finds the certificate authorities it trusts.
