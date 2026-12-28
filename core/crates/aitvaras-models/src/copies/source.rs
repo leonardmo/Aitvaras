@@ -54,7 +54,10 @@ const MAX_VERSION: usize = 64;
 const MAX_MANIFEST: usize = 16 * 1024;
 
 pub(super) fn unreached(error: DownloadError) -> UpdateError {
-    UpdateError::Source(error.to_string())
+    match error {
+        DownloadError::Interrupted => UpdateError::NoAnswer,
+        other => UpdateError::Source(other.to_string()),
+    }
 }
 
 /// Anthropic's release folder for Claude Code.

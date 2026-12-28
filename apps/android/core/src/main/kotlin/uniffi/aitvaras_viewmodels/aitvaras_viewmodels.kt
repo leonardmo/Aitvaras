@@ -9604,6 +9604,21 @@ data class AgentCopy (
      * set then, and no update is offered.
      */
     var `notOffered`: kotlin.String?
+    , 
+    /**
+     * `failed` is about going back, not about an update.
+     */
+    var `backFailed`: kotlin.Boolean = false 
+    , 
+    /**
+     * How many CLIs still run another version than the own copy in use.
+     */
+    var `others`: kotlin.UInt = 0u 
+    , 
+    /**
+     * The source didn't answer when it was last asked.
+     */
+    var `unanswered`: kotlin.Boolean = false 
     
 ){
     
@@ -9627,6 +9642,9 @@ public object FfiConverterTypeAgentCopy: FfiConverterRustBuffer<AgentCopy> {
             FfiConverterOptionalTypeUpdateStep.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -9637,7 +9655,10 @@ public object FfiConverterTypeAgentCopy: FfiConverterRustBuffer<AgentCopy> {
             FfiConverterOptionalString.allocationSize(value.`newest`) +
             FfiConverterOptionalTypeUpdateStep.allocationSize(value.`step`) +
             FfiConverterOptionalString.allocationSize(value.`failed`) +
-            FfiConverterOptionalString.allocationSize(value.`notOffered`)
+            FfiConverterOptionalString.allocationSize(value.`notOffered`) +
+            FfiConverterBoolean.allocationSize(value.`backFailed`) +
+            FfiConverterUInt.allocationSize(value.`others`) +
+            FfiConverterBoolean.allocationSize(value.`unanswered`)
     )
 
     override fun write(value: AgentCopy, buf: ByteBuffer) {
@@ -9648,6 +9669,124 @@ public object FfiConverterTypeAgentCopy: FfiConverterRustBuffer<AgentCopy> {
             FfiConverterOptionalTypeUpdateStep.write(value.`step`, buf)
             FfiConverterOptionalString.write(value.`failed`, buf)
             FfiConverterOptionalString.write(value.`notOffered`, buf)
+            FfiConverterBoolean.write(value.`backFailed`, buf)
+            FfiConverterUInt.write(value.`others`, buf)
+            FfiConverterBoolean.write(value.`unanswered`, buf)
+    }
+}
+
+
+
+/**
+ * One CLI on a device.
+ */
+data class AgentProgram (
+    var `agent`: ChatAgent
+    , 
+    var `title`: kotlin.String
+    , 
+    /**
+     * The version in use and whose it is.
+     */
+    var `line`: kotlin.String
+    , 
+    /**
+     * How its update stands.
+     */
+    var `status`: kotlin.String?
+    , 
+    /**
+     * An update runs.
+     */
+    var `working`: kotlin.Boolean
+    , 
+    /**
+     * The status says what went wrong.
+     */
+    var `failed`: kotlin.Boolean
+    , 
+    /**
+     * The button that gets the newest version: "Update", "Try Again" or
+     * "Install".
+     */
+    var `update`: kotlin.String?
+    , 
+    /**
+     * The version before: "Go Back to 2.0.0".
+     */
+    var `goBack`: kotlin.String?
+    , 
+    /**
+     * The card that waits for the user's yes to an update.
+     */
+    var `card`: kotlin.String?
+    , 
+    /**
+     * It has an account there, so it is a row of the page. Without one it
+     * is only in Add Agent….
+     */
+    var `setUp`: kotlin.Boolean
+    , 
+    /**
+     * It isn't there at all.
+     */
+    var `missing`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAgentProgram: FfiConverterRustBuffer<AgentProgram> {
+    override fun read(buf: ByteBuffer): AgentProgram {
+        return AgentProgram(
+            FfiConverterTypeChatAgent.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AgentProgram) = (
+            FfiConverterTypeChatAgent.allocationSize(value.`agent`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`line`) +
+            FfiConverterOptionalString.allocationSize(value.`status`) +
+            FfiConverterBoolean.allocationSize(value.`working`) +
+            FfiConverterBoolean.allocationSize(value.`failed`) +
+            FfiConverterOptionalString.allocationSize(value.`update`) +
+            FfiConverterOptionalString.allocationSize(value.`goBack`) +
+            FfiConverterOptionalString.allocationSize(value.`card`) +
+            FfiConverterBoolean.allocationSize(value.`setUp`) +
+            FfiConverterBoolean.allocationSize(value.`missing`)
+    )
+
+    override fun write(value: AgentProgram, buf: ByteBuffer) {
+            FfiConverterTypeChatAgent.write(value.`agent`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`line`, buf)
+            FfiConverterOptionalString.write(value.`status`, buf)
+            FfiConverterBoolean.write(value.`working`, buf)
+            FfiConverterBoolean.write(value.`failed`, buf)
+            FfiConverterOptionalString.write(value.`update`, buf)
+            FfiConverterOptionalString.write(value.`goBack`, buf)
+            FfiConverterOptionalString.write(value.`card`, buf)
+            FfiConverterBoolean.write(value.`setUp`, buf)
+            FfiConverterBoolean.write(value.`missing`, buf)
     }
 }
 
@@ -9725,6 +9864,11 @@ data class AgentsView (
      * What runs local models here.
      */
     var `pi`: BundledPi?
+    , 
+    /**
+     * Which version of each CLI chats run, and its updates.
+     */
+    var `programs`: List<AgentProgram>
     
 ){
     
@@ -9745,6 +9889,7 @@ public object FfiConverterTypeAgentsView: FfiConverterRustBuffer<AgentsView> {
             FfiConverterSequenceTypeCliRow.read(buf),
             FfiConverterSequenceTypeLoginRow.read(buf),
             FfiConverterOptionalTypeBundledPi.read(buf),
+            FfiConverterSequenceTypeAgentProgram.read(buf),
         )
     }
 
@@ -9752,7 +9897,8 @@ public object FfiConverterTypeAgentsView: FfiConverterRustBuffer<AgentsView> {
             FfiConverterSequenceTypeAgentAccount.allocationSize(value.`accounts`) +
             FfiConverterSequenceTypeCliRow.allocationSize(value.`clis`) +
             FfiConverterSequenceTypeLoginRow.allocationSize(value.`logins`) +
-            FfiConverterOptionalTypeBundledPi.allocationSize(value.`pi`)
+            FfiConverterOptionalTypeBundledPi.allocationSize(value.`pi`) +
+            FfiConverterSequenceTypeAgentProgram.allocationSize(value.`programs`)
     )
 
     override fun write(value: AgentsView, buf: ByteBuffer) {
@@ -9760,6 +9906,7 @@ public object FfiConverterTypeAgentsView: FfiConverterRustBuffer<AgentsView> {
             FfiConverterSequenceTypeCliRow.write(value.`clis`, buf)
             FfiConverterSequenceTypeLoginRow.write(value.`logins`, buf)
             FfiConverterOptionalTypeBundledPi.write(value.`pi`, buf)
+            FfiConverterSequenceTypeAgentProgram.write(value.`programs`, buf)
     }
 }
 
@@ -11137,6 +11284,13 @@ data class DeviceDetails (
      * Its search service. An older peer has none to set up.
      */
     var `webSearch`: WebSearchView? = null 
+    , 
+    /**
+     * Which version of each CLI its chats run, and their updates. An older
+     * peer sends none; the device looking fills in that Aitvaras there
+     * has to be updated first.
+     */
+    var `programs`: List<AgentProgram>? = null 
     
 ){
     
@@ -11167,6 +11321,7 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterOptionalTypeBundledPi.read(buf),
             FfiConverterSequenceTypeModelServerRow.read(buf),
             FfiConverterOptionalTypeWebSearchView.read(buf),
+            FfiConverterOptionalSequenceTypeAgentProgram.read(buf),
         )
     }
 
@@ -11184,7 +11339,8 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterOptionalTypeNetworkView.allocationSize(value.`network`) +
             FfiConverterOptionalTypeBundledPi.allocationSize(value.`pi`) +
             FfiConverterSequenceTypeModelServerRow.allocationSize(value.`modelServers`) +
-            FfiConverterOptionalTypeWebSearchView.allocationSize(value.`webSearch`)
+            FfiConverterOptionalTypeWebSearchView.allocationSize(value.`webSearch`) +
+            FfiConverterOptionalSequenceTypeAgentProgram.allocationSize(value.`programs`)
     )
 
     override fun write(value: DeviceDetails, buf: ByteBuffer) {
@@ -11202,6 +11358,7 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterOptionalTypeBundledPi.write(value.`pi`, buf)
             FfiConverterSequenceTypeModelServerRow.write(value.`modelServers`, buf)
             FfiConverterOptionalTypeWebSearchView.write(value.`webSearch`, buf)
+            FfiConverterOptionalSequenceTypeAgentProgram.write(value.`programs`, buf)
     }
 }
 
@@ -26255,6 +26412,38 @@ public object FfiConverterOptionalTypeUpdateStep: FfiConverterRustBuffer<UpdateS
 /**
  * @suppress
  */
+public object FfiConverterOptionalSequenceTypeAgentProgram: FfiConverterRustBuffer<List<AgentProgram>?> {
+    override fun read(buf: ByteBuffer): List<AgentProgram>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceTypeAgentProgram.read(buf)
+    }
+
+    override fun allocationSize(value: List<AgentProgram>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceTypeAgentProgram.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<AgentProgram>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceTypeAgentProgram.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalSequenceTypeModelServerRow: FfiConverterRustBuffer<List<ModelServerRow>?> {
     override fun read(buf: ByteBuffer): List<ModelServerRow>? {
         if (buf.get().toInt() == 0) {
@@ -26557,6 +26746,34 @@ public object FfiConverterSequenceTypeAgentAccount: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeAgentAccount.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeAgentProgram: FfiConverterRustBuffer<List<AgentProgram>> {
+    override fun read(buf: ByteBuffer): List<AgentProgram> {
+        val len = buf.getInt()
+        return List<AgentProgram>(len) {
+            FfiConverterTypeAgentProgram.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<AgentProgram>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeAgentProgram.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<AgentProgram>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeAgentProgram.write(it, buf)
         }
     }
 }

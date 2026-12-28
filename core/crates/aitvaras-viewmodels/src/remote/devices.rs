@@ -189,9 +189,26 @@ pub struct DeviceDetails {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub web_search: Option<crate::WebSearchView>,
+    /// Which version of each CLI its chats run, and their updates. An older
+    /// peer sends none; the device looking fills in that Aitvaras there
+    /// has to be updated first.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub programs: Option<Vec<crate::AgentProgram>>,
 }
 
 impl DeviceDetails {
+    /// An older Aitvaras there says nothing about its CLIs' versions.
+    pub(crate) fn name_programs(&mut self) {
+        if self.may_use && self.programs.is_none() {
+            self.programs = Some(crate::programs::of_an_older_one(
+                &self.name,
+                &self.accounts,
+                &self.clis,
+            ));
+        }
+    }
+
     pub(crate) fn new(
         report: &StatusReport,
         clis: Vec<CliRow>,
@@ -222,6 +239,7 @@ impl DeviceDetails {
             network: None,
             pi: None,
             model_servers: Vec::new(),
+            programs: None,
             web_search: None,
         }
     }
@@ -270,6 +288,13 @@ mod tests {
         .unwrap();
         assert!(details.may_use);
         assert_eq!(details.pi, None, "0.1.0 came without Pi");
+        let mut shown = details;
+        shown.name_programs();
+        let said = shown.programs.unwrap().remove(0).status.unwrap();
+        assert!(
+            said.starts_with("Update Aitvaras on Server first."),
+            "{said}"
+        );
     }
 
     #[test]

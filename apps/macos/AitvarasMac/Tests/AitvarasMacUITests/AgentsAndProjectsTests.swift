@@ -81,6 +81,20 @@ final class AgentsAndProjectsTests: XCTestCase {
         try await until("no agent again") { session.needsAgent(for: nil) }
     }
 
+    /// Without copies of its own, this Mac only says what is there and offers
+    /// nothing.
+    func testTheVersionsOfTheAgentsOnThisMac() async throws {
+        try await session.core.addAgent(agent: .codex, name: "")
+        try await until("its row") { session.programs(on: .mac).contains { $0.setUp } }
+        let row = try XCTUnwrap(session.programs(on: .mac).first(where: \.setUp))
+        XCTAssertEqual(row.agent, .codex)
+        XCTAssertNil(row.update)
+        XCTAssertFalse(row.offersInstall)
+        XCTAssertEqual(session.programs(on: .device("gone")), [])
+        await session.lookForVersions(on: .mac)
+        XCTAssertNil(session.lastError, "looking is quiet")
+    }
+
     /// The default's account is gone: Codex stays Codex, though Claude is
     /// listed first.
     func testANewChatKeepsTheAgentOfAMissingAccount() async throws {

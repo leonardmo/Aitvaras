@@ -29,6 +29,28 @@ extension AppSession {
         }
     }
 
+    /// Which version of each CLI chats on `place` run, and its updates.
+    func programs(on place: Place) -> [AgentProgram] {
+        switch place {
+        case .mac: agents?.programs ?? []
+        case .device(let id): device(id)?.details?.programs ?? []
+        }
+    }
+
+    /// Asks the CLIs' sources for their newest versions, at most once a day.
+    /// The rows show the answer. A device with an older Aitvaras can't, and
+    /// its rows say so.
+    func lookForVersions(on place: Place) async {
+        guard let target = target(place) else { return }
+        try? await target.lookForVersions()
+    }
+
+    /// On this Mac the click is the approval; elsewhere a card waits.
+    func updateAgent(_ agent: ChatAgent, to version: UpdateTo, on place: Place) {
+        guard let target = target(place) else { return }
+        run(target) { try await $0.updateAgent(agent, to: version) }
+    }
+
     /// The agents a chat on `place` can use, next to local models: all of
     /// them until it's known.
     func agents(on place: Place) -> [ChatAgent] {
@@ -166,6 +188,14 @@ extension ChatAgent {
         case .claudeCode: "claude"
         case .codex: "codex"
         case .pi: "pi"
+        }
+    }
+
+    var maker: String {
+        switch self {
+        case .claudeCode: "Anthropic"
+        case .codex: "OpenAI"
+        case .pi: "Pi"
         }
     }
 

@@ -131,7 +131,7 @@ final class DraftsTests: XCTestCase {
     }
 
     private static let withPi = AgentsView(
-        accounts: [], clis: [], logins: [], pi: BundledPi(version: "1", found: true))
+        accounts: [], clis: [], logins: [], pi: BundledPi(version: "1", found: true), programs: [])
 
     /// A saved Full access, from wherever it came, isn't taken up.
     func testAStoredFullAccessIsRefused() {

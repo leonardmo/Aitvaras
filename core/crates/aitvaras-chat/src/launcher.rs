@@ -953,10 +953,16 @@ impl CliLauncher {
             })?;
         }
         // Its version's folder stays while this process runs (D37).
+        let cli = match kind {
+            AgentKind::Claude => Some(aitvaras_models::copies::Cli::Claude),
+            AgentKind::Codex => Some(aitvaras_models::copies::Cli::Codex),
+            AgentKind::Pi => None,
+        };
         let lease = self
             .copies
             .as_ref()
-            .and_then(|copies| copies.lease(&program));
+            .zip(cli)
+            .map(|(copies, cli)| copies.running(cli, &program));
         let mut transport = ProcessTransport::spawn(&ProcessSpec {
             program,
             args,
@@ -1638,7 +1644,12 @@ done
         assert!(env.contains("DISABLE_UPDATES=1") && env.contains("DISABLE_AUTOUPDATER=1"));
         assert!(!home.join("env-copy").exists());
 
+        // One that started before the first copy counts as on another version.
+        let before = launcher.review_agent(AgentKind::Claude).unwrap();
         std::fs::write(folder.join("claude/copies.json"), r#"{"current":"1.0.0"}"#).unwrap();
+        assert_eq!(copies.state(Cli::Claude).others, 1);
+        before.shutdown().await;
+        drop(before);
         let program = launcher.program(AgentKind::Claude).unwrap();
         assert_eq!(program, version.join("claude"));
         assert_eq!(copies.program(Cli::Claude).unwrap().0, program);

@@ -1094,6 +1094,105 @@ async fn a_source_that_never_answers_is_asked_once() {
     assert_eq!(s.server.requests().len(), 1);
 }
 
+/// Without a network the page and the update say so in plain words, and the
+/// next answer takes it back.
+#[tokio::test]
+async fn no_network_is_said_in_plain_words() {
+    let s = Setup::new().await;
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = gone.local_addr().unwrap().to_string();
+    drop(gone);
+    let copies = Copies::with(
+        s.home.clone(),
+        Downloader::for_copies_in_tests(),
+        Arc::new(Room(u64::MAX.into())),
+        s.signer.sources(&address),
+        s.code.clone(),
+    );
+    assert_eq!(
+        copies.newest(Cli::Claude, false).await,
+        Err(UpdateError::NoAnswer)
+    );
+    assert!(copies.state(Cli::Claude).unanswered);
+    assert_eq!(
+        copies.update(Cli::Claude, &s.tried).await,
+        Err(UpdateError::NoAnswer)
+    );
+    assert_eq!(
+        copies.state(Cli::Claude).failed.as_deref(),
+        Some("The official source didn't answer. Check this device's network.")
+    );
+    // One that answers, whatever it says, has answered.
+    assert!(s.copies.newest(Cli::Claude, false).await.is_err());
+    assert!(!s.copies.state(Cli::Claude).unanswered);
+}
+
+/// A chat from before the first copy runs the user's install.
+#[tokio::test]
+async fn a_chat_on_the_users_install_is_counted_once_a_copy_is_used() {
+    let s = Setup::new().await;
+    let chat = s.copies.running(Cli::Claude, Path::new("/usr/bin/true"));
+    assert_eq!(s.copies.state(Cli::Claude).others, 0, "on the one in use");
+    s.release("1.0.0", b"one");
+    s.update().await.unwrap();
+    assert_eq!(s.copies.state(Cli::Claude).others, 1);
+    drop(chat);
+    assert_eq!(s.copies.state(Cli::Claude).others, 0);
+    // A copy's program holds its folder, as before.
+    let program = s.copies.program(Cli::Claude).unwrap().0;
+    let _chat = s.copies.running(Cli::Claude, &program);
+    assert_eq!(s.copies.state(Cli::Claude).others, 0);
+    assert_eq!(s.folders(), ["1.0.0", "copies.json"]);
+}
+
+/// The end of a chat on the user's install deletes no copy, also not one
+/// that nothing names yet.
+#[tokio::test]
+async fn a_chat_on_the_users_install_ends_without_a_clean_up() {
+    let s = Setup::new().await;
+    let version = s.home.join("claude/1.0.0");
+    std::fs::create_dir_all(&version).unwrap();
+    drop(s.copies.running(Cli::Claude, Path::new("/usr/bin/true")));
+    assert!(version.exists());
+}
+
+/// The page can tell a failed way back from a failed update.
+#[tokio::test]
+async fn a_failed_way_back_is_told_apart() {
+    let s = Setup::new().await;
+    for (version, bytes) in [("1.0.0", "one"), ("1.1.0", "two")] {
+        s.release(version, bytes.as_bytes());
+        s.update().await.unwrap();
+    }
+    *s.tried.fails.lock().unwrap() = Some(Step::Starts);
+    assert!(s.copies.go_back(Cli::Claude, &s.tried).await.is_err());
+    let state = s.copies.state(Cli::Claude);
+    assert!(state.back_failed && state.failed.is_some());
+    s.release("1.2.0", b"three");
+    assert!(s.update().await.is_err());
+    let state = s.copies.state(Cli::Claude);
+    assert!(!state.back_failed && state.failed.is_some());
+}
+
+/// The page counts the CLIs that still run another copy than the one in use.
+#[tokio::test]
+async fn chats_on_another_version_are_counted() {
+    let s = Setup::new().await;
+    s.release("1.0.0", b"one");
+    s.update().await.unwrap();
+    let chat = s.copies.lease(&s.copies.program(Cli::Claude).unwrap().0);
+    assert_eq!(s.copies.state(Cli::Claude).others, 0, "on the one in use");
+    s.release("1.1.0", b"two");
+    s.update().await.unwrap();
+    assert_eq!(s.copies.state(Cli::Claude).others, 1);
+    assert_eq!(s.copies.state(Cli::Codex).others, 0);
+    let mut told = s.copies.watch();
+    told.mark_unchanged();
+    drop(chat);
+    assert!(told.has_changed().unwrap(), "the page hears of it");
+    assert_eq!(s.copies.state(Cli::Claude).others, 0);
+}
+
 /// A version this device wouldn't switch to isn't even downloaded.
 #[tokio::test]
 async fn an_unwanted_version_is_not_downloaded() {

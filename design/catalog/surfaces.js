@@ -97,9 +97,13 @@ const settingsNav = () => `<nav>${traffic}<span class="s-field s-search">${ic('s
   ${navItem('mac', device('This Mac', 'laptop', 'finished'))}${navItem('look', `${ic('sun')}Appearance`, 'sub')}${navItem('server', device('Home server', 'server', 'running'))}${navItem('phone', device('Phone', 'phone', 'stopped'))}
   ${navItem('add', `${ic('plus')}Add device`)}</nav>`;
 const agents = (offline = false) => group('Agents',
-  row('Claude Code', 'Signed in, 2.4.1', '', { lead: tile('cloud'), off: offline }),
+  row('Claude Code', 'Signed in', '', { lead: tile('cloud'), off: offline }),
   row('Codex', 'Not signed in', btn('Sign In…', 'secondary', { disabled: offline }), { lead: tile('cloud'), off: offline }),
   row('Pi', 'Version 1.11.0. Comes with Aitvaras, for local models.', offline ? '' : btn('Licenses…'), { lead: tile('sparkle'), off: offline }));
+// Each row in one of the ways it can stand; the words are the core's.
+const versions = (codex) => group('Agent versions',
+  row('Claude Code', 'Version 2.1.0. Aitvaras’s own copy. Version 2.2.0 is available.', btn('Update') + btn('•••', 'plain'), { lead: tile('cloud') }),
+  codex || row('Codex', 'Version 0.9.0. The one you installed. Up to date.', '', { lead: tile('cloud') }));
 const modelServers = () => group('Model servers',
   row('Ollama', 'Ollama, 4 models, http://127.0.0.1:11434', btn('•••', 'plain'), { lead: tile('chip') }),
   row('Workshop', 'LM Studio, 2 models, http://192.0.2.10:1234. Counts as cloud until you say it’s yours.', btn('My Own Machine…') + btn('•••', 'plain'), { lead: tile('server') }),
@@ -132,6 +136,7 @@ const settingsPages = {
     ${group('Name', row('Name', 'What your other devices call it. Empty: its name in the system settings.', field('Studio Mac')))}
     ${group('', row('Aitvaras 1.4 is ready', 'You have 1.3', btn('Update', 'primary')), row('Update on its own', 'When no chat is running', sw(false)))}
     ${agents()}
+    ${versions()}
     ${modelServers()}
     ${webSearch()}
     ${group('Notifications', row('When a chat needs you', '', sw(true)))}
@@ -146,6 +151,7 @@ const settingsPages = {
   server: () => `<h3>Home server</h3><p class="s-sub">Online, aitvarasd 1.3, 2 chats running</p>
     ${group('', row('Version 1.4 is ready', 'Chats there stop for a moment', btn('Update', 'primary')))}
     ${agents()}
+    ${versions(row('Codex', 'Version 0.9.0. Aitvaras’s own copy. The update didn’t work. Not enough space on the disk.', btn('Try Again'), { lead: tile('cloud') }))}
     ${modelServers()}
     ${webSearch()}
     ${group('May use Home server', row('This Mac', 'Can sync and read chat copies, but can’t run anything.', seg(['Always', 'Never'], 1), { off: true }), `<div class="s-pad"><p>Allow this Mac on Phone: Settings → Home server. So a new or hacked device can’t give itself access.</p>${btn('Ask on Phone', 'primary')}</div>`, row('Phone', 'Can run chats, change settings and answer questions there.', seg(['Always', 'Never'], 0)))}

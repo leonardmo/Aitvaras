@@ -86,7 +86,7 @@ struct AgentsGroup: View {
 
     private func hint(_ account: AgentAccount) -> String {
         account.state == .apiKey ? "Signed in with an API key. Sign In switches to your subscription."
-            : account.version.map { "Version \($0)" } ?? ""
+            : ""
     }
 
     private func row(
@@ -175,6 +175,7 @@ struct AddAgentSheet: View {
 
     private var cli: CliRow? { session.clis(on: place).first { $0.cli == agent.signIn } }
     private var missing: Bool { cli?.state == .missing }
+    private var program: AgentProgram? { session.programs(on: place).first { $0.agent == agent } }
     private var needsName: Bool { session.accounts(on: place)?.contains { $0.agent == agent } == true }
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -188,7 +189,9 @@ struct AddAgentSheet: View {
             }
             SegmentedControl(
                 label: "Agent", options: ChatAgent.all.map { ($0, $0.title) }, selection: $agent)
-            if missing {
+            if let program, missing, program.offersInstall {
+                AgentInstall(session: session, place: place, program: program)
+            } else if missing {
                 install
             } else if needsName {
                 TextField("Name, such as Work", text: $name)
@@ -211,6 +214,7 @@ struct AddAgentSheet: View {
         }
         .padding(AitvarasTokens.Space.xl)
         .frame(width: AitvarasTokens.Layout.sheetWidth)
+        .task { await session.lookForVersions(on: place) }
     }
 
     private var canAdd: Bool { !adding && cli != nil && !missing && (!needsName || !trimmed.isEmpty) }
