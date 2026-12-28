@@ -413,6 +413,38 @@ title generation, routine review, drafting a proposal, and the like.
   can act on. The "Web access" setting takes the tool away.
 - **`aitvaras_web_search`** searches with the service the user set up, for chats
   on Pi only (`local-models.md`, "Web access").
+- **GitHub and the remote (D38, #686).** Three tools, in chats of a project
+  that may write there. Not in a restricted chat without web access: a search
+  names what the chat is about.
+  - **`aitvaras_github`** reads pull requests with their description, reviews and
+    comments, their changes and checks, issues with comments, Actions runs and
+    job logs, and searches issues. 36,000 bytes at a time (`start` continues); a
+    log starts with its end. Each request is one `gh api` GET whose path the core
+    builds, so an agent's input is a number, a listed word or a quoted search word.
+  - **`aitvaras_git_fetch`** updates `origin/…` and takes no input. It has no card and
+    is logged each time: the repository, how many branches moved or why it failed,
+    never a branch's name or git's own words. No branch of the
+    user's, tag or file changes. A branch the remote deleted stays, unless a new
+    one needs its name as a folder (`topic`, then `topic/x`). The fetch itself runs in a repository of
+    Aitvaras's own that borrows the project's objects, so no setting, hook or link in
+    the project's repository counts. What arrived is written into the project's
+    repository inside the sandbox, without network.
+  - **`aitvaras_ask_repository`** asks the user for another repository, for this
+    chat (`repository`), or to confirm the project's remote after it changed, for
+    the whole project (`remote`). The card says which. It is a card in Ask
+    and Auto. In Full access nothing is asked, and nothing stays allowed after it.
+  - **The project's own repository** is the one its remote named before the first
+    agent ran there. An agent can change the remote's address, never what
+    Aitvaras noted. HTTPS and SSH addresses of the same repository count as the same.
+  - A repository that GitHub has under another name now is not followed, nor an
+    issue that was transferred to another one.
+    GitHub tokens in the text are replaced, and `gh`'s and git's own errors
+    are never passed on: git quotes files it can't read.
+  - On a disk that ignores case, as most Macs have, a fetch fails when the remote
+    has two branches that differ only in case. Git itself can't keep both there.
+  - Not supported: a remote whose host is a name from the user's SSH settings
+    (reading then needs `repository`), partial clones, and a repository whose git folder isn't
+    `.git` in its checkout.
 - **Project history (D34).** `aitvaras_search_project_chats` finds earlier
   work and `aitvaras_read_project_chat` pages through permitted entries.
   `aitvaras_project_chats` lists the other running chats and the files

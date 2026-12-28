@@ -68,6 +68,21 @@ pub const CONFIGURATION_PROPOSAL_TOOL: &str = "aitvaras_propose_configuration";
 /// The gateway's tool that reads a public web page.
 pub const OPEN_PAGE_TOOL: &str = "aitvaras_open_page";
 
+/// The gateway's tools for the user's GitHub and git login (#686): reading
+/// a repository, fetching its branches, and asking the user for one.
+pub const GITHUB_TOOL: &str = "aitvaras_github";
+pub const GIT_FETCH_TOOL: &str = "aitvaras_git_fetch";
+pub const ASK_REPOSITORY_TOOL: &str = "aitvaras_ask_repository";
+
+/// Which of them an agent's tool call is, under whatever name the agent
+/// shows it.
+pub fn repository_tool(tool: &str) -> Option<&'static str> {
+    let name = own_tool_name(tool);
+    [GITHUB_TOOL, GIT_FETCH_TOOL, ASK_REPOSITORY_TOOL]
+        .into_iter()
+        .find(|own| *own == name)
+}
+
 /// The gateway's tool that searches the web with the user's own service.
 pub const WEB_SEARCH_TOOL: &str = "aitvaras_web_search";
 
@@ -256,6 +271,13 @@ pub trait Tool: Send + Sync + fmt::Debug {
     /// input. It never makes a call run that the mode would ask about.
     fn screen(&self, _input: &serde_json::Value) -> Screening {
         Screening::Usual
+    }
+
+    /// Whether each call gets an entry in the activity log. True for a tool
+    /// that runs like a read, without a card, and still changes something
+    /// (`aitvaras_git_fetch`, D38). It never changes what the policy decides.
+    fn is_logged(&self) -> bool {
+        self.definition().risk.is_effect()
     }
 
     /// Whether this call gets a card in Full access too, also when the user

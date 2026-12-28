@@ -130,7 +130,7 @@ fn tidy(text: &str) -> String {
 /// A git command that talks to `address`. It runs in the root folder, so no
 /// repository's settings count, only the user's own; never asks anybody;
 /// uses only transports that fetch; and gives up on a dead connection.
-async fn towards(address: &RepoAddress) -> Command {
+pub(super) async fn towards(address: &RepoAddress) -> Command {
     let root = Path::new("/");
     let mut custom = command(root);
     custom.args(["config", "--get", "core.sshCommand"]);
@@ -160,7 +160,7 @@ async fn towards(address: &RepoAddress) -> Command {
 
 /// Runs it so that its end is the end of the helpers git starts, too: they
 /// hold the connection, and would go on alone when this is dropped.
-async fn run_whole(mut command: Command, what: &str) -> Result<String, GitError> {
+pub(super) async fn run_whole(mut command: Command, what: &str) -> Result<String, GitError> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     command.process_group(0);

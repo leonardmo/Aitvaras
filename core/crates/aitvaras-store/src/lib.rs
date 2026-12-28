@@ -57,6 +57,7 @@ pub mod ops;
 pub mod project_code;
 pub mod proposals;
 pub mod replication;
+pub mod repositories;
 pub mod restricted;
 pub mod settings;
 mod store;

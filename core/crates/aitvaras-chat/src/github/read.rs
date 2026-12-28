@@ -1,0 +1,555 @@
+//! What an agent can read of a repository on GitHub, as text (#686).
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use serde_json::Value;
+
+use super::gh::{Gh, Refused, Repository};
+
+const JSON: &str = "application/vnd.github+json";
+const DIFF: &str = "application/vnd.github.diff";
+/// Entries of a list on one page.
+const PER_PAGE: &str = "30";
+/// Pages of 100 comments, reviews, jobs or checks read at most.
+const MAX_PAGES: usize = 5;
+const MAX_SEARCH: usize = 200;
+
+/// One request, checked: numbers are numbers, and words come from here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    PullRequests { state: &'static str, page: u64 },
+    PullRequest(u64),
+    Diff(u64),
+    Checks(u64),
+    Issues { state: &'static str, page: u64 },
+    Issue(u64),
+    Search { words: String, page: u64 },
+    Runs { page: u64 },
+    Run(u64),
+    Log(u64),
+}
+
+pub const WHAT: &[&str] = &[
+    "pull_requests",
+    "pull_request",
+    "diff",
+    "checks",
+    "issues",
+    "issue",
+    "search",
+    "runs",
+    "run",
+    "log",
+];
+
+impl Ask {
+    pub fn parse(input: &Value) -> Result<Self, String> {
+        let whole = |key: &str| match &input[key] {
+            Value::Null => Ok(None),
+            value => match value.as_u64().filter(|n| *n > 0) {
+                Some(number) => Ok(Some(number)),
+                None => Err(format!("`{key}` must be a whole number above 0.")),
+            },
+        };
+        let page = whole("page")?.unwrap_or(1);
+        let number = whole("number")?;
+        let number = || number.ok_or("`number` is missing.".to_owned());
+        let state = match input["state"].as_str() {
+            None if input["state"].is_null() => "open",
+            Some("open") => "open",
+            Some("closed") => "closed",
+            Some("all") => "all",
+            _ => return Err("`state` is open, closed or all.".into()),
+        };
+        Ok(match input["what"].as_str().unwrap_or_default() {
+            "pull_requests" => Ask::PullRequests { state, page },
+            "pull_request" => Ask::PullRequest(number()?),
+            "diff" => Ask::Diff(number()?),
+            "checks" => Ask::Checks(number()?),
+            "issues" => Ask::Issues { state, page },
+            "issue" => Ask::Issue(number()?),
+            "search" => Ask::Search {
+                words: search_words(input["text"].as_str().unwrap_or_default())?,
+                page,
+            },
+            "runs" => Ask::Runs { page },
+            "run" => Ask::Run(number()?),
+            "log" => Ask::Log(number()?),
+            _ => return Err(format!("`what` is one of: {}.", WHAT.join(", "))),
+        })
+    }
+
+    /// For the activity log, without the agent's own words.
+    pub fn describe(&self) -> String {
+        match self {
+            Ask::PullRequests { .. } => "Read the pull requests on GitHub".into(),
+            Ask::PullRequest(n) => format!("Read pull request {n} on GitHub"),
+            Ask::Diff(n) => format!("Read the changes of pull request {n} on GitHub"),
+            Ask::Checks(n) => format!("Read the checks of pull request {n} on GitHub"),
+            Ask::Issues { .. } => "Read the issues on GitHub".into(),
+            Ask::Issue(n) => format!("Read issue {n} on GitHub"),
+            Ask::Search { .. } => "Search the issues and pull requests on GitHub".into(),
+            Ask::Runs { .. } => "Read the Actions runs on GitHub".into(),
+            Ask::Run(n) => format!("Read Actions run {n} on GitHub"),
+            Ask::Log(n) => format!("Read the log of Actions job {n} on GitHub"),
+        }
+    }
+
+    /// What matters in a log is at its end.
+    pub fn starts_at_end(&self) -> bool {
+        matches!(self, Ask::Log(_))
+    }
+}
+
+/// Each word in quotes, so that none is a qualifier: `repo:other/one` would
+/// search there, too.
+fn search_words(text: &str) -> Result<String, String> {
+    let words: Vec<String> = text
+        .split(|c: char| c.is_whitespace() || c.is_control() || c == '"' || c == '\\')
+        .filter(|word| !word.is_empty())
+        .map(|word| format!("\"{word}\""))
+        .collect();
+    if words.is_empty() || text.len() > MAX_SEARCH {
+        return Err(format!(
+            "`text` must be 1 to {MAX_SEARCH} characters to search for."
+        ));
+    }
+    Ok(words.join(" "))
+}
+
+/// The user's `gh` for one repository.
+pub struct Reader<'a> {
+    pub gh: &'a Gh,
+    pub folder: &'a Path,
+    pub repository: &'a Repository,
+}
+
+impl Reader<'_> {
+    async fn json(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Refused> {
+        let bytes = self
+            .gh
+            .get(self.folder, self.repository, path, query, JSON)
+            .await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| Refused::Other("GitHub's answer can't be read.".into()))
+    }
+
+    async fn text(&self, path: &str, accept: &str) -> Result<String, Refused> {
+        let bytes = self
+            .gh
+            .get(self.folder, self.repository, path, &[], accept)
+            .await?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// All entries, up to [`MAX_PAGES`] pages; `key` names the list in an
+    /// answer that isn't one itself. True when there are more.
+    async fn all(&self, path: &str, key: &str) -> Result<(Vec<Value>, bool), Refused> {
+        let mut entries = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let page = page.to_string();
+            let answer = self
+                .json(path, &[("per_page", "100"), ("page", &page)])
+                .await?;
+            let list = if key.is_empty() {
+                &answer
+            } else {
+                &answer[key]
+            };
+            let list = list.as_array().cloned().unwrap_or_default();
+            let last = list.len() < 100;
+            entries.extend(list);
+            if last {
+                return Ok((entries, false));
+            }
+        }
+        Ok((entries, true))
+    }
+
+    /// The name GitHub has for it now. An old name leads to the repository
+    /// that was renamed or handed on, which nobody allowed.
+    pub async fn name_now(&self) -> Result<String, Refused> {
+        let answer = self.json(&self.repository.path(""), &[]).await?;
+        Ok(str_of(&answer["full_name"]).to_owned())
+    }
+
+    /// Whether an answer is about this repository, by the address in it. An
+    /// issue that was transferred leads to its new place, which may be a
+    /// private one nobody allowed.
+    fn is_in_it(&self, address: &Value) -> Result<(), Refused> {
+        let own = format!("/{}", self.repository.path(""));
+        if str_of(address).to_ascii_lowercase().ends_with(&own) {
+            Ok(())
+        } else {
+            Err(Refused::Other(
+                "This is in another repository now, which GitHub leads to from here.".into(),
+            ))
+        }
+    }
+
+    pub async fn read(&self, ask: &Ask) -> Result<String, Refused> {
+        let repo = |rest: String| self.repository.path(&rest);
+        match ask {
+            Ask::PullRequests { state, page } => {
+                let page = page.to_string();
+                let query = [("state", *state), ("per_page", PER_PAGE), ("page", &page)];
+                let list = self.json(&repo("pulls".into()), &query).await?;
+                Ok(listed(&list, |out, pull| {
+                    let _ = write!(
+                        out,
+                        "#{} [{}] {} ({} into {}, by {}, updated {})",
+                        pull["number"],
+                        state_of(pull),
+                        line(&pull["title"]),
+                        line(&pull["head"]["ref"]),
+                        line(&pull["base"]["ref"]),
+                        by(pull),
+                        line(&pull["updated_at"]),
+                    );
+                }))
+            }
+            Ask::Issues { state, page } => {
+                let page = page.to_string();
+                let query = [("state", *state), ("per_page", PER_PAGE), ("page", &page)];
+                let list = self.json(&repo("issues".into()), &query).await?;
+                Ok(listed(&list, issue_line))
+            }
+            Ask::Search { words, page } => {
+                let page = page.to_string();
+                let words = format!("repo:{} {words}", self.repository.full_name());
+                let query = [
+                    ("q", words.as_str()),
+                    ("per_page", PER_PAGE),
+                    ("page", &page),
+                ];
+                let found = self.json("search/issues", &query).await?;
+                // Nothing of another repository, whatever GitHub made of it.
+                let of_it: Vec<Value> = found["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|item| self.is_in_it(&item["repository_url"]).is_ok())
+                    .cloned()
+                    .collect();
+                Ok(listed(&Value::Array(of_it), issue_line))
+            }
+            Ask::Issue(n) => {
+                let issue = self.json(&repo(format!("issues/{n}")), &[]).await?;
+                self.is_in_it(&issue["repository_url"])?;
+                let mut out = head(&issue, *n);
+                self.comments(&mut out, *n).await?;
+                Ok(out)
+            }
+            Ask::PullRequest(n) => self.pull_request(*n).await,
+            Ask::Diff(n) => self.text(&repo(format!("pulls/{n}")), DIFF).await,
+            Ask::Checks(n) => self.checks(*n).await,
+            Ask::Runs { page } => {
+                let page = page.to_string();
+                let query = [("per_page", PER_PAGE), ("page", page.as_str())];
+                let runs = self.json(&repo("actions/runs".into()), &query).await?;
+                Ok(listed(&runs["workflow_runs"], run_line))
+            }
+            Ask::Run(n) => {
+                let run = self.json(&repo(format!("actions/runs/{n}")), &[]).await?;
+                self.is_in_it(&run["repository"]["url"])?;
+                let mut out = String::new();
+                run_line(&mut out, &run);
+                let (jobs, more) = self
+                    .all(&repo(format!("actions/runs/{n}/jobs")), "jobs")
+                    .await?;
+                out.push_str("\n\nJobs (read one's log with `what`: \"log\" and its number):");
+                for job in &jobs {
+                    let _ = write!(
+                        out,
+                        "\njob {}: {} ({})",
+                        job["id"],
+                        line(&job["name"]),
+                        outcome(job)
+                    );
+                    let failed = job["steps"].as_array().into_iter().flatten();
+                    for step in failed.filter(|step| step["conclusion"] == "failure") {
+                        let _ = write!(out, "\n  failed: {}", line(&step["name"]));
+                    }
+                }
+                cut(&mut out, more);
+                Ok(out)
+            }
+            Ask::Log(n) => {
+                let text = self
+                    .text(&repo(format!("actions/jobs/{n}/logs")), JSON)
+                    .await?;
+                Ok(text)
+            }
+        }
+    }
+
+    async fn pull_request(&self, n: u64) -> Result<String, Refused> {
+        let pull = self
+            .json(&self.repository.path(&format!("pulls/{n}")), &[])
+            .await?;
+        self.is_in_it(&pull["base"]["repo"]["url"])?;
+        let mut out = head(&pull, n);
+        let _ = write!(
+            out,
+            "\n\nBranch {} at {} into {}. {} files, +{} -{}. Mergeable: {}.",
+            line(&pull["head"]["label"]),
+            line(&pull["head"]["sha"]),
+            line(&pull["base"]["ref"]),
+            pull["changed_files"],
+            pull["additions"],
+            pull["deletions"],
+            line(&pull["mergeable_state"]),
+        );
+        let (reviews, more) = self
+            .all(&self.repository.path(&format!("pulls/{n}/reviews")), "")
+            .await?;
+        for review in &reviews {
+            let _ = write!(
+                out,
+                "\n\n--- Review by {}: {} ({})\n{}",
+                by(review),
+                line(&review["state"]).to_lowercase(),
+                line(&review["submitted_at"]),
+                str_of(&review["body"]),
+            );
+        }
+        cut(&mut out, more);
+        let (lines, more) = self
+            .all(&self.repository.path(&format!("pulls/{n}/comments")), "")
+            .await?;
+        for comment in &lines {
+            let at = match &comment["line"] {
+                Value::Null => &comment["original_line"],
+                now => now,
+            };
+            let _ = write!(
+                out,
+                "\n\n--- Comment by {} on {}:{at} ({})\n{}",
+                by(comment),
+                line(&comment["path"]),
+                line(&comment["created_at"]),
+                str_of(&comment["body"]),
+            );
+        }
+        cut(&mut out, more);
+        self.comments(&mut out, n).await?;
+        Ok(out)
+    }
+
+    /// The conversation, which a pull request has as an issue.
+    async fn comments(&self, out: &mut String, n: u64) -> Result<(), Refused> {
+        let (comments, more) = self
+            .all(&self.repository.path(&format!("issues/{n}/comments")), "")
+            .await?;
+        for comment in &comments {
+            let _ = write!(
+                out,
+                "\n\n--- Comment by {} ({})\n{}",
+                by(comment),
+                line(&comment["created_at"]),
+                str_of(&comment["body"]),
+            );
+        }
+        cut(out, more);
+        Ok(())
+    }
+
+    async fn checks(&self, n: u64) -> Result<String, Refused> {
+        let pull = self
+            .json(&self.repository.path(&format!("pulls/{n}")), &[])
+            .await?;
+        self.is_in_it(&pull["base"]["repo"]["url"])?;
+        let sha = str_of(&pull["head"]["sha"]);
+        if sha.len() < 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Refused::Other("GitHub's answer can't be read.".into()));
+        }
+        let commit = self.repository.path(&format!("commits/{sha}"));
+        let (checks, more) = self
+            .all(&format!("{commit}/check-runs"), "check_runs")
+            .await?;
+        let status = self.json(&format!("{commit}/status"), &[]).await?;
+        let mut out = format!("Checks of pull request {n} at {sha}:");
+        for check in &checks {
+            let _ = write!(out, "\n{}: {}", line(&check["name"]), outcome(check));
+            if check["app"]["slug"] == "github-actions" {
+                let _ = write!(out, " (job {})", check["id"]);
+            }
+        }
+        cut(&mut out, more);
+        let others = status["statuses"].as_array().cloned().unwrap_or_default();
+        for other in &others {
+            let _ = write!(
+                out,
+                "\n{}: {} {}",
+                line(&other["context"]),
+                line(&other["state"]),
+                line(&other["description"]),
+            );
+        }
+        if checks.is_empty() && others.is_empty() {
+            out.push_str("\nNone.");
+        }
+        Ok(out)
+    }
+}
+
+fn str_of(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+/// A text as one line; "-" when there is none.
+fn line(value: &Value) -> String {
+    let text = str_of(value)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if text.is_empty() { "-".into() } else { text }
+}
+
+fn by(value: &Value) -> String {
+    line(&value["user"]["login"])
+}
+
+fn state_of(value: &Value) -> String {
+    if value["draft"] == true {
+        return "draft".into();
+    }
+    if value["merged_at"].is_string() || value["pull_request"]["merged_at"].is_string() {
+        return "merged".into();
+    }
+    line(&value["state"])
+}
+
+fn outcome(value: &Value) -> String {
+    match str_of(&value["conclusion"]) {
+        "" => line(&value["status"]).replace('_', " "),
+        conclusion => conclusion.replace('_', " "),
+    }
+}
+
+fn head(value: &Value, n: u64) -> String {
+    let labels: Vec<String> = value["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|label| line(&label["name"]))
+        .collect();
+    let mut out = format!(
+        "#{n} [{}] {}\nBy {}, opened {}",
+        state_of(value),
+        line(&value["title"]),
+        by(value),
+        line(&value["created_at"]),
+    );
+    if !labels.is_empty() {
+        let _ = write!(out, ", labels: {}", labels.join(", "));
+    }
+    let _ = write!(out, "\n\n{}", str_of(&value["body"]));
+    out
+}
+
+fn issue_line(out: &mut String, issue: &Value) {
+    let kind = if issue["pull_request"].is_object() {
+        "pull request, "
+    } else {
+        ""
+    };
+    let _ = write!(
+        out,
+        "#{} [{kind}{}] {} (by {}, {} comments, updated {})",
+        issue["number"],
+        state_of(issue),
+        line(&issue["title"]),
+        by(issue),
+        issue["comments"],
+        line(&issue["updated_at"]),
+    );
+}
+
+fn run_line(out: &mut String, run: &Value) {
+    let _ = write!(
+        out,
+        "run {}: {} on {} at {}: {} ({}, {})",
+        run["id"],
+        line(&run["name"]),
+        line(&run["head_branch"]),
+        str_of(&run["head_sha"]).get(..12).unwrap_or("-"),
+        outcome(run),
+        line(&run["event"]),
+        line(&run["created_at"]),
+    );
+}
+
+fn listed(list: &Value, each: fn(&mut String, &Value)) -> String {
+    let entries = list.as_array().map(Vec::as_slice).unwrap_or_default();
+    if entries.is_empty() {
+        return "Nothing on this page.".into();
+    }
+    let mut out = String::new();
+    for entry in entries {
+        each(&mut out, entry);
+        out.push('\n');
+    }
+    out.push_str("(30 entries at most; `page` has more.)");
+    out
+}
+
+fn cut(out: &mut String, more: bool) {
+    if more {
+        out.push_str("\n\n[There are more, which Aitvaras doesn't read.]");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Attack: an option, a path or an address where a number belongs.
+    #[test]
+    fn only_numbers_and_known_words_are_asked_for() {
+        for number in [
+            json!("7"),
+            json!("--hostname=evil.example"),
+            json!("7/../../../user"),
+            json!(-1),
+            json!(0),
+            json!(1.5),
+            json!([7]),
+            Value::Null,
+        ] {
+            for what in ["pull_request", "diff", "checks", "issue", "run", "log"] {
+                let input = json!({ "what": what, "number": number });
+                assert!(Ask::parse(&input).is_err(), "{input}");
+            }
+        }
+        for bad in [
+            json!({}),
+            json!({ "what": "../user" }),
+            json!({ "what": "--jq=x" }),
+            json!({ "what": "issues", "state": "open&page=2" }),
+            json!({ "what": "issues", "state": 1 }),
+            json!({ "what": "issues", "page": "2" }),
+            json!({ "what": "search" }),
+            json!({ "what": "search", "text": "  \" " }),
+            json!({ "what": "search", "text": "x".repeat(MAX_SEARCH + 1) }),
+        ] {
+            assert!(Ask::parse(&bad).is_err(), "{bad}");
+        }
+        let diff = json!({ "what": "diff", "number": 7 });
+        assert_eq!(Ask::parse(&diff), Ok(Ask::Diff(7)));
+    }
+
+    #[test]
+    fn no_word_of_a_search_is_a_qualifier() {
+        for (text, words) in [
+            ("sync bug", "\"sync\" \"bug\""),
+            ("repo:other/one", "\"repo:other/one\""),
+            ("\" repo:other/one \"", "\"repo:other/one\""),
+            ("a\\\" OR user:other", "\"a\" \"OR\" \"user:other\""),
+        ] {
+            assert_eq!(search_words(text).as_deref(), Ok(words), "{text}");
+        }
+    }
+}

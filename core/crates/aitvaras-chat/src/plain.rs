@@ -4,6 +4,7 @@
 
 use aitvaras_model::{
     is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts, is_web_search,
+    repository_tool,
 };
 use serde_json::Value;
 
@@ -41,6 +42,29 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
             "Ran a command with other hosts",
         ],
         &["command"],
+    ),
+    (
+        &[aitvaras_model::GITHUB_TOOL],
+        ["Read GitHub", "Reading GitHub", "Read GitHub"],
+        &[],
+    ),
+    (
+        &[aitvaras_model::GIT_FETCH_TOOL],
+        [
+            "Fetch from the remote",
+            "Fetching from the remote",
+            "Fetched from the remote",
+        ],
+        &[],
+    ),
+    (
+        &[aitvaras_model::ASK_REPOSITORY_TOOL],
+        [
+            "Ask to read a repository",
+            "Asking to read a repository",
+            "Asked to read a repository",
+        ],
+        &["repository", "remote"],
     ),
     (
         &["toolsearch"],
@@ -81,6 +105,8 @@ fn words(
         "websearch".to_owned()
     } else if is_run_with_hosts(tool) {
         "run_with_hosts".to_owned()
+    } else if let Some(own) = repository_tool(tool) {
+        own.to_owned()
     } else {
         tool.to_ascii_lowercase()
     };

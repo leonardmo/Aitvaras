@@ -152,6 +152,60 @@ async fn reads_run_without_an_entry_and_reversible_writes_run_with_one() {
     assert!(s.notifier.posted().is_empty());
 }
 
+/// Runs like a read, and says that it changes something (D38).
+#[derive(Debug)]
+struct LoggedRead(Arc<FakeTool>);
+
+#[async_trait::async_trait]
+impl aitvaras_model::Tool for LoggedRead {
+    fn definition(&self) -> &aitvaras_model::ToolDefinition {
+        self.0.definition()
+    }
+    fn describe(&self, input: &serde_json::Value) -> String {
+        self.0.describe(input)
+    }
+    fn is_logged(&self) -> bool {
+        true
+    }
+    async fn run(
+        &self,
+        input: serde_json::Value,
+    ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
+        self.0.run(input).await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_logged_read_has_an_entry_and_no_card_in_any_mode() {
+    let s = setup(&[]).await;
+    let mut expected = 0;
+    for mode in [Mode::Ask, Mode::Auto, Mode::FullAccess] {
+        for tool in [
+            FakeTool::new("git.fetch", Risk::Read),
+            FakeTool::failing("git.fetch", Risk::Read),
+        ] {
+            let id = s.invocation();
+            let mut call = s.call("git.fetch");
+            call.mode = mode;
+            let tool = Arc::new(LoggedRead(tool));
+            let result = s.engine.invoke_tool(id, tool, call).await.unwrap();
+            expected += 1;
+            let entries = s.entries();
+            assert_eq!(entries.len(), expected, "{mode}");
+            let entry = entries.last().unwrap();
+            assert_eq!(entry.invocation, id);
+            match (&result, &entry.outcome) {
+                (CallResult::Succeeded(_), Outcome::Succeeded { decided_by })
+                | (CallResult::Failed(_), Outcome::Failed { decided_by, .. }) => {
+                    assert_eq!(*decided_by, DecidedBy::Policy);
+                }
+                other => panic!("{mode}: {other:?}"),
+            }
+        }
+    }
+    assert!(s.notifier.posted().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_tools_are_refused_without_an_effect() {
     let s = setup(&[]).await;

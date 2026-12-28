@@ -39,7 +39,20 @@ uuid.workspace = true
 # Ends a download's git together with the helpers it started.
 rustix = { version = "1", features = ["process"] }
 
+[features]
+# The test-only sandbox helper (`aitvaras-chat-sandbox-helper`).
+testing = ["aitvaras-sandbox/testing"]
+
+# Test-only: the Linux sandbox helper, for the tests that write a fetch into
+# a repository. Never shipped.
+[[bin]]
+name = "aitvaras-chat-sandbox-helper"
+path = "src/bin/aitvaras-chat-sandbox-helper.rs"
+required-features = ["testing"]
+
 [dev-dependencies]
+# Turns on `testing` for this crate's own tests, whichever crates are tested.
+aitvaras-chat = { path = ".", features = ["testing"] }
 aitvaras-testkit.workspace = true
 rmcp = { version = "3.12", default-features = false, features = ["client", "transport-async-rw"] }
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }

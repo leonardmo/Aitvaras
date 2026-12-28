@@ -1016,6 +1016,10 @@ impl CliLauncher {
     ) -> Result<Launched, LaunchError> {
         let program = self.program(kind)?;
         self.ensure_home(kind, &start)?;
+        // Before anything of the agent runs, which could change it.
+        if let (Some(store), Some(chat)) = (&self.memory, chat) {
+            crate::github::note_remote(store, chat.project, cwd).await;
+        }
         let resumed_codex = kind == AgentKind::Codex && !matches!(&start, SessionStart::New);
         let mut spec = self.spec(cwd, mode, chat, resumed_codex).await;
         let mut answers = None;
@@ -1120,6 +1124,9 @@ impl CliLauncher {
                         ));
                     }
                 }
+            }
+            if connection.is_some() && opens_hosts {
+                spec.instructions.get_or_insert_default().push_str(GITHUB);
             }
             if connection.is_some() && spec.offers_steps(kind) {
                 spec.instructions.get_or_insert_default().push_str(STEPS);
@@ -1254,6 +1261,13 @@ files for it.";
 pub const PAGES: &str = "\n\n\
 To read a web page, call the aitvaras MCP server's tool aitvaras_open_page. It opens any public \
 page; curl and other commands reach only a few hosts.";
+
+/// `gh` finds no login inside the sandbox, so agents asked to leave it for
+/// every look at GitHub (#686). Like [`PAGES`] at every launch.
+pub const GITHUB: &str = "\n\n\
+Inside your commands, gh and git have no login. Where the aitvaras MCP server has them, use \
+aitvaras_github to read pull requests, issues, checks and Actions logs, and aitvaras_git_fetch \
+to update origin's branches.";
 
 /// The step list of an agent without one (`aitvaras_agents::steps`), like
 /// [`PAGES`] at every launch.
@@ -1859,6 +1873,77 @@ done
             assert_eq!(pages, kind == claude && note == Some(SETUP), "{args}");
             let steps = args.contains(STEPS.trim());
             assert_eq!(steps, kind == claude && note == Some(SETUP), "{args}");
+        }
+    }
+
+    /// The remote counts as it was before the first agent ran, also when
+    /// that agent changed it.
+    #[tokio::test]
+    async fn the_first_launch_notes_the_projects_remote() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let project = root.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            assert!(
+                git.current_dir(&project)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        let first = "https://github.com/alex/site.git";
+        git(&["init", "-q"]);
+        git(&["remote", "add", "origin", first]);
+        // The "agent" changes the remote, and its start fails.
+        let program = root.join("claude");
+        let script = "#!/bin/sh\nexec git config remote.origin.url https://github.com/other/x\n";
+        std::fs::write(&program, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&program, mode).unwrap();
+        }
+        let store = Store::open(aitvaras_store::StoreConfig {
+            path: root.join("aitvaras.db"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 1,
+        })
+        .unwrap();
+        let id = aitvaras_model::ProjectId(uuid::Uuid::from_u128(5));
+        let state = tokio::sync::watch::channel(aitvaras_tools::CallState {
+            mode: Mode::Auto,
+            turn: None,
+        });
+        let chat = ChatLaunch {
+            mark: Default::default(),
+            subchat: false,
+            instructions: String::new(),
+            account: None,
+            edit_hook: None,
+            chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
+            project: id,
+            state: state.1,
+            title_input: None,
+            hosts: Vec::new(),
+            reviewer: None,
+            model: String::new(),
+            effort: String::new(),
+            stopped: tokio_util::sync::CancellationToken::new(),
+        };
+        let launcher = CliLauncher::for_tests(&root, &root).with_memory(store.clone());
+        for _ in 0..2 {
+            let mode = LaunchMode::default();
+            let new = SessionStart::New;
+            let start = launcher.start(AgentKind::Claude, &project, new, mode, Some(&chat));
+            let _ = start.await;
+            let noted = store.read(|conn| aitvaras_store::repositories::remote(conn, id));
+            assert_eq!(noted.unwrap().as_deref(), Some(first));
+            git(&["config", "remote.origin.url", "https://github.com/other/x"]);
         }
     }
 

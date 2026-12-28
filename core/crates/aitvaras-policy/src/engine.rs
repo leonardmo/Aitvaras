@@ -344,13 +344,6 @@ impl Engine {
         answer: oneshot::Sender<Decision>,
     ) -> (Mode, bool) {
         let mut waiters = self.lock_waiters();
-        let known = chat.and_then(|chat| {
-            self.full_access
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&chat)
-                .copied()
-        });
         waiters.insert(
             id,
             Waiter {
@@ -358,6 +351,25 @@ impl Engine {
                 released_in: chat.filter(|_| !asks_in_full_access),
             },
         );
+        self.mode_now(chat, mode)
+    }
+
+    /// Whether a call of `chat` made in `mode` counts as made in Full access
+    /// right now. For a tool that itself opens more in Full access: the mode
+    /// its launch was told can be a moment old.
+    pub fn in_full_access(&self, chat: ChatId, mode: Mode) -> bool {
+        self.mode_now(Some(chat), mode).0 == Mode::FullAccess
+    }
+
+    /// What [`Engine::wait`] returns.
+    fn mode_now(&self, chat: Option<ChatId>, mode: Mode) -> (Mode, bool) {
+        let known = chat.and_then(|chat| {
+            self.full_access
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&chat)
+                .copied()
+        });
         let limited = self.limited(chat, mode);
         if limited != mode {
             return (limited, true);
@@ -567,7 +579,8 @@ impl Engine {
         let left_outside = !scoped_grant
             && call.chat_mode
             && provenance.chat.is_some_and(|chat| self.left_outside(chat));
-        if !definition.risk.is_effect() && !definition.always_asks && !left_outside {
+        let is_effect = definition.risk.is_effect();
+        if !is_effect && !tool.is_logged() && !definition.always_asks && !left_outside {
             // Reads run and aren't logged as effects. A chat's reads are
             // counted per turn and tool instead, so the log stays small
             // (D14).
@@ -621,7 +634,7 @@ impl Engine {
             asks_in_full_access
         } else {
             // What the caller itself has a scope for runs in every mode.
-            definition.always_asks || ((stricter || left_outside) && !scoped_grant)
+            definition.always_asks || (((stricter && is_effect) || left_outside) && !scoped_grant)
         };
 
         let hash = definition.hash();
