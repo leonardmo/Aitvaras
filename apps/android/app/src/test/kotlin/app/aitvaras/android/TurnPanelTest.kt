@@ -29,6 +29,9 @@ import app.aitvaras.android.ui.chat.RowActions
 import app.aitvaras.android.ui.chat.Rows
 import app.aitvaras.android.ui.chat.TranscriptRowView
 import app.aitvaras.android.ui.chat.TurnPanel
+import app.aitvaras.android.ui.chat.TurnSummary
+import java.io.File
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -131,6 +134,43 @@ class TurnPanelTest {
         // Proposed again since: a detail like the rest.
         row = line(ProposalAnswer.REJECTED, turnedDown = false, mayRepeat = true)
         compose.onAllNodesWithText("The agent can propose this again.").assertCountEquals(0)
+    }
+
+    /** design/turns.json, "proposalLines": whose no it was, and that only the user takes it back. */
+    @Test
+    fun aProposalsLineSaysTheSameAsOnTheMac() {
+        val cases = JSONObject(File(System.getProperty("aitvaras.turns")!!).readText()).getJSONArray("proposalLines")
+        val lines = List(cases.length()) { cases.getJSONObject(it) }
+        assertTrue(lines.isNotEmpty())
+        val actions = object : RowActions by FollowTest.None {
+            override val allowProposalAgain: ((String, UInt) -> Unit)? = { _, _ -> }
+        }
+        fun row(case: JSONObject) = TranscriptRow(1uL, TranscriptItem.Tool(
+            "aitvaras_propose_configuration", "", ToolRowState.SUCCEEDED, null, "", false, emptyList(),
+            proposal = ProposalLineView(
+                "p", 1u, ProposalAnswer.valueOf(case.getString("answer").uppercase()), case.optBoolean("mayRepeat"),
+                listOf(ProposalChangeView("Language", "English", "German", null, null)),
+                case.optBoolean("turnedDown"), case.optBoolean("refused"), case.optBoolean("byParent"),
+            ),
+        ))
+        var shown by mutableStateOf(row(lines[0]))
+        compose.setContent { AitvarasTheme(dark = false) { TranscriptRowView(shown, { CardInputs() }, actions) } }
+        for (case in lines) {
+            shown = row(case)
+            compose.onNodeWithText(case.getString("line")).assertExists(case.getString("name"))
+            compose.onAllNodesWithText("Allow Again").assertCountEquals(if (case.getBoolean("allowAgain")) 1 else 0)
+        }
+    }
+
+    /** activity-panel.md, "Details": no button where there is nothing to list. */
+    @Test
+    fun aTurnWithNothingToListHasNoDetails() {
+        val turn = TurnActivity(TurnPhase.FINISHED, true, emptyList(), emptyList(), 1u, 0u, null, null, 1uL, 7_001uL, 0uL, first = 1uL, below = 2uL)
+        var shown by mutableStateOf(turn)
+        compose.setContent { AitvarasTheme(dark = false) { TurnSummary(shown, false, {}) } }
+        compose.onNodeWithText("Details").assertExists()
+        shown = turn.copy(hasDetails = false)
+        compose.onAllNodesWithText("Details").assertCountEquals(0)
     }
 
     /** The pill still lies behind the open panel: a tap goes to what is seen. */

@@ -387,9 +387,10 @@ fun toolSymbol(name: String): Int = when (name.lowercase().removePrefix("mcp__ai
 
 /** What became of a proposal, or why a call for one was refused. */
 fun proposalAnswer(proposal: ProposalLineView) = when {
+    proposal.refused && proposal.byParent -> "The parent chat rejected this earlier"
     proposal.refused -> "You rejected this earlier in this chat"
     proposal.answer == ProposalAnswer.WAITING -> "Proposed"
-    proposal.answer == ProposalAnswer.REJECTED -> "You declined"
+    proposal.answer == ProposalAnswer.REJECTED -> if (proposal.byParent) "The parent chat declined" else "You declined"
     proposal.turnedDown -> "You declined a part"
     else -> "You accepted"
 }

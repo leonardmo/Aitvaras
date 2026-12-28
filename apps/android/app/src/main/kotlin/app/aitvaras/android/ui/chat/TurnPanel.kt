@@ -78,7 +78,6 @@ import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.session.TurnStage
 import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.session.clock
-import app.aitvaras.android.session.hasDetails
 import app.aitvaras.android.session.isActive
 import app.aitvaras.android.session.isBad
 import app.aitvaras.android.session.offersStop

@@ -24,6 +24,13 @@ pub enum StoreError {
          Proposal ID: {0}"
     )]
     TurnedDown(uuid::Uuid),
+    /// The same after a no of the parent chat's agent.
+    #[error(
+        "The agent of the parent chat turned this proposal down earlier, not the user. Don't send \
+         it again unless the user allows it: Allow Again at this answer in the chat lets you \
+         propose it once more. Proposal ID: {0}"
+    )]
+    TurnedDownByParent(uuid::Uuid),
     /// Input that fails validation, with the reason for the user.
     #[error("{0}")]
     Invalid(String),

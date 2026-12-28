@@ -15,6 +15,7 @@ final class SharedTurnsTests: XCTestCase {
         let summary: [Summary]
         let stuck: [Stuck]
         let requests: [Request]
+        let proposalLines: [ProposalLine]
         let proposals: [Proposal]
         let subchatList: [SubchatList]
         let strip: [Strip]
@@ -87,11 +88,23 @@ final class SharedTurnsTests: XCTestCase {
         let waits: Bool
     }
 
+    private struct ProposalLine: Decodable {
+        let name: String
+        let answer: String
+        let turnedDown: Bool?
+        let mayRepeat: Bool?
+        let refused: Bool?
+        let byParent: Bool?
+        let line: String
+        let allowAgain: Bool
+    }
+
     private struct Place: Decodable {
         struct Row: Decodable {
             struct Activity: Decodable {
                 let first: UInt64?
                 let below: UInt64
+                let hasDetails: Bool?
             }
             let seq: UInt64
             let item: String
@@ -104,6 +117,8 @@ final class SharedTurnsTests: XCTestCase {
         let open: [UInt64]?
         let shown: [String]
         let waiting: [String?]?
+        /// The turns with a Details button.
+        let details: [UInt64]?
     }
 
     /// A list of a text and what belongs to it.
@@ -176,6 +191,7 @@ final class SharedTurnsTests: XCTestCase {
                     var turn = activity()
                     turn.first = given.first ?? row.seq
                     turn.below = given.below
+                    turn.hasDetails = given.hasDetails ?? true
                     return turn
                 }
                 return TranscriptRow(
@@ -189,6 +205,9 @@ final class SharedTurnsTests: XCTestCase {
             ])
             for turn in place.open ?? [] { controller.toggleDetails(turn) }
             XCTAssertEqual(controller.shown, place.shown, place.name)
+            if let details = place.details {
+                XCTAssertEqual(rows.map(\.seq).filter { controller.panels[$0]?.hasDetails == true }, details, place.name)
+            }
             let seqs = rows.map(\.seq).filter { controller.waiting.contains($0) }
             XCTAssertEqual(seqs.map { controller.waiting.count(of: .row($0)) }, place.waiting ?? [], place.name)
         }
@@ -251,6 +270,26 @@ final class SharedTurnsTests: XCTestCase {
             XCTAssertEqual(content.warnings, warnings, request.name)
             XCTAssertEqual(content.shown(all: true).command, request.input["command"], request.name)
             XCTAssertNil(content.detail, request.name)
+        }
+    }
+
+    /// Whose no it was, and that only the user takes it back.
+    func testAProposalsLineSaysTheSame() throws {
+        let answers: [String: ProposalAnswer] = ["waiting": .waiting, "approved": .approved, "rejected": .rejected]
+        let lines = try cases().proposalLines
+        XCTAssertFalse(lines.isEmpty)
+        for line in lines {
+            var actions = TranscriptActions()
+            actions.allowProposalAgain = { _, _ in }
+            let layout = TranscriptLayouts.proposalLine(
+                ProposalLineView(
+                    id: "p", revision: 1, answer: try XCTUnwrap(answers[line.answer]), mayRepeat: line.mayRepeat ?? false,
+                    changes: [ProposalChangeView(label: "Language", before: "English", after: "German", warning: nil, connect: nil)],
+                    turnedDown: line.turnedDown ?? false, refused: line.refused ?? false, byParent: line.byParent ?? false),
+                actions: actions, expanded: false, toggle: {})
+            XCTAssertEqual(layout.fields.first?.text.string, line.line, line.name)
+            let button = if case .buttons? = layout.parts.last { true } else { false }
+            XCTAssertEqual(button, line.allowAgain, line.name)
         }
     }
 
