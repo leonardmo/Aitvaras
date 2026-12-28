@@ -88,6 +88,18 @@ pub fn try_again(ctx: &mut WriteCtx<'_>) -> Result<bool, StoreError> {
     Ok(cleared)
 }
 
+/// The account was signed in: what its CLI said before is old, also a list it
+/// gave while signed out. The list stays until the next read, which
+/// [`Change::Agents`] starts.
+pub fn signed_in(ctx: &mut WriteCtx<'_>, agent: &str) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE agent_models SET version = '', problem = '' WHERE agent = ?1",
+        [agent],
+    )?;
+    ctx.changed(Change::Agents);
+    Ok(())
+}
+
 pub fn get(conn: &rusqlite::Connection, agent: &str) -> Result<Option<AgentModels>, StoreError> {
     Ok(conn
         .query_row(

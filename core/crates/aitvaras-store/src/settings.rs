@@ -385,8 +385,8 @@ fn removed_choice(
 
 /// The last accepted choice in this project that still holds. An account
 /// removed since is no choice any more: its agent goes on with another
-/// account, and the model chosen with it, which that one may not have, is
-/// forgotten.
+/// account and its default model, since that one may not have the model
+/// chosen with the removed one.
 fn last_choice(
     conn: &Connection,
     project: ProjectId,
@@ -395,10 +395,12 @@ fn last_choice(
     if [id::CHATS_AGENT, id::CHATS_MODEL].contains(&setting)
         && let Some(gone) = removed_choice(conn, project)?
     {
-        return match setting {
-            id::CHATS_AGENT => crate::accounts::main(conn, &gone.kind),
-            _ => Ok(None),
-        };
+        let other = crate::accounts::main(conn, &gone.kind)?;
+        return Ok(match setting {
+            id::CHATS_AGENT => other,
+            // Not the setting's either: that one goes with its own agent.
+            _ => other.map(|_| String::new()),
+        });
     }
     stored_choice(conn, project, setting)
 }

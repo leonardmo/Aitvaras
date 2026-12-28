@@ -847,4 +847,81 @@ async fn a_new_chat_stays_with_its_agent_when_the_account_is_gone() {
     assert_eq!(defaults.agent, "codex");
     assert!(defaults.account.unwrap().starts_with("codex@"));
     assert_eq!(defaults.model, "", "the other account may not have it");
+
+    let set = async |agent: &str, model: &str| {
+        for (setting, value) in [("chats.agent", agent), ("chats.model", model)] {
+            let value = format!("\"{value}\"");
+            d.core
+                .set_setting(setting, None, Some(&value), None)
+                .await
+                .unwrap();
+        }
+    };
+    // The setting's model goes with the setting's agent, not with this one.
+    set("claude", "first-a").await;
+    let defaults = d.core.new_chat_defaults(&general).await.unwrap();
+    assert_eq!(
+        (defaults.agent.as_str(), defaults.model.as_str()),
+        ("codex", "")
+    );
+    // Where nothing was chosen in the project, the setting's agent goes on
+    // with its other account, on a model that one has.
+    set("codex", "first-b").await;
+    let project = d.core.create_project("Example").await.unwrap().id;
+    let defaults = d.core.new_chat_defaults(&project).await.unwrap();
+    assert_eq!(
+        (defaults.agent.as_str(), defaults.model.as_str()),
+        ("codex", "")
+    );
+}
+
+/// Some CLIs also list models while signed out; signing in reads them again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_from_before_the_sign_in_is_read_again() {
+    #[derive(Debug, Default)]
+    struct Plan(AtomicBool);
+    #[async_trait]
+    impl Launcher for Plan {
+        async fn launch(
+            &self,
+            _kind: AgentKind,
+            _cwd: &Path,
+            _start: SessionStart,
+            _mode: LaunchMode,
+        ) -> Result<Arc<dyn Agent>, LaunchError> {
+            Err(LaunchError::Failed("nothing runs here".into()))
+        }
+        async fn cli_version(&self, _kind: AgentKind) -> Option<String> {
+            Some("1.0.0".into())
+        }
+        async fn models(&self, backend: &Backend) -> Result<Vec<ModelInfo>, LaunchError> {
+            let mut models = Lists::default().models(backend).await?;
+            if !self.0.load(Ordering::SeqCst) {
+                models.truncate(1);
+            }
+            Ok(models)
+        }
+    }
+    let plan = Arc::new(Plan::default());
+    let d = device_with(&["claude"], None, Some(plan.clone())).await;
+    std::fs::create_dir_all(d.home.join(".aitvaras/claude")).unwrap();
+    d.core
+        .add_agent(ChatAgent::ClaudeCode, "Work", None)
+        .await
+        .unwrap();
+    let work = d
+        .until("the first list", |v| {
+            let account = v.accounts.first()?;
+            (account.models.len() == 1).then(|| account.clone())
+        })
+        .await;
+    plan.0.store(true, Ordering::SeqCst);
+    d.core
+        .start_login(SignInCli::ClaudeCode, Some(work.id))
+        .await
+        .unwrap();
+    d.until("the list after the sign-in", |v| {
+        (v.accounts.first()?.models.len() == 2).then_some(())
+    })
+    .await;
 }
