@@ -1328,7 +1328,9 @@ impl PiProtocol {
             .as_array()
             .into_iter()
             .flatten()
-            .any(|part| part["type"] == "toolCall");
+            .filter(|part| part["type"] == "toolCall")
+            // An answer may come with the last step list. It is still one.
+            .any(|part| !part["name"].as_str().is_some_and(steps::is_call));
         let failed = message["stopReason"] == "error";
         if let Some(turn) = &mut self.turn {
             turn.failure = failed.then(|| failure_kind(&message["errorMessage"]));
@@ -1424,6 +1426,7 @@ impl PiProtocol {
         }
         let denied = call.denied.clone();
         let shown_as = call.shown_as.clone();
+        let steps = steps::is_call(&call.tool);
         if last {
             self.calls.remove(id);
         }
@@ -1440,7 +1443,7 @@ impl PiProtocol {
                 id: RequestId(question),
             });
         }
-        if let Some(turn) = &mut self.turn {
+        if let Some(turn) = self.turn.as_mut().filter(|_| !steps) {
             turn.after_tool = true;
         }
         let status = match denied {

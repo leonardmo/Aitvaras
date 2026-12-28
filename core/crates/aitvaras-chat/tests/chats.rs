@@ -2616,7 +2616,7 @@ async fn find_while_streaming_keeps_the_displayed_summary_through_tool_updates()
     let s = setup(fake.clone()).await;
     let chat = s
         .service
-        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .start_chat(ProjectId::GENERAL, CODEX, "hello")
         .await
         .unwrap();
     s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
@@ -2767,6 +2767,18 @@ async fn find_omits_thinking_around_redacted_calls_and_approvals() {
             })
         };
         think();
+        // The step list comes in the same message, before the call.
+        agent.emit(AgentEvent::PlanUpdated {
+            steps: vec![aitvaras_agents::PlanStep {
+                text: "outline".into(),
+                status: aitvaras_agents::StepStatus::InProgress,
+            }],
+        });
+        agent.emit(AgentEvent::ToolStarted {
+            call: "steps".into(),
+            name: "mcp__aitvaras__aitvaras_set_steps".into(),
+            input: json!({}),
+        });
         if approval {
             agent.emit(AgentEvent::Request {
                 id: RequestId("request".into()),

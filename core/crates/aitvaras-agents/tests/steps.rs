@@ -227,3 +227,51 @@ async fn claudes_calls_of_aitvarass_list_are_the_step_list() {
     // The Aitvaras chat has no such tool.
     assert!(reported(PermissionPolicy::Lockdown, calls).await.is_empty());
 }
+
+/// The last list may come with the answer, and nothing after it.
+#[tokio::test(start_paused = true)]
+async fn an_answer_before_the_last_list_is_the_answer() {
+    for (tool, without) in [
+        ("mcp__aitvaras__aitvaras_set_steps", false),
+        ("mcp__aitvaras__aitvaras_memory_save", true),
+    ] {
+        let sink = Arc::new(Sink::new(move |frame| match frame["type"].as_str() {
+            Some("control_request") => vec![json!({
+                "type": "control_response",
+                "response": { "subtype": "success", "request_id": frame["request_id"], "response": { "commands": [] } }
+            })],
+            Some("user") => {
+                let says = |uuid: &str, block: serde_json::Value| {
+                    json!({ "type": "assistant", "session_id": "s", "uuid": uuid, "parent_tool_use_id": null, "message": {
+                        "id": "m1", "model": "m", "role": "assistant", "content": [block] } })
+                };
+                vec![
+                    json!({ "type": "user", "isReplay": true, "message": frame["message"], "uuid": frame["uuid"], "session_id": "s" }),
+                    says("u1", json!({ "type": "text", "text": "All fixed." })),
+                    says(
+                        "u2",
+                        json!({ "type": "tool_use", "id": "t1", "name": tool, "input": { "steps": [{ "text": "Fix", "status": "done" }] } }),
+                    ),
+                    json!({ "type": "user", "session_id": "s", "uuid": "u3", "parent_tool_use_id": null,
+                        "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "Shown." }] } }),
+                    json!({ "type": "result", "is_error": false, "session_id": "s", "uuid": "r1" }),
+                ]
+            }
+            _ => vec![],
+        }));
+        let agent = ClaudeAdapter::new(sink, PROJECT, None);
+        agent.start(SessionStart::New).await.unwrap();
+        agent
+            .send(TurnInput::text(input_id(1), "fix it"))
+            .await
+            .unwrap();
+        loop {
+            if let AgentEvent::TurnEnded { without_answer, .. } = agent.next_event().await.unwrap()
+            {
+                assert_eq!(without_answer, without, "{tool}");
+                break;
+            }
+        }
+        agent.shutdown().await;
+    }
+}

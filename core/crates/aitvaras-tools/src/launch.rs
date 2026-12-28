@@ -162,6 +162,11 @@ impl LaunchContext {
         self
     }
 
+    /// Whether [`LaunchContext::with_steps`] is on.
+    pub fn has_steps(&self) -> bool {
+        self.steps
+    }
+
     /// Binds the title grant to one particular user input for this launch.
     pub fn with_title_input(mut self, input: Option<String>) -> Self {
         self.title_input = input;

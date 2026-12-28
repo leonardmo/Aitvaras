@@ -893,6 +893,8 @@ struct ClaudeProtocol {
     requests: HashMap<String, PendingRequest>,
     denied: HashMap<String, String>,
     started_tools: HashSet<String>,
+    /// The running calls of the step list.
+    step_calls: HashSet<String>,
     streamed_thinking: HashSet<String>,
     streaming_message: Option<String>,
     local_command: Option<LocalCommand>,
@@ -1277,6 +1279,9 @@ impl ClaudeProtocol {
                     if let Some(steps) = steps {
                         out.events.push(AgentEvent::PlanUpdated { steps });
                     }
+                    if steps::is_call(&name) {
+                        self.step_calls.insert(call.to_owned());
+                    }
                     if self.started_tools.insert(call.to_owned()) {
                         out.events.push(AgentEvent::ToolStarted {
                             call: call.to_owned(),
@@ -1379,7 +1384,9 @@ impl ClaudeProtocol {
                 None => ToolStatus::Succeeded,
             };
             self.task_answered(call, &block["content"].to_string());
-            if let Some(turn) = &mut self.turn {
+            // An answer may come with the last step list. It is still one.
+            let steps = self.step_calls.remove(call);
+            if let Some(turn) = self.turn.as_mut().filter(|_| !steps) {
                 turn.after_tool = true;
             }
             out.events.push(AgentEvent::ToolFinished {
@@ -1555,6 +1562,7 @@ impl ClaudeProtocol {
         self.control_inputs.retain(|id, _| !inputs.contains(id));
         self.requests.clear();
         self.started_tools.clear();
+        self.step_calls.clear();
         self.streamed_thinking.clear();
         let without_answer = outcome == TurnOutcome::Completed && turn.after_tool;
         let carried: Vec<InputId> = self

@@ -277,6 +277,11 @@ async fn only_the_chats_title_and_steps_skip_the_clis_approval() {
             "mcp__aitvaras__aitvaras_set_title,mcp__aitvaras__aitvaras_set_steps",
         ]
     }));
+    // The Aitvaras chat has no step list.
+    let mut locked = launch.clone();
+    locked.policy = PermissionPolicy::Lockdown;
+    let flags = claude::arguments(&locked, &SessionStart::New);
+    assert!(!flags.iter().any(|flag| flag.contains("aitvaras_set_steps")));
     let (config, _) = codex_start(launch).await;
     assert_eq!(
         config["mcp_servers"]["aitvaras"]["tools"],

@@ -152,7 +152,7 @@ mod tests {
 
     /// `aitvaras-tools/tests/gateway.rs` shows what it changes.
     #[test]
-    fn only_on_pi_do_a_servers_changes_ask_in_auto() {
+    fn a_launch_gets_what_its_agent_needs() {
         let (_sender, state) = tokio::sync::watch::channel(aitvaras_tools::CallState {
             mode: aitvaras_model::Mode::Auto,
             turn: None,
@@ -180,6 +180,12 @@ mod tests {
             (AgentKind::Codex, false),
         ] {
             assert_eq!(context(&spec, kind, &launch).server_changes_ask(), asks);
+            let steps = kind != AgentKind::Codex;
+            assert_eq!(context(&spec, kind, &launch).has_steps(), steps);
         }
+        // The Aitvaras chat works on no task.
+        let mut locked = spec;
+        locked.policy = aitvaras_agents::PermissionPolicy::Lockdown;
+        assert!(!context(&locked, AgentKind::Claude, &launch).has_steps());
     }
 }

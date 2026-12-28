@@ -679,6 +679,31 @@ async fn the_step_list_asks_nothing() {
         assert!(!asked(&events), "{policy:?}");
         assert_eq!(verdicts(&sink)[0].1["allow"], true, "{policy:?}");
     }
+    // The last list may come with the answer, and nothing after it.
+    let mut with_answer = vec![
+        json!({ "type": "message_end", "message": { "role": "assistant",
+        "content": [
+            { "type": "text", "text": "All fixed." },
+            { "type": "toolCall", "id": "c1", "name": tool, "arguments": input },
+        ], "stopReason": "toolUse", "usage": {} } }),
+    ];
+    with_answer.extend(turn(input.clone()));
+    with_answer.push(json!({ "type": "agent_settled" }));
+    let sink = pi_that_waits(with_answer);
+    let agent = running(&sink, PermissionPolicy::Ask).await;
+    let said = events(&agent).await;
+    assert!(said.iter().any(|event| matches!(event,
+        AgentEvent::Message { text, commentary: false, .. } if text == "All fixed.")));
+    assert!(
+        said.iter().any(|event| matches!(
+            event,
+            AgentEvent::TurnEnded {
+                without_answer: false,
+                ..
+            }
+        )),
+        "{said:?}"
+    );
     // Garbage shows nothing; the gateway tells the agent.
     let sink = pi_that_waits(turn(json!({ "steps": "Read" })));
     let agent = running(&sink, PermissionPolicy::Ask).await;

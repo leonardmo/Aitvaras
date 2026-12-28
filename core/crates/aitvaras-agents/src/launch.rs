@@ -699,9 +699,12 @@ impl LaunchSpec {
 
     /// Whether an agent of `kind` gets Aitvaras's step list
     /// ([`crate::steps`]): not Codex, which has its own, and only where the
-    /// agent works on a task.
+    /// agent works on a task and its model can call tools.
     pub fn offers_steps(&self, kind: AgentKind) -> bool {
-        kind != AgentKind::Codex && !self.one_shot && self.policy != PermissionPolicy::Lockdown
+        kind != AgentKind::Codex
+            && !self.one_shot
+            && self.policy != PermissionPolicy::Lockdown
+            && self.model_access.as_ref().is_none_or(|model| model.tools)
     }
 
     /// The MCP reach this launch actually gets: lockdown and one-shot runs
@@ -865,6 +868,16 @@ mod tests {
         spec.one_shot = true;
         assert!(!spec.offers_steps(AgentKind::Claude));
         spec.one_shot = false;
+        spec.model_access = Some(ModelAccess {
+            token: LaunchToken::new("t"),
+            model: "m".into(),
+            context_tokens: 65_536,
+            images: false,
+            tools: false,
+            local: true,
+        });
+        assert!(!spec.offers_steps(AgentKind::Pi));
+        spec.model_access = None;
         spec.policy = PermissionPolicy::Lockdown;
         assert!(!spec.offers_steps(AgentKind::Claude) && !spec.offers_steps(AgentKind::Pi));
     }
