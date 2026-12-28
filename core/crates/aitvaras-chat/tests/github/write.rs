@@ -597,6 +597,10 @@ async fn a_default_or_protected_branch_is_never_pushed() {
     sh(&bare, &["update-ref", "refs/heads/topic", &main]);
     let refused = agent.push().await.unwrap_err();
     assert!(refused.contains("default branch"), "{refused}");
+    // It doesn't say, or has none.
+    std::fs::write(bare.join("HEAD"), format!("{main}\n")).unwrap();
+    let refused = agent.push().await.unwrap_err();
+    assert!(refused.contains("doesn't say"), "{refused}");
     sh(&w.repo, &["checkout", "-q", "--detach"]);
     assert!(agent.push().await.is_err());
     assert_eq!((w.there("main"), w.there("topic")), (main.clone(), main));

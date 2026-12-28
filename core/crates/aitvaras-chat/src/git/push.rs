@@ -347,7 +347,10 @@ async fn tip(git: &Git, folder: &Path, branch: &str) -> Result<String, GitError>
 fn refuse_default(heads: &Heads, branch: &str) -> Result<(), GitError> {
     match &heads.default {
         Some(default) if default == branch => Err(is_default(branch)),
-        _ => Ok(()),
+        Some(_) => Ok(()),
+        None => Err(GitError::Refused(
+            "The remote doesn't say which branch is its default one".into(),
+        )),
     }
 }
 

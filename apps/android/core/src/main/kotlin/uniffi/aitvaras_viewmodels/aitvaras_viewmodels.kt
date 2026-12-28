@@ -9993,6 +9993,12 @@ data class ApprovalCardView (
      */
     var `hosts`: List<kotlin.String> = listOf() 
     , 
+    /**
+     * For a post on GitHub or a push: shown in place of `detail`, with
+     * `title` saying what happens ("Comment on pull request 12").
+     */
+    var `publish`: PublishView? = null 
+    , 
     var `createdMs`: kotlin.ULong
     , 
     /**
@@ -10030,6 +10036,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalTypePublishView.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterOptionalString.read(buf),
         )
@@ -10049,6 +10056,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterOptionalString.allocationSize(value.`blocked`) +
             FfiConverterOptionalString.allocationSize(value.`unreviewed`) +
             FfiConverterSequenceString.allocationSize(value.`hosts`) +
+            FfiConverterOptionalTypePublishView.allocationSize(value.`publish`) +
             FfiConverterULong.allocationSize(value.`createdMs`) +
             FfiConverterOptionalString.allocationSize(value.`chat`)
     )
@@ -10067,6 +10075,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterOptionalString.write(value.`blocked`, buf)
             FfiConverterOptionalString.write(value.`unreviewed`, buf)
             FfiConverterSequenceString.write(value.`hosts`, buf)
+            FfiConverterOptionalTypePublishView.write(value.`publish`, buf)
             FfiConverterULong.write(value.`createdMs`, buf)
             FfiConverterOptionalString.write(value.`chat`, buf)
     }
@@ -15042,6 +15051,103 @@ public object FfiConverterTypeProposalView: FfiConverterRustBuffer<ProposalView>
             FfiConverterSequenceTypeProposalChangeView.write(value.`changes`, buf)
             FfiConverterSequenceTypeProposalFieldView.write(value.`fields`, buf)
             FfiConverterSequenceTypeProposalServerView.write(value.`servers`, buf)
+    }
+}
+
+
+
+/**
+ * One text of it, plain: never rendered and never cut.
+ */
+data class PublishText (
+    /**
+     * Such as "src/main.rs, line 4"; empty for the main text.
+     */
+    var `label`: kotlin.String
+    , 
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePublishText: FfiConverterRustBuffer<PublishText> {
+    override fun read(buf: ByteBuffer): PublishText {
+        return PublishText(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PublishText) = (
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: PublishText, buf: ByteBuffer) {
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterString.write(value.`text`, buf)
+    }
+}
+
+
+
+/**
+ * A post on GitHub or a push (#686), to be shown whole: what stands here is
+ * what is sent.
+ */
+data class PublishView (
+    /**
+     * Commits go to the remote; otherwise a text is posted.
+     */
+    var `pushes`: kotlin.Boolean
+    , 
+    /**
+     * The repository, and that it happens in the user's name.
+     */
+    var `place`: kotlin.String
+    , 
+    var `texts`: List<PublishText>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePublishView: FfiConverterRustBuffer<PublishView> {
+    override fun read(buf: ByteBuffer): PublishView {
+        return PublishView(
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypePublishText.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PublishView) = (
+            FfiConverterBoolean.allocationSize(value.`pushes`) +
+            FfiConverterString.allocationSize(value.`place`) +
+            FfiConverterSequenceTypePublishText.allocationSize(value.`texts`)
+    )
+
+    override fun write(value: PublishView, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`pushes`, buf)
+            FfiConverterString.write(value.`place`, buf)
+            FfiConverterSequenceTypePublishText.write(value.`texts`, buf)
     }
 }
 
@@ -25790,6 +25896,38 @@ public object FfiConverterOptionalTypeProposalLineView: FfiConverterRustBuffer<P
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypePublishView: FfiConverterRustBuffer<PublishView?> {
+    override fun read(buf: ByteBuffer): PublishView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePublishView.read(buf)
+    }
+
+    override fun allocationSize(value: PublishView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePublishView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PublishView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePublishView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeReviewingView: FfiConverterRustBuffer<ReviewingView?> {
     override fun read(buf: ByteBuffer): ReviewingView? {
         if (buf.get().toInt() == 0) {
@@ -27780,6 +27918,34 @@ public object FfiConverterSequenceTypeProposalView: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeProposalView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePublishText: FfiConverterRustBuffer<List<PublishText>> {
+    override fun read(buf: ByteBuffer): List<PublishText> {
+        val len = buf.getInt()
+        return List<PublishText>(len) {
+            FfiConverterTypePublishText.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PublishText>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePublishText.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PublishText>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePublishText.write(it, buf)
         }
     }
 }

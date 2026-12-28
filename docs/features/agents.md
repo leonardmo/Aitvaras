@@ -413,7 +413,7 @@ title generation, routine review, drafting a proposal, and the like.
   can act on. The "Web access" setting takes the tool away.
 - **`aitvaras_web_search`** searches with the service the user set up, for chats
   on Pi only (`local-models.md`, "Web access").
-- **GitHub and the remote (D38, #686).** Three tools, in chats of a project
+- **GitHub and the remote (D38, #686).** Five tools, in chats of a project
   that may write there. Not in a restricted chat without web access: a search
   names what the chat is about.
   - **`aitvaras_github`** reads pull requests with their description, reviews and
@@ -433,6 +433,26 @@ title generation, routine review, drafting a proposal, and the like.
     chat (`repository`), or to confirm the project's remote after it changed, for
     the whole project (`remote`). The card says which. It is a card in Ask
     and Auto. In Full access nothing is asked, and nothing stays allowed after it.
+  - **`aitvaras_github_post`** comments on an issue or pull request, or posts a
+    review with comments on lines. A review only comments, whatever the agent asks
+    for. Text that hides something (characters that don't show, long gaps) or holds a
+    token is refused.
+  - **`aitvaras_git_push`** pushes the chat's branch to the same name on the
+    remote and takes no branch, address or option. The rules are those of the
+    Changes view's Push. It runs in a repository of Aitvaras's own like the fetch, so
+    no hook or setting of the project's counts, and the objects are hashed again first.
+    With `update_from_main` it has GitHub merge the main branch into the branch's
+    open pull request. Without one, the agent fetches, merges and pushes.
+  - **Who decides about a post or a push** depends on the mode (D38). The core looks up
+    the repository, the pull request's commit or the branch's two ends first. The
+    card, the reviewer and the call all use that. If the pull request, the branch or
+    the remote's address changed since, nothing is sent and the agent hears why.
+  - **Nothing is posted twice.** The same text at the same place, from the same chat
+    within a day, is refused with the address of the first. When an answer was lost,
+    Aitvaras looks on GitHub first, and posts nothing while it can't tell.
+  - Each post and push is in the activity log with its target, chat and agent.
+  - Outside GitHub, Aitvaras can't tell which branches are protected. A push to a
+    branch that is there already then asks every time.
   - **The project's own repository** is the one its remote named before the first
     agent ran there. An agent can change the remote's address, never what
     Aitvaras noted. HTTPS and SSH addresses of the same repository count as the same.
@@ -444,7 +464,8 @@ title generation, routine review, drafting a proposal, and the like.
     has two branches that differ only in case. Git itself can't keep both there.
   - Not supported: a remote whose host is a name from the user's SSH settings
     (reading then needs `repository`), partial clones, and a repository whose git folder isn't
-    `.git` in its checkout.
+    `.git` in its checkout. A fetch leaves out branches whose names aren't valid text
+    and says how many.
 - **Project history (D34).** `aitvaras_search_project_chats` finds earlier
   work and `aitvaras_read_project_chat` pages through permitted entries.
   `aitvaras_project_chats` lists the other running chats and the files

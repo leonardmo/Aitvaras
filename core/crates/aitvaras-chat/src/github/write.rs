@@ -1061,6 +1061,31 @@ mod tests {
         }
     }
 
+    /// The cases every app's card is tested with.
+    #[test]
+    fn the_cards_read_as_designed() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../../../design/turns.json")).unwrap();
+        let cases = cases["publishes"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let tool = case["tool"].as_str().unwrap();
+            let card = write_card(tool, &case["input"].to_string()).unwrap();
+            // The apps spell out what doesn't show.
+            let texts: Vec<[String; 2]> = (card.texts.into_iter())
+                .map(|(label, text)| [label, text.replace('\u{202e}', "⟨U+202E⟩")])
+                .collect();
+            let warnings = match &case["warnings"] {
+                Value::Null => json!([]),
+                warnings => warnings.clone(),
+            };
+            assert_eq!(json!(card.title), case["title"]);
+            assert_eq!(json!(card.place), case["place"]);
+            assert_eq!(json!(texts), case["texts"]);
+            assert_eq!(json!(card.warnings), warnings);
+        }
+    }
+
     #[test]
     fn a_card_shows_all_that_is_sent() {
         let input = json!({ "what": "review", "repository": "github.com/alex/site", "number": 12,

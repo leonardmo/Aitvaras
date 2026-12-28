@@ -884,8 +884,16 @@ impl Inner {
                 .or_else(|| {
                     // Nobody to judge it: the user does.
                     let reason = match &screening {
+                        aitvaras_model::Screening::Suspicious
+                            if matches!(
+                                definition.name.as_str(),
+                                aitvaras_model::GITHUB_POST_TOOL | aitvaras_model::GIT_PUSH_TOOL
+                            ) =>
+                        {
+                            aitvaras_model::NO_REVIEWER
+                        }
                         aitvaras_model::Screening::Suspicious => {
-                            "No reviewer could check this, so it's yours to decide."
+                            "This looks unusual, and no reviewer could check it."
                         }
                         aitvaras_model::Screening::Blocked(reason) => reason,
                         _ => return None,

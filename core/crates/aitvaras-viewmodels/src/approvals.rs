@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use aitvaras_model::{
-    AllowedCommand, ApprovalCard, CommandWarning, ProjectId, Provenance, TOO_LONG_TO_REVIEW,
+    AllowedCommand, ApprovalCard, CommandWarning, NO_REVIEWER, ProjectId, Provenance,
+    TOO_LONG_TO_REVIEW,
 };
 use aitvaras_store::{Change, Store, StoreError, approvals, ops};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,8 @@ use crate::subscription::Screen;
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct PublishView {
+    /// Commits go to the remote; otherwise a text is posted.
+    pub pushes: bool,
     /// The repository, and that it happens in the user's name.
     pub place: String,
     pub texts: Vec<PublishText>,
@@ -137,14 +140,18 @@ pub(crate) fn always_command(card: &ApprovalCard) -> Option<String> {
         .map(|entry| entry.command)
 }
 
+fn is_note(reason: &str) -> bool {
+    matches!(reason, TOO_LONG_TO_REVIEW | NO_REVIEWER)
+}
+
 /// Why the reviewer stopped the card's call.
 pub(crate) fn blocked(card: &ApprovalCard) -> Option<String> {
-    card.blocked.clone().filter(|r| r != TOO_LONG_TO_REVIEW)
+    card.blocked.clone().filter(|r| !is_note(r))
 }
 
 /// Why the reviewer didn't judge the card's call.
 pub(crate) fn unreviewed(card: &ApprovalCard) -> Option<String> {
-    card.blocked.clone().filter(|r| r == TOO_LONG_TO_REVIEW)
+    card.blocked.clone().filter(|r| is_note(r))
 }
 
 /// The open cards of one chat that aren't rows of its transcript.
@@ -188,7 +195,15 @@ impl ApprovalCardView {
                     .map(|(label, text)| PublishText { label, text })
                     .collect();
                 let place = write.place;
-                (write.title, Some(PublishView { place, texts }))
+                let pushes = card.tool == aitvaras_model::GIT_PUSH_TOOL;
+                (
+                    write.title,
+                    Some(PublishView {
+                        pushes,
+                        place,
+                        texts,
+                    }),
+                )
             }
             None => (card.tool_title.clone(), None),
         };
