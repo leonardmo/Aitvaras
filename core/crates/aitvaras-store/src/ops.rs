@@ -525,7 +525,9 @@ impl WriteCtx<'_> {
         let before = to.checked_sub(1).map_or(Some(0), at);
         let after = match projects.get(to + 1) {
             Some((_, order)) => *order,
-            None => before.and_then(|before| before.checked_add(2 * ORDER_STEP)),
+            None => before
+                .map(|before| before + 2 * ORDER_STEP)
+                .filter(|after| *after <= MAX_ORDER),
         };
         // Between its neighbors, so one write moves it. Without room, or next
         // to one that has no place yet, all get a new one.
@@ -703,6 +705,7 @@ pub fn active_grants(conn: &Connection) -> Result<Vec<Grant>, StoreError> {
 
 /// The room left between two projects, so that most moves write one field.
 const ORDER_STEP: u64 = 1 << 20;
+const MAX_ORDER: u64 = u32::MAX as u64 * ORDER_STEP;
 
 /// Live projects: General, then those the user put in order, then the others
 /// by name (case-insensitive).
@@ -729,7 +732,7 @@ fn ordered_projects(conn: &Connection) -> Result<Vec<(Project, Option<u64>)>, St
         // no room behind it.
         let order = field_value(&fields, field::ORDER)
             .and_then(Value::as_u64)
-            .filter(|order| *order <= u64::from(u32::MAX) * ORDER_STEP);
+            .filter(|order| *order <= MAX_ORDER);
         let project = Project {
             id: ProjectId(entity),
             name: name.to_owned(),

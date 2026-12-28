@@ -97,7 +97,7 @@ pub fn signed_in(ctx: &mut WriteCtx<'_>, agent: &str) -> Result<(), StoreError> 
         return Ok(());
     }
     // No CLI has this version, so the next read asks.
-    let version = format!("before {}", ctx.ids().new_uuid());
+    let version = format!("{BEFORE}{}", ctx.ids().new_uuid());
     let now = ctx.now_ms();
     ctx.conn().execute(
         "INSERT INTO agent_models (agent, version, models, updated_ms) VALUES (?1, ?2, '[]', ?3) \
@@ -106,6 +106,17 @@ pub fn signed_in(ctx: &mut WriteCtx<'_>, agent: &str) -> Result<(), StoreError> 
     )?;
     ctx.changed(Change::Agents);
     Ok(())
+}
+
+/// Starts the version of a list from before a sign-in.
+const BEFORE: &str = "before ";
+
+impl AgentModels {
+    /// The CLI's version at the last read; none since a sign-in.
+    pub fn cli_version(&self) -> Option<&str> {
+        let version = self.version.as_str();
+        (!version.is_empty() && !version.starts_with(BEFORE)).then_some(version)
+    }
 }
 
 /// Whether what a read says still counts: `started` is what was stored when

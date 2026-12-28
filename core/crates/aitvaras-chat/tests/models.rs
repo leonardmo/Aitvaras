@@ -74,7 +74,7 @@ async fn the_list_is_read_again_only_when_the_cli_changed() {
 /// one asks again.
 #[tokio::test]
 async fn a_read_from_before_a_sign_in_is_dropped() {
-    for stored in [false, true] {
+    for (stored, fails) in [(false, false), (true, false), (true, true)] {
         let launcher = launcher();
         let s = setup(launcher.clone()).await;
         if stored {
@@ -82,7 +82,11 @@ async fn a_read_from_before_a_sign_in_is_dropped() {
         }
         let wait = Arc::new(tokio::sync::Notify::new());
         *launcher.models_wait.lock().unwrap() = Some(wait.clone());
-        *launcher.models.lock().unwrap() = vec![model("signed-out-1", true, &[])];
+        *launcher.models.lock().unwrap() = match fails {
+            // Its reason is as old as a list would be.
+            true => Vec::new(),
+            false => vec![model("signed-out-1", true, &[])],
+        };
         let before = launcher.model_reads.load(Ordering::SeqCst);
         let service = s.service.clone();
         let read = tokio::spawn(async move { service.refresh_models(CLAUDE, true).await });
@@ -99,6 +103,9 @@ async fn a_read_from_before_a_sign_in_is_dropped() {
         read.await.unwrap().unwrap();
         let listed = s.service.agent_models(CLAUDE).await.unwrap();
         assert!(listed.iter().all(|model| model.id != "signed-out-1"));
+        let get = |conn: &_| aitvaras_store::agent_models::get(conn, "claude");
+        let now = s.store.read(get).unwrap().unwrap();
+        assert_eq!((now.problem.as_str(), now.cli_version()), ("", None));
         // The same version of the CLI, and still it is asked.
         let listed = s.service.refresh_models(CLAUDE, false).await.unwrap();
         assert_eq!(listed[0].id, "signed-in-1", "stored before: {stored}");
@@ -118,6 +125,15 @@ async fn an_empty_list_has_a_reason_and_is_read_again() {
         s.store.read(get).unwrap().unwrap()
     };
     assert_eq!(stored().problem, "the CLI named none");
+
+    // The same when a subchat's start asks: it never takes the place of a
+    // good list.
+    *launcher.models.lock().unwrap() = full.clone();
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    launcher.models.lock().unwrap().clear();
+    s.service.verify_worker_models(CLAUDE).await.unwrap();
+    assert_eq!(stored().problem, "the CLI named none");
+    assert_eq!(s.service.agent_models(CLAUDE).await.unwrap().len(), 2);
     *launcher.models.lock().unwrap() = full;
     s.service.refresh_models(CLAUDE, false).await.unwrap();
     assert_eq!(stored().problem, "");

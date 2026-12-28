@@ -226,15 +226,13 @@ impl ChatService {
         {
             return Ok(serde_json::from_str(&stored.models).unwrap_or_default());
         }
-        let read = match self.launcher.models(backend).await {
-            // It answered, but nothing can be picked: worth a reason and
-            // another try. A subchat only needs the answer.
-            Ok(models) if models.is_empty() && allow_cached => Err(NO_MODELS.to_owned()),
-            read => read.map_err(|error| error.to_string()),
-        };
+        let read = self.launcher.models(backend).await;
+        // It answered, but nothing can be picked: worth a reason and another
+        // try. A subchat only needs the answer.
+        let empty = read.as_ref().is_ok_and(Vec::is_empty);
         let started = stored.clone();
         match read {
-            Ok(models) => {
+            Ok(models) if !empty => {
                 let json = serde_json::to_string(&models).map_err(StoreError::from)?;
                 let version = version.unwrap_or_default();
                 self.store
@@ -253,7 +251,8 @@ impl ChatService {
             )),
             // The last list stays; the chip offers it until a read works.
             // The device's page says why it didn't.
-            Err(problem) => {
+            read => {
+                let problem = read.map_or_else(|error| error.to_string(), |_| NO_MODELS.to_owned());
                 self.store
                     .write(move |ctx| {
                         if !agent_models::is_from(ctx.conn(), &name, started.as_ref())? {
@@ -262,6 +261,9 @@ impl ChatService {
                         agent_models::failed(ctx, &name, &problem)
                     })
                     .await?;
+                if !allow_cached {
+                    return Ok(Vec::new());
+                }
                 Ok(stored
                     .and_then(|stored| serde_json::from_str(&stored.models).ok())
                     .unwrap_or_default())

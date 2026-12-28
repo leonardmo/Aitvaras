@@ -161,6 +161,23 @@ fn the_user_puts_projects_in_order() {
         names(),
         ["General", "Aardvark", "Alpha", "gamma", "beta", "delta"]
     );
+
+    // Another device may write anything. A place with no room behind it
+    // counts as none, and the next move still works.
+    let beta = ids["beta"];
+    rusqlite::Connection::open(dir.path().join("aitvaras.db"))
+        .unwrap()
+        .execute(
+            "UPDATE registers SET value = ?1 WHERE field = 'order' AND entity = ?2",
+            rusqlite::params![u64::MAX.to_string(), beta.0.as_bytes().as_slice()],
+        )
+        .unwrap();
+    assert_eq!(names().last().unwrap(), "beta");
+    put("Alpha", "beta").unwrap();
+    assert_eq!(
+        names(),
+        ["General", "Aardvark", "gamma", "delta", "beta", "Alpha"]
+    );
 }
 
 #[test]

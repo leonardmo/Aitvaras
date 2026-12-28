@@ -1792,6 +1792,44 @@ async fn only_the_declined_server_of_a_card_goes() {
         .unwrap();
     let again = s.stage_all("later", changes).await.unwrap_err();
     assert!(again.to_string().contains("turned this"), "{again}");
+
+    // The rest of the first card is there already, such as a new project, so
+    // the declined server comes back alone, and only once it is allowed.
+    let mut changes = vec![
+        ChangeRequest::CreateProject {
+            name: "Garden".into(),
+        },
+        add("https://mcp.example.com/mcp".into(), vec![]),
+    ];
+    if let ChangeRequest::AddMcpServer { name, .. } = &mut changes[1] {
+        *name = "fourth".into();
+    }
+    let card = s.stage_all("third", changes.clone()).await.unwrap();
+    let id = card.parse().unwrap();
+    store
+        .write(move |ctx| proposals::decide(ctx, id, 1, true, &|_, _, _| Ok(())).map(drop))
+        .await
+        .unwrap();
+    let proposal = || store.read(|c| proposals::get(c, id)).unwrap().unwrap();
+    let fourth = proposal().servers[0].id.to_string();
+    s.core
+        .decline_proposal_server(&card, &fourth)
+        .await
+        .unwrap();
+    let alone = vec![changes[1].clone()];
+    for (turn, changes) in [("all", &changes), ("alone", &alone)] {
+        let again = s.stage_all(turn, changes.clone()).await.unwrap_err();
+        assert!(again.to_string().contains("turned this"), "{again}");
+    }
+    let revision = proposal().revision;
+    store
+        .write(move |ctx| proposals::allow_again(ctx, id, revision))
+        .await
+        .unwrap();
+    let again = s.stage_all("allowed all", changes).await.unwrap_err();
+    assert!(again.to_string().contains("already exists"), "{again}");
+    s.stage_all("allowed alone", alone).await.unwrap();
+    assert!(proposal().repeated);
 }
 
 /// After a restart the card is still there and can be declined. The key goes

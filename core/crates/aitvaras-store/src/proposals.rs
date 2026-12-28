@@ -288,6 +288,21 @@ impl Proposal {
         }
     }
 
+    /// Whether `requests` would bring back a server the user declined while
+    /// the rest of its card was approved. That rest is there already, so the
+    /// agent has to propose the server without it.
+    fn brings_back(&self, requests: &[ChangeRequest]) -> bool {
+        let declined = |name: &str| {
+            let mut servers = self.servers.iter();
+            servers.any(|server| server.name == name && server.check == ServerCheck::Declined)
+        };
+        self.status == Status::Approved
+            && self.requests.iter().any(|request| {
+                matches!(request, ChangeRequest::AddMcpServer { name, .. } if declined(name))
+                    && requests.contains(request)
+            })
+    }
+
     fn has_declined(&self) -> bool {
         self.servers
             .iter()
@@ -1095,21 +1110,18 @@ fn stage_from(
         }
     }
     let diff = describe_batch(ctx.conn(), &requests)?;
-    if diff.iter().any(|change| !change.applicable) {
-        return Err(StoreError::Refused(
-            "One of the targets is unavailable or already exists.",
-        ));
-    }
+    let applicable = diff.iter().all(|change| change.applicable);
+    let unavailable = "One of the targets is unavailable or already exists.";
     let mut canonical: Vec<_> = requests
         .iter()
         .map(serde_json::to_string)
         .collect::<Result<_, _>>()?;
     canonical.sort_unstable();
     let request = serde_json::to_string(&canonical)?;
-    let mut prior = ctx.conn().prepare(
-        "SELECT proposal, request = ?3 FROM proposals WHERE chat = ?1 AND (turn = ?2 OR request = ?3)",
-    )?;
-    let matches = prior.query_map(params![chat.as_bytes().as_slice(), turn, request], |row| {
+    let mut prior = ctx
+        .conn()
+        .prepare("SELECT proposal, request = ?2 FROM proposals WHERE chat = ?1")?;
+    let matches = prior.query_map(params![chat.as_bytes().as_slice(), request], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
     })?;
     // The user's own pick of a server from their list is their word for it.
@@ -1118,8 +1130,9 @@ fn stage_from(
     for previous in matches {
         let (previous, same_request) = previous?;
         let mut previous: Proposal = serde_json::from_str(&previous)?;
+        let same_request = same_request || previous.brings_back(&requests);
         match previous.status {
-            Status::Pending if same_request => return Ok(previous.id),
+            Status::Pending if same_request && applicable => return Ok(previous.id),
             _ if same_request && previous.turned_down() && !previous.may_repeat && !by_user => {
                 return Err(StoreError::TurnedDown(previous.id));
             }
@@ -1134,6 +1147,9 @@ fn stage_from(
         }
     }
     drop(prior);
+    if !applicable {
+        return Err(StoreError::Refused(unavailable));
+    }
     if unresolved(ctx.conn(), chat)? >= MAX_UNRESOLVED {
         return Err(StoreError::Refused(
             "This chat already has ten pending proposals.",
