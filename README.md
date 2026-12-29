@@ -157,8 +157,8 @@ you choose it.
 ## Status
 
 Aitvaras is a personal project in active development. The Mac app and the
-server reached their first versions in December 2026, and the Android app is
-new.
+server reached their first versions in December 2026. The Android app requires
+Android 13 or later on a 64-bit ARM device.
 
 | | |
 | --- | --- |
