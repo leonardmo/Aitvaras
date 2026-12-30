@@ -36,12 +36,11 @@ struct ApprovalCardBox: View {
             tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
             warnings: view.warnings, hosts: view.hosts).stopped(view.blocked, unreviewed: view.unreviewed)
             .allowing(view.alwaysCommand).forChat(view.forChat).publishing(view.publish, title: view.title)
-        AskCard(
-            content: CardContent(
-                request: request,
-                place: Self.place(project: view.projectName, device: card.deviceName),
-                buttons: buttons(always: request.always), count: count),
-            inputs: inputs)
+        var content = CardContent(
+            request: request, place: Self.place(project: view.projectName, device: card.deviceName),
+            buttons: buttons(always: request.always), count: count)
+        content.explain = request.command == nil ? nil : session.explanation(of: card)
+        return AskCard(content: content, inputs: inputs)
     }
 
     /// What follows "On": the project, the device, or one on the other.

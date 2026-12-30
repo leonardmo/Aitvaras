@@ -163,6 +163,8 @@ public final class AppSession {
             updates.apply(checkAutomatically: check, keepVersion: keep, automatic: automatic)
         }
 
+        activity.explain = { [weak self] in self?.explanation(of: $0) }
+        settings.explainModels = { [weak self] in self?.explainModels($0) ?? [] }
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
@@ -1352,7 +1354,15 @@ public final class AppSession {
             allowProposalAgain: { [weak self] id, revision in
                 self?.run(target) { try await $0.allowProposalAgain(id: id, revision: revision) }
             },
-            openChat: { [weak self] in self?.openChat(id: $0) })
+            openChat: { [weak self] in self?.openChat(id: $0) },
+            explain: { [weak self] what in
+                guard let self, let id = chat ?? openChat?.id, explains(find(chat: id)?.chat.agent) else { return nil }
+                let named: ExplainTarget = switch what {
+                case .card(let card): .card(card: card)
+                case .row(let seq): .row(chat: id, seq: seq)
+                }
+                return { try await target.explain(named) }
+            })
     }
 
     // MARK: Other devices (#146)

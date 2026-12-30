@@ -9,6 +9,81 @@ final class CardTests: XCTestCase {
         RequestContent(tool: tool, summary: summary, detail: detail, warnings: warnings)
     }
 
+    // MARK: Explanations (D30)
+
+    private struct Refused: Error {}
+
+    private func until(_ what: String, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return XCTFail("\(what) never came") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func testAnExplanationIsAskedForOnceAndAgainOnlyAfterAFailure() async throws {
+        let explaining = Explaining()
+        var asked = 0
+        var changes = 0
+        explaining.start({ asked += 1; throw Refused() }, changed: { changes += 1 })
+        explaining.start({ asked += 10; return "no" })
+        try await until("the failure") { if case .failed = explaining.state { true } else { false } }
+        explaining.start({ asked += 1; return "Lists\u{202E} files." }, changed: { changes += 1 })
+        try await until("the explanation") { explaining.state == .done("Lists⟨U+202E⟩ files.") }
+        explaining.start({ asked += 10; return "again" })
+        XCTAssertEqual(asked, 2)
+        XCTAssertEqual(changes, 4)
+    }
+
+    private func command(_ name: String = "Bash") -> TranscriptItem {
+        .tool(
+            name: name, summary: "npm test", state: .succeeded, reason: nil, output: "", outputCut: false, warnings: [],
+            flagged: nil, memory: nil, files: [], label: nil, proposal: nil)
+    }
+
+    private func buttons(_ layout: RowLayout) -> [String] {
+        layout.parts.flatMap { part -> [String] in
+            if case .buttons(let buttons) = part { buttons.map(\.title) } else { [] }
+        }
+    }
+
+    func testACommandsOpenedRowHasExplainAndOnlyThere() async throws {
+        var actions = TranscriptActions()
+        var asked: [Explainable] = []
+        actions.explain = { what in { asked.append(what); return "Runs the tests." } }
+        let inputs = CardInputs()
+        func row(_ item: TranscriptItem, open: Bool) -> RowLayout {
+            TranscriptLayouts.layout(item, actions: actions, inputs: inputs, seq: 7, expanded: open)
+        }
+        XCTAssertEqual(buttons(row(command(), open: false)), [])
+        XCTAssertEqual(buttons(row(command("Read"), open: true)), [])
+        // Turned off, or a copy.
+        XCTAssertEqual(buttons(TranscriptLayouts.layout(command(), actions: TranscriptActions(), expanded: true)), [])
+        let layout = row(command(), open: true)
+        XCTAssertEqual(buttons(layout), ["Explain"])
+        XCTAssertEqual(asked, [], "nothing runs before it is pressed")
+        if case .buttons(let buttons)? = layout.parts.last { buttons[0].action() }
+        try await until("the explanation") { inputs.explaining.state == .done("Runs the tests.") }
+        XCTAssertEqual(asked, [.row(7)])
+        let texts = row(command(), open: true).fields.map(\.text.string)
+        XCTAssertTrue(texts.contains("Runs the tests."))
+        XCTAssertTrue(texts.contains(HeadWords.byModel))
+    }
+
+    func testAWaitingCommandsCardIsExplainedAndAnotherToolsIsNot() {
+        var actions = TranscriptActions()
+        actions.explain = { _ in { "Runs the tests." } }
+        func content(_ tool: String, _ detail: String) -> CardContent? {
+            let item = TranscriptItem.approval(
+                request: "r", cardId: "c", tool: tool, summary: "", detail: detail, warnings: [], canAllowForProject: false,
+                alwaysCommand: nil, answered: false, actionable: true, reviewing: nil, blocked: nil, unreviewed: nil,
+                label: nil)
+            return TranscriptLayouts.card(item, actions: actions, inputs: CardInputs()) { nil }
+        }
+        XCTAssertNotNil(content("Bash", #"{"command":"npm test"}"#)?.explain)
+        XCTAssertNil(content("Write", #"{"file_path":"a","content":"npm test"}"#)?.explain)
+    }
+
     // MARK: What a request says
 
     func testACommandShowsInFullWithEverythingElseBelow() {

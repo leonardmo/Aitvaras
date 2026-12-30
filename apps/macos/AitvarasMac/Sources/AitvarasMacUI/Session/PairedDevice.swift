@@ -475,6 +475,13 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func explain(_ what: ExplainTarget) async throws -> String? {
+        switch self {
+        case .mac(let c): try await c.explain(target: what)
+        case .device(let r): try await r.explain(target: what)
+        }
+    }
+
     func deny(card: String) async throws {
         switch self {
         case .mac(let c): try await c.deny(cardId: card, reason: nil)

@@ -181,10 +181,10 @@ struct RequestContent: Equatable {
     }
 
     /// Tools whose `command` is a shell line.
-    private static let shells: Set = ["bash", "shell", "commandexecution"]
+    static let shells: Set = ["bash", "shell", "commandexecution"]
     /// The tool that leaves the sandbox: by its name, as the agents call
     /// it, and by its title, which is all the Activity pane knows.
-    private static let outside: Set = [
+    static let outside: Set = [
         "run_outside_sandbox", "mcp__aitvaras__run_outside_sandbox", "Run a command outside the sandbox",
     ]
 

@@ -208,7 +208,8 @@ public final class TranscriptListController: NSObject {
             heights.removeAll()
             // A distant Find jump replaces the window, not the chat.
             // Row numbers stay stable, including a question still being answered.
-            inputs = inputs.filter { !$0.value.typed.isEmpty || !$0.value.picks.isEmpty || $0.value.sent }
+            inputs = inputs.filter { !$0.value.typed.isEmpty || !$0.value.picks.isEmpty || $0.value.sent
+                || $0.value.explaining.state != .none }
             panels.removeAll()
             panelViews.removeAll()
         }
@@ -458,6 +459,16 @@ public final class TranscriptListController: NSObject {
         }
     }
 
+    /// A command's explanation came, or is on its way. A card redraws itself;
+    /// a plain row doesn't.
+    private func explained(_ seq: UInt64) {
+        guard let index = window.index(of: seq) else { return }
+        rowResized(index)
+        if !TranscriptLayouts.waits(window.rows[index].item) {
+            tableView.reloadData(forRowIndexes: [index], columnIndexes: [0])
+        }
+    }
+
     /// Shows or hides a turn's rows above its panel. The panel stays where
     /// it is on screen, so the button does too.
     func toggleDetails(_ key: UInt64) {
@@ -585,7 +596,8 @@ public final class TranscriptListController: NSObject {
                 ? RowLayout(parts: [])
                 : TranscriptLayouts.layout(
                     entry.item, actions: actions, inputs: inputs(for: entry.seq), seq: entry.seq,
-                    expanded: selected || expandedMessages.contains(entry.seq)
+                    expanded: selected || expandedMessages.contains(entry.seq),
+                    resized: { [weak self] in self?.explained(entry.seq) }
                 ) { [weak self] in
                     guard let self, let index = window.index(of: entry.seq) else { return }
                     expandedMessages.formSymmetricDifference([entry.seq])
