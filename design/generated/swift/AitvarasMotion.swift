@@ -199,7 +199,7 @@ public enum AitvarasMotion {
     }
 
     public enum Phone {
-        /// A chat slides over the list, and the floating bar becomes its composer: one piece of glass that gets wider while the Aitvaras button becomes Send inside it. Back plays it the other way; the system's back gesture drives it with the finger.
+        /// A chat slides over the list, and the floating bar becomes its composer: one piece of glass that gets wider while the Aitvaras button becomes Send inside it. Back plays it the other way; the system's back gesture and a swipe right in the chat drive it with the finger.
         public enum OpenChat {
             public static let chatOffsetX = Track(target: "chat", property: .offsetX, from: .named("100%"), to: .number(0), delay: 0, animation: AitvarasTokens.Spring.snappy)
             public static let listOffsetX = Track(target: "list", property: .offsetX, from: .number(0), to: .number(-84), delay: 0, animation: AitvarasTokens.Spring.snappy)
