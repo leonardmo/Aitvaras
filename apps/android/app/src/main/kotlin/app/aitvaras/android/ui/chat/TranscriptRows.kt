@@ -375,7 +375,7 @@ private fun ToolText(name: String, target: String, modifier: Modifier = Modifier
 
 @DrawableRes
 fun toolSymbol(name: String): Int = when (name.lowercase().removePrefix("mcp__aitvaras__")) {
-    "bash", "shell", "bashoutput", "killshell" -> R.drawable.sym_terminal
+    "bash", "shell", "bashoutput", "killshell", "worktree_setup" -> R.drawable.sym_terminal
     "read", "notebookread" -> R.drawable.sym_description
     "edit", "multiedit", "write", "notebookedit" -> R.drawable.sym_edit
     "grep", "glob", "ls", "toolsearch" -> R.drawable.sym_search
