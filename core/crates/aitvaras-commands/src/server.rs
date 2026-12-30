@@ -1345,8 +1345,9 @@ impl Scan<'_> {
             }
             "chmod" if texts.iter().any(|arg| is_open_mode(arg)) => self.risk(Security),
 
-            "ssh" | "slogin" | "autossh" | "mosh" | "sshfs" | "ansible" | "ansible-playbook"
-            | "qm-migrate" => self.risk(OtherComputer),
+            "ssh" | "slogin" | "autossh" | "mosh" | "sshfs" | "ansible" | "ansible-playbook" => {
+                self.risk(OtherComputer)
+            }
             "scp" | "sftp" | "ftp" | "lftp" | "telnet" => {
                 self.risk(OtherComputer);
                 self.risk(SendsData);
