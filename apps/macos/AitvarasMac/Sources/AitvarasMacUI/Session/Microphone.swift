@@ -78,8 +78,8 @@ final class SystemMicrophone: Microphone, @unchecked Sendable {
         input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 10), format: format) {
             @Sendable [weak self] buffer, _ in
             // The buffer is the engine's again after this.
-            guard let (data, levels) = converter.convert(buffer), !data.isEmpty else { return }
-            self?.queue.async { self?.deliver(data, levels, from: current) }
+            guard let (data, levels) = converter.convert(buffer), !data.isEmpty, let self else { return }
+            queue.async { self.deliver(data, levels, from: current) }
         }
         do { try engine.start() } catch {
             input.removeTap(onBus: 0)
@@ -91,7 +91,8 @@ final class SystemMicrophone: Microphone, @unchecked Sendable {
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
         ) { [weak self] _ in
-            self?.queue.async { self?.again(after: current) }
+            guard let self else { return }
+            queue.async { self.again(after: current) }
         }
         queue.asyncAfter(deadline: .now() + Self.patience) { [weak self] in self?.look(at: current) }
     }
