@@ -129,7 +129,7 @@ struct AskCard: View {
 
     private var hasBody: Bool {
         switch content.body {
-        case .request(let request): request.command != nil || request.detail != nil || request.risky || request.more != nil
+        case .request(let request): request.command != nil || request.detail != nil || !request.texts.isEmpty || request.risky || request.more != nil
         case .plan, .questions, .code: true
         }
     }
@@ -357,6 +357,27 @@ struct RequestBody: View {
                     .background(
                         content.command == nil
                             ? AitvarasTokens.Color.Surface.cardWell : AitvarasTokens.Color.Surface.terminal)
+            }
+            ForEach(content.texts.indices, id: \.self) { index in
+                let sent = content.texts[index]
+                VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
+                    if !sent.label.isEmpty {
+                        Text(verbatim: sent.label)
+                            .font(.system(size: AitvarasTokens.Text.footnote))
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    }
+                    Text(verbatim: sent.text)
+                        .font(.system(size: AitvarasTokens.Text.body))
+                        .foregroundStyle(AitvarasTokens.Color.Text.primary)
+                        .textSelection(.enabled)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, AitvarasTokens.Space.md)
+                .padding(.vertical, AitvarasTokens.Space.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AitvarasTokens.Color.Surface.cardWell, in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
+                .padding(.bottom, index + 1 < content.texts.count ? AitvarasTokens.Space.sm : 0)
+                .accessibilityElement(children: .combine)
             }
             if let more = content.more {
                 Button(showsAll ? "Show less" : more, action: toggleAll)

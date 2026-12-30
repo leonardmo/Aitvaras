@@ -11,7 +11,6 @@ import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.LineButton
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
@@ -55,6 +53,7 @@ import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.scrollsSideways
 import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.AttachmentView
@@ -303,7 +302,7 @@ private fun Terminal(line: String, output: String, found: Boolean) {
     Column {
         SelectionContainer {
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch)).background(terminalGround()).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = T.Space.md),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch)).background(terminalGround()).scrollsSideways().padding(horizontal = 14.dp, vertical = T.Space.md),
             ) {
                 Text(command(line), style = monoText(CODE), softWrap = false)
                 if (output.isNotEmpty()) Text(if (open) all else end, color = T.Color.Text.terminal(), style = monoText(CODE), softWrap = false)

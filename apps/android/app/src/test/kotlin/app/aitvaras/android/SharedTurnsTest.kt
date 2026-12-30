@@ -8,6 +8,8 @@ import app.aitvaras.android.session.Subchats
 import app.aitvaras.android.session.SubchatStrip
 import app.aitvaras.android.session.PlacedSubchat
 import uniffi.aitvaras_viewmodels.WorkerState
+import uniffi.aitvaras_viewmodels.PublishText
+import uniffi.aitvaras_viewmodels.PublishView
 import uniffi.aitvaras_viewmodels.WorkerEdit
 import uniffi.aitvaras_viewmodels.WorkerChoice
 import uniffi.aitvaras_viewmodels.WorkerCard
@@ -156,6 +158,28 @@ class SharedTurnsTest {
             assertEquals(name, warnings, content.warnings)
             assertEquals(name, input.getString("command"), content.shown(all = true).first)
             assertEquals(name, null, content.detail)
+        }
+    }
+
+    /** The core's test reads the same cases up to the card's data; here all of it shows, whole. */
+    @Test
+    fun whatIsSentShowsWhole() {
+        val sent = cases.getJSONArray("publishes").map { it as JSONObject }
+        assertTrue(sent.isNotEmpty())
+        for (case in sent) {
+            val name = case.getString("name")
+            val texts = case.getJSONArray("texts").map { it as JSONArray }.map { it.getString(0) to it.getString(1) }
+            val raw = texts.map { (label, text) -> PublishText(label, text.replace("⟨U+202E⟩", "\u202E")) }
+            val pushes = case.getString("tool") == "aitvaras_git_push"
+            val title = case.getString("title")
+            val warnings = case.optJSONArray("warnings").map { it as String }
+            val content = RequestContent.of(title, "s", "{\"text\":\"x\"}", warnings, title = title)
+                .publishing(PublishView(pushes, case.getString("place"), raw), title)
+            assertEquals(name, title to case.getString("place"), content.title to content.reason)
+            assertEquals(name, texts, content.texts)
+            assertEquals(name, null, content.detail)
+            assertEquals(name, null, content.more)
+            assertEquals(name, warnings.isNotEmpty(), content.risky)
         }
     }
 

@@ -66,26 +66,58 @@ fn other(message: &str) -> CloneError {
 /// Git's own words stay out: it quotes lines of files it can't read, and an
 /// agent can put a link to any file of the user's in the repository's place
 /// for them (`shallow`, `packed-refs`, `objects/info/alternates`).
-fn unquoted(error: GitError) -> CloneError {
+pub(super) fn unquoted(error: GitError) -> CloneError {
     match CloneError::from(error) {
         CloneError::Other(_) => other("git can't work with the repository as it is"),
         known => known,
     }
 }
 
-/// Fetches the branches at `address` into the repository of `folder`.
-pub async fn fetch(
-    git: &Git,
-    folder: &Path,
-    address: &RepoAddress,
-    import: Import,
-) -> Result<Vec<Moved>, CloneError> {
-    let staging = tempfile::Builder::new()
-        .prefix("aitvaras-fetch-")
-        .tempdir()
-        .map_err(|error| other(&format!("There is no room to fetch: {error}")))?;
-    let own = canonical(staging.path()).join("own.git");
-    let (common, before) = {
+/// What a fetch did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fetched {
+    pub moved: Vec<Moved>,
+    /// Branches whose name isn't text, which git can fetch and Aitvaras can't
+    /// name.
+    pub left_out: usize,
+}
+
+/// What the remote says it has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Heads {
+    /// The commit of each branch, under the names they get here.
+    pub branches: BTreeMap<String, String>,
+    pub default: Option<String>,
+    left_out: usize,
+}
+
+impl Heads {
+    pub fn of(&self, branch: &str) -> Option<&String> {
+        self.branches.get(&format!("{REMOTE}{branch}"))
+    }
+}
+
+/// A repository of Aitvaras's own, in a folder no agent writes, that borrows
+/// the objects of the project's. Everything that needs the user's login runs
+/// in it.
+#[derive(Debug)]
+pub(super) struct Staging {
+    dir: tempfile::TempDir,
+    own: PathBuf,
+    pub common: PathBuf,
+    /// The remote's branches as the project's repository lists them.
+    listed: BTreeMap<String, String>,
+    /// Names of remote branches that are links to another ref.
+    links: BTreeSet<String>,
+}
+
+impl Staging {
+    pub async fn open(git: &Git, folder: &Path) -> Result<Self, CloneError> {
+        let dir = tempfile::Builder::new()
+            .prefix("aitvaras-fetch-")
+            .tempdir()
+            .map_err(|error| no_room(&error))?;
+        let own = canonical(dir.path()).join("own.git");
         // Not held while the network is slow: the user may commit meanwhile.
         let repo = git.open(folder).await?;
         let common = repo.common().to_path_buf();
@@ -99,68 +131,214 @@ pub async fn fetch(
             ],
             "for-each-ref",
         );
-        (common, parse_refs(&refs.await.map_err(unquoted)?))
-    };
-    // Names come from what the remote says and go through no file here: a disk
-    // that ignores case, as most Macs have, would mix up `Feature/a` and
-    // `feature/b`. So the own repository only has numbers.
-    let mut ask = towards(address).await;
-    ask.arg(format!("--git-dir={}", own.display()))
-        .args(["ls-remote", "-q", "--refs", "--heads", "--"])
-        .arg(address.as_str());
-    let mut after = parse_heads(&in_time(ask, "ls-remote").await?);
-    let new: Vec<String> = after
+        let (listed, links) = parse_refs(&refs.await.map_err(unquoted)?);
+        Ok(Staging {
+            dir,
+            own,
+            common,
+            listed,
+            links,
+        })
+    }
+
+    /// Names come from what the remote says and go through no file here: a
+    /// disk that ignores case, as most Macs have, would mix up `Feature/a`
+    /// and `feature/b`. So the own repository only has numbers.
+    pub async fn ask(&self, address: &RepoAddress) -> Result<Heads, CloneError> {
+        let mut ask = towards(address).await;
+        ask.arg(format!("--git-dir={}", self.own.display()))
+            .args(["ls-remote", "-q", "--symref", "--"])
+            .args([address.as_str(), "HEAD", "refs/heads/*"]);
+        Ok(parse_heads(&in_time(ask, "ls-remote").await?))
+    }
+
+    /// What the names lead to in the project's repository. Not what it lists:
+    /// on a disk that ignores case, `Feature/b` can hide an older `feature/b`.
+    async fn resolved(
+        &self,
+        git: &Git,
+        folder: &Path,
+        heads: &Heads,
+    ) -> Result<BTreeMap<String, String>, CloneError> {
+        let names: Vec<&String> = (heads.branches.keys())
+            .chain(self.listed.keys())
+            .filter(|name| !self.links.contains(*name))
+            .collect();
+        let asked: String = names.iter().map(|name| format!("{name}\n")).collect();
+        let repo = git.open(folder).await?;
+        let mut command = repo.command(folder);
+        command
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .stdin(self.input("names", &asked)?)
+            .args(["cat-file", "--batch-check=%(objectname)"]);
+        let said = run(command, "cat-file").await.map_err(unquoted)?;
+        if said.lines().count() != names.len() {
+            return Err(other("git can't work with the repository as it is"));
+        }
+        Ok(names
+            .into_iter()
+            .zip(said.lines())
+            // `<name> missing` for one that isn't there.
+            .filter(|(_, id)| object_id(id))
+            .map(|(name, id)| (name.clone(), id.to_owned()))
+            .collect())
+    }
+
+    /// A file beside the own repository.
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    pub fn input(&self, name: &str, text: &str) -> Result<std::fs::File, CloneError> {
+        let path = self.path(name);
+        std::fs::write(&path, text)
+            .and_then(|()| std::fs::File::open(&path))
+            .map_err(|error| no_room(&error))
+    }
+
+    /// Brings the branches `names` over and puts the commits they were at then
+    /// into `heads`: they may have moved since the remote was asked.
+    pub async fn receive(
+        &self,
+        address: &RepoAddress,
+        names: &[String],
+        heads: &mut Heads,
+    ) -> Result<(), CloneError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        // What is there already, so only the rest is sent.
+        let known: BTreeSet<&String> = self.listed.values().collect();
+        let known: String = (known.iter().enumerate())
+            .map(|(n, id)| format!("update refs/known/{n} {id}\n"))
+            .collect();
+        let mut note = self.git();
+        note.args(["update-ref", "--stdin"]);
+        // One that names no object here only costs a longer download.
+        let _ = with_input(note, known).await;
+
+        let specs: String = (names.iter().enumerate())
+            .map(|(n, name)| {
+                let branch = name.strip_prefix(REMOTE).unwrap_or(name);
+                format!("+refs/heads/{branch}:refs/new/{n}\n")
+            })
+            .collect();
+        let mut fetch = towards(address).await;
+        fetch
+            .stdin(self.input("wanted", &specs)?)
+            .arg(format!("--git-dir={}", self.own.display()))
+            .args(["-c", "fetch.unpackLimit=1", "-c", "transfer.unpackLimit=1"])
+            .args([
+                "-c",
+                "transfer.bundleURI=false",
+                "-c",
+                "core.alternateRefsCommand=true",
+            ])
+            .args(["-c", "fetch.writeCommitGraph=false", "-c", "gc.auto=0"])
+            .args(["fetch", "-q", "--no-tags", "--no-recurse-submodules"])
+            .args(["--no-write-fetch-head", "--stdin", "--"])
+            .arg(address.as_str());
+        in_time(fetch, "fetch").await?;
+        for (n, name) in names.iter().enumerate() {
+            let mut read = self.git();
+            read.args(["rev-parse", "--verify", "-q", &format!("refs/new/{n}")]);
+            let id = run(read, "rev-parse").await.map_err(unquoted)?;
+            heads.branches.insert(name.clone(), id.trim().to_owned());
+        }
+        Ok(())
+    }
+
+    /// Brings `branches` over where the project's repository doesn't have
+    /// them as they are now.
+    pub async fn receive_new(
+        &self,
+        address: &RepoAddress,
+        branches: &[&str],
+        heads: &mut Heads,
+    ) -> Result<(), CloneError> {
+        let names: Vec<String> = branches
+            .iter()
+            .map(|branch| format!("{REMOTE}{branch}"))
+            .filter(|name| {
+                let now = heads.branches.get(name);
+                now.is_some() && now != self.listed.get(name)
+            })
+            .collect();
+        self.receive(address, &names, heads).await
+    }
+
+    pub fn git_dir(&self) -> &Path {
+        &self.own
+    }
+
+    /// git in the own repository.
+    pub fn git(&self) -> tokio::process::Command {
+        in_own(&self.own)
+    }
+
+    /// Writes what came over and the changed refs into the project's
+    /// repository, inside the sandbox.
+    async fn put_back(
+        &self,
+        git: &Git,
+        folder: &Path,
+        updates: &str,
+        deletes: &str,
+        import: Import,
+    ) -> Result<(), CloneError> {
+        let (changes, removed) = (self.path("refs"), self.path("gone"));
+        std::fs::write(&changes, updates)
+            .and_then(|()| std::fs::write(&removed, deletes))
+            .map_err(|error| no_room(&error))?;
+        let _repo = git.open(folder).await?;
+        let packs = self.own.join("objects/pack");
+        put([&packs, &changes, &self.common, &removed], import).await
+    }
+
+    /// Notes in the project's repository that `branch` is at `commit` on the
+    /// remote, as git does after a push.
+    pub async fn note_pushed(
+        &self,
+        git: &Git,
+        folder: &Path,
+        branch: &str,
+        commit: &str,
+        import: Import,
+    ) -> Result<(), CloneError> {
+        let update = format!("update {REMOTE}{branch} {commit}\n");
+        self.put_back(git, folder, &update, "", import).await
+    }
+}
+
+fn no_room(error: &std::io::Error) -> CloneError {
+    other(&format!("There is no room to fetch: {error}"))
+}
+
+/// Fetches the branches at `address` into the repository of `folder`.
+pub async fn fetch(
+    git: &Git,
+    folder: &Path,
+    address: &RepoAddress,
+    import: Import,
+) -> Result<Fetched, CloneError> {
+    let staging = Staging::open(git, folder).await?;
+    let mut heads = staging.ask(address).await?;
+    let left_out = heads.left_out;
+    let before = staging.resolved(git, folder, &heads).await?;
+    let new: Vec<String> = heads
+        .branches
         .iter()
         .filter(|(name, id)| before.get(*name) != Some(*id))
         .map(|(name, _)| name.clone())
         .collect();
     if new.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Fetched {
+            left_out,
+            ..Default::default()
+        });
     }
-
-    // What is there already, so only the rest is sent.
-    let known: BTreeSet<&String> = before.values().collect();
-    let known: String = (known.iter().enumerate())
-        .map(|(n, id)| format!("create refs/known/{n} {id}\n"))
-        .collect();
-    let mut note = in_own(&own);
-    note.args(["update-ref", "--stdin"]);
-    // One that names no object here only costs a longer download.
-    let _ = with_input(note, known).await;
-
-    let wanted = staging.path().join("wanted");
-    let specs: String = (new.iter().enumerate())
-        .map(|(n, name)| {
-            let branch = name.strip_prefix(REMOTE).unwrap_or(name);
-            format!("+refs/heads/{branch}:refs/new/{n}\n")
-        })
-        .collect();
-    let specs = std::fs::write(&wanted, specs).and_then(|()| std::fs::File::open(&wanted));
-    let specs = specs.map_err(|error| other(&format!("There is no room to fetch: {error}")))?;
-    let mut fetch = towards(address).await;
-    fetch
-        .stdin(specs)
-        .arg(format!("--git-dir={}", own.display()))
-        .args(["-c", "fetch.unpackLimit=1", "-c", "transfer.unpackLimit=1"])
-        .args([
-            "-c",
-            "transfer.bundleURI=false",
-            "-c",
-            "core.alternateRefsCommand=true",
-        ])
-        .args(["-c", "fetch.writeCommitGraph=false", "-c", "gc.auto=0"])
-        .args(["fetch", "-q", "--no-tags", "--no-recurse-submodules"])
-        .args(["--no-write-fetch-head", "--stdin", "--"])
-        .arg(address.as_str());
-    in_time(fetch, "fetch").await?;
-
-    for (n, name) in new.iter().enumerate() {
-        // It may have moved since the remote was asked.
-        let mut read = in_own(&own);
-        read.args(["rev-parse", "--verify", "-q", &format!("refs/new/{n}")]);
-        let id = run(read, "rev-parse").await.map_err(unquoted)?;
-        after.insert(name.clone(), id.trim().to_owned());
-    }
+    staging.receive(address, &new, &mut heads).await?;
+    let after = heads.branches;
     // Deleted ones stay, as in `git fetch`, unless a new one needs the name.
     // The case doesn't tell two folders apart on a Mac's disk.
     let in_the_way = |old: &str, new: &str| {
@@ -191,30 +369,20 @@ pub async fn fetch(
                 .map(|(name, id)| change(name, Some(id))),
         )
         .collect();
-    if moved.is_empty() {
-        return Ok(moved);
-    }
-    let (changes, removed) = (staging.path().join("refs"), staging.path().join("gone"));
     let deletes: String = gone
         .iter()
         .map(|(name, id)| format!("delete {name} {id}\n"))
         .collect();
-    let lines = after
-        .into_iter()
-        .filter(|(name, id)| before.get(name) != Some(id));
-    let updates: String = lines
+    let updates: String = after
+        .iter()
+        .filter(|(name, id)| before.get(*name) != Some(*id))
         .map(|(name, id)| format!("update {name} {id}\n"))
         .collect();
-    std::fs::write(&changes, updates)
-        .and_then(|()| std::fs::write(&removed, deletes))
-        .map_err(|error| other(&format!("There is no room to fetch: {error}")))?;
-    let _repo = git.open(folder).await?;
-    put(
-        [&own.join("objects/pack"), &changes, &common, &removed],
-        import,
-    )
-    .await?;
-    Ok(moved)
+    if !moved.is_empty() {
+        let put = staging.put_back(git, folder, &updates, &deletes, import);
+        put.await?;
+    }
+    Ok(Fetched { moved, left_out })
 }
 
 /// The own repository, which reads the other's objects.
@@ -270,7 +438,7 @@ async fn prepare(common: &Path, own: &Path) -> Result<(), CloneError> {
             None => Ok(()),
         }
     };
-    write().map_err(|error| other(&format!("There is no room to fetch: {error}")))
+    write().map_err(|error| no_room(&error))
 }
 
 /// Where the history of a shallow clone ends. Only a file of object names:
@@ -286,9 +454,18 @@ fn shallow(path: &Path) -> Option<String> {
     text.lines().all(object_id).then_some(text)
 }
 
+/// Without the shortcuts git keeps beside the objects, which an agent can
+/// write: they say what a commit's parents are without looking at it.
+pub(super) const PLAIN: [&str; 4] = [
+    "-c",
+    "core.commitGraph=false",
+    "-c",
+    "core.multiPackIndex=false",
+];
+
 fn in_own(own: &Path) -> tokio::process::Command {
     let mut git = command(Path::new("/"));
-    git.arg(format!("--git-dir={}", own.display()));
+    git.arg(format!("--git-dir={}", own.display())).args(PLAIN);
     git
 }
 
@@ -307,32 +484,62 @@ async fn with_input(mut command: tokio::process::Command, input: String) -> Resu
     Ok(())
 }
 
-/// The remote's branches by name. A link among them (`origin/HEAD`, or one
-/// an agent made) isn't one.
-fn parse_refs(text: &str) -> BTreeMap<String, String> {
-    text.lines()
-        .filter_map(|line| {
-            let (id, rest) = line.split_once(' ')?;
-            let (symref, name) = rest.split_once(' ')?;
-            let branch = name.strip_prefix(REMOTE)?;
-            (object_id(id) && symref.is_empty() && branch != "HEAD")
-                .then(|| (name.to_owned(), id.to_owned()))
-        })
-        .collect()
+/// What stands for bytes that aren't text, in what git printed.
+const NOT_TEXT: char = char::REPLACEMENT_CHARACTER;
+
+/// The remote's branches by name, and the links among them (`origin/HEAD`, or
+/// one an agent made), which aren't branches.
+fn parse_refs(text: &str) -> (BTreeMap<String, String>, BTreeSet<String>) {
+    let (mut listed, mut links) = (BTreeMap::new(), BTreeSet::new());
+    for line in text.lines() {
+        let Some((id, rest)) = line.split_once(' ') else {
+            continue;
+        };
+        let Some((symref, name)) = rest.split_once(' ') else {
+            continue;
+        };
+        let Some(branch) = name.strip_prefix(REMOTE) else {
+            continue;
+        };
+        if !symref.is_empty() {
+            links.insert(name.to_owned());
+        } else if object_id(id) && branch != "HEAD" && !branch.contains(NOT_TEXT) {
+            listed.insert(name.to_owned(), id.to_owned());
+        }
+    }
+    (listed, links)
 }
 
-/// The remote's branches as `git ls-remote` prints them, under the names they
-/// get here. One whose name git wouldn't allow is left out.
-fn parse_heads(text: &str) -> BTreeMap<String, String> {
+/// What `git ls-remote --symref` prints. A branch whose name git wouldn't
+/// allow, or that isn't text, is left out.
+fn parse_heads(text: &str) -> Heads {
     let odd = |c: char| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c);
-    text.lines()
-        .filter_map(|line| {
-            let (id, name) = line.split_once('\t')?;
-            let branch = name.strip_prefix("refs/heads/")?;
-            (object_id(id) && branch != "HEAD" && !branch.contains(odd))
-                .then(|| (format!("{REMOTE}{branch}"), id.to_owned()))
-        })
-        .collect()
+    let mut heads = Heads::default();
+    for line in text.lines() {
+        let Some((id, name)) = line.split_once('\t') else {
+            continue;
+        };
+        if name == "HEAD" {
+            if let Some(branch) = id.strip_prefix("ref: refs/heads/") {
+                heads.default = Some(branch.to_owned());
+            }
+            continue;
+        }
+        let Some(branch) = name.strip_prefix("refs/heads/") else {
+            continue;
+        };
+        if !object_id(id) || branch == "HEAD" || branch.contains(odd) {
+            continue;
+        }
+        if branch.contains(NOT_TEXT) {
+            heads.left_out += 1;
+        } else {
+            heads
+                .branches
+                .insert(format!("{REMOTE}{branch}"), id.to_owned());
+        }
+    }
+    heads
 }
 
 /// Runs a command that talks to the remote.
@@ -428,11 +635,16 @@ mod tests {
             "refs/heads/*",
             "refs/heads/a b",
             "refs/tags/v1",
+            "refs/heads/caf\u{fffd}",
             "--upload-pack=x",
         ];
         let text = names.map(|name| format!("{id}\t{name}\n")).concat();
-        let text = format!("{text}short\trefs/heads/bad\nnonsense\n");
-        let kept: Vec<String> = parse_heads(&text).into_keys().collect();
+        let text =
+            format!("ref: refs/heads/main\tHEAD\n{id}\tHEAD\n{text}short\trefs/heads/bad\nx\n");
+        let heads = parse_heads(&text);
+        assert_eq!(heads.default.as_deref(), Some("main"));
+        assert_eq!(heads.left_out, 1);
+        let kept: Vec<String> = heads.branches.into_keys().collect();
         assert_eq!(
             kept,
             ["it's/\"x\"", "main"].map(|name| format!("{REMOTE}{name}"))

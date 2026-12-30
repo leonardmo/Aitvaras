@@ -333,15 +333,10 @@ impl Repo {
         names
     }
 
-    /// Pushes `branch`, which must be checked out in `dir`, to the same
-    /// name on `origin`: never with force, never a protected branch, never
-    /// tags. Runs the user's pre-push hook. Returns git's report.
-    pub async fn push(
-        &self,
-        dir: &Path,
-        branch: &str,
-        registered: Option<&[PathBuf]>,
-    ) -> Result<(String, HookPolicy), GitError> {
+    /// What holds for every push, the user's from the Changes view and an
+    /// agent's: `branch` is checked out in `dir` and isn't one Aitvaras never
+    /// pushes.
+    pub async fn may_push(&self, dir: &Path, branch: &str) -> Result<(), GitError> {
         super::check_branch_name(self, branch).await?;
         match self.branch(dir).await {
             Some(current) if current == branch => {}
@@ -357,10 +352,21 @@ impl Repo {
             }
         }
         if self.protected_branches(dir).await.contains(branch) {
-            return Err(GitError::Refused(format!(
-                "Aitvaras never pushes the default branch ({branch}). Work on a branch of its own."
-            )));
+            return Err(is_default(branch));
         }
+        Ok(())
+    }
+
+    /// Pushes `branch`, which must be checked out in `dir`, to the same
+    /// name on `origin`: never with force, never a protected branch, never
+    /// tags. Runs the user's pre-push hook. Returns git's report.
+    pub async fn push(
+        &self,
+        dir: &Path,
+        branch: &str,
+        registered: Option<&[PathBuf]>,
+    ) -> Result<(String, HookPolicy), GitError> {
+        self.may_push(dir, branch).await?;
         if !self
             .succeeds(dir, &["remote", "get-url", "--push", "origin"])
             .await
@@ -387,10 +393,7 @@ impl Repo {
                     ));
                 }
                 Ok(Some(default)) if default == branch => {
-                    return Err(GitError::Refused(format!(
-                        "Aitvaras never pushes the default branch ({branch}). Work on a branch \
-                         of its own."
-                    )));
+                    return Err(is_default(branch));
                 }
                 Ok(_) => {}
             }
@@ -531,6 +534,12 @@ impl Repo {
             .await?;
         Ok(text.lines().map(str::to_owned).collect())
     }
+}
+
+pub(super) fn is_default(branch: &str) -> GitError {
+    GitError::Refused(format!(
+        "Aitvaras never pushes the default branch ({branch}). Work on a branch of its own."
+    ))
 }
 
 fn specs(paths: &[String]) -> Result<Vec<String>, GitError> {
