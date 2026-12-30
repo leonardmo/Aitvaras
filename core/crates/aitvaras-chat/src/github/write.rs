@@ -505,6 +505,15 @@ impl Call {
     /// Looks for a post whose answer never came, and keeps the outcome. The
     /// caller holds `posting`.
     async fn arrived(&self, reader: &Reader<'_>, post: &Post) -> Result<Option<String>, ToolError> {
+        let (chat, key) = (self.chat, post.key());
+        let started = self
+            .shared
+            .store
+            .read(move |conn| repositories::posted(conn, chat, &key, 0))
+            .map_err(store_failed)?;
+        let Some(started) = started else {
+            return Ok(None);
+        };
         let lines: Vec<(&str, &str)> = (post.asked.lines.iter())
             .map(|line| (line.path.as_str(), line.text.as_str()))
             .collect();
@@ -517,6 +526,7 @@ impl Call {
                     .flatten(),
                 &post.asked.text,
                 &lines,
+                &started.not_before,
             )
             .await
             .map_err(|_| {
@@ -538,9 +548,9 @@ impl Call {
             .map_err(store_failed)
     }
 
-    async fn post(&self, post: &Post) -> Result<ToolOutput, ToolError> {
+    async fn post(self: &Arc<Self>, post: &Post) -> Result<ToolOutput, ToolError> {
         // One at a time, so that two calls with the same text see each other.
-        let _one = self.shared.posting.lock().await;
+        let one = Arc::clone(&self.shared.posting).lock_owned().await;
         let gh = self.gh();
         let reader = Reader {
             gh: &gh,
@@ -557,6 +567,25 @@ impl Call {
                 post.asked.number
             )));
         }
+        // A stop until here sends nothing. From here it goes on: what GitHub
+        // has by then can't be called back, and the next call must know of it.
+        let (call, post) = (Arc::clone(self), post.clone());
+        let sent = tokio::spawn(async move {
+            let _one = one;
+            call.send(&post).await
+        });
+        let sent = sent.await;
+        sent.unwrap_or_else(|_| Err(failed("Aitvaras failed while posting.")))
+    }
+
+    /// Sends it, looked at. The caller holds `posting`.
+    async fn send(&self, post: &Post) -> Result<ToolOutput, ToolError> {
+        let gh = self.gh();
+        let reader = Reader {
+            gh: &gh,
+            folder: &self.folder,
+            repository: &post.repository,
+        };
         let (chat, key) = (self.chat, post.key());
         self.shared
             .store
@@ -1001,13 +1030,7 @@ impl Tool for Fixed {
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
         match &self.write {
-            Write::Post(post) => {
-                // Goes on when the turn is stopped: what GitHub has by then
-                // can't be called back, and the next call must know of it.
-                let (call, post) = (Arc::clone(&self.call), post.clone());
-                let done = tokio::spawn(async move { call.post(&post).await }).await;
-                done.unwrap_or_else(|_| Err(failed("Aitvaras failed while posting.")))
-            }
+            Write::Post(post) => self.call.post(post).await,
             Write::Push(push, protected) => self.call.push(push, *protected).await,
             Write::Update(update) => self.call.update(update).await,
         }

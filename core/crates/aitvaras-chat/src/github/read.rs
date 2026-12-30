@@ -221,7 +221,8 @@ impl Reader<'_> {
     }
 
     /// The page of the user's own post with this text on `n`: a review of
-    /// `commit` with these line comments (path and text), or a comment. An
+    /// `commit` with these line comments (path and text), or a comment, not
+    /// older than `not_before`. An
     /// error when it can't be told.
     pub async fn find_post(
         &self,
@@ -229,6 +230,7 @@ impl Reader<'_> {
         commit: Option<&str>,
         text: &str,
         lines: &[(&str, &str)],
+        not_before: &str,
     ) -> Result<Option<String>, Refused> {
         let user = self.json("user", &[]).await?;
         let user = str_of(&user["login"]);
@@ -263,7 +265,12 @@ impl Reader<'_> {
         for entry in entries.iter().rev() {
             let same = body(entry) == text
                 && str_of(&entry["user"]["login"]).eq_ignore_ascii_case(user)
-                && commit.is_none_or(|commit| entry["commit_id"] == commit);
+                && commit.is_none_or(|commit| entry["commit_id"] == commit)
+                // Both in the one format GitHub has, so they sort as text.
+                && ["created_at", "submitted_at"]
+                    .iter()
+                    .filter_map(|at| entry[at].as_str())
+                    .all(|at| at >= not_before);
             if !same {
                 continue;
             }

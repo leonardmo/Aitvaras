@@ -60,7 +60,9 @@ pub fn allow(ctx: &mut WriteCtx<'_>, chat: ChatId, repository: &str) -> Result<(
 /// A post an agent made on GitHub.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Post {
-    pub started_ms: u64,
+    /// An hour before it started, as GitHub writes times: nothing older is
+    /// this post, also when the clocks differ.
+    pub not_before: String,
     /// `None`: nobody knows whether it arrived.
     pub address: Option<String>,
 }
@@ -75,14 +77,15 @@ pub fn posted(
     let since = i64::try_from(since_ms).unwrap_or(i64::MAX);
     Ok(conn
         .prepare_cached(
-            "SELECT started_ms, address FROM github_posts \
+            "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', started_ms / 1000 - 3600, 'unixepoch'), \
+             address FROM github_posts \
              WHERE chat = ?1 AND post = ?2 AND started_ms >= ?3",
         )?
         .query_row(
             rusqlite::params![chat.as_bytes().as_slice(), post, since],
             |row| {
                 Ok(Post {
-                    started_ms: row.get::<_, i64>(0)?.unsigned_abs(),
+                    not_before: row.get(0)?,
                     address: row.get(1)?,
                 })
             },

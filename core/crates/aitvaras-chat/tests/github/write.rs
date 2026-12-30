@@ -420,12 +420,12 @@ async fn a_lost_answer_posts_nothing_twice() {
     );
     assert!(agent.post(comment("two")).await.unwrap().contains(PAGE));
     assert_eq!(w.sent().len(), 2);
-    // This one didn't, so it may go out again. Somebody else wrote the same.
-    let other = json!({ "login": "sam" });
-    w.answer(
-        COMMENTS,
-        &json!([{ "body": "three", "html_url": PAGE, "user": other }]),
-    );
+    // This one didn't, so it may go out again. Somebody else wrote the same,
+    // and so did the user long ago.
+    let old = json!({ "body": "three", "html_url": PAGE, "user": me,
+        "created_at": "2020-05-01T10:00:00Z" });
+    let other = json!({ "body": "three", "html_url": PAGE, "user": { "login": "sam" } });
+    w.answer(COMMENTS, &json!([old, other]));
     assert!(agent.post(comment("three")).await.is_err());
     lose(false);
     agent.post(comment("three")).await.unwrap();
@@ -455,6 +455,41 @@ async fn a_post_that_is_still_being_sent_is_not_sent_again() {
     first.await.unwrap().unwrap();
     assert!(second.unwrap_err().contains(PAGE));
     assert_eq!(w.sent().len(), 1);
+}
+
+/// Attack: a post waits for a slow one, and its launch ends meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_that_waits_ends_with_its_launch() {
+    let w = world(OWN).await;
+    w.pull("c1");
+    std::fs::write(w.root.join("fake/slow"), "").unwrap();
+    let mut agent = w.agent(Mode::Ask, None).await;
+    // Both are looked at and allowed before the first one is sent.
+    let calls = ["one", "two"].map(|text| agent.call(GITHUB_POST_TOOL, comment(text)));
+    wait_until(|| w.cards().len() == 2).await;
+    for card in w.cards() {
+        w.engine
+            .approve(card.id, ApprovalScope::Once)
+            .await
+            .unwrap();
+    }
+    wait_until(|| !w.sent().is_empty()).await;
+    drop(agent.launch.take());
+    for call in calls {
+        assert!(call.await.unwrap().is_err());
+    }
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(w.sent().len(), 1);
+}
+
+async fn wait_until(done: impl Fn() -> bool) {
+    for _ in 0..1000 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("it never happened");
 }
 
 /// After a lost answer an older review with the same words but other line

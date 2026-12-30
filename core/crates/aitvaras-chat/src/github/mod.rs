@@ -103,7 +103,7 @@ struct Shared {
     git: Arc<Git>,
     gh: Mutex<Gh>,
     names: Mutex<HashMap<Repository, Instant>>,
-    posting: tokio::sync::Mutex<()>,
+    posting: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// The tools, for [`aitvaras_tools::Gateway::add_tool`].
