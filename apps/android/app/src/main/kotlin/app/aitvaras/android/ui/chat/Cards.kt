@@ -233,6 +233,18 @@ fun RequestBody(request: RequestContent, showsAll: Boolean = false, toggleAll: (
                 }
             }
         }
+        // Each one whole: what stands here is what is sent.
+        request.texts.forEachIndexed { index, (label, text) ->
+            SelectionContainer(Modifier.padding(top = if (index == 0) 0.dp else T.Space.sm)) {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch)).background(T.Color.Surface.cardWell()).padding(horizontal = T.Space.md, vertical = T.Space.sm),
+                    verticalArrangement = Arrangement.spacedBy(T.Space.xxs),
+                ) {
+                    if (label.isNotEmpty()) Text(label, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                    Text(text, color = T.Color.Text.primary(), style = TypeRole.Body.style())
+                }
+            }
+        }
         request.more?.let { LineButton(if (showsAll) "Show less" else it, Modifier.fillMaxWidth().background(T.Color.Surface.cardWell()), toggleAll) }
         if (request.warnings.isNotEmpty()) {
             val text = request.warnings.joinToString(", ")

@@ -15,6 +15,9 @@ struct RequestContent: Equatable {
     var command: String?
     /// The rest of the input, in mono.
     var detail: String?
+    /// What goes out in the user's name: each text whole, and where it
+    /// belongs, such as a line of a file.
+    var texts: [Sent] = []
     var warnings: [String] = []
     /// Dangerous even without a warning.
     var alwaysRisky = false
@@ -30,6 +33,11 @@ struct RequestContent: Equatable {
     /// The one command it would store instead, exactly as it is stored
     /// (#543). The card shows it whole.
     var alwaysCommand: String?
+
+    struct Sent: Equatable {
+        let label: String
+        let text: String
+    }
 
     /// What the list can't promise; Settings says it too.
     static let listNote =
@@ -85,6 +93,19 @@ struct RequestContent: Equatable {
     func forChat(_ whole: Bool) -> RequestContent {
         var content = self
         if whole { content.symbol = "lock" }
+        return content
+    }
+
+    /// A comment, a review or a push, in the core's words instead of the
+    /// input's.
+    func publishing(_ publish: PublishView?, title: String) -> RequestContent {
+        guard let publish else { return self }
+        var content = self
+        content.symbol = publish.pushes ? "arrow.up" : "text.bubble"
+        content.title = Self.visible(title)
+        content.reason = Self.visible(publish.place)
+        content.detail = nil
+        content.texts = publish.texts.map { Sent(label: Self.visible($0.label), text: Self.visible($0.text)) }
         return content
     }
 

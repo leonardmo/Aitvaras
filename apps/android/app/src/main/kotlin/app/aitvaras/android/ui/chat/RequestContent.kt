@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
+import uniffi.aitvaras_viewmodels.PublishView
 
 /**
  * What an approval card says, read from a tool's name and input. Everything
@@ -38,7 +39,16 @@ data class RequestContent(
     val alwaysCommand: String? = null,
     /** Why the agent wants to run a command, in its own words. A claim: the card marks it as one (D19). */
     val said: String? = null,
+    /** What goes out in the user's name: each text whole, with where it belongs, such as a line of a file. */
+    val texts: List<Pair<String, String>> = emptyList(),
 ) {
+    /** A comment, a review or a push, in the core's words instead of the input's. */
+    fun publishing(publish: PublishView?, title: String): RequestContent = if (publish == null) this else copy(
+        symbol = if (publish.pushes) R.drawable.sym_arrow_upward else R.drawable.sym_chat_bubble,
+        title = visible(title), reason = visible(publish.place), detail = null,
+        texts = publish.texts.map { visible(it.label) to visible(it.text) },
+    )
+
     /** The command and the reason as the card shows them. */
     fun shown(all: Boolean): Pair<String?, String?> =
         if (all) command to said else command?.let { cut(it, MOST_OF_COMMAND) ?: it } to said?.let { cut(it, MOST_OF_REASON) ?: it }
