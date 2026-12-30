@@ -303,6 +303,8 @@ The one entry for everything the user wants done.
 - A device without a folder for the project says so in a new chat, with
   **Choose Folder…**.
 - **Worktree folder** is set on the device it belongs to, not on the phone.
+- **Builds** has only Setup command, for a Git project. Build caches belong to
+  a device that runs agents, so their size and Clear are on the Mac.
 
 ## Settings
 

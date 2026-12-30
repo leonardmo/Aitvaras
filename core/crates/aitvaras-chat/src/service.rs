@@ -62,6 +62,7 @@ mod overlap;
 mod pulse;
 mod reconnect;
 mod restricted;
+mod setup;
 mod steer;
 pub use restricted::{SENSITIVE_TOOL, SensitiveQuestion};
 mod worktrees;
@@ -364,6 +365,10 @@ struct Session {
     /// Ends the wait for a model of the launch that runs now
     /// ([`ChatLaunch::stopped`]).
     launch_stopped: Mutex<CancellationToken>,
+    /// Ends the project's setup command, when it runs now.
+    setup_stopped: Mutex<CancellationToken>,
+    /// Held while it runs, so it runs once at a time.
+    setting_up: tokio::sync::Mutex<()>,
     /// Held while the agent starts, so one chat never starts two.
     launching: tokio::sync::Mutex<()>,
     /// Held from Send's status check until the turn is marked running, so
@@ -794,6 +799,7 @@ impl Session {
     fn cancel_turn(&self) -> u64 {
         let stopped = self.turn.fetch_add(1, Ordering::SeqCst) + 1;
         lock(&self.launch_stopped).cancel();
+        lock(&self.setup_stopped).cancel();
         stopped
     }
 }
@@ -2792,6 +2798,21 @@ impl ChatService {
         mut turn_input: TurnInput,
         turn: u64,
     ) {
+        // Not under `launching`: it can take minutes, and a new mode or the
+        // archive waits for that lock.
+        if session.agent().is_none() {
+            let _setting_up = session.setting_up.lock().await;
+            let stopped = CancellationToken::new();
+            // Before the check: a Stop from here on finds it.
+            *lock(&session.setup_stopped) = stopped.clone();
+            if !session.is_current(turn) {
+                return;
+            }
+            self.set_up_worktree(&session, &record, stopped).await;
+            if !session.is_current(turn) {
+                return;
+            }
+        }
         let agent = {
             // A turn sent while an earlier (stopped) one still starts the
             // agent waits here and then uses that agent.
@@ -4883,6 +4904,8 @@ impl ChatService {
             flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
             naming: tokio::sync::Mutex::new(()),
             launch_stopped: Mutex::new(CancellationToken::new()),
+            setup_stopped: Mutex::new(CancellationToken::new()),
+            setting_up: tokio::sync::Mutex::new(()),
             naming_ended: CancellationToken::new(),
             title_offered: AtomicBool::new(false),
             own_wakeups: Mutex::new(HashSet::new()),

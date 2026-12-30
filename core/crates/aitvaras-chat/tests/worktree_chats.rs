@@ -10,9 +10,12 @@ use std::process::Command;
 use std::sync::Arc;
 
 use aitvaras_agents::AgentKind;
+use aitvaras_agents::transcript::{Marker, Row, ToolState};
 use aitvaras_chat::git::{Forge, PullRequest};
+use aitvaras_chat::plain::SETUP_TOOL;
 use aitvaras_chat::{ChatError, Disagreement, PUSH_TOOL, StartOptions, WorktreeRemoval, short_id};
-use aitvaras_model::{ApprovalScope, ChatId, ProjectId, StorageMode};
+use aitvaras_model::settings::id;
+use aitvaras_model::{ApprovalScope, ChatId, Mode, ProjectId, StorageMode};
 use aitvaras_store::{approvals, chats, worktrees};
 use common::{FakeLauncher, Setup, setup};
 
@@ -1311,4 +1314,172 @@ async fn overlap_uses_the_folder_each_chat_actually_launched_in() {
     common::wait_sent(&fake.latest(), 1).await;
     let hook = fake.edit_hooks.lock().unwrap()[1].clone();
     assert!(hook.warning("file.txt").await.is_none());
+}
+
+/// Sets the project's setup command, as the user does.
+async fn set_setup(s: &Setup, g: &Git, command: &str) {
+    let (project, value) = (g.project, serde_json::json!(command));
+    s.store
+        .write(move |ctx| ctx.set_setting(id::PROJECT_SETUP, Some(project), value))
+        .await
+        .unwrap();
+}
+
+/// The chat's setup rows: state and output.
+fn setup_rows(s: &Setup, chat: ChatId) -> Vec<(ToolState, String)> {
+    s.rows(chat)
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::Tool {
+                name,
+                state,
+                output,
+                ..
+            } if name == SETUP_TOOL => Some((state, output)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn setup_state(s: &Setup, chat: ChatId) -> Option<worktrees::SetupState> {
+    s.store.read(|c| worktrees::setup(c, chat)).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_setup_command_runs_once_before_the_agent() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    set_setup(&s, &g, "echo key-$((1200+34)); touch installed").await;
+    let chat = started(&s, &fake, &g, true).await;
+
+    let path = PathBuf::from(worktree_of(&s, chat).path);
+    assert!(path.join("installed").exists());
+    let rows = setup_rows(&s, chat);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, ToolState::Succeeded);
+    assert!(rows[0].1.contains("key-1234"));
+    let facts = fake.latest().catch_ups()[0].clone().unwrap();
+    assert!(facts.contains("setup command has run here"), "{facts}");
+    // What it printed is in the chat only: not in the activity log, and not
+    // in what the agent's provider gets.
+    assert!(!facts.contains("key-1234"));
+    let log = s
+        .store
+        .read(|c| aitvaras_store::activity::search(c, "worktree", 50))
+        .unwrap();
+    let log = format!("{log:?}");
+    assert!(log.contains("Set up a new worktree"), "{log}");
+    assert!(!log.contains("key-1234"), "{log}");
+
+    // A new agent in the same worktree doesn't run it again.
+    s.service.release_caches(g.project).await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    s.wait_until("the next agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    assert_eq!(fake.setups.lock().unwrap().len(), 1);
+}
+
+/// Nothing a repository contains names or starts a command.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_cant_bring_its_own_setup_command() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let settings = r#"{"project.setup.command": "touch pwned", "setup": "touch pwned"}"#;
+    for file in ["aitvaras.json", ".aitvaras/settings.json", "setup.sh"] {
+        let file = g.repo.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, settings).unwrap();
+    }
+    sh(&g.repo, &["add", "."]);
+    sh(&g.repo, &["commit", "-q", "-m", "Settings"]);
+    let chat = started(&s, &fake, &g, true).await;
+    assert!(fake.setups.lock().unwrap().is_empty());
+    assert!(setup_rows(&s, chat).is_empty());
+    assert_eq!(setup_state(&s, chat), None);
+
+    // Nor does one the user sets later run in a worktree already in use.
+    set_setup(&s, &g, "touch late").await;
+    s.service.release_caches(g.project).await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    s.wait_until("the next agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    assert!(fake.setups.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_setup_is_shown_and_the_agent_starts() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    set_setup(&s, &g, "echo no such package >&2; exit 4").await;
+    let chat = started(&s, &fake, &g, true).await;
+    let rows = setup_rows(&s, chat);
+    assert_eq!(rows[0].0, ToolState::Failed);
+    assert!(rows[0].1.contains("no such package"));
+    assert!(s.rows(chat).iter().any(|row| matches!(
+        row,
+        Row::Marker(Marker::Notice(text)) if text.contains("exit code 4")
+    )));
+    let facts = fake.latest().catch_ups()[0].clone().unwrap();
+    assert!(facts.contains("ran here and failed"), "{facts}");
+    assert_eq!(setup_state(&s, chat), Some(worktrees::SetupState::Failed));
+}
+
+/// A stop ends it at once, starts no agent, and the next message runs what
+/// the project's setting says then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_setup_runs_again_as_the_setting_is_then() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    set_setup(&s, &g, "echo started; sleep 60; touch old").await;
+    let chat = start(&s, &g, true).await;
+    s.wait_until("the setup to print", |s| {
+        setup_rows(s, chat)
+            .first()
+            .is_some_and(|(_, output)| output.contains("started"))
+            .then_some(())
+    })
+    .await;
+    // Its caches are in use.
+    assert!(s.service.release_caches(g.project).await.is_err());
+    // A new mode doesn't wait for it.
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    s.service.stop(chat).await.unwrap();
+    s.wait_until("the setup's end", |s| {
+        (setup_rows(s, chat)[0].0 == ToolState::Failed).then_some(())
+    })
+    .await;
+    assert_eq!(fake.launched(), 0);
+    assert_eq!(setup_state(&s, chat), Some(worktrees::SetupState::Due));
+
+    set_setup(&s, &g, "touch new").await;
+    s.service.send(chat, "go on").await.unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let path = PathBuf::from(worktree_of(&s, chat).path);
+    assert!(path.join("new").exists() && !path.join("old").exists());
+    assert_eq!(setup_state(&s, chat), Some(worktrees::SetupState::Done));
+}
+
+/// A recreated worktree is as empty as a new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recreated_worktree_is_set_up_again() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    set_setup(&s, &g, "touch installed").await;
+    let chat = started(&s, &fake, &g, true).await;
+    std::fs::remove_dir_all(worktree_of(&s, chat).path).unwrap();
+    s.service.reconcile_worktrees().await.unwrap();
+    s.service.recreate_worktree(chat).await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    s.wait_until("the next agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    assert_eq!(fake.setups.lock().unwrap().len(), 2);
+    // A chat in the project's own checkout has nothing to set up.
+    started(&s, &fake, &g, false).await;
+    assert_eq!(fake.setups.lock().unwrap().len(), 2);
 }

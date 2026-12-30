@@ -664,6 +664,34 @@ command comes with something they can judge.
     user's own builds run from. A tool whose cache can't be moved this way
     isn't covered: its build runs outside, or the project points the
     cache into itself.
+    - **Never shared between projects:** one project's agent can write its
+      cache, so what it plants there can only reach that project's own
+      sandboxed builds. No variable that names a cache goes to a command
+      outside the sandbox. The project's page on the Mac shows the size and
+      clears them, while no agent works in the project.
+    - **Java** reads neither the proxy variables nor, on macOS, `TMPDIR`, so
+      each launch sets them in `JAVA_TOOL_OPTIONS`. The Android plugin keeps
+      its debug key in the project's cache (`ANDROID_USER_HOME`): an APK an
+      agent built has another signature than the user's own, and a device
+      wants the other one uninstalled first.
+    - Not working yet: Gradle and the Android plugin, whose processes talk
+      over local ports (below, "Localhost"), and SwiftPM, which brings a
+      sandbox of its own and ignores `TMPDIR`.
+  - **A project's setup command** runs once in each new or recreated
+    worktree, before the agent starts, for example to install dependencies.
+    - It is the project setting `project.setup.command`. The user types it, or
+      an agent proposes it for its own project and the user approves exactly
+      that text (D16). Nothing in a repository's files sets or starts one.
+    - It always runs in the sandbox, also in a chat with Full access outside
+      it, with the project's hosts and caches and without the agent's
+      sign-in, the provider's hosts and the gateway.
+    - The chat shows the command and the end of its output. The activity log
+      has the command and how it ended, never the output, and the agent's
+      provider doesn't get it either.
+    - A failure is shown, the agent is told that it failed, and the turn goes
+      on. It ends after 20 minutes, or with Stop; a stopped one runs again
+      with the next message. A command set later doesn't run in worktrees
+      already in use.
   - **A new host is opened for one command at a time.** The proxy can't
     tell which command a connection comes from, so it never opens a host
     for a launch while it runs. The agent asks with the gateway's tool
@@ -690,6 +718,9 @@ command comes with something they can judge.
       reaches from the next message on, and which Settings → Permissions
       shows and removes. It allows no command: the next one still asks. A
       card in Auto doesn't offer it, as with every block (D33).
+    - **An agent can propose such a host** for its own project (`allow_host`,
+      D16), for builds that need it every time. One host per change, and the
+      card says that commands can then send data there without asking.
     - **Only public hosts.** A host is one full public name, over HTTPS: no
       address, port, wildcard or name of a private network. The proxy looks
       a chosen name up itself and connects only if every address is public

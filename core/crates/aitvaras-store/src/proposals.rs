@@ -4,10 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use aitvaras_model::model_server::ServerAddress;
-use aitvaras_model::settings::{self as registry, SettingKind};
+use aitvaras_model::settings::{self as registry, SettingKind, ValueType};
 use aitvaras_model::{
     AllowedCommand, ChatId, ConnectProblem, McpServerDefinition, McpTransport, ProjectId,
-    Provenance, Risk, Setting, SettingValue, StoredMark,
+    Provenance, Risk, Setting, SettingValue, StoredMark, hides, host_grant,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,13 @@ pub enum ChangeRequest {
         command: String,
         #[serde(default)]
         folder: String,
+    },
+    /// Every command in `project` may reach `host` (D31), as "Always allow
+    /// this host" on a card does. The tool that stages it writes the name
+    /// as the proxy compares it.
+    AllowHost {
+        project: ProjectId,
+        host: String,
     },
     /// A chat in `project` with this first message, which the user reads
     /// in full on the card. The core starts it after the approval.
@@ -437,6 +444,16 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
             if !value.is_null() && !def.accepts(value) {
                 return Err(StoreError::Refused("The setting value is invalid."));
             }
+            // No command is no command, not a default the user could look up.
+            let command = matches!(def.value, ValueType::Command { .. });
+            let display = |value: &Value| match value {
+                Value::String(text) if command && text.is_empty() => absent.clone(),
+                _ => display(value),
+            };
+            let default = |value: &Value| match command {
+                true => display(value),
+                false => format!("Default ({})", display(value)),
+            };
             let old = settings::value(conn, setting, *project)?;
             let own = settings::own_value(conn, setting, *project)?;
             let project_record = project
@@ -454,12 +471,12 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                     Some(setting) => settings::value(conn, setting, None)?,
                     None => def.default_value().unwrap_or(Value::Null),
                 };
-                format!("Default ({})", display(&inherited))
+                default(&inherited)
             } else {
                 display(value)
             };
             let before = if own.is_none() {
-                format!("Default ({})", display(&old))
+                default(&old)
             } else {
                 display(&old)
             };
@@ -557,6 +574,24 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                     && target.is_some()
                     && (place.is_some() || *project == ProjectId::GENERAL),
                 snapshot: json!([target, place, listed]),
+            }
+        }
+        ChangeRequest::AllowHost { project, host } => {
+            let target = ops::get_project(conn, *project)?;
+            let listed = ops::has_grant(conn, &host_grant(*project, host))?;
+            Diff {
+                connect: None,
+                label: format!(
+                    "Hosts every command can reach in {}",
+                    target.as_ref().map_or("Project unavailable", |p| &p.name)
+                ),
+                before: if listed { host.clone() } else { absent },
+                after: host.clone(),
+                warning: Some(
+                    "Commands in this project can then also send data there without asking.".into(),
+                ),
+                snapshot: json!([target, listed]),
+                applicable: !listed && target.is_some(),
             }
         }
         ChangeRequest::StartChat { project, message } => {
@@ -990,8 +1025,42 @@ fn stage_from(
     for request in &mut requests {
         let key = match request {
             ChangeRequest::Setting {
-                setting, project, ..
-            } => format!("setting:{project:?}:{setting}"),
+                setting,
+                project: target,
+                value,
+            } => {
+                if setting == registry::id::PROJECT_SETUP {
+                    if *target != Some(project) {
+                        return Err(StoreError::Refused(
+                            "An agent can only ask for its own project.",
+                        ));
+                    }
+                    if let Value::String(command) = value {
+                        *command = command.trim().to_owned();
+                    }
+                }
+                format!("setting:{target:?}:{setting}")
+            }
+            ChangeRequest::AllowHost {
+                project: target,
+                host,
+            } => {
+                if *target != project {
+                    return Err(StoreError::Refused(
+                        "An agent can only ask for its own project.",
+                    ));
+                }
+                let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+                if host.len() > 253
+                    || !host.contains('.')
+                    || !host
+                        .split('.')
+                        .all(|label| !label.is_empty() && label.chars().all(plain))
+                {
+                    return Err(StoreError::Refused("Name one public host."));
+                }
+                format!("host:{host}")
+            }
             ChangeRequest::CreateProject { name } => {
                 *name = name.trim().to_owned();
                 if name.is_empty() || name.len() > 120 || name.chars().any(char::is_control) {
@@ -1476,6 +1545,9 @@ fn apply(
         } => {
             ctx.set_grant(&allowed(command, folder).grant(*project), true)?;
         }
+        ChangeRequest::AllowHost { project, host } => {
+            ctx.set_grant(&host_grant(*project, host), true)?;
+        }
         // Not a stored change: the core starts it once this is committed.
         ChangeRequest::StartChat { .. } => {}
         ChangeRequest::AddModelServer { name, address } => {
@@ -1930,24 +2002,9 @@ pub fn waiting_for(conn: &Connection, server: Uuid) -> Result<Option<Proposal>, 
     Ok(None)
 }
 
-/// Characters that show nothing or change the order of text, so that what
-/// the user reads isn't what is there: Unicode's default-ignorable ones,
-/// the direction marks and the line separators. All but U+FE0F, which many
-/// emoji carry; two of those in a row are refused where this is used.
-pub(crate) fn hides(c: char) -> bool {
-    matches!(
-        c,
-        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
-            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0e}'
-            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}'
-    )
-}
-
 #[cfg(test)]
 mod hidden_text {
-    use super::hides;
+    use aitvaras_model::hides;
 
     #[test]
     fn text_a_card_wouldnt_show_is_found_and_ordinary_text_isnt() {

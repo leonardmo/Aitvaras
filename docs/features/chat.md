@@ -1216,8 +1216,12 @@ are deferred.
   - A fresh worktree lacks ignored files and dependencies. If the repository
     has a `.worktreeinclude` (`.gitignore` syntax, the convention Claude Code
     reads), the ignored files it lists are copied in; otherwise nothing is.
-    The fact line says it's a fresh worktree, and the agent sets up the rest
-    itself inside the sandbox. No Aitvaras setting, no built-in file lists.
+    Then the project's **setup command** runs, if it has one (D31): in the
+    sandbox, once, before the agent starts. Its row in the chat, "Set up the
+    worktree", shows the command and the end of its output while it runs. When
+    it fails, a line says why and the agent starts all the same. The fact line
+    says whether it ran or failed, or without one that it's a fresh worktree
+    the agent has to set up itself. No built-in file lists.
   - **The core keeps a registry:** chat, worktree path, branch, base. One chat
     has at most one worktree. All git commands for one repository go through
     a per-repository lock, so parallel chats never race on `index.lock`.
