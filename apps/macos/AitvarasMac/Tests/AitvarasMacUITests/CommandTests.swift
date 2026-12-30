@@ -1,5 +1,7 @@
 import AitvarasCore
+import AitvarasTokens
 import AppKit
+import SwiftUI
 import XCTest
 @testable import AitvarasMacUI
 
@@ -9,6 +11,7 @@ private final class Runner: CommandRunner, @unchecked Sendable {
     var clicks: [RunCommand] = []
     var forgotten: [String] = []
     var typed: [TerminalInput] = []
+    var sent: [String] = []
     var sizes: [[UInt16]] = []
     var answer: (RunCommand) throws -> CommandStart = { _ in .runs(run: "r1") }
 
@@ -18,7 +21,7 @@ private final class Runner: CommandRunner, @unchecked Sendable {
     }
     func stopCommand(runId: String) async throws {}
     func forgetCommand(runId: String) throws { forgotten.append(runId) }
-    func sendCommandOutput(runId: String) async throws {}
+    @MainActor func sendCommandOutput(runId: String) async throws { sent.append(runId) }
     func resizeCommand(runId: String, columns: UInt16, rows: UInt16) throws { sizes.append([columns, rows]) }
     func typeIntoCommand(runId: String, input: TerminalInput) throws { typed.append(input) }
     func subscribeCommandOutput(runId: String, listener: any TerminalListener) throws -> ScreenSubscription {
@@ -30,13 +33,13 @@ private final class Runner: CommandRunner, @unchecked Sendable {
 final class CommandTests: XCTestCase {
     private let suggested = SuggestedCommand(chat: "c", seq: 4, command: "npm test")
     private var runner = Runner()
-    private var commands: Commands!
+    private var commands: AitvarasMacUI.Commands!
     private var time = ContinuousClock.now
 
     override func setUp() async throws {
         _ = NSApplication.shared
         runner = Runner()
-        commands = Commands(core: runner) { _ in XCTFail("nothing to report") }
+        commands = AitvarasMacUI.Commands(core: runner) { _ in XCTFail("nothing to report") }
         time = .now
         commands.now = { [unowned self] in time }
     }
@@ -113,6 +116,24 @@ final class CommandTests: XCTestCase {
         await settle()
         XCTAssertEqual(runner.clicks.count, 2)
         XCTAssertFalse(runner.clicks[1].confirmed, "a risky one asks again")
+    }
+
+    func testAPressMeantForStopSendsNothing() async {
+        commands.press(suggested)
+        await settle()
+        commands.show([row()])
+        time += .seconds(9)
+        let ended = row("r1", .ended(code: 0), running: false)
+        commands.show([ended])
+        var told = 0
+        commands.send(ended) { told += 1 }
+        await settle()
+        XCTAssertEqual(runner.sent, [])
+        time += .milliseconds(500)
+        commands.send(ended) { told += 1 }
+        await settle()
+        XCTAssertEqual(runner.sent, ["r1"])
+        XCTAssertEqual(told, 1)
     }
 
     func testWhatArrivesNeverStartsAnything() async {
@@ -204,6 +225,52 @@ final class CommandTests: XCTestCase {
         }
     }
 
+    // MARK: The sidebar's mark
+
+    /// The mark lies over the row's own button, in the list as it is.
+    func testAClickOnTheMarkOpensTheTerminalAndOneBesideItTheChat() throws {
+        var opened: [String] = []
+        var actions = SidebarActions()
+        actions.select = { _ in opened.append("chat") }
+        actions.openCommand = { opened.append("terminal \($0.chat.id)") }
+        let model = SidebarModel(
+            projects: [GallerySample.project("website", "Website", "globe", [
+                GallerySample.chat("c1", "Start the site", "chat", .finished),
+            ])],
+            selection: .chat("other"), marks: { _ in RowMarks(command: "npm start") }, now: GallerySample.now)
+        let size = NSSize(width: AitvarasTokens.Layout.sidebarWidth, height: 200)
+        let window = KeyWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: SidebarContent(
+            model: model, actions: actions, appearance: GallerySample.appearance, listOnly: true,
+            folded: GallerySample.folded, projectMenu: { _, _ in EmptyView() }, collapsed: [])
+            .frame(width: size.width, height: size.height))
+        window.orderFront(nil)
+        RunLoop.main.run(until: .now + 0.5)
+
+        func click(_ x: CGFloat, _ y: CGFloat) throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: y), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1)))
+            }
+            RunLoop.main.run(until: .now + 0.05)
+        }
+        // From below, the chat's row comes first.
+        let row = try XCTUnwrap(stride(from: CGFloat(5), to: size.height, by: 10).first {
+            try click(100, $0)
+            return !opened.isEmpty
+        })
+        XCTAssertEqual(opened, ["chat"])
+        opened = []
+        for x in stride(from: size.width - 60, to: size.width, by: 4) { try click(x, row + 5) }
+        XCTAssertGreaterThanOrEqual(opened.count { $0 == "terminal c1" }, Int(CommandMark.width / 4) - 1, "\(opened)")
+        XCTAssertEqual(opened.first, "chat")
+    }
+
     // MARK: The panel's place
 
     func testThePanelLiesOverTheChatWhereBothDoNotFit() {
@@ -248,6 +315,19 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(output.lineCount, 0)
     }
 
+    func testLinesThatCameWhileSendingWerentSent() {
+        let output = TerminalOutput()
+        output.apply([reset(["one"])])
+        let late = output.sending()
+        output.apply([.lines(from: 1, lines: [line("two")])])
+        late()
+        XCTAssertFalse(output.sent)
+        output.sending()()
+        XCTAssertTrue(output.sent)
+        output.apply([.lines(from: 2, lines: [line("three")])])
+        XCTAssertFalse(output.sent)
+    }
+
     func testRandomPatchesEqualAFreshLoad() {
         var random = SystemRandomNumberGenerator()
         for _ in 0..<50 {
@@ -283,7 +363,7 @@ final class TerminalTests: XCTestCase {
     func testNewOutputCanBeSentAgain() {
         let output = TerminalOutput()
         output.apply([reset(["one"])])
-        output.sent = true
+        output.sending()()
         output.apply([.cursor(cursor: nil)])
         XCTAssertTrue(output.sent)
         output.apply([.lines(from: 1, lines: [line("two")])])
@@ -461,4 +541,10 @@ final class TerminalTests: XCTestCase {
         output.apply([.cursor(cursor: nil)])
         XCTAssertNil(view.caretRect())
     }
+}
+
+/// Takes clicks like the front window, without taking the focus from
+/// whoever works on this Mac.
+private final class KeyWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
 }

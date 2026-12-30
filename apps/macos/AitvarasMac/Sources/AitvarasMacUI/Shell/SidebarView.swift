@@ -562,14 +562,21 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 ? node?.status(away: Set((node?.subchats ?? []).filter { model.marks($0).away }.map(\.id))) : nil
             let dot = status.map { DotState($0.kind) } ?? placed.chat.dot
             Button { actions.select(placed.selection) } label: {
-                ChatRowLabel(
-                    placed: placed, marks: marks, now: model.now, status: status,
-                    openCommand: { actions.openCommand(placed) })
+                ChatRowLabel(placed: placed, marks: marks, now: model.now, status: status, showsCommand: false)
             }
             .buttonStyle(SidebarRowStyle(
                 selected: selected, needsYou: dot == .needsYou, leading: indent,
-                trailing: AitvarasTokens.Space.sm + (hasSubchats ? ProjectBox.foldWidth : 0)))
-            .overlay(alignment: .trailing) { if hasSubchats, let node { subchatFold(node) } }
+                trailing: AitvarasTokens.Space.sm + (hasSubchats ? ProjectBox.foldWidth : 0)
+                    + (marks.command == nil ? 0 : CommandMark.width)))
+            .overlay(alignment: .trailing) {
+                HStack(spacing: 0) {
+                    if let command = marks.command {
+                        CommandMark(command: command) { actions.openCommand(placed) }
+                            .padding(.trailing, hasSubchats ? 0 : AitvarasTokens.Space.sm)
+                    }
+                    if hasSubchats, let node { subchatFold(node) }
+                }
+            }
             .help(status?.text ?? help(placed, marks))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .contextMenu { chatMenu(placed, node: node) }

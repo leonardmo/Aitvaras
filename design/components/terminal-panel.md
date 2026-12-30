@@ -69,7 +69,7 @@ coming back shows it again.
 has no keyboard focus and isn't the default button, so a Return meant for the
 composer starts nothing. For half a second after the panel opened, Run does
 nothing: the second click is never the end of a double click. The same goes for
-Run Again after a command ended, which is where Stop was.
+Run Again and Send to Chat after a command ended: Stop was in their place.
 
 **Send to Chat** is there once the command ended, and also while it runs, as a
 plain button. Pressed, it says "Sent" until there is new output. Its tooltip:

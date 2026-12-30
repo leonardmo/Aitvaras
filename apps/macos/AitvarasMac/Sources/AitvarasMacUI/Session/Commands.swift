@@ -191,8 +191,11 @@ final class Commands {
         attempt { try await $0.stopCommand(runId: run) }
     }
 
-    func send(_ run: String, sent: @escaping @MainActor () -> Void) {
-        attempt({ try await $0.sendCommandOutput(runId: run) }, then: sent)
+    /// The output stays here until this press. One meant for Stop, which was
+    /// in the same place, sends nothing.
+    func send(_ row: CommandRow, sent: @escaping @MainActor () -> Void) {
+        guard settled(row.chat) else { return }
+        attempt({ try await $0.sendCommandOutput(runId: row.id) }, then: sent)
     }
 
     private func attempt(

@@ -128,14 +128,39 @@ struct RowMarks: Equatable {
     }
 }
 
+/// Opens the terminal of the command that runs. It lies over the row: a
+/// button inside the row's own button never gets a click.
+struct CommandMark: View {
+    static let symbol = "terminal"
+    static let width = AitvarasTokens.Icon.frameSm + AitvarasTokens.Space.xs
+
+    let command: String
+    let open: () -> Void
+
+    static func help(_ command: String) -> String { "Command running: \(command)" }
+
+    var body: some View {
+        Button(action: open) {
+            Image(systemName: Self.symbol)
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .frame(width: Self.width, height: AitvarasTokens.Layout.rowHeight, alignment: .trailing)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(Self.help(command))
+        .accessibilityLabel(Self.help(command))
+    }
+}
+
 struct ChatRowLabel: View {
     let placed: PlacedChat
     let marks: RowMarks
     let now: Date
     /// What a folded parent shows for its subchats, instead of its own.
     var status: ProjectStatus?
-    /// Opens the terminal of the command that runs.
-    var openCommand: (() -> Void)?
+    /// The sidebar's row has a `CommandMark` over it instead.
+    var showsCommand = true
 
     private var chat: ChatSummary { placed.chat }
 
@@ -152,9 +177,8 @@ struct ChatRowLabel: View {
                     value: chat.title)
             Spacer(minLength: 0)
             Group {
-                if let command = marks.command {
-                    Button { openCommand?() } label: { mark("terminal", "Command running: \(command)") }
-                        .buttonStyle(.plain)
+                if showsCommand, let command = marks.command {
+                    mark(CommandMark.symbol, CommandMark.help(command))
                 }
                 if marks.draft {
                     mark("pencil.line", "Has an unsent draft")

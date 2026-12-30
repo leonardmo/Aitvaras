@@ -18,7 +18,9 @@ final class TerminalOutput {
     /// The program takes a paste as one piece, so it needs no question.
     private(set) var takesPaste = false
     /// Sent to the chat, with nothing new since.
-    var sent = false
+    private(set) var sent = false
+    /// Counts the changes to the lines.
+    @ObservationIgnored private var changes = 0
     @ObservationIgnored private(set) var cursor: TerminalCursor?
     /// The number of the first line in `text`.
     @ObservationIgnored private(set) var first: UInt64 = 0
@@ -30,6 +32,16 @@ final class TerminalOutput {
     @ObservationIgnored var subscription: ScreenSubscription?
 
     var lineCount: Int { lengths.count }
+
+    /// To call once what is here now was sent. Lines that came meanwhile
+    /// weren't.
+    func sending() -> @MainActor @Sendable () -> Void {
+        let before = changes
+        return { [weak self] in
+            guard let self, changes == before else { return }
+            sent = true
+        }
+    }
 
     /// No patch arrives once this returns.
     func close() async {
@@ -55,6 +67,7 @@ final class TerminalOutput {
         case .lines(let from, let lines):
             guard from >= first, from - first <= UInt64(lengths.count) else { return }
             replace(from: Int(from - first), with: lines)
+            changes += 1
             if sent { sent = false }
         case .trim(let first):
             guard first > self.first else { return }

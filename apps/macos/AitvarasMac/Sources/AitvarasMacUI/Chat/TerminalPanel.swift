@@ -106,7 +106,7 @@ private struct RunPanel: View {
             shown: row.id, sent: output?.sent == true, close: close,
             stop: { commands.stop(row.id) },
             again: { commands.runAgain(in: row.chat) },
-            send: { [output] in commands.send(row.id) { output?.sent = true } },
+            send: { if let output { commands.send(row, sent: output.sending()) } },
             pick: { commands.open($0) }
         ) {
             if let output {
@@ -261,14 +261,18 @@ struct CommandPanel<Output: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AitvarasTokens.Space.md)
         return ViewThatFits(in: .vertical) {
-            lines
-            ScrollView { lines }
+            Self.onGround(lines)
+            Self.onGround(ScrollView { lines })
         }
-        .frame(maxHeight: asks ? .infinity : 8 * TerminalStyles.cell.height + 2 * AitvarasTokens.Space.md)
+        .frame(
+            maxHeight: asks ? .infinity : 8 * TerminalStyles.cell.height + 2 * AitvarasTokens.Space.md, alignment: .top)
         .fixedSize(horizontal: false, vertical: !asks && Self.isShort(command))
-        .background(AitvarasTokens.Color.Surface.terminal)
-        .clipShape(.rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
         .layoutPriority(asks ? 1 : 0)
+    }
+
+    private static func onGround(_ view: some View) -> some View {
+        view.background(AitvarasTokens.Color.Surface.terminal)
+            .clipShape(.rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
     }
 
     static func isShort(_ command: String) -> Bool { command.count < 200 && command.count { $0.isNewline } < 7 }
