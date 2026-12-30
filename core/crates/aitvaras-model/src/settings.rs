@@ -206,6 +206,11 @@ pub mod id {
     pub const CHATS_EFFORT: &str = "chats.effort";
     pub const CHATS_MODE: &str = "chats.mode";
     pub const CHATS_FULL_ACCESS_MINUTES: &str = "chats.fullAccessMinutes";
+    /// Which model explains commands (D30): [`super::HELPER_OFF`],
+    /// [`super::HELPER_DEFAULT`], or a model of that agent.
+    pub const EXPLAIN_CLAUDE: &str = "chats.explain.claude";
+    pub const EXPLAIN_CODEX: &str = "chats.explain.codex";
+    pub const EXPLAIN_PI: &str = "chats.explain.pi";
     pub const PROJECT_AGENT: &str = "project.chats.agent";
     pub const PROJECT_MODEL: &str = "project.chats.model";
     pub const PROJECT_EFFORT: &str = "project.chats.effort";
@@ -226,6 +231,11 @@ pub mod id {
     pub const APPEARANCE_ALWAYS_ANIMATE: &str = "appearance.alwaysAnimate";
     pub const APPEARANCE_CHAT_TEXT_SIZE: &str = "appearance.chatTextSize";
 }
+
+/// No model explains commands for this agent's chats.
+pub const HELPER_OFF: &str = "off";
+/// The agent's small model; on Pi the chat's own, so none loads besides it.
+pub const HELPER_DEFAULT: &str = "default";
 
 /// The agents a chat can start with, as chats store them.
 pub const AGENTS: &[&str] = &["claude", "codex", "pi"];
@@ -344,6 +354,28 @@ const MODE: SettingDef = SettingDef {
     ..BASE
 };
 
+/// Which model explains one agent's commands (D30). One menu holds on, off
+/// and the model.
+const EXPLAIN: SettingDef = SettingDef {
+    search: &[
+        "explain",
+        "explanation",
+        "plain language",
+        "command",
+        "helper",
+        "small model",
+    ],
+    value: ValueType::Text { max: 240 },
+    default: DefaultValue::Text(HELPER_DEFAULT),
+    place: Place {
+        page: Page::Chats,
+        group: "Explain commands",
+    },
+    // It helps the user judge the agent, so an agent has no say in it.
+    class: SettingClass::UserOnly,
+    ..BASE
+};
+
 /// Only phones have it: a computer's app keeps running by itself. Shown and
 /// stored nowhere else.
 pub const STAY_CONNECTED: SettingDef = SettingDef {
@@ -407,6 +439,23 @@ pub const REGISTRY: &[SettingDef] = &[
         // An agent must not be able to keep itself in Full access longer.
         class: SettingClass::UserOnly,
         ..BASE
+    },
+    SettingDef {
+        id: id::EXPLAIN_CLAUDE,
+        name: "Claude Code",
+        hint: "Says in one line what a command does. It sees only the command and its folder.",
+        ..EXPLAIN
+    },
+    SettingDef {
+        id: id::EXPLAIN_CODEX,
+        name: "Codex",
+        ..EXPLAIN
+    },
+    SettingDef {
+        id: id::EXPLAIN_PI,
+        name: "Local models",
+        default: DefaultValue::Text(HELPER_OFF),
+        ..EXPLAIN
     },
     project(AGENT, id::PROJECT_AGENT, id::CHATS_AGENT),
     project(MODEL, id::PROJECT_MODEL, id::CHATS_MODEL),

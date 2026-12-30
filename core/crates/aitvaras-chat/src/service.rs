@@ -58,6 +58,7 @@ mod changes;
 pub(crate) use changes::own_branch;
 mod code;
 pub use code::CodeHere;
+mod explain;
 mod mail;
 mod overlap;
 mod pulse;
@@ -131,6 +132,7 @@ mod flow;
 mod models;
 mod subchats;
 mod switch;
+pub use explain::Explains;
 pub use models::{ModelState, model_state, newer, newer_for, pin_choice, pin_default};
 pub use switch::{
     BackendSession, HandoverAnswer, HandoverCard, HandoverState, Returned, backend_sessions,
@@ -855,6 +857,8 @@ pub struct ChatService {
     attachments: std::sync::OnceLock<Attachments>,
     /// One model-list read at a time (#282).
     models_refresh: tokio::sync::Mutex<()>,
+    /// What commands were explained as (D30).
+    explained: explain::Explained,
 }
 
 impl std::fmt::Debug for ChatService {
@@ -909,6 +913,7 @@ impl ChatService {
             closing: CancellationToken::new(),
             attachments: std::sync::OnceLock::new(),
             models_refresh: tokio::sync::Mutex::new(()),
+            explained: explain::Explained::default(),
         })
     }
 

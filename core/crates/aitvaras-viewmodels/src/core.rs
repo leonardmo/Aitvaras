@@ -4999,6 +4999,25 @@ async move {
         Ok(self.engine.deny(card_id(card)?, reason).await?)
     }
 
+    /// What a command does, in one sentence of the agent's small model
+    /// (D30); `None` where explanations are off for that agent. It only
+    /// informs: nothing here decides by it.
+    pub async fn explain(
+        &self,
+        target: &crate::ExplainTarget,
+    ) -> Result<Option<String>, CoreError> {
+        use aitvaras_chat::Explains;
+        let what = match target {
+            crate::ExplainTarget::Card { card } => Explains::Card(card_id(card)?),
+            crate::ExplainTarget::Row { chat, seq } => Explains::Row {
+                chat: chat_id(chat)?,
+                seq: *seq,
+            },
+            crate::ExplainTarget::Activity { seq } => Explains::Activity(*seq),
+        };
+        Ok(self.chats.explain(what, LOCAL_ONLY).await?)
+    }
+
     /// Asks for the user's OK to update this device's app from `running`
     /// to `offered` (D32), then has `installer` install exactly that
     /// version. `Ok(false)` when the user says no. `keychain_asks`: the
@@ -5156,6 +5175,10 @@ fn demo_call(action: DemoAction, project: Option<ProjectId>, n: u64) -> ToolCall
         mode: Mode::Auto,
     }
 }
+
+/// The local-only switch (D4). There is none yet: whoever builds it puts its
+/// value here, and nothing that asks for it needs another change.
+const LOCAL_ONLY: bool = false;
 
 fn card_id(id: &str) -> Result<CardId, CoreError> {
     id.parse()
@@ -5344,10 +5367,9 @@ impl aitvaras_tools::devices::DeviceDirectory for DeviceFacts {
         devices
     }
 
-    /// There is no local-only switch yet; the agent CLIs are all cloud
-    /// agents, so the gateway lists them.
+    /// The agent CLIs are all cloud agents, so the gateway lists them.
     fn local_only(&self) -> bool {
-        false
+        LOCAL_ONLY
     }
 }
 
@@ -6246,6 +6268,18 @@ impl RemoteDevice {
         // Trying again means that it's to be there: a word that arrived too
         // late to count is said anew.
         self.put_on(project, true).await
+    }
+
+    /// Has that device explain a command of its own ([`Core::explain`]).
+    pub async fn explain(
+        &self,
+        target: &crate::ExplainTarget,
+    ) -> Result<Option<String>, CoreError> {
+        let target = target.clone();
+        match self.act(Action::Explain { target }).await? {
+            Reply::Explained { text } => Ok(text),
+            _ => Err(unexpected()),
+        }
     }
 
     pub async fn list_folder(

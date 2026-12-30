@@ -99,6 +99,25 @@ pub struct ApprovalCardView {
     pub chat: Option<String>,
 }
 
+/// The command to explain in one sentence (D30). Its device looks the text up
+/// itself, so no screen can send one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ExplainTarget {
+    /// A card that waits, by its `card_id`: the only one an app explains by
+    /// itself. An answered card isn't explained any more.
+    Card { card: String },
+    /// A transcript row, when the user presses Explain.
+    Row { chat: String, seq: u64 },
+    /// An entry of the activity log, the same.
+    Activity { seq: u64 },
+}
+
 /// Warnings as the user reads them.
 pub(crate) fn labels(warnings: &[CommandWarning]) -> Vec<String> {
     warnings

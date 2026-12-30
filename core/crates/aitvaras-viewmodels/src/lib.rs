@@ -94,7 +94,7 @@ pub use aitvaras_chat::Helper as GatewayHelper;
 pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
 pub use app_update::AppInstaller;
-pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
+pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch, ExplainTarget};
 pub use changes::{
     ChangedFileRow, ChangesView, FileChangeKind, ForgeName, PullRequestDraft, WorktreeRemovalResult,
 };

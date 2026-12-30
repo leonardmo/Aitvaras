@@ -120,6 +120,51 @@ expression: rows
     "isDefault": true
   },
   {
+    "id": "chats.explain.claude",
+    "name": "Claude Code",
+    "hint": "Says in one line what a command does. It sees only the command and its folder.",
+    "page": "chats",
+    "group": "Explain commands",
+    "scope": "allDevices",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "text",
+      "maxLength": 240
+    },
+    "valueJson": "\"default\"",
+    "isDefault": true
+  },
+  {
+    "id": "chats.explain.codex",
+    "name": "Codex",
+    "hint": "",
+    "page": "chats",
+    "group": "Explain commands",
+    "scope": "allDevices",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "text",
+      "maxLength": 240
+    },
+    "valueJson": "\"default\"",
+    "isDefault": true
+  },
+  {
+    "id": "chats.explain.pi",
+    "name": "Local models",
+    "hint": "",
+    "page": "chats",
+    "group": "Explain commands",
+    "scope": "allDevices",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "text",
+      "maxLength": 240
+    },
+    "valueJson": "\"off\"",
+    "isDefault": true
+  },
+  {
     "id": "project.chats.agent",
     "name": "Agent",
     "hint": "",
