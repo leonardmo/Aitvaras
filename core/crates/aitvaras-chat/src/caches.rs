@@ -26,6 +26,47 @@ pub(crate) fn for_project(root: &Path, project: ProjectId) -> std::io::Result<Pa
     Ok(dir)
 }
 
+/// How much room the project's caches take on the disk, in bytes. Links
+/// aren't followed, and a file with several names counts once.
+pub fn size(root: &Path, project: ProjectId) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let mut open = vec![root.join(project.to_string())];
+    let mut seen = std::collections::HashSet::new();
+    let mut bytes = 0;
+    while let Some(path) = open.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            let entries = std::fs::read_dir(&path).into_iter().flatten().flatten();
+            open.extend(entries.map(|entry| entry.path()));
+        } else if meta.nlink() < 2 || seen.insert((meta.dev(), meta.ino())) {
+            bytes += meta.blocks() * 512;
+        }
+    }
+    bytes
+}
+
+/// Deletes the project's caches. A link in their place goes, and what it
+/// leads to stays. No agent of the project may run meanwhile
+/// ([`crate::ChatService::release_caches`]).
+pub fn clear(root: &Path, project: ProjectId) -> std::io::Result<()> {
+    let dir = root.join(project.to_string());
+    let Ok(meta) = std::fs::symlink_metadata(&dir) else {
+        return Ok(());
+    };
+    if !meta.is_dir() {
+        return std::fs::remove_file(&dir);
+    }
+    let dropped = dir.with_extension(DROPPED);
+    if std::fs::symlink_metadata(&dropped).is_ok() {
+        remove(&dropped);
+    }
+    std::fs::rename(&dir, &dropped)?;
+    remove(&dropped);
+    Ok(())
+}
+
 /// Deletes the caches of projects that haven't been used for a while,
 /// deleted projects among them. Everything in them can be downloaded again.
 pub fn drop_unused(root: &Path, now: SystemTime) {
@@ -131,6 +172,38 @@ mod tests {
 
         assert_eq!(for_project(&root, ProjectId::GENERAL).unwrap(), caches);
         assert!(std::fs::symlink_metadata(&caches).unwrap().is_dir());
+        assert!(outside.join("keep").exists());
+    }
+
+    #[test]
+    fn size_and_clear_never_leave_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("caches");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep"), vec![1; 1 << 20]).unwrap();
+        let other = ProjectId(uuid::Uuid::from_u128(7));
+        let other = for_project(&root, other).unwrap();
+        std::fs::write(other.join("theirs"), "x").unwrap();
+        let caches = for_project(&root, ProjectId::GENERAL).unwrap();
+        std::fs::write(caches.join("package"), vec![1; 100_000]).unwrap();
+        std::fs::hard_link(caches.join("package"), caches.join("again")).unwrap();
+        std::os::unix::fs::symlink(&outside, caches.join("gradle")).unwrap();
+        std::os::unix::fs::symlink(caches.join("loop"), caches.join("loop")).unwrap();
+
+        let taken = size(&root, ProjectId::GENERAL);
+        assert!((100_000..200_000).contains(&taken), "{taken}");
+        clear(&root, ProjectId::GENERAL).unwrap();
+        assert!(!caches.exists() && !caches.with_extension(DROPPED).exists());
+        assert_eq!(size(&root, ProjectId::GENERAL), 0);
+        assert!(outside.join("keep").exists() && other.join("theirs").exists());
+        clear(&root, ProjectId::GENERAL).unwrap();
+
+        // The whole folder is a link: only the link goes.
+        std::os::unix::fs::symlink(&outside, &caches).unwrap();
+        assert!(size(&root, ProjectId::GENERAL) < 1 << 20);
+        clear(&root, ProjectId::GENERAL).unwrap();
+        assert!(std::fs::symlink_metadata(&caches).is_err());
         assert!(outside.join("keep").exists());
     }
 }

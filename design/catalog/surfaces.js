@@ -418,8 +418,9 @@ export function addSurfaces(helpers) {
     ${group('Files and devices', row('Files', 'Each device downloads the code by itself. Unpushed work and ignored files such as .env don’t come along.', popup('Git')))}
     ${group('Chats', row('New chats start with', '', popup('Last used')), row('New chats run on', '', popup('This Mac')), row('Copies on', 'Lets other devices read these chats', popup('All devices')))}
     ${group('Worktrees', row('Folder', '~/Aitvaras/Worktrees/Website', btn('Change…')), row('aitvaras/chat-21bc', 'No chat uses it anymore', btn('Show in Finder')))}
+    ${group('Builds', row('Setup command', 'Runs once in each new worktree, inside the sandbox, before the agent starts.', field('npm ci')), row('Build caches', '412 MB on this Mac', btn('Clear')))}
     ${group('What agents may use', row('Skills and instructions in this folder', '4 found', btn('Show', 'plain')), row('MCP servers', 'Calendar, Issue tracker', btn('Change…')))}
-  </div></div>`, { height: 820, page: 'project' })));
+  </div></div>`, { height: 960, page: 'project' })));
 
   section('settings', 'Settings', 'In the main window (⌘,). The sidebar says where a setting applies: to all devices, or to one. Press the pages. This Mac’s Appearance has its own line, since it would make the page too long.', () => h`
     ${panes(() => settingsWindow())}

@@ -364,6 +364,11 @@ mod tests {
                 ("HOME", "/home/user"),
                 ("AITVARAS_MCP_TOKEN", "t"),
                 ("HTTPS_PROXY", "p"),
+                // What a sandboxed build cached never runs outside (D31).
+                ("CARGO_HOME", "/caches/cargo"),
+                ("GRADLE_USER_HOME", "/caches/gradle"),
+                ("npm_config_cache", "/caches/npm"),
+                ("JAVA_TOOL_OPTIONS", "-javaagent:/caches/x.jar"),
             ]
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v.to_owned())),

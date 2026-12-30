@@ -39,7 +39,7 @@ use crate::outside::{self, Request, shown};
 pub const RUN_WITH_HOSTS: &str = aitvaras_agents::launch::RUN_WITH_HOSTS_TOOL;
 /// What its name for the policy, the activity log and grants starts with;
 /// the hosts follow, sorted, with commas.
-pub const POLICY_PREFIX: &str = "network.host.";
+pub const POLICY_PREFIX: &str = aitvaras_model::HOST_GRANT;
 /// The most hosts one command can name: a download and where it redirects.
 const MAX_HOSTS: usize = 5;
 
@@ -86,10 +86,9 @@ pub fn host_name(name: &str) -> Option<String> {
 
 /// The hosts a grant of this tool is for; none for another tool's.
 pub fn hosts_in(tool: &str) -> Vec<String> {
-    let Some(hosts) = tool.strip_prefix(POLICY_PREFIX) else {
-        return Vec::new();
-    };
-    hosts.split(',').filter_map(host_name).collect()
+    aitvaras_model::granted_hosts(tool)
+        .filter_map(host_name)
+        .collect()
 }
 
 /// The hosts the user allowed in `project` for good.
@@ -409,6 +408,17 @@ mod tests {
             true,
             arguments.as_object(),
         )
+    }
+
+    /// Attack: a host the user approved on a proposal answers for a command
+    /// nobody has seen. It opens the host; the command still asks.
+    #[test]
+    fn a_proposed_hosts_grant_allows_no_command() {
+        let host = "files.example.org";
+        let call = call("curl https://files.example.org/a", json!([host]), Mode::Ask).unwrap();
+        let grant = aitvaras_model::host_grant(aitvaras_model::ProjectId::GENERAL, host);
+        assert_eq!(grant.tool, call.definition().name);
+        assert_ne!(grant.definition_hash, call.definition().hash());
     }
 
     /// Attack: names that lead to this device or its network, or to more

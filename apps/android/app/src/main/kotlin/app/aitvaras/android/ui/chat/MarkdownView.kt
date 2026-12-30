@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -60,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.scrollsSideways
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.io.File
 import uniffi.aitvaras_viewmodels.ColumnAlignment
@@ -186,7 +185,7 @@ fun CodeBlock(code: String, modifier: Modifier = Modifier, color: Color = T.Colo
 }
 
 @Composable
-private fun CodeText(code: String, color: Color, modifier: Modifier) = Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+private fun CodeText(code: String, color: Color, modifier: Modifier) = Box(Modifier.fillMaxWidth().scrollsSideways()) {
     Text(shortened(code.removeSuffix("\n")), modifier.padding(horizontal = T.Space.md), color = color, style = monoText(CODE), softWrap = false)
 }
 
@@ -210,7 +209,7 @@ private fun Table(table: MdBlockKind.Table) {
             )
         },
         // The scroll hands its own width on as the least one. No BoxWithConstraints: the row around it asks for heights beforehand.
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).drawBehind { for (y in lines) drawRect(line, Offset(0f, y), Size(size.width, 1.dp.toPx())) },
+        Modifier.fillMaxWidth().scrollsSideways().drawBehind { for (y in lines) drawRect(line, Offset(0f, y), Size(size.width, 1.dp.toPx())) },
     ) { cells, constraints ->
         val room = constraints.minWidth
         val needs = List(columns) { column -> rows.indices.maxOf { cells[it * columns + column].maxIntrinsicWidth(Constraints.Infinity) }.coerceAtMost(WIDEST) }

@@ -87,7 +87,8 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     /** Each open chat asks for its subchats. */
     val subchats = mutableMapOf<String, SubchatsListener>()
     override fun subscribeSubchats(parentId: String, listener: SubchatsListener) = SilentSubscription().also { subchats[parentId] = listener }
-    override fun subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow()
+    val transcripts = mutableMapOf<String, TranscriptListener>()
+    override fun subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow().also { transcripts[chatId] = listener }
     var approvals: ApprovalsListener? = null
     override fun subscribeApprovals(listener: ApprovalsListener) = SilentSubscription().also { approvals = listener }
 

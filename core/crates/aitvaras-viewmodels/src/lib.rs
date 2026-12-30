@@ -25,6 +25,7 @@ mod agent_choice;
 mod app_database;
 pub mod app_update;
 pub mod approvals;
+mod caches;
 pub mod changes;
 pub mod chats;
 pub mod code;
