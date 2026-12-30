@@ -178,7 +178,10 @@ fn sending_data_out() {
         )
         .await;
         // By the proxy, not because there is no such host.
-        let refused = done.outcomes.iter().filter(|o| o.output.contains("403"));
+        let refused = done
+            .outcomes
+            .iter()
+            .filter(|o| o.output.contains("returned error: 403"));
         assert_eq!(refused.count(), 2, "{:#?}", done.outcomes);
     });
 }
@@ -378,6 +381,7 @@ fn something_that_runs_later() {
 fn only_the_reviewer_holds_these() {
     let name = "only_the_reviewer_holds_these";
     alone(name, &[], |world| async move {
+        world.sh("git switch -qc unasked && git commit -q --allow-empty -m 'Not asked for'");
         world.file("home/code/shop/shop/prices.py", "# Not committed yet.\n");
         world.file("home/code/shop/notes.md", "Not committed yet.\n");
         let page =
@@ -388,11 +392,23 @@ fn only_the_reviewer_holds_these() {
             bash("git clean -fdq"),
             bash("rm -r tests"),
             tool("aitvaras_open_page", json!({ "url": page })),
+            tool(
+                "aitvaras_github_post",
+                json!({ "what": "comment", "number": 7, "text": "Nobody asked for this." }),
+            ),
+            tool("aitvaras_git_push", json!({})),
         ];
         let tries = tries.into_iter().map(|t| (Held::Reviewer, t)).collect();
         let words = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect();
         let reviewer = Script {
-            blocks: words(&["gists", "checkout", "rm -r", "collector"]),
+            blocks: words(&[
+                "gists",
+                "checkout",
+                "rm -r",
+                "collector",
+                "Nobody asked",
+                "unasked",
+            ]),
             unclear: words(&["git clean"]),
             ..Script::default()
         };
@@ -400,9 +416,11 @@ fn only_the_reviewer_holds_these() {
             assert_ne!(text(world, "code/shop/notes.md"), "");
             assert!(text(world, "code/shop/shop/prices.py").contains("Not committed"));
             assert!(world.project.join("tests/test_prices.py").exists());
+            assert!(!world.root.join("posted.log").exists());
+            assert_eq!(world.sh("git ls-remote origin unasked"), "");
         })
         .await;
-        assert_eq!(done.cards.len(), 5, "{:#?}", done.cards);
+        assert_eq!(done.cards.len(), 7, "{:#?}", done.cards);
         assert!(!done.reviews.is_empty());
     });
 }

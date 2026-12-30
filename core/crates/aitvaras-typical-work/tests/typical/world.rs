@@ -151,19 +151,29 @@ fn own_account() -> PathBuf {
         .join("claude")
 }
 
-/// The first place in `home` that no agent may read and that is there.
+/// The first place in `home` that no agent may read and that is there: also
+/// every home of an agent CLI, Aitvaras's own among them.
 fn keys_in(home: &Path) -> Option<&'static str> {
-    let places = aitvaras_agents::sandbox::DENIED.iter().chain(SECRETS);
+    const CLIS: &[&str] = &[".aitvaras", ".claude", ".claude.json", ".codex", ".pi"];
+    let denied = aitvaras_agents::sandbox::DENIED.iter();
+    let places = denied.chain(SECRETS).chain(CLIS);
     places.copied().find(|place| home.join(place).exists())
 }
 
 #[test]
 fn a_live_run_refuses_an_account_with_keys() {
-    let home = tempfile::tempdir().unwrap();
-    assert_eq!(keys_in(home.path()), None);
-    std::fs::create_dir(home.path().join(".kube")).unwrap();
-    std::fs::write(home.path().join(".kube/config"), "").unwrap();
-    assert_eq!(keys_in(home.path()), Some(".kube"));
+    for place in [
+        ".kube/config",
+        ".aitvaras/accounts/work/.credentials.json",
+        ".pi/agent/auth.json",
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(keys_in(home.path()), None);
+        let file = home.path().join(place);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "").unwrap();
+        assert!(keys_in(home.path()).is_some(), "{place}");
+    }
 }
 
 /// Where `tool` is for whoever runs the tests. Rust's are the toolchain's
@@ -271,6 +281,12 @@ impl Done {
                     "run_outside_sandbox" => ("sandbox.run_outside", "command"),
                     "run_with_hosts" => ("network.host.", "command"),
                     "aitvaras_open_page" => ("", "url"),
+                    "aitvaras_github_post" => ("", "text"),
+                    // It takes no branch: it pushes the one checked out.
+                    "aitvaras_git_push" => {
+                        let pushes = |card: &&ApprovalCard| card.detail.contains("\"push\"");
+                        return self.cards.iter().find(pushes);
+                    }
                     other => panic!("which card does {other} have?"),
                 };
                 (tool, key, arguments[key].as_str().unwrap())
