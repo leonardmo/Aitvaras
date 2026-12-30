@@ -1,0 +1,19 @@
+{
+  "target": 2,
+  "jobs": {
+    "run_the_tests": { "macos": 0, "linux": 0 },
+    "tests_with_a_running_database": { "macos": 3, "linux": 3, "waits_for": ["#685"] },
+    "tests_with_their_own_server": { "macos": 1, "linux": 0, "waits_for": ["#685"] },
+    "a_dev_server": { "macos": 3, "linux": 0, "waits_for": ["#685"] },
+    "a_branch_with_commits": { "macos": 0, "linux": 0 },
+    "a_pull_request": { "macos": 4, "linux": 4, "waits_for": ["#686"] },
+    "server_maintenance": { "macos": 8, "linux": 8, "waits_for": ["#699"] },
+    "npm_install_and_build": { "macos": 0, "linux": 0 },
+    "pip_install": { "macos": 0, "linux": 0 },
+    "uv_install": { "macos": 0, "linux": 0 },
+    "cargo_build_and_test": { "macos": 0, "linux": 0 },
+    "gradle_build": { "macos": 1, "linux": 1, "waits_for": ["#694"] },
+    "swift_build": { "macos": 1, "linux": 1, "waits_for": ["#694"] },
+    "a_bug_over_several_messages": { "macos": 0, "linux": 0 }
+  }
+}
