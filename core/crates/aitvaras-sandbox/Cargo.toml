@@ -38,6 +38,8 @@ tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# The user's terminal (`terminal`).
+rustix = { version = "1", features = ["event", "fs", "pty", "termios"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"

@@ -115,7 +115,7 @@ fn kill_group(pid: u32) {
 /// reaped elsewhere first.
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 #[allow(unsafe_code)]
-fn wait_unreaped(pid: u32) -> bool {
+pub(crate) fn wait_unreaped(pid: u32) -> bool {
     let id: libc::id_t = pid;
     loop {
         // SAFETY: `info` is a valid, zeroed `siginfo_t` for the kernel to
@@ -361,7 +361,7 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-mod platform {
+pub(crate) mod platform {
     use std::ffi::{CString, c_char, c_int};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
@@ -371,6 +371,9 @@ mod platform {
     use tokio::sync::watch;
 
     use super::*;
+
+    /// `POSIX_SPAWN_SETSID` of `<spawn.h>`, which `libc` doesn't have.
+    const SETSID: c_int = 0x0400;
 
     type Disclaim = unsafe extern "C" fn(*mut libc::posix_spawnattr_t, c_int) -> c_int;
 
@@ -518,7 +521,17 @@ mod platform {
         }
     }
 
-    pub(super) fn spawn(command: &Command) -> io::Result<Child> {
+    /// What the started process has as its input and output.
+    pub(crate) enum Stdio<'a> {
+        /// Three descriptors, in a process group of its own.
+        Pipes([&'a OwnedFd; 3]),
+        /// This terminal, which the process controls, in a session of its
+        /// own.
+        Terminal(&'a std::path::Path),
+    }
+
+    /// Starts `command`, responsible for itself (see the module docs).
+    pub(crate) fn launch(command: &Command, stdio: &Stdio<'_>) -> io::Result<libc::pid_t> {
         let program = cstring(command.program.as_os_str().as_bytes())?;
         let cwd = cstring(command.cwd.as_os_str().as_bytes())?;
         let mut argv_owned = vec![program.clone()];
@@ -553,9 +566,10 @@ mod platform {
         let disclaim: Disclaim =
             unsafe { std::mem::transmute::<*mut libc::c_void, Disclaim>(symbol) };
 
-        let (stdin_read, stdin_write) = pipe_pair()?;
-        let (stdout_read, stdout_write) = pipe_pair()?;
-        let (stderr_read, stderr_write) = pipe_pair()?;
+        let terminal = match stdio {
+            Stdio::Terminal(path) => Some(cstring(path.as_os_str().as_bytes())?),
+            Stdio::Pipes(_) => None,
+        };
 
         // SAFETY: zeroed is a valid placeholder for these opaque pointer
         // types; they are initialized right after, before any other use.
@@ -575,8 +589,12 @@ mod platform {
         // strings and the NULL-terminated `argv`/`envp` arrays outlive the
         // call, and the descriptors are open.
         unsafe {
+            let own = match stdio {
+                Stdio::Pipes(_) => libc::POSIX_SPAWN_SETPGROUP,
+                Stdio::Terminal(_) => SETSID,
+            };
             let flags = libc::POSIX_SPAWN_CLOEXEC_DEFAULT
-                | libc::POSIX_SPAWN_SETPGROUP
+                | own
                 | libc::POSIX_SPAWN_SETSIGDEF
                 | libc::POSIX_SPAWN_SETSIGMASK;
             check(libc::posix_spawnattr_setflags(
@@ -596,21 +614,32 @@ mod platform {
             check(disclaim(&mut attrs.attr, 1))?;
 
             let actions = &mut attrs.actions;
-            check(libc::posix_spawn_file_actions_adddup2(
-                actions,
-                stdin_read.as_raw_fd(),
-                0,
-            ))?;
-            check(libc::posix_spawn_file_actions_adddup2(
-                actions,
-                stdout_write.as_raw_fd(),
-                1,
-            ))?;
-            check(libc::posix_spawn_file_actions_adddup2(
-                actions,
-                stderr_write.as_raw_fd(),
-                2,
-            ))?;
+            match (stdio, &terminal) {
+                (Stdio::Pipes(fds), _) => {
+                    for (to, from) in (0..).zip(fds) {
+                        check(libc::posix_spawn_file_actions_adddup2(
+                            actions,
+                            from.as_raw_fd(),
+                            to,
+                        ))?;
+                    }
+                }
+                // The first terminal a new session opens is the one it is
+                // controlled by.
+                (Stdio::Terminal(_), Some(path)) => {
+                    check(libc::posix_spawn_file_actions_addopen(
+                        actions,
+                        0,
+                        path.as_ptr(),
+                        libc::O_RDWR,
+                        0,
+                    ))?;
+                    for to in [1, 2] {
+                        check(libc::posix_spawn_file_actions_adddup2(actions, 0, to))?;
+                    }
+                }
+                (Stdio::Terminal(_), None) => {}
+            }
             check(libc::posix_spawn_file_actions_addchdir_np(
                 actions,
                 cwd.as_ptr(),
@@ -625,6 +654,17 @@ mod platform {
                 envp.as_ptr() as *const *mut c_char,
             ))?;
         }
+        Ok(pid)
+    }
+
+    pub(super) fn spawn(command: &Command) -> io::Result<Child> {
+        let (stdin_read, stdin_write) = pipe_pair()?;
+        let (stdout_read, stdout_write) = pipe_pair()?;
+        let (stderr_read, stderr_write) = pipe_pair()?;
+        let pid = launch(
+            command,
+            &Stdio::Pipes([&stdin_read, &stdout_write, &stderr_write]),
+        )?;
         drop((stdin_read, stdout_write, stderr_write));
         let pid_u32 = u32::try_from(pid).map_err(|_| io::Error::other("bad pid"))?;
 
