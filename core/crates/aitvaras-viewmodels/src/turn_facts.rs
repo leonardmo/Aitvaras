@@ -405,6 +405,24 @@ pub(crate) fn moves_to(input: &Value) -> Option<String> {
     folder(&parts(&command)?.0)
 }
 
+/// The folders a call's command ran in, in order, from where its shell was
+/// before. The one it started in is only named when the call names it.
+pub(crate) fn worked_in(input: &Value) -> Vec<String> {
+    let cwd = input["cwd"].as_str();
+    let mut folders: Vec<String> = cwd.map(str::to_owned).into_iter().collect();
+    let Some(command) = command(input) else {
+        return folders;
+    };
+    if let Some((parts, _)) = parts(&command) {
+        for end in 1..=parts.len() {
+            if parts[end - 1].starts_with("cd ") {
+                folders.extend(within(cwd, folder(&parts[..end])));
+            }
+        }
+    }
+    folders
+}
+
 fn is_check(part: &str) -> bool {
     let words: Vec<&str> = part
         .split_whitespace()
@@ -682,6 +700,15 @@ mod tests {
         let moved = |command: &str| moves_to(&json!({ "command": command }));
         assert_eq!(moved("cd a && cd b && make").as_deref(), Some("a/b"));
         assert_eq!(moved("cd web && npm run build && cd .."), None);
+        let worked = |command: &str| worked_in(&json!({ "command": command }));
+        assert_eq!(worked("cd web && make shots && cd .. && ls"), ["web"]);
+        assert_eq!(worked("cd a && make && cd b && make"), ["a", "a/b"]);
+        assert!(worked("make").is_empty());
+        assert!(worked("cat <<EOF\ncd web\nEOF").is_empty());
+        assert_eq!(
+            worked_in(&json!({"command": "cd web && make", "cwd": "/a"})),
+            ["/a", "/a/web"]
+        );
         let background = json!({"command": "cd web && make", "run_in_background": true});
         assert_eq!(moves_to(&background), None);
         let codex = json!({"command": "cd web && cargo test", "cwd": "/a"});

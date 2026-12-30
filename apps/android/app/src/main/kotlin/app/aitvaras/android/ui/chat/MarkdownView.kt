@@ -242,10 +242,7 @@ private fun Cell(spans: List<MdSpan>, header: Boolean, align: TextAlign) = Text(
     maxLines = 1, softWrap = false,
 )
 
-/**
- * A picture isn't fetched: one on the web is a link, one in the chat's folder
- * is on the other device, so its name shows.
- */
+/** A picture isn't fetched: one on the web is a link, and one of the chat says why it doesn't show here. */
 @Composable
 private fun ImageLine(image: MdBlockKind.Image) {
     val source = image.source
@@ -253,11 +250,16 @@ private fun ImageLine(image: MdBlockKind.Image) {
     val name = image.alt.ifEmpty { (source as? ImageSource.File)?.path?.substringAfterLast('/') ?: target ?: "Picture" }
     Text(
         buildAnnotatedString {
-            if (target == null) append(name) else withLink(LinkAnnotation.Url(target, linkStyle(T.Color.Text.link()))) { append(name) }
+            if (source is ImageSource.Unavailable && image.link == null) append(missingPicture(image.alt, source))
+            else if (target == null) append(name) else withLink(LinkAnnotation.Url(target, linkStyle(T.Color.Text.link()))) { append(name) }
         },
         color = T.Color.Text.secondary(), style = chatText(),
     )
 }
+
+/** "Image: the chart  out/chart.png isn't in this chat's folder", as on the Mac. */
+internal fun missingPicture(alt: String, source: ImageSource.Unavailable) =
+    "Image" + (if (alt.isEmpty()) "" else ": $alt") + "  ${source.reference} ${source.note}"
 
 private fun linkStyle(color: Color) = TextLinkStyles(SpanStyle(color = color, textDecoration = TextDecoration.Underline))
 

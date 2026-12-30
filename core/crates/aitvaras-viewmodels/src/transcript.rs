@@ -33,7 +33,7 @@ use uuid::Uuid;
 use crate::activity::WindowRequest;
 use crate::approvals::labels;
 use crate::chats::ChatState;
-use crate::markdown::{ImageSource, Markdown, MdBlock, MdBlockKind, resolve_images};
+use crate::markdown::{Markdown, MdBlock, MdBlockKind, Places, may_turn_up};
 use crate::memory::{self, MemoryLineView};
 use crate::metrics::Metrics;
 use crate::proposals::ProposalLineView;
@@ -762,9 +762,10 @@ struct Context<'a> {
     chat: String,
     live: &'a Live,
     placed: &'a BTreeMap<u64, Placement>,
-    /// The chat's folder on this device: pictures in answers are shown
-    /// only from inside it.
-    folder: Option<PathBuf>,
+    /// Where pictures and files in answers are looked for.
+    places: Places,
+    /// What the agent did, for the folders it worked in.
+    turns: Option<&'a Turns>,
     /// Where this device keeps the chat's attachments; `None` for a
     /// mirror.
     attachments: Option<(&'a aitvaras_chat::attachments::Attachments, ChatId)>,
@@ -785,8 +786,14 @@ fn proposal_line(
 }
 
 impl Context<'_> {
-    fn markdown(&self, text: &str) -> Markdown {
-        Markdown::parse_in(text, self.folder.as_deref())
+    fn markdown(&self, seq: u64, text: &str) -> Markdown {
+        Markdown::parse_at(text, &self.places_at(seq))
+    }
+
+    /// Where the row `seq` names its pictures and files from.
+    fn places_at(&self, seq: u64) -> Places {
+        let worked = self.turns.map(|turns| turns.worked_in(seq));
+        self.places.and_worked_in(worked.unwrap_or_default())
     }
 
     /// The proposal a call made, if this device has it.
@@ -839,17 +846,20 @@ impl Context<'_> {
             Row::Assistant {
                 text, commentary, ..
             } => TranscriptItem::Assistant {
-                answer: self.markdown(match split_lead(text) {
-                    Some((_, rest))
-                        if self
-                            .placed
-                            .get(&seq)
-                            .is_some_and(|place| place.lead_in_panel) =>
-                    {
-                        rest
-                    }
-                    _ => text,
-                }),
+                answer: self.markdown(
+                    seq,
+                    match split_lead(text) {
+                        Some((_, rest))
+                            if self
+                                .placed
+                                .get(&seq)
+                                .is_some_and(|place| place.lead_in_panel) =>
+                        {
+                            rest
+                        }
+                        _ => text,
+                    },
+                ),
                 commentary: *commentary,
             },
             Row::Tool {
@@ -1026,7 +1036,7 @@ impl Context<'_> {
                     }
                     RequestKind::Plan { text } => TranscriptItem::Plan {
                         request: request.0.clone(),
-                        plan: self.markdown(text),
+                        plan: self.markdown(seq, text),
                         answered: *answered,
                         actionable: waiting,
                     },
@@ -1071,10 +1081,11 @@ fn depends_on_context(row: &Row, item: &TranscriptItem) -> bool {
 
 /// Whether a row's view can change without the row: a card, a memory line,
 /// or a picture that may still appear inside the chat's folder.
-fn may_change(row: &Row, item: &TranscriptItem, folder: Option<&std::path::Path>) -> bool {
+fn may_change(row: &Row, item: &TranscriptItem, places: &Places) -> bool {
     is_memory_line(item)
         || is_proposal_line(item)
-        || (depends_on_context(row, item) && (matches!(row, Row::Card { .. }) || folder.is_some()))
+        || (depends_on_context(row, item)
+            && (matches!(row, Row::Card { .. }) || places.can_change()))
 }
 
 /// A memory line shows the memory as it is now: its title, Undo, Erased.
@@ -1105,15 +1116,9 @@ fn missing_picture(item: &TranscriptItem) -> bool {
         TranscriptItem::Plan { plan, .. } => plan,
         _ => return false,
     };
-    markdown.blocks.iter().any(|block| {
-        matches!(
-            &block.kind,
-            MdBlockKind::Image {
-                source: ImageSource::Unavailable { .. },
-                ..
-            }
-        )
-    })
+    markdown.blocks.iter().any(
+        |block| matches!(&block.kind, MdBlockKind::Image { source, .. } if may_turn_up(source)),
+    )
 }
 
 /// The command, path or query in one line. When the input says nothing: the
@@ -1241,7 +1246,8 @@ pub(crate) fn waiting_rows(
         chat: chat.to_string(),
         live: &live,
         placed: &BTreeMap::new(),
-        folder: None,
+        places: Places::default(),
+        turns: None,
         attachments: None,
     };
     let mut rows = Vec::new();
@@ -1345,7 +1351,7 @@ impl TranscriptScreen {
             let item = match serde_json::from_str::<Row>(&stored.json) {
                 Ok(row) => {
                     let item = drawn(|| context.item(stored.seq, &row))?;
-                    if may_change(&row, &item, context.folder.as_deref()) {
+                    if may_change(&row, &item, &context.places) {
                         cards.insert(stored.seq, (row, item.clone()));
                     } else {
                         cards.remove(&stored.seq);
@@ -1432,13 +1438,19 @@ impl Screen for TranscriptScreen {
             // Read after the record: streaming text that was stored in
             // between is dropped below, never shown twice.
             let live = self.service.live(chat);
-            let folder = match &record {
-                Some(record) => chats::folder(conn, record.project)?.map(PathBuf::from),
-                None => None,
-            };
             // The chat's files are where it runs: not in a copy of another
             // device's chat, and not on a screen served elsewhere.
             let files_here = self.local && !self.mirror;
+            let folder = match &record {
+                Some(record) if !self.mirror => {
+                    self.service.folder_in(conn, chat, record.project)?
+                }
+                _ => None,
+            };
+            let mut places = Places::new(folder);
+            if !files_here {
+                places = places.elsewhere();
+            }
             let range = request.range(total);
             self.turns = {
                 let mut turns = std::mem::take(&mut self.turns);
@@ -1497,7 +1509,8 @@ impl Screen for TranscriptScreen {
                 chat: chat.to_string(),
                 live: &live,
                 placed: &placed,
-                folder,
+                places,
+                turns: Some(&self.turns),
                 attachments: (self.local && !self.mirror)
                     .then(|| (self.service.attachments(), chat)),
             };
@@ -1580,10 +1593,10 @@ impl Screen for TranscriptScreen {
                     self.stream.restart();
                     self.stream_after = live.streaming_after;
                 }
-                let folder = context.folder.as_deref();
+                let places = context.places_at(total + 1);
                 let step = self
                     .stream
-                    .update(streamed, |blocks| resolve_images(blocks, folder));
+                    .update(streamed, |blocks| places.resolve(blocks));
                 self.metrics.stream_parsed(step.parsed);
                 Some(StreamShown {
                     generation: self.stream.generation(),
@@ -1696,7 +1709,7 @@ impl Screen for TranscriptScreen {
                         continue;
                     }
                     let fresh = context.item(*seq, row)?;
-                    if !may_change(row, &fresh, context.folder.as_deref()) {
+                    if !may_change(row, &fresh, &context.places) {
                         settled.push(*seq);
                     }
                     if fresh != *item {

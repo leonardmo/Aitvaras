@@ -226,10 +226,27 @@ Copy takes the selected text in reading order, also from rows that scrolled
 out of view. Links, double and triple clicks and clicks with a modifier work
 as in any text.
 
+**A chat opens at its end,** and what waits for the user there is in full view: a
+card in the transcript as well as one below it, above the composer. A card higher
+than the room shows its end, where its buttons are. Panels, cards and a composer
+that get their height only after the chat has opened don't change that.
+
 ## Code and pictures
 
-A code block shows its language and a Copy button. A missing picture keeps a
-placeholder with its name. A picture, a file link in an answer and the path of a
+A code block shows its language and a Copy button. A picture that can't be shown
+keeps a placeholder: its description, then the name the agent gave and why, in the
+core's words, the same on every device:
+
+| Why | Words after the name |
+|---|---|
+| No such file | isn't in this chat's folder |
+| Its real place is outside, also through a link or `..` | is outside this chat's folder, so it isn't shown |
+| Another kind of file, or a damaged one | isn't a picture that can be shown |
+| Over the limits of `docs/features/chat.md` | is too large to show |
+| The folder or worktree is gone | can't be shown, since this chat's folder isn't there |
+| The chat runs on another device, or this is a copy | is on the device that runs this chat |
+
+A picture, a file link in an answer and the path of a
 Read, Edit or Write call open in Quick Look on click or Space; file links use
 the link color. While new text arrives above the fold: the **Jump to
 latest** glass capsule.

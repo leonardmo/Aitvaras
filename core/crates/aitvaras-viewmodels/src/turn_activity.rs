@@ -42,6 +42,8 @@ const LAST_CALLS: usize = 2;
 /// The longest "Finished: …" paragraph: two or three sentences.
 const MAX_LEAD: usize = 600;
 const LEAD: &str = "Finished:";
+/// Folders an answer's pictures are looked for in, besides the chat's.
+const MAX_FOLDERS: usize = 8;
 /// Files, checks and warnings sent per panel.
 const MAX_FACTS: usize = 100;
 
@@ -277,6 +279,8 @@ struct Call {
     checks: Vec<Check>,
     /// The folder its command left Claude's shell in.
     moved_to: Option<String>,
+    /// The folders its command ran in, from where its shell was.
+    worked_in: Vec<String>,
     /// Claude Code took its shell back to where it started.
     went_back: bool,
     /// It changed a memory.
@@ -505,6 +509,39 @@ impl Turns {
             Brief::Call(call) => Some((*seq, call.proposal?)),
             _ => None,
         })
+    }
+
+    /// The folders the agent's commands ran in before the row `seq` of the
+    /// same turn, newest first. Relative ones count from the chat's folder.
+    pub(crate) fn worked_in(&self, seq: u64) -> Vec<String> {
+        let turns = self.turns();
+        let Some(turn) = turns
+            .iter()
+            .rev()
+            .find(|turn| turn.rows.first().is_some_and(|(first, _)| *first <= seq))
+        else {
+            return Vec::new();
+        };
+        let mut folders: Vec<String> = Vec::new();
+        let mut shell: Option<String> = None;
+        for (_, call) in turn.calls().take_while(|(call, _)| *call < seq) {
+            let ran_in = match call.worked_in.is_empty() {
+                true => vec![shell.clone()],
+                false => call.worked_in.iter().cloned().map(Some).collect(),
+            };
+            for at in ran_in {
+                if let Some(at) = turn_facts::within(shell.as_deref(), at) {
+                    folders.retain(|folder| *folder != at);
+                    folders.push(at);
+                }
+            }
+            if call.went_back {
+                shell = None;
+            } else {
+                shell = turn_facts::within(shell.as_deref(), call.moved_to.clone());
+            }
+        }
+        folders.into_iter().rev().take(MAX_FOLDERS).collect()
     }
 
     /// The turn at the chat's end, if it is held.
@@ -1142,6 +1179,10 @@ fn brief(row: Row) -> Brief {
                     .filter(|()| kind == ActivityKind::Terminal)
                     .filter(|()| !turn_facts::runs_on(&output))
                     .and_then(|()| turn_facts::moves_to(&input)),
+                worked_in: match kind {
+                    ActivityKind::Terminal => turn_facts::worked_in(&input),
+                    _ => Vec::new(),
+                },
                 went_back: kind == ActivityKind::Terminal && turn_facts::went_back(&output),
                 remembers: memory
                     && ["memory_save", "memory_update", "memory_trash"]

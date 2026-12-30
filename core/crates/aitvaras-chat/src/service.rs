@@ -1025,6 +1025,22 @@ impl ChatService {
         Ok(self.chat_folder(record.id, record.project).await.ok())
     }
 
+    /// [`Self::folder_of`] as part of a screen's read. It doesn't look
+    /// whether the folder is still there.
+    pub fn folder_in(
+        &self,
+        conn: &rusqlite::Connection,
+        chat: ChatId,
+        project: ProjectId,
+    ) -> Result<Option<PathBuf>, StoreError> {
+        if let Some(worktree) = aitvaras_store::worktrees::get(conn, chat)? {
+            return Ok(Some(worktree.path.into()));
+        }
+        let folder = chats::folder(conn, project)?.map(PathBuf::from);
+        Ok(folder
+            .or_else(|| (project == ProjectId::GENERAL).then(|| general_folder(&self.workspace))))
+    }
+
     /// Tells the service about its device. Once; later calls are ignored.
     pub fn set_context(&self, context: Arc<dyn TurnContext>) {
         let _ = self.context.set(context);
