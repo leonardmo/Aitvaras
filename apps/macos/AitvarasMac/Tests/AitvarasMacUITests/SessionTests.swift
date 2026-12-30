@@ -232,6 +232,68 @@ final class SessionTests: XCTestCase {
         window.contentView = nil
     }
 
+    /// A chat with something waiting opens at its end, the card fully in view
+    /// above the message field: whether the card is there before the text,
+    /// comes after it, or is a row of the transcript.
+    func testAChatWithAWaitingCardOpensAtItsEnd() async throws {
+        try await session.core.addAgent(agent: .claudeCode, name: "")
+        try await until("the agent") { session.accounts(on: .mac)?.count == 1 }
+        try await until("General") { session.generalProjectId != nil }
+        _ = await session.startChat(in: nil, agent: .claudeCode, text: "Waiting")
+        let id = try XCTUnwrap(session.openChat).id
+        try await until("the end of the turn") { session.chats.rows.first?.state == .failed }
+        window.contentView = NSHostingView(rootView: ChatPane(session: session).frame(width: 700, height: 500))
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        let card = ApprovalCardView(
+            id: "card", title: "Run a command", summary: "make test", detail: (1...6).map { "line \($0)" }.joined(separator: "\n"),
+            warnings: ["It can change files"], projectName: "Garden", canAllowForProject: true, conversation: false, blocked: nil,
+            createdMs: 1, chat: id)
+        let question = TranscriptRow(seq: 41, item: .questions(
+            request: "q", questions: [QuestionView(
+                id: "q", prompt: "Which one?", options: [], multiple: false, freeText: true)],
+            answered: false, actionable: true))
+        var turn = GallerySample.activity(.waiting, entries: [], narration: "Looks at the notes")
+        turn.first = 40
+        turn.below = 40
+        var asked = message(40)
+        asked.item = .user(text: "Go", accepted: true, attachments: [])
+        asked.activity = turn
+        let rows = messages(1...39) + [asked]
+
+        enum Order: CaseIterable { case cardFirst, cardLater, question, both }
+        for order in Order.allCases {
+            session.select(.activity)
+            session.approvals.apply([.reset(cards: order == .cardFirst || order == .both ? [card] : [])])
+            try await Task.sleep(for: .milliseconds(100))
+            session.select(.chat(id))
+            let chat = try XCTUnwrap(session.openChat)
+            let shown = order == .question || order == .both ? rows + [question] : rows
+            // In place of the chat's own few rows.
+            try await until("its rows") { chat.transcript.state.hasLoaded }
+            chat.transcript.apply([.reset(
+                rows: shown, total: UInt64(shown.count), newer: 0, live: TranscriptLive(state: .needsYou), streaming: nil)])
+            if order == .cardLater {
+                try await Task.sleep(for: .milliseconds(150))
+                session.approvals.apply([.reset(cards: [card])])
+            }
+            try await Task.sleep(for: .milliseconds(800))
+            let table = chat.transcript.tableView
+            let view = chat.transcript.scrollView.contentView.bounds
+            XCTAssertEqual(table.numberOfRows, shown.count + (order == .question ? 0 : 1), "\(order)")
+            let last = table.rect(ofRow: table.numberOfRows - 1)
+            XCTAssertGreaterThan(chat.transcript.bottomInset, 50, "\(order)")
+            XCTAssertTrue(chat.transcript.state.isFollowing, "\(order)")
+            XCTAssertEqual(last.maxY, view.maxY - chat.transcript.bottomInset, accuracy: 1, "\(order)")
+            // What is drawn, too: a row can still be where it was.
+            let drawn = try XCTUnwrap(table.rowView(atRow: table.numberOfRows - 1, makeIfNecessary: false), "\(order)")
+            XCTAssertEqual(drawn.frame.maxY, last.maxY, accuracy: 1, "\(order)")
+            XCTAssertGreaterThan(last.height, 60, "\(order)")
+        }
+        window.contentView = nil
+    }
+
     /// With agents off (as in isolated profiles), a chat still starts: the
     /// message is kept and the transcript says why nothing ran.
     func testAChatWithAgentsOffSaysSo() async throws {
