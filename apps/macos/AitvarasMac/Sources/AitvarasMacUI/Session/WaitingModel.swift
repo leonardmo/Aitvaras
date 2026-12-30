@@ -55,6 +55,10 @@ extension AppSession {
 }
 
 extension SubchatCard {
+    /// The same while the card changes, so what the user entered stays, as in
+    /// the card's own chat.
+    static func identity(_ shown: WaitingShown) -> String { "\(shown.device ?? "") \(SubchatCard(shown).id)" }
+
     /// The card on top, as the box that a subchat's card is in takes it.
     init(_ shown: WaitingShown) {
         let place: Place = shown.device.map { .device($0) } ?? .mac

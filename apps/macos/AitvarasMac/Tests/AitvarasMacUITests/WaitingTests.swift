@@ -90,6 +90,57 @@ final class WaitingTests: XCTestCase {
         XCTAssertEqual(place(nil), .mac)
     }
 
+    /// Another server of the proposal got ready: what the user entered for
+    /// the first one stays, though the card can't be answered for a moment.
+    func testWhatWasEnteredStaysWhileTheCardChanges() {
+        func shown(turn: UInt64, id: String = "p", revision: UInt32 = 1, status: String, device: String? = nil) -> String {
+            let server = ProposalServerView(
+                id: "s", name: "s", status: status, tools: [], hosted: false, needsSignIn: false, keys: [], otherKeys: [],
+                hasKey: false, problem: nil)
+            let proposal = ProposalView(
+                id: id, revision: revision, status: "approved", mayRepeat: false, changes: [], fields: [], servers: [server])
+            return SubchatCard.identity(WaitingShown(
+                turn: turn, device: device, deviceName: "x", chat: GallerySample.chat("a", "a", "bug", .needsYou).chat,
+                card: .proposal(proposal: proposal), count: nil, armed: false, lookInMs: 800))
+        }
+        let before = shown(turn: 1, status: "checking")
+        XCTAssertEqual(before, shown(turn: 2, status: "ready"))
+        XCTAssertNotEqual(before, shown(turn: 2, id: "q", status: "ready"))
+        XCTAssertNotEqual(before, shown(turn: 2, revision: 2, status: "ready"), "other values")
+        XCTAssertNotEqual(before, shown(turn: 2, status: "ready", device: "server"))
+    }
+
+    /// The composer grows, or the answer does: the card scrolls, and is still
+    /// the same one.
+    func testTheCardStaysTheSameWhenItNoLongerFits() {
+        var made = 0
+        struct Probe: View {
+            let made: () -> Void
+            @State private var kept = 0
+            var body: some View { Color.red.frame(height: 300).onAppear(perform: made) }
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 600), styleMask: [.borderless], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        var heights: [CGFloat] = []
+        window.contentView = NSHostingView(rootView: VStack(spacing: 0) {
+            FittingHeight { ScrollView { Probe { made += 1 } } }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights.append($0) }
+            Spacer(minLength: 0)
+        })
+        func settle() {
+            window.contentView?.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        settle()
+        XCTAssertEqual(heights.last, 300, "no higher than the card")
+        window.setContentSize(NSSize(width: 300, height: 120))
+        settle()
+        XCTAssertEqual(heights.last, 120)
+        XCTAssertEqual(made, 1)
+    }
+
     func testTheCoreHearsOfTheUserEveryFewSecondsAndWhenTheyLeave() {
         var told: [String] = []
         let presence = UserPresence(here: { told.append("here") }, left: { told.append("left") })

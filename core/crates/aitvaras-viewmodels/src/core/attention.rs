@@ -95,6 +95,12 @@ impl Core {
         *(self.attention.pace.lock()).unwrap_or_else(PoisonError::into_inner) = pace;
     }
 
+    /// How long an agent may be silent before the user hears of it.
+    #[doc(hidden)]
+    pub fn set_quiet_after(&self, after: Duration) {
+        self.chats().set_quiet_after(after);
+    }
+
     /// Returns once this device should notify about a chat that runs on
     /// `owner` (this device when `None`): at once, unless the user is active
     /// on another device that shows the chat, and then when they leave it or

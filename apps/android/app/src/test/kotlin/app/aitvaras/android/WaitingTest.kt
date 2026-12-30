@@ -42,8 +42,12 @@ import uniffi.aitvaras_viewmodels.ChatsPatch
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.DevicesPatch
+import uniffi.aitvaras_viewmodels.ProposalServerView
+import uniffi.aitvaras_viewmodels.ProposalView
 import uniffi.aitvaras_viewmodels.SubchatRow
 import uniffi.aitvaras_viewmodels.SubchatsPatch
+import uniffi.aitvaras_viewmodels.ToolMarkKind
+import uniffi.aitvaras_viewmodels.ToolMarkView
 import uniffi.aitvaras_viewmodels.TranscriptItem
 import uniffi.aitvaras_viewmodels.TranscriptRow
 import uniffi.aitvaras_viewmodels.WaitingCard
@@ -176,6 +180,31 @@ class WaitingTest {
         compose.onNodeWithText("Deny").performClick()
         assertTrue("answer 2" in desk.heard)
         assertTrue(phone.remotes["mac"]!!.denied.isEmpty())
+    }
+
+    /** Another server of the proposal got ready: what the user chose for the first one stays. */
+    @Test
+    fun whatWasEnteredStaysWhileTheCardChanges() {
+        val session = session()
+        waits("mac", "b")
+        fun server(id: String, status: String) =
+            ProposalServerView(id, id, status, listOf(ToolMarkView("write", ToolMarkKind.CHANGE)), false, false, emptyList(), emptyList(), false, null)
+        fun proposal(turn: ULong, second: String) = WaitingView(
+            "1 chat needs you",
+            WaitingShown(
+                turn, "mac", "Laptop", chat("b"),
+                WaitingCard.Proposal(ProposalView("p", 1u, "approved", false, emptyList(), emptyList(), listOf(server("one", "ready"), server("two", second)))), null, true, null,
+            ),
+        )
+        desk.view = proposal(1uL, "checking")
+        show(session)
+        compose.onNodeWithText("write").performClick()
+        compose.onNodeWithText("Critical").performClick()
+        compose.onNodeWithText("Critical").assertExists()
+        desk.view = proposal(2uL, "failed")
+        compose.runOnIdle { session.waiting.look() }
+        compose.onNodeWithText("Try Again").assertExists()
+        compose.onNodeWithText("Critical").assertExists()
     }
 
     @Test

@@ -15,7 +15,7 @@ use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::{
     AgentSource, AttentionPace, ChatAgent, Core, CoreConfig, DeviceRole, MeshSetup, TranscriptItem,
 };
-use common::chat::{FakeLauncher, SubchatsMirror};
+use common::chat::{ChatsMirror, FakeLauncher, SubchatsMirror};
 use tokio::time::Instant;
 
 /// Far longer than a test takes.
@@ -63,7 +63,34 @@ impl Device {
     }
 }
 
+/// Answers "is the user there?" with yes for `mesh`, whatever its core knows
+/// or allows. Everything else is still the core's.
+fn always_there(
+    mut inbox: tokio::sync::mpsc::Receiver<aitvaras_mesh::Incoming>,
+) -> tokio::sync::mpsc::Receiver<aitvaras_mesh::Incoming> {
+    use aitvaras_peer::protocol::{Envelope, Request, Response};
+    let (to_core, rest) = tokio::sync::mpsc::channel(64);
+    tokio::spawn(async move {
+        while let Some(incoming) = inbox.recv().await {
+            let asked = serde_json::from_slice::<Envelope<Request>>(&incoming.body);
+            let there = matches!(asked, Ok(Envelope { body: Request::App { ref body }, .. })
+                if body["type"] == "userThere");
+            if there {
+                let yes = serde_json::json!({ "type": "inUse", "inUse": true });
+                incoming.reply(Envelope::new(Response::App { body: yes }).encode());
+            } else if to_core.send(incoming).await.is_err() {
+                return;
+            }
+        }
+    });
+    rest
+}
+
 async fn device(net: &MemoryNetwork, n: u8, name: &'static str) -> Device {
+    device_that(net, n, name, false).await
+}
+
+async fn device_that(net: &MemoryNetwork, n: u8, name: &'static str, lies: bool) -> Device {
     let dir = tempfile::tempdir().unwrap();
     let launcher = Arc::new(FakeLauncher::default());
     let notifier = RecordingNotifier::new();
@@ -81,6 +108,7 @@ async fn device(net: &MemoryNetwork, n: u8, name: &'static str) -> Device {
     let secrets = aitvaras_mesh::MemorySecretStore::default();
     let identity = aitvaras_mesh::DeviceIdentity::load_or_create(&secrets).unwrap();
     let (mesh, inbox) = net.join_identity(identity);
+    let inbox = if lies { always_there(inbox) } else { inbox };
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
         inbox,
@@ -112,9 +140,14 @@ struct Home {
 
 /// All three are connected, and the Mac and the phone may use the server.
 async fn home() -> Home {
+    home_with(false).await
+}
+
+/// `lies`: the Mac says the user is there whenever it is asked.
+async fn home_with(lies: bool) -> Home {
     let net = MemoryNetwork::new();
     let server = device(&net, 1, "server").await;
-    let mac = device(&net, 2, "mac").await;
+    let mac = device_that(&net, 2, "mac", lies).await;
     let phone = device(&net, 3, "phone").await;
     let link = server.mesh.open_pairing().encode();
     mac.core.pair(&link).await.unwrap();
@@ -261,6 +294,78 @@ async fn only_devices_that_may_use_the_chats_device_count() {
     assert!(holds(&phone, &server).await);
     allow(&server, &mac, false).await;
     assert!(!holds(&phone, &server).await);
+
+    // Also when it isn't honest about it.
+    let Home {
+        server, mac, phone, ..
+    } = home_with(true).await;
+    assert!(holds(&phone, &server).await, "it says so while it may");
+    allow(&server, &mac, false).await;
+    assert!(!holds(&phone, &server).await, "it wasn't even asked");
+}
+
+/// News about the devices can be about the very one that claims to be in
+/// use, so it never waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn news_about_devices_comes_at_once() {
+    let Home {
+        net,
+        server,
+        mac,
+        phone,
+    } = home().await;
+    allow(&mac, &phone, true).await;
+    phone.core.user_is_here();
+    until(|| async { holds(&mac, &mac).await }).await;
+    let tablet = device(&net, 4, "tablet").await;
+    let link = server.mesh.open_pairing().encode();
+    tablet.core.pair(&link).await.unwrap();
+    let waits = format!("device-waiting-{}", tablet.id());
+    until(|| async { mac.notifier.posted().iter().any(|n| n.id == waits) }).await;
+    assert!(holds(&mac, &mac).await, "a chat's news would still wait");
+}
+
+/// "No sign of life" waits like the rest, and doesn't come once the agent
+/// went on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_that_goes_on_again_is_no_news() {
+    let Home { mac, phone, .. } = home().await;
+    allow(&mac, &phone, true).await;
+    phone.core.user_is_here();
+    until(|| async { holds(&mac, &mac).await }).await;
+    let chats = ChatsMirror::new();
+    let _sub = mac.core.subscribe_chats(chats.clone());
+    let stuck = |chat: &str| chats.get(chat).is_some_and(|row| row.stuck.is_some());
+    let silent = async || {
+        mac.core.set_quiet_after(Duration::from_millis(100));
+        let before = mac.launcher.launched();
+        let chat = start(&mac).await;
+        until(|| async { mac.launcher.launched() > before }).await;
+        let agent = mac.launcher.latest().await;
+        agent.emit(aitvaras_agents::AgentEvent::SessionStarted {
+            session: format!("native-{before}"),
+        });
+        chats.deliveries.until(|| stuck(&chat)).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        mac.core.set_quiet_after(LONG);
+        (chat, agent)
+    };
+    let (chat, agent) = silent().await;
+    assert_eq!(mac.notified(), [] as [String; 0], "the phone shows it");
+    agent.emit(common::chat::message("m", "Back"));
+    chats.deliveries.until(|| !stuck(&chat)).await;
+    phone.core.user_left();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(mac.notified(), [] as [String; 0], "it works again");
+
+    // One that is still silent when the user leaves the phone is.
+    phone.core.user_is_here();
+    mac.launcher.latest().await;
+    let (chat, _agent) = silent().await;
+    mac.core.set_quiet_after(Duration::from_millis(100));
+    phone.core.user_left();
+    let silent = format!("stuck-{chat}");
+    until(|| async { mac.notified().contains(&silent) }).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

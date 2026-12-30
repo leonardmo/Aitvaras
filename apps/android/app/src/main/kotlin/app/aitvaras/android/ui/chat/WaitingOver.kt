@@ -85,7 +85,7 @@ internal fun WaitingOver(session: Session, top: () -> Int) {
         val behind = T.Color.Surface.content().copy(alpha = COVERS)
         // A tap beside the card puts it away.
         Box(Modifier.fillMaxSize().background(behind).pointerInput(waiting) { detectTapGestures { waiting.close() } })
-        Box(room) { key(shown.turn) { Panel(session, shown) } }
+        Box(room) { Panel(session, shown) }
     } else view.bar?.let { bar ->
         Box(room, contentAlignment = Alignment.TopCenter) { WaitingBar(bar, waiting::open) }
     }
@@ -113,10 +113,11 @@ private fun Panel(session: Session, shown: WaitingShown) {
     val waiting = session.waiting
     val card = session.card(shown) ?: return
     val device = card.subchat.device ?: return
-    WaitingPanel {
+    // The same while the card changes, so what the user entered stays, as in its own chat.
+    key(shown.device, card.id) { WaitingPanel {
         WaitingFrom(shown, { session.open(device, shown.chat.id) }, waiting::next, waiting::close)
         CompositionLocalProvider(LocalCardGate provides CardGate(shown.armed) { waiting.takes(shown.turn) }) { FromSubchat(session, card, overChat = true) }
-    }
+    } }
 }
 
 /** What the panel stands on. */

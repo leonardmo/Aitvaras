@@ -22,7 +22,7 @@ struct WaitingOverlay: View {
                     .onTapGesture { model.close() }
                     .accessibilityHidden(true)
                 WaitingPanel(shown: shown, session: session)
-                    .id(shown.turn)
+                    .id(SubchatCard.identity(shown))
             } else if let bar = model.view.bar {
                 WaitingBar(text: bar) { model.open() }
                     .transition(.opacity)
@@ -79,9 +79,8 @@ struct WaitingPanel: View {
 
     var body: some View {
         let card = SubchatCard(shown)
-        ViewThatFits(in: .vertical) {
-            content(card)
-            ScrollView { content(card) }
+        FittingHeight {
+            ScrollView { content(card) }.scrollBounceBehavior(.basedOnSize)
         }
         .modifier(WaitingPanelGround())
         .frame(maxWidth: RowLayout.columnMax)
@@ -100,6 +99,20 @@ struct WaitingPanel: View {
                 .disabled(!shown.armed)
         }
         .padding(AitvarasTokens.Space.md)
+    }
+}
+
+/// As high as its scroll view's content, or as there is room for. Always the
+/// same view, so what the user entered stays when the room changes.
+struct FittingHeight: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let scroll = subviews.first else { return .zero }
+        let whole = scroll.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: whole.width, height: min(whole.height, proposal.height ?? .infinity))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
