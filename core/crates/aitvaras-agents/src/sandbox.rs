@@ -529,6 +529,9 @@ const CACHE_ENV: &[(&str, &str)] = &[
     ("GOCACHE", "go-build"),
     ("BUNDLE_USER_CACHE", "bundle"),
     ("GRADLE_USER_HOME", "gradle"),
+    // The Android plugin's own folder, `~/.android` otherwise: it makes the
+    // key there that it signs debug builds with.
+    ("ANDROID_USER_HOME", "android"),
     ("HOMEBREW_CACHE", "homebrew"),
 ];
 

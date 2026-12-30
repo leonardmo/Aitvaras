@@ -62,6 +62,9 @@ object ProjectStart {
     const val EFFORT = "project.chats.effort"
     const val MODE = "project.chats.mode"
 
+    /** The command that sets up each new worktree. */
+    const val SETUP = "project.setup.command"
+
     fun agent(choice: AgentChoice?): List<Pair<String, String?>> = listOf(
         AGENT to choice?.let { SettingValues.quoted(it.agent.id) },
         MODEL to choice?.let { SettingValues.quoted(it.model) },
@@ -82,6 +85,8 @@ object ProjectStart {
 
     fun mode(rows: List<SettingRow>): ChatMode? = own(rows, MODE)?.let { if (it == "ask") ChatMode.ASK else ChatMode.AUTO }
 
+    fun setup(rows: List<SettingRow>): String = own(rows, SETUP).orEmpty()
+
     private fun own(rows: List<SettingRow>, id: String) = rows.firstOrNull { it.id == id && !it.isDefault }?.let { SettingValues.string(it.valueJson) }
 }
 
@@ -90,6 +95,7 @@ class ProjectSettings(core: AitvarasCore, project: String, private val main: Cor
     private val rows = KeyedList<SettingRow>()
     val agent get() = ProjectStart.agent(rows.rows)
     val mode get() = ProjectStart.mode(rows.rows)
+    val setup get() = ProjectStart.setup(rows.rows)
 
     private val subscription = core.subscribeSettings(project, object : SettingsListener {
         override fun onPatches(patches: List<SettingsPatch>) {

@@ -363,6 +363,7 @@ enum SettingIds {
     static let projectMode = "project.chats.mode"
     /// Followed by the agent's name.
     static let explain = "chats.explain."
+    static let projectSetup = "project.setup.command"
     static let activityClear = "device.activity.clear"
     static let updatesCheck = "device.updates.check"
     static let updatesAutomatic = "device.updates.automatic"

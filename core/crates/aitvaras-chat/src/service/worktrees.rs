@@ -355,11 +355,29 @@ impl ChatService {
     /// The fact-line note for a chat in a worktree.
     pub(super) async fn worktree_note(&self, chat: ChatId) -> Option<String> {
         let worktree = self.worktree(chat).await.ok().flatten()?;
+        let setup = self
+            .read(move |store| store.read(|conn| worktrees::setup(conn, chat)))
+            .await
+            .ok()
+            .flatten();
+        let ready = match setup {
+            Some(worktrees::SetupState::Done) => {
+                "the project's setup command has run here already."
+            }
+            Some(worktrees::SetupState::Failed) => {
+                "ignored files and dependencies are missing: the project's setup command ran \
+                 here and failed. Its row in the chat shows the output to the user, not to you, \
+                 so run it yourself to see why. It is the setting project.setup.command."
+            }
+            _ => {
+                "ignored files and dependencies are missing unless .worktreeinclude listed \
+                 them, so set up what you need yourself. If every new worktree needs the same \
+                 command first, propose it as the project's setting project.setup.command."
+            }
+        };
         Some(format!(
-            "You work in a fresh git worktree of `{}` on branch `{}`: ignored files and \
-             dependencies are missing unless .worktreeinclude listed them, so set up what you \
-             need yourself. Git's own files are read-only here; the user commits from the \
-             Changes view.",
+            "You work in a fresh git worktree of `{}` on branch `{}`: {ready} Git's own files \
+             are read-only here; the user commits from the Changes view.",
             worktree.repo, worktree.branch
         ))
     }

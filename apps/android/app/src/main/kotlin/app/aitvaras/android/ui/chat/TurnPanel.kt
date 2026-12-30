@@ -14,7 +14,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -92,6 +91,7 @@ import app.aitvaras.android.ui.diagonal
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.runningFlow
+import app.aitvaras.android.ui.scrollsSideways
 import app.aitvaras.android.ui.smooth
 import app.aitvaras.android.ui.softShadow
 import app.aitvaras.android.ui.surface
@@ -437,7 +437,7 @@ private fun ToolBar(stage: TurnStage) {
         contentAlignment = Alignment.CenterStart,
     ) {
         if (stage.bubbles.isEmpty()) Text("Tool calls land here", Modifier.padding(start = T.Space.md), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-        else Row(Modifier.horizontalScroll(scroll).padding(horizontal = 6.dp, vertical = T.Space.s), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        else Row(Modifier.scrollsSideways(scroll).padding(horizontal = 6.dp, vertical = T.Space.s), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (bubble in stage.bubbles) key(bubble.id) { BubbleView(bubble, stage.isNew(bubble)) }
         }
     }

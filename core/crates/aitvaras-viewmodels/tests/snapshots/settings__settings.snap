@@ -232,6 +232,21 @@ expression: rows
     "isDefault": true
   },
   {
+    "id": "project.setup.command",
+    "name": "Setup command",
+    "hint": "Runs once in each new worktree, inside the sandbox, before the agent starts.",
+    "page": "project",
+    "group": "Builds",
+    "scope": "project",
+    "sensitivity": "sensitive",
+    "control": {
+      "type": "text",
+      "maxLength": 1000
+    },
+    "valueJson": "\"\"",
+    "isDefault": true
+  },
+  {
     "id": "device.name",
     "name": "Name",
     "hint": "What your other devices call it. Empty: its name in the system settings.",

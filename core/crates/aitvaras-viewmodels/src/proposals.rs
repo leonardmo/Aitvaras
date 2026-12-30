@@ -68,7 +68,7 @@ impl AitvarasTool for ConfigurationTool {
             (
                 CONFIGURATION_PROPOSAL_TOOL,
                 "Draft a configuration proposal",
-                "Change Aitvaras's settings, projects, permissions, MCP servers and model servers. This is the only way: your CLI's own setup (/mcp, claude mcp add, codex mcp, its config files) doesn't reach Aitvaras chats, so never send the user to a terminal or a slash command for it. When asked to connect a service or add an MCP server, find its address and submit it here. Submit all requested changes together in one proposal. Only the user can approve this card. Continue the conversation while it waits. Use aitvaras_read_settings for setting IDs, values and project IDs. Use null to reset a setting. The user signs in to a hosted server in the browser: its card has Connect and then Sign In, and once it is connected you are told and can use its tools. The card asks for a key only if the server has no browser sign-in, so don't ask the user for one; if you know which header or environment fields its key goes into, supply their names. Use public_value only for known public configuration. Never put credentials into arguments or URLs.",
+                "Change Aitvaras's settings, projects, permissions, MCP servers and model servers. This is the only way: your CLI's own setup (/mcp, claude mcp add, codex mcp, its config files) doesn't reach Aitvaras chats, so never send the user to a terminal or a slash command for it. When asked to connect a service or add an MCP server, find its address and submit it here. Submit all requested changes together in one proposal. Only the user can approve this card. Continue the conversation while it waits. Use aitvaras_read_settings for setting IDs, values and project IDs. Use null to reset a setting. If each new worktree of the project needs the same setup first, such as installing dependencies, propose the setting project.setup.command. The user signs in to a hosted server in the browser: its card has Connect and then Sign In, and once it is connected you are told and can use its tools. The card asks for a key only if the server has no browser sign-in, so don't ask the user for one; if you know which header or environment fields its key goes into, supply their names. Use public_value only for known public configuration. Never put credentials into arguments or URLs.",
                 Risk::ReversibleWrite,
                 proposal_schema(),
             )
@@ -123,6 +123,9 @@ fn proposal_schema() -> Value {
     let allow_command = json!({"type": "object", "required": ["kind", "project", "command"], "additionalProperties": false,
                  "description": "Ask to let chats on Pi run one exact command in the current project's folder without asking each time, such as a test run. One program with its arguments: no pipes, redirects, variables or globs.",
                  "properties": {"kind": {"const": "allow_command"}, "project": {"type": "string"}, "command": {"type": "string"}}});
+    let allow_host = json!({"type": "object", "required": ["kind", "project", "host"], "additionalProperties": false,
+                 "description": "Ask to let every command in the current project reach one more host over HTTPS, for good, such as the package server its builds fetch from. For a single command use run_with_hosts instead.",
+                 "properties": {"kind": {"const": "allow_host"}, "project": {"type": "string"}, "host": {"type": "string"}}});
     let start_chat = json!({"type": "object", "required": ["kind", "project", "message"], "additionalProperties": false,
                  "description": "Propose to continue in a new chat of another project. The user reads the whole message first, so make it complete on its own.",
                  "properties": {"kind": {"const": "start_chat"}, "project": {"type": "string"}, "message": {"type": "string", "maxLength": 8192}}});
@@ -166,6 +169,7 @@ fn proposal_schema() -> Value {
                  "properties": {"kind": {"const": "rename_project"}, "project": {"type": "string"}, "name": {"type": "string"}}},
                 link_project,
                 allow_command,
+                allow_host,
                 start_chat,
                 add_model_server,
                 remove_model_server,
@@ -245,6 +249,15 @@ impl Tool for ConfigurationCall {
                             .await?;
                     (*command, *folder) = (entry.command, entry.folder);
                 }
+                if let ChangeRequest::AllowHost { host, .. } = change {
+                    *host = aitvaras_tools::network::host_name(host).ok_or_else(|| {
+                        ToolError::InvalidInput(
+                            "`host` takes one full public name such as downloads.example.org, \
+                             without a scheme, port, path or wildcard."
+                                .into(),
+                        )
+                    })?;
+                }
             }
             let id = self
                 .store
@@ -275,6 +288,7 @@ impl Tool for ConfigurationCall {
                             ValueType::Bool => json!("boolean"),
                             ValueType::Choice(choices) => json!(choices),
                             ValueType::Text { .. } => json!("text"),
+                            ValueType::Command { .. } => json!("shell command"),
                             ValueType::Addresses => json!("addresses"),
                             ValueType::Port => json!("port"),
                             ValueType::ColorPair => json!("color pair"),
@@ -1386,6 +1400,37 @@ mod tests {
             }
             assert_eq!(grants(), entries);
         }
+
+        // A host is written as the proxy compares it, and only a public name
+        // is one (D31).
+        let host = |host: &str| json!({"kind": "allow_host", "project": project, "host": host});
+        for bad in [
+            "https://downloads.example.org",
+            "192.0.2.1",
+            "*.example.org",
+            "nas.local",
+        ] {
+            assert!(propose("bad", host(bad)).await.is_err(), "{bad}");
+        }
+        propose("host", host("Downloads.Example.org"))
+            .await
+            .unwrap();
+        let card = store
+            .read(move |conn| proposals::waiting(conn, chat))
+            .unwrap()
+            .remove(0);
+        assert_eq!(card.diff[0].after, "downloads.example.org");
+        assert!(card.diff[0].warning.is_some());
+        core.decide_proposal(&card.id.to_string(), 1, true, vec![])
+            .await
+            .unwrap();
+        let hosts = |of| {
+            store
+                .read(|conn| aitvaras_tools::network::project_hosts(conn, of))
+                .unwrap()
+        };
+        assert_eq!(hosts(project), ["downloads.example.org"]);
+        assert!(hosts(other).is_empty());
 
         // General's chats have a folder without the user choosing one.
         let general = ChatId::new(store.ids().as_ref());
