@@ -140,6 +140,7 @@ fn code_blocks_keep_language_and_text_exactly() {
         language,
         code,
         cut,
+        ..
     } = only(&parse(source)).clone()
     else {
         panic!()

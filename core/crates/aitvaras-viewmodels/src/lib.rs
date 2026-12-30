@@ -28,6 +28,7 @@ pub mod approvals;
 pub mod changes;
 pub mod chats;
 pub mod code;
+pub mod commands;
 mod core;
 pub mod demo;
 mod diff;

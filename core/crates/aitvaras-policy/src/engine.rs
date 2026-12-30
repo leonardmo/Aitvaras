@@ -464,7 +464,7 @@ impl Engine {
         call: ToolCall,
         review: Arc<dyn CallReview>,
     ) -> Result<CallResult, PolicyError> {
-        self.invoke_with_grant(id, tool, call, false, None, Some(review))
+        self.invoke_with_grant(id, tool, call, None, None, Some(review))
             .await
     }
 
@@ -483,7 +483,7 @@ impl Engine {
                 reason: Some("Outside the grant's scope.".into()),
             });
         }
-        self.invoke_with_grant(id, tool, call, true, None, None)
+        self.invoke_with_grant(id, tool, call, Some(DecidedBy::Policy), None, None)
             .await
     }
 
@@ -514,7 +514,37 @@ impl Engine {
                 reason: Some("This device doesn't update on its own.".into()),
             });
         }
-        self.invoke_with_grant(id, tool, call, true, None, None)
+        self.invoke_with_grant(id, tool, call, Some(DecidedBy::Policy), None, None)
+            .await
+    }
+
+    /// Runs a call the user made with a click of their own that showed them
+    /// all of it, such as Run on a suggested command (D39). The click is the
+    /// yes, for this call only, so there is no card, and the entry says that
+    /// the user decided it. Never for an agent's call, and never for a tool
+    /// that always asks.
+    pub async fn invoke_clicked(
+        &self,
+        id: InvocationId,
+        tool: Arc<dyn Tool>,
+        call: ToolCall,
+    ) -> Result<CallResult, PolicyError> {
+        let by_user = call.provenance.trigger == aitvaras_model::Trigger::User
+            && call.provenance.agent.is_none()
+            && !call.chat_mode;
+        if !by_user || tool.definition().always_asks {
+            return Ok(CallResult::Denied {
+                reason: Some("Only the user can do this.".into()),
+            });
+        }
+        let call = ToolCall {
+            mode: Mode::Ask,
+            ..call
+        };
+        let user = DecidedBy::User {
+            scope: ApprovalScope::Once,
+        };
+        self.invoke_with_grant(id, tool, call, Some(user), None, None)
             .await
     }
 
@@ -527,7 +557,7 @@ impl Engine {
         call: ToolCall,
         on_approval: Option<Box<dyn FnOnce(CardId, String) + Send>>,
     ) -> Result<CallResult, PolicyError> {
-        self.invoke_with_grant(id, tool, call, false, on_approval, None)
+        self.invoke_with_grant(id, tool, call, None, on_approval, None)
             .await
     }
 
@@ -539,11 +569,11 @@ impl Engine {
         id: InvocationId,
         tool: Arc<dyn Tool>,
         call: ToolCall,
-        scoped_grant: bool,
+        scope: Option<DecidedBy>,
         on_approval: Option<Box<dyn FnOnce(CardId, String) + Send>>,
         reviewer: Option<Arc<dyn CallReview>>,
     ) -> Result<CallResult, PolicyError> {
-        caught(self.decide_and_run(id, tool, call, scoped_grant, on_approval, reviewer))
+        caught(self.decide_and_run(id, tool, call, scope, on_approval, reviewer))
             .await
             .unwrap_or_else(|caught| Err(PolicyError::ToolFailed(caught.to_string())))
     }
@@ -553,11 +583,13 @@ impl Engine {
         id: InvocationId,
         tool: Arc<dyn Tool>,
         call: ToolCall,
-        scoped_grant: bool,
+        scope: Option<DecidedBy>,
         on_approval: Option<Box<dyn FnOnce(CardId, String) + Send>>,
         reviewer: Option<Arc<dyn CallReview>>,
     ) -> Result<CallResult, PolicyError> {
         let definition = tool.definition().clone();
+        // The caller has a yes for exactly this call: who gave it.
+        let scoped_grant = scope.is_some();
         let mut provenance = call.provenance;
         provenance.device = Some(self.store.device_hex());
         let (pair, summary) = match tool.conversation_pair(&call.input).await {
@@ -756,10 +788,9 @@ impl Engine {
                 if !released && matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
                     return Ok(self.finish_stopped(guard).await);
                 }
-                if scoped_grant && by == DecidedBy::Grant {
-                    DecidedBy::Policy
-                } else {
-                    by
+                match scope {
+                    Some(scope) if by == DecidedBy::Grant => scope,
+                    _ => by,
                 }
             }
             Verdict::Ask => {
