@@ -243,6 +243,10 @@ object AitvarasTokens {
         val settingsWidth = 680.dp
         /** A small sheet with one question, such as Add Agent. */
         val sheetWidth = 380.dp
+        /** The longer of the two bars where a command's explanation will stand. */
+        val explanationWidth = 420.dp
+        /** The shorter one. */
+        val explanationWidthShort = 250.dp
         /** A field for one number, such as the port. */
         val numberFieldWidth = 84.dp
         /** The project page's instructions field. */
@@ -336,6 +340,8 @@ object AitvarasTokens {
     }
     object Count {
         val needsYouPulses = 3f
+        /** How faint a placeholder gets while it breathes. */
+        val placeholderFaint = 0.45f
     }
     object Easing {
         val standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)

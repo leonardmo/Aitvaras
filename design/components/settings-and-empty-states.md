@@ -31,6 +31,11 @@ jumps to its setting.
   with the project and the command. A refused one says why there. The phone
   shows and removes them but adds none: an entry belongs to a folder on the
   device that runs the chat.
+  Chats ends with **Explain commands** (transcript-and-cards.md, "Cards"): one menu
+  per agent, which holds on, off and the model, so there is no switch beside it: "Off",
+  then "Small model" (for local models "The chat's own model", so none is loaded for
+  it), then the models the agent has here. A model picked on another device that this
+  one doesn't list shows by its id. Local models start off.
 - **Devices:** This Mac with Appearance as its own line below it, one page per
   paired device, Add device (`devices-and-sign-in.md`).
 

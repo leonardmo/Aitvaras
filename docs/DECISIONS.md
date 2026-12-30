@@ -614,10 +614,21 @@ command comes with something they can judge.
   default (warnings only), so no extra model is loaded. Per provider, the user
   can turn it off or pick the model; the local-only switch turns the cloud
   helpers off (D4).
+  By default the helper is the small model in the CLI's own list, at its lowest
+  effort. A local chat's command is never explained by a cloud model.
+- **What the helper may do:** nothing. It runs like the reviewer (D33): one
+  answer, no tools, no project settings, an empty folder. The device that has
+  the command looks it up itself, so no other device can send it a text.
 - **When:** it's generated on its own only when the user has to decide (a
   card the chat waits on). The card never waits for it: it shows at once,
   and the explanation animates in when ready. Everywhere else (Full access,
   grants, past commands) an Explain button generates it on request.
+- **It can be wrong.** The command itself may try to talk the helper into a
+  harmless description. It reaches the model fenced as data, and an answer that
+  judges ("safe", "harmless") or breaks the format is dropped, but a small model
+  can still leave out the dangerous part. So the card says that a small model
+  wrote it, the command and the fixed warnings always show with it, and nothing
+  decides by it.
 - Explanations only inform. Warnings decide only through the fixed list and
   the fallback above; the policy itself decides by mode, risk level, grants
   and the reviewer's verdict (D14).

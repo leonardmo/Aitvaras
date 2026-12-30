@@ -175,6 +175,14 @@
       "$value": "380px",
       "$description": "A small sheet with one question, such as Add Agent."
     },
+    "explanationWidth": {
+      "$value": "420px",
+      "$description": "The longer of the two bars where a command's explanation will stand."
+    },
+    "explanationWidthShort": {
+      "$value": "250px",
+      "$description": "The shorter one."
+    },
     "numberFieldWidth": {
       "$value": "84px",
       "$description": "A field for one number, such as the port."

@@ -240,6 +240,10 @@ public enum AitvarasTokens {
         public static let settingsWidth: CGFloat = 680
         /// A small sheet with one question, such as Add Agent.
         public static let sheetWidth: CGFloat = 380
+        /// The longer of the two bars where a command's explanation will stand.
+        public static let explanationWidth: CGFloat = 420
+        /// The shorter one.
+        public static let explanationWidthShort: CGFloat = 250
         /// A field for one number, such as the port.
         public static let numberFieldWidth: CGFloat = 84
         /// The project page's instructions field.
@@ -333,6 +337,8 @@ public enum AitvarasTokens {
     }
     public enum Count {
         public static let needsYouPulses: Double = 3
+        /// How faint a placeholder gets while it breathes.
+        public static let placeholderFaint: Double = 0.45
     }
     public enum Easing {
         public static let standard = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.2, y: 0), endControlPoint: UnitPoint(x: 0, y: 1))

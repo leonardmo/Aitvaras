@@ -336,6 +336,30 @@ title generation, routine review, drafting a proposal, and the like.
   job at a time, paced decoding, backing off when the device runs hot. It
   yields immediately when the user is waiting.
 
+## Explaining commands
+
+A small model says in one sentence what a command does (D30). How it looks is in
+`design/components/transcript-and-cards.md`, "Cards"; here is how it runs.
+
+- **What it gets:** the command as the agent asked for it, and the folder it runs
+  in. Not the chat, the agent's reason, the warnings or any file. A command over
+  16 KB isn't explained at all, since a cut one could hide its end.
+- **Which model:** Settings, Chats, "Explain commands", per agent. "Small model"
+  is the first one in the CLI's list with a small model's name (such as Haiku),
+  else the chat's own; always at the lowest effort. For local models it's off; turned
+  on, it's the chat's own model unless the user picks another local one.
+- **How it runs:** a one-shot run through the agent's CLI and the chat's account,
+  like the Auto reviewer: no tools, no project settings, an empty folder, 45 seconds
+  at most, two at once. If it asks for a tool, it ends without an explanation.
+- **What counts as an answer:** exactly one line with the run's own mark, at most
+  280 characters, without hidden characters and without a verdict such as "safe".
+  Anything else is no explanation.
+- **What is kept:** the last 64 in memory, so two screens share a run. Nothing is
+  stored, synced or given to an agent, the reviewer or the policy.
+- **Another device** names the card, row or entry; the device that has the command
+  looks it up. The activity log keeps only the start of a command, in one line. Its
+  chat has the whole one; where that isn't clear, there is no explanation.
+
 ## Model router
 
 - Per task (chat, voice, triage, titles, extraction, consolidation, planning,
