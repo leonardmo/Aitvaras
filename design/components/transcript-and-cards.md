@@ -74,6 +74,7 @@ belongs to, never across a gap.
 | Changed values | one well per setting, side by side: its name, then old (struck through) → **new** |
 | Something added | a well with its icon, its name and, in mono below, its address or command; alternative icons under it |
 | Branch or commit | from → to, as two chips |
+| Text sent in the user's name | one well per text, whole: never cut, never rendered, and what doesn't show in it spelled out ("⟨U+202E⟩"). Where it belongs in `text.footnote` above it ("src/sync.rs, line 40") |
 | Options | one well per option, with a radio mark; picked: selection tint and a 1.5 pt focus ring |
 | Own text ("Something else…", a key) | the well itself is the field: glyph, then the text, centered. Never a box inside a box |
 
@@ -82,6 +83,7 @@ A **well** is `surface.cardWell`, `radius.sm`.
 | Card | Actions |
 |---|---|
 | Approval | Always allow in this project (plain; left out where it asks every time), Deny (secondary), Allow once (primary) |
+| Comment, review or push: what happens as the headline ("Comment on pull request 12", "Push wait-for-merge"), where and "in your name" below it, then the texts or the new commits | Deny (secondary), Allow once (primary) |
 | Plan: the steps as a pending step list | Keep planning (secondary), Approve plan (primary) |
 | Question: options, and "Something else…" | Answer (primary) |
 | Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
@@ -137,7 +139,16 @@ for this project's folder:", the stored command in mono, never cut, and "It can
 still do anything the sandbox allows: the agent can change the files it runs."
 Any other command on Pi has no Always allow.
 
-**Ask every time** (no Always allow): outside the sandbox, push, opening a pull
+**Something goes out in the user's name** (agents.md, "GitHub and the remote"): the
+card shows all of what is sent, and exactly that is sent. The core writes the words
+from what it looked up, never from the agent's. The glyph is a speech bubble, or an
+arrow up for a push. A warning strip says why it asks in every mode: "Not this
+project's repository", "May give a bot an order", "Changes what GitHub Actions
+runs", "Aitvaras can't tell whether this branch is protected"; or, below Full
+access, "An agent wrote this chat's task, not you". The title of an issue or pull
+request is not shown: somebody else wrote it. The cases are in `design/turns.json`, "publishes".
+
+**Ask every time** (no Always allow): outside the sandbox, a comment or review, push, opening a pull
 request, deleting a chat, anything the Auto reviewer stopped, sensitive memories
 in a chat with web access, and every other call whose next one would ask again
 anyway. The core decides it: a button that remembers nothing never shows.
@@ -165,7 +176,9 @@ call. The card takes the risk tone.
 
 A call **too long for the reviewer** starts with a note instead: an eye,
 "Too long to check automatically. Please look at it yourself." in secondary
-text on the card's well. It judged nothing, so the card keeps its usual tone.
+text on the card's well. It judged nothing, so the card keeps its usual tone. The
+same note says "No reviewer could check this, so it's yours to decide." on a comment,
+review or push in Auto where no reviewer runs, as on Pi.
 A command longer than the fixed warnings read (64 KB) shows the same note in every
 mode, since a warning could be missing.
 

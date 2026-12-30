@@ -6675,6 +6675,11 @@ public struct ApprovalCardView: Equatable, Hashable {
      * never from its title, which a connected server chooses.
      */
     public var hosts: [String]
+    /**
+     * For a post on GitHub or a push: shown in place of `detail`, with
+     * `title` saying what happens ("Comment on pull request 12").
+     */
+    public var publish: PublishView?
     public var createdMs: UInt64
     /**
      * The chat that has to show this card itself: one of its agent's calls
@@ -6723,7 +6728,11 @@ public struct ApprovalCardView: Equatable, Hashable {
          * The hosts this one command would reach (`run_with_hosts`, D31);
          * empty for every other card. From the policy's name for the call,
          * never from its title, which a connected server chooses.
-         */hosts: [String] = [], createdMs: UInt64, 
+         */hosts: [String] = [], 
+        /**
+         * For a post on GitHub or a push: shown in place of `detail`, with
+         * `title` saying what happens ("Comment on pull request 12").
+         */publish: PublishView? = nil, createdMs: UInt64, 
         /**
          * The chat that has to show this card itself: one of its agent's calls
          * to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -6742,6 +6751,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.blocked = blocked
         self.unreviewed = unreviewed
         self.hosts = hosts
+        self.publish = publish
         self.createdMs = createdMs
         self.chat = chat
     }
@@ -6775,6 +6785,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 blocked: FfiConverterOptionString.read(from: &buf), 
                 unreviewed: FfiConverterOptionString.read(from: &buf), 
                 hosts: FfiConverterSequenceString.read(from: &buf), 
+                publish: FfiConverterOptionTypePublishView.read(from: &buf), 
                 createdMs: FfiConverterUInt64.read(from: &buf), 
                 chat: FfiConverterOptionString.read(from: &buf)
         )
@@ -6794,6 +6805,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.blocked, into: &buf)
         FfiConverterOptionString.write(value.unreviewed, into: &buf)
         FfiConverterSequenceString.write(value.hosts, into: &buf)
+        FfiConverterOptionTypePublishView.write(value.publish, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
         FfiConverterOptionString.write(value.chat, into: &buf)
     }
@@ -13565,6 +13577,143 @@ public func FfiConverterTypeProposalView_lift(_ buf: RustBuffer) throws -> Propo
 #endif
 @Sendable public func FfiConverterTypeProposalView_lower(_ value: ProposalView) -> RustBuffer {
     return FfiConverterTypeProposalView.lower(value)
+}
+
+
+/**
+ * One text of it, plain: never rendered and never cut.
+ */
+public struct PublishText: Equatable, Hashable {
+    /**
+     * Such as "src/main.rs, line 4"; empty for the main text.
+     */
+    public var label: String
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Such as "src/main.rs, line 4"; empty for the main text.
+         */label: String, text: String) {
+        self.label = label
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PublishText: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePublishText: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PublishText {
+        return
+            try PublishText(
+                label: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PublishText, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePublishText_lift(_ buf: RustBuffer) throws -> PublishText {
+    return try FfiConverterTypePublishText.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePublishText_lower(_ value: PublishText) -> RustBuffer {
+    return FfiConverterTypePublishText.lower(value)
+}
+
+
+/**
+ * A post on GitHub or a push (#686), to be shown whole: what stands here is
+ * what is sent.
+ */
+public struct PublishView: Equatable, Hashable {
+    /**
+     * Commits go to the remote; otherwise a text is posted.
+     */
+    public var pushes: Bool
+    /**
+     * The repository, and that it happens in the user's name.
+     */
+    public var place: String
+    public var texts: [PublishText]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Commits go to the remote; otherwise a text is posted.
+         */pushes: Bool, 
+        /**
+         * The repository, and that it happens in the user's name.
+         */place: String, texts: [PublishText]) {
+        self.pushes = pushes
+        self.place = place
+        self.texts = texts
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PublishView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePublishView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PublishView {
+        return
+            try PublishView(
+                pushes: FfiConverterBool.read(from: &buf), 
+                place: FfiConverterString.read(from: &buf), 
+                texts: FfiConverterSequenceTypePublishText.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PublishView, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.pushes, into: &buf)
+        FfiConverterString.write(value.place, into: &buf)
+        FfiConverterSequenceTypePublishText.write(value.texts, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePublishView_lift(_ buf: RustBuffer) throws -> PublishView {
+    return try FfiConverterTypePublishView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePublishView_lower(_ value: PublishView) -> RustBuffer {
+    return FfiConverterTypePublishView.lower(value)
 }
 
 
@@ -25893,6 +26042,30 @@ fileprivate struct FfiConverterOptionTypeProposalLineView: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypePublishView: FfiConverterRustBuffer {
+    typealias SwiftType = PublishView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePublishView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePublishView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeReviewingView: FfiConverterRustBuffer {
     typealias SwiftType = ReviewingView?
 
@@ -27610,6 +27783,31 @@ fileprivate struct FfiConverterSequenceTypeProposalView: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeProposalView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePublishText: FfiConverterRustBuffer {
+    typealias SwiftType = [PublishText]
+
+    public static func write(_ value: [PublishText], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePublishText.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PublishText] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PublishText]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePublishText.read(from: &buf))
         }
         return seq
     }

@@ -1543,7 +1543,7 @@ and server and updates them itself.
   asks every time. A CLI's own updates are off whenever Aitvaras runs it.
   → [features/agents.md](features/agents.md), "Aitvaras's own copies of the CLIs"
 
-### D38: Agents read GitHub with the user's own login ✅
+### D38: Agents read and write GitHub with the user's own login ✅
 Inside the sandbox `gh` finds no login, so agents asked to leave it for every
 look at a pull request. Aitvaras reads GitHub for them instead, and fetches from
 the project's remote (D31, "Git that needs more than the sandbox").
@@ -1561,8 +1561,18 @@ the project's remote (D31, "Git that needs more than the sandbox").
 - **Another repository asks once per chat.**
 - **All of it is outside text (D19),** also what the user wrote on GitHub.
 - **GitHub only for now.** Other forges come through the same tools later.
-- Commenting, reviewing and pushing are not part of it. They follow with cards
-  of their own.
+- **They also comment, review, push the chat's own branch and bring it up to date
+  with the main branch.** Ask shows a card; in Auto the reviewer decides by the
+  user's own messages (D33), and without one the user does; Full access asks
+  nothing. What was shown is what is sent, or nothing.
+- **These ask in every mode:** another repository, also one allowed for reading; a
+  text that may give a bot an order, such as `/merge`; a push that changes what
+  GitHub Actions runs; a push to a branch whose protection Aitvaras can't check.
+- **A chat whose task an agent wrote asks below Full access,** since the reviewer
+  would read that task as the user's words (D19).
+- **Left out:** approving, requesting changes, merging, closing, deleting, releases,
+  repository settings, secrets and starting workflows. There is no tool for them.
+  Never a force push, nor one to the default or a protected branch.
 - Changing it is security-relevant (AGENTS.md).
   → [features/agents.md](features/agents.md), "GitHub and the remote"
 

@@ -4,13 +4,37 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use aitvaras_model::{
-    AllowedCommand, ApprovalCard, CommandWarning, ProjectId, Provenance, TOO_LONG_TO_REVIEW,
+    AllowedCommand, ApprovalCard, CommandWarning, NO_REVIEWER, ProjectId, Provenance,
+    TOO_LONG_TO_REVIEW,
 };
 use aitvaras_store::{Change, Store, StoreError, approvals, ops};
 use serde::{Deserialize, Serialize};
 
 use crate::diff::{Edit, keyed_diff};
 use crate::subscription::Screen;
+
+/// A post on GitHub or a push (#686), to be shown whole: what stands here is
+/// what is sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct PublishView {
+    /// Commits go to the remote; otherwise a text is posted.
+    pub pushes: bool,
+    /// The repository, and that it happens in the user's name.
+    pub place: String,
+    pub texts: Vec<PublishText>,
+}
+
+/// One text of it, plain: never rendered and never cut.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct PublishText {
+    /// Such as "src/main.rs, line 4"; empty for the main text.
+    pub label: String,
+    pub text: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -61,6 +85,11 @@ pub struct ApprovalCardView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub hosts: Vec<String>,
+    /// For a post on GitHub or a push: shown in place of `detail`, with
+    /// `title` saying what happens ("Comment on pull request 12").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub publish: Option<PublishView>,
     pub created_ms: u64,
     /// The chat that has to show this card itself: one of its agent's calls
     /// to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -111,14 +140,18 @@ pub(crate) fn always_command(card: &ApprovalCard) -> Option<String> {
         .map(|entry| entry.command)
 }
 
+fn is_note(reason: &str) -> bool {
+    matches!(reason, TOO_LONG_TO_REVIEW | NO_REVIEWER)
+}
+
 /// Why the reviewer stopped the card's call.
 pub(crate) fn blocked(card: &ApprovalCard) -> Option<String> {
-    card.blocked.clone().filter(|r| r != TOO_LONG_TO_REVIEW)
+    card.blocked.clone().filter(|r| !is_note(r))
 }
 
 /// Why the reviewer didn't judge the card's call.
 pub(crate) fn unreviewed(card: &ApprovalCard) -> Option<String> {
-    card.blocked.clone().filter(|r| r == TOO_LONG_TO_REVIEW)
+    card.blocked.clone().filter(|r| is_note(r))
 }
 
 /// The open cards of one chat that aren't rows of its transcript.
@@ -153,12 +186,34 @@ fn views(
 
 impl ApprovalCardView {
     fn new(card: &ApprovalCard, names: &HashMap<ProjectId, String>) -> Self {
+        let write = aitvaras_chat::github::write_card(&card.tool, &card.detail);
+        let mut warnings = labels(&card.warnings);
+        let (title, publish) = match write {
+            Some(write) => {
+                warnings.extend(write.warnings);
+                let texts = (write.texts.into_iter())
+                    .map(|(label, text)| PublishText { label, text })
+                    .collect();
+                let place = write.place;
+                let pushes = card.tool == aitvaras_model::GIT_PUSH_TOOL;
+                (
+                    write.title,
+                    Some(PublishView {
+                        pushes,
+                        place,
+                        texts,
+                    }),
+                )
+            }
+            None => (card.tool_title.clone(), None),
+        };
         ApprovalCardView {
             id: card.id.to_string(),
-            title: card.tool_title.clone(),
+            title,
             summary: card.summary.clone(),
             detail: card.detail.clone(),
-            warnings: labels(&card.warnings),
+            warnings,
+            publish,
             project_name: card.project.and_then(|p| names.get(&p).cloned()),
             conversation: card.tool == aitvaras_model::conversation::SEND
                 && card.definition_hash == aitvaras_model::conversation::definition().hash(),
