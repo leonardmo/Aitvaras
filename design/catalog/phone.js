@@ -279,7 +279,7 @@ export function addPhone(helpers) {
     () => chat(samples.sync, bodies.sync(), { caption: 'Answer and a running turn', attrs: 'data-running' }),
     () => chat(samples.sync, `${user('Can you find out why the sync test fails on CI only?')}${panelHtml()}<div class="after-panel"></div>`, { caption: 'The activity panel', note: 'Opens in place from the working pill', attrs: 'data-running' }),
     () => chat({ ...samples.sync, state: 'running' }, `${user('Upgrade the packages and get the tests green.')}${working('Installing 214 packages', 52)}`, { caption: 'Full access', note: 'The minutes left stay in view', risk: true, dockOpts: { mode: 'full' }, attrs: 'data-running' }),
-    () => chat({ ...samples.week, state: null }, bodies.week().replace('Plan my week around the garden work.', 'And the plan for this week?'), { caption: 'Going back', note: 'The sheet follows your finger, and the composer turns back into the bar', cls: 'is-peek' }).replace('data-view="chat"', 'data-view="home"').replace('<div class="ph-chat">', `${chatsPlace()}<div class="ph-chat">`)));
+    () => chat({ ...samples.week, state: null }, bodies.week().replace('Plan my week around the garden work.', 'And the plan for this week?'), { caption: 'Going back', note: 'Swipe right in the chat, or from the edge: the sheet follows your finger, and the composer turns back into the bar', cls: 'is-peek' }).replace('data-view="chat"', 'data-view="home"').replace('<div class="ph-chat">', `${chatsPlace()}<div class="ph-chat">`)));
 
   section('phone-asks', 'When a chat needs you', 'The cards of the Mac at touch size. The answer sits at the bottom of the card, the main one at the right, where the thumb is.', () => set(
     () => chat(samples.notes, bodies.notes(), { caption: 'Approval' }),
@@ -544,19 +544,26 @@ export function bindPhone(root) {
     held = false;
     if (row) hold = setTimeout(() => { held = true; openSheet(screen, 'menu', row.dataset.menu); }, 450);
     const front = e.target.closest('.ph-front .ph-chat');
-    if (front && e.clientX - screen.getBoundingClientRect().left < 32) drag = { screen, front, x: e.clientX, by: 0 };
+    // What scrolls sideways and what is typed in keep their own drags (android.md, "Gestures").
+    let own = e.target.closest('input, textarea, [contenteditable]');
+    for (let el = e.target; front && !own && el !== front; el = el.parentElement) if (el.scrollWidth > el.clientWidth && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)) own = el;
+    if (front && !own) drag = { screen, front, x: e.clientX, y: e.clientY, by: 0, on: false };
   });
   root.addEventListener('pointermove', (e) => {
     if (!drag) return;
+    if (!drag.on && Math.abs(e.clientY - drag.y) > 8) { drag = null; return; }
+    if (!drag.on && e.clientX - drag.x < 16) return;
+    if (!drag.on) { drag.on = true; drag.x = e.clientX; }
     drag.by = Math.max(0, e.clientX - drag.x);
     drag.front.style.transition = 'none';
     drag.front.style.transform = `translateX(${drag.by}px)`;
   });
   const up = () => {
     clearTimeout(hold);
-    if (!drag) return;
+    if (!drag?.on) { drag = null; return; }
     drag.front.style.transition = ''; drag.front.style.transform = '';
-    if (drag.by > 90) actions.back(drag.screen);
+    held = true; // a swipe that started on a button doesn't press it
+    if (drag.by > drag.front.clientWidth / 3) actions.back(drag.screen);
     drag = null;
   };
   root.addEventListener('pointerup', up);

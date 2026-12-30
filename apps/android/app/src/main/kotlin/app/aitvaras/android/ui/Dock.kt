@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -220,7 +221,8 @@ private fun Glass(session: Session, source: BlurSource, state: DockState, curren
                 Face(face == current || (behind && face == DockFace.Bar), state, face == DockFace.Bar, { faces.remove(face) }) { FaceContent(session, face) }
             }
         },
-        modifier.glass(source, Dock.radius).clip(RoundedCornerShape(Dock.radius)),
+        // Nothing under it can be pressed or swiped through it.
+        modifier.glass(source, Dock.radius).clip(RoundedCornerShape(Dock.radius)).pointerInput(Unit) {},
     ) { measurables, constraints ->
         val full = constraints.maxWidth - 2 * Dock.edge.roundToPx()
         val narrow = full - Dock.height.roundToPx() - Dock.gap.roundToPx()
