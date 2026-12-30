@@ -2808,14 +2808,17 @@ impl ChatService {
         // archive waits for that lock.
         if session.agent().is_none() {
             let _setting_up = session.setting_up.lock().await;
-            let stopped = CancellationToken::new();
+            // Quitting ends it too, also in a chat that `shutdown` didn't
+            // see yet.
+            let stopped = self.closing.child_token();
             // Before the check: a Stop from here on finds it.
             *lock(&session.setup_stopped) = stopped.clone();
-            if !session.is_current(turn) {
+            let over = || !session.is_current(turn) || self.closing.is_cancelled();
+            if over() {
                 return;
             }
             self.set_up_worktree(&session, &record, stopped).await;
-            if !session.is_current(turn) {
+            if over() {
                 return;
             }
         }

@@ -17,7 +17,7 @@ use aitvaras_chat::{ChatError, Disagreement, PUSH_TOOL, StartOptions, WorktreeRe
 use aitvaras_model::settings::id;
 use aitvaras_model::{ApprovalScope, ChatId, Mode, ProjectId, StorageMode};
 use aitvaras_store::{approvals, chats, worktrees};
-use common::{FakeLauncher, Setup, setup};
+use common::{FakeAgent, FakeLauncher, Setup, setup};
 
 fn sh(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -1489,6 +1489,55 @@ async fn quitting_ends_a_setup_command() {
     assert!(!alive.status.success());
     assert_eq!(fake.launched(), 0);
     assert_eq!(setup_state(&s, chat), Some(worktrees::SetupState::Due));
+}
+
+/// The same for one that would start while the app quits: in a chat whose
+/// worktree was still being made.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_setup_command_starts_once_the_app_quits() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    set_setup(&s, &g, "sleep 5").await;
+    s.service.shutdown().await;
+    let chat = start(&s, &g, true).await;
+    let setup = s.wait_until("a setup", |s| {
+        (!setup_rows(s, chat).is_empty()).then_some(())
+    });
+    let began = tokio::time::timeout(std::time::Duration::from_secs(1), setup).await;
+    assert!(began.is_err());
+    assert!(fake.setups.lock().unwrap().is_empty());
+    assert_eq!(fake.launched(), 0);
+    assert_eq!(setup_state(&s, chat), Some(worktrees::SetupState::Due));
+}
+
+/// A message that comes while the caches are being cleared waits for a new
+/// agent; it never goes to one that is about to end.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_turn_starts_while_the_caches_are_released() {
+    use std::sync::atomic::Ordering;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let mut chats = Vec::new();
+    for _ in 0..2 {
+        let chat = started(&s, &fake, &g, false).await;
+        fake.latest().shutdown_ms.store(500, Ordering::SeqCst);
+        chats.push((chat, fake.latest()));
+    }
+    let (service, project) = (s.service.clone(), g.project);
+    let release = tokio::spawn(async move { service.release_caches(project).await });
+    let ending = |(_, agent): &&(ChatId, Arc<FakeAgent>)| agent.shut_down.load(Ordering::SeqCst);
+    while !chats.iter().any(|chat| ending(&chat)) {
+        assert!(!release.is_finished());
+        tokio::task::yield_now().await;
+    }
+    let (chat, agent) = chats.iter().find(|chat| !ending(chat)).expect("the other");
+    s.service.send(*chat, "go on").await.unwrap();
+    release.await.unwrap().unwrap();
+    s.wait_until("a new agent", |_| (fake.launched() == 3).then_some(()))
+        .await;
+    assert_eq!(agent.sent.lock().unwrap().len(), 1);
 }
 
 /// A recreated worktree is as empty as a new one.
