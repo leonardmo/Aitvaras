@@ -177,6 +177,26 @@ async fn no_room_and_too_little_memory_are_said_before_the_download() {
     }
 }
 
+/// The model's file without its record, as after a restore: nothing is
+/// downloaded again, and whoever watches hears that it is there.
+#[tokio::test]
+async fn a_model_that_is_there_already_is_told() {
+    let device = Device::new().await;
+    let dictation = device.ready(&[]).await;
+    for entry in std::fs::read_dir(device.dir.path().join("dictation/model")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|kind| kind == "json") {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    assert_eq!(dictation.state().await.unwrap().model, ModelState::Missing);
+    let (_, mut model) = dictation.watch();
+    model.mark_unchanged();
+    dictation.download_model().await.unwrap();
+    assert!(model.has_changed().unwrap());
+    assert_eq!(dictation.state().await.unwrap().model, ModelState::Ready);
+}
+
 #[tokio::test]
 async fn a_changed_model_is_never_loaded() {
     let device = Device::new().await;
