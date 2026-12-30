@@ -47,6 +47,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.Explain
+import app.aitvaras.android.session.Explained
+import app.aitvaras.android.session.Explaining
 import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.DotState
@@ -99,6 +102,10 @@ interface RowActions {
     /** Where the files of a copy stay; none while the chat is live. */
     val filesStayOn: String?
 
+    /** What explains a command of the chat (D30); null where the user has it off, and in a copy. */
+    fun explainCard(card: String): Explain? = null
+    fun explainRow(seq: ULong): Explain? = null
+
     /** How the chat's running turn shows its panel. */
     val panels: PanelMemory
 }
@@ -114,7 +121,8 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
         }
         is TranscriptItem.Tool -> {
             val (proposal, memory) = item.proposal to item.memory
-            if (proposal != null) ProposalLine(proposal, actions, found) else if (memory != null) MemoryLine(memory, actions) else ToolRow(item, found)
+            if (proposal != null) ProposalLine(proposal, actions, found) else if (memory != null) MemoryLine(memory, actions)
+            else ToolRow(item, found, inputs("row $seq").explaining, if (RequestContent.runsCommand(item.name)) actions.explainRow(seq) else null)
         }
         is TranscriptItem.Conversation -> Opens(R.drawable.sym_chat_bubble, item.summary, found, also = { item.subchat?.let { id -> LineButton("Open") { actions.openChat(id) } } }) {
             Text(item.detail, color = T.Color.Text.primary(), style = chatText())
@@ -191,15 +199,20 @@ private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInpu
     }
     val request = RequestContent.of(item.tool, item.summary, item.detail, item.warnings, item.blocked, title = item.label).copy(unreviewed = item.unreviewed)
         .allowing(item.alwaysCommand)
-    RequestCard(request, null, item.canAllowForProject, inputs(item.request), deny = { actions.deny(card) }, approve = { actions.approve(card, it) })
+    RequestCard(request, null, item.canAllowForProject, inputs(item.request), explain = actions.explainCard(card), deny = { actions.deny(card) }, approve = { actions.approve(card, it) })
 }
 
 /** A tool the agent wants to use, in the chat and on the Activity screen. */
 @Composable
 fun RequestCard(
     request: RequestContent, place: String?, forProject: Boolean, inputs: CardInputs, conversation: Boolean = false, forChat: Boolean = false, open: (() -> Unit)? = null,
-    deny: () -> Unit, approve: (Boolean) -> Unit,
-) = AskCard(
+    explain: Explain? = null, deny: () -> Unit, approve: (Boolean) -> Unit,
+) {
+    val asks = explain.takeIf { request.command != null }
+    // The card is there already: it never waits for this. A failed one is tried again on Explain only.
+    LaunchedEffect(asks != null) { if (inputs.explaining.state == Explained.None) asks?.invoke(inputs.explaining) }
+    val words = request.head(if (asks == null) null else inputs.explaining.state, inputs.showsAll)
+    AskCard(
     request.symbol, request.title, listOfNotNull(request.reason, place).joinToString(". "),
     if (request.risky) CardTone.Risk else CardTone.NeedsYou,
     buildList {
@@ -209,8 +222,9 @@ fun RequestCard(
         // Never "once" where the answer holds for longer.
         add(CardButton(if (forChat) "Allow in this chat" else if (conversation) "Allow between chats" else "Allow once", ButtonKind.Primary) { approve(false) })
     },
-    inputs, open = open, said = request.shown(inputs.showsAll).second,
-) { RequestBody(request, inputs.showsAll) { inputs.showsAll = !inputs.showsAll } }
+    inputs, open = open, words = words,
+    ) { RequestBody(request, inputs.showsAll, if (words.retries && asks != null) ({ asks(inputs.explaining) }) else null) { inputs.showsAll = !inputs.showsAll } }
+}
 
 /** "Reviewing, quick check 0:03", counting up. */
 @Composable
@@ -314,9 +328,9 @@ private fun Terminal(line: String, output: String, found: Boolean) {
 }
 
 @Composable
-internal fun ToolRow(item: TranscriptItem.Tool, found: Boolean = false) {
+internal fun ToolRow(item: TranscriptItem.Tool, found: Boolean = false, explaining: Explaining = Explaining(), explain: Explain? = null) {
     var open by rememberOpen(found)
-    val opens = item.output.isNotEmpty() || !item.reason.isNullOrEmpty()
+    val opens = item.output.isNotEmpty() || !item.reason.isNullOrEmpty() || explain != null
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch)).background(T.Color.Surface.code()).padding(horizontal = T.Space.md, vertical = T.Space.xs),
     ) {
@@ -330,6 +344,7 @@ internal fun ToolRow(item: TranscriptItem.Tool, found: Boolean = false) {
         if (open) {
             item.reason?.takeIf { it.isNotEmpty() }?.let { Text(it, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
             if (item.output.isNotEmpty()) SelectionContainer { CodeBlock(lastLines((if (item.outputCut) "…\n" else "") + item.output), color = T.Color.Text.secondary()) }
+            explain?.let { ExplainBlock(explaining, it) }
         }
     }
 }

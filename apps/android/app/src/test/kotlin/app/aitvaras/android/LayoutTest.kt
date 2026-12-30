@@ -50,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.Explained
+import app.aitvaras.android.session.Explaining
 import app.aitvaras.android.session.StartProblem
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.ButtonKind
@@ -81,6 +83,7 @@ import uniffi.aitvaras_viewmodels.SwitchNote
 import uniffi.aitvaras_viewmodels.UsageLimitOptions
 import app.aitvaras.android.ui.chat.ModelChip
 import app.aitvaras.android.ui.chat.QuestionBody
+import app.aitvaras.android.ui.chat.ExplainBlock
 import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.RunSettings
@@ -166,6 +169,10 @@ class LayoutTest {
     @Composable
     private fun Everything() {
         RequestCard(request, "Notes on Server", true, CardInputs(), deny = {}, approve = {})
+        // Explained, on its way, and failed (D30).
+        for (state in listOf(Explained.Done("Runs all tests of the project at the versions it has fixed, and stops at none that fail."), Explained.Running, Explained.Failed("No model")))
+            RequestCard(request, "Notes on Server", true, CardInputs(state), explain = {}, deny = {}, approve = {})
+        for (state in listOf(Explained.None, Explained.Done("Runs the tests."), Explained.Failed("The model gave no answer."))) ExplainBlock(Explaining(state)) {}
         QuestionBody(
             QuestionView("q", "Which color should the button have?", listOf(QuestionOptionView("Blue", "Like the other ones"), QuestionOptionView("Red", "")), false, true),
             true, CardInputs(),

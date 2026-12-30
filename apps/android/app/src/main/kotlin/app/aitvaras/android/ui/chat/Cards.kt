@@ -102,8 +102,8 @@ fun AskCard(
     ready: Boolean = true,
     /** Its head opens the chat it belongs to. */
     open: (() -> Unit)? = null,
-    /** The agent's reason: the largest text, always marked as the agent's (D19). */
-    said: String? = null,
+    /** A command's words: what it does or why the agent runs it, each marked as whose it is (D19). */
+    words: HeadWords? = null,
     body: (@Composable () -> Unit)? = null,
 ) {
     LaunchedEffect(inputs.sent) {
@@ -128,15 +128,16 @@ fun AskCard(
             val count = LocalCardCount.current
             Column(Modifier.weight(1f)) {
                 source?.let { SourceLink(it) }
-                if (said != null) {
+                if (words?.titled == true) {
                     Text(
                         listOf(title, subtitle.orEmpty()).filter { it.isNotEmpty() }.joinToString(". "), Modifier.semantics { heading() },
                         color = if (tone == CardTone.Risk) T.Color.Risk.text() else T.Color.Text.secondary(), style = TypeRole.Footnote.style(T.FontWeight.medium),
                     )
-                    Text("“$said”", color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold))
-                    Text("In the agent's words, not checked", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                    Headline(words)
+                    words.note?.let { Text(it, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
+                    words.said?.let { Text(it, Modifier.padding(top = T.Space.s), color = T.Color.Text.secondary(), style = TypeRole.Body.style()) }
                 } else Text(title, Modifier.semantics { heading() }, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold))
-                if (said == null && !subtitle.isNullOrEmpty()) Text(subtitle, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                if (words?.titled != true && !subtitle.isNullOrEmpty()) Text(subtitle, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
             if (count != null) Text(count, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().steady())
         }
@@ -215,7 +216,11 @@ private fun Answers(buttons: List<CardButton>, inputs: CardInputs, ready: Boolea
 
 /** The exact request: the command in a terminal, the rest in a well, what makes it risky at the edges. */
 @Composable
-fun RequestBody(request: RequestContent, showsAll: Boolean = false, toggleAll: () -> Unit = {}) {
+fun RequestBody(
+    request: RequestContent, showsAll: Boolean = false,
+    /** Set after a failed explanation. */
+    explainAgain: (() -> Unit)? = null, toggleAll: () -> Unit = {},
+) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch))) {
         request.stopped?.let { RiskLine(R.drawable.sym_back_hand, "The reviewer stopped this: $it", "The reviewer stopped this: $it") }
         request.unreviewed?.let { NoteLine(R.drawable.sym_visibility, it) }
@@ -245,6 +250,12 @@ fun RequestBody(request: RequestContent, showsAll: Boolean = false, toggleAll: (
             }
         }
         request.more?.let { LineButton(if (showsAll) "Show less" else it, Modifier.fillMaxWidth().background(T.Color.Surface.cardWell()), toggleAll) }
+        if (explainAgain != null) Row(
+            Modifier.fillMaxWidth().background(T.Color.Surface.cardWell()).padding(start = T.Space.md), Arrangement.spacedBy(T.Space.sm), Alignment.CenterVertically,
+        ) {
+            Text(HeadWords.FAILED, Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            LineButton("Explain", onClick = explainAgain)
+        }
         if (request.warnings.isNotEmpty()) {
             val text = request.warnings.joinToString(", ")
             RiskLine(R.drawable.sym_gpp_maybe, text, "Careful: $text")

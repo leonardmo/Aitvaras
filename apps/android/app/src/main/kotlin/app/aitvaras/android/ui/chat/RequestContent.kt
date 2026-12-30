@@ -98,13 +98,13 @@ data class RequestContent(
         private const val OUTSIDE_TITLE = "Run a command outside the sandbox"
 
         /** Tools whose `command` is a shell line. */
-        private val shells = setOf("bash", "shell", "commandexecution")
+        internal val shells = setOf("bash", "shell", "commandexecution")
 
         /**
          * The tool that leaves the sandbox: by its name, as the agents call
          * it, and by its title, which is all the Activity screen knows.
          */
-        private val outsideTools = setOf("run_outside_sandbox", "mcp__aitvaras__run_outside_sandbox", OUTSIDE_TITLE)
+        internal val outsideTools = setOf("run_outside_sandbox", "mcp__aitvaras__run_outside_sandbox", OUTSIDE_TITLE)
 
         /**
          * [title] names the tool when nothing better is known; [detail] is
@@ -168,6 +168,9 @@ data class RequestContent(
                 detail = shown.takeIf { it != reason }, warnings = warnings, alwaysRisky = outside, stopped = stopped,
             )
         }
+
+        /** Whether [tool] runs a command, as an agent calls it. */
+        fun runsCommand(tool: String) = tool.lowercase() in shells || tool in outsideTools || tool == "mcp__aitvaras__run_with_hosts"
 
         /** The Activity screen's titles say who asks: "Bash (Claude Code)". */
         private fun withoutAgent(title: String) = title.removeSuffix(" (Claude Code)").removeSuffix(" (Codex)")
