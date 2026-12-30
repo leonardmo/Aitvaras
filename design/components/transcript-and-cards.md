@@ -228,7 +228,8 @@ as in any text.
 
 ## Code and pictures
 
-A code block shows its language and a Copy button. A missing picture keeps a
+A code block shows its language and a Copy button. A shell command the agent
+suggests also has **Run on this Mac** left of Copy (`terminal-panel.md`). A missing picture keeps a
 placeholder with its name. A picture, a file link in an answer and the path of a
 Read, Edit or Write call open in Quick Look on click or Space; file links use
 the link color. While new text arrives above the fold: the **Jump to

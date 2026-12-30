@@ -182,6 +182,10 @@
     "instructionsHeight": {
       "$value": "96px",
       "$description": "The project page's instructions field."
+    },
+    "terminalWidth": {
+      "$value": "420px",
+      "$description": "The terminal panel beside the chat, before the user drags its edge."
     }
   },
   "composer": {

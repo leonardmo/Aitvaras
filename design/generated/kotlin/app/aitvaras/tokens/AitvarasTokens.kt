@@ -247,6 +247,8 @@ object AitvarasTokens {
         val numberFieldWidth = 84.dp
         /** The project page's instructions field. */
         val instructionsHeight = 96.dp
+        /** The terminal panel beside the chat, before the user drags its edge. */
+        val terminalWidth = 420.dp
     }
     object Composer {
         val editorMin = 38.dp

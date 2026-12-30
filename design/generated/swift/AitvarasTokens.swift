@@ -244,6 +244,8 @@ public enum AitvarasTokens {
         public static let numberFieldWidth: CGFloat = 84
         /// The project page's instructions field.
         public static let instructionsHeight: CGFloat = 96
+        /// The terminal panel beside the chat, before the user drags its edge.
+        public static let terminalWidth: CGFloat = 420
     }
     public enum Composer {
         public static let editorMin: CGFloat = 38

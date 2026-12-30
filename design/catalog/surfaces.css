@@ -246,3 +246,15 @@ body.reference .settings .page-body { overflow: auto; }
 .s-login-body { display: grid; gap: 16px; padding: 18px 16px 20px; border-top: 1px solid var(--color-line-separator); }
 .s-login-body p { margin: 4px 0 0; color: var(--color-text-secondary); }
 .s-code-well { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: var(--radius-sm); background: var(--color-surface-card-well); }
+
+/* ---------- terminal panel ---------- */
+.s-beside { display: flex; flex: 1; min-height: 0; }
+.s-beside > .column { flex: 1; min-width: 0; padding: 18px 20px; }
+.s-term { width: var(--layout-terminal-width); flex: none; display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 12px; border-left: 1px solid var(--color-line-separator); }
+.s-term .terminal { margin: 0; overflow-wrap: anywhere; }
+.s-term-head, .s-term-foot { display: flex; align-items: center; gap: 8px; font-size: var(--text-footnote); }
+.s-term-foot { justify-content: flex-end; }
+.s-term.bad .s-term-head { color: var(--color-risk-text); }
+.s-term-place { font-size: var(--text-caption); color: var(--color-text-secondary); }
+.s-term-out { flex: 1; min-height: 0; overflow: auto; }
+.s-caret { display: inline-block; width: 7px; height: 14px; vertical-align: -2px; background: var(--color-text-terminal-command); }
