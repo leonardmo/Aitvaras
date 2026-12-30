@@ -83,7 +83,7 @@ extension GallerySample {
             """)
         var first = request(
             "Bash", #"{"command":"npm run build && npm test","description":"Build the site and run its tests"}"#)
-        first.0.count = { "1 of 11" }
+        first.0.count = { "1 of 12" }
         return [
             first,
             request(
@@ -114,6 +114,17 @@ extension GallerySample {
                 request: RequestContent(
                     tool: "Bash", summary: "", detail: #"{"command":"python3 import.py <<'EOF' …"}"#, warnings: [])
                     .stopped(nil, unreviewed: "Too long to check automatically. Please look at it yourself."),
+                buttons: allow(always: false)), CardInputs()),
+            // What goes out in the user's name: every text whole (#686).
+            (CardContent(
+                request: RequestContent(tool: "", summary: "", detail: "", warnings: ["Not this project's repository"])
+                    .publishing(
+                        PublishView(
+                            pushes: false, place: "github.com/other/lib, in your name",
+                            texts: [
+                                PublishText(label: "", text: "Two things."),
+                                PublishText(label: "src/sync.rs, line 40", text: "Is 5 seconds enough?"),
+                            ]), title: "Review pull request 12"),
                 buttons: allow(always: false)), CardInputs()),
             request("mcp__calendar__add_event", #"{"title":"Water the tomatoes","when":"Saturday 9:00"}"#),
             (CardContent(
