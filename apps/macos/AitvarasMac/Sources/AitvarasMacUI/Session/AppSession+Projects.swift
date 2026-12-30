@@ -269,6 +269,15 @@ extension AppSession {
         perform { try await $0.setProjectInstructions(projectId: project, instructions: text) }
     }
 
+    /// Deletes the packages builds in it downloaded on this Mac.
+    func clearCaches(of project: String) async {
+        do {
+            try await core.clearProjectCaches(projectId: project)
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
     /// Lets chats of `project` read the files of `reads`, or no longer.
     func link(_ project: String, reads: String, linked: Bool) {
         perform { try await $0.setProjectLink(projectId: project, reads: reads, linked: linked) }
@@ -336,6 +345,9 @@ final class ProjectSettings {
             model: value(SettingIds.projectModel).flatMap { SettingJSON.string($0.valueJson) } ?? "",
             effort: value(SettingIds.projectEffort).flatMap { SettingJSON.string($0.valueJson) } ?? "")
     }
+
+    /// The command that sets up each new worktree; it has a row when empty too.
+    var setup: SettingRow? { rows.rows.first { $0.id == SettingIds.projectSetup } }
 
     var mode: ChatMode? {
         value(SettingIds.projectMode).flatMap { SettingJSON.string($0.valueJson) }.map { $0 == "ask" ? .ask : .auto }

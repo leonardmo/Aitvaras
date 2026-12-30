@@ -359,6 +359,7 @@ enum SettingIds {
     static let projectModel = "project.chats.model"
     static let projectEffort = "project.chats.effort"
     static let projectMode = "project.chats.mode"
+    static let projectSetup = "project.setup.command"
     static let activityClear = "device.activity.clear"
     static let updatesCheck = "device.updates.check"
     static let updatesAutomatic = "device.updates.automatic"
