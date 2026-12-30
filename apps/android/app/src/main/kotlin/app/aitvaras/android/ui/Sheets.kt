@@ -239,13 +239,15 @@ fun TextDialog(
     close: () -> Unit, save: (String) -> Unit,
 ) {
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    // It may change meanwhile, as when the agent names a chat: the old one unchanged doesn't undo that.
+    val opened = remember { value }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val done = done@{
         if (needsText && field.text.isBlank()) return@done
         close()
         val text = field.text.trim()
-        if (text != value) save(text)
+        if (text != opened) save(text)
     }
     Ask(
         title, close,

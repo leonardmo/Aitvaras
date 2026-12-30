@@ -100,6 +100,15 @@ class ChatNameTest {
         }
     }
 
+    @Test fun theOldNameKeepsTheOneTheAgentGaveMeanwhile() {
+        var title by mutableStateOf("Garden")
+        var saved: String? = null
+        show { TextDialog("Rename chat", title, 120, needsText = true, close = {}) { saved = it } }
+        compose.runOnIdle { title = "Beds and paths" }
+        compose.onNode(hasSetTextAction()).performImeAction()
+        compose.runOnIdle { assertEquals(null, saved) }
+    }
+
     @Test fun aMissingPictureSaysWhy() {
         val source = ImageSource.Unavailable("out/a.png", "isn't in this chat's folder")
         assertEquals("Image: The chart  out/a.png isn't in this chat's folder", missingPicture("The chart", source))

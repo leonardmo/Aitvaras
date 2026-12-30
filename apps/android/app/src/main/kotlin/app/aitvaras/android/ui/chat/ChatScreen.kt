@@ -162,7 +162,7 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
             )
             GlassAction(R.drawable.sym_search, "Find in chat", null) { if (chat.finds) chat.endFind() else chat.find() }
         }
-        Column(Modifier.padding(start = 94.dp)) {
+        Column(Modifier.padding(start = (T.Control.touch + T.Space.sm) * 2)) {
             if (summary?.restricted == true) RestrictedChip(summary, Modifier.padding(top = T.Space.xs), device?.let { { session.act { it.core.liftRestriction(chat.id) } } })
             if (summary?.sandboxed == false) UnsandboxedChip(Modifier.padding(top = T.Space.xs))
             LinkedChats(session, chat)

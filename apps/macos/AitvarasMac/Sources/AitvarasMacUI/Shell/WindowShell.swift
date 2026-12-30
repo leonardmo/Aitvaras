@@ -316,21 +316,23 @@ struct ChatTitle: View {
     let title: String
     let detail: String
     let rename: ((String) -> Void)?
-    @State private var renaming = false
+    /// The name it had when the field opened. The agent may name the chat
+    /// meanwhile: Return on the old name keeps the new one.
+    @State private var renaming: String?
 
     var body: some View {
-        if renaming, let rename {
-            InlineName("Title", text: title, dropsOnBlur: true) { name in
-                renaming = false
-                if name != title { rename(name) }
+        if let old = renaming, let rename {
+            InlineName("Title", text: old, dropsOnBlur: true) { name in
+                renaming = nil
+                if name != old { rename(name) }
             } cancel: {
-                renaming = false
+                renaming = nil
             }
             .font(PaneTitle.font)
             .frame(maxWidth: AitvarasTokens.Layout.sidebarWidth)
         } else if rename != nil {
             // Only the title is the button, so the rest still drags the window.
-            PaneTitle(title: title, detail: detail, press: { renaming = true })
+            PaneTitle(title: title, detail: detail, press: { renaming = title })
         } else {
             PaneTitle(title: title, detail: detail)
         }

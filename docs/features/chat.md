@@ -706,7 +706,8 @@ that of the project used last.
     project's folder, or General's own. A name in an answer counts from there
     first, then from the folders the agent's commands ran in during the same
     turn, the newest first (`cd site && make shots`, then
-    `![](shots/a.png)`). Wherever it counts from, the file must really be inside
+    `![](shots/a.png)`). A new turn starts at the chat's folder again, as in
+    the activity panel. Wherever it counts from, the file must really be inside
     the chat's folder. A picture that isn't shown says why
     (`design/components/transcript-and-cards.md`, "Code and pictures").
     A chat on another device, and a copy, say that the picture is there:

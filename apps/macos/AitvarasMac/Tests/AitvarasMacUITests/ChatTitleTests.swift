@@ -21,10 +21,13 @@ final class ChatTitleTests: XCTestCase {
         window.close()
     }
 
+    private func view(_ title: String, canRename: Bool = true) -> AnyView {
+        AnyView(ChatTitle(title: title, detail: "Garden", rename: canRename ? { [unowned self] in renamed.append($0) } : nil)
+            .frame(width: 500, height: 40, alignment: .leading))
+    }
+
     private func show(canRename: Bool = true) {
-        let title = ChatTitle(
-            title: "Garden plan", detail: "Garden", rename: canRename ? { [unowned self] in renamed.append($0) } : nil)
-        window.contentView = NSHostingView(rootView: title.frame(width: 500, height: 40, alignment: .leading))
+        window.contentView = NSHostingView(rootView: view("Garden plan", canRename: canRename))
         window.orderBack(nil)
         settle()
     }
@@ -37,11 +40,17 @@ final class ChatTitleTests: XCTestCase {
         }
     }
 
+    /// Through the app, as a real click: one given to the window alone
+    /// passes no event monitor.
     private func click(x: CGFloat) throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+            NSApplication.shared.postEvent(try XCTUnwrap(NSEvent.mouseEvent(
                 with: type, location: NSPoint(x: x, y: 20), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)), atStart: false)
+        }
+        while let event = NSApplication.shared.nextEvent(
+            matching: [.leftMouseDown, .leftMouseUp], until: nil, inMode: .default, dequeue: true) {
+            NSApplication.shared.sendEvent(event)
         }
     }
 
@@ -80,12 +89,25 @@ final class ChatTitleTests: XCTestCase {
         }
         let field = try startRenaming()
         field.insertText("Pond", replacementRange: field.selectedRange())
-        window.makeFirstResponder(nil)
-        settle()
+        // Nothing there takes the focus.
+        try click(x: 460)
+        settle(until: { self.field == nil }, for: 3)
         XCTAssertNil(self.field)
         XCTAssertEqual(renamed, [])
         // The title is back, and can be clicked again.
         XCTAssertEqual(try startRenaming().string, "Garden plan")
+    }
+
+    func testReturnOnTheOldNameKeepsTheOneTheAgentGaveMeanwhile() throws {
+        show()
+        let field = try startRenaming()
+        (window.contentView as? NSHostingView<AnyView>)?.rootView = view("Beds and paths")
+        settle()
+        XCTAssertEqual(field.string, "Garden plan")
+        field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        settle(until: { self.field == nil }, for: 3)
+        XCTAssertNil(self.field)
+        XCTAssertEqual(renamed, [])
     }
 
     /// The rest of the header still moves the window, and a copy's name stays.

@@ -1239,6 +1239,10 @@ pub(crate) fn waiting_rows(
     chat: ChatId,
 ) -> Result<Vec<TranscriptRow>, StoreError> {
     let live = service.live(chat);
+    let folder = match chats::get(conn, chat)? {
+        Some(record) => service.folder_in(conn, chat, record.project)?,
+        None => None,
+    };
     let context = Context {
         conn,
         mirror: false,
@@ -1246,7 +1250,8 @@ pub(crate) fn waiting_rows(
         chat: chat.to_string(),
         live: &live,
         placed: &BTreeMap::new(),
-        places: Places::default(),
+        // Its pictures show in its own transcript, not in a card elsewhere.
+        places: Places::new(folder).elsewhere(),
         turns: None,
         attachments: None,
     };

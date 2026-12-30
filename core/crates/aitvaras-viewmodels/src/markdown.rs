@@ -1094,3 +1094,40 @@ fn percent_decode(text: &str) -> String {
     }
     String::from_utf8_lossy(&out).into_owned()
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod places_tests {
+    use super::*;
+
+    /// Where the agent worked adds places to look in, and no way out of the
+    /// chat's folder: not for a picture, a link or a code span.
+    #[test]
+    fn a_folder_worked_in_never_leads_outside() {
+        let root = tempfile::tempdir().unwrap();
+        for dir in ["chat/site", "chat-old", "other"] {
+            std::fs::create_dir_all(root.path().join(dir)).unwrap();
+        }
+        for file in ["secret.txt", "other/secret.txt", "chat-old/secret.txt"] {
+            std::fs::write(root.path().join(file), "x").unwrap();
+        }
+        std::fs::write(root.path().join("chat/site/in.txt"), "x").unwrap();
+        let folder = root.path().join("chat");
+        let absolute = root.path().join("other").to_string_lossy().into_owned();
+        let named = |worked: &str, text: &str| {
+            let places = Places::new(Some(folder.clone())).and_worked_in(vec![worked.into()]);
+            let blocks = Markdown::parse_at(text, &places).blocks;
+            let MdBlockKind::Paragraph { spans } = &blocks[0].kind else {
+                panic!("a paragraph");
+            };
+            spans[0].file.clone()
+        };
+        assert!(named("site", "`in.txt`").is_some());
+        for worked in ["..", "../chat-old", "../other", absolute.as_str(), "/"] {
+            for text in ["`secret.txt`", "[s](secret.txt)", "[s](%2e/secret.txt)"] {
+                assert_eq!(named(worked, text), None, "{worked} {text}");
+            }
+        }
+        assert_eq!(named("site", "[s](%2e%2e/%2e%2e/secret.txt)"), None);
+    }
+}

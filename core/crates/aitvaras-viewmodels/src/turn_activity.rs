@@ -1440,12 +1440,13 @@ mod tests {
         };
         let ok = |command: &str| tool("Bash", "succeeded", command);
         let failed = tool("Bash", "failed", "cd site && make");
-        let denied = tool("Bash", "denied", "cd site && make");
+        let mut denied = tool("Bash", "failed", "cd site && make");
+        denied["state"] = json!({"denied": {"reason": "no"}});
+        let waits = tool("Bash", "waiting_for_approval", "cd site && make");
         assert_eq!(
             worked(&[user(), failed, ok("cd docs && make shots")], 4),
             ["docs", "site"]
         );
-        assert_eq!(worked(&[user(), denied, ok("cd docs && ls")], 4), ["docs"]);
         assert_eq!(
             worked(&[user(), ok("cd site"), ok("make shots")], 4),
             ["site"]
@@ -1462,6 +1463,11 @@ mod tests {
             ),
             ["site", "site/out"]
         );
+        for never_ran in [denied, waits] {
+            let rows = [user(), never_ran, ok("cd docs && ls")];
+            assert_eq!(stored(&rows).len(), 3);
+            assert_eq!(worked(&rows, 4), ["docs"]);
+        }
         // An answer knows what ran before it, in its own turn.
         let rows = [
             user(),

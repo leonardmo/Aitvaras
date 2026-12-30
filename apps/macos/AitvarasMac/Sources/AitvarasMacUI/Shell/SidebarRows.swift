@@ -232,6 +232,7 @@ struct InlineName: View {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(AitvarasTokens.Color.Line.focus)
             }
+            .background { if dropsOnBlur { ClickElsewhere(action: cancel) } }
             .focused($focused)
             .onAppear { focused = true }
             .onChange(of: focused) { was, now in
@@ -242,6 +243,38 @@ struct InlineName: View {
                 if name.isEmpty { cancel() } else { commit(name) }
             }
             .onExitCommand(perform: cancel)
+    }
+}
+
+/// Calls `action` on a click outside its bounds. A text field keeps the
+/// focus when the click lands on something that doesn't take it.
+private struct ClickElsewhere: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> Watcher { Watcher() }
+    func updateNSView(_ view: Watcher, context: Context) { view.action = action }
+    static func dismantleNSView(_ view: Watcher, coordinator: ()) { view.stop() }
+
+    final class Watcher: NSView {
+        var action: () -> Void = {}
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                if let self, event.window === window, !bounds.contains(convert(event.locationInWindow, from: nil)) {
+                    action()
+                }
+                return event
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
     }
 }
 

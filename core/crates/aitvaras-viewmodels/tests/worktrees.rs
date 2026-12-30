@@ -65,15 +65,6 @@ async fn start_in_worktree(core: &Core, project: &str) -> String {
     .unwrap()
 }
 
-/// A PNG's header, all a size reader looks at.
-fn png(width: u32, height: u32) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
-    bytes.extend_from_slice(&width.to_be_bytes());
-    bytes.extend_from_slice(&height.to_be_bytes());
-    bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
-    bytes
-}
-
 /// A picture named by an answer is the one in the chat's worktree, not the
 /// one in the project's folder (#490).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -83,8 +74,8 @@ async fn a_worktree_chats_pictures_come_from_its_worktree() {
     let root = c.h.dir.path().canonicalize().unwrap();
     let project = git_project(core, &root).await;
     let repo = root.join("repo");
-    std::fs::write(repo.join("both.png"), png(2, 2)).unwrap();
-    std::fs::write(repo.join("main.png"), png(2, 2)).unwrap();
+    std::fs::write(repo.join("both.png"), common::chat::png(2, 2)).unwrap();
+    std::fs::write(repo.join("main.png"), common::chat::png(2, 2)).unwrap();
     let chat = start_in_worktree(core, &project).await;
     let agent = c.launcher.latest().await;
     let folder = core.chat_changes(&chat).await.unwrap();
@@ -103,7 +94,7 @@ async fn a_worktree_chats_pictures_come_from_its_worktree() {
         })
         .find(|path| path.join(".git").exists())
         .unwrap();
-    std::fs::write(worktree.join("both.png"), png(640, 480)).unwrap();
+    std::fs::write(worktree.join("both.png"), common::chat::png(640, 480)).unwrap();
 
     let window = TranscriptMirror::new();
     let _sub = core
