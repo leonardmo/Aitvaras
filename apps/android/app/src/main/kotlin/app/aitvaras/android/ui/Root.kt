@@ -222,7 +222,11 @@ private fun ChatBack(chat: OpenChat, drag: ChatDrag) {
     val width = LocalWindowInfo.current.containerSize.width.coerceAtLeast(1).toFloat()
     PredictiveBackHandler { events ->
         try {
-            events.collect { event -> drag.to(chat, (if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) width - event.touchX else event.touchX) / width) }
+            events.collect { event ->
+                val by = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) width - event.touchX else event.touchX
+                // A held back button has no finger, only its progress.
+                drag.to(chat, if (by.isNaN()) event.progress else by / width)
+            }
             drag.leave(chat)
         } catch (stopped: CancellationException) {
             drag.putBack(chat)

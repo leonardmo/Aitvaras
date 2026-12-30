@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
@@ -106,6 +107,12 @@ class SwipeTest {
     /** The whole app never becomes idle in a test, so the clock is moved by hand. */
     private fun settle() = compose.mainClock.advanceTimeBy(1_500)
 
+    /** The next frame shows it. */
+    private fun change(work: () -> Unit) = compose.runOnUiThread {
+        work()
+        Snapshot.sendApplyNotifications()
+    }
+
     private fun reopen() = session.open(session.devices.first(), "a")
 
     /** Slowly enough that only the way counts. [by] and [down] in parts of the screen's width. */
@@ -144,7 +151,7 @@ class SwipeTest {
         left()
         assertEquals(Place.Chats, session.place)
         // What was typed is still there.
-        compose.runOnUiThread { reopen() }
+        change { reopen() }
         assertEquals("half a sentence", session.chat!!.draft)
     }
 
@@ -338,10 +345,45 @@ class SwipeTest {
     }
 
     @Test
+    fun aHeldBackButtonHasNoFinger() {
+        open(answer(text("Done")))
+        val rest = page
+        val back = compose.activity.onBackPressedDispatcher
+        fun event(progress: Float) = BackEventCompat(Float.NaN, Float.NaN, progress, BackEventCompat.EDGE_LEFT)
+        compose.runOnUiThread { back.dispatchOnBackStarted(event(0f)); back.dispatchOnBackProgressed(event(0.5f)) }
+        settle()
+        assertTrue("follows", page > rest + 150.dp)
+        compose.runOnUiThread { back.onBackPressed() }
+        settle()
+        left("back")
+    }
+
+    @Test
+    fun aChatCaughtWhileItComesInLeavesNoBarBehind() {
+        open(answer(text("Done")))
+        change { session.closeChat() }
+        settle()
+        change { reopen() }
+        compose.mainClock.advanceTimeBy(96)
+        // The movement that makes it a swipe and the lift arrive together, while the chat still moves by itself.
+        compose.onRoot().performTouchInput {
+            down(center)
+            moveBy(Offset(width * 0.06f, 0f), 8)
+            moveBy(Offset(width * 0.3f, 0f), 8)
+            up()
+        }
+        settle()
+        left("a flick")
+        change { reopen() }
+        settle()
+        compose.onNodeWithContentDescription("Memory").assertDoesNotExist()
+    }
+
+    @Test
     fun aChatThatGoesAwayUnderTheFingerIsGone() {
         open(answer(text("Done")))
         compose.onRoot().performTouchInput { drag(Offset(width * 0.2f, height * 0.5f), 0.5f, lift = false) }
-        compose.runOnUiThread { session.closeChat() }
+        change { session.closeChat() }
         compose.onRoot().performTouchInput { moveBy(Offset(20f, 0f)); up() }
         settle()
         left("closed meanwhile")
@@ -364,7 +406,7 @@ class SwipeTest {
         for ((at, way) in ways.withIndex()) {
             way.second()
             compose.mainClock.advanceTimeBy(100)
-            compose.runOnUiThread { session.open(session.devices.first(), "other $at") }
+            change { session.open(session.devices.first(), "other $at") }
             compose.mainClock.advanceTimeByFrame()
             way.third()
             settle()
@@ -389,7 +431,7 @@ class SwipeTest {
     @Test
     fun aSwipeAlsoLeavesWhileFinding() {
         open(answer(text("Done")))
-        compose.runOnUiThread { session.chat!!.find() }
+        change { session.chat!!.find() }
         settle()
         compose.onNodeWithText("Done").swipe()
         assertNull(session.chat)

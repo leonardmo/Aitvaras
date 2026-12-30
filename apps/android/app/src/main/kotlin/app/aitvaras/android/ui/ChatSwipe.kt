@@ -42,11 +42,11 @@ internal class ChatDrag(
     fun to(chat: OpenChat, part: Float) = scope.launch {
         if (session.chat !== chat) return@launch
         val to = part.coerceIn(0f, 1f)
+        val bar = showsBar()
+        // Before anything that waits: a chat that is let go meanwhile must have the last word.
+        if (bar) dock.peeks = true
         away.snapTo(to)
-        if (showsBar()) {
-            dock.peeks = true
-            dock.wide.snapTo(1 - (to / 0.4f).coerceIn(0f, 1f))
-        }
+        if (bar && session.chat === chat) dock.wide.snapTo(1 - (to / 0.4f).coerceIn(0f, 1f))
     }
 
     fun leave(chat: OpenChat) = scope.launch {
@@ -105,15 +105,16 @@ internal fun Modifier.swipesBack(chat: OpenChat, drag: ChatDrag, starts: SwipeSt
             if (down.type != PointerType.Touch || starts.kept == down.id || down.position.x.toInt() !in edges) return@awaitEachGesture
             // Nothing inside is pressed for long any more once the finger moves. Before that, it may become a long press.
             val slop = viewConfiguration.touchSlop
-            withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { toTheRight(down, slop) } ?: return@awaitEachGesture
-            val start = toTheRight(down, 2 * slop) ?: return@awaitEachGesture
-            val from = drag.at
+            // From the first touch on: a short flick has only a few movements.
             val speed = VelocityTracker()
+            speed.addPointerInputChange(down)
+            withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { toTheRight(down, slop, speed) } ?: return@awaitEachGesture
+            val start = toTheRight(down, 2 * slop, speed) ?: return@awaitEachGesture
+            val from = drag.at
             var left = false
             try {
                 var now = start
                 while (true) {
-                    speed.addPointerInputChange(now)
                     now.consume()
                     val part = from + (now.position.x - start.position.x) / size.width
                     if (!now.pressed) {
@@ -128,6 +129,7 @@ internal fun Modifier.swipesBack(chat: OpenChat, drag: ChatDrag, starts: SwipeSt
                     // Android took the finger over, for its own gesture.
                     if (next == null || next.isConsumed) break
                     now = next
+                    speed.addPointerInputChange(now)
                 }
             } finally {
                 if (left) drag.leave(chat) else drag.putBack(chat)
@@ -141,11 +143,12 @@ internal fun Modifier.swipesBack(chat: OpenChat, drag: ChatDrag, starts: SwipeSt
 internal fun Modifier.scrollsSideways(state: ScrollState = rememberScrollState()): Modifier = horizontalScroll(state, enabled = state.maxValue > 0)
 
 /** The movement with which it has gone [far] to the right, or null when it is something else. */
-private suspend fun AwaitPointerEventScope.toTheRight(down: PointerInputChange, far: Float): PointerInputChange? {
+private suspend fun AwaitPointerEventScope.toTheRight(down: PointerInputChange, far: Float, speed: VelocityTracker): PointerInputChange? {
     val slop = viewConfiguration.touchSlop
     while (true) {
         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return null
         if (change.isConsumed || !change.pressed) return null
+        speed.addPointerInputChange(change)
         val by = change.position - down.position
         if (abs(by.y) > slop || by.x < -slop) return null
         if (by.x > far) return change
