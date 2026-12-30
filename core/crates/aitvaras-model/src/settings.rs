@@ -631,7 +631,10 @@ impl SettingDef {
             }
             (ValueType::Command { max }, Value::String(text)) => {
                 text.chars().count() <= max
-                    && !text.chars().any(|c| c.is_control() || crate::hides(c))
+                    && !text.chars().any(|c| {
+                        // No emoji needs its U+FE0F in a command.
+                        c.is_control() || crate::hides(c) || c == '\u{fe0f}'
+                    })
             }
             (ValueType::ColorPair, Value::Array(colors)) => {
                 colors.len() == 2

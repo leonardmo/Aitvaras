@@ -39,7 +39,7 @@ pub mod warning;
 
 pub use allowed::AllowedCommand;
 pub use capability::{NoNotifier, Notification, NotificationKind, Notifier};
-pub use hosts::{HOST_GRANT, host_grant};
+pub use hosts::{HOST_GRANT, granted_hosts, host_grant};
 pub use id::{ActivityId, CardId, ChatId, IdSource, InvocationId, ProjectId, RandomIds};
 pub use mcp::{
     ConnectProblem, MAX_SERVER_TOOLS, McpServerDefinition, McpTransport, Setting, SettingValue,

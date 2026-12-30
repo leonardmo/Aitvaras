@@ -28,6 +28,9 @@ const KEPT_OUTPUT: usize = 32 * 1024;
 /// How often new output is stored while it runs.
 const SHOW_EVERY: Duration = Duration::from_secs(1);
 
+/// How long clearing the caches waits for one chat's lock.
+const LOCK_WAIT: Duration = Duration::from_secs(3);
+
 type Stream = Option<Box<dyn AsyncRead + Send + Unpin>>;
 
 /// How a setup command ended.
@@ -394,7 +397,30 @@ impl ChatService {
     /// Ends the project's idle agents, so that its caches can be deleted:
     /// each gets new ones with its next turn. Refused while one works.
     pub async fn release_caches(&self, project: ProjectId) -> Result<(), ChatError> {
-        let busy = self
+        let busy = || {
+            ChatError::Invalid(
+                "An agent works in this project now. Clear its caches when it's done.".into(),
+            )
+        };
+        let sessions: Vec<Arc<Session>> = lock(&self.sessions)
+            .values()
+            .filter(|session| session.project == project)
+            .cloned()
+            .collect();
+        // Held from before the check until the agents are gone, so that no
+        // turn starts in between. A turn that just ended has its lock for a
+        // moment; waiting longer could deadlock with a chat that sends to
+        // another one.
+        let mut held = Vec::with_capacity(sessions.len());
+        for session in &sessions {
+            let sending = Arc::clone(&session.sending).lock_owned();
+            held.push(
+                tokio::time::timeout(LOCK_WAIT, sending)
+                    .await
+                    .map_err(|_| busy())?,
+            );
+        }
+        let working = self
             .read(move |store| {
                 store.read(|conn| {
                     Ok(chats::list(conn)?
@@ -403,18 +429,14 @@ impl ChatService {
                 })
             })
             .await?;
-        if busy {
-            return Err(ChatError::Invalid(
-                "An agent works in this project now. Clear its caches when it's done.".into(),
-            ));
+        if working {
+            return Err(busy());
         }
-        let chats: Vec<ChatId> = lock(&self.sessions)
-            .values()
-            .filter(|session| session.project == project)
-            .map(|session| session.chat)
-            .collect();
-        for chat in chats {
-            self.relaunch_in_place(chat).await;
+        for session in &sessions {
+            if self.is_current(session) {
+                let _launching = session.launching.lock().await;
+                self.detach(session).await;
+            }
         }
         Ok(())
     }

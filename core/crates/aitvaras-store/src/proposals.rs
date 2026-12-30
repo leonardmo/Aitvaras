@@ -7,7 +7,7 @@ use aitvaras_model::model_server::ServerAddress;
 use aitvaras_model::settings::{self as registry, SettingKind, ValueType};
 use aitvaras_model::{
     AllowedCommand, ChatId, ConnectProblem, McpServerDefinition, McpTransport, ProjectId,
-    Provenance, Risk, Setting, SettingValue, StoredMark, hides, host_grant,
+    Provenance, Risk, Setting, SettingValue, StoredMark, granted_hosts, hides, host_grant,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -578,7 +578,10 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
         }
         ChangeRequest::AllowHost { project, host } => {
             let target = ops::get_project(conn, *project)?;
-            let listed = ops::has_grant(conn, &host_grant(*project, host))?;
+            // Also one that "Always allow this host" on a card added.
+            let listed = ops::active_grants(conn)?.iter().any(|grant| {
+                grant.project == *project && granted_hosts(&grant.tool).any(|open| open == host)
+            });
             Diff {
                 connect: None,
                 label: format!(

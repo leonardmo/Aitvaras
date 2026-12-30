@@ -2768,7 +2768,12 @@ impl ChatService {
     pub async fn shutdown(&self) {
         self.closing.cancel();
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).drain().map(|(_, s)| s).collect();
+        // A setup command has no other owner: it would outlive the app.
+        for session in &sessions {
+            session.cancel_turn();
+        }
         for session in sessions {
+            drop(session.setting_up.lock().await);
             lock(&session.hook_token).take();
             session.flag_reviews.close();
             session.naming_ended.cancel();

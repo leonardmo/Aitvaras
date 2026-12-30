@@ -86,10 +86,9 @@ pub fn host_name(name: &str) -> Option<String> {
 
 /// The hosts a grant of this tool is for; none for another tool's.
 pub fn hosts_in(tool: &str) -> Vec<String> {
-    let Some(hosts) = tool.strip_prefix(POLICY_PREFIX) else {
-        return Vec::new();
-    };
-    hosts.split(',').filter_map(host_name).collect()
+    aitvaras_model::granted_hosts(tool)
+        .filter_map(host_name)
+        .collect()
 }
 
 /// The hosts the user allowed in `project` for good.

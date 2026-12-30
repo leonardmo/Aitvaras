@@ -689,8 +689,8 @@ command comes with something they can judge.
       has the command and how it ended, never the output, and the agent's
       provider doesn't get it either.
     - A failure is shown, the agent is told that it failed, and the turn goes
-      on. It ends after 20 minutes, or with Stop; a stopped one runs again
-      with the next message. A command set later doesn't run in worktrees
+      on. It ends after 20 minutes, with Stop or when the app quits; a stopped
+      one runs again with the next message. A command set later doesn't run in worktrees
       already in use.
   - **A new host is opened for one command at a time.** The proxy can't
     tell which command a connection comes from, so it never opens a host

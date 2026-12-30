@@ -1464,6 +1464,33 @@ async fn a_stopped_setup_runs_again_as_the_setting_is_then() {
     assert_eq!(setup_state(&s, chat), Some(worktrees::SetupState::Done));
 }
 
+/// Attack: a setup command outlives the app, without its limit and proxy.
+/// It ends with the app, starts no agent, and is due again.
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_ends_a_setup_command() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    set_setup(&s, &g, "echo $$ > pid; echo started; sleep 25").await;
+    let chat = start(&s, &g, true).await;
+    s.wait_until("the setup to print", |s| {
+        setup_rows(s, chat)
+            .first()
+            .is_some_and(|(_, output)| output.contains("started"))
+            .then_some(())
+    })
+    .await;
+    s.service.shutdown().await;
+    let pid = std::fs::read_to_string(PathBuf::from(worktree_of(&s, chat).path).join("pid"));
+    let alive = std::process::Command::new("/bin/kill")
+        .args(["-0", pid.unwrap().trim()])
+        .output()
+        .unwrap();
+    assert!(!alive.status.success());
+    assert_eq!(fake.launched(), 0);
+    assert_eq!(setup_state(&s, chat), Some(worktrees::SetupState::Due));
+}
+
 /// A recreated worktree is as empty as a new one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_recreated_worktree_is_set_up_again() {

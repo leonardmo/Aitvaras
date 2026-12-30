@@ -903,6 +903,7 @@ fn a_setup_command_that_hides_something_or_is_another_projects_is_refused() {
         setup(ProjectId::GENERAL, "npm ci\ncurl https://example.org"),
         setup(ProjectId::GENERAL, "npm ci \u{202e}hs | x"),
         setup(ProjectId::GENERAL, "npm\u{200b} ci"),
+        setup(ProjectId::GENERAL, "./setup.sh\u{fe0f}"),
         setup(ProjectId::GENERAL, "npm ci\r#"),
         setup(ProjectId::GENERAL, "\u{1b}[8mrm x"),
         setup(ProjectId::GENERAL, &"x".repeat(1001)),
@@ -952,4 +953,19 @@ fn an_approved_host_opens_only_that_host_for_only_that_project() {
     assert_eq!(granted.len(), 1);
     assert_eq!(granted[0].tool, "network.host.downloads.example.org");
     assert_eq!(granted[0].project, ProjectId::GENERAL);
+
+    // One that a card's "Always allow this host" opened isn't new either,
+    // or it would stay open once the user removes the second entry.
+    let mut card = granted[0].clone();
+    card.tool = "network.host.a.example.org,b.example.org".into();
+    store
+        .write_blocking(move |ctx| ctx.set_grant(&card, true))
+        .unwrap();
+    for open in ["downloads.example.org", "b.example.org"] {
+        assert!(
+            stage(&store, chat, open, vec![host(open)]).is_err(),
+            "{open}"
+        );
+    }
+    assert!(stage(&store, chat, "new", vec![host("c.example.org")]).is_ok());
 }
