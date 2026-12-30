@@ -678,9 +678,7 @@ fn docker(args: &[Word], texts: &[&str]) -> bool {
             !rest.iter().any(|arg| arg.starts_with("-f")) && DOCKER.operands(&args[1..]).is_some()
         }
         // More words would go to `ps` in there, which can show variables.
-        ["top", ..] => DOCKER
-            .operands(&args[1..])
-            .is_some_and(|operands| operands.len() == 1),
+        ["top", name] => args[1].is_fixed() && !name.starts_with('-'),
         [
             "ps" | "images" | "version" | "info" | "port" | "inspect",
             ..,
@@ -802,6 +800,11 @@ const SECRET_NAMES: &[&str] = &[
     "privkey.pem",
     ".bash_history",
     "ssh_host_ed25519_key",
+    // Folders of them.
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
 ];
 
 /// Whether one part of a path (in lower case) names a secret.
@@ -829,6 +832,15 @@ fn is_secret_part(part: &str) -> bool {
             | ".env"
             | "environ"
             | "acme.json"
+            // What Docker keeps of a container, its variables included.
+            | "config.v2.json"
+            // Settings known to have a password in them.
+            | "wp-config.php"
+            | "rclone.conf"
+            | "debian.cnf"
+            | "hosts.yml"
+            | "settings.xml"
+            | "system-connections"
             | "wireguard"
             | ".bash_history"
             | ".zsh_history"
@@ -863,6 +875,13 @@ fn is_secret_part(part: &str) -> bool {
 /// Whether reading `path` shows a password or a key.
 fn reveals(path: &str, folder: Option<&str>) -> bool {
     let path = resolved(path, folder).to_lowercase();
+    // A whole disk or the memory has every file in it.
+    if is_disk(&path)
+        || path == "/dev/mem"
+        || (path.starts_with("/proc/") && path.ends_with("/mem"))
+    {
+        return true;
+    }
     let mut above = String::new();
     let mut in_ssh = false;
     for part in path.split('/').filter(|part| !part.is_empty()) {
@@ -1014,10 +1033,19 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
         "gpg" if any(&["secret", "--decrypt"]) || has(&["-d"]) => return true,
         "wg" => return args.is_empty() || has(&["show", "showconf"]),
         "systemctl" if has(&["show"]) => {
-            return !any(&["-p", "--property"]) || any(&["environment"]);
+            let chosen = |arg: &&str| arg.starts_with("-p") || arg.starts_with("--property");
+            return !args.iter().any(chosen) || any(&["environment"]);
         }
         "getent" => return has(&["shadow", "gshadow"]),
-        "ps" => return shows_variables(args),
+        "ps" => return any(&["environ"]) || shows_variables(args),
+        // `echo $DB_PASSWORD`.
+        "echo" | "printf" => {
+            return args.iter().any(|arg| {
+                arg.split('$')
+                    .skip(1)
+                    .any(|name| is_secret_part(&name.to_lowercase()))
+            });
+        }
         "git" => return git_reveals(args, folder),
         _ => {}
     }
@@ -1032,13 +1060,14 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
         "awk" | "gawk" | "jq" | "yq" => &['f'],
         _ => &['e', 'f'],
     };
-    let mut pattern = (searches || matches!(name, "sed" | "awk" | "gawk" | "jq" | "yq"))
-        && !args.iter().any(|arg| match arg.strip_prefix("--") {
-            Some(long) => ["reg", "file", "exp", "from"]
-                .iter()
-                .any(|name| long.starts_with(name)),
-            None => arg.starts_with('-') && arg.contains(given),
-        });
+    let given_apart = args.iter().any(|arg| match arg.strip_prefix("--") {
+        Some(long) => ["reg", "file", "exp", "from"]
+            .iter()
+            .any(|name| long.starts_with(name)),
+        None => arg.starts_with('-') && arg.contains(given),
+    });
+    let mut pattern =
+        !given_apart && (searches || matches!(name, "sed" | "awk" | "gawk" | "jq" | "yq"));
     let words = [
         "password",
         "passwd",
@@ -1051,14 +1080,25 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
         "credential",
         "private key",
     ];
-    // Wherever the pattern stands (`-A 3 password x`), but not a file's path.
-    if searches
-        && args.iter().any(|arg| {
-            let arg = arg.to_lowercase();
-            !arg.contains('/') && arg != "passwd" && words.iter().any(|word| arg.contains(word))
-        })
-    {
-        return true;
+    let has_word = |arg: &str| {
+        let arg = arg.to_lowercase();
+        words.iter().any(|word| arg.contains(word))
+    };
+    // The pattern is the first word, or the second after a number that belongs
+    // to an option (`-A 3 password x`). One in an option may be anywhere.
+    if searches || matches!(name, "jq" | "yq") {
+        let plain: Vec<&str> = (args.iter().copied())
+            .filter(|arg| !arg.starts_with('-'))
+            .collect();
+        let number = |arg: &str| arg.bytes().all(|b| b.is_ascii_digit());
+        let first = plain.iter().take_while(|arg| number(arg)).count() + 1;
+        if plain.iter().take(first).any(|arg| has_word(arg))
+            || args.iter().any(|arg| {
+                has_word(arg) && !arg.starts_with(['/', '~', '.']) && (*arg != "passwd" || !pattern)
+            })
+        {
+            return true;
+        }
     }
     let mut recursive = name == "rg";
     let mut files = Vec::new();
@@ -1080,6 +1120,12 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
     if recursive && files.is_empty() && folder.is_some_and(holds_secrets) {
         return true;
     }
+    // One that fits every line of every file.
+    let everything = |arg: &&str| arg.chars().filter(|c| c.is_alphanumeric()).count() < 2;
+    let first = args.iter().find(|arg| !arg.starts_with('-'));
+    if recursive && !given_apart && first.is_some_and(everything) {
+        return true;
+    }
     files.iter().any(|file| {
         // `$x` could be anything, but not every variable is worth a card.
         let known = sure || !file.contains('$') || file.starts_with("$HOME");
@@ -1094,12 +1140,21 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
 /// Whether `docker inspect` is asked only for fields that hold no variables:
 /// one format, of words that are all known.
 fn is_harmless_format(args: &[&str]) -> bool {
+    let mut rest = match args {
+        ["inspect", rest @ ..] | ["container", "inspect", rest @ ..] => rest.iter(),
+        _ => return false,
+    };
     let mut formats = Vec::new();
-    for (at, arg) in args.iter().enumerate() {
-        if matches!(*arg, "-f" | "--format") {
-            formats.push(args.get(at + 1).copied().unwrap_or_default());
-        } else if let Some(format) = arg.strip_prefix("--format=").or(arg.strip_prefix("-f")) {
-            formats.push(format);
+    while let Some(arg) = rest.next() {
+        match *arg {
+            "-f" | "--format" => formats.push(rest.next().copied().unwrap_or_default()),
+            "-s" | "--size" => {}
+            // Any other option may hold another format (`-sf`).
+            arg if arg.starts_with('-') => match arg.strip_prefix("--format=") {
+                Some(format) => formats.push(format),
+                None => return false,
+            },
+            _ => {}
         }
     }
     let &[format] = formats.as_slice() else {
@@ -1112,6 +1167,7 @@ fn is_harmless_format(args: &[&str]) -> bool {
     format.split("{{").skip(1).all(|part| {
         part.split_once("}}").is_some_and(|(action, _)| {
             action
+                .replace(":=", " ")
                 .split(|c: char| c.is_whitespace() || "(),|".contains(c))
                 .filter(|word| !word.is_empty())
                 .all(is_harmless_word)
@@ -1122,7 +1178,7 @@ fn is_harmless_format(args: &[&str]) -> bool {
 fn is_harmless_word(word: &str) -> bool {
     const WORDS: &[&str] = &[
         "range", "end", "if", "else", "with", "json", "index", "len", "join", "print", "println",
-        "printf", "eq", "ne", "and", "or", "not", ":=", "-",
+        "printf", "eq", "ne", "and", "or", "not", "-",
     ];
     const FIELDS: &[&str] = &[
         "State",
@@ -1162,44 +1218,75 @@ fn is_harmless_word(word: &str) -> bool {
         ".HostConfig.Memory",
         ".HostConfig.Privileged",
     ];
-    let word = word.strip_prefix('$').map_or(word, |rest| {
-        // `$name` holds what another of these words is; `$` is everything.
-        let own = rest.starts_with(|c: char| c.is_ascii_alphabetic());
-        if own { "end" } else { rest }
-    });
+    if let Some(text) = word
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    {
+        return !text.contains(['"', '`']);
+    }
+    // Names and dots, and nothing glued to them.
+    let name = |text: &str| {
+        text.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
+    };
+    if let Some(own) = word.strip_prefix('$') {
+        // Holds what another of these words is. `$` alone is everything.
+        return own.starts_with(|c: char| c.is_ascii_alphabetic()) && name(own);
+    }
     if let Some(path) = word.strip_prefix('.') {
         let first = path.split('.').next().unwrap_or_default();
-        return FIELDS.contains(&first)
-            || WHOLE.contains(&word)
-            || word.starts_with(".HostConfig.RestartPolicy");
+        return name(path)
+            && (FIELDS.contains(&first)
+                || WHOLE.contains(&word)
+                || word.starts_with(".HostConfig.RestartPolicy"));
     }
-    WORDS.contains(&word)
-        || word.starts_with('"')
-        || (!word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()))
+    WORDS.contains(&word) || (!word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Whether `ps` with `args` shows what variables programs were given: an `e`
-/// among its options without a dash.
+/// Whether `ps` with `args` may show what variables programs were given: an `e`
+/// among its options without a dash. When it doesn't understand those with a
+/// dash, it reads all of them again as if they had none (`-auxe`).
 fn shows_variables(args: &[&str]) -> bool {
     let mut value = false;
-    args.iter().any(|arg| {
+    // `-e` alone means every process. Next to these letters nothing fails.
+    let (mut every, mut may_fail) = (false, false);
+    for arg in args {
         if std::mem::take(&mut value) {
-            return false;
-        }
-        if let Some(long) = arg.strip_prefix("--") {
+            // A user nobody has is read as options.
+            if shows_as_options(arg) {
+                return true;
+            }
+        } else if let Some(long) = arg.strip_prefix("--") {
             value = !long.contains('=')
                 && !matches!(long, "forest" | "no-headers" | "headers" | "deselect");
-            false
         } else if let Some(flags) = arg.strip_prefix('-') {
+            every |= flags.contains('e');
+            may_fail |= !flags.chars().all(|c| "aAdeflFLHwjoT".contains(c));
             // The first one with a value has the rest, or the next word.
             let at = flags.find(|c| "oOCGgpqstuU".contains(c));
             value = at.is_some_and(|at| at + 1 == flags.len());
-            false
+        } else if arg.contains('e') {
+            return true;
         } else {
             value = arg.ends_with(['o', 'O', 'k', 'p', 'q', 't', 'U']);
-            arg.contains('e')
         }
-    })
+    }
+    every && may_fail
+}
+
+/// Whether `ps` could take `text` for options without a dash, an `e` among them.
+fn shows_as_options(text: &str) -> bool {
+    let mut found = false;
+    for c in text.chars() {
+        match c {
+            'e' => found = true,
+            // The rest is its value.
+            'o' | 'O' | 'k' | 'p' | 'q' | 't' | 'U' => return found,
+            c if "acfghjlmnrsuvwxACEHLMNSTVWXZ".contains(c) => {}
+            _ => return false,
+        }
+    }
+    found
 }
 
 /// Whether git prints a file, or a version of one, that holds secrets.
@@ -1222,13 +1309,10 @@ fn git_reveals(args: &[&str], folder: Option<&str>) -> bool {
             .any(|path| !path.starts_with('-') && reveals(path, folder))
     };
     match args[at] {
-        "show" | "diff" | "cat-file" | "blame" => rest.iter().any(named),
-        "log" => {
-            let prints = ["-p", "-u", "-L", "--patch"];
-            let patch = |arg: &&str| prints.iter().any(|option| arg.starts_with(option));
-            rest.iter().any(patch) && rest.iter().any(named)
-        }
+        "show" | "diff" | "log" | "cat-file" | "blame" => rest.iter().any(named),
         "grep" => reads_secrets("grep", rest, folder, true) || rest.iter().any(named),
+        // Their addresses may have a token in them.
+        "remote" => !rest.is_empty(),
         "config" => rest.iter().any(|arg| {
             let arg = arg.to_lowercase();
             matches!(arg.as_str(), "-l" | "--list" | "--get-regexp")

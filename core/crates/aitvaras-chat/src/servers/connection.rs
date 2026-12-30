@@ -150,6 +150,10 @@ impl Connections {
         let slot = lock(&self.slots).entry(key.clone()).or_default().clone();
         let ended = slot.ended.load(Ordering::SeqCst);
         let _making = slot.making.lock().await;
+        // Nor does a call that waited for another one's sign-in start its own.
+        if slot.ended.load(Ordering::SeqCst) != ended {
+            return Err(Refused::Closed);
+        }
         if let Some(connection) = slot.open() {
             if yes.is_none_or(|yes| yes.covers(&connection.place)) {
                 connection.free.store(yes.is_none(), Ordering::SeqCst);

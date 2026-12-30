@@ -886,6 +886,51 @@ async fn quitting_closes_every_connection() {
     w.closed().await;
 }
 
+/// Attack: Aitvaras quits while it signs in.
+#[tokio::test]
+async fn quitting_ends_a_sign_in() {
+    let w = world().await;
+    w.allow(ApprovalScope::Once).await;
+    w.fake("slow", "");
+    let quit = async {
+        while !w.noted("args").contains("ControlMaster=yes") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        w.tools.shutdown().await;
+        assert_eq!(std::fs::read_dir(w.root.join("s")).unwrap().count(), 0);
+    };
+    let (result, ()) = tokio::join!(w.run("uptime"), quit);
+    assert!(matches!(result, CallResult::Failed(_)), "{result:?}");
+    w.unfake("slow");
+    assert!(w.ran().is_empty());
+}
+
+/// A second call that waits for the first one's sign-in doesn't ask the
+/// user's key again after they ended it.
+#[tokio::test]
+async fn an_end_stops_the_calls_that_wait_for_a_sign_in() {
+    let w = world().await;
+    w.set_mode(Mode::FullAccess);
+    w.fake("slow", "");
+    let connects = || w.noted("args").matches("ControlMaster=yes").count();
+    let looked_up = || w.noted("args").matches("-G").count();
+    let end = async {
+        while connects() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // The second one stands in the queue by now, or comes later and then
+        // is one after the end.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        w.end().await;
+        w.unfake("slow");
+    };
+    let (one, two, ()) = tokio::join!(w.run("uptime"), w.run("uptime"), end);
+    assert!(matches!(one, CallResult::Failed(_)), "{one:?}");
+    assert!(matches!(two, CallResult::Failed(_)), "{two:?}");
+    assert_eq!((connects(), looked_up()), (1, 1));
+    assert!(w.ran().is_empty());
+}
+
 /// `Host NAS` in the user's settings isn't `nas`.
 #[tokio::test]
 async fn a_name_keeps_its_case() {
