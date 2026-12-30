@@ -123,6 +123,10 @@ pub struct Grant {
 /// something it stopped.
 pub const TOO_LONG_TO_REVIEW: &str = "Too long to check automatically. Please look at it yourself.";
 
+/// The reason on the card of a post or a push in Auto where no reviewer runs,
+/// as on Pi: a note like [`TOO_LONG_TO_REVIEW`], not a warning.
+pub const NO_REVIEWER: &str = "No reviewer could check this, so it's yours to decide.";
+
 /// An approval card: a `confirmable` effect waiting for the user. Cards wait
 /// until answered; there is no timeout (D14).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

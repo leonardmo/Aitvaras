@@ -101,6 +101,15 @@ async fn target(store: &Store, chat: ChatId) -> Result<Target, String> {
     })
 }
 
+/// Where the chat works, and its own branch when it has a worktree.
+pub(crate) async fn own_branch(
+    store: &Store,
+    chat: ChatId,
+) -> Result<(PathBuf, Option<String>), String> {
+    let target = target(store, chat).await?;
+    Ok((target.dir, target.own_branch))
+}
+
 /// Writable project folders and worktrees, including earlier chat launches.
 pub(super) async fn hook_roots(
     store: &Store,

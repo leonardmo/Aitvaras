@@ -15,11 +15,21 @@ final class SharedTurnsTests: XCTestCase {
         let summary: [Summary]
         let stuck: [Stuck]
         let requests: [Request]
+        let publishes: [Publish]
         let proposalLines: [ProposalLine]
         let proposals: [Proposal]
         let subchatList: [SubchatList]
         let strip: [Strip]
         let starts: [Start]
+    }
+
+    private struct Publish: Decodable {
+        let name: String
+        let tool: String
+        let title: String
+        let place: String
+        let texts: [[String]]
+        let warnings: [String]?
     }
 
     private struct SubchatList: Decodable {
@@ -270,6 +280,29 @@ final class SharedTurnsTests: XCTestCase {
             XCTAssertEqual(content.warnings, warnings, request.name)
             XCTAssertEqual(content.shown(all: true).command, request.input["command"], request.name)
             XCTAssertNil(content.detail, request.name)
+        }
+    }
+
+    /// The core's test reads the same cases up to the card's data; here all of
+    /// it shows, whole.
+    func testWhatIsSentShowsWhole() throws {
+        let cases = try cases().publishes
+        XCTAssertFalse(cases.isEmpty)
+        for sent in cases {
+            let raw = sent.texts.map { [$0[0], $0[1].replacingOccurrences(of: "⟨U+202E⟩", with: "\u{202E}")] }
+            let pushes = sent.tool == "aitvaras_git_push"
+            let publish = PublishView(
+                pushes: pushes, place: sent.place, texts: raw.map { PublishText(label: $0[0], text: $0[1]) })
+            let content = RequestContent(
+                tool: sent.title, title: sent.title, summary: "s", detail: "{\"text\":\"x\"}", warnings: sent.warnings ?? []
+            ).publishing(publish, title: sent.title)
+            XCTAssertEqual(content.title, sent.title, sent.name)
+            XCTAssertEqual(content.reason, sent.place, sent.name)
+            XCTAssertEqual(content.texts.map { [$0.label, $0.text] }, sent.texts, sent.name)
+            XCTAssertEqual(content.symbol, pushes ? "arrow.up" : "text.bubble", sent.name)
+            XCTAssertNil(content.detail, sent.name)
+            XCTAssertNil(content.more, sent.name)
+            XCTAssertEqual(content.risky, sent.warnings != nil, sent.name)
         }
     }
 

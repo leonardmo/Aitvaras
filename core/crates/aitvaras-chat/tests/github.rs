@@ -4,6 +4,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+#[path = "github/write.rs"]
+mod write;
+
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -72,6 +75,13 @@ for last; do :; done
 path=${last%%\?*}
 file="$FAKE/$(printf '%s' "$path" | tr / _)"
 case "$*" in *vnd.github.diff*) file="$file.diff";; esac
+case "$*" in *--method=GET*) ;; *)
+  file="$file.sent"
+  cat > "$FAKE/body"
+  printf '%s\n' "$path" >> "$FAKE/sent"
+  if [ -f "$FAKE/slow" ]; then sleep 2; fi
+  if [ -f "$FAKE/lost" ]; then echo "error connecting to api.github.com" >&2; exit 1; fi;;
+esac
 if [ -f "$FAKE/fail" ]; then cat "$FAKE/fail" >&2; exit 1; fi
 # As the real one: no colours without the flag, which older ones don't have.
 case "$*" in *--allow-escape-sequences*) ;; *)
@@ -81,10 +91,6 @@ case "$*" in *--allow-escape-sequences*) ;; *)
   fi;; esac
 if [ -f "$file" ]; then cat "$file"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
 "#;
-
-fn project() -> ProjectId {
-    ProjectId(Uuid::from_u128(5))
-}
 
 async fn world(origin: &str) -> World {
     aitvaras_sandbox::set_test_helper(Path::new(env!(
@@ -114,11 +120,16 @@ async fn world(origin: &str) -> World {
         readers: 1,
     })
     .unwrap();
-    let (chat, project) = (ChatId(Uuid::from_u128(7)), project());
-    store
+    let chat = ChatId(Uuid::from_u128(7));
+    let folder = repo.display().to_string();
+    let project = store
         .write(move |ctx| {
+            let project = ctx.create_project("Site")?.id;
+            ctx.set_project_storage(project, &aitvaras_model::StorageMode::Git)?;
+            chats::set_folder(ctx, project, Some(&folder))?;
             chats::create(ctx, &NewChat::by_user(chat, project, "claude", "Chat"))?;
-            repositories::note(ctx, project, OWN)
+            repositories::note(ctx, project, OWN)?;
+            Ok(project)
         })
         .await
         .unwrap();
@@ -153,7 +164,7 @@ async fn world(origin: &str) -> World {
         .iter()
         .filter_map(|tool| tool.for_launch(&context))
         .collect();
-    assert_eq!(w.tools.len(), 3);
+    assert_eq!(w.tools.len(), 5);
     w
 }
 
@@ -642,7 +653,7 @@ async fn only_a_chat_that_may_write_and_browse_gets_them() {
             .count()
     };
     let (chat, project) = (Some(w.chat), Some(w.project));
-    assert_eq!(offered(chat, project, Some(w.commands())), 3);
+    assert_eq!(offered(chat, project, Some(w.commands())), 5);
     assert_eq!(offered(None, project, Some(w.commands())), 0);
     assert_eq!(
         offered(chat, Some(ProjectId::GENERAL), Some(w.commands())),
@@ -698,7 +709,12 @@ fn remote(w: &World) -> (Remote, Daemon) {
     // The daemon itself, not `git daemon`: killing that would leave it.
     let exec = sh(&w.root, &["--exec-path"]);
     let child = Command::new(Path::new(&exec).join("git-daemon"))
-        .args(["--export-all", "--listen=127.0.0.1", "--reuseaddr"])
+        .args([
+            "--export-all",
+            "--enable=receive-pack",
+            "--listen=127.0.0.1",
+            "--reuseaddr",
+        ])
         .arg(format!("--port={port}"))
         .arg(format!("--base-path={}", base.display()))
         .arg(&base)
@@ -730,7 +746,30 @@ impl Remote {
 async fn fetch(w: &World, remote: &Remote) -> Result<Vec<aitvaras_chat::git::Moved>, String> {
     aitvaras_chat::git::fetch(&Git::new(), &w.repo, &remote.address, w.import())
         .await
+        .map(|fetched| fetched.moved)
         .map_err(|error| error.to_string())
+}
+
+/// One branch whose name isn't UTF-8, which git allows, stops no other.
+#[tokio::test]
+async fn a_branch_without_a_readable_name_is_left_out_of_a_fetch() {
+    let w = world(OWN).await;
+    let (remote, _daemon) = remote(&w);
+    let id = remote.commit("main", "one");
+    let mut packed = format!("# pack-refs with: peeled fully-peeled sorted \n{id} refs/heads/caf");
+    packed.push_str("X\n");
+    let packed: Vec<u8> = (packed.bytes())
+        .map(|b| if b == b'X' { 0xe9 } else { b })
+        .collect();
+    std::fs::write(w.root.join("srv/site.git/packed-refs"), packed).unwrap();
+    for left in [1, 0] {
+        let fetched = aitvaras_chat::git::fetch(&Git::new(), &w.repo, &remote.address, w.import())
+            .await
+            .unwrap();
+        assert_eq!(fetched.left_out, 1);
+        assert_eq!(fetched.moved.len(), left);
+    }
+    assert_eq!(sh(&w.repo, &["rev-parse", "origin/main"]), id);
 }
 
 #[tokio::test]
@@ -843,6 +882,19 @@ async fn branches_that_differ_only_in_case_both_stay() {
             sh(&w.repo, &["pack-refs", "--all"]);
         }
     }
+    // Loose, one hides the other on a disk that ignores case, and moving back
+    // to what is packed counts all the same.
+    let server_at = |id: &str| {
+        let line = |name| format!("{id} refs/heads/{name}\n");
+        let head = "# pack-refs with: peeled fully-peeled sorted \n";
+        let lines = names.map(line).concat();
+        std::fs::write(server.join("packed-refs"), format!("{head}{lines}")).unwrap();
+    };
+    server_at(&second);
+    fetch(&w, &remote).await.unwrap();
+    pack(&server, "refs/heads/", &id);
+    fetch(&w, &remote).await.unwrap();
+    assert_eq!(sh(&w.repo, &["rev-parse", "origin/feature/b"]), id);
 }
 
 /// Only what is new arrives, also when two known names differ only in case.
@@ -904,7 +956,7 @@ async fn full_access_writes_a_fetch_in_a_sandbox_too() {
     go().await.unwrap_err();
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
     std::fs::remove_file(&remotes).unwrap();
-    assert_eq!(go().await.unwrap().len(), 1);
+    assert_eq!(go().await.unwrap().moved.len(), 1);
 }
 
 #[tokio::test]

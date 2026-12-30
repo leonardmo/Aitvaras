@@ -61,6 +61,7 @@ import app.aitvaras.android.ui.angled
 import app.aitvaras.android.ui.diagonal
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.keepsSwipes
 import app.aitvaras.android.ui.needsYouCard
 import app.aitvaras.android.ui.surface
 import app.aitvaras.tokens.AitvarasTokens as T
@@ -232,6 +233,18 @@ fun RequestBody(request: RequestContent, showsAll: Boolean = false, toggleAll: (
                 }
             }
         }
+        // Each one whole: what stands here is what is sent.
+        request.texts.forEachIndexed { index, (label, text) ->
+            SelectionContainer(Modifier.padding(top = if (index == 0) 0.dp else T.Space.sm)) {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch)).background(T.Color.Surface.cardWell()).padding(horizontal = T.Space.md, vertical = T.Space.sm),
+                    verticalArrangement = Arrangement.spacedBy(T.Space.xxs),
+                ) {
+                    if (label.isNotEmpty()) Text(label, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                    Text(text, color = T.Color.Text.primary(), style = TypeRole.Body.style())
+                }
+            }
+        }
         request.more?.let { LineButton(if (showsAll) "Show less" else it, Modifier.fillMaxWidth().background(T.Color.Surface.cardWell()), toggleAll) }
         if (request.warnings.isNotEmpty()) {
             val text = request.warnings.joinToString(", ")
@@ -315,7 +328,7 @@ fun QuestionBody(question: QuestionView, showsPrompt: Boolean, inputs: CardInput
                 Symbol(R.drawable.sym_edit, tint = T.Color.Text.secondary(), size = T.Icon.frameSm)
                 BasicTextField(
                     // As high as the well, so a tap anywhere in it starts typing.
-                    typed, { inputs.type(it, question) }, Modifier.weight(1f).heightIn(min = T.Control.touch).semantics { contentDescription = "Your own answer" },
+                    typed, { inputs.type(it, question) }, Modifier.weight(1f).keepsSwipes().heightIn(min = T.Control.touch).semantics { contentDescription = "Your own answer" },
                     textStyle = TypeRole.Body.style().copy(color = T.Color.Text.primary()), cursorBrush = SolidColor(T.Color.Line.focus()),
                     decorationBox = { field ->
                         Box(contentAlignment = Alignment.CenterStart) {

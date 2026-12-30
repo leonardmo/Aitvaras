@@ -215,7 +215,7 @@ fun WellField(
     keyboard: KeyboardOptions = KeyboardOptions.Default, actions: KeyboardActions = KeyboardActions.Default, mono: Boolean = false,
     change: (TextFieldValue) -> Unit,
 ) = BasicTextField(
-    field, change, modifier.fillMaxWidth().semantics { contentDescription = hint }, singleLine = maxLines == 1, minLines = lines, maxLines = maxLines,
+    field, change, modifier.keepsSwipes().fillMaxWidth().semantics { contentDescription = hint }, singleLine = maxLines == 1, minLines = lines, maxLines = maxLines,
     textStyle = TypeRole.Row.style().copy(color = T.Color.Text.primary(), fontFamily = if (mono) FontFamily.Monospace else null),
     cursorBrush = SolidColor(T.Color.Line.focus()), keyboardOptions = keyboard, keyboardActions = actions,
     decorationBox = { inner ->
