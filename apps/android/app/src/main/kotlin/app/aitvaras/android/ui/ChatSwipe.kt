@@ -39,7 +39,8 @@ internal class ChatDrag(
 ) {
     val at get() = away.value
 
-    fun to(chat: OpenChat, part: Float) = move(chat) {
+    fun to(chat: OpenChat, part: Float) = scope.launch {
+        if (session.chat !== chat) return@launch
         val to = part.coerceIn(0f, 1f)
         away.snapTo(to)
         if (showsBar()) {
@@ -48,22 +49,17 @@ internal class ChatDrag(
         }
     }
 
-    fun leave(chat: OpenChat) = move(chat) {
+    fun leave(chat: OpenChat) = scope.launch {
         dock.peeks = false
-        session.closeChat()
+        if (session.chat === chat) session.closeChat() else putBack(chat)
     }
 
-    fun putBack(chat: OpenChat) {
-        scope.launch {
-            dock.peeks = false
-            if (session.chat !== chat) return@launch
-            launch { dock.wide.animateTo(1f, Motion.snappy()) }
-            away.animateTo(0f, Motion.snappy())
-        }
-    }
-
-    private fun move(chat: OpenChat, work: suspend () -> Unit) {
-        scope.launch { if (session.chat === chat) work() }
+    /** Another chat that took its place meanwhile comes in by itself, but needs the whole composer too. */
+    fun putBack(chat: OpenChat) = scope.launch {
+        dock.peeks = false
+        if (session.chat == null) return@launch
+        launch { dock.wide.animateTo(1f, Motion.snappy()) }
+        if (session.chat === chat) away.animateTo(0f, Motion.snappy())
     }
 }
 
@@ -78,7 +74,17 @@ internal val LocalSwipeStarts = staticCompositionLocalOf<SwipeStarts?> { null }
 @Composable
 internal fun Modifier.keepsSwipes(): Modifier {
     val starts = LocalSwipeStarts.current ?: return this
-    return pointerInput(starts) { awaitEachGesture { starts.kept = awaitFirstDown(requireUnconsumed = false).id } }
+    return pointerInput(starts) {
+        awaitEachGesture {
+            starts.kept = awaitFirstDown(requireUnconsumed = false).id
+            // Another window, such as a dialog, counts its fingers anew.
+            try {
+                do { val event = awaitPointerEvent() } while (event.changes.any { it.pressed })
+            } finally {
+                starts.kept = null
+            }
+        }
+    }
 }
 
 /**

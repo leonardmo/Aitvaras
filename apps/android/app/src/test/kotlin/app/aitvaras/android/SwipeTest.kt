@@ -2,6 +2,10 @@ package app.aitvaras.android
 
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -21,7 +25,10 @@ import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasTheme
+import app.aitvaras.android.ui.LocalSwipeStarts
 import app.aitvaras.android.ui.Member
+import app.aitvaras.android.ui.SwipeStarts
+import app.aitvaras.android.ui.keepsSwipes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -338,6 +345,45 @@ class SwipeTest {
         compose.onRoot().performTouchInput { moveBy(Offset(20f, 0f)); up() }
         settle()
         left("closed meanwhile")
+    }
+
+    /** Its device came back, or it moved: the session opens it anew. */
+    @Test
+    fun aChatReplacedUnderTheFingerHasItsComposer() {
+        open(answer(text("Done")))
+        val send = compose.onNodeWithContentDescription("Send").getUnclippedBoundsInRoot()
+        val back = compose.activity.onBackPressedDispatcher
+        fun event(x: Float) = BackEventCompat(x, 800f, x / 800f, BackEventCompat.EDGE_LEFT)
+        fun swipe() { compose.onRoot().performTouchInput { drag(Offset(width * 0.2f, height * 0.5f), 0.5f, lift = false) } }
+        fun gesture() = compose.runOnUiThread { back.dispatchOnBackStarted(event(0f)); back.dispatchOnBackProgressed(event(400f)) }
+        val ways = listOf<Triple<String, () -> Unit, () -> Unit>>(
+            Triple("swipe", { swipe() }) { compose.onRoot().performTouchInput { up() }; Unit },
+            Triple("back, canceled", { gesture() }) { compose.runOnUiThread { back.dispatchOnBackCancelled() } },
+            Triple("back", { gesture() }) { compose.runOnUiThread { back.onBackPressed() } },
+        )
+        for ((at, way) in ways.withIndex()) {
+            way.second()
+            compose.mainClock.advanceTimeBy(100)
+            compose.runOnUiThread { session.open(session.devices.first(), "other $at") }
+            compose.mainClock.advanceTimeByFrame()
+            way.third()
+            settle()
+            stays(way.first)
+            assertEquals(way.first, "other $at", session.chat?.id)
+            compose.onNodeWithContentDescription("Memory").assertDoesNotExist()
+            assertEquals(way.first, send, compose.onNodeWithContentDescription("Send").getUnclippedBoundsInRoot())
+        }
+    }
+
+    /** Each window counts its fingers anew, so one of a dialog must not be taken for a later one in the chat. */
+    @Test
+    fun aFieldKeepsOnlyTheFingerThatIsOnIt() {
+        val starts = SwipeStarts()
+        compose.setContent { CompositionLocalProvider(LocalSwipeStarts provides starts) { Box(Modifier.size(80.dp).keepsSwipes()) } }
+        compose.onRoot().performTouchInput { down(Offset(20f, 20f)) }
+        compose.runOnIdle { assertNotNull(starts.kept) }
+        compose.onRoot().performTouchInput { up() }
+        compose.runOnIdle { assertNull(starts.kept) }
     }
 
     @Test

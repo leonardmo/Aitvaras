@@ -561,6 +561,7 @@ export function bindPhone(root) {
     clearTimeout(hold);
     if (!drag?.on) { drag = null; return; }
     drag.front.style.transition = ''; drag.front.style.transform = '';
+    held = true; // a swipe that started on a button doesn't press it
     if (drag.by > drag.front.clientWidth / 3) actions.back(drag.screen);
     drag = null;
   };
