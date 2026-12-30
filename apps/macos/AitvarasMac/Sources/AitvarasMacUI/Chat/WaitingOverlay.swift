@@ -61,7 +61,7 @@ struct WaitingBar: View {
                     colors: [AitvarasTokens.Color.State.needsYouCard, AitvarasTokens.Color.State.needsYouCardEnd],
                     startPoint: .leading, endPoint: .trailing))
             }
-            .glassPanel(radius: AitvarasTokens.Control.heightMd / 2)
+            .glassPanel(radius: AitvarasTokens.Radius.full)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)

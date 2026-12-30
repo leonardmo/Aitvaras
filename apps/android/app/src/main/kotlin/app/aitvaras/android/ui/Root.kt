@@ -55,6 +55,7 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Start
 import app.aitvaras.android.ui.activity.ActivityScreen
 import app.aitvaras.android.ui.chat.ChatScreen
+import app.aitvaras.android.ui.chat.LocalUserIsHere
 import app.aitvaras.android.ui.chats.ChatsScreen
 import app.aitvaras.android.ui.chats.MoveSheet
 import app.aitvaras.android.ui.chats.SearchHits
@@ -147,7 +148,7 @@ private fun Member(session: Session) {
             last = null
         }
     }
-    CompositionLocalProvider(LocalDock provides dock) {
+    CompositionLocalProvider(LocalDock provides dock, LocalUserIsHere provides session::userIsHereNow) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val width = with(LocalDensity.current) { maxWidth.toPx() }
             // A cutout at the side of a phone held sideways stays free.

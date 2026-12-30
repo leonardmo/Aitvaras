@@ -71,14 +71,27 @@ import uniffi.aitvaras_viewmodels.QuestionView
 /** "1 of 3" in the head of a card, where several wait in one chat. */
 val LocalCardCount = compositionLocalOf<String?> { null }
 
-/** Whose card it is, where a subchat's card shows in its parent (transcript-and-cards.md, "Subchats"). */
-class CardSource(@param:DrawableRes val glyph: Int, val title: String, val open: () -> Unit)
+/** Whose card it is, where a card shows outside its own chat (transcript-and-cards.md, "Subchats" and "From any chat"). */
+class CardSource(
+    @param:DrawableRes val glyph: Int, val title: String,
+    /** Over another chat, where the panel says the name itself. */
+    val overChat: Boolean = false,
+    val open: () -> Unit,
+)
+
+/**
+ * Whether a card's answer counts now: [takes] is asked right before it is sent. Set where a card can appear or change under the
+ * finger; its buttons look disabled until it is [armed].
+ */
+class CardGate(val armed: Boolean = true, val takes: () -> Boolean = { true })
+
+val LocalCardGate = compositionLocalOf { CardGate() }
 
 val LocalCardSource = compositionLocalOf<CardSource?> { null }
 
 /** "Needs you, from the subchat Check the migration: Run a command". */
 internal fun cardLabel(title: String, waits: Boolean, source: CardSource?) =
-    if (!waits) title else if (source == null) "Needs you: $title" else "Needs you, from the subchat ${source.title}: $title"
+    if (!waits) title else if (source == null) "Needs you: $title" else "Needs you, from the ${if (source.overChat) "chat" else "subchat"} ${source.title}: $title"
 
 enum class CardTone { NeedsYou, Risk, Quiet }
 
@@ -127,7 +140,7 @@ fun AskCard(
             CardTile(symbol, tone)
             val count = LocalCardCount.current
             Column(Modifier.weight(1f)) {
-                source?.let { SourceLink(it) }
+                source?.takeUnless { it.overChat }?.let { SourceLink(it) }
                 if (said != null) {
                     Text(
                         listOf(title, subtitle.orEmpty()).filter { it.isNotEmpty() }.joinToString(". "), Modifier.semantics { heading() },
@@ -180,12 +193,13 @@ private fun CardTile(@DrawableRes symbol: Int, tone: CardTone) {
 private fun Answers(buttons: List<CardButton>, inputs: CardInputs, ready: Boolean) {
     val (quiet, main) = buttons.partition { it.kind == ButtonKind.Plain }
     val large = LocalDensity.current.fontScale > 1.3f
+    val gate = LocalCardGate.current
 
     @Composable
     fun Answer(button: CardButton, modifier: Modifier) =
-        AitvarasButton(button.title, modifier.fillMaxWidth(), button.kind, (ready || !button.needsReady) && !inputs.sent, height = if (large) 60.dp else T.Control.touch) {
+        AitvarasButton(button.title, modifier.fillMaxWidth(), button.kind, (ready || !button.needsReady) && !inputs.sent && gate.armed, height = if (large) 60.dp else T.Control.touch) {
             // Set before the action, so a second tap in the same frame does nothing.
-            if (!inputs.sent) {
+            if (!inputs.sent && gate.takes()) {
                 inputs.sent = true
                 button.action()
             }

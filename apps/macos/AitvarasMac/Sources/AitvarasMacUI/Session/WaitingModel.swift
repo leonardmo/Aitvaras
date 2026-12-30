@@ -21,7 +21,7 @@ final class WaitingModel {
 
     func update(_ source: Source) { show(desk.update(places: source.places, openChat: source.open)) }
     func open() { show(desk.open()) }
-    func close() { show(desk.close()) }
+    func close() { show(desk.putAway()) }
     func next() { show(desk.next()) }
 
     /// Whether an answer to the card that appeared as `turn` counts.

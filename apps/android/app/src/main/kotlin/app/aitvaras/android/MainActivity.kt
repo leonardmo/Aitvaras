@@ -58,6 +58,19 @@ class MainActivity : FragmentActivity() {
         openFrom(intent)
     }
 
+    /** Not for what is typed on the keyboard, which is another window: the message field says that. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        (application as AitvarasApp).session?.userIsHere()
+    }
+
+    /** Next to another app only one of them is in front. */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        val session = (application as AitvarasApp).session ?: return
+        if (isTopResumedActivity) session.userIsHere() else session.userLeft()
+    }
+
     private fun openFrom(intent: Intent) {
         val device = intent.getStringExtra(PhoneNotifier.DEVICE) ?: return
         val chat = intent.getStringExtra(PhoneNotifier.CHAT) ?: return

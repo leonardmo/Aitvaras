@@ -87,6 +87,13 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     /** Each open chat asks for its subchats. */
     val subchats = mutableMapOf<String, SubchatsListener>()
     override fun subscribeSubchats(parentId: String, listener: SubchatsListener) = SilentSubscription().also { subchats[parentId] = listener }
+    /** Every chat there that waits for the user. */
+    var waiting: SubchatsListener? = null
+    override fun subscribeWaiting(listener: SubchatsListener) = SilentSubscription().also { waiting = listener }
+
+    /** Each card the user said no to. */
+    val denied = mutableListOf<String>()
+    override suspend fun deny(cardId: String, reason: String?) { denied += cardId }
     override fun subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow()
     var approvals: ApprovalsListener? = null
     override fun subscribeApprovals(listener: ApprovalsListener) = SilentSubscription().also { approvals = listener }
@@ -139,6 +146,18 @@ internal class SilentCore : AitvarasCore(NoHandle) {
         draftsProblem?.let { throw it }
         val files = attachments.map { AttachmentView(it, it, AttachmentKind.FILE, "", 1uL, null, null, null, null, null) }
         if (text.isBlank() && files.isEmpty()) drafts -= place else drafts[place] = ChatDraft(place, text, files, pick)
+    }
+    /** What the user did here, as the core heard it: "here" or "left". */
+    val presence = mutableListOf<String>()
+    override fun userIsHere() { presence += "here" }
+    override fun userLeft() { presence += "left" }
+
+    /** Each device a notification waits for, until the test says it is time. */
+    val asked = mutableListOf<String>()
+    var time: CompletableDeferred<Boolean> = CompletableDeferred(true)
+    override suspend fun timeToNotify(owner: String?): Boolean {
+        asked += owner.orEmpty()
+        return time.await()
     }
     var problem: Exception? = null
     override suspend fun connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: String, appVersion: String) = problem?.let { throw it } ?: ""

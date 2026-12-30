@@ -119,11 +119,13 @@ extension GallerySample {
                 seq: 1, item: .plan(request: "r", plan: parseMarkdown(text: ""), answered: false, actionable: true), grouped: false, activity: nil,
                 details: false)),
             count: "1 of 2", armed: true, lookInMs: nil)
+        var card = cards[0].0
+        card.count = nil
         return VStack(spacing: AitvarasTokens.Space.md) {
             WaitingBar(text: "2 chats need you") {}
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
                 WaitingFrom(shown: shown, open: {}, skip: {}, close: {})
-                AskCard(content: cards[0].0, inputs: cards[0].1)
+                AskCard(content: card, inputs: cards[0].1)
                     .environment(\.cardSource, CardSource(glyph: "database", title: "Check the migration", overChat: true))
             }
             .padding(AitvarasTokens.Space.md)

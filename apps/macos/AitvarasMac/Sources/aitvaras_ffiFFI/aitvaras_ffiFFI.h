@@ -1775,11 +1775,6 @@ uint64_t uniffi_aitvaras_ffi_fn_constructor_carddesk_new(RustCallStatus *_Nonnul
 int8_t uniffi_aitvaras_ffi_fn_method_carddesk_answer(uint64_t ptr, uint64_t turn, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_CLOSE
-#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_CLOSE
-RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_close(uint64_t ptr, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_NEXT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_NEXT
 RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_next(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -1788,6 +1783,11 @@ RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_next(uint64_t ptr, RustCallSta
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_OPEN
 RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_open(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_PUT_AWAY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_PUT_AWAY
+RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_put_away(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_UPDATE
@@ -3652,12 +3652,6 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_answer(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_CLOSE
-#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_CLOSE
-uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_close(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_NEXT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_NEXT
 uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_next(void
@@ -3667,6 +3661,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_next(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_OPEN
 uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_open(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_PUT_AWAY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_PUT_AWAY
+uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_put_away(void
     
 );
 #endif

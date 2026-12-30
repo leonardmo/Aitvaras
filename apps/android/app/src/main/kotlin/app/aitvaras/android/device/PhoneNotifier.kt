@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import app.aitvaras.android.MainActivity
 import app.aitvaras.android.R
 import uniffi.aitvaras_ffi.NotificationRequest
@@ -64,6 +65,13 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
         show(id(device, chat.id), if (chat.state == ChatState.NEEDS_YOU) NEEDS_YOU else CHATS, chat.title, text, open, if (chat.state == ChatState.NEEDS_YOU) "A chat needs you" else "News from a chat", quietIfShown)
     }
 
+    /** Until the returned function is called: a sleeping phone's timers stand still, so a notification that waits would wait on. */
+    fun stayAwake(): () -> Unit {
+        val awake = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aitvaras:notify")
+        awake.acquire(AWAKE_MS)
+        return { if (awake.isHeld) awake.release() }
+    }
+
     fun withdraw(device: String, chat: String) = manager.cancel(id(device, chat), 0)
 
     private fun show(id: String, channel: String, title: String, text: String, open: Intent?, locked: String, quietIfShown: Boolean = false) {
@@ -87,6 +95,9 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
         const val CHAT = "chat"
         private const val NEEDS_YOU = "needs-you"
         private const val CHATS = "chats"
+
+        /** A bit longer than the core lets a notification wait. */
+        private const val AWAKE_MS = 130_000L
 
         private fun id(device: String, chat: String) = "chat-$device-$chat"
     }

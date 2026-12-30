@@ -16842,6 +16842,194 @@ public object FfiConverterTypeWaitingDevice: FfiConverterRustBuffer<WaitingDevic
 
 
 /**
+ * One device and its chats with a card, as the app has them.
+ */
+data class WaitingPlace (
+    /**
+     * Its device ID; `None` is the device the app runs on.
+     */
+    var `device`: kotlin.String?
+    , 
+    var `name`: kotlin.String
+    , 
+    /**
+     * It can be reached and lets this device use it (D35).
+     */
+    var `canAnswer`: kotlin.Boolean
+    , 
+    var `chats`: List<SubchatRow>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeWaitingPlace: FfiConverterRustBuffer<WaitingPlace> {
+    override fun read(buf: ByteBuffer): WaitingPlace {
+        return WaitingPlace(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeSubchatRow.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: WaitingPlace) = (
+            FfiConverterOptionalString.allocationSize(value.`device`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterBoolean.allocationSize(value.`canAnswer`) +
+            FfiConverterSequenceTypeSubchatRow.allocationSize(value.`chats`)
+    )
+
+    override fun write(value: WaitingPlace, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`device`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterBoolean.write(value.`canAnswer`, buf)
+            FfiConverterSequenceTypeSubchatRow.write(value.`chats`, buf)
+    }
+}
+
+
+
+/**
+ * The card on top.
+ */
+data class WaitingShown (
+    /**
+     * Changes with every appearance and every change of the card. An
+     * answer names it.
+     */
+    var `turn`: kotlin.ULong
+    , 
+    /**
+     * The device that runs the chat, as in [`WaitingPlace`].
+     */
+    var `device`: kotlin.String?
+    , 
+    var `deviceName`: kotlin.String
+    , 
+    var `chat`: ChatSummary
+    , 
+    var `card`: WaitingCard
+    , 
+    /**
+     * "1 of 3"; nothing when it's the only one.
+     */
+    var `count`: kotlin.String?
+    , 
+    /**
+     * Its buttons work now.
+     */
+    var `armed`: kotlin.Boolean
+    , 
+    /**
+     * Otherwise: when to look again, in ms.
+     */
+    var `lookInMs`: kotlin.ULong?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeWaitingShown: FfiConverterRustBuffer<WaitingShown> {
+    override fun read(buf: ByteBuffer): WaitingShown {
+        return WaitingShown(
+            FfiConverterULong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeChatSummary.read(buf),
+            FfiConverterTypeWaitingCard.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: WaitingShown) = (
+            FfiConverterULong.allocationSize(value.`turn`) +
+            FfiConverterOptionalString.allocationSize(value.`device`) +
+            FfiConverterString.allocationSize(value.`deviceName`) +
+            FfiConverterTypeChatSummary.allocationSize(value.`chat`) +
+            FfiConverterTypeWaitingCard.allocationSize(value.`card`) +
+            FfiConverterOptionalString.allocationSize(value.`count`) +
+            FfiConverterBoolean.allocationSize(value.`armed`) +
+            FfiConverterOptionalULong.allocationSize(value.`lookInMs`)
+    )
+
+    override fun write(value: WaitingShown, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`turn`, buf)
+            FfiConverterOptionalString.write(value.`device`, buf)
+            FfiConverterString.write(value.`deviceName`, buf)
+            FfiConverterTypeChatSummary.write(value.`chat`, buf)
+            FfiConverterTypeWaitingCard.write(value.`card`, buf)
+            FfiConverterOptionalString.write(value.`count`, buf)
+            FfiConverterBoolean.write(value.`armed`, buf)
+            FfiConverterOptionalULong.write(value.`lookInMs`, buf)
+    }
+}
+
+
+
+data class WaitingView (
+    /**
+     * "2 chats need you"; nothing when none does, or the open chat shows it.
+     */
+    var `bar`: kotlin.String?
+    , 
+    /**
+     * While the user has the cards open.
+     */
+    var `shown`: WaitingShown?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeWaitingView: FfiConverterRustBuffer<WaitingView> {
+    override fun read(buf: ByteBuffer): WaitingView {
+        return WaitingView(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeWaitingShown.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: WaitingView) = (
+            FfiConverterOptionalString.allocationSize(value.`bar`) +
+            FfiConverterOptionalTypeWaitingShown.allocationSize(value.`shown`)
+    )
+
+    override fun write(value: WaitingView, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`bar`, buf)
+            FfiConverterOptionalTypeWaitingShown.write(value.`shown`, buf)
+    }
+}
+
+
+
+/**
  * What the user entered in the sheet.
  */
 data class WebSearchInput (
@@ -24768,6 +24956,122 @@ public object FfiConverterTypeUsagePatch : FfiConverterRustBuffer<UsagePatch>{
 
 
 
+/**
+ * One card, the same one its chat shows.
+ */
+sealed class WaitingCard {
+    
+    /**
+     * An approval, a plan or questions of the chat's transcript.
+     */
+    data class Row(
+        val `row`: uniffi.aitvaras_viewmodels.TranscriptRow) : WaitingCard()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * An approval of one of Aitvaras's own tools.
+     */
+    data class Approval(
+        val `card`: uniffi.aitvaras_viewmodels.ApprovalCardView) : WaitingCard()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Proposal(
+        val `proposal`: uniffi.aitvaras_viewmodels.ProposalView) : WaitingCard()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeWaitingCard : FfiConverterRustBuffer<WaitingCard>{
+    override fun read(buf: ByteBuffer): WaitingCard {
+        return when(buf.getInt()) {
+            1 -> WaitingCard.Row(
+                FfiConverterTypeTranscriptRow.read(buf),
+                )
+            2 -> WaitingCard.Approval(
+                FfiConverterTypeApprovalCardView.read(buf),
+                )
+            3 -> WaitingCard.Proposal(
+                FfiConverterTypeProposalView.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: WaitingCard): ULong = when(value) {
+        is WaitingCard.Row -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeTranscriptRow.allocationSize(value.`row`)
+            )
+        }
+        is WaitingCard.Approval -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeApprovalCardView.allocationSize(value.`card`)
+            )
+        }
+        is WaitingCard.Proposal -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeProposalView.allocationSize(value.`proposal`)
+            )
+        }
+    }
+
+    override fun write(value: WaitingCard, buf: ByteBuffer) {
+        when(value) {
+            is WaitingCard.Row -> {
+                buf.putInt(1)
+                FfiConverterTypeTranscriptRow.write(value.`row`, buf)
+                Unit
+            }
+            is WaitingCard.Approval -> {
+                buf.putInt(2)
+                FfiConverterTypeApprovalCardView.write(value.`card`, buf)
+                Unit
+            }
+            is WaitingCard.Proposal -> {
+                buf.putInt(3)
+                FfiConverterTypeProposalView.write(value.`proposal`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 sealed class WindowRequest {
     
     /**
@@ -25972,6 +26276,38 @@ public object FfiConverterOptionalTypeUsageLimitOptions: FfiConverterRustBuffer<
         } else {
             buf.put(1)
             FfiConverterTypeUsageLimitOptions.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeWaitingShown: FfiConverterRustBuffer<WaitingShown?> {
+    override fun read(buf: ByteBuffer): WaitingShown? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeWaitingShown.read(buf)
+    }
+
+    override fun allocationSize(value: WaitingShown?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeWaitingShown.allocationSize(value)
+        }
+    }
+
+    override fun write(value: WaitingShown?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeWaitingShown.write(value, buf)
         }
     }
 }

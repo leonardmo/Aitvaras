@@ -1,5 +1,6 @@
 package app.aitvaras.android.session
 
+import android.os.SystemClock
 import uniffi.aitvaras_viewmodels.WorkerChoice
 import uniffi.aitvaras_ffi.foldedStatus
 import uniffi.aitvaras_viewmodels.ProjectStatus
@@ -82,6 +83,8 @@ import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.AccessAsk
 import uniffi.aitvaras_viewmodels.AccessRow
 import uniffi.aitvaras_viewmodels.WaitingDevice
+import uniffi.aitvaras_ffi.CardDesk
+import uniffi.aitvaras_ffi.CardDeskInterface
 
 /** The four places of the navigation bar (android.md, "Shape"). */
 enum class Place { Chats, Memory, Activity, Settings }
@@ -93,9 +96,14 @@ enum class Place { Chats, Memory, Activity, Settings }
  */
 class Session(
     val core: AitvarasCore, private val notifier: PhoneNotifier, val files: SharedFiles, private val main: CoroutineScope,
+    cardDesk: () -> CardDeskInterface = ::CardDesk,
     /** What a folded parent shows instead of its own status. The core decides, so every app shows the same. */
     val foldedStatus: (ChatSignal, List<SubchatSignal>) -> ProjectStatus? = ::foldedStatus,
 ) {
+    /** Cards of other chats over the open one. */
+    val waiting = Waiting(main, cardDesk)
+    private val held = HeldNews(main, core::timeToNotify, notifier::stayAwake)
+
     val projects = KeyedList<ProjectRow>()
 
     var group by mutableStateOf(GroupView(GroupState.Alone, emptyList(), false))
@@ -393,11 +401,37 @@ class Session(
 
     private fun tell(device: PairedDevice, change: ChatNews) {
         followChat()
-        for (chat in change.settled) notifier.withdraw(device.id, chat)
-        val on = settings.rows.firstOrNull { it.id == "device.notifications" }?.let { SettingValues.bool(it.valueJson) } ?: true
+        for (chat in change.settled) {
+            held.settle(device.id, chat)
+            notifier.withdraw(device.id, chat)
+        }
         // Whoever opens the app sees how things stand.
-        if (!on || (change.standing && inFront)) return
-        for (chat in change.news) if (!(inFront && this.chat?.id == chat.id)) notifier.post(device.id, device.row.name, chat, quietIfShown = change.standing)
+        if (!notifies || (change.standing && inFront)) return
+        for (chat in change.news) if (!looksAt(chat.id)) held.post(device.id, chat.id) {
+            // Much can have changed while it waited.
+            if (notifies && device in devices && !looksAt(chat.id)) notifier.post(device.id, device.row.name, chat, quietIfShown = change.standing)
+        }
+    }
+
+    private val notifies get() = settings.rows.firstOrNull { it.id == "device.notifications" }?.let { SettingValues.bool(it.valueJson) } ?: true
+
+    private fun looksAt(chat: String) = inFront && this.chat?.id == chat
+
+    private var toldHere = 0L
+
+    /** The user did something in the app, which is in front (D39). The core counts a minute, so every few seconds is enough. */
+    fun userIsHere(now: Long = SystemClock.elapsedRealtime()) {
+        if (toldHere != 0L && now - toldHere in 0 until HERE_EVERY_MS) return
+        toldHere = now
+        core.userIsHere()
+    }
+
+    fun userIsHereNow() = userIsHere()
+
+    /** Another app is in front, or the screen is dark. */
+    fun userLeft() {
+        toldHere = 0L
+        core.userLeft()
     }
 
     /** A chat to open once its device has been read from the core (a tapped notification). */
@@ -442,6 +476,7 @@ class Session(
         open(devices.firstOrNull { it.id == device } ?: return, chat)
         wanted = null
         leaveNewChat()
+        held.settle(device, chat)
         notifier.withdraw(device, chat)
     }
 
@@ -501,6 +536,7 @@ class Session(
         openWanted()
         if (chat?.device?.row?.id in gone) closeChat()
         chat?.followSubchats()
+        waiting.chats.follow(devices)
         followChat()
         for (id in gone) {
             for ((asker, _) in known.getValue(id).asks) notifier.withdrawAsk(id, asker.device)
@@ -532,6 +568,7 @@ class Session(
 
     suspend fun close() {
         chat?.close()
+        waiting.chats.close()
         drafts.close()
         memories.close()
         activitySubscription?.end()
@@ -542,6 +579,7 @@ class Session(
 
     companion object {
         private const val AWAY_MS = 4_000L
+        private const val HERE_EVERY_MS = 5_000L
         const val STAY_CONNECTED = "device.stayConnected"
 
         /** "Couldn't reach Home server and Laptop. Subchats there may still run." */

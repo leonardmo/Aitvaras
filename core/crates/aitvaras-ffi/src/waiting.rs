@@ -47,7 +47,7 @@ impl CardDesk {
     }
 
     /// Puts the cards away. Nothing is answered.
-    pub fn close(&self) -> WaitingView {
+    pub fn put_away(&self) -> WaitingView {
         self.with(|desk, _| desk.close())
     }
 

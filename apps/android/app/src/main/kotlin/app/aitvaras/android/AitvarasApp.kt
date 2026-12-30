@@ -106,6 +106,7 @@ class AitvarasApp : Application() {
         // The phone sleeps now, and that wait would sleep with it.
         val dark = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                opened.userLeft()
                 if (!opened.inFront) opened.rest(true)
             }
         }

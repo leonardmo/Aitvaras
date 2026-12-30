@@ -138,6 +138,8 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeTranscriptListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTurnAction
 import uniffi.aitvaras_viewmodels.FfiConverterTypeUpdateTo
 import uniffi.aitvaras_viewmodels.FfiConverterTypeUsageListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeWaitingPlace
+import uniffi.aitvaras_viewmodels.FfiConverterTypeWaitingView
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchInput
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWindowRequest
@@ -193,6 +195,8 @@ import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.UpdateTo
 import uniffi.aitvaras_viewmodels.UsageListener
+import uniffi.aitvaras_viewmodels.WaitingPlace
+import uniffi.aitvaras_viewmodels.WaitingView
 import uniffi.aitvaras_viewmodels.WebSearchInput
 import uniffi.aitvaras_viewmodels.WebSearchListener
 import uniffi.aitvaras_viewmodels.WindowRequest
@@ -273,6 +277,8 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTranscriptListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTurnAction
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUpdateTo
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUsageListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWaitingPlace
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWaitingView
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchInput
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWindowRequest
@@ -1408,9 +1414,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_waiting(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_time_to_notify(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_trash_memory(
     ): Int
@@ -1429,6 +1439,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app_on_its_own(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_is_here(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_left(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_appupdatelistener_confirm(
     ): Int
@@ -1590,6 +1604,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_transcript(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_waiting(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_turn_action(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_unconfirm_model_server(
@@ -1602,9 +1618,23 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_windowscreensubscription_set_window(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_answer(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_next(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_open(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_put_away(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_update(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_view(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_constructor_aitvarascore_open(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_constructor_markdownstream_new(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_constructor_carddesk_new(
     ): Int
     external fun ffi_aitvaras_ffi_uniffi_contract_version(
     ): Int
@@ -1955,9 +1985,13 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_usage(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_waiting(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_web_search(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_suggests_worktree(`ptr`: Long,`projectId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_time_to_notify(`ptr`: Long,`owner`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_trash_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,
     ): Long
@@ -1977,6 +2011,10 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app_on_its_own(`ptr`: Long,`app`: RustBuffer.ByValue,`running`: RustBuffer.ByValue,`offered`: RustBuffer.ByValue,`installer`: Long,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_user_is_here(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_user_left(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_aitvaras_ffi_fn_clone_appupdatelistener(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_free_appupdatelistener(`handle`: Long,uniffi_out_err: Pointer, 
@@ -2175,6 +2213,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_transcript(`ptr`: Long,`chatId`: RustBuffer.ByValue,`window`: RustBufferWindowRequest.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_waiting(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_turn_action(`ptr`: Long,`chatId`: RustBuffer.ByValue,`action`: RustBufferTurnAction.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_unconfirm_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
@@ -2195,6 +2235,24 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_windowscreensubscription_set_window(`ptr`: Long,`window`: RustBufferWindowRequest.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_aitvaras_ffi_fn_clone_carddesk(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_free_carddesk(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_aitvaras_ffi_fn_constructor_carddesk_new(uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_answer(`ptr`: Long,`turn`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_next(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferWaitingView.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_open(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferWaitingView.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_put_away(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferWaitingView.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_update(`ptr`: Long,`places`: RustBuffer.ByValue,`openChat`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBufferWaitingView.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_view(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferWaitingView.ByValue
     external fun uniffi_aitvaras_ffi_fn_func_database_needs_update(`dbPath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_aitvaras_ffi_fn_func_folded_status(`parent`: RustBufferChatSignal.ByValue,`subchats`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -2799,10 +2857,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage() and 0xFFFF) != 22686) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_waiting() and 0xFFFF) != 47483) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search() and 0xFFFF) != 41370) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree() and 0xFFFF) != 52355) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_time_to_notify() and 0xFFFF) != 41403) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_trash_memory() and 0xFFFF) != 44452) {
@@ -2830,6 +2894,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app_on_its_own() and 0xFFFF) != 45636) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_is_here() and 0xFFFF) != 3973) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_left() and 0xFFFF) != 38692) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_appupdatelistener_confirm() and 0xFFFF) != 5295) {
@@ -3072,6 +3142,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_transcript() and 0xFFFF) != 48962) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_waiting() and 0xFFFF) != 23607) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_turn_action() and 0xFFFF) != 7099) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3090,10 +3163,31 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_windowscreensubscription_set_window() and 0xFFFF) != 30568) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_answer() and 0xFFFF) != 54329) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_next() and 0xFFFF) != 23056) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_open() and 0xFFFF) != 49176) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_put_away() and 0xFFFF) != 20352) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_update() and 0xFFFF) != 1052) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_view() and 0xFFFF) != 1704) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_constructor_aitvarascore_open() and 0xFFFF) != 19261) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_constructor_markdownstream_new() and 0xFFFF) != 1125) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_constructor_carddesk_new() and 0xFFFF) != 65039) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -4635,6 +4729,11 @@ public interface AitvarasCoreInterface {
     fun `subscribeUsage`(`listener`: UsageListener): ScreenSubscription
     
     /**
+     * This device's chats with a card for the user, for [`CardDesk`].
+     */
+    fun `subscribeWaiting`(`listener`: SubchatsListener): ScreenSubscription
+    
+    /**
      * The search service chats on local models use on this device.
      */
     fun `subscribeWebSearch`(`listener`: WebSearchListener): ScreenSubscription
@@ -4643,6 +4742,14 @@ public interface AitvarasCoreInterface {
      * The composer's default for "Work in a worktree".
      */
     suspend fun `suggestsWorktree`(`projectId`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * Returns once this device should notify about a chat on the device
+     * `owner` (D39): at once, or when the user leaves the device where they
+     * are active, or after two minutes. Cancel it once the matter is
+     * settled. False when the core closed.
+     */
+    suspend fun `timeToNotify`(`owner`: kotlin.String?): kotlin.Boolean
     
     suspend fun `trashMemory`(`memoryId`: kotlin.String)
     
@@ -4688,6 +4795,17 @@ public interface AitvarasCoreInterface {
      * its own" on. Whether installing started.
      */
     suspend fun `updateAppOnItsOwn`(`app`: kotlin.String, `running`: kotlin.String, `offered`: kotlin.String, `installer`: AppInstaller): kotlin.Boolean
+    
+    /**
+     * The user did something in the app while it was in front (D39). Cheap;
+     * a call every few seconds is enough.
+     */
+    fun `userIsHere`()
+    
+    /**
+     * The app isn't in front any more, or the screen went dark.
+     */
+    fun `userLeft`()
     
     companion object
 }
@@ -8561,6 +8679,23 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * This device's chats with a card for the user, for [`CardDesk`].
+     */override fun `subscribeWaiting`(`listener`: SubchatsListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_waiting(
+        it,
+        
+        FfiConverterTypeSubchatsListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * The search service chats on local models use on this device.
      */override fun `subscribeWebSearch`(`listener`: WebSearchListener): ScreenSubscription {
             return FfiConverterTypeScreenSubscription.lift(
@@ -8598,6 +8733,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         { FfiConverterBoolean.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Returns once this device should notify about a chat on the device
+     * `owner` (D39): at once, or when the user leaves the device where they
+     * are active, or after two minutes. Cancel it once the matter is
+     * settled. False when the core closed.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `timeToNotify`(`owner`: kotlin.String?) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_time_to_notify(
+                uniffiHandle,
+                
+        FfiConverterOptionalString.lower(`owner`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
     )
     }
 
@@ -8842,6 +9004,37 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         CoreExceptionExternalErrorHandler,
     )
     }
+
+    
+    /**
+     * The user did something in the app while it was in front (D39). Cheap;
+     * a call every few seconds is enough.
+     */override fun `userIsHere`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_user_is_here(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The app isn't in front any more, or the screen went dark.
+     */override fun `userLeft`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_user_left(
+        it,
+        _status)
+}
+    }
+    
+    
 
     
 
@@ -9217,6 +9410,382 @@ public object FfiConverterTypeAppUpdateListener: FfiConverter<AppUpdateListener,
     override fun allocationSize(value: AppUpdateListener) = 8UL
 
     override fun write(value: AppUpdateListener, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Which card is on top and which answers count. See
+ * `aitvaras_viewmodels::waiting`. Every call returns what to draw now.
+ */
+public interface CardDeskInterface {
+    
+    /**
+     * Whether an answer to the card shown as `turn` counts. Ask right
+     * before sending it, and send nothing on a no.
+     */
+    fun `answer`(`turn`: kotlin.ULong): kotlin.Boolean
+    
+    fun `next`(): WaitingView
+    
+    fun `open`(): WaitingView
+    
+    /**
+     * Puts the cards away. Nothing is answered.
+     */
+    fun `putAway`(): WaitingView
+    
+    /**
+     * What the devices have now, and the chat the user looks at (`None` in
+     * a new one).
+     */
+    fun `update`(`places`: List<WaitingPlace>, `openChat`: kotlin.String?): WaitingView
+    
+    fun `view`(): WaitingView
+    
+    companion object
+}
+
+/**
+ * Which card is on top and which answers count. See
+ * `aitvaras_viewmodels::waiting`. Every call returns what to draw now.
+ */
+open class CardDesk: Disposable, AutoCloseable, CardDeskInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+    constructor() :
+        this(UniffiWithHandle, 
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_constructor_carddesk_new(
+    
+        _status)
+}
+    )
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_aitvaras_ffi_fn_free_carddesk(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_clone_carddesk(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * Whether an answer to the card shown as `turn` counts. Ask right
+     * before sending it, and send nothing on a no.
+     */override fun `answer`(`turn`: kotlin.ULong): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_answer(
+        it,
+        
+        FfiConverterULong.lower(`turn`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `next`(): WaitingView {
+            return FfiConverterTypeWaitingView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_next(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `open`(): WaitingView {
+            return FfiConverterTypeWaitingView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_open(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Puts the cards away. Nothing is answered.
+     */override fun `putAway`(): WaitingView {
+            return FfiConverterTypeWaitingView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_put_away(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * What the devices have now, and the chat the user looks at (`None` in
+     * a new one).
+     */override fun `update`(`places`: List<WaitingPlace>, `openChat`: kotlin.String?): WaitingView {
+            return FfiConverterTypeWaitingView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_update(
+        it,
+        
+        FfiConverterSequenceTypeWaitingPlace.lower(`places`),
+        FfiConverterOptionalString.lower(`openChat`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `view`(): WaitingView {
+            return FfiConverterTypeWaitingView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_view(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCardDesk: FfiConverter<CardDesk, Long> {
+    override fun lower(value: CardDesk): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): CardDesk {
+        return CardDesk(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): CardDesk {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: CardDesk) = 8UL
+
+    override fun write(value: CardDesk, buf: ByteBuffer) {
         buf.putLong(lower(value))
     }
 }
@@ -11165,6 +11734,11 @@ public interface RemoteCoreInterface {
     fun `subscribeTranscript`(`chatId`: kotlin.String, `window`: WindowRequest, `listener`: TranscriptListener): WindowScreenSubscription
     
     /**
+     * The device's chats with a card for the user, for [`CardDesk`].
+     */
+    fun `subscribeWaiting`(`listener`: SubchatsListener): ScreenSubscription
+    
+    /**
      * Queue, Continue, Retry and the usage-limit options, on that device.
      */
     suspend fun `turnAction`(`chatId`: kotlin.String, `action`: TurnAction)
@@ -13090,6 +13664,23 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
 
     
     /**
+     * The device's chats with a card for the user, for [`CardDesk`].
+     */override fun `subscribeWaiting`(`listener`: SubchatsListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_waiting(
+        it,
+        
+        FfiConverterTypeSubchatsListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Queue, Continue, Retry and the usage-limit options, on that device.
      */
     @Throws(CoreException::class)
@@ -14662,6 +15253,38 @@ public object FfiConverterSequenceTypeSubchatSignal: FfiConverterRustBuffer<List
         }
     }
 }
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeWaitingPlace: FfiConverterRustBuffer<List<WaitingPlace>> {
+    override fun read(buf: ByteBuffer): List<WaitingPlace> {
+        val len = buf.getInt()
+        return List<WaitingPlace>(len) {
+            FfiConverterTypeWaitingPlace.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<WaitingPlace>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeWaitingPlace.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<WaitingPlace>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeWaitingPlace.write(it, buf)
+        }
+    }
+}
+
+
+
+
 
 
 

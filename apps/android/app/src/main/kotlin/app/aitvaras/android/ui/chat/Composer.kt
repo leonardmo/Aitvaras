@@ -1,9 +1,5 @@
 package app.aitvaras.android.ui.chat
 
-import app.aitvaras.android.ui.chats.rememberChatSet
-import app.aitvaras.android.session.ChatSet
-import androidx.compose.ui.util.lerp
-import app.aitvaras.android.ui.LineButton
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -51,8 +48,10 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.Attachments
+import app.aitvaras.android.session.ChatSet
 import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.PairedDevice
@@ -63,11 +62,13 @@ import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.Dock
 import app.aitvaras.android.ui.IconAction
+import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.Motion
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.WellField
 import app.aitvaras.android.ui.chats.Reach
+import app.aitvaras.android.ui.chats.rememberChatSet
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.rememberField
@@ -198,9 +199,13 @@ internal fun Writer(
     }
 }
 
+/** Typing goes to the keyboard's own window, so the activity doesn't hear of it. */
+internal val LocalUserIsHere = staticCompositionLocalOf { {} }
+
 @Composable
 private fun Field(text: String, hint: String, change: (String) -> Unit, focus: (Boolean) -> Unit) {
     var field by rememberField(text)
+    val here = LocalUserIsHere.current
     val style = TypeRole.Row.style().copy(color = T.Color.Text.primary(), lineHeight = 22.sp)
     // A long message scrolls in its field: the chat above it stays readable.
     val most = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 0.3f).toDp() }.coerceIn(94.dp, 320.dp)
@@ -208,6 +213,7 @@ private fun Field(text: String, hint: String, change: (String) -> Unit, focus: (
         field,
         {
             field = it
+            here()
             if (it.text != text) change(it.text)
         },
         Modifier.heightIn(min = T.Control.touch, max = most).onFocusChanged { focus(it.isFocused) }.semantics { contentDescription = hint },

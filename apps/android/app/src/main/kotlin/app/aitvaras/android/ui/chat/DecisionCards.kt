@@ -287,10 +287,10 @@ private fun Started(card: WorkerCard, start: SubchatStart, modelName: (WorkerCho
 
 /** A card of a subchat. It is answered on the subchat's own device, so the answer counts in both chats. */
 @Composable
-private fun FromSubchat(session: Session, card: SubchatCard) {
+internal fun FromSubchat(session: Session, card: SubchatCard, overChat: Boolean = false) {
     val device = card.subchat.device ?: return
     val chat = card.subchat.row.chat
-    val source = CardSource(AitvarasGlyph.of(chat.glyph).drawable, chat.title) { session.open(device, chat.id) }
+    val source = CardSource(AitvarasGlyph.of(chat.glyph).drawable, chat.title, overChat) { session.open(device, chat.id) }
     CompositionLocalProvider(LocalCardSource provides source) {
         when (card) {
             is SubchatCard.Row -> TranscriptRowView(card.row, { session.cardInputs(chat.id, it) }, remember(device, chat.id) { Actions(session, chat.id, device) })
@@ -373,6 +373,8 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
     // The user enters a key instead of trying again.
     var entering by remember(server.status, server.otherKeys) { mutableStateOf(false) }
     val headers = server.keys.ifEmpty { if (entering) server.otherKeys else emptyList() }
+    val gate = LocalCardGate.current
+    val ready = !working && gate.armed
     fun run(work: suspend () -> Unit) {
         working = true
         session.act {
@@ -383,7 +385,7 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
             }
         }
     }
-    fun submit(picks: List<ProposalToolChoice>?) = run { core.reviewProposalServer(proposal, server.id, picks) }
+    fun submit(picks: List<ProposalToolChoice>?) = if (gate.takes()) run { core.reviewProposalServer(proposal, server.id, picks) } else Unit
     Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         Text(server.name, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.semibold))
         when {
@@ -398,7 +400,8 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
                 // Until the next Connect.
                 if (!working) server.problem?.let { Problem(it) }
                 for (header in headers) SecretField(if (headers.size == 1) "Key" else header, keys[header].orEmpty()) { keys[header] = it }
-                AitvarasButton("Connect", kind = ButtonKind.Primary, enabled = !working && headers.all { keys[it].orEmpty().isNotBlank() }) {
+                AitvarasButton("Connect", kind = ButtonKind.Primary, enabled = ready && headers.all { keys[it].orEmpty().isNotBlank() }) {
+                    if (!gate.takes()) return@AitvarasButton
                     val entered = headers.map { ProposalCredential(server.name, it, keys[it].orEmpty()) }
                     keys.clear()
                     entering = false
@@ -421,23 +424,23 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
                     }
                     LineButton(if (all) "Show less" else "Show all ${server.tools.size} tools") { all = !all }
                 }
-                AitvarasButton("Turn On Server", kind = ButtonKind.Primary, enabled = !working) {
+                AitvarasButton("Turn On Server", kind = ButtonKind.Primary, enabled = ready) {
                     submit(marks.map { ProposalToolChoice(it.key, ToolMarks.risk(it.value)) })
                 }
             }
             server.status == "failed" -> {
                 // An older version on the other device gives no reason.
                 if (!working) Problem(server.problem ?: "Connection check failed.")
-                if (server.otherKeys.isNotEmpty()) AitvarasButton(if (server.hasKey) "Use Another Key" else "Enter a Key", enabled = !working) { entering = true }
-                AitvarasButton("Try Again", enabled = !working) { submit(null) }
+                if (server.otherKeys.isNotEmpty()) AitvarasButton(if (server.hasKey) "Use Another Key" else "Enter a Key", enabled = ready) { entering = true }
+                AitvarasButton("Try Again", enabled = ready) { submit(null) }
             }
             else -> {
                 Text("Waiting for a connection check.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-                AitvarasButton("Check Connection", enabled = !working) { submit(null) }
+                AitvarasButton("Check Connection", enabled = ready) { submit(null) }
             }
         }
         // Until it is connected, also while something runs (mcp-servers.md, "Declining later").
-        if (server.status != "enabled") AitvarasButton("Reject") { session.act { core.declineProposalServer(proposal, server.id) } }
+        if (server.status != "enabled") AitvarasButton("Reject", enabled = gate.armed) { if (gate.takes()) session.act { core.declineProposalServer(proposal, server.id) } }
     }
     val tool = server.tools.firstOrNull { it.tool == choosing } ?: return
     Sheet(tool.tool, { choosing = null }) {

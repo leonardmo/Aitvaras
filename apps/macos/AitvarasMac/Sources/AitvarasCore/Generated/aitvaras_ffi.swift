@@ -4942,14 +4942,14 @@ public protocol CardDeskProtocol: AnyObject, Sendable {
      */
     func answer(turn: UInt64)  -> Bool
     
-    /**
-     * Puts the cards away. Nothing is answered.
-     */
-    func close()  -> WaitingView
-    
     func next()  -> WaitingView
     
     func `open`()  -> WaitingView
+    
+    /**
+     * Puts the cards away. Nothing is answered.
+     */
+    func putAway()  -> WaitingView
     
     /**
      * What the devices have now, and the chat the user looks at (`None` in
@@ -5039,18 +5039,6 @@ open func answer(turn: UInt64) -> Bool  {
 })
 }
     
-    /**
-     * Puts the cards away. Nothing is answered.
-     */
-open func close() -> WaitingView  {
-    return try!  FfiConverterTypeWaitingView_lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_aitvaras_ffi_fn_method_carddesk_close(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-})
-}
-    
 open func next() -> WaitingView  {
     return try!  FfiConverterTypeWaitingView_lift(try! rustCall() {
         uniffiCallStatus in
@@ -5064,6 +5052,18 @@ open func `open`() -> WaitingView  {
     return try!  FfiConverterTypeWaitingView_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_aitvaras_ffi_fn_method_carddesk_open(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Puts the cards away. Nothing is answered.
+     */
+open func putAway() -> WaitingView  {
+    return try!  FfiConverterTypeWaitingView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_carddesk_put_away(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -9811,13 +9811,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_carddesk_answer() != 54329) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_carddesk_close() != 2532) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_aitvaras_ffi_checksum_method_carddesk_next() != 23056) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_carddesk_open() != 49176) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_carddesk_put_away() != 20352) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_carddesk_update() != 1052) {
