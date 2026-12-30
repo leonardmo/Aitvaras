@@ -8,6 +8,7 @@ use tree_sitter::{Node, Parser};
 
 use crate::place::Place;
 use crate::reads;
+use crate::server::ServerRisk;
 use crate::ssh;
 use crate::unclear;
 use crate::words::{self, Known, Word, children, descendants, program, stripped, text};
@@ -45,6 +46,18 @@ pub(crate) struct Scan<'a> {
     pub(crate) always_asks: bool,
     depth: usize,
     programs: usize,
+    /// For a command on one of the user's servers (`server.rs`).
+    pub(crate) server: Option<OnServer>,
+}
+
+/// What a scan for a server found.
+#[derive(Debug, Default)]
+pub(crate) struct OnServer {
+    pub(crate) risks: BTreeSet<ServerRisk>,
+    /// A database's own program runs somewhere in it.
+    pub(crate) database: bool,
+    /// It names a file that is run later: a script, or a schedule.
+    pub(crate) script: bool,
 }
 
 /// What a scan found in one command.
@@ -86,7 +99,24 @@ impl<'a> Scan<'a> {
             always_asks: false,
             depth: 0,
             programs: 0,
+            server: None,
         }
+    }
+
+    /// Scans a command that runs on a server.
+    pub(crate) fn run_on_server(mut self, command: &str) -> OnServer {
+        if let Some(server) = &mut self.server {
+            server.script = [".sh", "cron", "/bin/", "rc.local"]
+                .iter()
+                .any(|sign| command.contains(sign));
+        }
+        self.script(command);
+        self.glued_lines();
+        // Whatever was left out there could be anything.
+        if self.programs > MAX_PROGRAMS {
+            self.risk(ServerRisk::Unreadable);
+        }
+        self.server.take().unwrap_or_default()
     }
 
     /// What the command does: its warnings, the folder the shell is in
@@ -186,12 +216,21 @@ impl<'a> Scan<'a> {
         if self.elsewhere && warning == CommandWarning::OutsideProject {
             return;
         }
+        match warning {
+            CommandWarning::DeletesFiles => self.risk(ServerRisk::DeletesData),
+            CommandWarning::RunsDownload | CommandWarning::Unclear => {
+                self.risk(ServerRisk::Unreadable);
+            }
+            CommandWarning::SendsData => self.risk(ServerRisk::SendsData),
+            _ => {}
+        }
         self.found.insert(warning);
     }
 
     /// Scans shell code.
     pub(crate) fn script(&mut self, source: &str) {
         if self.depth >= MAX_DEPTH {
+            self.risk(ServerRisk::Unreadable);
             return;
         }
         let mut parser = Parser::new();
@@ -211,6 +250,9 @@ impl<'a> Scan<'a> {
         let Some(tree) = parser.parse(&ascii, None) else {
             return;
         };
+        if self.server.is_some() && tree.root_node().has_error() {
+            self.risk(ServerRisk::Unreadable);
+        }
         if unclear::is_unclear(tree.root_node(), source, self.in_glued) {
             self.unclear();
         }
@@ -259,6 +301,13 @@ impl<'a> Scan<'a> {
             "file_redirect" => self.redirect(node, source),
             "redirected_statement" => self.redirected(node, source),
             "heredoc_redirect" => {
+                let body = children(node)
+                    .into_iter()
+                    .find(|child| child.kind() == "heredoc_body")
+                    .map(|body| text(body, source));
+                if let Some(body) = body {
+                    self.server_script(body);
+                }
                 // `cat <<EOF | sh`: the rest of the line is in here.
                 let body = children(node)
                     .into_iter()
@@ -297,6 +346,7 @@ impl<'a> Scan<'a> {
     pub(crate) fn command(&mut self, words: &[Word]) {
         self.programs += 1;
         if self.depth > MAX_DEPTH || self.programs > MAX_PROGRAMS {
+            self.risk(ServerRisk::Unreadable);
             return;
         }
         let command = stripped(words);
@@ -304,6 +354,10 @@ impl<'a> Scan<'a> {
             self.warn(CommandWarning::AdminRights);
         }
         let Some((name, args)) = command.words.split_first() else {
+            // `env` alone prints every variable.
+            if words.iter().any(|word| program(word) == "env") {
+                self.risk(ServerRisk::Secrets);
+            }
             return;
         };
         if command.split {
@@ -315,9 +369,9 @@ impl<'a> Scan<'a> {
         if name.downloaded || (name.text.contains('/') && self.was_downloaded(name)) {
             self.warn(CommandWarning::RunsDownload);
         }
-        let name = program(name);
         self.depth += 1;
-        self.rules(name, args, command.fed);
+        self.server_rules(name, args, command.fed);
+        self.rules(program(name), args, command.fed);
         self.depth -= 1;
     }
 
@@ -418,6 +472,9 @@ impl<'a> Scan<'a> {
             self.warn(CommandWarning::SendsData);
         } else if destination.kind() != "process_substitution" {
             self.path(&file);
+            if text(node, source).contains('>') {
+                self.server_writes(&file);
+            }
         }
     }
 

@@ -17,6 +17,7 @@ mod place;
 mod reads;
 mod rules;
 mod scan;
+mod server;
 mod split;
 mod ssh;
 mod unclear;
@@ -25,6 +26,7 @@ mod words;
 use aitvaras_model::CommandWarning;
 pub use place::Place;
 pub use reads::{is_read, is_read_args};
+pub use server::{ServerCommand, ServerRisk, on_server};
 
 /// The longest command looked at. Longer ones are judged by their start.
 pub const MAX_COMMAND: usize = 64 * 1024;

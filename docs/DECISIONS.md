@@ -970,7 +970,8 @@ command comes with something they can judge.
   sandbox blocks Apple Events, LaunchServices and launchd jobs. An agent
   that needs those uses Aitvaras's tools through the gateway, with their
   approvals.
-- **Leaving it is visible.** An agent can ask to run one command outside
+- **Leaving it is visible.** On a server the user approved for the chat, Aitvaras
+  runs an agent's commands itself (D39). For anything else an agent can ask to run one command outside
   the sandbox (`run_outside_sandbox`): that always shows a card with its
   warnings (D30), in every mode, Full access included, can't be granted
   for later, and is logged. Full access turns the sandbox off for a whole
@@ -1020,7 +1021,8 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   files, CI workflows, CLI settings in subfolders).
 - **What it reviews in Auto:** shell commands that aren't known reads (the
   parser in `aitvaras-commands` knows `ls`, `grep`, `git status` and the
-  like, and Aitvaras answers those itself, D14), the gateway's git tools (D31), and other changes through the
+  like, and Aitvaras answers those itself, D14), the gateway's git tools (D31), changes on
+  a server the user approved for the chat (D39), and other changes through the
   gateway and MCP tools. Reads and edits in the project don't wait for
   it.
 - **Web research runs without it.** Searches and visits to ordinary web
@@ -1574,3 +1576,24 @@ the project's remote (D31, "Git that needs more than the sandbox").
   Never a force push, nor one to the default or a protected branch.
 - Changing it is security-relevant (AGENTS.md).
   → [features/agents.md](features/agents.md), "GitHub and the remote"
+
+### D39: One yes for an area, not for every command 🔍
+In Auto most cards were for single commands on the user's own servers, almost none was
+denied, and that drives people to Full access. A card should be rare, worth denying
+and understandable. So the user approves a place once per chat instead.
+- **An area is a place Aitvaras can hold a chat to by itself.** The agent says what to do
+  there and Aitvaras does it. It never rests on what the agent calls a step. Servers over SSH are the first.
+- **One card per server and chat:** Don't allow, Only look, or Look and change. It lasts
+  until the user ends it or the chat is archived, and no other chat gets it.
+- **With the user's own `ssh`, settings and key agent (D13),** and bound to the server's
+  host key. An unknown or changed key is refused, never accepted by a click.
+- **After the yes:** looking runs. In Auto the reviewer decides about changes (D33); in Ask,
+  without a reviewer and in a chat whose task an agent wrote, each change is a card.
+  Full access asks nothing.
+- **A fixed list always asks below Full access,** whatever the reviewer says: deleting data, wiping disks,
+  restarting, security settings, reading passwords and keys, sending data away, going on to
+  another machine, and commands Aitvaras can't read to the end.
+- **Every step is a line in the chat and in the activity log,** also one that only looks.
+- `run_outside_sandbox` (D31) doesn't change.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/areas.md](features/areas.md)
