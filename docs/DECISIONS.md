@@ -649,7 +649,7 @@ command comes with something they can judge.
 
   | Launch | Writes | Network besides the provider |
   |---|---|---|
-  | Ask, Auto, Plan; Full access in a chat Aitvaras started, in a subchat (D34) or with Pi | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
+  | Ask, Auto, Plan; Full access in a chat Aitvaras started, in a subchat (D34) or with Pi | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project; single ports of this device for one command (below) |
   | The Aitvaras chat (Lockdown), background jobs | the CLI's own home, the temp folder | none |
   | Full access in a chat the user started, not in a subchat; with Pi only after a separate choice | no sandbox | everything |
 
@@ -704,9 +704,32 @@ command comes with something they can judge.
       macOS such a command's `curl` gets the system's certificate
       authorities as a file, because the service it would ask isn't
       reachable from the sandbox.
-  - **Localhost:** the machine's own TCP ports, for dev servers, local
-    databases and tests that start them; Aitvaras's own sockets and the
-    model servers it knows stay closed.
+  - **Localhost:** closed, also for the agent's own commands. A command that
+    needs ports gets them from a tool of Aitvaras's (`run_with_ports`): the
+    agent names the command and its ports, or asks for free ones, and
+    Aitvaras runs it in the launch's sandbox plus exactly those, to listen
+    and to connect. Nothing is reserved ahead.
+    - A port belongs to the command until it ends. Other commands of the
+      same chat may connect to it, other chats never.
+    - Never given: a port something else uses, ports below 1024, and the
+      usual ports of databases and model servers, the user's configured ones
+      included. If another program takes the port after the look, the
+      command is stopped.
+    - The port alone never asks: in Auto the reviewer judges the command, in
+      Ask it is a card.
+    - Servers stay visible in the chat, the user can stop each, and they end
+      with the agent's process. Not in Lockdown or background jobs.
+    - **Limit on macOS:** the system can't keep such a server off the local
+      network; a rule for `localhost` also covers the Mac's own address. The
+      agent is told to use 127.0.0.1, and Aitvaras stops a server that
+      listens on more as soon as it sees it, so for up to some seconds it
+      can be reached from there. Aitvaras sees only the user's own programs
+      once the command runs, so another user's program that takes the port in
+      between isn't noticed.
+    - Postgres doesn't run in the sandbox on macOS: its shared memory could
+      only be opened for all of the user's programs at once.
+    - The tool is on macOS only; Linux follows.
+
     On Linux each launch gets its own network namespace with only
     loopback (Landlock filters ports, not addresses), and the proxy is
     bridged in over an inherited socket pair, as Codex's Linux sandbox does

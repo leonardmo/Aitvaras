@@ -186,6 +186,8 @@ pub struct Live {
     pub open_requests: Vec<OpenRequest>,
     /// Calls through Aitvaras's gateway the Auto reviewer judges (D33).
     pub reviewing_tools: Vec<ToolReview>,
+    /// The servers its agent started that run now (`run_with_ports`, D31).
+    pub servers: Vec<aitvaras_tools::ports::RunningServer>,
     /// Last completed turn's usable CLI report (tokens used, context window).
     pub context: Option<(u64, u64)>,
     /// Tokens per second of the last answer on a local model.
@@ -664,6 +666,9 @@ impl Session {
         if !snapshot.streaming.is_empty() {
             snapshot.thinking.clear();
         }
+        if let Some(tools) = lock(&self.tools).as_ref() {
+            snapshot.servers = tools.connection.registration().servers();
+        }
         snapshot
     }
 
@@ -760,6 +765,13 @@ impl Session {
         if let Some(tools) = lock(&self.tools).as_ref() {
             tools.connection.registration().stop_calls();
         }
+    }
+
+    /// Ends a server its agent started. False when it doesn't run.
+    fn stop_server(&self, id: u64) -> bool {
+        lock(&self.tools)
+            .as_ref()
+            .is_some_and(|tools| tools.connection.registration().stop_server(id))
     }
 
     /// The agent reports that this call of its failed. One that still waits

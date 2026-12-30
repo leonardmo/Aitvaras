@@ -42,6 +42,50 @@ struct ReviewStrip: View {
     }
 }
 
+/// Servers the chat's agent started that run now (D31), above the composer:
+/// they go on after the turn, and the user can stop each.
+struct ServerStrip: View {
+    let servers: [ServerView]
+    let stop: (UInt64) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
+            ForEach(servers, id: \.id) { server in
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    Image(systemName: "server.rack")
+                        .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                    Text(verbatim: server.title)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Text(verbatim: server.command)
+                        .monospaced()
+                        .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(verbatim: Self.time(server, at: context.date))
+                            .monospacedDigit()
+                            .fixedSize()
+                    }
+                    Button("Stop") { stop(server.id) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(AitvarasTokens.Color.Text.link)
+                        .accessibilityLabel("Stop \(server.title)")
+                }
+                .font(.caption)
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Running servers")
+    }
+
+    static func time(_ server: ServerView, at date: Date) -> String {
+        TurnPanelModel.minutes(date.timeIntervalSince(
+            Date(timeIntervalSince1970: Double(server.startedMs) / 1000)))
+    }
+}
+
 /// The messages this Mac keeps for the open chat, where no composer shows
 /// its queue: their text is nowhere else, and they can be deleted.
 struct KeptMessages: View {

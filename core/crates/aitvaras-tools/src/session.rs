@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use aitvaras_model::{RUN_WITH_PORTS_TOOL, RUNNING_SERVERS_TOOL};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     ListToolsResult, PaginatedRequestParams, RequestMetaObject, ServerCapabilities, ServerConfig,
@@ -17,6 +18,7 @@ use crate::launch::{GivenUp, Launch};
 use crate::network::{self, RunWithHosts};
 use crate::outside::{self, RUN_OUTSIDE, Request, RunOutside};
 use crate::own;
+use crate::ports::{self, RunWithPorts};
 use crate::steps::{self, SET_STEPS};
 use crate::title::{self, SET_TITLE};
 use crate::tool::{shorten, with_note};
@@ -182,6 +184,30 @@ impl Session {
             .await
     }
 
+    /// One command with ports of this device (D31), such as a dev server.
+    async fn run_with_ports(
+        &self,
+        arguments: Option<&Map<String, Value>>,
+        cancelled: GivenUp,
+    ) -> CallToolResult {
+        let context = &self.launch.context;
+        let commands = context.commands();
+        let Some(commands) = commands.filter(|_| aitvaras_sandbox::ports::SUPPORTED) else {
+            return CallToolResult::error(vec![ContentBlock::text(
+                "This chat can't open ports for a command.",
+            )]);
+        };
+        let mode = context.state.borrow().mode;
+        let ports = self.gateway.ports(&self.launch);
+        let tool = match RunWithPorts::new(commands, &context.cwd, mode, ports, arguments) {
+            Ok(tool) => Arc::new(tool),
+            Err(message) => return CallToolResult::error(vec![ContentBlock::text(message)]),
+        };
+        let taken = tool.clone();
+        self.run_command(tool, || taken.take_result(), arguments, cancelled)
+            .await
+    }
+
     /// Runs a command's tool through the policy; `result` is what the
     /// command printed, which only the agent gets.
     async fn run_command(
@@ -282,6 +308,10 @@ impl ServerHandler for Session {
         }
         if self.launch.context.commands().is_some() {
             names.push(network::RUN_WITH_HOSTS);
+            if aitvaras_sandbox::ports::SUPPORTED {
+                names.push(RUN_WITH_PORTS_TOOL);
+                names.push(RUNNING_SERVERS_TOOL);
+            }
         }
         ServerConfig::new(
             ServerCapabilities::builder()
@@ -328,6 +358,9 @@ impl ServerHandler for Session {
         }
         if self.launch.context.commands().is_some() {
             tools.push(network::exposed());
+            if aitvaras_sandbox::ports::SUPPORTED {
+                tools.extend(ports::exposed());
+            }
         }
         Ok(ListToolsResult::with_all_items(tools))
     }
@@ -366,6 +399,17 @@ impl ServerHandler for Session {
             network::RUN_WITH_HOSTS => {
                 self.run_with_hosts(request.arguments.as_ref(), cancelled.clone())
                     .await
+            }
+            RUN_WITH_PORTS_TOOL => {
+                self.run_with_ports(request.arguments.as_ref(), cancelled.clone())
+                    .await
+            }
+            RUNNING_SERVERS_TOOL => {
+                let runs = &self.launch.runs;
+                match ports::answer(runs, request.arguments.as_ref()).await {
+                    Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+                    Err(text) => CallToolResult::error(vec![ContentBlock::text(text)]),
+                }
             }
             CALL_TOOL => {
                 let arguments = request.arguments.unwrap_or_default();

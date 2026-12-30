@@ -54,6 +54,8 @@ struct ToolLauncher {
     starting: AtomicUsize,
     /// The Auto reviewer (D33), as the other chat tests have it.
     reviews: common::FakeLauncher,
+    /// Launches get the tools that run commands (D31).
+    commands: std::sync::atomic::AtomicBool,
 }
 
 impl ToolLauncher {
@@ -96,7 +98,15 @@ impl Launcher for ToolLauncher {
         let _slow = self.slow.lock().await;
         let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
         spec.policy = mode.policy();
-        let opened = self.gateway.get().unwrap().open(&spec, kind, chat, None);
+        let commands = self.commands.load(Ordering::SeqCst).then(|| {
+            use aitvaras_agents::sandbox::{Host, for_command};
+            aitvaras_tools::network::Commands {
+                sandbox: for_command(&spec, &Host::default()).unwrap(),
+                env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            }
+        });
+        let gateway = self.gateway.get().unwrap();
+        let opened = gateway.open(&spec, kind, chat, commands);
         let agent = FakeAgent::new();
         let (entry, connection, missing_tools) = match opened {
             Ok((entry, connection)) => (Some(entry), Some(connection), None),
@@ -1200,6 +1210,45 @@ async fn a_stop_ends_a_gateway_call_under_review() {
         t.s.entries().iter().all(|entry| entry.tool == "chat.pause"
             || !matches!(entry.outcome, Outcome::Succeeded { .. }))
     );
+}
+
+/// A server the agent started (D31) shows in its chat, also after the turn
+/// was stopped. The user ends it, which the activity log has as theirs.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_shows_in_its_chat_until_the_user_stops_it() {
+    let t = tools().await;
+    t.launcher.commands.store(true, Ordering::SeqCst);
+    t.launcher.reviews.says(common::Says::Allow);
+    let chat = t.chat(Mode::Auto).await;
+    let other = t.chat(Mode::Auto).await;
+    let client = t.connect(0).await;
+    let input = json!({ "command": "nc -lk 127.0.0.1 $PORT", "server": true, "reason": "r" });
+    let mut request = CallToolRequestParams::new("run_with_ports");
+    request.arguments = input.as_object().cloned();
+    let said = text(&client.peer().call_tool(request).await.unwrap());
+    assert!(said.contains("keeps running"), "{said}");
+    t.s.service.stop(chat).await.unwrap();
+    let servers = t.s.service.live(chat).servers;
+    assert_eq!(servers.len(), 1);
+    assert!(t.s.service.live(other).servers.is_empty());
+    let id = servers[0].id;
+    // Another chat has no such server.
+    assert!(t.s.service.stop_server(other, id).await.is_err());
+    t.s.service.stop_server(chat, id).await.unwrap();
+    t.s.wait_until("the server to end", |s| {
+        s.service.live(chat).servers.is_empty().then_some(())
+    })
+    .await;
+    assert!(std::net::TcpStream::connect(("127.0.0.1", servers[0].ports[0])).is_err());
+    assert!(t.s.service.stop_server(chat, id).await.is_err());
+    let entries = t.s.entries();
+    let stop = entries.iter().find(|entry| {
+        entry.tool == "chat.stop_server" && matches!(entry.outcome, Outcome::Succeeded { .. })
+    });
+    let stop = stop.unwrap();
+    assert_eq!(stop.provenance.trigger, aitvaras_model::Trigger::User);
+    assert_eq!(stop.provenance.chat, Some(chat));
 }
 
 /// In Full access a gateway change runs at once; the reviewer looks

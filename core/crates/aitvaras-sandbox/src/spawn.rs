@@ -92,6 +92,31 @@ impl Child {
     }
 }
 
+/// Whether `pid` is `root` or a living process it started, whatever group,
+/// session or parent that has now. `root` is a [`Child::id`] that hasn't
+/// been reaped. macOS only: false elsewhere.
+pub fn started_by(root: u32, pid: u32) -> bool {
+    #[cfg(target_os = "macos")]
+    return pid == root || platform::responsible_for(pid) == Some(root);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (root, pid);
+        false
+    }
+}
+
+/// Sends SIGKILL to one process, which the caller has just seen to be a
+/// sandboxed command's own.
+#[allow(unsafe_code)]
+pub fn kill_one(pid: u32) {
+    if let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 1) {
+        // SAFETY: `kill` takes plain integers and has no memory effects.
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
+    }
+}
+
 /// Sends SIGKILL to a process group.
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 #[allow(unsafe_code)]
@@ -442,8 +467,7 @@ mod platform {
         kill_group(pid);
     }
 
-    /// The living processes `root` is responsible for, besides itself.
-    fn started_by(root: libc::pid_t) -> Vec<libc::pid_t> {
+    fn responsible() -> Option<Responsible> {
         // SAFETY: looking up a symbol by a NUL-terminated name has no
         // effects; a null result is handled.
         let symbol = unsafe {
@@ -453,12 +477,25 @@ mod platform {
             )
         };
         if symbol.is_null() {
-            return Vec::new();
+            return None;
         }
         // SAFETY: the symbol is libSystem's
         // `pid_t responsibility_get_pid_responsible_for_pid(pid_t)`.
-        let responsible: Responsible =
-            unsafe { std::mem::transmute::<*mut libc::c_void, Responsible>(symbol) };
+        Some(unsafe { std::mem::transmute::<*mut libc::c_void, Responsible>(symbol) })
+    }
+
+    /// The process that answers for `pid`.
+    pub(super) fn responsible_for(pid: u32) -> Option<u32> {
+        let pid = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 1)?;
+        // SAFETY: the function takes and returns a plain integer.
+        u32::try_from(unsafe { responsible()?(pid) }).ok()
+    }
+
+    /// The living processes `root` is responsible for, besides itself.
+    fn started_by(root: libc::pid_t) -> Vec<libc::pid_t> {
+        let Some(responsible) = responsible() else {
+            return Vec::new();
+        };
         let mut pids: Vec<libc::pid_t> = vec![0; 32_768];
         let bytes = c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(0);
         // SAFETY: `pids` is a buffer of `bytes` bytes for the call to fill.

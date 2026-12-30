@@ -111,6 +111,24 @@ pub fn is_run_with_hosts(tool: &str) -> bool {
     own_tool_name(tool) == RUN_WITH_HOSTS_TOOL
 }
 
+/// The gateway's tool that runs one command with ports of this device (D31).
+pub const RUN_WITH_PORTS_TOOL: &str = "run_with_ports";
+
+/// The gateway's tool that lists and stops the servers
+/// [`RUN_WITH_PORTS_TOOL`] started.
+pub const RUNNING_SERVERS_TOOL: &str = "running_servers";
+
+/// Whether an agent's tool call is [`RUN_WITH_PORTS_TOOL`], under whatever
+/// name the agent shows it.
+pub fn is_run_with_ports(tool: &str) -> bool {
+    own_tool_name(tool) == RUN_WITH_PORTS_TOOL
+}
+
+/// Whether it is [`RUNNING_SERVERS_TOOL`].
+pub fn is_running_servers(tool: &str) -> bool {
+    own_tool_name(tool) == RUNNING_SERVERS_TOOL
+}
+
 fn own_tool_name(name: &str) -> &str {
     let name = ["claude.", "codex."]
         .iter()

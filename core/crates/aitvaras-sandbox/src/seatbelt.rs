@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::SandboxError;
-use crate::policy::{Network, Policy};
+use crate::policy::{LocalPort, Network, Policy};
 
 /// The system's Seatbelt launcher. Only this absolute path is used.
 pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
@@ -228,6 +228,18 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
             "(allow network-bind network-inbound (local tcp \"localhost:{port}\"))\n"
         )),
     }
+    // "localhost" here also means this Mac's own network address, and a
+    // server on `0.0.0.0` passes: `ports` has what follows from that.
+    for LocalPort { port, serve } in &policy.ports {
+        text.push_str(&format!(
+            "(allow network-outbound (remote tcp \"localhost:{port}\"))\n"
+        ));
+        if *serve {
+            text.push_str(&format!(
+                "(allow network-bind network-inbound (local tcp \"localhost:{port}\"))\n"
+            ));
+        }
+    }
     if policy.gpu {
         // What Metal needs to compute: the GPU itself and the compiler for
         // its programs.
@@ -339,6 +351,20 @@ mod tests {
         assert!(!text.contains("remote tcp"));
         assert!(text.contains("(deny default)"));
         assert!(!text.contains("network-bind") && !text.contains("AGXDevice"));
+    }
+
+    #[test]
+    fn only_a_serving_command_may_listen() {
+        let mut policy = Policy::new();
+        policy.ports = [(3000, true), (3001, false)]
+            .map(|(port, serve)| LocalPort { port, serve })
+            .to_vec();
+        let (text, _) = profile(&policy).unwrap();
+        for port in [3000, 3001] {
+            assert!(text.contains(&format!("(remote tcp \"localhost:{port}\")")));
+        }
+        assert!(text.contains("(local tcp \"localhost:3000\")"));
+        assert!(!text.contains("(local tcp \"localhost:3001\")"));
     }
 
     #[test]

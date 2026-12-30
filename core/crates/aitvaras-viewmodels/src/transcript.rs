@@ -481,6 +481,10 @@ pub struct TranscriptLive {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub reviewing: Vec<ToolReviewView>,
+    /// Servers its agent started that run now (D31), oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub servers: Vec<ServerView>,
     /// A switch to another agent waits for the next message (#282): what
     /// it will catch up on, and the over-budget card while a message
     /// waits for it.
@@ -573,6 +577,37 @@ impl HandoverView {
                 summarizing: card.summarizing,
                 failed: card.failed,
             }),
+        }
+    }
+}
+
+/// A server the chat's agent started (`run_with_ports`, D31).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ServerView {
+    /// For [`crate::TurnAction::StopServer`].
+    pub id: u64,
+    /// "Server on port 3000".
+    pub title: String,
+    pub command: String,
+    pub started_ms: u64,
+}
+
+impl From<&aitvaras_tools::ports::RunningServer> for ServerView {
+    fn from(server: &aitvaras_tools::ports::RunningServer) -> Self {
+        let ports: Vec<String> = server.ports.iter().map(u16::to_string).collect();
+        let word = if ports.len() == 1 { "port" } else { "ports" };
+        Self {
+            id: server.id,
+            title: format!("Server on {word} {}", ports.join(", ")),
+            command: (server.command.split_whitespace())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(200)
+                .collect(),
+            started_ms: server.started_ms,
         }
     }
 }
@@ -1537,6 +1572,7 @@ impl Screen for TranscriptScreen {
                 stop,
                 next_wakeup_ms,
                 reviewing: ToolReviewView::from_live(&live),
+                servers: live.servers.iter().map(ServerView::from).collect(),
                 handover: None,
                 sessions: Vec::new(),
                 quiet_since_ms: stuck

@@ -73,6 +73,8 @@ pub(crate) struct Inner {
     shutdown: CancellationToken,
     /// Aitvaras's own tools, in the order they were added.
     own: Mutex<Vec<Arc<dyn AitvarasTool>>>,
+    /// The ports that some launch's command has.
+    taken: crate::ports::Taken,
 }
 
 /// Why a tool can't be called now.
@@ -148,6 +150,7 @@ impl Gateway {
             retired: Mutex::new(HashMap::new()),
             shutdown: CancellationToken::new(),
             own: Mutex::new(Vec::new()),
+            taken: crate::ports::Taken::default(),
         });
         tokio::spawn(watch_upstreams(Arc::downgrade(&inner), upstream_changes));
         let weak = Arc::downgrade(&inner);
@@ -728,6 +731,17 @@ impl Inner {
             Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Aitvaras couldn't run this tool: {error}"
             ))]),
+        }
+    }
+
+    /// What a launch's commands get their ports from.
+    pub(crate) fn ports(&self, launch: &Launch) -> crate::ports::Ports {
+        crate::ports::Ports {
+            taken: self.taken.clone(),
+            runs: launch.runs.clone(),
+            store: self.store.clone(),
+            ended: launch.ended.clone(),
+            chat: launch.context.chat,
         }
     }
 

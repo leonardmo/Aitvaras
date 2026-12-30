@@ -151,8 +151,8 @@ pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
     AttachmentKind, AttachmentView, BackendSessionView, ContextGauge, HandoverCardView,
     HandoverView, MarkerTone, QuestionOptionView, QuestionView, ReviewStage, ReviewingView,
-    StreamChange, Streaming, ToolReviewView, ToolRowState, TranscriptItem, TranscriptListener,
-    TranscriptLive, TranscriptPatch, TranscriptRow,
+    ServerView, StreamChange, Streaming, ToolReviewView, ToolRowState, TranscriptItem,
+    TranscriptListener, TranscriptLive, TranscriptPatch, TranscriptRow,
 };
 pub use turn_activity::{
     ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, StuckKind, TurnActivity,

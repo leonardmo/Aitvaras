@@ -26,6 +26,7 @@ pub mod linux;
 pub mod locked;
 pub mod placeholder;
 mod policy;
+pub mod ports;
 #[cfg(feature = "testing")]
 pub mod probe;
 pub mod proxy;
@@ -48,7 +49,9 @@ pub const VERSION: &str = match option_env!("AITVARASD_VERSION") {
 
 pub use real::{real_or_later, real_path};
 
-pub use policy::{Missing, Network, Placeholder, Policy, container_mode, container_mode_in};
+pub use policy::{
+    LocalPort, Missing, Network, Placeholder, Policy, container_mode, container_mode_in,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {
@@ -69,6 +72,11 @@ pub fn wrap(
     program: &Path,
     args: &[String],
 ) -> Result<(PathBuf, Vec<String>), SandboxError> {
+    if !policy.ports.is_empty() && !ports::SUPPORTED {
+        return Err(SandboxError::Policy(
+            "this system can't open single ports for a command".into(),
+        ));
+    }
     platform_wrap(policy, program, args)
 }
 

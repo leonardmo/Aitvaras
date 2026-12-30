@@ -234,15 +234,25 @@ private fun LeavesWithKeyboard(focused: Boolean) {
     }
 }
 
+/** A server the agent started that runs now, with the time so far. */
+@Composable
+internal fun ServerLine(server: ServerView, stop: () -> Unit) {
+    val time = clock(secondsNow(true) - server.startedMs.toLong())
+    QuietLine(R.drawable.sym_dns, "${server.title}  $time  ${server.command}") {
+        LineButton("Stop", Modifier.semantics { contentDescription = "Stop ${server.title}" }, stop)
+    }
+}
+
 /** What waits or stands still in this chat, above the field. */
 @Composable
 private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
     val live = chat.transcript.live ?: return
     fun turn(action: TurnAction) = session.act { device.core.turnAction(chat.id, action) }
     val handover = live.handover?.takeIf { it.card == null }
-    if (live.reviewing.isEmpty() && live.queue.isEmpty() && live.stop == null && !live.automationPaused && handover == null) return
+    if (live.reviewing.isEmpty() && live.servers.isEmpty() && live.queue.isEmpty() && live.stop == null && !live.automationPaused && handover == null) return
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
+        for (one in live.servers) ServerLine(one) { turn(TurnAction.StopServer(one.id)) }
         if (live.queue.isNotEmpty()) Queue(
             live.queue, live.queuePaused, ::turn, working = chat.turnSend != null,
             // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.

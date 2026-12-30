@@ -1185,7 +1185,10 @@ fn kind(tool: &str) -> ActivityKind {
     if aitvaras_model::is_open_page(tool) || aitvaras_model::is_web_search(tool) {
         return ActivityKind::Web;
     }
-    if aitvaras_model::is_run_with_hosts(tool) {
+    if aitvaras_model::is_run_with_hosts(tool)
+        || aitvaras_model::is_run_with_ports(tool)
+        || aitvaras_model::is_running_servers(tool)
+    {
         return ActivityKind::Terminal;
     }
     match tool.to_ascii_lowercase().as_str() {

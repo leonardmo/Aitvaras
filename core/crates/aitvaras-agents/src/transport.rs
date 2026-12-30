@@ -229,6 +229,12 @@ impl Prepared {
                 }
                 proxy = Some(started);
             }
+            // The proxy leads to no port of this device.
+            if !policy.ports.is_empty() {
+                for key in ["NO_PROXY", "no_proxy"] {
+                    env.push((key.to_owned(), "localhost,127.0.0.1,::1".to_owned()));
+                }
+            }
             if let (Some(pi), Some(gate)) = (&spec.pi, &gate) {
                 let gate = gate.path().canonicalize().map_err(TransportError::Spawn)?;
                 let port = proxy.as_ref().map(Proxy::port);

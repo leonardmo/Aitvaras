@@ -813,6 +813,11 @@ struct Composer: View {
             if let reviews = live?.reviewing, !reviews.isEmpty {
                 ReviewStrip(reviews: reviews)
             }
+            if let servers = live?.servers, !servers.isEmpty {
+                ServerStrip(servers: servers) { id in
+                    Task { await session.turn(.stopServer(id: id)) }
+                }
+            }
             if let queue = live?.queue, !queue.isEmpty {
                 QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false, working: isWorking,
                     edit: queueEdit)

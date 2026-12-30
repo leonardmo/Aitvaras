@@ -1111,6 +1111,9 @@ impl CliLauncher {
                     .into_iter()
                     .flatten()
                 {
+                    if aitvaras_sandbox::ports::SUPPORTED {
+                        text.push_str(PORTS);
+                    }
                     text.push_str(HOSTS);
                     if !spec.web {
                         text.push_str(HOSTS_WITHOUT_WEB);
@@ -1283,6 +1286,12 @@ pub const HOSTS: &str = "\n\n\
 Your shell commands reach only GitHub and the package registries. If a command needs another \
 host (a download, an API), call the aitvaras MCP server's tool run_with_hosts with the command \
 and its hosts instead of running it yourself.";
+
+/// How a command gets a port of this device (D31), where the tool for it is.
+pub const PORTS: &str = "\n\n\
+Your shell commands can't open or reach a port of this computer. To start a dev server, run tests \
+that start one, or connect to it, call the aitvaras MCP server's tool run_with_ports with the \
+command. The server must listen on 127.0.0.1 only.";
 
 /// Adds [`SETUP`] or [`SETUP_WITHOUT_TOOLS`]. A resumed Codex thread may
 /// keep the instructions it started with, the other one of the two among
@@ -1863,6 +1872,8 @@ done
             // How to reach another host, only with the tool for it.
             let hosts = args.contains(HOSTS.trim());
             assert_eq!(hosts, note == Some(SETUP), "{args}");
+            let ports = args.contains(PORTS.trim());
+            assert_eq!(ports, hosts && cfg!(target_os = "macos"), "{args}");
             assert!(!args.contains(HOSTS_WITHOUT_WEB.trim()), "{args}");
             let not_pages = args.contains(HOSTS_NOT_PAGES.trim());
             assert_eq!(not_pages, note == Some(SETUP), "{args}");
