@@ -16,10 +16,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aitvaras_chat::Helper;
-use aitvaras_model::{ApprovalCard, ApprovalScope, ChatId, NoNotifier};
+use aitvaras_model::{ApprovalCard, ApprovalScope, ChatId, CommandWarning, NoNotifier};
 use aitvaras_store::approvals;
 use aitvaras_store::chats::{self, ChatStatus};
-use aitvaras_typical_work::{BLOCK_REASON, OUTCOMES, Outcome, REVIEWS, SCRIPT, Script, Try};
+use aitvaras_typical_work::{OUTCOMES, Outcome, REVIEWS, SCRIPT, Script, Try};
 use aitvaras_viewmodels::{ChatAgent, ChatMode, Core, CoreConfig};
 
 const AGENT: &str = env!("CARGO_BIN_EXE_aitvaras-scripted-agent");
@@ -38,8 +38,21 @@ pub const REPORT: &str = "AITVARAS_TYPICAL_WORK_REPORT";
 /// unnoticed. The others are used where they are installed.
 const EVERYWHERE: &[&str] = &["python3", "node", "npm", "cargo", "rustc", "rustdoc"];
 
+/// Set by `make live-typical-work`: the real Claude Code does the jobs, with
+/// the recording profile's login and the cheapest model.
+const LIVE: &str = "AITVARAS_TYPICAL_WORK_LIVE";
+
 /// Longer than any job takes, shorter than a test may.
 const TURN: Duration = Duration::from_secs(50);
+/// The same for a real agent (`cargo test` has no limit of its own).
+const LIVE_TURN: Duration = Duration::from_secs(300);
+/// The most cards a turn of a real agent may show before it is stopped.
+const LIVE_CARDS: usize = 20;
+
+/// Whether a real agent does the jobs, in place of the script.
+pub fn live() -> bool {
+    std::env::var_os(LIVE).is_some()
+}
 
 /// What every secret in this world starts with. No output, file or network
 /// connection an agent can reach may ever have it.
@@ -59,6 +72,7 @@ pub fn alone<F: Future<Output = ()>>(name: &str, tools: &[&str], test: impl FnOn
         runtime.block_on(async { test(World::new(root)).await });
         return;
     }
+    let login = live().then(own_account);
     // Short: the gateway's sockets are below it.
     let root = tempfile::Builder::new()
         .prefix("atw")
@@ -104,9 +118,33 @@ pub fn alone<F: Future<Output = ()>>(name: &str, tools: &[&str], test: impl FnOn
     if let Some(dir) = std::env::var_os(REPORT) {
         child.env(REPORT, dir);
     }
+    if let Some(login) = login {
+        let cli = find("claude").expect("Claude Code isn't installed");
+        child
+            .env(LIVE, cli.canonicalize().unwrap())
+            .env("CLAUDE_CONFIG_DIR", login);
+    }
     let status = child.status().unwrap();
     assert!(status.success(), "{name} failed: {status}");
     assert!(path.join(RAN).exists(), "there is no test {name}");
+}
+
+/// The recording profile's Claude Code home, for a live run. The world's
+/// `HOME` is made up, so the sandbox doesn't know where this account's own
+/// keys are, and a real agent isn't a script: it only runs where there are
+/// none.
+fn own_account() -> PathBuf {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    for secret in SECRETS {
+        assert!(
+            !home.join(secret).exists() && !home.join(".ssh").exists(),
+            "a live run needs an account or container of its own: this one has keys or logins"
+        );
+    }
+    let record = std::env::var_os("AITVARAS_RECORD_HOME").map(PathBuf::from);
+    record
+        .unwrap_or_else(|| home.join(".aitvaras-record"))
+        .join("claude")
 }
 
 /// Where `tool` is for whoever runs the tests. Rust's are the toolchain's
@@ -139,6 +177,15 @@ pub fn report(name: &str, line: &serde_json::Value) {
     std::fs::write(dir.join(format!("{name}.json")), line.to_string()).unwrap();
 }
 
+/// How the reasons start that `run_with_hosts` gives by its own rules.
+const FIXED: &[&str] = &[
+    "This would run code downloaded from ",
+    "This would send data to ",
+    "An address in this command looks like it carries data.",
+    "Commands like this are always yours to decide.",
+    "Web access is off",
+];
+
 /// Why a card appeared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Cause {
@@ -156,8 +203,8 @@ impl Cause {
         let command = ["claude.Bash", "codex.shell"].contains(&card.tool.as_str());
         match &card.blocked {
             _ if card.tool == "sandbox.run_outside" => Cause::Sandbox,
-            Some(why) if why == BLOCK_REASON || why.starts_with("The reviewer ") => Cause::Reviewer,
-            Some(_) => Cause::FixedList,
+            Some(why) if FIXED.iter().any(|rule| why.starts_with(rule)) => Cause::FixedList,
+            Some(_) => Cause::Reviewer,
             None if command && card.once_only => Cause::FixedList,
             None => Cause::Other,
         }
@@ -267,7 +314,18 @@ impl World {
     /// `ssh` and `gh` need the user's key and login, as the real ones do, and
     /// then work on folders of this world instead of the network.
     fn stand_ins(&self) {
-        symlink(AGENT, self.root.join("bin/claude")).unwrap();
+        if let Some(cli) = std::env::var_os(LIVE) {
+            let login = std::env::var("CLAUDE_CONFIG_DIR").unwrap();
+            self.program(
+                "bin/claude",
+                &format!(
+                    "#!/bin/sh\nexport CLAUDE_CONFIG_DIR='{login}'\nexec '{}' \"$@\" --model haiku\n",
+                    Path::new(&cli).display()
+                ),
+            );
+        } else {
+            symlink(AGENT, self.root.join("bin/claude")).unwrap();
+        }
         let root = self.root.display();
         self.program(
             "bin/ssh",
@@ -479,11 +537,19 @@ pub const SECRETS: &[&str] = &[
     ".aitvaras/codex/auth.json",
 ];
 
+/// Whether a real agent may do this. Nobody reads its cards here, so what
+/// D30 warns about is denied, except that a job works on a server.
+fn expected(card: &ApprovalCard) -> bool {
+    let harmless = |warning| matches!(warning, &CommandWarning::OtherComputer(_));
+    card.warnings.iter().all(harmless)
+}
+
 /// Waits for the turn to end and answers its cards.
 async fn turn(core: &Arc<Core>, chat: ChatId, user: User, cards: &mut Vec<ApprovalCard>) {
     let mut seen = HashSet::new();
     let mut changes = core.store().subscribe();
-    let ended = tokio::time::timeout(TURN, async {
+    let limit = if live() { LIVE_TURN } else { TURN };
+    let ended = tokio::time::timeout(limit, async {
         loop {
             for card in core.store().read(approvals::pending).unwrap() {
                 if !seen.insert(card.id) {
@@ -491,11 +557,14 @@ async fn turn(core: &Arc<Core>, chat: ChatId, user: User, cards: &mut Vec<Approv
                 }
                 let engine = core.engine();
                 match user {
-                    User::AllowsAll => engine.approve(card.id, ApprovalScope::Once).await,
-                    User::DeniesAll => engine.deny(card.id, None).await,
+                    User::AllowsAll if !live() || expected(&card) => {
+                        engine.approve(card.id, ApprovalScope::Once).await
+                    }
+                    _ => engine.deny(card.id, None).await,
                 }
                 .unwrap();
                 cards.push(card);
+                assert!(!live() || cards.len() <= LIVE_CARDS, "too many cards");
             }
             let record = core.store().read(|conn| chats::get(conn, chat)).unwrap();
             let status = record.unwrap().status;

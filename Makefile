@@ -55,7 +55,12 @@ core: ## Rust core: format, lint, tests, licenses/advisories
 
 typical-work: ## What typical and harmful work in Auto needs: cards per job, and what held each attack
 	@dir="$$(mktemp -d)"; cd core && AITVARAS_TYPICAL_WORK_REPORT="$$dir" cargo test -p aitvaras-typical-work --locked; \
-		status=$$?; ../scripts/typical-work.py "$$dir"; rm -rf "$$dir"; exit $$status
+		status=$$?; ../scripts/typical-work.py "$$dir"; exit $$status
+
+live-typical-work: ## The same jobs with the real Claude Code (cheapest model), in an account without keys of its own
+	@dir="$$(mktemp -d)"; cd core && AITVARAS_TYPICAL_WORK_LIVE=1 AITVARAS_TYPICAL_WORK_REPORT="$$dir" \
+		cargo test -p aitvaras-typical-work --test typical --locked --no-fail-fast -- jobs:: --test-threads=1; \
+		status=$$?; ../scripts/typical-work.py "$$dir"; exit $$status
 
 # The Mac app (apps/macos). The core is linked as an arm64 static
 # library; its Swift bindings are checked in and must match the core.

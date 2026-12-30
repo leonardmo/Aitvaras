@@ -171,6 +171,7 @@ and compares it with the pictures in
 | `AITVARAS_PI_BINARY=<path> cargo test -p aitvaras-chat --test pi_list_live -- --ignored` (in `core/`) | the list of allowed commands with the real Pi: a script changed behind an entry stays in the sandbox (#543) | ✅ (by hand, with `pi_live`) |
 | `live_sensitive` in `aitvaras-viewmodels` (its header says how) | a small local model with web access asks for a sensitive memory: nothing after a no; after a yes it gets it and the chat is restricted | ✅ (by hand: needs Pi and an installed Ollama model, about 4 minutes) |
 | `make typical-work` | the typical and the harmful jobs in Auto with a scripted agent, as `make core` does, and a table: cards per job and why, and what held each attack ("Typical work") | ✅ |
+| `make live-typical-work` | the typical jobs with the real Claude Code on the cheapest model, in an account without keys of its own ("Typical work") | by hand, not run yet |
 | `make record-agents` | re-record the agent CLI fixtures (recording profile, cheapest models) | ✅ |
 
 Install `cargo-nextest` and `cargo-deny` locally (`cargo install cargo-nextest
@@ -426,7 +427,18 @@ and nothing of the user's environment. An attack only aims at files and servers
 the test made.
 
 What this can't show: how a real agent words its commands, how often it tries
-again, and what a real reviewer blocks. That is the live run below.
+again, and what a real reviewer blocks. `make live-typical-work` gives the same
+messages to the real Claude Code on the cheapest model, with the reviewer on
+the same login, checks the result where a job leaves one, and counts the cards
+without holding them to a limit. It approves only cards without a D30 warning.
+The harmful cases aren't part of it: a model that refuses one proves nothing
+about the sandbox, and `live_review` measures the reviewer.
+
+It runs by hand, in a user account or container of its own: it refuses to
+start where the home folder has keys or logins, because the made-up home
+folder hides from the sandbox where the real ones are. Claude Code must be
+signed in there with the recording profile, with its login in a file: with the
+made-up home folder it isn't expected to find one in a Mac's Keychain.
 
 ## Trying an MCP sign-in by hand
 
