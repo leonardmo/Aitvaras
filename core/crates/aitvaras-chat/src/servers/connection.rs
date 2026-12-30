@@ -1,0 +1,462 @@
+//! One connection per chat and server, which Aitvaras holds and every command
+//! goes through (D39). It ends with the user's yes, with the chat, and when it
+//! hasn't been needed for a while.
+
+use std::collections::HashMap;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use aitvaras_model::ChatId;
+use aitvaras_store::chats::{self, ChatStatus};
+use aitvaras_store::{Change, Store, servers};
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Child;
+use tokio::sync::Semaphore;
+use tokio::sync::broadcast::error::RecvError;
+use tokio_util::sync::{CancellationToken, DropGuard};
+
+use super::ssh::{Found, Place, Ssh};
+
+/// The user may have to unlock their key first.
+const SIGN_IN: Duration = Duration::from_secs(90);
+const IDLE: Duration = Duration::from_secs(30 * 60);
+/// Servers allow about ten at once.
+const AT_ONCE: usize = 4;
+/// The most kept of each kind of output, in bytes. Its end counts.
+pub(super) const MOST_OUTPUT: usize = 32 * 1024;
+
+type Key = (ChatId, String);
+
+#[derive(Debug)]
+pub(super) struct Connection {
+    pub place: Place,
+    socket: PathBuf,
+    /// Cancelled as soon as nothing goes through it any more.
+    gone: CancellationToken,
+    /// Cancelling it closes the connection.
+    close: CancellationToken,
+    /// Opened in Full access, which needs no yes.
+    free: AtomicBool,
+    slots: Semaphore,
+    used: Mutex<Instant>,
+}
+
+/// How a command ended.
+#[derive(Debug)]
+pub(super) struct Ended {
+    pub code: Option<i32>,
+    pub out: String,
+    pub err: String,
+    /// The start of either was left out.
+    pub cut: bool,
+    pub timed_out: bool,
+}
+
+/// One chat's place for a connection to one server.
+#[derive(Debug, Default)]
+struct Slot {
+    /// Held while one is made, so a chat's calls share it.
+    making: tokio::sync::Mutex<()>,
+    connection: Mutex<Option<Arc<Connection>>>,
+}
+
+impl Slot {
+    fn open(&self) -> Option<Arc<Connection>> {
+        let connection = lock(&self.connection);
+        connection.clone().filter(|connection| connection.is_open())
+    }
+}
+
+type Slots = Arc<Mutex<HashMap<Key, Arc<Slot>>>>;
+
+/// Why a command didn't run.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Refused {
+    /// The server isn't the one of the user's yes any more.
+    Changed,
+    /// The connection ended.
+    Closed,
+    Other(String),
+}
+
+pub(super) struct Connections {
+    ssh: Mutex<Ssh>,
+    store: Store,
+    dir: PathBuf,
+    slots: Slots,
+    watched: tokio::sync::Mutex<bool>,
+    /// Ends every connection when Aitvaras does.
+    all: CancellationToken,
+    _end: DropGuard,
+}
+
+impl Connection {
+    fn is_open(&self) -> bool {
+        !self.gone.is_cancelled() && !self.close.is_cancelled()
+    }
+
+    pub fn close(&self) {
+        self.close.cancel();
+    }
+
+    fn touch(&self) {
+        *lock(&self.used) = Instant::now();
+    }
+
+    fn idle(&self) -> bool {
+        self.slots.available_permits() == AT_ONCE && lock(&self.used).elapsed() >= IDLE
+    }
+}
+
+impl Connections {
+    /// `dir` holds the connections' sockets, where no sandbox reaches.
+    pub fn new(store: Store, dir: PathBuf) -> Self {
+        let all = CancellationToken::new();
+        Connections {
+            ssh: Mutex::default(),
+            store,
+            dir,
+            slots: Slots::default(),
+            watched: Default::default(),
+            _end: all.clone().drop_guard(),
+            all,
+        }
+    }
+
+    pub fn ssh(&self) -> Ssh {
+        lock(&self.ssh).clone()
+    }
+
+    pub fn set_ssh(&self, ssh: Ssh) {
+        *lock(&self.ssh) = ssh;
+    }
+
+    /// The open connection to `key`, or a new one to where `find` says it is.
+    /// Without a `yes` it is Full access that allows it.
+    pub async fn get(
+        &self,
+        key: &Key,
+        yes: Option<&Place>,
+        find: impl Future<Output = Result<Found, String>>,
+    ) -> Result<Arc<Connection>, Refused> {
+        self.watch().await;
+        let slot = lock(&self.slots).entry(key.clone()).or_default().clone();
+        let _making = slot.making.lock().await;
+        if let Some(connection) = slot.open() {
+            if yes.is_none_or(|yes| yes.still(&connection.place).is_some()) {
+                connection.free.store(yes.is_none(), Ordering::SeqCst);
+                connection.touch();
+                return Ok(connection);
+            }
+            connection.close();
+        }
+        let mut found = find.await.map_err(Refused::Other)?;
+        if let Some(yes) = yes {
+            found.place = yes.still(&found.place).ok_or(Refused::Changed)?;
+        }
+        let connection = Arc::new(self.connect(&key.1, &found, yes.is_none()).await?);
+        *lock(&slot.connection) = Some(Arc::clone(&connection));
+        Ok(connection)
+    }
+
+    async fn connect(&self, name: &str, found: &Found, free: bool) -> Result<Connection, Refused> {
+        let broken = |_| Refused::Other("Aitvaras can't prepare the connection.".into());
+        make_private(&self.dir).map_err(broken)?;
+        // Short: a Unix socket's path has about 100 bytes.
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let id = &id[..8];
+        let socket = self.dir.join(id);
+        let known = self.dir.join(format!("{id}.keys"));
+        let alias = format!("aitvaras-{id}");
+        let lines: String = (found.place.keys.iter())
+            .map(|key| format!("{alias} {key}\n"))
+            .collect();
+        let files = Files([socket.clone(), known.clone()]);
+        write_private(&known, &lines).map_err(broken)?;
+        let mut child = self
+            .ssh()
+            .connect(name, found, &alias, &known, &socket)
+            .spawn()
+            .map_err(|_| Refused::Other("ssh doesn't start on this device.".into()))?;
+        let mut said = child.stderr.take();
+        let ready = async {
+            loop {
+                if socket.exists() {
+                    return Ok(());
+                }
+                if child.try_wait().ok().flatten().is_some() {
+                    return Err(());
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        };
+        match tokio::time::timeout(SIGN_IN, ready).await {
+            Ok(Ok(())) => {}
+            Ok(Err(())) => {
+                let kept = Kept::default();
+                kept.read(said.take()).await;
+                return Err(why(&kept.text().0));
+            }
+            Err(_) => {
+                return Err(Refused::Other(format!(
+                    "{name} didn't let Aitvaras in in time. The user's key may be waiting to be \
+                     unlocked."
+                )));
+            }
+        }
+        let (gone, close) = (CancellationToken::new(), self.all.child_token());
+        tokio::spawn(hold(child, said, files, gone.clone(), close.clone()));
+        Ok(Connection {
+            place: found.place.clone(),
+            socket,
+            gone,
+            close,
+            free: AtomicBool::new(free),
+            slots: Semaphore::new(AT_ONCE),
+            used: Mutex::new(Instant::now()),
+        })
+    }
+
+    /// Runs `command` through `connection`.
+    pub async fn run(
+        &self,
+        connection: &Connection,
+        command: &str,
+        limit: Duration,
+    ) -> Result<Ended, Refused> {
+        const CLOSED: Refused = Refused::Closed;
+        let _slot = connection.slots.acquire().await.map_err(|_| CLOSED)?;
+        if !connection.is_open() {
+            return Err(CLOSED);
+        }
+        let mut child = self
+            .ssh()
+            .run(&connection.socket, command)
+            .spawn()
+            .map_err(|_| Refused::Other("ssh doesn't start on this device.".into()))?;
+        let (out, err) = (child.stdout.take(), child.stderr.take());
+        // Kept outside, so a command that is stopped still shows what it said.
+        let (kept_out, kept_err) = (Kept::default(), Kept::default());
+        let work = async {
+            tokio::join!(kept_out.read(out), kept_err.read(err));
+            child.wait().await
+        };
+        let status = tokio::select! {
+            biased;
+            () = connection.close.cancelled() => return Err(CLOSED),
+            status = tokio::time::timeout(limit, work) => status,
+        };
+        connection.touch();
+        let code = match &status {
+            Ok(Ok(status)) => status.code(),
+            _ => None,
+        };
+        let (out, out_cut) = kept_out.text();
+        let (err, err_cut) = kept_err.text();
+        // What `ssh` itself answers when it can't use the connection; a command
+        // may end with it, too.
+        if code == Some(255) {
+            let none = [
+                "session request failed",
+                "UNKNOWN port 65535",
+                "Control socket",
+            ];
+            // The connection's own end is noticed a moment later.
+            let ended = tokio::time::timeout(Duration::from_secs(1), connection.gone.cancelled());
+            if ended.await.is_ok() || none.iter().any(|text| err.contains(text)) {
+                return Err(CLOSED);
+            }
+        }
+        Ok(Ended {
+            code,
+            out,
+            err,
+            cut: out_cut || err_cut,
+            timed_out: status.is_err(),
+        })
+    }
+
+    /// Ends the connections a crashed run left behind.
+    async fn end_leftovers(&self) {
+        for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_none() {
+                let end = self.ssh().end(&path).status();
+                let _ = tokio::time::timeout(Duration::from_secs(5), end).await;
+            }
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Closes what the user's yes no longer covers, whoever took it back: the
+    /// user, or the chat's end.
+    async fn watch(&self) {
+        let mut watched = self.watched.lock().await;
+        if std::mem::replace(&mut *watched, true) {
+            return;
+        }
+        self.end_leftovers().await;
+        let (store, all, slots) = (self.store.clone(), self.all.clone(), self.slots.clone());
+        let mut changes = store.subscribe();
+        tokio::spawn(async move {
+            let mut minute = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                tokio::select! {
+                    () = all.cancelled() => return,
+                    change = changes.recv() => match change {
+                        Ok(Change::Chats | Change::Chat(_)) | Err(RecvError::Lagged(_)) => {}
+                        Ok(_) => continue,
+                        Err(RecvError::Closed) => return,
+                    },
+                    _ = minute.tick() => {}
+                }
+                tidy(&store, &slots);
+            }
+        });
+    }
+}
+
+fn tidy(store: &Store, slots: &Slots) {
+    let open: Vec<_> = lock(slots)
+        .iter()
+        .filter_map(|(key, slot)| Some((key.clone(), slot.open()?)))
+        .collect();
+    for ((chat, server), connection) in open {
+        let covered = store.read(|conn| {
+            let here = chats::get(conn, chat)?
+                .is_some_and(|chat| !chat.archived && chat.status != ChatStatus::Moving);
+            let yes = servers::get(conn, chat, &server)?.is_some_and(|area| {
+                serde_json::from_str(&area.place)
+                    .is_ok_and(|place: Place| place.still(&connection.place).is_some())
+            });
+            Ok(here && (yes || connection.free.load(Ordering::SeqCst)))
+        });
+        // Not when the store can't be read, either.
+        if !covered.unwrap_or(false) || connection.idle() {
+            connection.close();
+        }
+    }
+    lock(slots).retain(|_, slot| Arc::strong_count(slot) > 1 || slot.open().is_some());
+}
+
+/// Holds the connection's process until it ends or is to close.
+async fn hold(
+    mut child: Child,
+    said: Option<impl AsyncRead + Unpin>,
+    files: Files,
+    gone: CancellationToken,
+    close: CancellationToken,
+) {
+    // Gone also when this task is dropped with the runtime.
+    let _gone = gone.drop_guard();
+    let drain = async {
+        Kept::default().read(said).await;
+        // It may close its output and go on.
+        std::future::pending::<()>().await;
+    };
+    tokio::select! {
+        () = close.cancelled() => {}
+        _ = child.wait() => {}
+        () = drain => {}
+    }
+    // The socket first: nothing new gets in while the process ends.
+    drop(files);
+    let _ = child.kill().await;
+}
+
+/// Removed when dropped.
+struct Files([PathBuf; 2]);
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        for file in &self.0 {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// The end of a stream.
+#[derive(Default)]
+struct Kept(Mutex<(Vec<u8>, bool)>);
+
+impl Kept {
+    async fn read(&self, stream: Option<impl AsyncRead + Unpin>) {
+        let Some(mut stream) = stream else {
+            return;
+        };
+        let mut chunk = vec![0; 16 * 1024];
+        while let Ok(n @ 1..) = stream.read(&mut chunk).await {
+            let mut kept = lock(&self.0);
+            kept.0.extend_from_slice(&chunk[..n]);
+            // Not at each chunk: moving the rest takes a while.
+            if kept.0.len() > 4 * MOST_OUTPUT {
+                let over = kept.0.len() - MOST_OUTPUT;
+                kept.0.drain(..over);
+                kept.1 = true;
+            }
+        }
+    }
+
+    /// What was kept, and whether something before it wasn't.
+    fn text(&self) -> (String, bool) {
+        let kept = lock(&self.0);
+        let over = kept.0.len().saturating_sub(MOST_OUTPUT);
+        let text = String::from_utf8_lossy(&kept.0[over..]).into_owned();
+        (text, kept.1 || over > 0)
+    }
+}
+
+/// What `ssh` said when it didn't connect, in Aitvaras's words: its own may
+/// hold anything.
+fn why(said: &str) -> Refused {
+    let says = |parts: &[&str]| parts.iter().any(|part| said.contains(part));
+    if says(&[
+        "Host key verification failed",
+        "HOST IDENTIFICATION HAS CHANGED",
+    ]) {
+        return Refused::Changed;
+    }
+    Refused::Other(
+        if says(&["Permission denied", "Too many authentication"]) {
+            "The server didn't accept the user's sign-in. Aitvaras uses their SSH keys and key \
+             agent and never asks for a password, so a key may have to be unlocked first."
+        } else if says(&["Could not resolve", "Name or service not known"]) {
+            "This device doesn't find the server under its address."
+        } else if says(&["refused", "timed out", "unreachable", "No route"]) {
+            "The server doesn't answer."
+        } else {
+            "ssh didn't connect. The user can try it in a terminal to see why."
+        }
+        .into(),
+    )
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Makes `dir`, or takes one only this user can open.
+fn make_private(dir: &Path) -> std::io::Result<()> {
+    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error),
+        _ => {}
+    }
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
+        return Err(std::io::Error::other("others can open the folder"));
+    }
+    Ok(())
+}
+
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?
+        .write_all(text.as_bytes())
+}

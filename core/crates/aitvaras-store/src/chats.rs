@@ -728,6 +728,7 @@ pub fn set_archived(ctx: &mut WriteCtx<'_>, id: ChatId, archived: bool) -> Resul
         crate::conversation::close(ctx, id, crate::conversation::End::Archived)?;
         crate::turns::clear_triggers(ctx, id)?;
         crate::turns::set_queue_paused(ctx, id, true)?;
+        crate::servers::end_all(ctx, id)?;
     }
     ctx.changed(Change::Chats);
     ctx.changed(Change::Chat(id));

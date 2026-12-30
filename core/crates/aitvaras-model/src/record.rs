@@ -191,6 +191,9 @@ pub enum ApprovalScope {
     Once,
     /// Always allow this exact tool definition in this project.
     Project,
+    /// The wider of the two kinds of yes on a card for a server: look and
+    /// change. `Once` is only looking there (D39).
+    Wide,
 }
 
 /// How an effect came to run, or why it didn't.

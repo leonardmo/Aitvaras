@@ -887,7 +887,9 @@ impl Inner {
                         aitvaras_model::Screening::Suspicious
                             if matches!(
                                 definition.name.as_str(),
-                                aitvaras_model::GITHUB_POST_TOOL | aitvaras_model::GIT_PUSH_TOOL
+                                aitvaras_model::GITHUB_POST_TOOL
+                                    | aitvaras_model::GIT_PUSH_TOOL
+                                    | aitvaras_model::SERVER_TOOL
                             ) =>
                         {
                             aitvaras_model::NO_REVIEWER

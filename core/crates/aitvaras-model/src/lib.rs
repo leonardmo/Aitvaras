@@ -51,12 +51,12 @@ pub use record::{
 };
 pub use risk::Risk;
 pub use tool::{
-    ASK_REPOSITORY_TOOL, CONFIGURATION_PROPOSAL_TOOL, DefinitionHash, FixedCall, GIT_FETCH_TOOL,
-    GIT_PUSH_TOOL, GITHUB_POST_TOOL, GITHUB_TOOL, MEMORY_TOOLS, MemoryEffect, MemoryReceipt,
-    OPEN_PAGE_TOOL, READ_SETTINGS_TOOL, RESULT_NOTE, RUN_WITH_HOSTS_TOOL, Screening, Tool,
-    ToolDefinition, ToolError, ToolOutput, WEB_SEARCH_TOOL, history_call,
-    is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts, is_web_search,
-    repository_tool,
+    ASK_REPOSITORY_TOOL, ASK_SERVER_TOOL, CONFIGURATION_PROPOSAL_TOOL, DefinitionHash, FixedCall,
+    GIT_FETCH_TOOL, GIT_PUSH_TOOL, GITHUB_POST_TOOL, GITHUB_TOOL, MEMORY_TOOLS, MemoryEffect,
+    MemoryReceipt, OPEN_PAGE_TOOL, READ_SETTINGS_TOOL, RESULT_NOTE, RUN_WITH_HOSTS_TOOL,
+    SERVER_TOOL, Screening, Tool, ToolDefinition, ToolError, ToolOutput, WEB_SEARCH_TOOL,
+    history_call, is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts,
+    is_web_search, repository_tool, server_tool,
 };
 pub use usage::{FIVE_HOURS, MOST_LIMITS, UsageLimit, UsageLimits, WEEK, names_model, plain_name};
 pub use warning::{CommandWarning, Computer};

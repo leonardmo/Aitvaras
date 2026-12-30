@@ -102,6 +102,7 @@ dependencies = [
  "aitvaras-testkit",
  "aitvaras-tools",
  "async-trait",
+ "base64 0.23.1",
  "image",
  "rmcp",
  "rusqlite",
