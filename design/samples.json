@@ -20,6 +20,8 @@
       "long": "A long command, cut",
       "outside-sandbox": "A command outside the sandbox",
       "stopped-by-reviewer": "Stopped by the Auto reviewer",
+      "server": "One of your servers, two kinds of yes",
+      "server-command": "A command there that always asks",
       "question": "A question, one answer picked",
       "plan": "A plan",
       "proposal": "Configuration changes",
@@ -45,6 +47,7 @@
       "usage": "The usage details, with the limit of a single model",
       "subchats": "The strip of subchats, its most urgent rows and the rest behind “1 more”",
       "subchats-folded": "The strip of subchats, folded",
+      "servers": "Servers the chat may work on",
       "newer-model": "A newer model of the chat’s kind: switch to it or keep this one"
     }
   },
