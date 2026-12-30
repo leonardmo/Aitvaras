@@ -6,13 +6,16 @@
   "Aitvaras Release" certificate). A certificate without an Apple team
   can't pass library validation, so the app couldn't load its own Sparkle
   framework. The rest of the hardened runtime stays on (no DYLD_ variables,
-  no debugger, no unsigned executable memory). This must stay the only
-  entitlement here, and this file the only place it appears
+  no debugger, no unsigned executable memory). Next to it
+  only the microphone (Aitvaras.entitlements) may stand here, and this file
+  must stay the only place library validation goes off
   (scripts/mac-sign-check.sh, make rules). It goes away with Developer ID
   signing (D32).
 -->
 <plist version="1.0">
 <dict>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
 	<key>com.apple.security.cs.disable-library-validation</key>
 	<true/>
 </dict>

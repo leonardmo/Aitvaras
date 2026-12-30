@@ -136,6 +136,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "aitvaras-dictation"
+version = "0.1.0"
+dependencies = [
+ "aitvaras-dictation",
+ "aitvaras-models",
+ "aitvaras-sandbox",
+ "aitvaras-testkit",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.25",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "aitvaras-ffi"
 version = "0.1.0"
 dependencies = [
@@ -372,6 +389,7 @@ dependencies = [
  "aitvaras-chat",
  "aitvaras-commands",
  "aitvaras-contain",
+ "aitvaras-dictation",
  "aitvaras-mesh",
  "aitvaras-model",
  "aitvaras-models",

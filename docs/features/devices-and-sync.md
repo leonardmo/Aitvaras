@@ -306,7 +306,8 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
     first Developer ID release asks for the Keychain item and permissions
     again, once.
   - Either way the release checks that the app and every piece in it
-    (Sparkle's framework, its helper app and services, `aitvaras-mcp`) is
+    (Sparkle's framework, its helper app and services, `aitvaras-mcp`,
+    `aitvaras-dictate`) is
     signed with that one identity, the hardened runtime and a secure
     timestamp. Local builds use the Developer ID when it's in the Keychain,
     the self-signed certificate only when asked for, and ad-hoc otherwise.

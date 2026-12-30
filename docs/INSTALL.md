@@ -113,7 +113,8 @@ The build runs with the hardened runtime, so nothing can inject code into
 it through `DYLD_` variables or a debugger. Library validation is off,
 through `apps/macos/App/SelfSigned.entitlements` alone, because a
 certificate without an Apple team can't pass it for the app's own Sparkle
-framework. So keep `/Applications/Aitvaras.app` writable only by
+framework. The other entitlement in it, the microphone for dictation, turns
+nothing off: macOS asks before the app may listen. So keep `/Applications/Aitvaras.app` writable only by
 you, as it is by default. Without the update key the app says it can't
 update itself; rebuild to update. Both targets sign every piece of
 the bundle again and check it the way a release is checked, and stop

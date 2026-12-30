@@ -770,13 +770,22 @@ struct Composer: View {
         }
     }
 
+    private var dictation: Dictation { session.dictation }
+
     private var canSend: Bool {
+        switch dictation.field(in: draft.place) {
+        case .recording: canSendMessage
+        case .transcribing: false
+        case .text: canSendMessage && (draft.hasText || draft.staged.contains { $0.core != nil })
+        }
+    }
+
+    /// Everything but the message itself is there.
+    private var canSendMessage: Bool {
         let staged = draft.staged
-        let ready = staged.contains { $0.core != nil }
         let adding = staged.contains { $0.state == .staging }
         return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired
             && (session.openChat != nil || canStart)
-            && (draft.hasText || ready)
     }
 
     private var canStart: Bool {
@@ -867,31 +876,18 @@ struct Composer: View {
                     .padding(.top, AitvarasTokens.Space.xs)
                     .padding(.trailing, AitvarasTokens.Space.sm)
             }
-            ComposerEditor(
-                text: Bindable(draft).text, focusRequest: focusRequest, submit: { send() },
-                submitAfterTurn: turnSend?.offersAfterTurn == true ? { send(.afterTurn) } : nil,
-                pasteFiles: { urls in
-                    session.attach(files: urls, to: draft)
-                    return true
-                },
-                pastePicture: { png in
-                    session.attach(picture: png, to: draft)
-                    return true
-                },
-                fontSize: Appearance.shared.chatSize)
-                // A field per chat, so Undo never brings another chat's text.
-                .id(draft.place)
-                .frame(height: editorHeight)
-                .background(alignment: .top) { textMeasure }
-                .overlay(alignment: .topLeading) {
-                    if draft.text.isEmpty {
-                        Text(isMoving ? "Moving to another device…" : turnSend?.placeholder ?? "Message")
-                            .font(.system(size: Appearance.shared.chatSize))
-                            .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-                            .padding(.leading, 5)
-                            .allowsHitTesting(false)
-                    }
-                }
+            DictationLines(dictation: dictation, place: draft.place)
+            switch dictation.field(in: draft.place) {
+            case .text: editor
+            case .recording(let since):
+                DictationStrip(
+                    since: since, levels: dictation.levels, discard: { dictation.discard(in: draft.place) },
+                    send: { send() })
+                    .frame(height: editorHeight)
+            case .transcribing:
+                DictationStrip(since: nil, discard: { dictation.discard(in: draft.place) })
+                    .frame(height: editorHeight)
+            }
             HStack(spacing: AitvarasTokens.Space.s) {
                 ComposerControls {
                     Button(action: pickFiles) {
@@ -916,6 +912,10 @@ struct Composer: View {
                     TimelineView(.everyMinute) { time in
                         meters(fold, now: time.date)
                     }
+                }
+                if dictation.isThere {
+                    MicButton(recording: isRecording) { dictation.press(in: draft) }
+                        .disabled(isMoving || draft.sending || isTranscribing)
                 }
                 if isWorking {
                     // Send's place until there is text, so typing takes no
@@ -984,6 +984,15 @@ struct Composer: View {
             focusRequest += 1
         }
         .task { await session.loadLocalModelWarning() }
+        .onChange(of: draft.place, initial: true) { dictation.shows(draft.place) }
+        .onDisappear { dictation.shows(nil) }
+        .confirmationDialog(DictationWords.question, isPresented: Binding(
+            get: { dictation.asksToDownload == draft.place }, set: { if !$0 { dictation.asksToDownload = nil } })
+        ) {
+            Button("Download", action: dictation.download)
+        } message: {
+            if let model = dictation.view?.model { Text(verbatim: DictationWords.explanation(model)) }
+        }
         .onChange(of: session.openChat?.transcript.state.live.context?.windowTokens, initial: true) {
             noteContextSize()
         }
@@ -1024,6 +1033,43 @@ struct Composer: View {
                 MoveSheet(session: session, chat: chat, to: request.place) { moving = nil }
             }
         }
+    }
+
+    private var isRecording: Bool {
+        if case .recording = dictation.field(in: draft.place) { true } else { false }
+    }
+
+    private var isTranscribing: Bool {
+        if case .transcribing = dictation.field(in: draft.place) { true } else { false }
+    }
+
+    private var editor: some View {
+        ComposerEditor(
+            text: Bindable(draft).text, focusRequest: focusRequest, submit: { send() },
+            submitAfterTurn: turnSend?.offersAfterTurn == true ? { send(.afterTurn) } : nil,
+            pasteFiles: { urls in
+                session.attach(files: urls, to: draft)
+                return true
+            },
+            pastePicture: { png in
+                session.attach(picture: png, to: draft)
+                return true
+            },
+            selected: { [draft] in draft.selected = $0 }, takeCaret: { [draft] in draft.takeCaret() },
+            fontSize: Appearance.shared.chatSize)
+            // A field per chat, so Undo never brings another chat's text.
+            .id(draft.place)
+            .frame(height: editorHeight)
+            .background(alignment: .top) { textMeasure }
+            .overlay(alignment: .topLeading) {
+                if draft.text.isEmpty {
+                    Text(isMoving ? "Moving to another device…" : turnSend?.placeholder ?? "Message")
+                        .font(.system(size: Appearance.shared.chatSize))
+                        .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 
     private var editorHeight: CGFloat {
@@ -1482,7 +1528,7 @@ struct Composer: View {
         let inWorktree = offersWorktree && worktree == true
         let session = session
         let parent = parent?.id
-        draft.send { message, attachments in
+        let work: Dictation.Send = { message, attachments in
             if let chat { return await session.send(message, attachments: attachments, to: chat, timing: timing) }
             // With no model named, another device applies its own
             // project default, which an older one also understands.
@@ -1497,6 +1543,8 @@ struct Composer: View {
             }
             return started
         }
+        // The message is complete once what was said is text.
+        if isRecording { dictation.stop(send: work) } else { draft.send(work) }
     }
 }
 

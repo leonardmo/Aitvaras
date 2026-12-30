@@ -34,6 +34,34 @@ final class Draft {
     /// The files that can be sent.
     var ready: [String] { staged.compactMap(\.core?.id) }
 
+    /// What is selected in the field, in UTF-16; `nil` before it was used.
+    @ObservationIgnored var selected: NSRange?
+    /// Where the cursor goes once the field shows what was put in.
+    @ObservationIgnored private var caret: Int?
+
+    /// Puts dictated text at the cursor, or over what is selected, with a
+    /// space where two words would touch.
+    func insert(_ dictated: String) {
+        let before = text as NSString
+        let end = NSRange(location: before.length, length: 0)
+        let place = selected.flatMap { NSMaxRange($0) <= before.length ? $0 : nil } ?? end
+        let left = before.substring(to: place.location)
+        let right = before.substring(from: NSMaxRange(place))
+        var added = dictated
+        if let last = left.last, !last.isWhitespace, !"([{\"„“‚‘".contains(last) { added = " " + added }
+        if let next = right.first, next.isLetter || next.isNumber { added += " " }
+        let after = place.location + (added as NSString).length
+        (selected, caret) = (NSRange(location: after, length: 0), after)
+        text = left + added + right
+    }
+
+    /// Where the field puts the cursor when its text was changed from
+    /// outside; `nil` is the end.
+    func takeCaret() -> Int? {
+        defer { caret = nil }
+        return caret
+    }
+
     /// Puts `text` in front of what is written, so neither is lost.
     func prepend(_ text: String) {
         guard !text.isEmpty else { return }

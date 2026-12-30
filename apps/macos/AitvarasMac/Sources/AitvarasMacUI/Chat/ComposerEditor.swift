@@ -16,6 +16,11 @@ struct ComposerEditor: NSViewRepresentable {
     var pasteFiles: ([URL]) -> Bool
     /// A pasted picture, as PNG.
     var pastePicture: (Data) -> Bool
+    /// What is selected, whenever that changes.
+    var selected: (NSRange) -> Void = { _ in }
+    /// Where the cursor goes after the text was changed from outside; `nil`
+    /// is the end.
+    var takeCaret: () -> Int? = { nil }
     /// The chat text size.
     var fontSize: CGFloat = Appearance.shared.chatSize
 
@@ -48,7 +53,7 @@ struct ComposerEditor: NSViewRepresentable {
         view.unregisterDraggedTypes()
         view.registerForDraggedTypes([.string])
         view.string = text
-        view.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        putCaret(in: view)
         scroll.documentView = view
         return scroll
     }
@@ -61,12 +66,17 @@ struct ComposerEditor: NSViewRepresentable {
         }
         if view.string != text {
             view.string = text
-            view.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            putCaret(in: view)
         }
         if context.coordinator.focusRequest != focusRequest {
             context.coordinator.focusRequest = focusRequest
             DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         }
+    }
+
+    private func putCaret(in view: NSTextView) {
+        let end = (text as NSString).length
+        view.setSelectedRange(NSRange(location: min(takeCaret() ?? end, end), length: 0))
     }
 
     @MainActor
@@ -84,6 +94,11 @@ struct ComposerEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
             parent.text = view.string
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            parent.selected(view.selectedRange())
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {

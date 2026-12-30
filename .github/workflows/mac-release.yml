@@ -230,8 +230,9 @@ jobs:
           # Hardened runtime. With Developer ID, library validation stays
           # on: the app loads only code signed by its own team or Apple. A
           # self-signed certificate has no team, so those builds turn
-          # library validation off, and only that (SelfSigned.entitlements).
-          entitlements=
+          # library validation off (SelfSigned.entitlements). Both have the
+          # microphone, for dictation, and nothing else.
+          entitlements=App/Aitvaras.entitlements
           [ "$MODE" = self-signed ] && entitlements=App/SelfSigned.entitlements
           xcodebuild -project Aitvaras.xcodeproj -scheme Aitvaras \
             -destination 'platform=macOS,arch=arm64' -configuration Release \

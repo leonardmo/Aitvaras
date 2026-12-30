@@ -41,6 +41,12 @@ struct ComposerSection: View {
                problem: "Nothing answers at this address.", []),
     ])
 
+    private static let speech: [Float] = (0..<90).map { abs(sin(Float($0) * 0.9) * sin(Float($0) * 0.23 + 1)) }
+    private static let speechModels = [
+        SpeechModelState.missing, .downloading(done: 210_000_000),
+        .paused(done: 210_000_000, why: "The connection was lost."), .ready,
+    ].map { SpeechModel(name: "Parakeet v3", size: 668_757_119, state: $0) }
+
     var body: some View {
         sample("Usage: low, elevated and high, after a reset, one limit only, the model's own") {
             HStack(spacing: AitvarasTokens.Space.sm) {
@@ -93,6 +99,26 @@ struct ComposerSection: View {
         }
         sample("Model servers on a device's page") {
             ModelServerRows(servers: Self.local.servers).frame(width: 600)
+        }
+        sample("Dictation: the mic, recording, becoming text; and a phone call's end") {
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    MicButton(recording: false) {}
+                    MicButton(recording: true) {}
+                }
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    SoundWave(levels: Self.speech)
+                    Text(verbatim: "0:12").font(.aitvaras(.footnote)).monospacedDigit()
+                }
+                DictationStrip(since: nil) {}.frame(height: AitvarasTokens.Control.heightLg)
+            }
+            .frame(width: 600)
+        }
+        sample("The speech model on this Mac's page: before, on its way, cut off, there") {
+            VStack(spacing: AitvarasTokens.Space.md) {
+                ForEach(Array(Self.speechModels.enumerated()), id: \.offset) { SpeechModelRow(model: $0.element) }
+            }
+            .frame(width: 600)
         }
         sample("Web search on a device's page: none, set up, off") {
             VStack(spacing: AitvarasTokens.Space.md) {

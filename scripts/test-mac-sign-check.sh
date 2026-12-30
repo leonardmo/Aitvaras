@@ -169,6 +169,11 @@ entitlements "$work/debug.entitlements" com.apple.security.cs.disable-library-va
 self_release; selfsign "$cert_a" "$app" --entitlements "$work/debug.entitlements"
 expect_fail "get-task-allow in a self-signed build is refused" \
     "the app: entitlement com.apple.security.get-task-allow" "$app" --self-signed "$cert_a" "$self_ents"
+entitlements "$work/validation.entitlements" com.apple.security.cs.disable-library-validation
+if "$check" "$app" --self-signed "$cert_a" "$work/validation.entitlements" >/dev/null 2>&1; then
+    fail "an entitlements file without the microphone was accepted"
+fi
+ok "an entitlements file without the microphone is a usage error"
 entitlements "$work/other.entitlements" com.apple.security.network.client
 self_release; selfsign "$cert_a" "$app/Contents/MacOS/fixture-tool" --entitlements "$work/other.entitlements"; reseal
 expect_fail "entitlements other than the self-signed file's are refused" \
@@ -276,7 +281,7 @@ grep -q "AITVARAS_SIGN_IDENTITY=\"Developer ID Application: Example Person ($tea
 grep -q 'CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO' <<< "$signed" \
     || fail "a Developer ID build of make app-mac gets get-task-allow"
 ok "a Developer ID build of make app-mac isn't debuggable"
-grep -q 'AITVARAS_ENTITLEMENTS' <<< "$signed" && fail "a Developer ID build of make app-mac turns library validation off"
+grep -q 'SelfSigned.entitlements' <<< "$signed" && fail "a Developer ID build of make app-mac turns library validation off"
 ok "a Developer ID build of make app-mac keeps library validation"
 selfsigned=$(make -s -n -C "$root" app-mac MAC_SIGN="Aitvaras Release" 2>/dev/null)
 grep -q 'AITVARAS_SIGN_IDENTITY="Aitvaras Release"' <<< "$selfsigned" \

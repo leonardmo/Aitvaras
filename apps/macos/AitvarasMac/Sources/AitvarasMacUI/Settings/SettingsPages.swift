@@ -150,6 +150,7 @@ struct ThisMacPage: View {
             AgentVersionsGroup(session: session, place: .mac)
             ModelServersGroup(session: session, place: .mac)
             WebSearchGroup(session: session, place: .mac)
+            DictationGroup(dictation: session.dictation)
             AccessGroup(session: session, place: .mac, rows: access) { Task { await reload() } }
             RegistryGroups(model: session.settings, rows: rows.filter { $0.id != SettingIds.name })
             if let network {

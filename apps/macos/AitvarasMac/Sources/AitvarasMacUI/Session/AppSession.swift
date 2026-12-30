@@ -83,6 +83,8 @@ public final class AppSession {
     /// This Mac's search service, from when its page is first shown.
     var macWebSearch: WebSearchView?
     @ObservationIgnored var webSearchSubscription: ScreenSubscription?
+    /// Speaking a message instead of typing it.
+    let dictation: Dictation
     /// Read once per run; the core reads a CLI's list again at its start
     /// when the CLI changed.
     @ObservationIgnored private var modelsLoaded = false
@@ -132,7 +134,8 @@ public final class AppSession {
     ) async throws -> AppSession {
         let path = database.path
         let core = try await Task.detached(priority: .userInitiated) {
-            try AitvarasCore.open(
+            Dictation.keepOutOfBackups(database.deletingLastPathComponent())
+            return try AitvarasCore.open(
                 options: CoreOptions(dbPath: path, frameMs: nil, agentsEnabled: agentsEnabled),
                 notifications: notifier)
         }.value
@@ -145,7 +148,10 @@ public final class AppSession {
     /// Model context sizes learned from turns, for the model picker.
     let contextSizes = ContextSizes()
 
-    init(core: AitvarasCore, notifier: MacNotifier, userCheck: UserCheck = SystemUserCheck()) {
+    init(
+        core: AitvarasCore, notifier: MacNotifier, userCheck: UserCheck = SystemUserCheck(),
+        microphone: any Microphone = SystemMicrophone()
+    ) {
         self.core = core
         find = ChatFinder(core: core)
         search = ChatFinder(core: core)
@@ -158,6 +164,7 @@ public final class AppSession {
         drafts = Drafts { [core] place, text, attachments, pick in
             try await core.saveDraft(place: place, text: text, attachments: attachments, pick: pick)
         }
+        dictation = Dictation(core: core, microphone: microphone, drafts: drafts)
         updates = UpdatesModel(core: core, enabled: Self.agentsAllowed)
         settings.applyUpdates = { [updates] check, keep, automatic in
             updates.apply(checkAutomatically: check, keepVersion: keep, automatic: automatic)
@@ -165,6 +172,7 @@ public final class AppSession {
 
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
+        dictation.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.kept = { [weak self] draft in
             guard let self else { return draft.pick }
@@ -172,7 +180,11 @@ public final class AppSession {
             if case .newSubchat = draft.place { draft.pick = keptPick(draft) }
             return keptPick(draft)
         }
-        drafts.load { try await core.drafts() } then: { [weak self] in self?.markLoaded(.drafts) }
+        drafts.load { try await core.drafts() } then: { [weak self] in
+            self?.markLoaded(.drafts)
+            // After the drafts, so a text goes in where the cursor was.
+            self?.followDictation()
+        }
         FilePreview.open = { [weak self] path in self?.preview(file: path) }
         FilePreview.watchSpace()
         for change in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
@@ -228,6 +240,12 @@ public final class AppSession {
         requestWindow = { [weak subscription] in subscription?.setWindow(window: $0) }
     }
 
+    private func followDictation() {
+        subscriptions.append(core.subscribeDictation(listener: DictationFeed { [weak self] in
+            self?.dictation.apply($0)
+        }))
+    }
+
     /// Returns once every screen has its first content, so the window
     /// never opens empty, or after `limit`, so a slow or failing screen
     /// never hides the app. True if every screen loaded in time.
@@ -267,6 +285,7 @@ public final class AppSession {
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {
         await closeProjectDeletion()
+        await dictation.close()
         await drafts.close()
         find.close()
         search.close()
