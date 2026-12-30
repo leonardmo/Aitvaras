@@ -413,11 +413,27 @@ pub(crate) fn worked_in(input: &Value) -> Vec<String> {
     let Some(command) = command(input) else {
         return folders;
     };
-    if let Some((parts, _)) = parts(&command) {
-        for end in 1..=parts.len() {
-            if parts[end - 1].starts_with("cd ") {
-                folders.extend(within(cwd, folder(&parts[..end])));
-            }
+    let mut shell: Option<String> = None;
+    // Where the shell was around each `(…)`, which leaves it there.
+    let mut around: Vec<Option<String>> = Vec::new();
+    for mut part in parts(&command).map(|(parts, _)| parts).unwrap_or_default() {
+        while let Some(inner) = part.strip_prefix('(') {
+            around.push(shell.clone());
+            part = inner.trim_start();
+        }
+        let mut closed = 0;
+        while closed < around.len()
+            && let Some(inner) = part.strip_suffix(')')
+        {
+            closed += 1;
+            part = inner.trim_end();
+        }
+        if part.starts_with("cd ") {
+            shell = within(shell.as_deref(), folder(&[part]));
+            folders.extend(within(cwd, shell.clone()));
+        }
+        for _ in 0..closed {
+            shell = around.pop().flatten();
         }
     }
     folders
@@ -703,6 +719,11 @@ mod tests {
         let worked = |command: &str| worked_in(&json!({ "command": command }));
         assert_eq!(worked("cd web && make shots && cd .. && ls"), ["web"]);
         assert_eq!(worked("cd a && make && cd b && make"), ["a", "a/b"]);
+        assert_eq!(worked("(cd web && make shots)"), ["web"]);
+        assert_eq!(
+            worked("cd a && (cd b && (cd c; make)) && cd d"),
+            ["a", "a/b", "a/b/c", "a/d"]
+        );
         assert!(worked("make").is_empty());
         assert!(worked("cat <<EOF\ncd web\nEOF").is_empty());
         assert_eq!(

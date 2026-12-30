@@ -250,7 +250,7 @@ private fun ImageLine(image: MdBlockKind.Image) {
     val name = image.alt.ifEmpty { (source as? ImageSource.File)?.path?.substringAfterLast('/') ?: target ?: "Picture" }
     Text(
         buildAnnotatedString {
-            if (source is ImageSource.Unavailable && image.link == null) append(missingPicture(image.alt, source))
+            if (source is ImageSource.Unavailable) append(missingPicture(image.alt, source))
             else if (target == null) append(name) else withLink(LinkAnnotation.Url(target, linkStyle(T.Color.Text.link()))) { append(name) }
         },
         color = T.Color.Text.secondary(), style = chatText(),

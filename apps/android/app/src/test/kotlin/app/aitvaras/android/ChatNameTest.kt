@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.performTouchInput
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.TextDialog
 import app.aitvaras.android.ui.chat.ChatName
+import app.aitvaras.android.ui.chat.MarkdownView
 import app.aitvaras.android.ui.chat.missingPicture
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -38,6 +40,8 @@ import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ImageSource
+import uniffi.aitvaras_viewmodels.MdBlock
+import uniffi.aitvaras_viewmodels.MdBlockKind
 
 /** android.md, "Chat": the title renames the chat, the glyph opens its menu. */
 @RunWith(RobolectricTestRunner::class)
@@ -100,5 +104,9 @@ class ChatNameTest {
         val source = ImageSource.Unavailable("out/a.png", "isn't in this chat's folder")
         assertEquals("Image: The chart  out/a.png isn't in this chat's folder", missingPicture("The chart", source))
         assertEquals("Image  out/a.png isn't in this chat's folder", missingPicture("", source))
+        // Also inside a link, as on the Mac.
+        val badge = MdBlockKind.Image("The chart", source, "https://example.org")
+        show { MarkdownView(listOf(MdBlock(0u, 0u, null, badge)), Color.Black) }
+        compose.onNodeWithText("Image: The chart  out/a.png isn't in this chat's folder").assertExists()
     }
 }

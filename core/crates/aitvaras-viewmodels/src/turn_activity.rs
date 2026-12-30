@@ -525,19 +525,29 @@ impl Turns {
         let mut folders: Vec<String> = Vec::new();
         let mut shell: Option<String> = None;
         for (_, call) in turn.calls().take_while(|(call, _)| *call < seq) {
-            let ran_in = match call.worked_in.is_empty() {
-                true => vec![shell.clone()],
-                false => call.worked_in.iter().cloned().map(Some).collect(),
+            let never_ran = matches!(
+                call.state,
+                ToolRowState::WaitingForApproval | ToolRowState::Denied | ToolRowState::NotRun
+            );
+            if call.kind != ActivityKind::Terminal || never_ran {
+                continue;
+            }
+            let ran_in: Vec<String> = match call.worked_in.is_empty() {
+                true => shell.iter().cloned().collect(),
+                false => call
+                    .worked_in
+                    .iter()
+                    .filter_map(|to| turn_facts::within(shell.as_deref(), Some(to.clone())))
+                    .collect(),
             };
             for at in ran_in {
-                if let Some(at) = turn_facts::within(shell.as_deref(), at) {
-                    folders.retain(|folder| *folder != at);
-                    folders.push(at);
-                }
+                folders.retain(|folder| *folder != at);
+                folders.push(at);
             }
+            // After a failure it is back where it was.
             if call.went_back {
                 shell = None;
-            } else {
+            } else if call.state == ToolRowState::Succeeded {
                 shell = turn_facts::within(shell.as_deref(), call.moved_to.clone());
             }
         }
@@ -1416,6 +1426,53 @@ mod tests {
                 },
             )
             .unwrap();
+    }
+
+    /// Pictures an answer names are looked for there. Claude's shell stays
+    /// where a command that went well left it.
+    #[test]
+    fn the_folders_commands_ran_in_are_known() {
+        let worked = |rows: &[Value], seq: u64| {
+            let rows = stored(rows);
+            let mut turns = Turns::default();
+            load(&mut turns, &rows, (1, rows.len() as u64), 1);
+            turns.worked_in(seq)
+        };
+        let ok = |command: &str| tool("Bash", "succeeded", command);
+        let failed = tool("Bash", "failed", "cd site && make");
+        let denied = tool("Bash", "denied", "cd site && make");
+        assert_eq!(
+            worked(&[user(), failed, ok("cd docs && make shots")], 4),
+            ["docs", "site"]
+        );
+        assert_eq!(worked(&[user(), denied, ok("cd docs && ls")], 4), ["docs"]);
+        assert_eq!(
+            worked(&[user(), ok("cd site"), ok("make shots")], 4),
+            ["site"]
+        );
+        assert_eq!(
+            worked(
+                &[
+                    user(),
+                    ok("cd site"),
+                    ok("cd out && ls && cd .."),
+                    ok("make")
+                ],
+                5
+            ),
+            ["site", "site/out"]
+        );
+        // An answer knows what ran before it, in its own turn.
+        let rows = [
+            user(),
+            ok("cd a"),
+            said("Look", true),
+            ok("cd /b"),
+            user(),
+            ok("ls"),
+        ];
+        assert_eq!(worked(&rows, 3), ["a"]);
+        assert_eq!(worked(&rows, 5), Vec::<String>::new());
     }
 
     static NONE: BTreeSet<u64> = BTreeSet::new();
