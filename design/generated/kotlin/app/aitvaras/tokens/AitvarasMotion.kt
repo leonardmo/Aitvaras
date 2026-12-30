@@ -179,7 +179,7 @@ object AitvarasMotion {
     }
 
     object Phone {
-        /** A chat slides over the list, and the floating bar becomes its composer: one piece of glass that gets wider while the Aitvaras button becomes Send inside it. Back plays it the other way; the system's back gesture drives it with the finger. */
+        /** A chat slides over the list, and the floating bar becomes its composer: one piece of glass that gets wider while the Aitvaras button becomes Send inside it. Back plays it the other way; the system's back gesture and a swipe right in the chat drive it with the finger. */
         object OpenChat {
             val chatOffsetX = Track(Value.Named("100%"), Value.Number(0f), 0, Drive.Spring(AitvarasTokens.Spring.snappy))
             val listOffsetX = Track(Value.Number(0f), Value.Number(-84f), 0, Drive.Spring(AitvarasTokens.Spring.snappy))

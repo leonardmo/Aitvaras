@@ -94,7 +94,8 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     /** Each card the user said no to. */
     val denied = mutableListOf<String>()
     override suspend fun deny(cardId: String, reason: String?) { denied += cardId }
-    override fun subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow()
+    val transcripts = mutableMapOf<String, TranscriptListener>()
+    override fun subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow().also { transcripts[chatId] = listener }
     var approvals: ApprovalsListener? = null
     override fun subscribeApprovals(listener: ApprovalsListener) = SilentSubscription().also { approvals = listener }
 

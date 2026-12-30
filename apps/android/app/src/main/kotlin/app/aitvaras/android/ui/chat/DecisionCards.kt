@@ -77,6 +77,7 @@ import app.aitvaras.android.ui.WellField
 import app.aitvaras.android.ui.activity.WaitingCardView
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.keepsSwipes
 import app.aitvaras.android.ui.rememberField
 import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
@@ -458,7 +459,7 @@ private fun Problem(text: String) = QuietLine(R.drawable.sym_error, text, wraps 
 /** A key or password. Only dots show, and it isn't kept here. */
 @Composable
 fun SecretField(name: String, value: String, change: (String) -> Unit) = BasicTextField(
-    value, change, Modifier.fillMaxWidth().semantics { contentDescription = name }, singleLine = true, textStyle = TypeRole.Row.style().copy(color = T.Color.Text.primary()),
+    value, change, Modifier.keepsSwipes().fillMaxWidth().semantics { contentDescription = name }, singleLine = true, textStyle = TypeRole.Row.style().copy(color = T.Color.Text.primary()),
     cursorBrush = SolidColor(T.Color.Line.focus()), visualTransformation = PasswordVisualTransformation(),
     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
     decorationBox = { field ->
