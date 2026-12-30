@@ -209,6 +209,20 @@ class SwipeTest {
         left("a flick")
     }
 
+    /** Too few movements to tell its speed from the swipe alone: the way there counts too. */
+    @Test
+    fun aShortFlickLeavesAChatAtRest() {
+        open(answer(text("Done")))
+        compose.onRoot().performTouchInput {
+            down(center)
+            moveBy(Offset(width * 0.06f, 0f), 8)
+            moveBy(Offset(width * 0.15f, 0f), 8)
+            up()
+        }
+        settle()
+        left("a short flick")
+    }
+
     @Test
     fun whatScrollsSidewaysKeepsItsSwipes() {
         val long = "val answer = " + "x".repeat(200)
