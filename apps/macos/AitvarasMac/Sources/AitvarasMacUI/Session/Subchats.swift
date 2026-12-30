@@ -16,16 +16,18 @@ struct PlacedSubchat: Identifiable {
     var step: String { [row.step, away ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") }
 }
 
-/// The open chat's subchats on every device in reach (chat.md, "Subchats").
+/// The open chat's subchats on every device in reach (chat.md, "Subchats"),
+/// or every chat that waits for the user.
 @MainActor
 @Observable
 final class Subchats {
-    let parent: String
+    /// `nil`: the chats of any parent, and of none, with a card for the user.
+    let parent: String?
     private var lists: [Place: KeyedList<SubchatsPatch>] = [:]
     @ObservationIgnored private var subscriptions: [Place: ScreenSubscription] = [:]
     @ObservationIgnored private var closed = false
 
-    init(parent: String) { self.parent = parent }
+    init(parent: String?) { self.parent = parent }
 
     /// The subchats by device, the most urgent first.
     func rows(on place: Place) -> [SubchatRow] { lists[place]?.rows ?? [] }
@@ -42,9 +44,11 @@ final class Subchats {
         for (place, target) in targets where lists[place] == nil {
             let list = KeyedList<SubchatsPatch>()
             let feed = PatchFeed<SubchatsPatch> { [weak list] in list?.apply($0) }
-            subscriptions[place] = switch target {
-            case .mac(let core): try core.subscribeSubchats(parentId: parent, listener: feed)
-            case .device(let core): core.subscribeSubchats(parentId: parent, listener: feed)
+            subscriptions[place] = switch (target, parent) {
+            case (.mac(let core), let parent?): try core.subscribeSubchats(parentId: parent, listener: feed)
+            case (.device(let core), let parent?): core.subscribeSubchats(parentId: parent, listener: feed)
+            case (.mac(let core), nil): core.subscribeWaiting(listener: feed)
+            case (.device(let core), nil): core.subscribeWaiting(listener: feed)
             }
             lists[place] = list
         }

@@ -18,8 +18,8 @@ final class CardInputs {
 
     /// One answer per card. It can be given again when nothing came of it
     /// (the other device was unreachable).
-    func send(_ action: () -> Void) {
-        guard !sent else { return }
+    func send(if takesAnswer: () -> Bool = { true }, _ action: () -> Void) {
+        guard !sent, takesAnswer() else { return }
         sent = true
         action()
         Task { [weak self] in
@@ -93,6 +93,7 @@ struct AskCard: View {
     let content: CardContent
     let inputs: CardInputs
     @Environment(\.cardSource) private var source
+    @Environment(\.cardTakesAnswer) private var takesAnswer
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -177,7 +178,7 @@ struct AskCard: View {
         } else {
             false
         }
-        return Button(button.title) { inputs.send(button.action) }
+        return Button(button.title) { inputs.send(if: takesAnswer.takesAnswer, button.action) }
             .buttonStyle(.aitvaras(button.style))
             .disabled(incomplete)
     }
@@ -192,7 +193,8 @@ struct CardHead: View {
     var said: String?
     let tone: CardContent.Tone
     var count: String?
-    @Environment(\.cardSource) private var source
+    @Environment(\.cardSource) private var from
+    private var source: CardSource? { from?.overChat == true ? nil : from }
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.md) {

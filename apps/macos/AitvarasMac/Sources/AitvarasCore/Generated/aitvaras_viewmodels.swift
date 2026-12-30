@@ -15646,6 +15646,262 @@ public func FfiConverterTypeWaitingDevice_lift(_ buf: RustBuffer) throws -> Wait
 
 
 /**
+ * One device and its chats with a card, as the app has them.
+ */
+public struct WaitingPlace: Equatable, Hashable {
+    /**
+     * Its device ID; `None` is the device the app runs on.
+     */
+    public var device: String?
+    public var name: String
+    /**
+     * It can be reached and lets this device use it (D35).
+     */
+    public var canAnswer: Bool
+    public var chats: [SubchatRow]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Its device ID; `None` is the device the app runs on.
+         */device: String?, name: String, 
+        /**
+         * It can be reached and lets this device use it (D35).
+         */canAnswer: Bool, chats: [SubchatRow]) {
+        self.device = device
+        self.name = name
+        self.canAnswer = canAnswer
+        self.chats = chats
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WaitingPlace: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWaitingPlace: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WaitingPlace {
+        return
+            try WaitingPlace(
+                device: FfiConverterOptionString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                canAnswer: FfiConverterBool.read(from: &buf), 
+                chats: FfiConverterSequenceTypeSubchatRow.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WaitingPlace, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.device, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterBool.write(value.canAnswer, into: &buf)
+        FfiConverterSequenceTypeSubchatRow.write(value.chats, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWaitingPlace_lift(_ buf: RustBuffer) throws -> WaitingPlace {
+    return try FfiConverterTypeWaitingPlace.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWaitingPlace_lower(_ value: WaitingPlace) -> RustBuffer {
+    return FfiConverterTypeWaitingPlace.lower(value)
+}
+
+
+/**
+ * The card on top.
+ */
+public struct WaitingShown: Equatable, Hashable {
+    /**
+     * Changes with every appearance and every change of the card. An
+     * answer names it.
+     */
+    public var turn: UInt64
+    /**
+     * The device that runs the chat, as in [`WaitingPlace`].
+     */
+    public var device: String?
+    public var deviceName: String
+    public var chat: ChatSummary
+    public var card: WaitingCard
+    /**
+     * "1 of 3"; nothing when it's the only one.
+     */
+    public var count: String?
+    /**
+     * Its buttons work now.
+     */
+    public var armed: Bool
+    /**
+     * Otherwise: when to look again, in ms.
+     */
+    public var lookInMs: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Changes with every appearance and every change of the card. An
+         * answer names it.
+         */turn: UInt64, 
+        /**
+         * The device that runs the chat, as in [`WaitingPlace`].
+         */device: String?, deviceName: String, chat: ChatSummary, card: WaitingCard, 
+        /**
+         * "1 of 3"; nothing when it's the only one.
+         */count: String?, 
+        /**
+         * Its buttons work now.
+         */armed: Bool, 
+        /**
+         * Otherwise: when to look again, in ms.
+         */lookInMs: UInt64?) {
+        self.turn = turn
+        self.device = device
+        self.deviceName = deviceName
+        self.chat = chat
+        self.card = card
+        self.count = count
+        self.armed = armed
+        self.lookInMs = lookInMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WaitingShown: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWaitingShown: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WaitingShown {
+        return
+            try WaitingShown(
+                turn: FfiConverterUInt64.read(from: &buf), 
+                device: FfiConverterOptionString.read(from: &buf), 
+                deviceName: FfiConverterString.read(from: &buf), 
+                chat: FfiConverterTypeChatSummary.read(from: &buf), 
+                card: FfiConverterTypeWaitingCard.read(from: &buf), 
+                count: FfiConverterOptionString.read(from: &buf), 
+                armed: FfiConverterBool.read(from: &buf), 
+                lookInMs: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WaitingShown, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.turn, into: &buf)
+        FfiConverterOptionString.write(value.device, into: &buf)
+        FfiConverterString.write(value.deviceName, into: &buf)
+        FfiConverterTypeChatSummary.write(value.chat, into: &buf)
+        FfiConverterTypeWaitingCard.write(value.card, into: &buf)
+        FfiConverterOptionString.write(value.count, into: &buf)
+        FfiConverterBool.write(value.armed, into: &buf)
+        FfiConverterOptionUInt64.write(value.lookInMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWaitingShown_lift(_ buf: RustBuffer) throws -> WaitingShown {
+    return try FfiConverterTypeWaitingShown.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWaitingShown_lower(_ value: WaitingShown) -> RustBuffer {
+    return FfiConverterTypeWaitingShown.lower(value)
+}
+
+
+public struct WaitingView: Equatable, Hashable {
+    /**
+     * "2 chats need you"; nothing when none does, or the open chat shows it.
+     */
+    public var bar: String?
+    /**
+     * While the user has the cards open.
+     */
+    public var shown: WaitingShown?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * "2 chats need you"; nothing when none does, or the open chat shows it.
+         */bar: String?, 
+        /**
+         * While the user has the cards open.
+         */shown: WaitingShown?) {
+        self.bar = bar
+        self.shown = shown
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WaitingView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWaitingView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WaitingView {
+        return
+            try WaitingView(
+                bar: FfiConverterOptionString.read(from: &buf), 
+                shown: FfiConverterOptionTypeWaitingShown.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WaitingView, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.bar, into: &buf)
+        FfiConverterOptionTypeWaitingShown.write(value.shown, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWaitingView_lift(_ buf: RustBuffer) throws -> WaitingView {
+    return try FfiConverterTypeWaitingView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWaitingView_lower(_ value: WaitingView) -> RustBuffer {
+    return FfiConverterTypeWaitingView.lower(value)
+}
+
+
+/**
  * What the user entered in the sheet.
  */
 public struct WebSearchInput: Equatable, Hashable {
@@ -24355,6 +24611,97 @@ public func FfiConverterTypeUsagePatch_lift(_ buf: RustBuffer) throws -> UsagePa
 
 
 
+/**
+ * One card, the same one its chat shows.
+ */
+
+public enum WaitingCard: Equatable, Hashable {
+    
+    /**
+     * An approval, a plan or questions of the chat's transcript.
+     */
+    case row(row: TranscriptRow
+    )
+    /**
+     * An approval of one of Aitvaras's own tools.
+     */
+    case approval(card: ApprovalCardView
+    )
+    case proposal(proposal: ProposalView
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WaitingCard: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWaitingCard: FfiConverterRustBuffer {
+    typealias SwiftType = WaitingCard
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WaitingCard {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .row(row: try FfiConverterTypeTranscriptRow.read(from: &buf)
+        )
+        
+        case 2: return .approval(card: try FfiConverterTypeApprovalCardView.read(from: &buf)
+        )
+        
+        case 3: return .proposal(proposal: try FfiConverterTypeProposalView.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: WaitingCard, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .row(row):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeTranscriptRow.write(row, into: &buf)
+            
+        
+        case let .approval(card):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeApprovalCardView.write(card, into: &buf)
+            
+        
+        case let .proposal(proposal):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeProposalView.write(proposal, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWaitingCard_lift(_ buf: RustBuffer) throws -> WaitingCard {
+    return try FfiConverterTypeWaitingCard.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWaitingCard_lower(_ value: WaitingCard) -> RustBuffer {
+    return FfiConverterTypeWaitingCard.lower(value)
+}
+
+
+
 
 public enum WindowRequest: Equatable, Hashable {
     
@@ -25340,6 +25687,30 @@ fileprivate struct FfiConverterOptionTypeUsageLimitOptions: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeUsageLimitOptions.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeWaitingShown: FfiConverterRustBuffer {
+    typealias SwiftType = WaitingShown?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeWaitingShown.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeWaitingShown.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

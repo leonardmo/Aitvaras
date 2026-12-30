@@ -46,6 +46,9 @@ public final class AppSession {
     }
     /// The open chat's subchats; `nil` in a copy and in a subchat.
     private(set) var subchats: Subchats?
+    /// Cards of other chats over the open one.
+    let waiting = WaitingModel()
+    @ObservationIgnored private let presence: UserPresence
     let foldedChats = FoldedChats(FoldedChats.list)
     let foldedStrips = FoldedChats(FoldedChats.strip)
     /// How each chat's running turn shows its panel (activity-panel.md).
@@ -151,6 +154,7 @@ public final class AppSession {
         search = ChatFinder(core: core)
         self.notifier = notifier
         self.userCheck = userCheck
+        presence = UserPresence(core: core)
         var requestWindow: (WindowRequest) -> Void = { _ in }
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
@@ -224,6 +228,7 @@ public final class AppSession {
                 activity.apply($0)
                 markLoaded(.activity)
             })
+        followSubchats()
         activitySubscription = subscription
         requestWindow = { [weak subscription] in subscription?.setWindow(window: $0) }
     }
@@ -277,6 +282,8 @@ public final class AppSession {
         openChat = nil
         await subchats?.close()
         subchats = nil
+        await waiting.chats.close()
+        presence.stop()
         // Ends the agent CLIs; running turns show as stopped next time.
         await core.shutdown()
         for device in devices { await device.close() }

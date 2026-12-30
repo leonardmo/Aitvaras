@@ -59,6 +59,7 @@ struct ConnectProposal: View {
     let settings: SettingsModel
     let device: String
     let count: @MainActor () -> String?
+    @Environment(\.cardTakesAnswer) private var takesAnswer
     @State private var busy = false
     @State private var error: String?
     /// A server that was connected before the chat was opened takes one line.
@@ -122,6 +123,7 @@ struct ConnectProposal: View {
     }
 
     private func run(_ work: @escaping () async throws -> Void) {
+        guard takesAnswer() else { return }
         busy = true
         error = nil
         Task {
@@ -160,6 +162,7 @@ struct ConfigurationProposalCard: View {
     var device = "the other device"
     var count: @MainActor () -> String? = { nil }
     @Environment(\.cardSource) private var source
+    @Environment(\.cardTakesAnswer) private var takesAnswer
     @State private var credentials: [ProposalFieldView: String] = [:]
     @State private var submitting = false
     @State private var error: String?
@@ -235,6 +238,7 @@ struct ConfigurationProposalCard: View {
     }
 
     private func decide(approve: Bool) {
+        guard takesAnswer() else { return }
         submitting = true
         error = nil
         let fields = approve ? credentials.map {
@@ -259,6 +263,7 @@ private struct ConfigurationServerReview: View {
     let target: ChatTarget?
     let settings: SettingsModel?
     let device: String
+    @Environment(\.cardTakesAnswer) private var takesAnswer
     @State private var choices: [String: ToolMarkKind] = [:]
     @State private var showsAll = false
     @State private var error: String?
@@ -373,6 +378,7 @@ private struct ConfigurationServerReview: View {
     }
 
     private func run(_ work: @escaping () async throws -> Void) {
+        guard takesAnswer() else { return }
         working = true
         error = nil
         Task {
