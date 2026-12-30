@@ -313,11 +313,19 @@ async fn the_longest_recording_ends_and_keeps_what_fits() {
     assert_eq!(minutes, MAX_SECONDS / 60);
     assert!(!dictation.append(id, &minute).unwrap());
     dictation.finish(id, false).unwrap();
-    let text = format!("{} samples", MAX_SECONDS * u64::from(SAMPLE_RATE));
+    // It heard all of it, in pieces.
+    let Stage::Text { text, send: false } = over(&dictation, id).await else {
+        panic!("no text");
+    };
+    let heard: Vec<u64> = text
+        .split(" samples")
+        .filter_map(|piece| piece.trim().parse().ok())
+        .collect();
     assert_eq!(
-        over(&dictation, id).await,
-        Stage::Text { text, send: false }
+        heard.iter().sum::<u64>(),
+        MAX_SECONDS * u64::from(SAMPLE_RATE)
     );
+    assert!(heard.len() > 60);
 }
 
 #[tokio::test]

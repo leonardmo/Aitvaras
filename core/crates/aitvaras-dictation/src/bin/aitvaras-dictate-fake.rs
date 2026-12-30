@@ -14,9 +14,15 @@ fn main() {
         "not-ready" => println!("something else"),
         _ => println!("{}", aitvaras_dictation::engine::READY),
     }
+    while hear(&what) {}
+}
+
+/// One piece; false when there is none any more.
+fn hear(what: &str) -> bool {
+    let forever = || std::thread::sleep(Duration::from_secs(20));
     let mut size = [0; 8];
     if std::io::stdin().read_exact(&mut size).is_err() {
-        return;
+        return false;
     }
     let mut sound = Vec::new();
     let size = u64::from_le_bytes(size);
@@ -27,7 +33,7 @@ fn main() {
         println!("{}", serde_json::to_string(&answer).unwrap());
         std::io::stdout().flush().unwrap();
     };
-    match what.as_str() {
+    match what {
         "crashes" => std::process::abort(),
         "never-answers" => forever(),
         "garbage" => println!("\u{1}not json"),
@@ -45,4 +51,5 @@ fn main() {
         "silence" => answer("  ".into()),
         _ => answer(format!("{} samples", sound.len() / 2)),
     }
+    true
 }

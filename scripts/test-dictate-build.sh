@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Tests scripts/dictate-build.sh (D39) with a stand-in repository and compiler
+# in a cache of its own: nothing is downloaded or built.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+work=$(mktemp -d "${TMPDIR:-/tmp}/aitvaras-test-dictate.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+export AITVARAS_DICTATE_CACHE="$work/cache"
+out="$work/out/aitvaras-dictate"
+
+# GitHub's place is taken by a folder here.
+repository="$work/github/example/engine"
+mkdir -p "$repository" "$work/bin"
+git_here() { git -C "$repository" -c user.name=test -c user.email=test@example.invalid "$@"; }
+git_here init -q
+echo good > "$repository/engine.txt"
+git_here add engine.txt
+git_here commit -qm good
+good=$(git_here rev-parse HEAD)
+git_here config uploadpack.allowAnySHA1InWant true
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$work/github/.insteadOf" \
+    GIT_CONFIG_VALUE_0="https://github.com/"
+
+# "Builds" a program that is the source's text.
+cat > "$work/bin/cmake" <<'CMAKE'
+#!/usr/bin/env bash
+set -eu
+[ ! -e "$BROKEN" ] || { echo "error: broken"; exit 1; }
+if [ "$1" = --build ]; then
+    cp "$2/source" "$2/aitvaras-dictate"
+else
+    for arg in "$@"; do case "$arg" in -DWHISPER_SOURCE=*) cat "${arg#*=}"/* > "$4/source" ;; esac; done
+fi
+CMAKE
+chmod +x "$work/bin/cmake"
+export BROKEN="$work/broken"
+
+pin() { printf '{"repository":"example/engine","version":"1","commit":"%s"}' "$1" > "$work/pin.json"; }
+build() { PATH="$work/bin:$PATH" scripts/dictate-build.sh --source "$work/pin.json" "$@" host "$out" > "$work/log" 2>&1; }
+ok() { echo "✓ $1"; }
+bad() { echo "✗ $1" >&2; cat "$work/log" >&2; exit 1; }
+
+pin "$good"
+mkdir -p "$work/out"
+echo old > "$out"
+code=0; build --cached || code=$?
+[ $code -eq 3 ] && [ ! -e "$out" ] && [ ! -e "$work/cache/$good" ] || bad "--cached without the source"
+ok "--cached without the source fetches nothing, takes an old program away and exits 3"
+
+pin 0123456789012345678901234567890123456789
+build && bad "another commit was accepted"
+[ ! -e "$out" ] || bad "a program without its source"
+ok "a commit the repository doesn't have stops the build"
+
+pin main
+build && bad "a branch was accepted"
+ok "a branch in the commit's place stops the build"
+
+pin "$good"
+build && [ "$(cat "$out")" = good ] || bad "the pinned source"
+ok "the pinned source is built"
+
+echo changed > "$work/cache/$good/engine.txt"
+echo planted > "$work/cache/$good/more.txt"
+build --cached && [ "$(cat "$out")" = good ] || bad "a changed source was built"
+ok "a source changed since is put back first"
+
+touch "$BROKEN"
+build && bad "a broken build passed"
+ok "a broken build stops"

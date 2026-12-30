@@ -21,17 +21,24 @@ struct SpeechModelRow: View {
     var download: () -> Void = {}
     var pause: () -> Void = {}
     var remove: () -> Void = {}
+    @State private var showsLicenses = false
 
     var body: some View {
         SettingsGroup(title: "Dictation") {
             SettingsRow(label: model.name, hint: Self.hint(model)) {
-                switch model.state {
-                case .missing: button("Download", download)
-                case .downloading: button("Pause", pause)
-                case .paused: button("Resume", download)
-                case .ready: button("Remove", remove)
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    button("Licenses…") { showsLicenses = true }
+                    switch model.state {
+                    case .missing: button("Download", download)
+                    case .downloading: button("Pause", pause)
+                    case .paused: button("Resume", download)
+                    case .ready: button("Remove", remove)
+                    }
                 }
             }
+        }
+        .sheet(isPresented: $showsLicenses) {
+            LicensesSheet(title: "Licenses of dictation", text: dictationNotices())
         }
     }
 

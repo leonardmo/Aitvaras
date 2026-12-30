@@ -1576,8 +1576,10 @@ Every composer takes speech instead of typing, with any agent.
   and it works without internet and without Google's services. It is NVIDIA's
   Parakeet v3, 25 languages, 669 MB, downloaded once after the user's yes and
   checked by its hash whenever it is loaded.
-- **The engine is a program of its own.** It is native code that reads outside
-  data, so a crash or a hole in it stays outside the app (D31).
+- **The engine is a program of its own,** whisper.cpp built from its source at a
+  pinned commit. It is native code that reads outside data, so a crash or a
+  hole in it stays outside the app (D31), and it can be replaced without
+  changing the app.
 - **Dictation never sends what failed.** A recording that was interrupted waits
   for the user; trying again puts the text into the message, not into the chat.
   → [features/voice-and-meetings.md](features/voice-and-meetings.md), "Dictation"

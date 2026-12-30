@@ -14,6 +14,7 @@
 mod dictation;
 pub mod engine;
 pub mod model;
+mod pieces;
 mod recordings;
 
 pub use dictation::{

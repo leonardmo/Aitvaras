@@ -214,6 +214,11 @@ jobs:
         if: env.CORE == 'true'
         working-directory: .
         run: make test-pi-bundle
+      # Another commit or a changed source is never built.
+      - name: The speech engine's source check
+        if: env.CORE == 'true'
+        working-directory: .
+        run: make test-dictate-build
 
   # The design system (design/README.md): generated token code must match the
   # tokens (drift), contrast pairs, motion choreography, the composer sizing
@@ -411,6 +416,8 @@ jobs:
         run: |
           # With the pinned Pi, signed as in a release: it starts like that.
           make pi
+          # And the speech engine, which must build from its pinned source.
+          make dictate
           make app-mac -o bindings
           scripts/mac-pi-check.sh apps/macos/.build-xcode/Build/Products/Debug/Aitvaras.app
       - name: Upload build log

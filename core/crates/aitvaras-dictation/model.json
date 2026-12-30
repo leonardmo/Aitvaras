@@ -7,6 +7,6 @@
   "size": 668757119,
   "sha256": "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e",
   "license": "CC-BY-4.0",
-  "memory": 2500000000,
+  "memory": 1500000000,
   "context_tokens": 1
 }

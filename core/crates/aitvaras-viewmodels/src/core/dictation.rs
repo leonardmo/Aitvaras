@@ -23,6 +23,12 @@ pub const SPEECH_MODEL_TOOL: &str = "dictation.model";
 /// How often a download's progress is told.
 const PROGRESS: Duration = Duration::from_millis(500);
 
+/// The licenses of the speech model and its engine.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn dictation_notices() -> String {
+    aitvaras_dictation::engine::NOTICES.to_owned()
+}
+
 /// The speech model on this device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]

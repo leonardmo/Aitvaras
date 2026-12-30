@@ -70,7 +70,7 @@ mod window;
 pub use crate::core::conversation::MessageTool;
 pub use crate::core::dictation::{
     DictationListener, DictationProblem, DictationRecording, DictationStage, DictationView,
-    SPEECH_MODEL_TOOL, SpeechModel, SpeechModelState,
+    SPEECH_MODEL_TOOL, SpeechModel, SpeechModelState, dictation_notices,
 };
 pub use crate::core::find::{ChatMatches, ChatSearch};
 pub use crate::core::history::HistoryTool;

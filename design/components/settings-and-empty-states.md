@@ -33,8 +33,8 @@ jumps to its setting.
   device that runs the chat.
 - **This device** has the group **Dictation** with one row, the speech model:
   "Parakeet v3" with "669 MB, by NVIDIA (CC BY 4.0). Speech becomes text on this
-  device only." as the hint, and Download, Pause, Resume or **Remove** at its
-  end; while it loads, the hint is how far it is. Remove asks nothing: it can be
+  device only." as the hint, and at its end **Licenses…** (the model's and the
+  engine's, as Pi's) and Download, Pause, Resume or **Remove**; while it loads, the hint is how far it is. Remove asks nothing: it can be
   downloaded again. Another device's page has no such group.
 - **Devices:** This Mac with Appearance as its own line below it, one page per
   paired device, Add device (`devices-and-sign-in.md`).

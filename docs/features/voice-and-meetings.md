@@ -48,6 +48,16 @@ Decision: D39. What the user sees: `design/components/composer.md`, "Dictation".
   there. It also gives the model's memory back at once. The model is loaded
   while the user speaks. On the Mac it runs in the sandbox, without network and
   without the user's files; on Android it has the app's own rights.
+- **It is whisper.cpp,** built by `make dictate` from its source at the commit in
+  `core/crates/aitvaras-dictation/engine/source.json`; nothing prebuilt is
+  downloaded. The program around it is `engine/main.cpp`. What it is asked and
+  answers is in `src/engine.rs`: another engine only has to do the same.
+- **The model hears 12 to 25 seconds at a time,** cut where the user pauses. In
+  one long piece it dropped whole sentences where the language changed. It also
+  keeps the memory at about 1 GB, however long the recording is.
+- **The Mac compiles the engine's GPU programs once,** at its first start after
+  an install or update (about 10 seconds), and keeps them in a folder that only
+  the engine uses, the only one it may write.
 
 ## Meeting mode
 

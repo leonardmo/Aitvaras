@@ -322,7 +322,9 @@ speech engine has none.
 
 - **The first press** asks before it downloads anything: "Download the speech
   model?", "Dictation needs a speech model of 669 MB on this device. It is
-  downloaded once. What you say never leaves this device.", Download, Cancel.
+  downloaded once. What you say never leaves this device.", and below it
+  "Parakeet v3 by NVIDIA, licensed under CC BY 4.0, converted by ggml-org.",
+  Download, Cancel.
   Then one quiet line above the editor says how far it is, "Speech model: 210 of
   669 MB", with **Pause**; paused or cut off, it says why and has **Resume**.
   The line is in every composer until the model is there; then "You can dictate

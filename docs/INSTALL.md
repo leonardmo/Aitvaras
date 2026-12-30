@@ -13,7 +13,7 @@ build it from source.
 ## What you need
 
 - **Mac:** Apple Silicon, macOS 27. To build it yourself also Xcode 27,
-  Homebrew with `xcodegen` and `openssl@3`, and Rust 1.92 or newer
+  Homebrew with `xcodegen`, `cmake`, `jq` and `openssl@3`, and Rust 1.92 or newer
   (`rustup`). The agent CLIs you want to use: Claude Code (`claude`),
   Codex (`codex`), and `gh`, which also sets up the release keys.
 - **Server:** Linux on amd64 or arm64, reachable from the Mac over your

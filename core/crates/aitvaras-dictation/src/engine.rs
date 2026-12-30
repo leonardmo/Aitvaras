@@ -5,9 +5,13 @@
 //! What it is asked and answers:
 //! - its one argument is the model's file;
 //! - it writes `ready` and a line's end once the model is loaded;
-//! - it reads the number of bytes (8, little-endian) and the sound from its
-//!   input. An input that ends before that means nobody waits any more;
-//! - it writes one line of JSON, `{"text": "…"}`, and ends.
+//! - then, as often as asked: it reads the number of bytes (8, little-endian)
+//!   and a piece of sound from its input, and writes one line of JSON,
+//!   `{"text": "…"}`;
+//! - it ends with its input.
+//!
+//! `engine/main.cpp` is the real one, on whisper.cpp. Another engine only has
+//! to do the same.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -17,9 +21,14 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
+use crate::pieces::Pieces;
+
 pub const READY: &str = "ready";
-/// More text than anyone says in the longest recording.
-const MAX_ANSWER: u64 = 4 << 20;
+
+/// The licenses of the engine and of the model, for the user to read.
+pub const NOTICES: &str = include_str!("../engine/NOTICES.txt");
+/// More text than anyone says in one piece.
+const MAX_ANSWER: u64 = 1 << 20;
 
 /// What the engine answers.
 #[derive(Debug, Serialize, Deserialize)]
@@ -112,6 +121,9 @@ impl Engine {
             {
                 policy.read_dir(folder);
             }
+            if let Some(cache) = shader_cache() {
+                policy.write_dir(&cache);
+            }
             aitvaras_sandbox::wrap(&policy, &self.program, &args)
                 .map_err(|_| EngineError::Stopped)?
         };
@@ -121,6 +133,24 @@ impl Engine {
         command.args(args);
         Ok(command)
     }
+}
+
+/// Where macOS keeps the engine's compiled shaders, named after the identifier
+/// in `engine/Info.plist`. Without it each start compiles them again, for
+/// seconds. Nothing else uses the folder.
+#[cfg(target_os = "macos")]
+fn shader_cache() -> Option<PathBuf> {
+    let caches = std::process::Command::new("/usr/bin/getconf")
+        .arg("DARWIN_USER_CACHE_DIR")
+        .output()
+        .ok()?;
+    let caches = PathBuf::from(String::from_utf8(caches.stdout).ok()?.trim_end());
+    if !caches.is_absolute() {
+        return None;
+    }
+    let own = caches.join("app.aitvaras.mac.dictate");
+    std::fs::create_dir_all(&own).ok()?;
+    Some(own)
 }
 
 impl Loaded {
@@ -133,20 +163,30 @@ impl Loaded {
     }
 
     async fn answer(mut self, file: &Path) -> std::io::Result<String> {
-        let sound = tokio::fs::File::open(file).await?;
-        // A sample cut in half at the end is left out.
-        let bytes = sound.metadata().await?.len() / 2 * 2;
-        self.input.write_all(&bytes.to_le_bytes()).await?;
-        tokio::io::copy(&mut sound.take(bytes), &mut self.input).await?;
-        self.input.flush().await?;
-        let mut line = Vec::new();
-        (&mut self.output)
-            .take(MAX_ANSWER)
-            .read_until(b'\n', &mut line)
-            .await?;
-        let answer: Answer = serde_json::from_slice(&line)?;
+        let mut pieces = Pieces::new(std::fs::File::open(file)?);
+        let mut text = String::new();
+        // Each is read from the disk in a few milliseconds.
+        while let Some(piece) = pieces.next()? {
+            self.input
+                .write_all(&(piece.len() as u64).to_le_bytes())
+                .await?;
+            self.input.write_all(&piece).await?;
+            self.input.flush().await?;
+            let mut line = Vec::new();
+            (&mut self.output)
+                .take(MAX_ANSWER)
+                .read_until(b'\n', &mut line)
+                .await?;
+            let answer: Answer = serde_json::from_slice(&line)?;
+            let said = answer.text.trim();
+            if !text.is_empty() && !said.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(said);
+        }
+        drop(self.input);
         // Killed if it doesn't end by itself.
         let _ = tokio::time::timeout(Duration::from_secs(1), self.child.wait()).await;
-        Ok(answer.text.trim().to_owned())
+        Ok(text)
     }
 }

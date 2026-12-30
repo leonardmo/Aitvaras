@@ -188,7 +188,8 @@ enum DictationWords {
 
     static func explanation(_ model: SpeechModel) -> String {
         "Dictation needs a speech model of \(size(model.size)) on this device. It is downloaded once. "
-            + "What you say never leaves this device."
+            + "What you say never leaves this device.\n\n"
+            + "\(model.name) by NVIDIA, licensed under CC BY 4.0, converted by ggml-org."
     }
 
     static func size(_ bytes: UInt64) -> String { "\(megabytes(bytes)) MB" }

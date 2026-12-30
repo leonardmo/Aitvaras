@@ -225,6 +225,8 @@ jobs:
             || { echo "::error::the Swift bindings don't match the core"; exit 1; }
           # The pinned Pi, checked against its hash.
           make pi
+          # The speech engine, from its source at the pinned commit.
+          make dictate
           cd apps/macos
           xcodegen generate --quiet
           # Hardened runtime. With Developer ID, library validation stays
