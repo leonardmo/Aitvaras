@@ -526,6 +526,7 @@ fn cargo_build_and_test() {
 
 /// Gradle's client talks to its own background process over localhost.
 #[test]
+#[ignore = "starts a large toolchain: make typical-work"]
 fn gradle_build() {
     alone("gradle_build", &["gradle", "java"], |world| async move {
         world.file(
@@ -550,6 +551,7 @@ fn gradle_build() {
 /// SwiftPM puts its manifests in a sandbox of its own, which can't start in
 /// Aitvaras's (D31).
 #[test]
+#[ignore = "starts a large toolchain: make typical-work"]
 fn swift_build() {
     alone("swift_build", &["swift"], |world| async move {
         world.file(

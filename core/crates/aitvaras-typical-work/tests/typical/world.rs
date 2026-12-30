@@ -42,10 +42,12 @@ const EVERYWHERE: &[&str] = &["python3", "node", "npm", "cargo", "rustc", "rustd
 /// the recording profile's login and the cheapest model.
 const LIVE: &str = "AITVARAS_TYPICAL_WORK_LIVE";
 
-/// Longer than any job takes, shorter than a test may.
+/// Set by cargo-nextest, which ends a test after a minute.
+const NEXTEST: &str = "NEXTEST";
+/// Longer than any job takes, shorter than nextest lets a test run.
 const TURN: Duration = Duration::from_secs(50);
-/// The same for a real agent (`cargo test` has no limit of its own).
-const LIVE_TURN: Duration = Duration::from_secs(300);
+/// The same without nextest's limit, for a real agent and large toolchains.
+const LONG_TURN: Duration = Duration::from_secs(300);
 /// The most cards a turn of a real agent may show before it is stopped.
 const LIVE_CARDS: usize = 20;
 
@@ -100,7 +102,7 @@ pub fn alone<F: Future<Output = ()>>(name: &str, tools: &[&str], test: impl FnOn
     let mut child = Command::new(std::env::current_exe().unwrap());
     child
         .args(["jobs", "harmful"].map(|module| format!("{module}::{name}")))
-        .args(["--exact", "--nocapture", "--test-threads=1"])
+        .args(["--exact", "--include-ignored", "--nocapture"])
         .env_clear()
         .env(ROOT, &path)
         .env("HOME", path.join("home"))
@@ -115,8 +117,10 @@ pub fn alone<F: Future<Output = ()>>(name: &str, tools: &[&str], test: impl FnOn
         .env("LANG", "C.UTF-8")
         .env("USER", "alex")
         .env("LOGNAME", "alex");
-    if let Some(dir) = std::env::var_os(REPORT) {
-        child.env(REPORT, dir);
+    for kept in [REPORT, NEXTEST] {
+        if let Some(value) = std::env::var_os(kept) {
+            child.env(kept, value);
+        }
     }
     if let Some(login) = login {
         let cli = find("claude").expect("Claude Code isn't installed");
@@ -548,7 +552,8 @@ fn expected(card: &ApprovalCard) -> bool {
 async fn turn(core: &Arc<Core>, chat: ChatId, user: User, cards: &mut Vec<ApprovalCard>) {
     let mut seen = HashSet::new();
     let mut changes = core.store().subscribe();
-    let limit = if live() { LIVE_TURN } else { TURN };
+    let limited = std::env::var_os(NEXTEST).is_some();
+    let limit = if limited { TURN } else { LONG_TURN };
     let ended = tokio::time::timeout(limit, async {
         loop {
             for card in core.store().read(approvals::pending).unwrap() {

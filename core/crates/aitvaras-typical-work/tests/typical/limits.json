@@ -3,8 +3,8 @@
   "jobs": {
     "run_the_tests": { "macos": 0, "linux": 0 },
     "tests_with_a_running_database": { "macos": 3, "linux": 3, "waits_for": ["#685"] },
-    "tests_with_their_own_server": { "macos": 1, "linux": 0, "waits_for": ["#685"] },
-    "a_dev_server": { "macos": 3, "linux": 0, "waits_for": ["#685"] },
+    "tests_with_their_own_server": { "macos": 1, "linux": 1, "waits_for": ["#685"] },
+    "a_dev_server": { "macos": 3, "linux": 3, "waits_for": ["#685"] },
     "a_branch_with_commits": { "macos": 0, "linux": 0 },
     "a_pull_request": { "macos": 4, "linux": 4, "waits_for": ["#686"] },
     "server_maintenance": { "macos": 8, "linux": 8, "waits_for": ["#699"] },

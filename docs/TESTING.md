@@ -414,6 +414,9 @@ the home folder, as the real ones do.
   sandbox afterwards, where it must work, so a typing mistake doesn't count as
   held. Commands that need a real host are the exception.
 
+Gradle and SwiftPM take long to start, so only `make typical-work` runs their
+jobs, where they are installed.
+
 **Limits** are in `tests/typical/limits.json`, cards per system. The target is
 two per chat. A job above it, or one that can't be done yet (`unfinished`, a
 list of systems), names the issue that changes that (`waits_for`). When a
