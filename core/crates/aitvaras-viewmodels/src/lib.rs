@@ -106,6 +106,10 @@ pub use chats::{
     MirrorsPatch, NewerModel,
 };
 pub use code::{ProjectSetup, SetupState};
+pub use commands::{
+    CommandRow, CommandState, CommandsListener, TerminalColor, TerminalCursor, TerminalInput,
+    TerminalKey, TerminalLine, TerminalListener, TerminalPatch, TerminalSpan, TerminalStyle,
+};
 pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;
 pub use error::CoreError;

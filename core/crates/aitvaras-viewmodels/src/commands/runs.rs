@@ -6,21 +6,22 @@
 use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aitvaras_model::{
     ChatId, CommandWarning, InvocationId, Mode, ProjectId, Provenance, Risk, Tool, ToolDefinition,
     ToolError, ToolOutput, Trigger,
 };
 use aitvaras_policy::{CallResult, Engine, ToolCall};
-use aitvaras_sandbox::spawn::Command;
-use aitvaras_sandbox::terminal::{Event, GRACE, Size, Terminal};
+use aitvaras_sandbox::terminal::{Event, GRACE, Size, Terminal, UserCommand};
 use aitvaras_store::{Change, Store, chats};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
-use super::output::Output;
+use super::keys::{self, TerminalInput};
+use super::output::{Output, Unreadable};
+use super::send;
 use super::shell::Shell;
 use crate::CoreError;
 
@@ -32,6 +33,8 @@ const AT_ONCE: usize = 8;
 const KEPT: usize = 24;
 /// After the end by force: what still runs then can't be ended.
 const FORCED: Duration = Duration::from_secs(1);
+/// Reading output pauses after this much work.
+const PAUSE: Duration = Duration::from_millis(5);
 
 /// A command that passed every check of what the user saw.
 pub(crate) struct Start {
@@ -57,11 +60,14 @@ pub(crate) enum State {
     Ended(Option<i32>),
     /// Ended after the user pressed Stop.
     Stopped,
+    /// Being ended because its output can't be read.
+    Breaking,
+    Unreadable,
 }
 
 impl State {
     pub(crate) fn runs(self) -> bool {
-        !matches!(self, State::Ended(_) | State::Stopped)
+        !matches!(self, State::Ended(_) | State::Stopped | State::Unreadable)
     }
 }
 
@@ -72,10 +78,44 @@ pub(crate) struct Run {
     pub command: String,
     pub folder: PathBuf,
     pub started_ms: u64,
+    pub ended_ms: Option<u64>,
     pub state: State,
-    pub output: Output,
+    screen: Arc<Screen>,
     /// Until it ended.
     terminal: Option<Arc<Terminal>>,
+}
+
+/// A command's output, on its own: reading much of it holds up nobody who
+/// looks at the list.
+pub(crate) struct Screen {
+    output: Mutex<Output>,
+    changed: watch::Sender<()>,
+}
+
+impl Screen {
+    fn new(size: Size) -> Arc<Self> {
+        Arc::new(Screen {
+            output: Mutex::new(Output::new(size)),
+            changed: watch::Sender::new(()),
+        })
+    }
+
+    pub(crate) fn with<T>(&self, look: impl FnOnce(&mut Output) -> T) -> T {
+        look(&mut lock(&self.output))
+    }
+
+    /// Told after every output.
+    pub(crate) fn subscribe(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
+    }
+
+    /// Reads `bytes` in small pieces, so a panel can look in between.
+    /// Blocking.
+    fn feed(&self, bytes: &[u8]) -> Result<(), Unreadable> {
+        let result = Output::slices(bytes).try_for_each(|slice| self.with(|o| o.feed(slice)));
+        self.changed.send_replace(());
+        result
+    }
 }
 
 /// All commands of this device.
@@ -112,7 +152,7 @@ impl Runs {
         self.list.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Told after every change and every output.
+    /// Told after every change, but not after output.
     pub(crate) fn subscribe(&self) -> watch::Receiver<()> {
         self.changed.subscribe()
     }
@@ -208,6 +248,7 @@ impl Runs {
         let (terminal, events) = lock(&tool.started)
             .take()
             .ok_or_else(|| invalid("The command didn't start."))?;
+        let screen = Screen::new(size);
         {
             let mut list = self.list();
             // Quit while it started: dropping the terminal ends it.
@@ -226,28 +267,48 @@ impl Runs {
                 command,
                 folder,
                 started_ms: self.store.now_ms(),
+                ended_ms: None,
                 state: State::Running,
-                output: Output::new(size),
+                screen: screen.clone(),
                 terminal: Some(Arc::new(terminal)),
             });
         }
         self.changed.send_replace(());
-        self.watch(click, chat, events);
+        self.watch(click, chat, screen, events);
         Ok(click)
     }
 
     /// Follows a command to its end, and ends it when its chat is gone from
     /// this device: nobody would see it any more.
-    fn watch(self: &Arc<Self>, id: Uuid, chat: ChatId, mut events: mpsc::Receiver<Event>) {
+    fn watch(
+        self: &Arc<Self>,
+        id: Uuid,
+        chat: ChatId,
+        screen: Arc<Screen>,
+        mut events: mpsc::Receiver<Event>,
+    ) {
         let mut changes = self.store.subscribe();
         let runs = self.clone();
         tokio::spawn(async move {
             let mut gone = false;
+            let mut owed = Duration::ZERO;
             loop {
                 tokio::select! {
                     event = events.recv() => match event {
                         Some(Event::Output(bytes)) => {
-                            runs.change(id, |run| run.output.feed(&bytes));
+                            let began = Instant::now();
+                            let screen = screen.clone();
+                            let read = move || screen.feed(&bytes);
+                            if !matches!(tokio::task::spawn_blocking(read).await, Ok(Ok(()))) {
+                                runs.unreadable(id);
+                            }
+                            // Endless output takes half a core at most. What
+                            // isn't read yet waits in the terminal, and the
+                            // command with it.
+                            owed += began.elapsed();
+                            if owed > PAUSE {
+                                tokio::time::sleep(std::mem::take(&mut owed)).await;
+                            }
                         }
                         Some(Event::Left) => runs.change(id, |run| {
                             if run.state == State::Running {
@@ -276,10 +337,22 @@ impl Runs {
         });
     }
 
+    /// Its output broke the emulator. That ends this command, nothing else.
+    fn unreadable(&self, id: Uuid) {
+        let terminal = self.terminal(id);
+        self.change(id, |run| run.state = State::Breaking);
+        if let Some(terminal) = terminal {
+            tokio::task::spawn_blocking(move || terminal.kill());
+        }
+    }
+
     fn ended(&self, id: Uuid, status: Option<ExitStatus>) {
+        let now = self.store.now_ms();
         self.change(id, |run| {
+            run.ended_ms = Some(now);
             run.state = match run.state {
                 State::Stopping | State::Stuck => State::Stopped,
+                State::Breaking => State::Unreadable,
                 _ => State::Ended(status.and_then(|status| status.code())),
             };
             run.terminal = None;
@@ -294,11 +367,26 @@ impl Runs {
         })
     }
 
-    /// Types `bytes` into a running command. They go nowhere else.
-    pub(crate) fn write(&self, id: Uuid, bytes: Vec<u8>) -> Result<(), CoreError> {
-        match self.terminal(id) {
-            Some(terminal) if terminal.write(bytes) => Ok(()),
-            _ => Err(invalid("The command takes no input any more.")),
+    pub(crate) fn screen(&self, id: Uuid) -> Option<Arc<Screen>> {
+        self.read(|runs| {
+            runs.iter()
+                .find(|run| run.id == id)
+                .map(|run| run.screen.clone())
+        })
+    }
+
+    /// Types into a running command. What is typed goes nowhere else.
+    pub(crate) fn write(&self, id: Uuid, input: &TerminalInput) -> Result<(), CoreError> {
+        let ended = || invalid("The command takes no input any more.");
+        let terminal = self.terminal(id).ok_or_else(ended)?;
+        let screen = self.screen(id).ok_or_else(ended)?;
+        let mode = screen.with(|output| output.input_mode());
+        let bytes = keys::encode(input, mode)
+            .ok_or_else(|| invalid("The command can't take this input."))?;
+        if terminal.write(bytes) {
+            Ok(())
+        } else {
+            Err(ended())
         }
     }
 
@@ -307,7 +395,21 @@ impl Runs {
             // A terminal that just ended has no size to set.
             let _ = terminal.resize(size);
         }
-        self.change(id, |run| run.output.resize(size));
+        if let Some(screen) = self.screen(id) {
+            // A failure shows with the next output.
+            let _ = screen.with(|output| output.resize(size));
+            screen.changed.send_replace(());
+        }
+    }
+
+    /// The message that brings a command and its output into its chat.
+    pub(crate) fn message(&self, id: Uuid) -> Option<(ChatId, String)> {
+        let (chat, command, state, screen) = self.read(|runs| {
+            let run = runs.iter().find(|run| run.id == id)?;
+            Some((run.chat, run.command.clone(), run.state, run.screen.clone()))
+        })?;
+        let output = screen.with(Output::text);
+        Some((chat, send::message(&command, state, &output)))
     }
 
     /// Asks a command to end, and ends it by force after [`GRACE`].
@@ -317,7 +419,7 @@ impl Runs {
         };
         let mut first = false;
         self.change(id, |run| {
-            first = run.state.runs() && run.state != State::Stopping;
+            first = run.state.runs() && !matches!(run.state, State::Stopping | State::Breaking);
             if first {
                 run.state = State::Stopping;
             }
@@ -404,7 +506,7 @@ fn definition() -> ToolDefinition {
 struct RunTool {
     definition: ToolDefinition,
     warnings: Vec<CommandWarning>,
-    launch: Command,
+    launch: UserCommand,
     size: Size,
     started: Mutex<Option<(Terminal, mpsc::Receiver<Event>)>>,
 }

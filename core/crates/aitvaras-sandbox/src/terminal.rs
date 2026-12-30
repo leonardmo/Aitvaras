@@ -54,6 +54,38 @@ impl From<Size> for rustix::termios::Winsize {
     }
 }
 
+/// A command of the user's own, with everything it gets: nothing is
+/// inherited. A type of its own, so what starts agents
+/// ([`crate::spawn::spawn`]) can't take one, and [`Terminal::start`] can't
+/// take a launch that was meant for the sandbox.
+#[derive(Clone)]
+pub struct UserCommand {
+    pub program: std::path::PathBuf,
+    pub args: Vec<String>,
+    pub cwd: std::path::PathBuf,
+    pub env: Vec<(String, String)>,
+}
+
+/// Without the values of its environment.
+impl std::fmt::Debug for UserCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UserCommand")
+            .field("program", &self.program)
+            .finish_non_exhaustive()
+    }
+}
+
+impl UserCommand {
+    fn launch(&self) -> Command {
+        Command {
+            program: self.program.clone(),
+            args: self.args.clone(),
+            cwd: self.cwd.clone(),
+            env: self.env.clone(),
+        }
+    }
+}
+
 /// What happens in a terminal, in order. `Ended` is the last.
 #[derive(Debug)]
 pub enum Event {
@@ -84,9 +116,9 @@ impl std::fmt::Debug for Terminal {
 
 impl Terminal {
     /// Starts `command` in a new terminal.
-    pub fn start(command: &Command, size: Size) -> io::Result<(Self, mpsc::Receiver<Event>)> {
+    pub fn start(command: &UserCommand, size: Size) -> io::Result<(Self, mpsc::Receiver<Event>)> {
         let (main, side) = open(size)?;
-        let pid = platform::launch(command, &side.path)?;
+        let pid = platform::launch(&command.launch(), &side.path)?;
         drop(side);
         let session = u32::try_from(pid).map_err(|_| io::Error::other("bad pid"))?;
         let main = Arc::new(File::from(main));
@@ -406,9 +438,18 @@ mod platform {
             .stderr(side()?);
         crate::spawn::default_signals(&mut child);
         let own_session = || {
-            // SAFETY: only `setsid` and `ioctl` on this process's own input,
-            // both async-signal-safe.
+            // SAFETY: only system calls on numbers and this process's own
+            // files, all async-signal-safe.
             unsafe {
+                // Whatever else this process has open closes at the exec.
+                // An old kernel says no; then only what was opened without
+                // the flag could stay open, which nothing here does.
+                libc::syscall(
+                    libc::SYS_close_range,
+                    3 as libc::c_uint,
+                    libc::c_uint::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC,
+                );
                 if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
                     return Err(io::Error::last_os_error());
                 }
@@ -459,8 +500,8 @@ mod tests {
         rows: 24,
     };
 
-    fn sh(script: &str) -> Command {
-        Command {
+    fn sh(script: &str) -> UserCommand {
+        UserCommand {
             program: PathBuf::from("/bin/sh"),
             args: vec!["-c".into(), script.into()],
             cwd: std::env::temp_dir(),
@@ -579,6 +620,38 @@ mod tests {
         let mut command = sh("true");
         command.program = PathBuf::from("/nonexistent/aitvaras-test");
         assert!(Terminal::start(&command, SIZE).is_err());
+    }
+
+    #[tokio::test]
+    #[allow(unsafe_code)]
+    async fn nothing_this_process_has_open_reaches_the_command() {
+        use std::os::fd::AsRawFd;
+        let open = std::fs::File::open("/dev/null").unwrap();
+        // One that would be inherited, as a library might leave it.
+        // SAFETY: `open` is an open file; this only clears a flag.
+        assert_eq!(
+            unsafe { libc::fcntl(open.as_raw_fd(), libc::F_SETFD, 0) },
+            0
+        );
+        let script = format!(
+            "if : <&{0}; then echo open; else echo closed; fi 2>/dev/null; env",
+            open.as_raw_fd()
+        );
+        let (_terminal, mut events) = Terminal::start(&sh(&script), SIZE).unwrap();
+        let (text, _) = output(&mut events, "").await;
+        assert!(text.starts_with("closed"), "{text}");
+        let names: Vec<&str> = text
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split('=').next())
+            .collect();
+        // What the shell itself sets, and the one it was given.
+        assert!(
+            names
+                .iter()
+                .all(|name| ["PATH", "PWD", "SHLVL", "_", "OLDPWD"].contains(name)),
+            "{names:?}"
+        );
     }
 
     #[tokio::test]

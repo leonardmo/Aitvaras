@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use aitvaras_sandbox::spawn::Command;
+use aitvaras_sandbox::terminal::UserCommand;
 
 /// What a command inherits. Everything else, Aitvaras's own settings
 /// included, stays here; the shell's files set the rest.
@@ -52,7 +52,7 @@ impl Shell {
 
     /// Runs `command` as if typed there: with the shell's files, aliases and
     /// comments. It is one argument, never put into other text.
-    pub(crate) fn launch(&self, command: &str, folder: &Path) -> Command {
+    pub(crate) fn launch(&self, command: &str, folder: &Path) -> UserCommand {
         let args: Vec<String> = match kind(&self.program) {
             Some("zsh") => ["-l", "-i", "-o", "interactivecomments", "-c", "--", command]
                 .map(str::to_owned)
@@ -69,7 +69,7 @@ impl Shell {
         };
         let mut env = self.env.clone();
         env.push(("PWD".to_owned(), folder.to_string_lossy().into_owned()));
-        Command {
+        UserCommand {
             program: self.program.clone(),
             args,
             cwd: folder.to_path_buf(),

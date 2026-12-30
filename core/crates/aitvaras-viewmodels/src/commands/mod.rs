@@ -1,7 +1,15 @@
 //! Suggested commands the user runs in a terminal (D39).
 
+mod keys;
 pub(crate) mod offer;
 mod output;
 pub(crate) mod runs;
+pub(crate) mod screen;
 mod send;
 pub(crate) mod shell;
+
+pub use keys::{TerminalInput, TerminalKey};
+pub use output::{
+    TerminalColor, TerminalCursor, TerminalLine, TerminalPatch, TerminalSpan, TerminalStyle,
+};
+pub use screen::{CommandRow, CommandState, CommandsListener, TerminalListener};

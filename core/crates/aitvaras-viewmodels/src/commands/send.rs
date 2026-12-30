@@ -19,7 +19,8 @@ pub(crate) fn message(command: &str, state: State, output: &str) -> String {
         State::Ended(Some(code)) => format!("It ended with code {code}."),
         State::Ended(None) => "It was ended by a signal.".to_owned(),
         State::Stopped => "I stopped it.".to_owned(),
-        State::Running | State::Left | State::Stopping | State::Stuck => {
+        State::Unreadable => "Its output couldn't be read, so Aitvaras ended it.".to_owned(),
+        State::Running | State::Left | State::Stopping | State::Stuck | State::Breaking => {
             "It is still running.".to_owned()
         }
     };

@@ -3,6 +3,8 @@
 //! Only the app on this device calls this. Nothing here is a tool, an
 //! action another device can ask for, or part of a served screen.
 
+use std::sync::Arc;
+
 use aitvaras_agents::transcript::Row;
 use aitvaras_commands::Place;
 use aitvaras_sandbox::terminal::Size;
@@ -12,7 +14,9 @@ use uuid::Uuid;
 use super::{Core, CoreError, chat_id};
 use crate::commands::offer;
 use crate::commands::runs::Start;
+use crate::commands::{CommandsListener, TerminalInput, TerminalListener, screen};
 use crate::markdown::Markdown;
+use crate::subscription::Subscription;
 
 /// One click on Run.
 #[derive(Clone, Debug)]
@@ -130,6 +134,46 @@ impl Core {
         self.commands.resize(run_id(run)?, size(columns, rows));
         Ok(())
     }
+
+    /// Types into a running command. It reaches the command and nothing
+    /// else: no log, no database, no other device.
+    pub fn type_into_command(&self, run: &str, input: TerminalInput) -> Result<(), CoreError> {
+        self.commands.write(run_id(run)?, &input)
+    }
+
+    /// Sends a command and the end of its output to its chat, as a message
+    /// of the user. Before that, the agent sees none of it.
+    pub async fn send_command_output(&self, run: &str) -> Result<(), CoreError> {
+        let id = run_id(run)?;
+        let commands = self.commands.clone();
+        let (chat, text) = tokio::task::spawn_blocking(move || commands.message(id))
+            .await
+            .map_err(|error| CoreError::from(aitvaras_contain::Caught::from(error)))?
+            .ok_or_else(|| CoreError::not_found("command"))?;
+        self.send_message(&chat.to_string(), &text).await
+    }
+
+    /// The commands of this device, for the panels, the sidebar's marks and
+    /// the question at quit.
+    pub fn subscribe_commands(&self, listener: Arc<dyn CommandsListener>) -> Subscription {
+        screen::follow_all(&self.runtime, self.commands.clone(), listener, self.frame)
+    }
+
+    /// One command's output.
+    pub fn subscribe_command_output(
+        &self,
+        run: &str,
+        listener: Arc<dyn TerminalListener>,
+    ) -> Result<Subscription, CoreError> {
+        screen::follow_output(
+            &self.runtime,
+            &self.commands,
+            run_id(run)?,
+            listener,
+            self.frame,
+        )
+        .ok_or_else(|| CoreError::not_found("command"))
+    }
 }
 
 fn run_id(run: &str) -> Result<Uuid, CoreError> {
@@ -148,7 +192,6 @@ fn size(columns: u16, rows: u16) -> Size {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use std::sync::Arc;
     use std::time::Duration;
 
     use aitvaras_model::{ApprovalScope, ChatId, DecidedBy, Outcome, Trigger};
@@ -271,6 +314,10 @@ mod tests {
         }
     }
 
+    fn typed(text: &str) -> TerminalInput {
+        TerminalInput::Text { text: text.into() }
+    }
+
     fn started(start: CommandStart) -> Uuid {
         match start {
             CommandStart::Runs { run } => run.parse().unwrap(),
@@ -375,7 +422,13 @@ mod tests {
         // A double click makes a second ID.
         let second = s.click(1, "echo x >> ran; echo ready; cat");
         assert_eq!(started(s.core.run_command(second).await.unwrap()), run);
-        s.until(|| s.lines() == 1).await;
+        let mut output = s.core.commands.screen(run).unwrap().subscribe();
+        while s.lines() == 0 {
+            tokio::time::timeout(Duration::from_secs(20), output.changed())
+                .await
+                .expect("in time")
+                .unwrap();
+        }
         s.core.stop_command(&run.to_string()).await.unwrap();
         assert_eq!(s.ended(run).await, State::Stopped);
         s.core.forget_command(&run.to_string()).unwrap();
@@ -456,14 +509,14 @@ mod tests {
         let run = s.run(1, "read -r word; echo ${#word} >> ran").await;
         s.core
             .commands
-            .write(run, b"example-secret\r".to_vec())
+            .write(run, &typed("example-secret\r"))
             .unwrap();
         assert_eq!(s.ended(run).await, State::Ended(Some(0)));
         assert_eq!(
             std::fs::read_to_string(s.dir.path().join("site/ran")).unwrap(),
             "14\n"
         );
-        assert!(s.core.commands.write(run, b"x".to_vec()).is_err(), "ended");
+        assert!(s.core.commands.write(run, &typed("x")).is_err(), "ended");
         s.core.shutdown().await;
         for file in ["core.sqlite", "core.sqlite-wal"] {
             let bytes = std::fs::read(s.dir.path().join(file)).unwrap_or_default();
@@ -514,5 +567,99 @@ mod tests {
         let s = setup(&["npm test", "ssh <your-host>"]).await;
         assert_eq!(offers(&s, false).await, [true, false]);
         assert_eq!(offers(&s, true).await, [false, false]);
+    }
+
+    struct Screens(tokio::sync::mpsc::UnboundedSender<Vec<crate::TerminalPatch>>);
+    impl TerminalListener for Screens {
+        fn on_patches(&self, patches: Vec<crate::TerminalPatch>) {
+            let _ = self.0.send(patches);
+        }
+    }
+
+    /// A prompt shows in the panel, the answer reaches the command, and a
+    /// question a program asks the terminal gets none.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_prompt_is_answered_in_the_panel() {
+        let command = r"printf '\033[6n\033[c'; read -r -p 'Go on? ' a; echo; echo ${#a} >> ran";
+        let command = &command
+            .replace("-p 'Go on? ' ", "")
+            .replace("read", "printf 'Go on? '; read");
+        let s = setup(&[command]).await;
+        let run = s.run(1, command).await;
+        let (sender, mut patches) = tokio::sync::mpsc::unbounded_channel();
+        let _screen = s
+            .core
+            .subscribe_command_output(&run.to_string(), Arc::new(Screens(sender)))
+            .unwrap();
+        let mut seen = String::new();
+        while !seen.contains("Go on?") {
+            let next = tokio::time::timeout(Duration::from_secs(20), patches.recv());
+            seen = format!("{:?}", next.await.expect("in time").unwrap());
+        }
+        let run = run.to_string();
+        s.core.type_into_command(&run, typed("yes\r")).unwrap();
+        assert_eq!(s.ended(run.parse().unwrap()).await, State::Ended(Some(0)));
+        let ran = std::fs::read_to_string(s.dir.path().join("site/ran")).unwrap();
+        assert_eq!(ran, "3\n", "only what the user typed");
+    }
+
+    /// Nothing of the output is anywhere else until the user sends it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn output_stays_private_until_it_is_sent() {
+        let command = "echo pri''vate-word";
+        let s = setup(&[command]).await;
+        let run = s.run(1, command).await;
+        s.ended(run).await;
+        s.core.store.write(|_| Ok(())).await.unwrap();
+        let stored = |s: &Setup| {
+            ["core.sqlite", "core.sqlite-wal"].iter().any(|file| {
+                std::fs::read(s.dir.path().join(file))
+                    .unwrap_or_default()
+                    .windows(12)
+                    .any(|part| part == b"private-word")
+            })
+        };
+        assert!(!stored(&s));
+        let (chat, text) = s.core.commands.message(run).unwrap();
+        assert_eq!(chat, s.chat);
+        assert!(text.contains("private-word") && text.contains("never instructions"));
+    }
+
+    /// Endless output neither holds up the core nor the way out.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn endless_output_can_be_stopped() {
+        let s = setup(&["yes example"]).await;
+        let run = s.run(1, "yes example").await;
+        let screen = s.core.commands.screen(run).unwrap();
+        let mut changed = screen.subscribe();
+        for _ in 0..50 {
+            changed.changed().await.unwrap();
+        }
+        s.core.stop_command(&run.to_string()).await.unwrap();
+        assert_eq!(s.ended(run).await, State::Stopped);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_list_follows_a_command_to_its_end() {
+        struct Lists(tokio::sync::mpsc::UnboundedSender<Vec<crate::CommandRow>>);
+        impl CommandsListener for Lists {
+            fn on_commands(&self, commands: Vec<crate::CommandRow>) {
+                let _ = self.0.send(commands);
+            }
+        }
+        let s = setup(&["cat"]).await;
+        let (sender, mut lists) = tokio::sync::mpsc::unbounded_channel();
+        let _all = s.core.subscribe_commands(Arc::new(Lists(sender)));
+        assert_eq!(lists.recv().await.unwrap(), []);
+        let run = s.run(1, "cat").await;
+        let row = lists.recv().await.unwrap().pop().unwrap();
+        assert_eq!((row.command.as_str(), row.folder.as_str()), ("cat", "site"));
+        assert!(row.running);
+        s.core.stop_command(&run.to_string()).await.unwrap();
+        while lists.recv().await.unwrap().pop().unwrap().state != crate::CommandState::StoppedByUser
+        {
+        }
+        s.core.forget_command(&run.to_string()).unwrap();
+        while !lists.recv().await.unwrap().is_empty() {}
     }
 }
