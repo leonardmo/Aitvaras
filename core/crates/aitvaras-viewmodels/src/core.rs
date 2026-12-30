@@ -915,6 +915,16 @@ impl Core {
             {
                 gateway.add_tool(tool);
             }
+            if let Some(state_dir) = &state_dir {
+                let servers = aitvaras_chat::servers::ServerTools::new(
+                    core.store.clone(),
+                    core.engine.clone(),
+                    state_dir.join("ssh"),
+                );
+                for tool in servers.all() {
+                    gateway.add_tool(tool);
+                }
+            }
             let search = core.search_service.search.clone();
             gateway.add_tool(Arc::new(aitvaras_tools::SearchTool(search)));
             for tool in
@@ -4982,6 +4992,25 @@ async move {
             .await?)
     }
 
+    /// "Look and change" on the card for a server (D39). `approve` is "Only
+    /// look" there.
+    pub async fn approve_changes(&self, card: &str) -> Result<(), CoreError> {
+        Ok(self
+            .engine
+            .approve(card_id(card)?, ApprovalScope::Wide)
+            .await?)
+    }
+
+    /// The user ends the chat's work on one of their servers: its connection
+    /// closes and what runs there through it stops.
+    pub async fn end_server(&self, chat: &str, server: &str) -> Result<(), CoreError> {
+        let (chat, server) = (chat_id(chat)?, server.to_owned());
+        self.store
+            .write(move |ctx| aitvaras_store::servers::end(ctx, chat, &server))
+            .await?;
+        Ok(())
+    }
+
     /// "Allow once" (`for_project` false) or "Always allow in this project".
     pub async fn approve(&self, card: &str, for_project: bool) -> Result<(), CoreError> {
         let scope = if for_project {
@@ -6164,6 +6193,21 @@ impl RemoteDevice {
     pub async fn approve_pair(&self, card: &str) -> Result<(), CoreError> {
         self.done(Action::ApprovePair {
             card: card.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn approve_changes(&self, card: &str) -> Result<(), CoreError> {
+        self.done(Action::ApproveChanges {
+            card: card.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn end_server(&self, chat: &str, server: &str) -> Result<(), CoreError> {
+        self.done(Action::EndServer {
+            chat: chat.to_owned(),
+            server: server.to_owned(),
         })
         .await
     }

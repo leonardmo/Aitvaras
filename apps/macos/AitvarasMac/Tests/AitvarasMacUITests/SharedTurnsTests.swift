@@ -16,6 +16,7 @@ final class SharedTurnsTests: XCTestCase {
         let stuck: [Stuck]
         let requests: [Request]
         let publishes: [Publish]
+        let servers: [Server]
         let proposalLines: [ProposalLine]
         let proposals: [Proposal]
         let subchatList: [SubchatList]
@@ -30,6 +31,19 @@ final class SharedTurnsTests: XCTestCase {
         let place: String
         let texts: [[String]]
         let warnings: [String]?
+    }
+
+    /// The core's test reads `input` into the rest.
+    private struct Server: Decodable {
+        let name: String
+        let title: String
+        let place: String
+        let lines: [[String]]?
+        let warnings: [String]?
+        let reason: String?
+        let command: String?
+        let keys: [String]?
+        let buttons: [String]
     }
 
     private struct SubchatList: Decodable {
@@ -304,6 +318,42 @@ final class SharedTurnsTests: XCTestCase {
             XCTAssertNil(content.more, sent.name)
             XCTAssertEqual(content.risky, sent.warnings != nil, sent.name)
         }
+    }
+
+    /// A server's card says all the core says, and has its two kinds of yes.
+    func testTheSameServerCards() throws {
+        let cases = try cases().servers
+        XCTAssertFalse(cases.isEmpty)
+        for card in cases {
+            let lines = card.lines ?? []
+            let view = ServerView(
+                place: card.place, lines: lines.map { PublishText(label: $0[0], text: $0[1]) }, reason: card.reason,
+                command: card.command, keys: card.keys ?? [], chooses: card.buttons.count == 3)
+            let content = RequestContent(
+                tool: card.title, title: card.title, summary: "s", detail: "{\"command\":\"x\"}",
+                warnings: card.warnings ?? []
+            ).onServer(view, title: card.title)
+            XCTAssertEqual(content.title, card.title, card.name)
+            XCTAssertEqual(content.reason, card.place, card.name)
+            XCTAssertEqual(content.command, card.command, card.name)
+            XCTAssertNil(content.detail, card.name)
+            let extra = [card.reason, card.keys?.joined(separator: "\n")].compactMap(\.self)
+            XCTAssertEqual(content.texts.map(\.text), lines.map { $0[1] } + extra, card.name)
+            XCTAssertEqual(content.risky, card.warnings != nil, card.name)
+            guard view.chooses else { continue }
+            var answers: [String] = []
+            for button in ApprovalCardBox.serverAnswers(
+                deny: { answers.append("Don't allow") }, look: { answers.append("Only look") },
+                change: { answers.append("Look and change") })
+            {
+                XCTAssertEqual(button.title, card.buttons[answers.count], card.name)
+                button.action()
+            }
+            // Each button does what it says.
+            XCTAssertEqual(answers, card.buttons, card.name)
+        }
+        XCTAssertEqual(ServerLines.words(ChatServer(name: "home", changes: true)), "home: look and change")
+        XCTAssertEqual(ServerLines.words(ChatServer(name: "nas", changes: false)), "nas: only look")
     }
 
     /// Whose no it was, and that only the user takes it back.

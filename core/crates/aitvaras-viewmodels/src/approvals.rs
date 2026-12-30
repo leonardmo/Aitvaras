@@ -26,6 +26,26 @@ pub struct PublishView {
     pub texts: Vec<PublishText>,
 }
 
+/// A card for one of the user's servers, or for one command there (D39), to
+/// be shown whole in place of `detail`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ServerView {
+    /// Which machine, and as whom.
+    pub place: String,
+    /// What each answer means.
+    pub lines: Vec<PublishText>,
+    /// Why the agent wants it, in its own words: a claim.
+    pub reason: Option<String>,
+    pub command: Option<String>,
+    /// The server's keys, as `ssh` shows them.
+    pub keys: Vec<String>,
+    /// Two kinds of yes: "Only look" (`approve`) and "Look and change"
+    /// (`approve_changes`). Without it, only Allow once.
+    pub chooses: bool,
+}
+
 /// One text of it, plain: never rendered and never cut.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -90,6 +110,10 @@ pub struct ApprovalCardView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub publish: Option<PublishView>,
+    /// For one of the user's servers: shown in place of `detail`, too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub server: Option<ServerView>,
     pub created_ms: u64,
     /// The chat that has to show this card itself: one of its agent's calls
     /// to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -207,6 +231,21 @@ impl ApprovalCardView {
             }
             None => (card.tool_title.clone(), None),
         };
+        let server = aitvaras_chat::servers::server_card(&card.tool, &card.detail);
+        let title = server.as_ref().map_or(title, |card| card.title.clone());
+        if let Some(card) = &server {
+            warnings.extend(card.warnings.iter().cloned());
+        }
+        let server = server.map(|card| ServerView {
+            place: card.place,
+            lines: (card.lines.into_iter())
+                .map(|(label, text)| PublishText { label, text })
+                .collect(),
+            reason: card.reason,
+            command: card.command,
+            keys: card.keys,
+            chooses: card.chooses,
+        });
         ApprovalCardView {
             id: card.id.to_string(),
             title,
@@ -214,6 +253,7 @@ impl ApprovalCardView {
             detail: card.detail.clone(),
             warnings,
             publish,
+            server,
             project_name: card.project.and_then(|p| names.get(&p).cloned()),
             conversation: card.tool == aitvaras_model::conversation::SEND
                 && card.definition_hash == aitvaras_model::conversation::definition().hash(),

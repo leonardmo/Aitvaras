@@ -2006,3 +2006,46 @@ async fn cancel_on_the_card_restages_the_attachments() {
         .unwrap();
     assert_eq!(again.attachments.len(), 1);
 }
+
+/// The user's servers stand on the chat until the user ends them (D39).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chats_servers_show_and_end() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Look")
+        .await
+        .unwrap();
+    let chats = ChatsMirror::new();
+    let _s = core.subscribe_chats(chats.clone());
+    let id = aitvaras_model::ChatId(chat.parse().unwrap());
+    core.store()
+        .write(move |ctx| {
+            for (server, changes) in [("nas", true), ("home", false)] {
+                let area = aitvaras_store::servers::Area {
+                    server: server.into(),
+                    place: "{}".into(),
+                    changes,
+                };
+                aitvaras_store::servers::allow(ctx, id, &area)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let shown = |chats: &ChatsMirror| -> Vec<(String, bool)> {
+        let servers = chats
+            .get(&chat)
+            .map(|chat| chat.servers)
+            .unwrap_or_default();
+        servers.into_iter().map(|s| (s.name, s.changes)).collect()
+    };
+    let both = [("home".to_owned(), false), ("nas".to_owned(), true)];
+    chats.deliveries.until(|| shown(&chats) == both).await;
+    core.end_server(&chat, "nas").await.unwrap();
+    chats.deliveries.until(|| shown(&chats) == both[..1]).await;
+    // One that isn't there changes nothing.
+    core.end_server(&chat, "nas").await.unwrap();
+    assert!(core.end_server("x", "home").await.is_err());
+    core.shutdown().await;
+}

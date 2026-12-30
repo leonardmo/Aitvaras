@@ -47,7 +47,8 @@ final class SharedSamplesTests: XCTestCase {
         }
         let cards = GallerySample.cards
         for (name, index) in [
-            "command": 0, "risky": 1, "long": 2, "outside-sandbox": 3, "stopped-by-reviewer": 5, "question": 8, "plan": 9,
+            "command": 0, "risky": 1, "long": 2, "outside-sandbox": 3, "stopped-by-reviewer": 5, "server": 8, "server-command": 9,
+            "question": 11, "plan": 12,
         ] {
             all["cards-\(name)"] = (AnyView(AskCard(content: cards[index].0, inputs: cards[index].1)), 760)
         }
@@ -64,6 +65,7 @@ final class SharedSamplesTests: XCTestCase {
                         .background { SidebarBackdrop(gradient: AitvarasTokens.Backdrop.dusk) }),
                 AitvarasTokens.Layout.sidebarWidth + 2 * AitvarasTokens.Space.lg)
         }
+        all["composer-servers"] = (AnyView(GallerySample.servers), 760)
         all["cards-start-subchat"] = (AnyView(GallerySample.startCard), 760)
         all["cards-start-states"] = (AnyView(GallerySample.startStates), 760)
         all["cards-from-subchat"] = (AnyView(GallerySample.cardFromSubchat), 760)

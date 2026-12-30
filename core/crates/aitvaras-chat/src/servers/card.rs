@@ -10,9 +10,10 @@ pub struct ServerCard {
     pub title: String,
     /// Which machine, and as whom.
     pub place: String,
-    /// What each answer means, or what the command does. The label may be
-    /// empty.
+    /// What each answer means. The label may be empty.
     pub lines: Vec<(String, String)>,
+    /// What the command does, as Aitvaras's rules read it.
+    pub warnings: Vec<String>,
     /// The agent's own words, only on a card for a server.
     pub reason: Option<String>,
     pub command: Option<String>,
@@ -65,6 +66,7 @@ pub fn server_card(tool: &str, input: &str) -> Option<ServerCard> {
                          chat, or when you end it.",
                     ),
                 ],
+                warnings: Vec::new(),
                 reason: text("reason"),
                 command: None,
                 keys: texts("keys"),
@@ -72,12 +74,13 @@ pub fn server_card(tool: &str, input: &str) -> Option<ServerCard> {
             })
         }
         SERVER_TOOL => {
-            let mut lines: Vec<_> = (texts("does").iter()).map(|does| line("", does)).collect();
-            lines.extend(text("asks_because").map(|why| (String::new(), why)));
+            let mut warnings = texts("does");
+            warnings.extend(text("asks_because"));
             Some(ServerCard {
                 title: format!("Run this on “{server}”?"),
                 place: text("place").unwrap_or_default(),
-                lines,
+                lines: Vec::new(),
+                warnings,
                 reason: None,
                 command: Some(text("command")?),
                 keys: Vec::new(),
@@ -85,5 +88,45 @@ pub fn server_card(tool: &str, input: &str) -> Option<ServerCard> {
             })
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The cases every app's card is tested with.
+    #[test]
+    fn the_cards_read_as_designed() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../../../design/turns.json")).unwrap();
+        let cases = cases["servers"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let tool = case["tool"].as_str().unwrap();
+            let card = server_card(tool, &case["input"].to_string()).unwrap();
+            let or_empty = |key: &str| match &case[key] {
+                Value::Null => json!([]),
+                list => list.clone(),
+            };
+            let lines: Vec<_> = card.lines.iter().map(|(a, b)| [a, b]).collect();
+            assert_eq!(json!(card.title), case["title"]);
+            assert_eq!(json!(card.place), case["place"]);
+            assert_eq!(json!(lines), or_empty("lines"));
+            assert_eq!(json!(card.warnings), or_empty("warnings"));
+            assert_eq!(json!(card.keys), or_empty("keys"));
+            assert_eq!(json!(card.reason), case["reason"]);
+            assert_eq!(json!(card.command), case["command"]);
+            assert_eq!(card.chooses, case["buttons"].as_array().unwrap().len() == 3);
+        }
+    }
+
+    #[test]
+    fn only_the_own_tools_get_it() {
+        let input = json!({ "server": "home", "place": "a@b", "command": "x" }).to_string();
+        for tool in ["x__aitvaras_server", "claude.aitvaras_server", "Bash"] {
+            assert_eq!(server_card(tool, &input), None, "{tool}");
+        }
     }
 }

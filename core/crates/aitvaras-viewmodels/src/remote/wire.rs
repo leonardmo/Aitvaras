@@ -721,6 +721,15 @@ pub enum Action {
     ApprovePair {
         card: String,
     },
+    /// "Look and change" on the card for a server.
+    ApproveChanges {
+        card: String,
+    },
+    /// Ends a chat's work on one of the user's servers.
+    EndServer {
+        chat: String,
+        server: String,
+    },
     Approve {
         card: String,
         for_project: bool,

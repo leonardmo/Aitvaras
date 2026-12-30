@@ -6480,6 +6480,10 @@ public struct ApprovalCardView: Equatable, Hashable {
      * `title` saying what happens ("Comment on pull request 12").
      */
     public var publish: PublishView?
+    /**
+     * For one of the user's servers: shown in place of `detail`, too.
+     */
+    public var server: ServerView?
     public var createdMs: UInt64
     /**
      * The chat that has to show this card itself: one of its agent's calls
@@ -6532,7 +6536,10 @@ public struct ApprovalCardView: Equatable, Hashable {
         /**
          * For a post on GitHub or a push: shown in place of `detail`, with
          * `title` saying what happens ("Comment on pull request 12").
-         */publish: PublishView? = nil, createdMs: UInt64, 
+         */publish: PublishView? = nil, 
+        /**
+         * For one of the user's servers: shown in place of `detail`, too.
+         */server: ServerView? = nil, createdMs: UInt64, 
         /**
          * The chat that has to show this card itself: one of its agent's calls
          * to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -6552,6 +6559,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.unreviewed = unreviewed
         self.hosts = hosts
         self.publish = publish
+        self.server = server
         self.createdMs = createdMs
         self.chat = chat
     }
@@ -6586,6 +6594,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 unreviewed: FfiConverterOptionString.read(from: &buf), 
                 hosts: FfiConverterSequenceString.read(from: &buf), 
                 publish: FfiConverterOptionTypePublishView.read(from: &buf), 
+                server: FfiConverterOptionTypeServerView.read(from: &buf), 
                 createdMs: FfiConverterUInt64.read(from: &buf), 
                 chat: FfiConverterOptionString.read(from: &buf)
         )
@@ -6606,6 +6615,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.unreviewed, into: &buf)
         FfiConverterSequenceString.write(value.hosts, into: &buf)
         FfiConverterOptionTypePublishView.write(value.publish, into: &buf)
+        FfiConverterOptionTypeServerView.write(value.server, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
         FfiConverterOptionString.write(value.chat, into: &buf)
     }
@@ -7482,6 +7492,69 @@ public func FfiConverterTypeChatSearch_lift(_ buf: RustBuffer) throws -> ChatSea
 
 
 /**
+ * A server a chat may work on.
+ */
+public struct ChatServer: Equatable, Hashable {
+    public var name: String
+    /**
+     * It may change things there, or only look.
+     */
+    public var changes: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, 
+        /**
+         * It may change things there, or only look.
+         */changes: Bool) {
+        self.name = name
+        self.changes = changes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatServer: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatServer: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatServer {
+        return
+            try ChatServer(
+                name: FfiConverterString.read(from: &buf), 
+                changes: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatServer, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterBool.write(value.changes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatServer_lift(_ buf: RustBuffer) throws -> ChatServer {
+    return try FfiConverterTypeChatServer.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChatServer_lower(_ value: ChatServer) -> RustBuffer {
+    return FfiConverterTypeChatServer.lower(value)
+}
+
+
+/**
  * What one chat's mark depends on.
  */
 public struct ChatSignal: Equatable, Hashable {
@@ -7662,6 +7735,11 @@ public struct ChatSummary: Equatable, Hashable {
      * "Keep" (#637). An older peer sends none.
      */
     public var newerModel: NewerModel?
+    /**
+     * The user's servers the chat may work on until they end it (D39). An
+     * older peer sends none.
+     */
+    public var servers: [ChatServer]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7743,7 +7821,11 @@ public struct ChatSummary: Equatable, Hashable {
          * The chat follows a kind of model ("the newest Opus") and its CLI
          * names a newer one so now: the composer offers "Switch to" and
          * "Keep" (#637). An older peer sends none.
-         */newerModel: NewerModel? = nil) {
+         */newerModel: NewerModel? = nil, 
+        /**
+         * The user's servers the chat may work on until they end it (D39). An
+         * older peer sends none.
+         */servers: [ChatServer] = []) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -7773,6 +7855,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.parent = parent
         self.modeLimit = modeLimit
         self.newerModel = newerModel
+        self.servers = servers
     }
 
     
@@ -7819,7 +7902,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 stuck: FfiConverterOptionTypeStuckKind.read(from: &buf), 
                 parent: FfiConverterOptionString.read(from: &buf), 
                 modeLimit: FfiConverterOptionTypeChatMode.read(from: &buf), 
-                newerModel: FfiConverterOptionTypeNewerModel.read(from: &buf)
+                newerModel: FfiConverterOptionTypeNewerModel.read(from: &buf), 
+                servers: FfiConverterSequenceTypeChatServer.read(from: &buf)
         )
     }
 
@@ -7853,6 +7937,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.parent, into: &buf)
         FfiConverterOptionTypeChatMode.write(value.modeLimit, into: &buf)
         FfiConverterOptionTypeNewerModel.write(value.newerModel, into: &buf)
+        FfiConverterSequenceTypeChatServer.write(value.servers, into: &buf)
     }
 }
 
@@ -14062,6 +14147,112 @@ public func FfiConverterTypeServerModel_lift(_ buf: RustBuffer) throws -> Server
 #endif
 @Sendable public func FfiConverterTypeServerModel_lower(_ value: ServerModel) -> RustBuffer {
     return FfiConverterTypeServerModel.lower(value)
+}
+
+
+/**
+ * A card for one of the user's servers, or for one command there (D39), to
+ * be shown whole in place of `detail`.
+ */
+public struct ServerView: Equatable, Hashable {
+    /**
+     * Which machine, and as whom.
+     */
+    public var place: String
+    /**
+     * What each answer means.
+     */
+    public var lines: [PublishText]
+    /**
+     * Why the agent wants it, in its own words: a claim.
+     */
+    public var reason: String?
+    public var command: String?
+    /**
+     * The server's keys, as `ssh` shows them.
+     */
+    public var keys: [String]
+    /**
+     * Two kinds of yes: "Only look" (`approve`) and "Look and change"
+     * (`approve_changes`). Without it, only Allow once.
+     */
+    public var chooses: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Which machine, and as whom.
+         */place: String, 
+        /**
+         * What each answer means.
+         */lines: [PublishText], 
+        /**
+         * Why the agent wants it, in its own words: a claim.
+         */reason: String?, command: String?, 
+        /**
+         * The server's keys, as `ssh` shows them.
+         */keys: [String], 
+        /**
+         * Two kinds of yes: "Only look" (`approve`) and "Look and change"
+         * (`approve_changes`). Without it, only Allow once.
+         */chooses: Bool) {
+        self.place = place
+        self.lines = lines
+        self.reason = reason
+        self.command = command
+        self.keys = keys
+        self.chooses = chooses
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ServerView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeServerView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ServerView {
+        return
+            try ServerView(
+                place: FfiConverterString.read(from: &buf), 
+                lines: FfiConverterSequenceTypePublishText.read(from: &buf), 
+                reason: FfiConverterOptionString.read(from: &buf), 
+                command: FfiConverterOptionString.read(from: &buf), 
+                keys: FfiConverterSequenceString.read(from: &buf), 
+                chooses: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ServerView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.place, into: &buf)
+        FfiConverterSequenceTypePublishText.write(value.lines, into: &buf)
+        FfiConverterOptionString.write(value.reason, into: &buf)
+        FfiConverterOptionString.write(value.command, into: &buf)
+        FfiConverterSequenceString.write(value.keys, into: &buf)
+        FfiConverterBool.write(value.chooses, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeServerView_lift(_ buf: RustBuffer) throws -> ServerView {
+    return try FfiConverterTypeServerView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeServerView_lower(_ value: ServerView) -> RustBuffer {
+    return FfiConverterTypeServerView.lower(value)
 }
 
 
@@ -25401,6 +25592,30 @@ fileprivate struct FfiConverterOptionTypeReviewingView: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeServerView: FfiConverterRustBuffer {
+    typealias SwiftType = ServerView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeServerView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeServerView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeStopActions: FfiConverterRustBuffer {
     typealias SwiftType = StopActions?
 
@@ -26395,6 +26610,31 @@ fileprivate struct FfiConverterSequenceTypeChatModel: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeChatModel.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeChatServer: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatServer]
+
+    public static func write(_ value: [ChatServer], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatServer.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatServer] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatServer]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatServer.read(from: &buf))
         }
         return seq
     }

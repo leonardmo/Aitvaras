@@ -893,6 +893,15 @@ public final class AppSession {
         }
     }
 
+    /// Ends the chat's work on one of the user's servers.
+    func endServer(_ server: String, for chat: OpenChat) async {
+        do {
+            try await chat.target.endServer(chat: chat.id, server: server)
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
     /// A local model's agent leaves the sandbox, or comes back into it.
     func setLeavesSandbox(_ leaves: Bool, for chat: OpenChat) async {
         do {
@@ -1701,6 +1710,13 @@ public final class AppSession {
         } else {
             run(target) { try await $0.approve(card: id, forProject: forProject) }
         }
+    }
+
+    /// "Look and change" on the card for a server.
+    func approveChanges(_ card: PlacedCard) {
+        guard let target = target(card.place) else { return }
+        let id = card.card.id
+        run(target) { try await $0.approveChanges(card: id) }
     }
 
     public func deny(_ card: PlacedCard) {

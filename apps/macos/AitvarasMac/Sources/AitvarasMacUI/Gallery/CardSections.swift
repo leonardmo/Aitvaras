@@ -126,6 +126,18 @@ extension GallerySample {
                                 PublishText(label: "src/sync.rs, line 40", text: "Is 5 seconds enough?"),
                             ]), title: "Review pull request 12"),
                 buttons: allow(always: false)), CardInputs()),
+            // One of the user's servers, and a command there that always asks (D39).
+            (CardContent(
+                request: RequestContent(tool: "", summary: "", detail: "", warnings: [])
+                    .onServer(server, title: "Work on your server “home”?"),
+                buttons: ApprovalCardBox.serverAnswers(deny: {}, look: {}, change: {})), CardInputs()),
+            (CardContent(
+                request: RequestContent(tool: "", summary: "", detail: "", warnings: ["Restarts or shuts down"])
+                    .onServer(
+                        ServerView(
+                            place: "alex@home.example.net", lines: [], reason: nil, command: "sudo reboot", keys: [],
+                            chooses: false), title: "Run this on “home”?"),
+                buttons: allow(always: false)), CardInputs()),
             request("mcp__calendar__add_event", #"{"title":"Water the tomatoes","when":"Saturday 9:00"}"#),
             (CardContent(
                 symbol: "questionmark.circle", title: question.prompt, tone: .needsYou, body: .questions([question]),
@@ -138,6 +150,21 @@ extension GallerySample {
                 ]), CardInputs()),
         ]
     }
+
+    static let server = ServerView(
+        place: "alex@home.example.net",
+        lines: [
+            PublishText(
+                label: "Only look",
+                text: "Runs a short list of commands that only read, also with admin rights. It can see almost everything there, private files included."),
+            PublishText(
+                label: "Look and change",
+                text: "Can change everything there, also with admin rights. Deleting, restarting, passwords and a few other things still ask."),
+            PublishText(
+                label: "",
+                text: "Nothing on this computer can be changed from there. It ends with this chat, or when you end it."),
+        ], reason: "To find out why the backup stopped.", command: nil,
+        keys: ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"], chooses: true)
 
     static let proposal = ProposalView(
         id: "p", revision: 1, status: "pending", mayRepeat: false,

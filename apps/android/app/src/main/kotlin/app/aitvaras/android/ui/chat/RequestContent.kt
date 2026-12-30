@@ -8,6 +8,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
 import uniffi.aitvaras_viewmodels.PublishView
+import uniffi.aitvaras_viewmodels.ServerView
 
 /**
  * What an approval card says, read from a tool's name and input. Everything
@@ -49,6 +50,17 @@ data class RequestContent(
         texts = publish.texts.map { visible(it.label) to visible(it.text) },
     )
 
+    /** One of the user's servers, or one command there (D39), in the core's words instead of the input's. */
+    fun onServer(server: ServerView?, title: String): RequestContent = if (server == null) this else copy(
+        symbol = R.drawable.sym_dns, title = visible(title), reason = visible(server.place), said = null,
+        command = server.command?.let(::visible), detail = null,
+        texts = server.lines.map { visible(it.label) to visible(it.text) } +
+            listOfNotNull(
+                server.reason?.let { SERVER_REASON to visible(it) },
+                server.keys.takeIf { it.isNotEmpty() }?.let { keys -> "The server's key" to keys.joinToString("\n", transform = ::visible) },
+            ),
+    )
+
     /** The command and the reason as the card shows them. */
     fun shown(all: Boolean): Pair<String?, String?> =
         if (all) command to said else command?.let { cut(it, MOST_OF_COMMAND) ?: it } to said?.let { cut(it, MOST_OF_REASON) ?: it }
@@ -73,6 +85,9 @@ data class RequestContent(
     val risky get() = alwaysRisky || warnings.isNotEmpty() || stopped != null
 
     companion object {
+        /** Over the agent's reason on a server's card: nobody has checked it (D19). */
+        const val SERVER_REASON = "Why, in the agent's words, not checked"
+
         /** How much of a command and of a reason shows before Show all. */
         private const val MOST_LINES = 3
         private const val MOST_OF_COMMAND = 200

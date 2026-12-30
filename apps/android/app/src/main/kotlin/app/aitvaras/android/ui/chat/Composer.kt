@@ -99,6 +99,9 @@ fun Composer(session: Session, chat: OpenChat) {
     var choosing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         if (session.showsLocalModelWarning && summary?.agent == ChatAgent.PI) LocalModelNotice(session::readLocalModelWarning)
+        summary?.servers?.takeIf { it.isNotEmpty() }?.let { servers ->
+            ServerLines(servers) { session.act { device.core.endServer(chat.id, it) } }
+        }
         summary?.newerModel?.let { newer ->
             NewerModelNotice(
                 newer.name,

@@ -828,6 +828,10 @@ struct Composer: View {
                         .id(chat.id)
                 }
             }
+            if let chat = session.openChat, let servers = openSummary?.servers, !servers.isEmpty {
+                ServerLines(servers: servers) { server in Task { await session.endServer(server, for: chat) } }
+                    .disabled(!isReachable(chat.place))
+            }
             if session.showsLocalModelWarning, (openSummary?.agent ?? newChoice.agent) == .pi {
                 LocalModelNotice(read: session.readLocalModelWarning)
             }

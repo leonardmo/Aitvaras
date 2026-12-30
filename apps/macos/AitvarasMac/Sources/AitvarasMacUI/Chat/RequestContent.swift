@@ -109,6 +109,31 @@ struct RequestContent: Equatable {
         return content
     }
 
+    /// One of the user's servers, or one command there (D39), in the core's
+    /// words instead of the input's.
+    func onServer(_ server: ServerView?, title: String) -> RequestContent {
+        guard let server else { return self }
+        var content = self
+        content.symbol = "server.rack"
+        content.title = Self.visible(title)
+        content.reason = Self.visible(server.place)
+        content.said = nil
+        content.command = server.command.map(Self.visible)
+        content.detail = nil
+        content.texts = server.lines.map { Sent(label: Self.visible($0.label), text: Self.visible($0.text)) }
+        if let reason = server.reason {
+            content.texts.append(Sent(label: Self.serverReason, text: Self.visible(reason)))
+        }
+        if !server.keys.isEmpty {
+            content.texts.append(
+                Sent(label: "The server's key", text: server.keys.map(Self.visible).joined(separator: "\n")))
+        }
+        return content
+    }
+
+    /// Over the agent's reason on a server's card: nobody has checked it (D19).
+    static let serverReason = "Why, in the agent's words, not checked"
+
     /// The same request, whose "Always allow" stores only `command`.
     func allowing(_ command: String?) -> RequestContent {
         guard let command else { return self }

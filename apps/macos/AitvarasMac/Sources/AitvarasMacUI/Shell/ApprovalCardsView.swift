@@ -36,6 +36,7 @@ struct ApprovalCardBox: View {
             tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
             warnings: view.warnings, hosts: view.hosts).stopped(view.blocked, unreviewed: view.unreviewed)
             .allowing(view.alwaysCommand).forChat(view.forChat).publishing(view.publish, title: view.title)
+            .onServer(view.server, title: view.title)
         AskCard(
             content: CardContent(
                 request: request,
@@ -51,12 +52,28 @@ struct ApprovalCardBox: View {
     }
 
     private func buttons(always title: String) -> [RowButton] {
+        if card.card.server?.chooses == true {
+            return Self.serverAnswers(
+                deny: { session.deny(card) }, look: { session.approve(card, forProject: false) },
+                change: { session.approveChanges(card) })
+        }
         let always = RowButton(title: card.card.conversation ? "Allow across project" : title, kind: .plain) {
             session.approve(card, forProject: true)
         }
         return (card.card.canAllowForProject ? [always] : []) + [
             RowButton(title: "Deny", kind: .normal) { session.deny(card) },
             RowButton(title: Self.allow(card.card), kind: .primary) { session.approve(card, forProject: false) },
+        ]
+    }
+
+    /// A server has two kinds of yes.
+    static func serverAnswers(
+        deny: @escaping () -> Void, look: @escaping () -> Void, change: @escaping () -> Void
+    ) -> [RowButton] {
+        [
+            RowButton(title: "Don't allow", kind: .normal, action: deny),
+            RowButton(title: "Only look", kind: .normal, action: look),
+            RowButton(title: "Look and change", kind: .primary, action: change),
         ]
     }
 

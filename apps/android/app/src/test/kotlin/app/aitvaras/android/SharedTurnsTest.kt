@@ -59,6 +59,10 @@ import uniffi.aitvaras_viewmodels.TranscriptRow
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
 import uniffi.aitvaras_viewmodels.TurnStuck
+import app.aitvaras.android.ui.chat.serverAnswers
+import app.aitvaras.android.ui.chat.serverWords
+import uniffi.aitvaras_viewmodels.ChatServer
+import uniffi.aitvaras_viewmodels.ServerView
 
 /** design/turns.json: the Mac app tests the same cases (`SharedTurnsTests.swift`), so a chat reads the same on both. */
 @RunWith(RobolectricTestRunner::class)
@@ -181,6 +185,40 @@ class SharedTurnsTest {
             assertEquals(name, null, content.more)
             assertEquals(name, warnings.isNotEmpty(), content.risky)
         }
+    }
+
+    /** A server's card says all the core says, and has its two kinds of yes. */
+    @Test
+    fun theSameServerCards() {
+        val cards = cases.getJSONArray("servers").map { it as JSONObject }
+        assertTrue(cards.isNotEmpty())
+        for (case in cards) {
+            val name = case.getString("name")
+            val title = case.getString("title")
+            val lines = case.optJSONArray("lines").map { it as JSONArray }.map { it.getString(0) to it.getString(1) }
+            val keys = case.optJSONArray("keys").map { it as String }
+            val warnings = case.optJSONArray("warnings").map { it as String }
+            val buttons = case.getJSONArray("buttons").map { it as String }
+            val command = if (case.has("command")) case.getString("command") else null
+            val reason = if (case.has("reason")) case.getString("reason") else null
+            val view = ServerView(case.getString("place"), lines.map { PublishText(it.first, it.second) }, reason, command, keys, buttons.size == 3)
+            val content = RequestContent.of(title, "s", "{\"command\":\"x\"}", warnings, title = title).onServer(view, title)
+            assertEquals(name, title to case.getString("place"), content.title to content.reason)
+            assertEquals(name, command, content.command)
+            assertEquals(name, null, content.detail)
+            assertEquals(name, lines.map { it.second } + listOfNotNull(reason, keys.joinToString("\n").ifEmpty { null }), content.texts.map { it.second })
+            assertEquals(name, warnings.isNotEmpty(), content.risky)
+            if (!view.chooses) continue
+            // Each button does what it says.
+            val answers = mutableListOf<String>()
+            for (button in serverAnswers({ answers += "Don't allow" }, { answers += "Only look" }, { answers += "Look and change" })) {
+                assertEquals(name, button.title, buttons[answers.size])
+                button.action()
+            }
+            assertEquals(name, buttons, answers)
+        }
+        assertEquals("home: look and change", serverWords(ChatServer("home", true)))
+        assertEquals("nas: only look", serverWords(ChatServer("nas", false)))
     }
 
     @Test

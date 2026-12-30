@@ -198,11 +198,12 @@ private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInpu
 @Composable
 fun RequestCard(
     request: RequestContent, place: String?, forProject: Boolean, inputs: CardInputs, conversation: Boolean = false, forChat: Boolean = false, open: (() -> Unit)? = null,
-    deny: () -> Unit, approve: (Boolean) -> Unit,
+    /** A server's card has two kinds of yes; `approve` is "Only look" there. */
+    approveChanges: (() -> Unit)? = null, deny: () -> Unit, approve: (Boolean) -> Unit,
 ) = AskCard(
     request.symbol, request.title, listOfNotNull(request.reason, place).joinToString(". "),
     if (request.risky) CardTone.Risk else CardTone.NeedsYou,
-    buildList {
+    if (approveChanges != null) serverAnswers(deny, { approve(false) }, approveChanges) else buildList {
         // Letting two chats talk is another question than running a tool.
         if (forProject) add(CardButton(if (conversation) "Allow across project" else request.always, ButtonKind.Plain) { approve(true) })
         add(CardButton("Deny", ButtonKind.Secondary) { deny() })
@@ -211,6 +212,12 @@ fun RequestCard(
     },
     inputs, open = open, said = request.shown(inputs.showsAll).second,
 ) { RequestBody(request, inputs.showsAll) { inputs.showsAll = !inputs.showsAll } }
+
+fun serverAnswers(deny: () -> Unit, look: () -> Unit, change: () -> Unit) = listOf(
+    CardButton("Don't allow", ButtonKind.Secondary) { deny() },
+    CardButton("Only look", ButtonKind.Secondary) { look() },
+    CardButton("Look and change", ButtonKind.Primary) { change() },
+)
 
 /** "Reviewing, quick check 0:03", counting up. */
 @Composable

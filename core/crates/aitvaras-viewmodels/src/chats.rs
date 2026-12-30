@@ -8,7 +8,7 @@ use aitvaras_model::{Mode, ProjectId};
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::mirrors;
 use aitvaras_store::worktrees::{self, WorktreeRecord};
-use aitvaras_store::{Change, Store, StoreError, drafts, turns};
+use aitvaras_store::{Change, Store, StoreError, drafts, servers, turns};
 use serde::{Deserialize, Serialize};
 
 use crate::diff::{Edit, keyed_diff};
@@ -307,6 +307,31 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub newer_model: Option<NewerModel>,
+    /// The user's servers the chat may work on until they end it (D39). An
+    /// older peer sends none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub servers: Vec<ChatServer>,
+}
+
+/// A server a chat may work on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ChatServer {
+    pub name: String,
+    /// It may change things there, or only look.
+    pub changes: bool,
+}
+
+/// The most servers kept of another device's chat.
+const MAX_SERVERS: usize = 50;
+
+/// Whether another device's name for a server is one that names one: letters,
+/// digits and a few signs.
+fn is_plain(name: &str) -> bool {
+    (1..=253).contains(&name.len())
+        && (name.bytes()).all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
 /// The newer model a chat could switch to (#637).
@@ -497,6 +522,7 @@ impl From<&ChatRecord> for ChatSummary {
             parent: record.parent.as_ref().map(|parent| parent.chat.to_string()),
             mode_limit: None,
             newer_model: None,
+            servers: Vec::new(),
         }
     }
 }
@@ -562,6 +588,8 @@ impl ChatsPatch {
     pub(crate) fn received(self) -> Self {
         let checked = |mut chat: ChatSummary| {
             chat.newer_model = chat.newer_model.and_then(NewerModel::checked);
+            chat.servers.retain(|server| is_plain(&server.name));
+            chat.servers.truncate(MAX_SERVERS);
             chat
         };
         match self {
@@ -665,6 +693,13 @@ impl Screen for ChatsScreen {
                     row.worktree = worktrees.get(&record.id).map(ChatWorktree::from);
                     row.keep_awake = awake.contains(&record.id);
                     row.newer_model = newer.of(conn, &record)?;
+                    row.servers = servers::list(conn, record.id)?
+                        .into_iter()
+                        .map(|area| ChatServer {
+                            name: area.server,
+                            changes: area.changes,
+                        })
+                        .collect();
                     Ok(row)
                 })
                 .collect()

@@ -40,7 +40,7 @@ sees one card:
 > Don't allow · Only look · Look and change
 
 The core writes all of it from what it looked up. The agent's own reason shows under
-it, marked as the agent's words. The server's fingerprint is in the card's details.
+it, marked as the agent's words, and then the server's fingerprint.
 
 A chat that may only look asks again when it needs to change something: the same
 card, saying that it may look already.
@@ -101,8 +101,8 @@ seatbelt: a script that is already on the server can do anything, and only its n
   ports, agent and display, local commands and connection sharing, whatever the settings say.
 - **The host key decides.** Only a server the user has connected to before is offered. The
   yes is bound to the keys known for it then, to its address and to the user there.
-  The connection accepts those keys only. If any of it changes, the
-  area ends and the agent hears why. Aitvaras never adds or replaces a key: for a new
+  The connection accepts those keys only. If the address or the user changes, or none of those keys is known any more, the
+  area ends and the agent hears why. A key that is added later isn't accepted, but ends nothing. Aitvaras never adds or replaces a key: for a new
   server the user connects once themself.
 - **Not this computer.** A name that leads back to the device the chat runs on is refused.
 - **Settings an agent can write are refused.** `ssh` runs programs its settings name. If one of
@@ -112,8 +112,8 @@ seatbelt: a script that is already on the server can do anything, and only its n
 
 ### What the user sees
 
-- Each step is one line in the chat: "Looked at home" or "Worked on home", with the
-  command and its output a click away. Each is in the activity log, also those that only
+- Each step is one line in the chat: "Worked on a server" with "home: df -h", its whole
+  command and output a click away. Each is in the activity log, also those that only
   look, with server, chat and agent. The output isn't.
 - While a chat has an area, the chat says so ("home: look and change"), with **End** beside it.
   Ending closes the connection at once and stops what is running there, as far as it can be

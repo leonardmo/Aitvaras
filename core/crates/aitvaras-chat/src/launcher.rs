@@ -1128,6 +1128,9 @@ impl CliLauncher {
             if connection.is_some() && opens_hosts {
                 spec.instructions.get_or_insert_default().push_str(GITHUB);
             }
+            if connection.is_some() && opens_hosts {
+                spec.instructions.get_or_insert_default().push_str(SERVERS);
+            }
             if connection.is_some() && spec.offers_steps(kind) {
                 spec.instructions.get_or_insert_default().push_str(STEPS);
             }
@@ -1269,6 +1272,12 @@ Inside your commands, gh and git have no login. Where the aitvaras MCP server ha
 aitvaras_github to read pull requests, issues, checks and Actions logs, and aitvaras_git_fetch \
 to update origin's branches. When the user asks for it, aitvaras_github_post comments or reviews \
 there in their name, and aitvaras_git_push pushes this chat's branch.";
+
+/// Commands on the user's servers were the most common reason to leave the
+/// sandbox (D39). Like [`PAGES`] at every launch.
+pub const SERVERS: &str = "\n\n\
+For the user's own servers, don't use ssh in your commands. Where the aitvaras MCP server has them, \
+ask once with aitvaras_ask_server and then run each command there with aitvaras_server.";
 
 /// The step list of an agent without one (`aitvaras_agents::steps`), like
 /// [`PAGES`] at every launch.

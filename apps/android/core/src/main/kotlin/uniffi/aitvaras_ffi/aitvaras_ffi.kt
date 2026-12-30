@@ -1132,6 +1132,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_changes(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair(
@@ -1197,6 +1199,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_server(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key(
     ): Int
@@ -1464,6 +1468,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_approve(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_approve_changes(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_ask_access(
@@ -1487,6 +1493,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_deny(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_end_server(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key(
     ): Int
@@ -1679,6 +1687,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve(`ptr`: Long,`cardId`: RustBuffer.ByValue,`forProject`: Byte,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_changes(`ptr`: Long,`cardId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_device(`ptr`: Long,`device`: RustBuffer.ByValue,`hasScreen`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(`ptr`: Long,`cardId`: RustBuffer.ByValue,
@@ -1744,6 +1754,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`input`: RustBufferMemoryEditInput.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_end_full_access(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_end_server(`ptr`: Long,`chatId`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_enter_server_key(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`keys`: RustBuffer.ByValue,
     ): Long
@@ -2049,6 +2061,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_approve(`ptr`: Long,`cardId`: RustBuffer.ByValue,`forProject`: Byte,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_approve_changes(`ptr`: Long,`cardId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(`ptr`: Long,`cardId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_ask_access(`ptr`: Long,
@@ -2072,6 +2086,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_deny(`ptr`: Long,`cardId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_end_full_access(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_end_server(`ptr`: Long,`chatId`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_enter_server_key(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`keys`: RustBuffer.ByValue,
     ): Long
@@ -2385,6 +2401,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() and 0xFFFF) != 38055) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_changes() and 0xFFFF) != 14449) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device() and 0xFFFF) != 16569) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2482,6 +2501,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access() and 0xFFFF) != 54311) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_server() and 0xFFFF) != 9748) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key() and 0xFFFF) != 39959) {
@@ -2883,6 +2905,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_approve() and 0xFFFF) != 24522) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_approve_changes() and 0xFFFF) != 52188) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair() and 0xFFFF) != 37285) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2917,6 +2942,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access() and 0xFFFF) != 26968) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_end_server() and 0xFFFF) != 20789) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() and 0xFFFF) != 26702) {
@@ -3998,6 +4026,11 @@ public interface AitvarasCoreInterface {
     suspend fun `approve`(`cardId`: kotlin.String, `forProject`: kotlin.Boolean)
     
     /**
+     * "Look and change" on the card for a server; `approve` is "Only look".
+     */
+    suspend fun `approveChanges`(`cardId`: kotlin.String)
+    
+    /**
      * The user's OK for a waiting device, as the group screen showed it.
      * Call it only after the system's user check (Touch ID or password).
      * Whether the device is in now.
@@ -4148,6 +4181,11 @@ public interface AitvarasCoreInterface {
      * End Now: the chat goes back to the mode it had before Full access.
      */
     suspend fun `endFullAccess`(`chatId`: kotlin.String)
+    
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+    suspend fun `endServer`(`chatId`: kotlin.String, `server`: kotlin.String)
     
     suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>)
     
@@ -5219,6 +5257,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * "Look and change" on the card for a server; `approve` is "Only look".
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `approveChanges`(`cardId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_changes(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`cardId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * The user's OK for a waiting device, as the group screen showed it.
      * Call it only after the system's user check (Touch ID or password).
      * Whether the device is in now.
@@ -6014,6 +6078,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 uniffiHandle,
                 
         FfiConverterString.lower(`chatId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `endServer`(`chatId`: kotlin.String, `server`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_end_server(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`chatId`),
+        FfiConverterString.lower(`server`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -10922,6 +11013,11 @@ public interface RemoteCoreInterface {
     
     suspend fun `approve`(`cardId`: kotlin.String, `forProject`: kotlin.Boolean)
     
+    /**
+     * "Look and change" on the card for a server; `approve` is "Only look".
+     */
+    suspend fun `approveChanges`(`cardId`: kotlin.String)
+    
     suspend fun `approvePair`(`cardId`: kotlin.String)
     
     /**
@@ -10966,6 +11062,11 @@ public interface RemoteCoreInterface {
      * End Now, on the device that runs the chat.
      */
     suspend fun `endFullAccess`(`chatId`: kotlin.String)
+    
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+    suspend fun `endServer`(`chatId`: kotlin.String, `server`: kotlin.String)
     
     suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>)
     
@@ -11543,6 +11644,32 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     }
 
     
+    /**
+     * "Look and change" on the card for a server; `approve` is "Only look".
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `approveChanges`(`cardId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_approve_changes(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`cardId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `approvePair`(`cardId`: kotlin.String) {
@@ -11833,6 +11960,33 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
                 uniffiHandle,
                 
         FfiConverterString.lower(`chatId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `endServer`(`chatId`: kotlin.String, `server`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_end_server(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`chatId`),
+        FfiConverterString.lower(`server`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },

@@ -497,6 +497,9 @@ title generation, routine review, drafting a proposal, and the like.
     step is refused whole, and the last one stays.
   - A subagent's list isn't shown. The Aitvaras chat and background jobs don't
     have the tool.
+- **The user's servers (D39).** `aitvaras_ask_server` asks once for a server, and
+  `aitvaras_server` then runs one command there. Aitvaras makes the connection, sorts
+  each command and decides what still asks. See [areas.md](areas.md#servers).
 - **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is
   added with `Gateway::add_tool`. Its risk level decides about cards and the
   activity log, so it needs no policy code of its own.

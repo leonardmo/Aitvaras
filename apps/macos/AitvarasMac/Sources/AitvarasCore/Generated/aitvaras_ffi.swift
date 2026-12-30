@@ -917,6 +917,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func approve(cardId: String, forProject: Bool) async throws 
     
     /**
+     * "Look and change" on the card for a server; `approve` is "Only look".
+     */
+    func approveChanges(cardId: String) async throws 
+    
+    /**
      * The user's OK for a waiting device, as the group screen showed it.
      * Call it only after the system's user check (Touch ID or password).
      * Whether the device is in now.
@@ -1067,6 +1072,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * End Now: the chat goes back to the mode it had before Full access.
      */
     func endFullAccess(chatId: String) async throws 
+    
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+    func endServer(chatId: String, server: String) async throws 
     
     func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
     
@@ -1976,6 +1986,25 @@ open func approve(cardId: String, forProject: Bool)async throws   {
 }
     
     /**
+     * "Look and change" on the card for a server; `approve` is "Only look".
+     */
+open func approveChanges(cardId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_changes(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * The user's OK for a waiting device, as the group screen showed it.
      * Call it only after the system's user check (Touch ID or password).
      * Whether the device is in now.
@@ -2551,6 +2580,25 @@ open func endFullAccess(chatId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_end_full_access(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+open func endServer(chatId: String, server: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_end_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(server)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5819,6 +5867,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func approve(cardId: String, forProject: Bool) async throws 
     
+    /**
+     * "Look and change" on the card for a server; `approve` is "Only look".
+     */
+    func approveChanges(cardId: String) async throws 
+    
     func approvePair(cardId: String) async throws 
     
     /**
@@ -5863,6 +5916,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * End Now, on the device that runs the chat.
      */
     func endFullAccess(chatId: String) async throws 
+    
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+    func endServer(chatId: String, server: String) async throws 
     
     func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
     
@@ -6307,6 +6365,25 @@ open func approve(cardId: String, forProject: Bool)async throws   {
         )
 }
     
+    /**
+     * "Look and change" on the card for a server; `approve` is "Only look".
+     */
+open func approveChanges(cardId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_approve_changes(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func approvePair(cardId: String)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -6510,6 +6587,25 @@ open func endFullAccess(chatId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_end_full_access(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+open func endServer(chatId: String, server: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_end_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(server)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -8749,6 +8845,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() != 38055) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_changes() != 14449) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device() != 16569) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8846,6 +8945,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access() != 54311) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_server() != 9748) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key() != 39959) {
@@ -9247,6 +9349,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve() != 24522) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve_changes() != 52188) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair() != 37285) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9281,6 +9386,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access() != 26968) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_end_server() != 20789) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() != 26702) {

@@ -1652,6 +1652,20 @@ impl AitvarasCore {
             .await
     }
 
+    /// "Look and change" on the card for a server; `approve` is "Only look".
+    pub async fn approve_changes(&self, card_id: String) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.approve_changes(&card_id).await })
+            .await
+    }
+
+    /// Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+    pub async fn end_server(&self, chat_id: String, server: String) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.end_server(&chat_id, &server).await })
+            .await
+    }
+
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.approve(&card_id, for_project).await })
@@ -2370,6 +2384,20 @@ impl RemoteCore {
     pub async fn approve_pair(&self, card_id: String) -> Result<(), CoreError> {
         let target = self.remote.clone();
         self.run(async move { target.approve_pair(&card_id).await })
+            .await
+    }
+
+    /// "Look and change" on the card for a server; `approve` is "Only look".
+    pub async fn approve_changes(&self, card_id: String) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.approve_changes(&card_id).await })
+            .await
+    }
+
+    /// Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+    pub async fn end_server(&self, chat_id: String, server: String) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.end_server(&chat_id, &server).await })
             .await
     }
 

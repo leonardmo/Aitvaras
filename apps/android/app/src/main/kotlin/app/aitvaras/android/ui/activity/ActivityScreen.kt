@@ -72,9 +72,10 @@ import uniffi.aitvaras_viewmodels.ApprovalCardView
 @Composable
 fun WaitingCardView(session: Session, device: PairedDevice, card: ApprovalCardView, inputs: CardInputs, open: (() -> Unit)? = null, chat: String? = null) = RequestCard(
     RequestContent.of(card.title, card.summary, card.detail, card.warnings, card.blocked, title = card.title, hosts = card.hosts).copy(unreviewed = card.unreviewed).allowing(card.alwaysCommand).forChat(card.forChat)
-        .publishing(card.publish, card.title),
+        .publishing(card.publish, card.title).onServer(card.server, card.title),
     ActivityWords.place(card.projectName, chat, device.row.name), card.canAllowForProject, inputs,
     conversation = card.conversation, forChat = card.forChat, open = open,
+    approveChanges = if (card.server?.chooses == true) ({ session.act { device.core.approveChanges(card.id) } }) else null,
     deny = { session.act { device.core.deny(card.id, null) } },
     approve = { forProject -> session.act { device.core.approve(card, forProject) } },
 )

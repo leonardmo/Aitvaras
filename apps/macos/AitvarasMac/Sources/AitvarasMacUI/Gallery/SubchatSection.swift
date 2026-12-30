@@ -100,6 +100,11 @@ extension GallerySample {
         NewerModelNotice(newer: "Opus 6", current: "Opus 5.6", switchTo: {}, keep: {})
     }
 
+    /// The servers a chat may work on (D39).
+    static var servers: some View {
+        ServerLines(servers: [ChatServer(name: "home", changes: true), ChatServer(name: "nas", changes: false)]) { _ in }
+    }
+
     static var startCard: some View { WorkerStartCard(card: start(.draft), count: { "1 of 2" }) { _ in } }
 
     static var startStates: some View {
