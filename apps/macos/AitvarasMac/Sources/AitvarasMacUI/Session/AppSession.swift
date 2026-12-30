@@ -680,10 +680,12 @@ public final class AppSession {
     func startChat(
         from draft: Draft?, in project: String?, on place: Place, agent: ChatAgent, text: String, mode: ChatMode?,
         openFullAccess: Bool = false, worktree: Bool, attachments: [String], model: String?, effort: String?, account: String?,
-        parent: String? = nil
+        parent: String? = nil, shown: SidebarSelection? = nil
     ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
-        let from = selection
+        // What the user looked at when they pressed Send, which with a
+        // recording is earlier than this.
+        let from = shown ?? selection
         do {
             let id = try await target.startChat(
                 project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,

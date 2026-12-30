@@ -255,6 +255,13 @@ final class Drafts {
         }
     }
 
+    /// Saves `draft` now. False if that failed; it is tried again later.
+    func save(_ draft: Draft) async -> Bool {
+        flush()
+        await last?.value
+        return !unsaved.contains(draft.current.place)
+    }
+
     /// Returns once everything is saved.
     func close() async {
         flush()

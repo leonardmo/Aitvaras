@@ -31,6 +31,8 @@ final class Dictation {
     struct Running: Equatable {
         let place: DraftPlace
         let began: Date
+        /// Which press began it: another may have come while macOS asked.
+        let press = UUID()
         /// `nil` until the core and the microphone are ready.
         var id: String?
         /// The last of it is being saved.
@@ -64,6 +66,14 @@ final class Dictation {
     @ObservationIgnored private var sends: [String: Send] = [:]
     /// Texts already put into their message.
     @ObservationIgnored private var placed: Set<String> = []
+    /// Stopped, but the core hasn't said yet what becomes of them.
+    private var stopped: Set<String> = []
+    /// The last start or end of a recording. Each waits for the one before,
+    /// so an end never stops the microphone of the next recording.
+    @ObservationIgnored private var turn: Task<Void, Never>?
+    /// The last text on its way into the saved drafts.
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var closed = false
     @ObservationIgnored private var hiding: Task<Void, Never>?
 
     static let noteStays = Duration.seconds(4)
@@ -95,6 +105,8 @@ final class Dictation {
 
     func field(in place: DraftPlace) -> Field {
         if let running, running.place == place, !running.ending { return .recording(since: running.began) }
+        // Between the stop and the core's word: the message isn't whole yet.
+        if let id = stopped.first(where: { messages[$0]?.current.place == place }) { return .transcribing(id: id) }
         for one in recordings(for: place) {
             if case .transcribing = one.stage { return .transcribing(id: one.id) }
         }
@@ -132,27 +144,48 @@ final class Dictation {
     }
 
     func start(in draft: Draft) async {
-        guard running == nil else { return }
-        running = Running(place: draft.place, began: .now)
+        guard running == nil, !closed else { return }
+        let new = Running(place: draft.place, began: .now)
+        running = new
         (levels, note) = ([], nil)
-        guard await microphone.isAllowed() else {
+        await inTurn { await self.begin(new.press, in: draft) }.value
+    }
+
+    private func begin(_ press: UUID, in draft: Draft) async {
+        // The user left, pressed ✕ or began again while this waited, macOS
+        // asked or the core began.
+        var goesOn: Bool { running?.press == press }
+        guard goesOn else { return }
+        let allowed = await microphone.isAllowed()
+        guard goesOn else { return }
+        guard allowed else {
             running = nil
             show(Note(place: draft.place, text: "Aitvaras isn't allowed to use the microphone.", kind: .microphoneSettings))
             return
         }
-        // The user left or pressed ✕ while macOS asked.
-        guard running != nil else { return }
         do {
             let id = try await core.beginDictation(place: draft.place)
-            guard running != nil else { return try await core.discardDictation(id: id) }
+            guard goesOn else { return try await core.discardDictation(id: id) }
             messages[id] = draft
             try await listen(id)
         } catch let problem as MicrophoneProblem {
-            await gaveUp(problem)
+            if goesOn { gaveUp(problem) }
         } catch {
-            running = nil
+            if goesOn { running = nil }
             report(error)
         }
+    }
+
+    /// Runs `work` once every start and end before it is through.
+    @discardableResult
+    private func inTurn(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let before = turn
+        let task = Task {
+            await before?.value
+            await work()
+        }
+        turn = task
+        return task
     }
 
     private func listen(_ id: String) async throws {
@@ -171,7 +204,9 @@ final class Dictation {
                 }
             }
         } ended: { [weak self] problem in
-            Task { @MainActor in await self?.gaveUp(problem) }
+            Task { @MainActor in
+                if self?.running?.id == id { self?.gaveUp(problem) }
+            }
         }
         // Ended while the microphone started.
         if running?.id != id { await microphone.stop() }
@@ -191,10 +226,19 @@ final class Dictation {
         ending.ending = true
         running = ending
         sends[id] = send
-        Task {
+        stopped.insert(id)
+        inTurn { [self] in
             await microphone.stop()
             await written()
-            await run { try await core.finishDictation(id: id, send: send != nil) }
+            // Unless the user pressed ✕ meanwhile.
+            if messages[id] != nil {
+                do {
+                    try await core.finishDictation(id: id, send: send != nil)
+                } catch {
+                    stopped.remove(id)
+                    report(error)
+                }
+            }
             if running?.id == id { running = nil }
         }
     }
@@ -208,17 +252,22 @@ final class Dictation {
             let id = running?.id
             running = nil
             guard let id else { return }
-            Task {
+            forget(id)
+            inTurn { [self] in
                 await microphone.stop()
                 await written()
-                discard(id)
+                await run { try await core.discardDictation(id: id) }
             }
         }
     }
 
     func discard(_ id: String) {
         forget(id)
-        Task { await run { try await core.discardDictation(id: id) } }
+        let work: @MainActor () async -> Void = { [self] in
+            await run { try await core.discardDictation(id: id) }
+        }
+        // Its last sound is still being saved.
+        if running?.id == id { inTurn(work) } else { Task { await work() } }
     }
 
     func retry(_ id: String) { Task { await run { try await core.retryDictation(id: id) } } }
@@ -234,12 +283,16 @@ final class Dictation {
         if let running, running.place != place { stop() }
     }
 
-    /// The app quits: what was said stays with the core.
+    /// The app quits: what was said stays with the core. A text that comes
+    /// now stays there too, and its recording can be tried again.
     func close() async {
-        guard running != nil else { return }
-        running = nil
-        await microphone.stop()
-        await written()
+        closed = true
+        if running != nil {
+            running = nil
+            await microphone.stop()
+            await written()
+        }
+        await saving?.value
     }
 
     // MARK: What comes back
@@ -252,17 +305,25 @@ final class Dictation {
         }
         let ids = Set(new.recordings.map(\.id))
         placed.formIntersection(ids)
+        for one in new.recordings where one.stage != .recording { stopped.remove(one.id) }
+        guard !closed else { return }
         for one in new.recordings {
             guard case .text(let text, let send) = one.stage, placed.insert(one.id).inserted else { continue }
             let draft = messages[one.id]?.current ?? drafts[one.place]
             let work = send ? sends[one.id] : nil
             if text.isEmpty {
                 show(Note(place: draft.place, text: "Nothing was said."))
-            } else {
-                draft.insert(text)
-                if let work { draft.send(work) }
+                discard(one.id)
+                continue
             }
-            discard(one.id)
+            draft.insert(text)
+            // The sound goes once its text can't be lost any more.
+            let before = saving
+            saving = Task {
+                await before?.value
+                if await drafts.save(draft) { discard(one.id) }
+            }
+            if let work { draft.send(work) }
         }
     }
 
@@ -280,7 +341,7 @@ final class Dictation {
         }
     }
 
-    private func gaveUp(_ problem: MicrophoneProblem) async {
+    private func gaveUp(_ problem: MicrophoneProblem) {
         guard let ended = running, !ended.ending else { return }
         running = nil
         let text = switch problem {
@@ -290,8 +351,10 @@ final class Dictation {
         }
         show(Note(place: ended.place, text: text))
         guard let id = ended.id else { return }
-        await written()
-        await run { try await core.interruptDictation(id: id) }
+        inTurn { [self] in
+            await written()
+            await run { try await core.interruptDictation(id: id) }
+        }
     }
 
     /// The sound can't be saved. What there is stays.
@@ -299,7 +362,7 @@ final class Dictation {
         guard running?.id == id, running?.ending == false else { return }
         running = nil
         report(error)
-        Task {
+        inTurn { [self] in
             await microphone.stop()
             await run { try await core.interruptDictation(id: id) }
         }
@@ -308,6 +371,7 @@ final class Dictation {
     private func forget(_ id: String) {
         messages[id] = nil
         sends[id] = nil
+        stopped.remove(id)
     }
 
     /// Returns once everything heard so far is with the core.

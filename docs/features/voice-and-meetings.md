@@ -31,7 +31,8 @@ Decision: D39. What the user sees: `design/components/composer.md`, "Dictation".
   log or the sync, and no log or error quotes what was said.
 - **Nothing said is lost.** The file grows while the user speaks. When a call
   takes the microphone, the app ends or the engine fails, the recording stays
-  with its chat and can be tried again. A retry never sends by itself. What
+  with its chat and can be tried again. It is deleted only once its text is
+  saved with the message. A retry never sends by itself. What
   nobody tried again or deleted for 7 days goes at the next start, because its chat may be gone.
 - **At most 30 minutes,** then it stops and becomes text.
 - **The model** is NVIDIA's Parakeet TDT 0.6B v3: 25 languages, detected by

@@ -91,6 +91,19 @@ final class SessionTests: XCTestCase {
         }
     }
 
+    /// A dictated first message starts its chat only once it is text. Who
+    /// opened another chat since they pressed Send stays there.
+    func testAChatThatStartsLaterDoesNotPullTheUserAway() async throws {
+        try await until("General") { session.generalProjectId != nil }
+        _ = await session.startChat(in: nil, agent: .codex, text: "The one being read")
+        let read = try XCTUnwrap(session.openChat)
+        let started = await session.startChat(
+            from: session.drafts[.newChat(project: nil)], in: nil, on: .mac, agent: .codex, text: "Dictated", mode: nil,
+            worktree: false, attachments: [], model: nil, effort: nil, account: nil, shown: .newChat(project: nil))
+        XCTAssertTrue(started)
+        XCTAssertEqual(session.openChat?.id, read.id)
+    }
+
     func testFindAndSidebarUseStoredRowsAndOnlyJumpOnRequest() async throws {
         try await until("General") { session.generalProjectId != nil }
         let project = try XCTUnwrap(session.generalProjectId)

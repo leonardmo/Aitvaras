@@ -382,6 +382,7 @@ impl Dictation {
             sha256: self.model.sha256.clone(),
             sound: self.folder.sound(id),
             turn: self.turn.clone(),
+            library: self.library.clone(),
         };
         Job(tokio::spawn(async move {
             let result = work.run(whole).await;
@@ -425,6 +426,7 @@ struct Work {
     sha256: Sha256Hex,
     sound: PathBuf,
     turn: Arc<Semaphore>,
+    library: Arc<Library>,
 }
 
 impl Work {
@@ -451,8 +453,15 @@ impl Work {
         let right = tokio::task::spawn_blocking(move || {
             Ok::<_, io::Error>(Sha256Hex::of_file(&file)? == wanted)
         });
-        if !matches!(right.await, Ok(Ok(true))) {
-            return Err(Problem::NoModel);
+        match right.await {
+            Ok(Ok(true)) => {}
+            // Damaged. Gone, it can be downloaded again; kept, it would
+            // count as there and fail every time.
+            Ok(Ok(false)) => {
+                let _ = self.library.delete(&self.sha256).await;
+                return Err(Problem::NoModel);
+            }
+            _ => return Err(Problem::NoModel),
         }
         Ok(self.engine.load(&self.model).await?)
     }

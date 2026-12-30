@@ -211,6 +211,12 @@ async fn a_changed_model_is_never_loaded() {
     let id = said(&dictation, false).await;
     assert_eq!(over(&dictation, id).await, Stage::Failed(Problem::NoModel));
     assert_eq!(device.files(), 2);
+    // It goes, so the user can download a good one and try again.
+    assert_eq!(dictation.state().await.unwrap().model, ModelState::Missing);
+    dictation.download_model().await.unwrap();
+    state(&dictation, |state| state.model == ModelState::Ready).await;
+    dictation.retry(id).unwrap();
+    assert!(matches!(over(&dictation, id).await, Stage::Text { .. }));
 }
 
 #[tokio::test]
@@ -356,4 +362,52 @@ async fn a_removed_model_is_gone() {
     assert_eq!(dictation.state().await.unwrap().model, ModelState::Missing);
     let left = std::fs::read_dir(device.dir.path().join("dictation/model")).unwrap();
     assert_eq!(left.count(), 0);
+}
+
+/// A script in the engine's place tries what a broken into engine would.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_engine_reaches_nothing_but_its_model() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for folder in ["engine", "model", "private"] {
+        std::fs::create_dir(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("private/secret"), "secret").unwrap();
+    std::fs::write(root.join("model/model"), "model").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let program = root.join("engine/engine");
+    let script = format!(
+        r#"#!/bin/sh
+t=""
+[ "$(cat "$1")" = model ] && t="$t model"
+[ -n "$(cat '{root}/private/secret' 2>/dev/null)" ] && t="$t private"
+(echo x > '{root}/model/new') 2>/dev/null && t="$t write"
+/usr/bin/nc -z -w 1 127.0.0.1 {port} 2>/dev/null && t="$t network"
+[ -n "$HOME$USER" ] && t="$t environment"
+echo ready
+head -c 40 > /dev/null
+echo "{{\"text\":\"$t\"}}"
+"#,
+        root = root.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sound = root.join("private/sound");
+    std::fs::write(&sound, [0; 32]).unwrap();
+    let engine = Engine {
+        program,
+        args: vec![],
+        private: vec![root.join("private")],
+        loading: Duration::from_secs(20),
+    };
+    let loaded = engine.load(&root.join("model/model")).await.unwrap();
+    let reached = loaded
+        .transcribe(&sound, Duration::from_secs(20))
+        .await
+        .unwrap();
+    assert_eq!(reached, "model");
 }

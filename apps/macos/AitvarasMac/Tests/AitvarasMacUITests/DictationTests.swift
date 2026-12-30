@@ -13,11 +13,12 @@ final class DictationTests: XCTestCase {
     private var drafts: Drafts!
     private var dictation: Dictation!
     private var errors: [String] = []
+    private let saves = Saves()
 
     override func setUp() async throws {
         core = FakeDictationCore()
         microphone = FakeMicrophone()
-        drafts = Drafts { _, _, _, _ in }
+        drafts = Drafts { [saves] _, text, _, _ in try await saves.note(text) }
         dictation = Dictation(core: core, microphone: microphone, drafts: drafts)
         dictation.report = { [weak self] in self?.errors.append("\($0)") }
         show(.ready)
@@ -175,6 +176,113 @@ final class DictationTests: XCTestCase {
         await session.close()
     }
 
+    // MARK: Nothing said is lost
+
+    func testTheSoundGoesOnlyOnceItsTextIsSaved() async {
+        let draft = drafts[chat]
+        await dictation.start(in: draft)
+        dictation.press(in: draft)
+        await until("it ends") { core.calls.contains("finish r1 false") }
+        saves.hold = true
+        show(.ready, [recording(.text(text: "said", send: false))])
+        XCTAssertEqual(draft.text, "said")
+        await until("the message is being saved") { saves.waiting }
+        XCTAssertFalse(core.calls.contains("discard r1"))
+        saves.hold = false
+        await until("the recording goes") { core.calls.contains("discard r1") }
+        XCTAssertEqual(saves.texts, ["said"])
+    }
+
+    func testTheSoundStaysWhenItsTextCannotBeSaved() async {
+        saves.fails = true
+        show(.ready, [recording(.text(text: "said", send: false))])
+        await until("it was tried") { saves.tries == 1 }
+        await drafts.close()
+        await dictation.close()
+        XCTAssertEqual(drafts[chat].text, "said")
+        XCTAssertFalse(core.calls.contains("discard r1"))
+    }
+
+    /// ⌘Q while it becomes text: the drafts are saved for the last time, so
+    /// the text stays with the core, and the recording is there next time.
+    func testATextThatComesWhileTheAppQuitsKeepsItsSound() async {
+        let draft = drafts[chat]
+        await dictation.start(in: draft)
+        dictation.press(in: draft)
+        await until("it ends") { core.calls.contains("finish r1 false") }
+        await dictation.close()
+        await drafts.close()
+        show(.ready, [recording(.text(text: "said", send: false))])
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(draft.text, "")
+        XCTAssertFalse(core.calls.contains("discard r1"))
+        await dictation.start(in: draft)
+        XCTAssertNil(dictation.running)
+    }
+
+    // MARK: One after the other
+
+    /// The mic, ✕ and the mic again while macOS asks for the microphone.
+    func testPressesWhileMacOSAsksMakeOneRecording() async {
+        let draft = drafts[chat]
+        let other = drafts[.chat(id: "other")]
+        microphone.asks = true
+        dictation.press(in: draft)
+        await until("macOS asks") { microphone.asked == 1 }
+        dictation.discard(in: chat)
+        XCTAssertNil(dictation.running)
+        dictation.shows(other.place)
+        dictation.press(in: other)
+        await until("it waits") { isRecording(in: other.place) }
+        microphone.asks = false
+        await until("it records") { dictation.running?.id != nil }
+        XCTAssertEqual(core.calls, ["begin"])
+        dictation.press(in: other)
+        await until("it ends") { core.calls.last == "finish r1 false" }
+        show(.ready, [recording(.text(text: "hello", send: false), place: other.place)])
+        XCTAssertEqual(other.text, "hello")
+        XCTAssertEqual(draft.text, "")
+        XCTAssertEqual(errors, [])
+    }
+
+    /// The end of a discarded recording never stops the next one.
+    func testTheNextRecordingWaitsForTheEndOfTheLast() async {
+        let draft = drafts[chat]
+        await dictation.start(in: draft)
+        microphone.stopsSlowly = true
+        dictation.discard(in: chat)
+        await dictation.start(in: draft)
+        XCTAssertEqual(core.calls, ["begin", "discard r1", "begin"])
+        XCTAssertTrue(isRecording(in: chat))
+        XCTAssertTrue(microphone.listens)
+    }
+
+    /// Send right after the end would send the message without what was said.
+    func testNothingCanBeSentBetweenTheEndAndTheText() async {
+        let draft = drafts[chat]
+        await dictation.start(in: draft)
+        show(.ready, [recording(.recording)])
+        dictation.press(in: draft)
+        XCTAssertEqual(dictation.field(in: chat), .transcribing(id: "r1"))
+        await until("it ends") { core.calls.contains("finish r1 false") && dictation.running == nil }
+        XCTAssertEqual(dictation.field(in: chat), .transcribing(id: "r1"), "the core hasn't said it yet")
+        show(.ready, [recording(.failed(problem: .failed))])
+        XCTAssertEqual(dictation.field(in: chat), .text)
+    }
+
+    func testDiscardingRightAfterTheEnd() async {
+        let draft = drafts[chat]
+        await dictation.start(in: draft)
+        microphone.stopsSlowly = true
+        dictation.press(in: draft)
+        dictation.discard(in: chat)
+        await until("it goes") { core.calls.last == "discard r1" }
+        XCTAssertEqual(core.calls, ["begin", "discard r1"])
+        XCTAssertEqual(dictation.field(in: chat), .text)
+        XCTAssertNil(dictation.running)
+        XCTAssertEqual(errors, [])
+    }
+
     // MARK: What goes wrong
 
     func testLeavingTheChatEndsTheRecording() async {
@@ -196,7 +304,7 @@ final class DictationTests: XCTestCase {
         microphone.problem = .missing
         await dictation.start(in: drafts[chat])
         XCTAssertEqual(dictation.note?.text, "No microphone found.")
-        XCTAssertEqual(core.calls, ["begin", "interrupt r1"])
+        await until("it is kept") { core.calls == ["begin", "interrupt r1"] }
         XCTAssertEqual(errors, [])
     }
 
@@ -362,20 +470,52 @@ private final class FakeMicrophone: Microphone, @unchecked Sendable {
     var allowed = true
     var problem: MicrophoneProblem?
     private(set) var stopped = false
+    private(set) var listens = false
+    /// macOS's question stays open.
+    var asks = false
+    private(set) var asked = 0
+    var stopsSlowly = false
     private var sound: (@Sendable (Data, [Float]) -> Void)?
     private var ended: (@Sendable (MicrophoneProblem) -> Void)?
 
-    func isAllowed() async -> Bool { allowed }
+    func isAllowed() async -> Bool {
+        asked += 1
+        while asks { try? await Task.sleep(for: .milliseconds(5)) }
+        return allowed
+    }
 
     func start(
         sound: @escaping @Sendable (Data, [Float]) -> Void, ended: @escaping @Sendable (MicrophoneProblem) -> Void
     ) async throws {
         if let problem { throw problem }
         (self.sound, self.ended) = (sound, ended)
+        listens = true
     }
 
-    func stop() async { stopped = true }
+    func stop() async {
+        if stopsSlowly { try? await Task.sleep(for: .milliseconds(50)) }
+        (stopped, listens) = (true, false)
+    }
 
     func say(_ data: Data, _ levels: [Float]) { sound?(data, levels) }
     func end(_ problem: MicrophoneProblem) { ended?(problem) }
+}
+
+/// The saved messages, which can take their time or fail.
+private final class Saves: @unchecked Sendable {
+    var hold = false
+    var fails = false
+    private(set) var texts: [String] = []
+    private(set) var tries = 0
+    private(set) var waiting = false
+
+    func note(_ text: String) async throws {
+        while hold {
+            waiting = true
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        tries += 1
+        if fails { throw CocoaError(.fileWriteOutOfSpace) }
+        texts.append(text)
+    }
 }

@@ -1528,6 +1528,7 @@ struct Composer: View {
         let inWorktree = offersWorktree && worktree == true
         let session = session
         let parent = parent?.id
+        let shown = session.selection
         let work: Dictation.Send = { message, attachments in
             if let chat { return await session.send(message, attachments: attachments, to: chat, timing: timing) }
             // With no model named, another device applies its own
@@ -1535,7 +1536,7 @@ struct Composer: View {
             let started = await session.startChat(
                 from: draft, in: project, on: place, agent: choice.agent, text: message, mode: mode,
                 openFullAccess: openFullAccess, worktree: inWorktree, attachments: attachments,
-                model: choice.sentModel, effort: choice.sentEffort, account: choice.account, parent: parent)
+                model: choice.sentModel, effort: choice.sentEffort, account: choice.account, parent: parent, shown: shown)
             // The project remembers the choice now.
             if started {
                 draft.pick = NewChatPick()

@@ -344,7 +344,8 @@ speech engine has none.
 - **Send** stops, turns it into text and sends the whole message, to the chat,
   agent and device chosen when Send was pressed. Return does the same on the Mac.
 - **Transcribing:** the editor's place says "Transcribing…" with the ✕ before
-  it. The user can go to another chat; the text still goes to the message where
+  it, from the moment the recording ends, so nothing is sent without what was
+  said. The user can go to another chat and isn't pulled out of it; the text still goes to the message where
   they started, and a chat with it gets the pencil of an unsent message.
 - **Nothing said:** "Nothing was said." as a quiet line for four seconds. Nothing
   is sent, also when there was text before; it stays.
@@ -353,7 +354,7 @@ speech engine has none.
   was interrupted (0:42).", "Aitvaras closed before this recording was text
   (0:42).", "This recording couldn't be turned into text (0:42).", "The speech
   model is missing or damaged (0:42)." The last one has **Download** instead of
-  Try Again. Trying again never sends: the text goes into the message.
+  Try Again until the model is there; a damaged one is deleted first. Trying again never sends: the text goes into the message.
 - **No microphone:** "Aitvaras isn't allowed to use the microphone." with **Open
   Settings**; "No microphone found."; "The microphone delivers no sound." when
   nothing came for two seconds, also after a second start.
