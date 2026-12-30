@@ -5542,6 +5542,11 @@ public struct ActivityRow: Equatable, Hashable {
     public var outcomeText: String
     public var projectName: String?
     public var createdMs: UInt64
+    /**
+     * An agent's command, which can be explained
+     * ([`crate::ExplainTarget::Activity`]).
+     */
+    public var command: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5555,7 +5560,11 @@ public struct ActivityRow: Equatable, Hashable {
          */warnings: [String] = [], outcome: ActivityOutcome, 
         /**
          * One line on how it ended, such as "Ran after you allowed it once".
-         */outcomeText: String, projectName: String?, createdMs: UInt64) {
+         */outcomeText: String, projectName: String?, createdMs: UInt64, 
+        /**
+         * An agent's command, which can be explained
+         * ([`crate::ExplainTarget::Activity`]).
+         */command: Bool = false) {
         self.seq = seq
         self.id = id
         self.tool = tool
@@ -5566,6 +5575,7 @@ public struct ActivityRow: Equatable, Hashable {
         self.outcomeText = outcomeText
         self.projectName = projectName
         self.createdMs = createdMs
+        self.command = command
     }
 
     
@@ -5593,7 +5603,8 @@ public struct FfiConverterTypeActivityRow: FfiConverterRustBuffer {
                 outcome: FfiConverterTypeActivityOutcome.read(from: &buf), 
                 outcomeText: FfiConverterString.read(from: &buf), 
                 projectName: FfiConverterOptionString.read(from: &buf), 
-                createdMs: FfiConverterUInt64.read(from: &buf)
+                createdMs: FfiConverterUInt64.read(from: &buf), 
+                command: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -5608,6 +5619,7 @@ public struct FfiConverterTypeActivityRow: FfiConverterRustBuffer {
         FfiConverterString.write(value.outcomeText, into: &buf)
         FfiConverterOptionString.write(value.projectName, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
+        FfiConverterBool.write(value.command, into: &buf)
     }
 }
 
@@ -18150,6 +18162,103 @@ public func FfiConverterTypeDraftPlace_lift(_ buf: RustBuffer) throws -> DraftPl
 #endif
 @Sendable public func FfiConverterTypeDraftPlace_lower(_ value: DraftPlace) -> RustBuffer {
     return FfiConverterTypeDraftPlace.lower(value)
+}
+
+
+
+/**
+ * The command to explain in one sentence (D30). Its device looks the text up
+ * itself, so no screen can send one.
+ */
+
+public enum ExplainTarget: Equatable, Hashable {
+    
+    /**
+     * A card that waits, by its `card_id`: the only one an app explains by
+     * itself. An answered card isn't explained any more.
+     */
+    case card(card: String
+    )
+    /**
+     * A transcript row, when the user presses Explain.
+     */
+    case row(chat: String, seq: UInt64
+    )
+    /**
+     * An entry of the activity log, the same.
+     */
+    case activity(seq: UInt64
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ExplainTarget: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeExplainTarget: FfiConverterRustBuffer {
+    typealias SwiftType = ExplainTarget
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ExplainTarget {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .card(card: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 2: return .row(chat: try FfiConverterString.read(from: &buf), seq: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 3: return .activity(seq: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ExplainTarget, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .card(card):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(card, into: &buf)
+            
+        
+        case let .row(chat,seq):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(chat, into: &buf)
+            FfiConverterUInt64.write(seq, into: &buf)
+            
+        
+        case let .activity(seq):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt64.write(seq, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeExplainTarget_lift(_ buf: RustBuffer) throws -> ExplainTarget {
+    return try FfiConverterTypeExplainTarget.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeExplainTarget_lower(_ value: ExplainTarget) -> RustBuffer {
+    return FfiConverterTypeExplainTarget.lower(value)
 }
 
 

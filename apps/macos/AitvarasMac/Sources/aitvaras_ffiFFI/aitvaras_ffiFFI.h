@@ -613,6 +613,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_enter_server_key(uint64_t pt
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(uint64_t ptr, RustBuffer memory_id, uint64_t listener
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_EXPLAIN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_EXPLAIN
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_explain(uint64_t ptr, RustBuffer target
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_HIDE_OUTDATED_AGENT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_HIDE_OUTDATED_AGENT
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_hide_outdated_agent(uint64_t ptr, RustBuffer agent, RustBuffer version
@@ -1427,6 +1432,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_end_full_access(uint64_t ptr, 
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ENTER_SERVER_KEY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ENTER_SERVER_KEY
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_enter_server_key(uint64_t ptr, RustBuffer proposal, RustBuffer server, RustBuffer keys
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_EXPLAIN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_EXPLAIN
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_explain(uint64_t ptr, RustBuffer target
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_HIDE_OUTDATED_AGENT
@@ -2345,6 +2355,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_EXPLAIN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_EXPLAIN
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_explain(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_HIDE_OUTDATED_AGENT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_HIDE_OUTDATED_AGENT
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent(void
@@ -3206,6 +3222,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ENTER_SERVER_KEY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ENTER_SERVER_KEY
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_EXPLAIN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_EXPLAIN
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_explain(void
     
 );
 #endif

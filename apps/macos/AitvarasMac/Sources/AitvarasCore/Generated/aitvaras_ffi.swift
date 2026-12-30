@@ -1076,6 +1076,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func eraseMemory(memoryId: String, listener: MemoryEraseListener) async throws  -> Bool
     
     /**
+     * What a command on this device does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+    func explain(target: ExplainTarget) async throws  -> String?
+    
+    /**
      * Hides that on this device for this version of the CLI.
      */
     func hideOutdatedAgent(agent: ChatAgent, version: String) async throws 
@@ -2592,6 +2599,27 @@ open func eraseMemory(memoryId: String, listener: MemoryEraseListener)async thro
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_i8,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_i8,
             liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * What a command on this device does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+open func explain(target: ExplainTarget)async throws  -> String?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_explain(
+                        self.uniffiCloneHandle(),FfiConverterTypeExplainTarget_lower(target)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -5867,6 +5895,13 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
     
     /**
+     * What a command there does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+    func explain(target: ExplainTarget) async throws  -> String?
+    
+    /**
      * Hides that on this device for this version of the CLI.
      */
     func hideOutdatedAgent(agent: ChatAgent, version: String) async throws 
@@ -6532,6 +6567,27 @@ open func enterServerKey(proposal: String, server: String, keys: [ProposalCreden
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * What a command there does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+open func explain(target: ExplainTarget)async throws  -> String?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_explain(
+                        self.uniffiCloneHandle(),FfiConverterTypeExplainTarget_lower(target)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -8854,6 +8910,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() != 26714) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_explain() != 16506) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent() != 35833) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9284,6 +9343,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() != 26702) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_explain() != 31571) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_hide_outdated_agent() != 38285) {
