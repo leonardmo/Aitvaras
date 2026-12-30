@@ -200,8 +200,12 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0050_repositories.sql"),
     ),
     (
-        "0051_worktree_setup",
-        include_str!("../migrations/0051_worktree_setup.sql"),
+        "0051_github_posts",
+        include_str!("../migrations/0051_github_posts.sql"),
+    ),
+    (
+        "0052_worktree_setup",
+        include_str!("../migrations/0052_worktree_setup.sql"),
     ),
 ];
 

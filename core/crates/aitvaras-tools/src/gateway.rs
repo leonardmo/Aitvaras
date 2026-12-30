@@ -821,6 +821,18 @@ impl Inner {
         if calls.is_cancelled() || cancelled.is_cancelled() || launch.ended.is_cancelled() {
             return Ok(CallResult::Cancelled);
         }
+        let fixed = tokio::select! {
+            biased;
+            () = cancelled.cancelled() => return Ok(CallResult::Cancelled),
+            () = calls.cancelled() => return Ok(CallResult::Cancelled),
+            () = launch.ended.cancelled() => return Ok(CallResult::Cancelled),
+            fixed = tool.fixed(&input) => fixed,
+        };
+        let (tool, input) = match fixed {
+            Ok(Some(fixed)) => (fixed.tool, fixed.input),
+            Ok(None) => (tool, input),
+            Err(error) => return Ok(CallResult::Failed(error.to_string())),
+        };
         let state = launch.context.state.borrow().clone();
         let call = ToolCall {
             tool: tool.definition().name.clone(),
@@ -872,6 +884,14 @@ impl Inner {
                 .or_else(|| {
                     // Nobody to judge it: the user does.
                     let reason = match &screening {
+                        aitvaras_model::Screening::Suspicious
+                            if matches!(
+                                definition.name.as_str(),
+                                aitvaras_model::GITHUB_POST_TOOL | aitvaras_model::GIT_PUSH_TOOL
+                            ) =>
+                        {
+                            aitvaras_model::NO_REVIEWER
+                        }
                         aitvaras_model::Screening::Suspicious => {
                             "This looks unusual, and no reviewer could check it."
                         }
