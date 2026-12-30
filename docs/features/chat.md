@@ -1289,7 +1289,8 @@ are deferred.
   - Push only ever pushes the chat's own branch when the chat has a worktree.
 - **Agents read GitHub and fetch** through Aitvaras, without a card in the
   project's own repository (D38;
-  [agents.md](agents.md#mcp-gateway), "GitHub and the remote").
+  [agents.md](agents.md#mcp-gateway), "GitHub and the remote"). They comment, review
+  and push the chat's branch there, too, when the user asked for it.
 - **Pull/merge requests** go through the installed, signed-in `gh` or `glab`.
   Aitvaras stores no forge tokens. Creating one previews title, description,
   base and draft, and needs confirmation.

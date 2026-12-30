@@ -85,6 +85,20 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
         &["repository", "remote"],
     ),
     (
+        &[aitvaras_model::GITHUB_POST_TOOL],
+        ["Post on GitHub", "Posting on GitHub", "Posted on GitHub"],
+        &[],
+    ),
+    (
+        &[aitvaras_model::GIT_PUSH_TOOL],
+        [
+            "Push to the remote",
+            "Pushing to the remote",
+            "Pushed to the remote",
+        ],
+        &[],
+    ),
+    (
         &["toolsearch"],
         ["Look for tools", "Looking for tools", "Looked for tools"],
         &["query"],

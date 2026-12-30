@@ -1270,7 +1270,8 @@ page; curl and other commands reach only a few hosts.";
 pub const GITHUB: &str = "\n\n\
 Inside your commands, gh and git have no login. Where the aitvaras MCP server has them, use \
 aitvaras_github to read pull requests, issues, checks and Actions logs, and aitvaras_git_fetch \
-to update origin's branches.";
+to update origin's branches. When the user asks for it, aitvaras_github_post comments or reviews \
+there in their name, and aitvaras_git_push pushes this chat's branch.";
 
 /// The step list of an agent without one (`aitvaras_agents::steps`), like
 /// [`PAGES`] at every launch.

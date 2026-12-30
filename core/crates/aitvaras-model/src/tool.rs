@@ -73,14 +73,23 @@ pub const OPEN_PAGE_TOOL: &str = "aitvaras_open_page";
 pub const GITHUB_TOOL: &str = "aitvaras_github";
 pub const GIT_FETCH_TOOL: &str = "aitvaras_git_fetch";
 pub const ASK_REPOSITORY_TOOL: &str = "aitvaras_ask_repository";
+/// Those that write there: a comment or a review, and a push.
+pub const GITHUB_POST_TOOL: &str = "aitvaras_github_post";
+pub const GIT_PUSH_TOOL: &str = "aitvaras_git_push";
 
 /// Which of them an agent's tool call is, under whatever name the agent
 /// shows it.
 pub fn repository_tool(tool: &str) -> Option<&'static str> {
     let name = own_tool_name(tool);
-    [GITHUB_TOOL, GIT_FETCH_TOOL, ASK_REPOSITORY_TOOL]
-        .into_iter()
-        .find(|own| *own == name)
+    [
+        GITHUB_TOOL,
+        GIT_FETCH_TOOL,
+        ASK_REPOSITORY_TOOL,
+        GITHUB_POST_TOOL,
+        GIT_PUSH_TOOL,
+    ]
+    .into_iter()
+    .find(|own| *own == name)
 }
 
 /// The gateway's tool that searches the web with the user's own service.
@@ -261,6 +270,16 @@ pub enum Screening {
     Refused(String),
 }
 
+/// A call with everything it depends on looked up ([`Tool::fixed`]).
+#[derive(Debug)]
+pub struct FixedCall {
+    /// The tool for this one call, with the name of the one that was called.
+    /// Its definition may ask where the other's wouldn't.
+    pub tool: std::sync::Arc<dyn Tool>,
+    /// What the reviewer judges and the card shows.
+    pub input: serde_json::Value,
+}
+
 /// A callable tool. Tools never decide whether they may run; the policy
 /// does, before `run` is called.
 #[async_trait]
@@ -289,6 +308,15 @@ pub trait Tool: Send + Sync + fmt::Debug {
     /// input. It never makes a call run that the mode would ask about.
     fn screen(&self, _input: &serde_json::Value) -> Screening {
         Screening::Usual
+    }
+
+    /// For a call whose effect depends on something that can change while it
+    /// waits, such as where a branch is: looks that up and fixes it, before
+    /// anyone judges the call. The returned call runs in place of this one, and
+    /// does what was shown or nothing. An error is for the agent, and nobody
+    /// is asked. It only reads.
+    async fn fixed(&self, _input: &serde_json::Value) -> Result<Option<FixedCall>, ToolError> {
+        Ok(None)
     }
 
     /// Whether each call gets an entry in the activity log. True for a tool
