@@ -1074,6 +1074,12 @@ RustBuffer uniffi_aitvaras_viewmodels_fn_func_account_label(RustBuffer accounts,
 RustBuffer uniffi_aitvaras_viewmodels_fn_func_switch_notes(RustBuffer rows, RustBuffer current, RustBuffer sessions, RustBuffer handover, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_DICTATION_NOTICES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_DICTATION_NOTICES
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_dictation_notices(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_LOCAL_MODEL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_LOCAL_MODEL
 RustBuffer uniffi_aitvaras_viewmodels_fn_func_local_model(RustBuffer choice, RustBuffer servers, RustCallStatus *_Nonnull out_status
@@ -1377,6 +1383,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_func_account_label(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_SWITCH_NOTES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_SWITCH_NOTES
 uint16_t uniffi_aitvaras_viewmodels_checksum_func_switch_notes(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_DICTATION_NOTICES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_DICTATION_NOTICES
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_dictation_notices(void
     
 );
 #endif

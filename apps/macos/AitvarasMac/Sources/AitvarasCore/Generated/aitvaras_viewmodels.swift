@@ -28787,6 +28787,16 @@ public func switchNotes(rows: [String], current: String, sessions: [BackendSessi
 })
 }
 /**
+ * The licenses of the speech model and its engine.
+ */
+public func dictationNotices() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_func_dictation_notices(uniffiCallStatus
+    )
+})
+}
+/**
  * Looks up a chat's model in the servers of the device that runs it;
  * `None` for servers while they aren't known. Empty names no model yet.
  */
@@ -28851,6 +28861,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_func_switch_notes() != 9518) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_func_dictation_notices() != 42921) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_func_local_model() != 61845) {

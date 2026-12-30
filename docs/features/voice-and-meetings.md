@@ -54,7 +54,9 @@ Decision: D39. What the user sees: `design/components/composer.md`, "Dictation".
   answers is in `src/engine.rs`: another engine only has to do the same.
 - **The model hears 12 to 25 seconds at a time,** cut where the user pauses. In
   one long piece it dropped whole sentences where the language changed. It also
-  keeps the memory at about 1 GB, however long the recording is.
+  keeps the memory at about 1 GB, however long the recording is. `model.json`
+  asks for more, so that a device with less than 4 GB, which would swap or end
+  other apps, is told instead.
 - **The Mac compiles the engine's GPU programs once,** at its first start after
   an install or update (about 10 seconds), and keeps them in a folder that only
   the engine uses, the only one it may write.

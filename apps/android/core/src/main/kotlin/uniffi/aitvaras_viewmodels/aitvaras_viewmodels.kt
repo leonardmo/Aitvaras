@@ -1233,6 +1233,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_func_switch_notes(
     ): Int
+    external fun uniffi_aitvaras_viewmodels_checksum_func_dictation_notices(
+    ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_func_local_model(
     ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_func_capsule_limits(
@@ -1516,6 +1518,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_aitvaras_viewmodels_fn_func_switch_notes(`rows`: RustBuffer.ByValue,`current`: RustBuffer.ByValue,`sessions`: RustBuffer.ByValue,`handover`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_aitvaras_viewmodels_fn_func_dictation_notices(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_aitvaras_viewmodels_fn_func_local_model(`choice`: RustBuffer.ByValue,`servers`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_aitvaras_viewmodels_fn_func_capsule_limits(`limits`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1654,6 +1658,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_viewmodels_checksum_func_switch_notes() and 0xFFFF) != 9518) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_viewmodels_checksum_func_dictation_notices() and 0xFFFF) != 42921) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_viewmodels_checksum_func_local_model() and 0xFFFF) != 61845) {
@@ -29897,6 +29904,19 @@ public object FfiConverterSequenceSequenceSequenceTypeMdSpan: FfiConverterRustBu
         FfiConverterString.lower(`current`),
         FfiConverterSequenceTypeBackendSessionView.lower(`sessions`),
         FfiConverterOptionalTypeHandoverView.lower(`handover`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The licenses of the speech model and its engine.
+         */ fun `dictationNotices`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_viewmodels_fn_func_dictation_notices(
+    
+        _status)
 }
     )
     }
