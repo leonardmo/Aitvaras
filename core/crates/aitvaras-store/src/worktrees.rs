@@ -25,6 +25,49 @@ pub struct WorktreeRecord {
     pub created_ms: u64,
 }
 
+/// Whether the project's setup command ran in a worktree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupState {
+    /// Not yet: the worktree is new, or was made again.
+    Due,
+    Done,
+    Failed,
+}
+
+/// `None` where there was nothing to run, or no worktree.
+pub fn setup(conn: &Connection, chat: ChatId) -> Result<Option<SetupState>, StoreError> {
+    let state: Option<Option<String>> = conn
+        .query_row(
+            "SELECT setup FROM chat_worktrees WHERE chat = ?1",
+            params![chat.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match state.flatten().as_deref() {
+        Some("due") => Some(SetupState::Due),
+        Some("done") => Some(SetupState::Done),
+        Some("failed") => Some(SetupState::Failed),
+        _ => None,
+    })
+}
+
+pub fn set_setup(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    state: Option<SetupState>,
+) -> Result<(), StoreError> {
+    let state = state.map(|state| match state {
+        SetupState::Due => "due",
+        SetupState::Done => "done",
+        SetupState::Failed => "failed",
+    });
+    ctx.conn().execute(
+        "UPDATE chat_worktrees SET setup = ?2 WHERE chat = ?1",
+        params![chat.as_bytes().as_slice(), state],
+    )?;
+    Ok(())
+}
+
 const COLUMNS: &str = "chat, repo, path, branch, base, base_branch, gone, created_ms";
 
 fn record(row: &rusqlite::Row<'_>) -> Result<WorktreeRecord, StoreError> {
@@ -52,7 +95,10 @@ pub fn insert(ctx: &mut WriteCtx<'_>, worktree: &WorktreeRecord) -> Result<(), S
     }
     let now = ctx.now_ms();
     ctx.conn().execute(
-        &format!("INSERT INTO chat_worktrees ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)"),
+        &format!(
+            "INSERT INTO chat_worktrees ({COLUMNS}, setup) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, 'due')"
+        ),
         params![
             worktree.chat.as_bytes().as_slice(),
             worktree.repo,
@@ -109,10 +155,10 @@ pub fn set_gone(ctx: &mut WriteCtx<'_>, chat: ChatId, gone: bool) -> Result<bool
 }
 
 /// The chat's worktree now has `path` (recreated somewhere else) and is
-/// there again.
+/// there again, without what a setup command left in the old one.
 pub fn set_path(ctx: &mut WriteCtx<'_>, chat: ChatId, path: &str) -> Result<(), StoreError> {
     ctx.conn().execute(
-        "UPDATE chat_worktrees SET path = ?2, gone = 0 WHERE chat = ?1",
+        "UPDATE chat_worktrees SET path = ?2, gone = 0, setup = 'due' WHERE chat = ?1",
         params![chat.as_bytes().as_slice(), path],
     )?;
     ctx.changed(Change::Chats);

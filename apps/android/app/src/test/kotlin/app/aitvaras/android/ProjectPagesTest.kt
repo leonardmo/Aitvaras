@@ -27,6 +27,11 @@ import uniffi.aitvaras_viewmodels.ProjectMirrors
 import uniffi.aitvaras_viewmodels.ProjectSetup
 import uniffi.aitvaras_viewmodels.ProjectFile
 import uniffi.aitvaras_viewmodels.ProjectStorage
+import uniffi.aitvaras_viewmodels.SettingControl
+import uniffi.aitvaras_viewmodels.SettingRow
+import uniffi.aitvaras_viewmodels.SettingScope
+import uniffi.aitvaras_viewmodels.SettingSensitivity
+import uniffi.aitvaras_viewmodels.SettingsPage
 import uniffi.aitvaras_viewmodels.SetupState
 import uniffi.aitvaras_viewmodels.SignInCli
 
@@ -46,6 +51,16 @@ class ProjectPagesTest {
             ProjectStart.agent(AgentChoice(ChatAgent.CODEX, "a \"b\"")),
         )
         assertTrue(ProjectStart.agent(null as AgentChoice?).all { it.second == null })
+    }
+
+    @Test
+    fun theSetupCommandIsReadAsItIs() {
+        fun row(json: String, isDefault: Boolean) = listOf(
+            SettingRow(ProjectStart.SETUP, "", "", SettingsPage.PROJECT, "", SettingScope.PROJECT, SettingSensitivity.SENSITIVE, SettingControl.Text(1000u), json, isDefault),
+        )
+        assertEquals("", ProjectStart.setup(emptyList()))
+        assertEquals("", ProjectStart.setup(row("\"\"", isDefault = true)))
+        assertEquals("npm ci && echo \"a\"", ProjectStart.setup(row("\"npm ci && echo \\\"a\\\"\"", isDefault = false)))
     }
 
     @Test

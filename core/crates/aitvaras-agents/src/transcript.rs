@@ -476,6 +476,19 @@ impl Transcript {
         }
     }
 
+    /// Puts `text` in place of a call's output; false for a call without a
+    /// row. For output that keeps only its end.
+    pub fn replace_output(&mut self, call: &str, text: String) -> bool {
+        let Some(index) = self.tool(call) else {
+            return false;
+        };
+        if let Row::Tool { output, .. } = &mut self.rows[index] {
+            *output = text;
+            self.changed.insert(index);
+        }
+        true
+    }
+
     pub fn apply(&mut self, event: &AgentEvent) {
         match event {
             AgentEvent::TurnStarted {

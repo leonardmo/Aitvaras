@@ -311,6 +311,7 @@ export function addPhone(helpers) {
     () => page('Garden planner', '', `${group('Instructions', setting('Short answers. Metric units. Name plants in English.', '', next()))}
       ${group('Folders', setting('Home server', '~/projects/garden', next(), { lead: tile('server') }), setting('Mac', 'No folder yet', btn('Choose…'), { lead: tile('laptop') }))}
       ${group('New chats', setting('Model', '', next('Opus, Medium')), setting('Permissions', '', next('Auto')))}
+      ${group('Builds', setting('Setup command', 'npm ci', next()))}
       ${group('', setting('Archived chats', '', next('4')))}`, { caption: 'Project' })));
 
   section('phone-devices', 'Devices and pairing', 'The first start is the dragon and one decision. A device’s page starts with how it is doing.', () => set(

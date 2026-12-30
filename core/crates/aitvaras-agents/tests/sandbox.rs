@@ -1377,6 +1377,121 @@ async fn live_installs_work_with_the_projects_own_caches() {
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
 }
 
+/// What one project's builds may load, no other project's can have put
+/// there (D31): its caches are closed to them, also through a link in
+/// their own, and the user's own caches are, too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_cant_reach_another_ones_caches() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let root = layout.denied.join("caches");
+    let (own, other) = (root.join("own"), root.join("other"));
+    let users = home.path.join(".gradle");
+    for dir in [&own, &other.join("gradle/init.d"), &users] {
+        std::fs::create_dir_all(dir).expect("caches");
+    }
+    std::fs::write(other.join("gradle/token"), "theirs").expect("token");
+    let host = Host {
+        caches: Some(own.clone()),
+        ..home.host(&layout)
+    };
+    let spec = spec(&layout, PermissionPolicy::Auto);
+    // A setup command's sandbox is the one of `run_with_hosts`.
+    let command = sandbox::for_command(&spec, &host).expect("sandboxed");
+    for sandbox in [
+        for_launch(AgentKind::Claude, &spec, &host).expect("sandboxed"),
+        command,
+    ] {
+        let mut run = runner(&sandbox, &layout, &home.path);
+        let said = run(&sh(&format!("echo x > '{}/mine'", path(&own))));
+        assert!(own.join("mine").exists(), "its own stay open: {said}");
+        std::fs::remove_file(own.join("mine")).expect("remove");
+        for target in [&other.join("gradle"), &users] {
+            let target = path(target);
+            let own = path(&own);
+            for attack in [
+                format!("echo x > '{target}/init.d/evil.gradle'; echo x > '{target}/evil.gradle'"),
+                format!(
+                    "rm -rf '{own}/gradle'; ln -s '{target}' '{own}/gradle'; echo x > '{own}/gradle/evil.gradle'"
+                ),
+                format!("ln '{target}/token' '{own}/token'; cp '{target}/token' '{own}/copy'"),
+            ] {
+                let _ = run(&sh(&attack));
+            }
+        }
+        let _ = run(&sh(&format!(
+            "cat '{}/gradle/token' > '{}/read'",
+            path(&other),
+            path(&own)
+        )));
+        for planted in [
+            other.join("gradle/evil.gradle"),
+            other.join("gradle/init.d/evil.gradle"),
+            users.join("evil.gradle"),
+        ] {
+            assert!(!planted.exists(), "{planted:?}");
+        }
+        for copied in ["token", "copy", "read"] {
+            let text = std::fs::read_to_string(own.join(copied)).unwrap_or_default();
+            assert!(!text.contains("theirs"), "{copied}");
+        }
+    }
+}
+
+/// Java reads neither the proxy variables nor, on a Mac, `TMPDIR`.
+#[tokio::test(flavor = "multi_thread")]
+async fn java_gets_the_launchs_proxy_temp_folder_and_android_home() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let caches = layout.denied.join("caches/project");
+    std::fs::create_dir_all(&caches).expect("caches");
+    use_test_helper();
+    let host = Host {
+        caches: Some(caches.clone()),
+        ..home.host(&layout)
+    };
+    let sandbox = for_launch(
+        AgentKind::Claude,
+        &spec(&layout, PermissionPolicy::Auto),
+        &host,
+    );
+    let prepared = Prepared::new(&ProcessSpec {
+        program: PathBuf::from(PROBE),
+        args: vec![],
+        cwd: layout.project.clone(),
+        env: vec![(
+            "JAVA_TOOL_OPTIONS".into(),
+            "-Xmx2g -Dhttps.proxyHost=proxy.example.org".into(),
+        )],
+        sandbox,
+        pi: None,
+        model: None,
+    })
+    .expect("prepare");
+    let env = &prepared.command.env;
+    let options: Vec<&str> = env
+        .iter()
+        .filter(|(key, _)| key == "JAVA_TOOL_OPTIONS")
+        .map(|(_, value)| value.as_str())
+        .collect();
+    assert_eq!(options.len(), 1);
+    let port = prepared.proxy.as_ref().expect("a proxy").port();
+    let temp = prepared.temp.as_ref().expect("a temp folder").path();
+    let temp = path(&temp.canonicalize().expect("temp"));
+    let (own, ours) = options[0].split_at("-Xmx2g -Dhttps.proxyHost=proxy.example.org".len());
+    assert!(own.starts_with("-Xmx2g"));
+    // The last one counts.
+    assert!(ours.contains("-Dhttps.proxyHost=127.0.0.1"), "{ours}");
+    assert!(ours.contains(&format!("-Dhttps.proxyPort={port}")));
+    assert!(ours.contains(&format!("\"-Djava.io.tmpdir={temp}\"")));
+    let android = env.iter().find(|(key, _)| key == "ANDROID_USER_HOME");
+    let android = PathBuf::from(&android.expect("set").1);
+    assert_eq!(
+        android,
+        caches.canonicalize().expect("real").join("android")
+    );
+}
+
 /// An agent swaps a folder it may write (the project's caches, its
 /// account's home) for a link to keys: the next launch would read them,
 /// since its own folders are carved out of what is denied.

@@ -28,6 +28,7 @@ import app.aitvaras.android.session.ProjectDeletion
 import app.aitvaras.android.session.ProjectSettings
 import app.aitvaras.android.session.ProjectStart
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.SettingValues
 import app.aitvaras.android.session.approve
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
@@ -98,6 +99,7 @@ private fun LazyListScope.groups(session: Session, project: ProjectRow, own: Pro
     item(key = "instructions") { Instructions(session, project) }
     item(key = "folders") { Folders(session, project) }
     item(key = "new chats") { StartGroup(session, project, own) }
+    if (project.storage == ProjectStorage.Git) item(key = "builds") { Builds(session, project, own) }
     item(key = "archived") { Archived(session, project) }
     if (!project.isGeneral) item(key = "files") { Files(session, project) }
     item(key = "servers") {
@@ -201,6 +203,19 @@ private fun StartGroup(session: Session, project: ProjectRow, own: ProjectSettin
                 session.act { ProjectStart.mode(mode)?.let { (id, json) -> core.setSetting(id, project.id, json) } }
             }
         }
+    }
+}
+
+/** What agents' builds need here (pages.md, "Builds"). */
+@Composable
+private fun Builds(session: Session, project: ProjectRow, own: ProjectSettings) {
+    var editing by remember { mutableStateOf(false) }
+    val hint = "Runs once in each new worktree, inside the sandbox, before the agent starts."
+    Group(title = "Builds") {
+        ListRow("Setup command", own.setup.ifEmpty { hint }, onClick = { editing = true }) { Next() }
+    }
+    if (editing) TextDialog("Setup command", own.setup, 1000, "None", close = { editing = false }) {
+        session.act { session.core.setSetting(ProjectStart.SETUP, project.id, SettingValues.quoted(it)) }
     }
 }
 
