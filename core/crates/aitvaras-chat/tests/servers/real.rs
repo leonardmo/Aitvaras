@@ -32,7 +32,6 @@ fn new_key(path: &Path) -> String {
 fn server(root: &Path, port: u16, host_key: &Path) -> Option<Server> {
     let program = Path::new("/usr/sbin/sshd");
     if !program.exists() {
-        eprintln!("skipped: no sshd here");
         return None;
     }
     let config = root.join("sshd_config");
