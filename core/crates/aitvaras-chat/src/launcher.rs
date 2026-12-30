@@ -2755,16 +2755,20 @@ mod mode_tests {
             || key.ends_with("_TOKEN")
             || key == "CLAUDE_CONFIG_DIR"
             || key == "CODEX_HOME"));
-        let sandbox = spec.sandbox.expect("never without one");
-        assert!(sandbox.gateway.is_none());
-        assert!(sandbox.hosts.allows("files.example.org"));
-        assert!(sandbox.hosts.allows("registry.npmjs.org"));
-        for closed in ["api.anthropic.com", "api.openai.com", "chatgpt.com"] {
-            assert!(!sandbox.hosts.allows(closed), "{closed}");
+        let own_sandbox = spec.sandbox.expect("never without one");
+        assert!(own_sandbox.gateway.is_none());
+        assert!(own_sandbox.hosts.allows("files.example.org"));
+        assert!(own_sandbox.hosts.allows("registry.npmjs.org"));
+        for closed in [AgentKind::Claude, AgentKind::Codex]
+            .into_iter()
+            .flat_map(sandbox::provider_hosts)
+        {
+            let host = closed.replace('*', "a");
+            assert!(!own_sandbox.hosts.allows(&host), "{host}");
         }
-        assert!(sandbox.policy.write_dirs.contains(&own));
-        assert!(sandbox.policy.write_dirs.contains(&cwd));
-        assert!(!sandbox.policy.write_dirs.contains(&others));
-        assert!(sandbox.policy.is_read_denied(&others.join("npm/token")));
+        assert!(own_sandbox.policy.write_dirs.contains(&own));
+        assert!(own_sandbox.policy.write_dirs.contains(&cwd));
+        assert!(!own_sandbox.policy.write_dirs.contains(&others));
+        assert!(own_sandbox.policy.is_read_denied(&others.join("npm/token")));
     }
 }
