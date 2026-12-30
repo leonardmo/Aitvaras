@@ -41,16 +41,13 @@ final class ChatTitleTests: XCTestCase {
     }
 
     /// Through the app, as a real click: one given to the window alone
-    /// passes no event monitor.
+    /// passes no event monitor. Both halves at once, since no button is
+    /// really down in between.
     private func click(x: CGFloat) throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            NSApplication.shared.postEvent(try XCTUnwrap(NSEvent.mouseEvent(
+            NSApplication.shared.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
                 with: type, location: NSPoint(x: x, y: 20), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)), atStart: false)
-        }
-        while let event = NSApplication.shared.nextEvent(
-            matching: [.leftMouseDown, .leftMouseUp], until: nil, inMode: .default, dequeue: true) {
-            NSApplication.shared.sendEvent(event)
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
         }
     }
 
@@ -104,9 +101,32 @@ final class ChatTitleTests: XCTestCase {
         (window.contentView as? NSHostingView<AnyView>)?.rootView = view("Beds and paths")
         settle()
         XCTAssertEqual(field.string, "Garden plan")
+        // Typed again, so the field has seen the new name by Return.
+        field.insertText("Garden pla", replacementRange: NSRange(location: 0, length: 11))
+        settle()
+        field.insertText("n", replacementRange: field.selectedRange())
+        settle()
         field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         settle(until: { self.field == nil }, for: 3)
         XCTAssertNil(self.field)
+        XCTAssertEqual(renamed, [])
+    }
+
+    func testAClickOnAButtonBesideTheFieldArrives() throws {
+        var pressed = 0
+        window.contentView = NSHostingView(rootView: HStack {
+            ChatTitle(title: "Garden plan", detail: "", rename: { [unowned self] in renamed.append($0) })
+            Button("Parent") { pressed += 1 }.buttonStyle(.plain)
+            Spacer()
+        }.frame(width: 500, height: 40, alignment: .leading))
+        window.orderBack(nil)
+        settle()
+        _ = try startRenaming()
+        settle()
+        try click(x: 300)
+        settle(until: { self.field == nil }, for: 3)
+        XCTAssertEqual(pressed, 1)
+        XCTAssertNil(field)
         XCTAssertEqual(renamed, [])
     }
 

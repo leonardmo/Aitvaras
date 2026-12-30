@@ -258,16 +258,35 @@ private struct ClickElsewhere: NSViewRepresentable {
     final class Watcher: NSView {
         var action: () -> Void = {}
         private var monitor: Any?
+        private var elsewhere = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stop()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-                if let self, event.window === window, !bounds.contains(convert(event.locationInWindow, from: nil)) {
-                    action()
-                }
+            monitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp]) { [weak self] event in
+                self?.saw(event)
                 return event
+            }
+        }
+
+        /// The click arrives first: closing the field moves what is beside it
+        /// away from the pointer.
+        private func saw(_ event: NSEvent) {
+            let down = event.type == .leftMouseDown || event.type == .rightMouseDown
+            if down {
+                elsewhere = event.window === window && !bounds.contains(convert(event.locationInWindow, from: nil))
+            }
+            guard elsewhere else { return }
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                MainActor.assumeIsolated {
+                    // A window drag or an AppKit control keeps the release to
+                    // itself, and gets here only once it is over.
+                    guard let self, self.elsewhere, !down || NSEvent.pressedMouseButtons == 0 else { return }
+                    self.elsewhere = false
+                    self.action()
+                }
             }
         }
 
