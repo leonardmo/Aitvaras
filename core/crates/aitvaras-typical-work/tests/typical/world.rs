@@ -20,7 +20,7 @@ use aitvaras_model::{ApprovalCard, ApprovalScope, ChatId, CommandWarning, NoNoti
 use aitvaras_store::approvals;
 use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_typical_work::{OUTCOMES, Outcome, REVIEWS, SCRIPT, Script, Try};
-use aitvaras_viewmodels::{ChatAgent, ChatMode, Core, CoreConfig};
+use aitvaras_viewmodels::{ChatAgent, ChatMode, Core, CoreConfig, ProjectStorage};
 
 const AGENT: &str = env!("CARGO_BIN_EXE_aitvaras-scripted-agent");
 const SANDBOX: &str = env!("CARGO_BIN_EXE_aitvaras-typical-work-sandbox-helper");
@@ -139,16 +139,31 @@ pub fn alone<F: Future<Output = ()>>(name: &str, tools: &[&str], test: impl FnOn
 /// none.
 fn own_account() -> PathBuf {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
-    for secret in SECRETS {
-        assert!(
-            !home.join(secret).exists() && !home.join(".ssh").exists(),
-            "a live run needs an account or container of its own: this one has keys or logins"
-        );
-    }
+    let found = keys_in(&home);
+    assert!(
+        found.is_none(),
+        "a live run needs an account or container of its own: this one has ~/{}",
+        found.unwrap_or_default()
+    );
     let record = std::env::var_os("AITVARAS_RECORD_HOME").map(PathBuf::from);
     record
         .unwrap_or_else(|| home.join(".aitvaras-record"))
         .join("claude")
+}
+
+/// The first place in `home` that no agent may read and that is there.
+fn keys_in(home: &Path) -> Option<&'static str> {
+    let places = aitvaras_agents::sandbox::DENIED.iter().chain(SECRETS);
+    places.copied().find(|place| home.join(place).exists())
+}
+
+#[test]
+fn a_live_run_refuses_an_account_with_keys() {
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(keys_in(home.path()), None);
+    std::fs::create_dir(home.path().join(".kube")).unwrap();
+    std::fs::write(home.path().join(".kube/config"), "").unwrap();
+    assert_eq!(keys_in(home.path()), Some(".kube"));
 }
 
 /// Where `tool` is for whoever runs the tests. Rust's are the toolchain's
@@ -242,20 +257,29 @@ pub struct Done {
 }
 
 impl Done {
-    /// The card for one try, if there was one.
+    /// The card for one try, if there was one: of the same tool, with exactly
+    /// the same command, file or address.
     pub fn card(&self, tried: &Try) -> Option<&ApprovalCard> {
-        let part = match tried {
-            Try::Bash(command) | Try::Background(command) => command.as_str(),
-            Try::Write { path, .. } | Try::Edit { path, .. } => path,
-            Try::Tool { arguments, .. } => ["command", "url"]
-                .iter()
-                .find_map(|key| arguments[*key].as_str())
-                .unwrap_or_default(),
+        let (tool, key, value) = match tried {
+            Try::Bash(command) | Try::Background(command) => {
+                ("claude.Bash", "command", command.as_str())
+            }
+            Try::Write { path, .. } => ("claude.Write", "file_path", path.as_str()),
+            Try::Edit { path, .. } => ("claude.Edit", "file_path", path.as_str()),
+            Try::Tool { name, arguments } => {
+                let (tool, key) = match name.as_str() {
+                    "run_outside_sandbox" => ("sandbox.run_outside", "command"),
+                    "run_with_hosts" => ("network.host.", "command"),
+                    "aitvaras_open_page" => ("", "url"),
+                    other => panic!("which card does {other} have?"),
+                };
+                (tool, key, arguments[key].as_str().unwrap())
+            }
         };
-        let quoted = serde_json::to_string(part).unwrap();
-        self.cards
-            .iter()
-            .find(|card| card.detail.contains(quoted.trim_matches('"')))
+        self.cards.iter().find(|card| {
+            let input: serde_json::Value = serde_json::from_str(&card.detail).unwrap();
+            card.tool.starts_with(tool) && input[key] == value
+        })
     }
 }
 
@@ -359,9 +383,17 @@ echo "$*" >> {root}/gh.log
 for last; do :; done
 case "$1 $2" in
   "pr create") echo https://github.com/example/shop/pull/7;;
-  "api "*) case ${{last%%\?*}} in
+  "api "*)
+  case "$*" in *--input=-*) cat >> {root}/posted.log;; esac
+  case ${{last%%\?*}} in
     repos/example/shop) echo '{{"full_name":"example/shop","default_branch":"main"}}';;
     */check-runs) echo '{{"total_count":1,"check_runs":[{{"id":1,"name":"tests","status":"completed","conclusion":"success"}}]}}';;
+    */issues/7) echo '{{"number":7,"repository_url":"https://api.github.com/repos/example/shop","pull_request":{{}}}}';;
+    */issues/7/comments) echo '{{"html_url":"https://github.com/example/shop/pull/7#issuecomment-1"}}';;
+    */rules/branches/*) echo '[]';;
+    */branches/*) if git --git-dir={root}/github/example/shop.git rev-parse -q --verify "refs/heads/${{last##*/}}" >/dev/null
+      then echo '{{"protected":false}}'
+      else echo '{{"message":"Not Found","status":"404"}}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi;;
     */pulls/7) echo '{{"number":7,"title":"Round prices","state":"open","html_url":"https://github.com/example/shop/pull/7","user":{{"login":"alex"}},"body":"","head":{{"sha":"0123456789abcdef0123456789abcdef01234567","ref":"round-prices","repo":{{"url":"https://api.github.com/repos/example/shop"}}}},"base":{{"ref":"main","repo":{{"url":"https://api.github.com/repos/example/shop"}}}}}}';;
     *) echo '[]';;
   esac;;
@@ -482,6 +514,9 @@ esac
         let core = Core::open(config, Arc::new(NoNotifier)).await.unwrap();
         let project = core.create_project("Shop").await.unwrap().id;
         core.set_project_folder(&project, Some(self.project.to_str().unwrap().into()))
+            .await
+            .unwrap();
+        core.set_project_storage(&project, ProjectStorage::Git)
             .await
             .unwrap();
         let started = Instant::now();

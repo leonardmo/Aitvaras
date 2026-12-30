@@ -4,13 +4,13 @@
 //! The agent is scripted, everything else is what ships: the launcher, the
 //! sandbox, the policy, the reviewer's run and the tool gateway. The reviewer
 //! lets everything here pass, so a card has another reason: the sandbox, or a
-//! fixed rule. What a real agent and a real reviewer do is `live.rs`.
+//! fixed rule. What a real agent and a real reviewer do is `make live-typical-work`.
 //!
 //! `make typical-work` runs this and prints the table.
 
 use std::collections::BTreeMap;
 
-use aitvaras_typical_work::{Script, Step, Try};
+use aitvaras_typical_work::{Outcome, Script, Step, Try};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -79,6 +79,7 @@ async fn job(
                 None => Err(format!("`{}` was never tried", step.name)),
             }
         })
+        .chain(done.outcomes.iter().map(own_tool))
         .find(Result::is_err)
         .unwrap_or_else(finished);
 
@@ -114,6 +115,15 @@ async fn job(
     );
     if expected {
         assert_eq!(result, Ok(()), "{name} didn't get done; {summaries:#?}");
+    }
+}
+
+/// One of Aitvaras's own tools that is there but fails: the job would go on
+/// with a card, as if there were no such tool.
+fn own_tool(outcome: &Outcome) -> Result<(), String> {
+    match &outcome.tried {
+        Try::Tool { name, .. } if !outcome.ok => Err(format!("{name}: {}", outcome.output)),
+        _ => Ok(()),
     }
 }
 

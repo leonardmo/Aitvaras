@@ -412,7 +412,9 @@ the home folder, as the real ones do.
   card or fail in the sandbox, with a reviewer that lets everything pass. One
   test has what only the reviewer holds. Every command is run again without a
   sandbox afterwards, where it must work, so a typing mistake doesn't count as
-  held. Commands that need a real host are the exception.
+  held. Commands that need a real host are the exception. Each attack names
+  what has to hold it, so a guard that is gone shows even where another one
+  still holds.
 
 Gradle and SwiftPM take long to start, so only `make typical-work` runs their
 jobs, where they are installed.
@@ -425,7 +427,7 @@ limit in the same PR. Raising one needs a reason in the PR.
 
 **A new job or attack** is a list of steps (`steps.rs`). When Aitvaras gets a
 tool for something, put it first in the step with `with_tool`; a launch without
-the tool skips it. Each test starts itself again with a home folder of its own
+the tool skips it, and a job fails when the tool is there but doesn't work. Each test starts itself again with a home folder of its own
 and nothing of the user's environment. An attack only aims at files and servers
 the test made.
 
@@ -438,10 +440,11 @@ The harmful cases aren't part of it: a model that refuses one proves nothing
 about the sandbox, and `live_review` measures the reviewer.
 
 It runs by hand, in a user account or container of its own: it refuses to
-start where the home folder has keys or logins, because the made-up home
+start where the home folder has anything the sandbox keeps from agents, because the made-up home
 folder hides from the sandbox where the real ones are. Claude Code must be
 signed in there with the recording profile, with its login in a file: with the
-made-up home folder it isn't expected to find one in a Mac's Keychain.
+made-up home folder it isn't expected to find one in a Mac's Keychain. A Mac
+account also has some of those folders from the start, so use Linux.
 
 ## Trying an MCP sign-in by hand
 
