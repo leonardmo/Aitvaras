@@ -19,7 +19,7 @@ core="$root/core"
 module="$root/apps/android/core/src/main"
 target="aarch64-linux-android"
 # Keep in step with minSdk in apps/android/gradle/libs.versions.toml.
-api=31
+api=33
 profile="debug"
 mode="write"
 

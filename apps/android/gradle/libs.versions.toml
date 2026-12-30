@@ -1,6 +1,6 @@
 [versions]
 # minSdk also stands in scripts/core-android.sh (api=).
-minSdk = "31"
+minSdk = "33"
 compileSdk = "37"
 compileSdkMinor = "1"
 targetSdk = "37"
@@ -16,7 +16,7 @@ jna = "5.19.1"
 zxing = "3.6.0"
 junit = "4.13.2"
 robolectric = "4.18.1"
-roborazzi = "1.83.0"
+roborazzi = "1.84.0"
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
