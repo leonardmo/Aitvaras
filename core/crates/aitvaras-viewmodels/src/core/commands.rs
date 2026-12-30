@@ -42,7 +42,11 @@ pub enum CommandStart {
     /// It runs, as `run`; maybe since an earlier click.
     Runs { run: String },
     /// Nothing started: the user has to see it in full first.
-    Asks { warnings: Vec<String> },
+    /// `folder` is the name of the folder it would run in.
+    Asks {
+        warnings: Vec<String>,
+        folder: String,
+    },
 }
 
 impl Core {
@@ -97,6 +101,7 @@ impl Core {
         if asks && !click.confirmed {
             return Ok(CommandStart::Asks {
                 warnings: crate::approvals::labels(&warnings),
+                folder: crate::commands::folder_name(&folder),
             });
         }
         let run = self
@@ -450,7 +455,9 @@ mod tests {
             .run_command(s.click(1, "rm -rf ../other"))
             .await
             .unwrap();
-        assert!(matches!(asks, CommandStart::Asks { warnings } if !warnings.is_empty()));
+        assert!(
+            matches!(asks, CommandStart::Asks { warnings, folder } if !warnings.is_empty() && !folder.is_empty())
+        );
         let asks = s.core.run_command(s.click(2, &long)).await.unwrap();
         assert_eq!(
             asks,

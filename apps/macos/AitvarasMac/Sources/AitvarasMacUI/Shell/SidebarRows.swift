@@ -102,8 +102,14 @@ struct RowMarks: Equatable {
     var notAllowed = false
     /// Something written here waits to be sent.
     var draft = false
+    /// A command the user started there still runs.
+    var command: String?
 
-    init(device: String? = nil, copy: Bool = false, reach: DeviceReach = .current, draft: Bool = false) {
+    init(
+        device: String? = nil, copy: Bool = false, reach: DeviceReach = .current, draft: Bool = false,
+        command: String? = nil
+    ) {
+        self.command = command
         self.device = device
         self.copy = copy
         self.draft = draft
@@ -128,6 +134,8 @@ struct ChatRowLabel: View {
     let now: Date
     /// What a folded parent shows for its subchats, instead of its own.
     var status: ProjectStatus?
+    /// Opens the terminal of the command that runs.
+    var openCommand: (() -> Void)?
 
     private var chat: ChatSummary { placed.chat }
 
@@ -144,6 +152,10 @@ struct ChatRowLabel: View {
                     value: chat.title)
             Spacer(minLength: 0)
             Group {
+                if let command = marks.command {
+                    Button { openCommand?() } label: { mark("terminal", "Command running: \(command)") }
+                        .buttonStyle(.plain)
+                }
                 if marks.draft {
                     mark("pencil.line", "Has an unsent draft")
                 }

@@ -17,7 +17,8 @@ final class MarkdownPartView: NSView {
         self.part = part
         content = switch part.content {
         case .text(let text): TranscriptRowView.label(text)
-        case .code(let code, let language, let cut): CodeBlockView(code: code, language: language, cut: cut)
+        case .code(let code, let language, let cut, let run):
+            CodeBlockView(code: code, language: language, cut: cut, run: run)
         case .math(let tex, let rendered): MathBlockView(tex: tex, rendered: rendered)
         case .table(let table): TableBlockView(table)
         case .image(let alt, let file): ImageBlockView(alt: alt, file: file)
@@ -72,10 +73,19 @@ final class MarkdownPartView: NSView {
     }
 }
 
-/// A code block: language and a Copy button above the code.
+/// What the Run button of a code block does.
+struct RunOffer {
+    let commands: Commands
+    let command: SuggestedCommand
+}
+
+/// A code block: language, a Run button for a command the agent suggests,
+/// and a Copy button above the code.
 final class CodeBlockView: NSView {
     private let header: NSTextField
     let copyButton: NSButton
+    let runButton: NSButton?
+    private let run: RunOffer?
     private let body: NSTextField
     private let note: NSTextField?
     let code: String
@@ -84,8 +94,10 @@ final class CodeBlockView: NSView {
 
     override var isFlipped: Bool { true }
 
-    init(code: String, language: String?, cut: Bool) {
+    init(code: String, language: String?, cut: Bool, run: RunOffer? = nil) {
         self.code = code
+        self.run = run
+        runButton = run.map { _ in NSButton(title: "", target: nil, action: nil) }
         header = TranscriptRowView.label(RowStyle.caption(language ?? "", color: AitvarasTokens.Color.Text.tertiary))
         copyButton = NSButton(title: "Copy", target: nil, action: nil)
         copyButton.bezelStyle = .accessoryBarAction
@@ -103,6 +115,19 @@ final class CodeBlockView: NSView {
         copyButton.action = #selector(copy(_:))
         [header, copyButton, body].forEach(addSubview)
         if let note { addSubview(note) }
+        if let runButton {
+            runButton.bezelStyle = .accessoryBarAction
+            runButton.controlSize = .small
+            runButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
+            runButton.imagePosition = .imageLeading
+            runButton.imageScaling = .scaleProportionallyDown
+            // Never by a key: Space or Return on it is no click on Run.
+            runButton.refusesFirstResponder = true
+            runButton.target = self
+            runButton.action = #selector(run(_:))
+            addSubview(runButton)
+            followRun()
+        }
         applyColors()
     }
 
@@ -115,14 +140,40 @@ final class CodeBlockView: NSView {
         copyButton.title = "Copied"
     }
 
+    @objc private func run(_ sender: Any?) {
+        guard let run else { return }
+        run.commands.press(run.command)
+    }
+
+    /// Keeps the button's words in step with the command.
+    private func followRun() {
+        guard let run, let runButton else { return }
+        let title = withObservationTracking {
+            run.commands.button(for: run.command).rawValue
+        } onChange: { [weak self] in
+            DispatchQueue.main.async { self?.followRun() }
+        }
+        guard runButton.title != title else { return }
+        runButton.title = title
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let pad = MarkdownPart.codePadding
         let inner = bounds.width - 2 * pad
-        header.frame = NSRect(x: pad, y: pad, width: inner - 70, height: MarkdownPart.codeHeader)
         let buttonWidth = copyButton.fittingSize.width
         copyButton.frame = NSRect(
             x: bounds.width - pad - buttonWidth, y: pad, width: buttonWidth, height: MarkdownPart.codeHeader)
+        var buttons = copyButton.frame.minX
+        if let runButton {
+            let width = runButton.fittingSize.width
+            runButton.frame = NSRect(
+                x: buttons - AitvarasTokens.Space.xs - width, y: pad, width: width, height: MarkdownPart.codeHeader)
+            buttons = runButton.frame.minX
+        }
+        header.frame = NSRect(
+            x: pad, y: pad, width: max(0, buttons - pad - AitvarasTokens.Space.xs), height: MarkdownPart.codeHeader)
         let bodyHeight = TextMeasure.height(of: body.attributedStringValue, width: inner)
         body.frame = NSRect(x: pad, y: pad + MarkdownPart.codeHeader, width: inner, height: bodyHeight)
         if let note {

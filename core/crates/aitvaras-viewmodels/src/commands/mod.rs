@@ -12,4 +12,5 @@ pub use keys::{TerminalInput, TerminalKey};
 pub use output::{
     TerminalColor, TerminalCursor, TerminalLine, TerminalPatch, TerminalSpan, TerminalStyle,
 };
+pub(crate) use screen::folder_name;
 pub use screen::{CommandRow, CommandState, CommandsListener, TerminalListener};

@@ -183,7 +183,7 @@ const termPanel = () => {
   };
   const s = states[ui.terminal];
   return `<aside class="s-term ${s.cls ?? ''}"><div class="s-term-head">${s.head[0]}<b>${s.head[1]}</b><span class="dim">${s.time ?? ''}</span><span class="grow"></span><button class="btn plain icon-only sm" title="Close">${ic('x', 13)}</button></div>
-    <div class="terminal"><div class="cmd"><span class="prompt">$</span> ${s.cmd}</div></div><div class="s-term-place">On this Mac, in Website. As you, outside the sandbox.</div>${s.risk ? warn(s.risk) : ''}
+    <div class="terminal"><div class="cmd"><span class="prompt">$</span> ${s.cmd}</div></div><div class="s-term-place">On this Mac, in the folder website. As you, outside the sandbox.</div>${s.risk ? warn(s.risk) : ''}
     ${s.out ? `<div class="terminal s-term-out">${s.out}</div>` : '<span class="grow"></span>'}<div class="s-term-foot">${s.foot}</div></aside>`;
 };
 const runBlock = (cmd, label = 'Run on this Mac') => `<div class="s-code-block"><div class="s-code-head">bash<span class="grow"></span>${btn(`${ic('play', 12)}${label}`, 'plain')}<button class="btn plain icon-only sm" title="Copy">${ic('copy', 13)}</button></div><pre>${cmd}</pre></div>`;

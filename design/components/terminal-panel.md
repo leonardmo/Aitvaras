@@ -13,8 +13,9 @@ same look, a play glyph and the device's name.
 | this Mac | Run on this Mac |
 | another device | Run on Home server |
 
-- While the command runs, the button says **Show** and opens its panel. Afterwards
-  it says Run Again.
+- While the command runs, the button says **Show** and opens its panel, also after
+  it ended until the panel has shown that. Then it says Run Again.
+- A key never presses it: only a click does.
 - A press starts the command and opens the panel. A command with a warning, or a
   long one, only opens it: see "Before it runs".
 - Other code blocks have only Copy.
@@ -37,13 +38,14 @@ coming back shows it again.
    several commands in this chat, a popup in place of the words picks one.
 2. **Command:** the whole command in `text.terminalCommand` on
    `surface.terminal`, never cut; above eight lines it scrolls by itself. Below it
-   in the caption size where it runs: "On this Mac, in Website. As you, outside the
-   sandbox."
+   in the caption size where it runs: "On this Mac, in the folder website. As you,
+   outside the sandbox."
 3. **Warnings** as the strip of a card (`transcript-and-cards.md`, "Command").
 4. **Output:** the terminal, `surface.terminal`, mono at the footnote size. It
    follows the end like the chat, and a scroll back stops that. Colors are the
-   terminal's sixteen, mapped to tokens; others are drawn as they come, and always
-   on the terminal's ground.
+   terminal's sixteen, mapped to tokens (`color.terminal`); others are drawn as they
+   come. Text that could hardly be read on its ground (contrast below 3) is drawn
+   light or dark instead, so output can't hide any.
 5. **Foot:** Stop (secondary) while it runs. Afterwards **Send to Chat**
    (primary) and Run Again (secondary).
 
@@ -58,13 +60,16 @@ coming back shows it again.
 | Can't be stopped | exclamation dot, "Couldn't be stopped. It may run with admin rights." | Stop |
 | Ended well | check, "Finished" | Send to Chat, Run Again |
 | Ended with an error | exclamation dot, "Ended with code 1" | Send to Chat, Run Again |
+| Ended by a signal | exclamation dot, "Ended by a signal" | Send to Chat, Run Again |
+| Its output broke the terminal | exclamation dot, "Stopped: its output couldn't be shown" | Send to Chat, Run Again |
 | Stopped | pause dot, "Stopped by you" | Send to Chat, Run Again |
 | Couldn't start | exclamation dot, the reason | Run Again |
 
 **Before it runs** the output's place is empty and the command has the room. Run
 has no keyboard focus and isn't the default button, so a Return meant for the
 composer starts nothing. For half a second after the panel opened, Run does
-nothing: the second click is never the end of a double click.
+nothing: the second click is never the end of a double click. The same goes for
+Run Again after a command ended, which is where Stop was.
 
 **Send to Chat** is there once the command ended, and also while it runs, as a
 plain button. Pressed, it says "Sent" until there is new output. Its tooltip:
@@ -76,7 +81,8 @@ A press on the output puts the keyboard there; a command that just started has i
 at once. Then every key goes to the command, except the app's shortcuts with ⌘.
 The caret is a block in `text.terminalCommand`, hollow without focus. ⌘C copies the
 selection, ⌘V pastes; a paste with more than one line asks first ("Paste 3
-lines?"), unless the program takes pastes as one piece. A password doesn't show,
+lines?"), unless the program takes pastes as one piece. A line end after a single
+line isn't pasted, so the user presses Return. A password doesn't show,
 as in every terminal.
 
 ## Closing
@@ -84,7 +90,8 @@ as in every terminal.
 Close hides the panel; what runs goes on. The chat's row in the sidebar then has
 the terminal mark ("Command running: npm start"). It opens the chat with its
 panel. A command that ended is forgotten once its panel is closed. Quitting ends
-all of them; while one runs, Aitvaras asks: "Quit and stop 1 command?"
+all of them; while one runs, Aitvaras asks: "Quit and stop 1 command?" It doesn't ask when the system or an
+update ends it with a signal.
 
 ## Accessibility
 

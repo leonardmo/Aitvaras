@@ -88,6 +88,11 @@ struct SidebarView: View {
             newSubchat: { appearance.endPeek(); session.newSubchat(of: $0) },
             stopAll: { session.stopAll($0.chat.id, on: $0.place) },
             continueHere: { mirror in Task { await session.continueHere(mirror) } },
+            openCommand: { chat in
+                appearance.endPeek()
+                session.select(chat.selection)
+                session.commands.running(in: chat.chat.id).map(session.commands.open)
+            },
             search: { appearance.endPeek(); session.search.presented = true },
             openNotice: { appearance.endPeek(); openNotice($0) })
     }
@@ -148,7 +153,8 @@ struct SidebarView: View {
                 draft: draft)
         }
         guard let device = placed.place.deviceId.flatMap({ session.device($0) }) else {
-            return RowMarks(draft: draft)
+            return RowMarks(
+                draft: draft, command: session.commands.running(in: placed.chat.id).map { CommandPanel<EmptyView>.oneLine($0.command) })
         }
         return RowMarks(device: device.name, reach: device.reach, draft: draft)
     }
@@ -286,6 +292,8 @@ struct SidebarActions {
     /// Stops the chat and all of its subchats.
     var stopAll: (PlacedChat) -> Void = { _ in }
     var continueHere: (MirroredChat) -> Void = { _ in }
+    /// Opens the terminal of a command that runs in the chat.
+    var openCommand: (PlacedChat) -> Void = { _ in }
     var search: () -> Void = {}
     var openNotice: (SidebarNotice) -> Void = { _ in }
 }
@@ -554,7 +562,9 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 ? node?.status(away: Set((node?.subchats ?? []).filter { model.marks($0).away }.map(\.id))) : nil
             let dot = status.map { DotState($0.kind) } ?? placed.chat.dot
             Button { actions.select(placed.selection) } label: {
-                ChatRowLabel(placed: placed, marks: marks, now: model.now, status: status)
+                ChatRowLabel(
+                    placed: placed, marks: marks, now: model.now, status: status,
+                    openCommand: { actions.openCommand(placed) })
             }
             .buttonStyle(SidebarRowStyle(
                 selected: selected, needsYou: dot == .needsYou, leading: indent,

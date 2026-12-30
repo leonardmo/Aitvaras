@@ -64,6 +64,14 @@ pub struct CommandRow {
     pub state: CommandState,
 }
 
+/// The name of the folder a command runs in, as the panel says it.
+pub(crate) fn folder_name(folder: &std::path::Path) -> String {
+    folder
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 impl CommandRow {
     fn new(run: &Run) -> Self {
         CommandRow {
@@ -71,11 +79,7 @@ impl CommandRow {
             chat: run.chat.to_string(),
             seq: run.seq,
             command: run.command.clone(),
-            folder: run
-                .folder
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+            folder: folder_name(&run.folder),
             started_ms: run.started_ms,
             ended_ms: run.ended_ms,
             running: run.state.runs(),
