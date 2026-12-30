@@ -1273,7 +1273,7 @@ aitvaras_github to read pull requests, issues, checks and Actions logs, and aitv
 to update origin's branches. When the user asks for it, aitvaras_github_post comments or reviews \
 there in their name, and aitvaras_git_push pushes this chat's branch.";
 
-/// Commands on the user's servers were the most common reason to leave the
+/// One yes per server instead of a card for every `ssh` that leaves the
 /// sandbox (D39). Like [`PAGES`] at every launch.
 pub const SERVERS: &str = "\n\n\
 For the user's own servers, don't use ssh in your commands. Where the aitvaras MCP server has them, \

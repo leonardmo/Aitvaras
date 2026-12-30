@@ -1578,9 +1578,8 @@ the project's remote (D31, "Git that needs more than the sandbox").
   → [features/agents.md](features/agents.md), "GitHub and the remote"
 
 ### D39: One yes for an area, not for every command 🔍
-In Auto most cards were for single commands on the user's own servers, almost none was
-denied, and that drives people to Full access. A card should be rare, worth denying
-and understandable. So the user approves a place once per chat instead.
+A card for every command is easy to allow without reading, and drives people to Full
+access. A card should be rare, worth denying and understandable. So the user approves a place once per chat instead.
 - **An area is a place Aitvaras can hold a chat to by itself.** The agent says what to do
   there and Aitvaras does it. It never rests on what the agent calls a step. Servers over SSH are the first.
 - **One card per server and chat:** Don't allow, Only look, or Look and change. It lasts

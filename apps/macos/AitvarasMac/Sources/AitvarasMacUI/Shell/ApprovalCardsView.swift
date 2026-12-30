@@ -68,7 +68,8 @@ struct ApprovalCardBox: View {
 
     /// A server has two kinds of yes.
     static func serverAnswers(
-        deny: @escaping () -> Void, look: @escaping () -> Void, change: @escaping () -> Void
+        deny: @escaping @MainActor () -> Void, look: @escaping @MainActor () -> Void,
+        change: @escaping @MainActor () -> Void
     ) -> [RowButton] {
         [
             RowButton(title: "Don't allow", kind: .normal, action: deny),

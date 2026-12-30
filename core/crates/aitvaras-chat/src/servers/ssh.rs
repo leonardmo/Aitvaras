@@ -90,6 +90,11 @@ impl Place {
             ..now.clone()
         })
     }
+
+    /// Whether a connection made to `place` accepts nothing but this.
+    pub fn covers(&self, place: &Place) -> bool {
+        self.still(place).as_ref() == Some(place)
+    }
 }
 
 /// A server as `ssh` would reach it now.

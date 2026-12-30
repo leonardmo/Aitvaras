@@ -305,6 +305,8 @@ pub struct Core {
     home: PathBuf,
     /// Other devices, once the app attached the mesh.
     link: OnceLock<MeshLink>,
+    /// The connections to the user's servers (D39).
+    servers: OnceLock<aitvaras_chat::servers::ServerTools>,
     /// Why the port the user set isn't used.
     network_problem: std::sync::Mutex<Option<String>>,
     /// Where this device's key is kept, for a new one when it was removed.
@@ -887,6 +889,7 @@ impl Core {
             mail_ready: Default::default(),
             offers: Default::default(),
             link: OnceLock::new(),
+            servers: OnceLock::new(),
             network_problem: std::sync::Mutex::default(),
             device_keys: OnceLock::new(),
             pairing: tokio::sync::Mutex::new(()),
@@ -924,6 +927,9 @@ impl Core {
                 for tool in servers.all() {
                     gateway.add_tool(tool);
                 }
+                let leftovers = servers.clone();
+                tokio::spawn(async move { leftovers.start().await });
+                let _ = core.servers.set(servers);
             }
             let search = core.search_service.search.clone();
             gateway.add_tool(Arc::new(aitvaras_tools::SearchTool(search)));
@@ -4701,6 +4707,9 @@ async move {
     /// were running show as stopped at the next start.
     pub async fn shutdown(&self) {
         self.chats.shutdown().await;
+        if let Some(servers) = self.servers.get() {
+            servers.shutdown().await;
+        }
         // Other devices then see this one leave at once instead of
         // after their connections time out.
         if let Some(mesh) = self.link.get() {
@@ -5004,7 +5013,11 @@ async move {
     /// The user ends the chat's work on one of their servers: its connection
     /// closes and what runs there through it stops.
     pub async fn end_server(&self, chat: &str, server: &str) -> Result<(), CoreError> {
-        let (chat, server) = (chat_id(chat)?, server.to_owned());
+        let chat = chat_id(chat)?;
+        if let Some(servers) = self.servers.get() {
+            return Ok(servers.end(chat, server).await?);
+        }
+        let server = server.to_owned();
         self.store
             .write(move |ctx| aitvaras_store::servers::end(ctx, chat, &server))
             .await?;
@@ -6627,6 +6640,32 @@ fn belongs(conn: &rusqlite::Connection, me: &str) -> Result<bool, aitvaras_store
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: a signed-in connection to a server outlives Aitvaras, or stays
+    /// after a crash (D39).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn connections_to_servers_end_with_the_core() {
+        let dir = tempfile::tempdir().expect("dir");
+        let left = dir.path().join("ssh/0a1b2c3d.keys");
+        std::fs::create_dir(dir.path().join("ssh")).expect("folder");
+        std::fs::write(&left, "").expect("leftover");
+        let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+        config.home = Some(dir.path().to_path_buf());
+        config.gateway_helper = Some(Helper {
+            program: "/nonexistent/aitvaras-mcp".into(),
+            args: vec![],
+        });
+        let core = Core::open(config, aitvaras_testkit::RecordingNotifier::new())
+            .await
+            .expect("core");
+        let servers = core.servers.get().expect("the tools").clone();
+        // Waits for the cleaning that opening began.
+        servers.start().await;
+        assert!(!left.exists());
+        assert!(!servers.is_shut_down());
+        core.shutdown().await;
+        assert!(servers.is_shut_down());
+    }
 
     #[test]
     fn moved_credentials_cant_be_attached() {

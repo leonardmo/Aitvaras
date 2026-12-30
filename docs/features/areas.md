@@ -57,7 +57,8 @@ card, saying that it may look already.
 - **In a chat whose task an agent wrote** (a subchat an agent proposed) every change
   is a card below Full access, as for GitHub (D38): the reviewer would take that task for the
   user's words.
-- **Full access** has no card for the area either, and leaves none behind.
+- **Full access** has no card for the area either, and leaves none behind. End still closes the
+  connection.
 
 ### Looking
 
@@ -94,10 +95,10 @@ seatbelt: a script that is already on the server can do anything, and only its n
   Aitvaras never reads a key and never asks for a password (D13).
 - **One connection per area.** Aitvaras opens it when it is first needed and runs every
   command through it, so a key agent that asks for a fingerprint does it once. The
-  connection's socket is in a folder no sandbox reaches. It closes with the area, and after 30 minutes
-  without a command.
+  connection's socket is in a folder no sandbox reaches. It closes with the area, after 30 minutes
+  without a command, and when Aitvaras quits. One that a crash left open is ended at the next start.
 - **The agent gives a name and a command, nothing else.** The name is a plain host name or one from the
-  user's settings: no user, no port, no option. Aitvaras turns off forwarding of
+  user's settings, written as it is there: no user, no port, no option. Aitvaras turns off forwarding of
   ports, agent and display, local commands and connection sharing, whatever the settings say.
 - **The host key decides.** Only a server the user has connected to before is offered. The
   yes is bound to the keys known for it then, to its address and to the user there.

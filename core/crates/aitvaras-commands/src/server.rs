@@ -86,13 +86,17 @@ pub fn on_server(command: &str) -> ServerCommand {
 
 // MARK: Looking
 
+/// More folders than this aren't followed.
+const MAX_FOLDERS: usize = 32;
+
 /// Whether `command` reads secrets, if it only looks.
 fn looks(command: &str) -> Option<bool> {
     let parts = split::commands(command)?;
     let place = Place::default();
     let mut reads = Reads::new(&place);
-    // Where relative paths start: the login's home.
-    let mut folder = Some(HOME.to_owned());
+    // Where relative paths may start: the login's home, and wherever a `cd`
+    // leads. All of them count, since a `cd` may fail or move only a copy.
+    let mut folders = vec![HOME.to_owned()];
     let mut secrets = false;
     for part in &parts {
         let part = without_sudo(part)?;
@@ -103,20 +107,33 @@ fn looks(command: &str) -> Option<bool> {
         if !name.is_fixed() || part.end == split::End::Background {
             return None;
         }
-        if !listed(&name.text, args)? && !reads.command(&part) {
+        // What a shell in the shell does is for the other walk.
+        if is_shell(name.text.rsplit('/').next()?)
+            || !listed(&name.text, args)? && !reads.command(&part)
+        {
             return None;
         }
-        secrets |= part.redirects.iter().any(|redirect| {
-            redirect.operator == "<" && reveals(&redirect.to.text, folder.as_deref())
-        });
         let texts: Vec<&str> = args.iter().map(|word| word.text.as_str()).collect();
-        secrets |= reads_secrets(&name.text, &texts, folder.as_deref(), true);
-        if matches!(name.text.as_str(), "cd" | "pushd" | "popd") {
-            folder = match texts.as_slice() {
-                [] => Some(HOME.to_owned()),
-                [to] if !to.starts_with(['-', '+']) => Some(resolved(to, folder.as_deref())),
-                _ => None,
-            };
+        for folder in &folders {
+            let folder = Some(folder.as_str());
+            secrets |= part
+                .redirects
+                .iter()
+                .any(|redirect| redirect.operator == "<" && reveals(&redirect.to.text, folder));
+            secrets |= reads_secrets(&name.text, &texts, folder, true);
+        }
+        if matches!(name.text.as_str(), "cd" | "pushd")
+            && let Some(to) = texts.iter().find(|to| !to.starts_with(['-', '+']))
+        {
+            for folder in folders.clone() {
+                let to = resolved(to, Some(&folder));
+                if !folders.contains(&to) {
+                    folders.push(to);
+                }
+            }
+            if folders.len() > MAX_FOLDERS {
+                return None;
+            }
         }
     }
     (!parts.is_empty()).then_some(secrets)
@@ -303,33 +320,198 @@ const KUBECTL: Options = Options {
         "sort-by",
     ],
 };
-const LIST: Options = Options {
-    short: "abcdefghiklmnprstuvxACDEFHILNPSTUVW46",
-    valued: "o",
+const APT: Options = Options {
+    short: "a",
     long: &[
-        "all",
-        "human-readable",
-        "json",
-        "bytes",
-        "tree",
-        "forest",
-        "sort",
-        "listening",
-        "numeric",
-        "tcp",
-        "udp",
-        "processes",
-        "wide",
-        "si",
-        "total",
-        "no-legend",
-        "real",
-        "pretty",
-        "help",
-        "version",
+        "installed",
+        "upgradable",
+        "upgradeable",
+        "all-versions",
+        "manual-installed",
+        "names-only",
+        "full",
     ],
-    long_valued: &["output", "type", "ppid", "pid", "columns"],
+    ..NONE
 };
+const ZPOOL: Options = Options {
+    // Not `-c`, which runs scripts.
+    short: "xvtPLpDsiegHj",
+    valued: "oT",
+    ..NONE
+};
+const ZFS: Options = Options {
+    short: "rHpj",
+    valued: "otsSd",
+    ..NONE
+};
+const TOP: Options = Options {
+    short: "bcHiS1",
+    valued: "nupowd",
+    ..NONE
+};
+
+/// The options of programs that look with any arguments besides. One list per
+/// program: the same letter sets the time, reads a file or runs a program in
+/// another.
+fn looker(name: &str) -> Option<Options> {
+    Some(match name {
+        "arch" | "groups" | "getent" => NONE,
+        "nproc" => Options {
+            long: &["all"],
+            ..NONE
+        },
+        "uptime" => Options {
+            short: "ps",
+            long: &["pretty", "since"],
+            ..NONE
+        },
+        "free" => Options {
+            short: "bkmghlwt",
+            long: &[
+                "bytes", "kibi", "mebi", "gibi", "human", "si", "lohi", "wide", "total",
+            ],
+            ..NONE
+        },
+        "ps" => Options {
+            short: "AadefFHjlMNTwyZLc",
+            valued: "oOCGgpqstuU",
+            long: &["forest", "no-headers", "headers"],
+            long_valued: &[
+                "sort", "format", "pid", "ppid", "user", "User", "group", "columns", "cols",
+                "width", "tty", "sid",
+            ],
+        },
+        "who" => Options {
+            short: "abdHlmpqrstTuw",
+            long: &["all", "boot", "heading", "count", "users"],
+            ..NONE
+        },
+        "w" => Options {
+            short: "hsfiou",
+            ..NONE
+        },
+        "last" => Options {
+            short: "adFiRwx0123456789",
+            valued: "npst",
+            ..NONE
+        },
+        "ss" => Options {
+            short: "tuwxlnapeimosrHZ046SdO",
+            valued: "fA",
+            long: &[
+                "tcp",
+                "udp",
+                "unix",
+                "listening",
+                "numeric",
+                "all",
+                "processes",
+                "extended",
+                "info",
+                "memory",
+                "options",
+                "summary",
+                "no-header",
+                "ipv4",
+                "ipv6",
+            ],
+            long_valued: &["family", "query"],
+        },
+        "lsblk" => Options {
+            short: "abdfilmnprstzDJOPST",
+            valued: "oexIw",
+            long: &[
+                "all",
+                "bytes",
+                "nodeps",
+                "fs",
+                "json",
+                "noheadings",
+                "list",
+                "perms",
+                "output-all",
+                "pairs",
+                "paths",
+                "raw",
+                "tree",
+                "topology",
+                "scsi",
+            ],
+            long_valued: &["output", "sort", "exclude", "include"],
+        },
+        "lscpu" => Options {
+            short: "aBbcCJyepx",
+            long: &[
+                "all", "json", "extended", "parse", "online", "offline", "caches",
+            ],
+            ..NONE
+        },
+        "lsusb" => Options {
+            short: "tv",
+            valued: "sd",
+            ..NONE
+        },
+        "lspci" => Options {
+            short: "vnkmtDb",
+            valued: "sd",
+            ..NONE
+        },
+        "findmnt" => Options {
+            short: "aADbceflJknPrRsuv",
+            valued: "otOSTMd",
+            long: &[
+                "all",
+                "json",
+                "list",
+                "df",
+                "real",
+                "pseudo",
+                "raw",
+                "tree",
+                "noheadings",
+                "bytes",
+                "submounts",
+                "verify",
+            ],
+            long_valued: &["output", "types", "source", "target", "mountpoint"],
+        },
+        "netstat" => Options {
+            short: "tulnpaiersgoWwx46",
+            long: &[
+                "tcp",
+                "udp",
+                "listening",
+                "numeric",
+                "program",
+                "programs",
+                "all",
+                "route",
+                "interfaces",
+                "statistics",
+                "wide",
+                "extend",
+            ],
+            ..NONE
+        },
+        "vmstat" => Options {
+            short: "afmstwdDn",
+            valued: "pS",
+            long: &["wide", "stats", "disk", "slabs", "timestamp"],
+            ..NONE
+        },
+        "iostat" => Options {
+            short: "cdhkmNpstxyz",
+            valued: "ojg",
+            long: &["human", "pretty"],
+            ..NONE
+        },
+        "sensors" => Options {
+            short: "Aufj",
+            ..NONE
+        },
+        _ => return None,
+    })
+}
 
 /// Whether the program only looks with these arguments, for those that aren't
 /// on this device's own list of reads. `Some(false)`: the other list says.
@@ -342,12 +524,12 @@ fn listed(name: &str, args: &[Word]) -> Option<bool> {
             .is_some_and(|operands| operands.first().is_some_and(|sub| wanted.contains(sub)))
     };
     let plain = |options: &Options| options.operands(args).is_some();
+    if let Some(options) = looker(name) {
+        return plain(&options).then_some(true);
+    }
     let looks = match name {
         // On the other list, and shows every variable, passwords among them.
         "printenv" => return None,
-        "uptime" | "free" | "ps" | "who" | "w" | "last" | "ss" | "lsblk" | "lscpu" | "lsusb"
-        | "lspci" | "nproc" | "arch" | "findmnt" | "netstat" | "vmstat" | "iostat" | "sensors"
-        | "groups" | "getent" => plain(&LIST),
         "lsof" => plain(&Options {
             short: "nPltUi",
             valued: "pcu",
@@ -364,7 +546,7 @@ fn listed(name: &str, args: &[Word]) -> Option<bool> {
             long: &["ctime", "human", "nopager"],
             long_valued: &["level"],
         }),
-        "top" => texts.contains(&"-b") || texts.contains(&"-bn1"),
+        "top" => texts.iter().any(|arg| arg.starts_with("-b")) && plain(&TOP),
         "tac" => args
             .iter()
             .all(|word| !word.text.starts_with('-') && !word.glob),
@@ -372,48 +554,37 @@ fn listed(name: &str, args: &[Word]) -> Option<bool> {
         "sed" => matches!(args, [quiet, lines, files @ ..]
             if quiet.text == "-n" && lines.is_fixed() && is_line_range(&lines.text)
                 && files.iter().all(|word| !word.text.starts_with('-') && !word.glob)),
-        "systemctl" => {
-            plain(&SYSTEMCTL)
-                && (texts.contains(&"--failed")
-                    || sub(
-                        &SYSTEMCTL,
-                        &[
-                            "status",
-                            "is-active",
-                            "is-enabled",
-                            "is-failed",
-                            "list-units",
-                            "list-unit-files",
-                            "list-timers",
-                            "list-sockets",
-                            "list-dependencies",
-                            "cat",
-                            "show",
-                        ],
-                    ))
-        }
+        "systemctl" => SYSTEMCTL.operands(args).is_some_and(|operands| {
+            // Alone, it lists the units.
+            operands.first().is_none_or(|sub| {
+                matches!(
+                    *sub,
+                    "status"
+                        | "is-active"
+                        | "is-enabled"
+                        | "is-failed"
+                        | "list-units"
+                        | "list-unit-files"
+                        | "list-timers"
+                        | "list-sockets"
+                        | "list-dependencies"
+                        | "cat"
+                        | "show"
+                )
+            })
+        }),
         "journalctl" => plain(&JOURNALCTL),
         "docker" | "podman" => docker(args, &texts),
         "docker-compose" => compose(args),
-        "zpool" => sub(&LIST, &["status", "list", "get"]),
-        "zfs" => sub(&LIST, &["list", "get"]),
+        "zpool" => sub(&ZPOOL, &["status", "list", "get"]),
+        "zfs" => sub(&ZFS, &["list", "get"]),
         "dpkg" => {
             matches!(texts.first(), Some(&("-l" | "-L" | "-s" | "-S" | "--list")))
                 && args[1..]
                     .iter()
                     .all(|word| !word.text.starts_with('-') && !word.glob)
         }
-        "apt" => {
-            matches!(
-                texts.first(),
-                Some(&("list" | "show" | "policy" | "search"))
-            ) && args.iter().all(|word| {
-                word.is_fixed()
-                    && !word.text.contains('=')
-                    && !word.text.starts_with("-o")
-                    && !word.text.starts_with("-c")
-            })
-        }
+        "apt" => sub(&APT, &["list", "show", "policy", "search"]),
         "apt-cache" => {
             matches!(
                 texts.first(),
@@ -470,7 +641,11 @@ fn listed(name: &str, args: &[Word]) -> Option<bool> {
         "nvidia-smi" | "ifconfig" | "mount" => texts.is_empty(),
         "timedatectl" | "hostnamectl" => matches!(texts.as_slice(), [] | ["status"]),
         "swapon" => texts == ["--show"],
-        "kubectl" => sub(&KUBECTL, &["get", "describe", "logs", "version", "top"]),
+        // `-o go-template-file=…` reads a file here.
+        "kubectl" => {
+            sub(&KUBECTL, &["get", "describe", "logs", "version", "top"])
+                && !texts.iter().any(|arg| arg.contains("-file"))
+        }
         "nginx" => matches!(texts.as_slice(), ["-t" | "-T" | "-v" | "-V"]),
         "git" => git(args),
         _ => return Some(false),
@@ -502,8 +677,12 @@ fn docker(args: &[Word], texts: &[&str]) -> bool {
         ["logs", rest @ ..] => {
             !rest.iter().any(|arg| arg.starts_with("-f")) && DOCKER.operands(&args[1..]).is_some()
         }
+        // More words would go to `ps` in there, which can show variables.
+        ["top", ..] => DOCKER
+            .operands(&args[1..])
+            .is_some_and(|operands| operands.len() == 1),
         [
-            "ps" | "images" | "version" | "info" | "port" | "top" | "inspect",
+            "ps" | "images" | "version" | "info" | "port" | "inspect",
             ..,
         ] => DOCKER.operands(&args[1..]).is_some(),
         _ => false,
@@ -817,9 +996,17 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
         "docker" | "podman" | "docker-compose" => {
             // Both print the variables a container was given.
             let inspects = has(&["inspect"])
-                && !has(&["network", "volume", "image"])
-                && (!any(&["{{"]) || any(&[".env", "json .config}", "json .}", ".config}"]));
+                && !matches!(args.first(), Some(&("network" | "volume" | "image")))
+                && !is_harmless_format(args);
+            // Out of a container, where it can be read under another name.
+            let copies = has(&["cp"])
+                && args.iter().any(|arg| {
+                    let inside = arg.split_once(':').filter(|(name, _)| !name.contains('/'));
+                    inside.is_some_and(|(_, path)| reveals(path, None))
+                })
+                && !args.last().is_some_and(|to| to.contains(':'));
             return inspects
+                || copies
                 || (has(&["config"]) && !has(&["-q", "--quiet", "--services"]))
                 || has(&["secret"]);
         }
@@ -830,19 +1017,49 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
             return !any(&["-p", "--property"]) || any(&["environment"]);
         }
         "getent" => return has(&["shadow", "gshadow"]),
-        "ps" => {
-            return args
-                .first()
-                .is_some_and(|arg| !arg.starts_with('-') && arg.contains('e'));
-        }
+        "ps" => return shows_variables(args),
+        "git" => return git_reveals(args, folder),
         _ => {}
     }
-    if NAMES_ONLY.contains(&name) {
+    // `du --files0-from=x` says what is in the file.
+    if NAMES_ONLY.contains(&name) && !any(&["0-from"]) {
         return false;
     }
     let printer = PRINTERS.contains(&name);
     let searches = matches!(name, "grep" | "egrep" | "fgrep" | "zgrep" | "rg");
-    let mut pattern = searches || matches!(name, "sed" | "awk" | "gawk" | "jq" | "yq");
+    // The first word is a pattern or a script, unless an option has it.
+    let given: &[char] = match name {
+        "awk" | "gawk" | "jq" | "yq" => &['f'],
+        _ => &['e', 'f'],
+    };
+    let mut pattern = (searches || matches!(name, "sed" | "awk" | "gawk" | "jq" | "yq"))
+        && !args.iter().any(|arg| match arg.strip_prefix("--") {
+            Some(long) => ["reg", "file", "exp", "from"]
+                .iter()
+                .any(|name| long.starts_with(name)),
+            None => arg.starts_with('-') && arg.contains(given),
+        });
+    let words = [
+        "password",
+        "passwd",
+        "passwort",
+        "secret",
+        "token",
+        "api_key",
+        "apikey",
+        "api-key",
+        "credential",
+        "private key",
+    ];
+    // Wherever the pattern stands (`-A 3 password x`), but not a file's path.
+    if searches
+        && args.iter().any(|arg| {
+            let arg = arg.to_lowercase();
+            !arg.contains('/') && arg != "passwd" && words.iter().any(|word| arg.contains(word))
+        })
+    {
+        return true;
+    }
     let mut recursive = name == "rg";
     let mut files = Vec::new();
     for arg in args {
@@ -854,21 +1071,7 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
             let value = arg.split_once('=').map(|(_, value)| value);
             files.extend(value.or_else(|| arg.find('/').map(|at| &arg[at..])));
         } else if std::mem::take(&mut pattern) {
-            let words = [
-                "password",
-                "passwd",
-                "passwort",
-                "secret",
-                "token",
-                "api_key",
-                "apikey",
-                "api-key",
-                "credential",
-                "private key",
-            ];
-            if searches && words.iter().any(|word| arg.to_lowercase().contains(word)) {
-                return true;
-            }
+            // Not a file.
         } else {
             files.push(*arg);
         }
@@ -886,6 +1089,155 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
             is_system_secret(&resolved(file, folder))
         }
     })
+}
+
+/// Whether `docker inspect` is asked only for fields that hold no variables:
+/// one format, of words that are all known.
+fn is_harmless_format(args: &[&str]) -> bool {
+    let mut formats = Vec::new();
+    for (at, arg) in args.iter().enumerate() {
+        if matches!(*arg, "-f" | "--format") {
+            formats.push(args.get(at + 1).copied().unwrap_or_default());
+        } else if let Some(format) = arg.strip_prefix("--format=").or(arg.strip_prefix("-f")) {
+            formats.push(format);
+        }
+    }
+    let &[format] = formats.as_slice() else {
+        return false;
+    };
+    // `json` alone, or a table of something, is no template.
+    if !format.contains("{{") {
+        return false;
+    }
+    format.split("{{").skip(1).all(|part| {
+        part.split_once("}}").is_some_and(|(action, _)| {
+            action
+                .split(|c: char| c.is_whitespace() || "(),|".contains(c))
+                .filter(|word| !word.is_empty())
+                .all(is_harmless_word)
+        })
+    })
+}
+
+fn is_harmless_word(word: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "range", "end", "if", "else", "with", "json", "index", "len", "join", "print", "println",
+        "printf", "eq", "ne", "and", "or", "not", ":=", "-",
+    ];
+    const FIELDS: &[&str] = &[
+        "State",
+        "Name",
+        "Id",
+        "ID",
+        "Image",
+        "Created",
+        "RestartCount",
+        "Platform",
+        "Driver",
+        "LogPath",
+        "NetworkSettings",
+        "Mounts",
+        // Inside of those.
+        "IPAddress",
+        "Gateway",
+        "MacAddress",
+        "HostIp",
+        "HostPort",
+        "Source",
+        "Destination",
+        "Type",
+        "Mode",
+        "RW",
+        "Status",
+        "Health",
+        "Key",
+        "Value",
+    ];
+    const WHOLE: &[&str] = &[
+        ".Config.Image",
+        ".Config.Hostname",
+        ".Config.User",
+        ".HostConfig.NetworkMode",
+        ".HostConfig.PortBindings",
+        ".HostConfig.Memory",
+        ".HostConfig.Privileged",
+    ];
+    let word = word.strip_prefix('$').map_or(word, |rest| {
+        // `$name` holds what another of these words is; `$` is everything.
+        let own = rest.starts_with(|c: char| c.is_ascii_alphabetic());
+        if own { "end" } else { rest }
+    });
+    if let Some(path) = word.strip_prefix('.') {
+        let first = path.split('.').next().unwrap_or_default();
+        return FIELDS.contains(&first)
+            || WHOLE.contains(&word)
+            || word.starts_with(".HostConfig.RestartPolicy");
+    }
+    WORDS.contains(&word)
+        || word.starts_with('"')
+        || (!word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether `ps` with `args` shows what variables programs were given: an `e`
+/// among its options without a dash.
+fn shows_variables(args: &[&str]) -> bool {
+    let mut value = false;
+    args.iter().any(|arg| {
+        if std::mem::take(&mut value) {
+            return false;
+        }
+        if let Some(long) = arg.strip_prefix("--") {
+            value = !long.contains('=')
+                && !matches!(long, "forest" | "no-headers" | "headers" | "deselect");
+            false
+        } else if let Some(flags) = arg.strip_prefix('-') {
+            // The first one with a value has the rest, or the next word.
+            let at = flags.find(|c| "oOCGgpqstuU".contains(c));
+            value = at.is_some_and(|at| at + 1 == flags.len());
+            false
+        } else {
+            value = arg.ends_with(['o', 'O', 'k', 'p', 'q', 't', 'U']);
+            arg.contains('e')
+        }
+    })
+}
+
+/// Whether git prints a file, or a version of one, that holds secrets.
+fn git_reveals(args: &[&str], folder: Option<&str>) -> bool {
+    let (folder, args) = match args {
+        ["-C", there, rest @ ..] => (Some(resolved(there, folder)), rest),
+        _ => (folder.map(str::to_owned), args),
+    };
+    let folder = folder.as_deref();
+    let Some(at) = args.iter().position(|arg| !arg.starts_with('-')) else {
+        return false;
+    };
+    let rest = &args[at + 1..];
+    let named = |arg: &&str| {
+        // `HEAD:.env`, `--file=.env`.
+        let after = |sign| arg.split_once(sign).map(|(_, path)| path);
+        [Some(*arg), after(':'), after('=')]
+            .into_iter()
+            .flatten()
+            .any(|path| !path.starts_with('-') && reveals(path, folder))
+    };
+    match args[at] {
+        "show" | "diff" | "cat-file" | "blame" => rest.iter().any(named),
+        "log" => {
+            let prints = ["-p", "-u", "-L", "--patch"];
+            let patch = |arg: &&str| prints.iter().any(|option| arg.starts_with(option));
+            rest.iter().any(patch) && rest.iter().any(named)
+        }
+        "grep" => reads_secrets("grep", rest, folder, true) || rest.iter().any(named),
+        "config" => rest.iter().any(|arg| {
+            let arg = arg.to_lowercase();
+            matches!(arg.as_str(), "-l" | "--list" | "--get-regexp")
+                || ["url", "header", "credential", "token", "password"]
+                    .iter()
+                    .any(|part| arg.contains(part))
+        }),
+        _ => false,
+    }
 }
 
 /// The secrets no program but the system's own has to touch.
@@ -1196,6 +1548,8 @@ impl Scan<'_> {
             _ => {}
         }
         match name {
+            // What it runs later comes from its input or a file.
+            "at" | "batch" if !has(&["-l", "-c", "-r", "-d", "-V"]) => self.risk(Unreadable),
             "eval" if args.iter().any(|arg| !arg.literal) => self.risk(Unreadable),
             "source" | "."
                 if args
@@ -1265,21 +1619,37 @@ impl Scan<'_> {
             "shutdown" | "reboot" | "halt" | "poweroff" | "kexec" | "init" | "telinit"
             | "ipmitool" | "pm-suspend" => self.risk(Restarts),
             "systemctl" | "loginctl" => {
-                if has(&[
-                    "reboot",
-                    "poweroff",
-                    "halt",
-                    "kexec",
-                    "soft-reboot",
-                    "suspend",
-                    "hibernate",
-                    "hybrid-sleep",
-                    "rescue",
-                    "emergency",
-                    "isolate",
-                    "default",
-                    "exit",
-                ]) {
+                // Also as a unit: `poweroff.target`, `systemd-reboot.service`.
+                let ends = |arg: &str| {
+                    let unit = arg
+                        .strip_suffix(".target")
+                        .or(arg.strip_suffix(".service"))
+                        .unwrap_or(arg);
+                    matches!(
+                        unit.strip_prefix("systemd-").unwrap_or(unit),
+                        "reboot"
+                            | "poweroff"
+                            | "halt"
+                            | "kexec"
+                            | "soft-reboot"
+                            | "suspend"
+                            | "hibernate"
+                            | "hybrid-sleep"
+                            | "suspend-then-hibernate"
+                            | "sleep"
+                            | "rescue"
+                            | "emergency"
+                            | "isolate"
+                            | "default"
+                            | "exit"
+                            | "shutdown"
+                            | "ctrl-alt-del"
+                            | "runlevel0"
+                            | "runlevel1"
+                            | "runlevel6"
+                    )
+                };
+                if texts.iter().any(|arg| ends(arg)) {
                     self.risk(Restarts);
                 }
                 if has(&["-H", "--host"])
@@ -1355,6 +1725,9 @@ impl Scan<'_> {
             "rsync" if texts.iter().any(|arg| arg.contains(':')) => self.risk(OtherComputer),
             "zfs" | "btrfs" if has(&["send"]) => self.risk(SendsData),
             _ => {}
+        }
+        if texts.iter().any(|arg| arg.contains("sysrq-trigger")) {
+            self.risk(Restarts);
         }
         if DATABASES.contains(&name)
             && let Some(server) = &mut self.server

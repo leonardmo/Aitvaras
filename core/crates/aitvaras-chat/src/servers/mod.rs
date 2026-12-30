@@ -95,6 +95,38 @@ impl ServerTools {
         self
     }
 
+    /// Ends what a crashed run left open. Also done before the first use.
+    pub async fn start(&self) {
+        self.0.connections.watch().await;
+    }
+
+    /// The user ends the chat's work on `server`: nothing more goes there
+    /// without a new yes, its connection closes, and what runs through it
+    /// stops, in Full access too.
+    pub async fn end(&self, chat: ChatId, server: &str) -> Result<(), StoreError> {
+        self.start().await;
+        let name = server.to_owned();
+        let ended = self
+            .0
+            .store
+            .write(move |ctx| servers::end(ctx, chat, &name))
+            .await;
+        // Whether or not that could be written.
+        self.0.connections.end(&(chat, server.to_owned()));
+        ended.map(|_| ())
+    }
+
+    /// Closes every connection, when Aitvaras quits.
+    pub async fn shutdown(&self) {
+        self.0.connections.shutdown().await;
+    }
+
+    /// For tests: whether [`Self::shutdown`] ran.
+    #[doc(hidden)]
+    pub fn is_shut_down(&self) -> bool {
+        self.0.connections.is_shut_down()
+    }
+
     pub fn all(&self) -> Vec<Arc<dyn AitvarasTool>> {
         [true, false]
             .into_iter()
@@ -400,7 +432,7 @@ impl Call {
         let connection = self.connection(server).await?;
         // The user may have ended it while the card or the sign-in waited.
         let yes = self.yes(server)?;
-        let there = yes.filter(|yes| yes.place.still(&connection.place).is_some());
+        let there = yes.filter(|yes| yes.place.covers(&connection.place));
         if let Err(error) = self.covers(server, there.as_ref(), step.looks) {
             if there.is_none() {
                 connection.close();
@@ -438,8 +470,8 @@ fn name(input: &Value) -> Result<String, ToolError> {
                 .into(),
         ));
     }
-    // `ssh` ignores the case, too.
-    Ok(name.to_ascii_lowercase())
+    // As it is written: `Host NAS` in the settings isn't `nas`.
+    Ok(name.to_owned())
 }
 
 /// What a command printed, as outside data (D19).

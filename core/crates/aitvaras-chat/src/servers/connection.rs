@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,8 @@ use super::ssh::{Found, Place, Ssh};
 /// The user may have to unlock their key first.
 const SIGN_IN: Duration = Duration::from_secs(90);
 const IDLE: Duration = Duration::from_secs(30 * 60);
+/// How long quitting waits for the connections to end.
+const LAST_WAIT: Duration = Duration::from_secs(5);
 /// Servers allow about ten at once.
 const AT_ONCE: usize = 4;
 /// The most kept of each kind of output, in bytes. Its end counts.
@@ -60,6 +62,8 @@ pub(super) struct Ended {
 struct Slot {
     /// Held while one is made, so a chat's calls share it.
     making: tokio::sync::Mutex<()>,
+    /// How often the user ended it: one that is being made then doesn't count.
+    ended: AtomicUsize,
     connection: Mutex<Option<Arc<Connection>>>,
 }
 
@@ -144,9 +148,10 @@ impl Connections {
     ) -> Result<Arc<Connection>, Refused> {
         self.watch().await;
         let slot = lock(&self.slots).entry(key.clone()).or_default().clone();
+        let ended = slot.ended.load(Ordering::SeqCst);
         let _making = slot.making.lock().await;
         if let Some(connection) = slot.open() {
-            if yes.is_none_or(|yes| yes.still(&connection.place).is_some()) {
+            if yes.is_none_or(|yes| yes.covers(&connection.place)) {
                 connection.free.store(yes.is_none(), Ordering::SeqCst);
                 connection.touch();
                 return Ok(connection);
@@ -159,7 +164,38 @@ impl Connections {
         }
         let connection = Arc::new(self.connect(&key.1, &found, yes.is_none()).await?);
         *lock(&slot.connection) = Some(Arc::clone(&connection));
+        if slot.ended.load(Ordering::SeqCst) != ended {
+            connection.close();
+            return Err(Refused::Closed);
+        }
         Ok(connection)
+    }
+
+    /// Closes the connection to `key`, also one that Full access allows.
+    pub fn end(&self, key: &Key) {
+        let slot = lock(&self.slots).get(key).cloned();
+        if let Some(slot) = slot {
+            slot.ended.fetch_add(1, Ordering::SeqCst);
+            if let Some(connection) = slot.open() {
+                connection.close();
+            }
+        }
+    }
+
+    /// Closes every connection and waits until none is left. No new one opens.
+    pub async fn shutdown(&self) {
+        self.all.cancel();
+        let slots: Vec<_> = lock(&self.slots).values().cloned().collect();
+        let closed = async {
+            for slot in slots {
+                let _making = slot.making.lock().await;
+                let connection = lock(&slot.connection).clone();
+                if let Some(connection) = connection {
+                    connection.gone.cancelled().await;
+                }
+            }
+        };
+        let _ = tokio::time::timeout(LAST_WAIT, closed).await;
     }
 
     async fn connect(&self, name: &str, found: &Found, free: bool) -> Result<Connection, Refused> {
@@ -193,7 +229,12 @@ impl Connections {
                 tokio::time::sleep(Duration::from_millis(30)).await;
             }
         };
-        match tokio::time::timeout(SIGN_IN, ready).await {
+        let ready = tokio::select! {
+            biased;
+            () = self.all.cancelled() => return Err(Refused::Closed),
+            ready = tokio::time::timeout(SIGN_IN, ready) => ready,
+        };
+        match ready {
             Ok(Ok(())) => {}
             Ok(Err(())) => {
                 let kept = Kept::default();
@@ -218,6 +259,10 @@ impl Connections {
             slots: Semaphore::new(AT_ONCE),
             used: Mutex::new(Instant::now()),
         })
+    }
+
+    pub fn is_shut_down(&self) -> bool {
+        self.all.is_cancelled()
     }
 
     /// Runs `command` through `connection`.
@@ -293,7 +338,7 @@ impl Connections {
 
     /// Closes what the user's yes no longer covers, whoever took it back: the
     /// user, or the chat's end.
-    async fn watch(&self) {
+    pub async fn watch(&self) {
         let mut watched = self.watched.lock().await;
         if std::mem::replace(&mut *watched, true) {
             return;
@@ -330,7 +375,7 @@ fn tidy(store: &Store, slots: &Slots) {
                 .is_some_and(|chat| !chat.archived && chat.status != ChatStatus::Moving);
             let yes = servers::get(conn, chat, &server)?.is_some_and(|area| {
                 serde_json::from_str(&area.place)
-                    .is_ok_and(|place: Place| place.still(&connection.place).is_some())
+                    .is_ok_and(|place: Place| place.covers(&connection.place))
             });
             Ok(here && (yes || connection.free.load(Ordering::SeqCst)))
         });
@@ -459,4 +504,63 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
         .mode(0o600)
         .open(path)?
         .write_all(text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use aitvaras_store::StoreConfig;
+    use aitvaras_store::chats::NewChat;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_connection_nobody_used_for_a_while_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(StoreConfig {
+            path: dir.path().join("aitvaras.sqlite"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 1,
+        })
+        .unwrap();
+        let chat = ChatId(uuid::Uuid::from_u128(7));
+        store
+            .write(move |ctx| {
+                let project = ctx.create_project("Site")?.id;
+                chats::create(ctx, &NewChat::by_user(chat, project, "claude", "Chat"))
+            })
+            .await
+            .unwrap();
+        let connection = Arc::new(Connection {
+            place: Place {
+                user: "alex".into(),
+                address: "home.example.net".into(),
+                port: 22,
+                keys: Default::default(),
+            },
+            socket: dir.path().join("s"),
+            gone: CancellationToken::new(),
+            close: CancellationToken::new(),
+            free: AtomicBool::new(true),
+            slots: Semaphore::new(AT_ONCE),
+            used: Mutex::new(Instant::now()),
+        });
+        let slots = Slots::default();
+        let slot = Slot {
+            connection: Mutex::new(Some(Arc::clone(&connection))),
+            ..Slot::default()
+        };
+        lock(&slots).insert((chat, "home".into()), Arc::new(slot));
+
+        tidy(&store, &slots);
+        assert!(connection.is_open(), "just used");
+        *lock(&connection.used) = Instant::now().checked_sub(IDLE).unwrap();
+        let running = connection.slots.acquire().await.unwrap();
+        tidy(&store, &slots);
+        assert!(connection.is_open(), "a command still runs");
+        drop(running);
+        tidy(&store, &slots);
+        assert!(!connection.is_open());
+        assert!(lock(&slots).is_empty());
+    }
 }

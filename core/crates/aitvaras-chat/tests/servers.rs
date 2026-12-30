@@ -347,11 +347,7 @@ impl World {
     }
 
     async fn end(&self) {
-        let chat = self.chat;
-        self.store
-            .write(move |ctx| servers::end(ctx, chat, NAME))
-            .await
-            .unwrap();
+        self.tools.end(self.chat, NAME).await.unwrap();
     }
 
     /// No connection is left: its files go with it.
@@ -814,6 +810,94 @@ async fn an_end_while_it_connects_counts() {
     w.closed().await;
 }
 
+/// Attack: Full access needs no yes, so taking it back must close it anyway.
+#[tokio::test]
+async fn an_end_counts_in_full_access_too() {
+    let w = world().await;
+    w.allow(ApprovalScope::Once).await;
+    w.set_mode(Mode::FullAccess);
+    w.fake("hang", "");
+    let end = async {
+        while w.ran().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        w.end().await;
+    };
+    let (result, ()) = tokio::join!(w.run("tail -f /var/log/syslog"), end);
+    assert!(
+        matches!(&result, CallResult::Failed(why) if why.contains("connection to home ended")),
+        "{result:?}"
+    );
+    w.closed().await;
+    // While it still connects, too.
+    w.unfake("hang");
+    w.fake("slow", "");
+    let connects = || w.noted("args").matches("ControlMaster=yes").count();
+    let before = connects();
+    let end = async {
+        while connects() == before {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        w.end().await;
+        w.unfake("slow");
+    };
+    let (result, ()) = tokio::join!(w.run("uptime"), end);
+    assert!(matches!(result, CallResult::Failed(_)), "{result:?}");
+    assert_eq!(w.ran().len(), 1);
+    w.closed().await;
+}
+
+/// Attack: a connection from Full access accepted a key that isn't part of
+/// the yes that comes later.
+#[tokio::test]
+async fn a_connection_from_full_access_doesnt_serve_a_narrower_yes() {
+    let w = world().await;
+    w.known(&[&key(1), &key(2)]);
+    w.set_mode(Mode::FullAccess);
+    w.runs("uptime").await;
+    w.set_mode(Mode::Ask);
+    w.known(&[&key(1)]);
+    w.allow(ApprovalScope::Once).await;
+    w.runs("uptime").await;
+    assert_eq!(w.noted("connected").lines().count(), 2);
+    w.runs("uptime").await;
+    assert_eq!(w.noted("connected").lines().count(), 2);
+}
+
+/// Attack: a signed-in connection that stays behind when Aitvaras quits.
+#[tokio::test]
+async fn quitting_closes_every_connection() {
+    let w = world().await;
+    w.allow(ApprovalScope::Once).await;
+    w.fake("hang", "");
+    let quit = async {
+        while w.ran().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        w.tools.shutdown().await;
+        // Already, not some time after it.
+        assert_eq!(std::fs::read_dir(w.root.join("s")).unwrap().count(), 0);
+    };
+    let (result, ()) = tokio::join!(w.run("tail -f /var/log/syslog"), quit);
+    assert!(matches!(result, CallResult::Failed(_)), "{result:?}");
+    w.unfake("hang");
+    assert!(matches!(w.run("uptime").await, CallResult::Failed(_)));
+    assert_eq!(w.ran().len(), 1);
+    w.closed().await;
+}
+
+/// `Host NAS` in the user's settings isn't `nas`.
+#[tokio::test]
+async fn a_name_keeps_its_case() {
+    let w = world().await;
+    w.set_mode(Mode::FullAccess);
+    let input = json!({ "server": "NAS", "command": "uptime" });
+    let result = w.call_as(w.chat, SERVER_TOOL, input, None).await;
+    assert!(matches!(result, CallResult::Succeeded(_)), "{result:?}");
+    assert!(w.noted("args").contains("-G\nNAS\n"));
+    assert!(!w.noted("args").contains("nas"));
+}
+
 #[tokio::test]
 async fn an_archived_chat_keeps_nothing() {
     let w = world().await;
@@ -977,10 +1061,13 @@ async fn what_a_crashed_run_left_is_ended_first() {
     std::fs::create_dir(w.root.join("s")).unwrap();
     std::fs::set_permissions(w.root.join("s"), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(w.root.join("s/0a1b2c3d"), "").unwrap();
+    // An end is enough, before anything was used.
+    w.end().await;
+    assert_eq!(w.noted("ended").lines().count(), 1);
+    assert!(!w.root.join("s/0a1b2c3d").exists());
     w.allow(ApprovalScope::Once).await;
     w.runs("uptime").await;
     assert_eq!(w.noted("ended").lines().count(), 1);
-    assert!(!w.root.join("s/0a1b2c3d").exists());
 }
 
 #[tokio::test]
