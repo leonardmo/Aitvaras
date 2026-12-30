@@ -32,8 +32,8 @@ final class DictationTests: XCTestCase {
         DictationRecording(id: "r1", place: place ?? chat, seconds: 42, stage: stage)
     }
 
-    private func until(_ what: String, _ holds: () -> Bool) async {
-        for _ in 0..<500 where !holds() { try? await Task.sleep(for: .milliseconds(10)) }
+    private func until(_ what: String, seconds: Int = 5, _ holds: () -> Bool) async {
+        for _ in 0..<seconds * 100 where !holds() { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(holds(), what)
     }
 
@@ -124,6 +124,55 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(dictation.field(in: place), .text)
         show(.ready, [recording(.text(text: "Hello", send: false), place: place)])
         XCTAssertEqual(drafts[chat].text, "Hello")
+    }
+
+    /// The whole way with the real engine and model, by hand only
+    /// (docs/TESTING.md): sound in the microphone's place, text in the message.
+    /// `AITVARAS_LIVE_DICTATE`, `AITVARAS_LIVE_MODEL` (called
+    /// `<its SHA-256>.gguf`) and `AITVARAS_LIVE_SOUND` (a sound file).
+    func testTheRealEngineWritesIntoTheMessage() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let engine = environment["AITVARAS_LIVE_DICTATE"], let model = environment["AITVARAS_LIVE_MODEL"],
+              let sound = environment["AITVARAS_LIVE_SOUND"]
+        else { throw XCTSkip("needs the engine, the model and a sound file") }
+        let state = FileManager.default.temporaryDirectory.appending(path: "dictation-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: state) }
+        let models = state.appending(path: "dictation/model")
+        try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: URL(filePath: model), to: models.appending(path: URL(filePath: model).lastPathComponent))
+        let notifier = MacNotifier(enabled: false)
+        let core = try AitvarasCore.open(
+            options: CoreOptions(
+                dbPath: state.appending(path: "a.sqlite").path, frameMs: nil, agentsEnabled: false,
+                speechEngine: engine),
+            notifications: notifier)
+        let session = AppSession(core: core, notifier: notifier, microphone: microphone)
+        // Nothing is downloaded: the whole file is there.
+        session.dictation.download()
+        await until("the model is ready", seconds: 60) { session.dictation.view?.model?.state == SpeechModelState.ready }
+
+        let draft = session.drafts[.newChat(project: nil)]
+        session.dictation.shows(draft.place)
+        draft.text = "Typed before."
+        await session.dictation.start(in: draft)
+        let file = try AVAudioFile(forReading: URL(filePath: sound))
+        let converter = try XCTUnwrap(SoundConverter(from: file.processingFormat))
+        while file.framePosition < file.length {
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096))
+            try file.read(into: buffer)
+            let (data, levels) = try XCTUnwrap(converter.convert(buffer))
+            microphone.say(data, levels)
+        }
+        session.dictation.press(in: draft)
+        let stopped = ContinuousClock.now
+        await until("the text is there", seconds: 60) { draft.text != "Typed before." }
+        print("text after \(ContinuousClock.now - stopped): \(draft.text)")
+        XCTAssertTrue(draft.text.hasPrefix("Typed before. "))
+        await until("the sound is gone") {
+            (try? FileManager.default.contentsOfDirectory(atPath: state.appending(path: "dictation/recordings").path))?.isEmpty == true
+        }
+        await session.close()
     }
 
     // MARK: What goes wrong
