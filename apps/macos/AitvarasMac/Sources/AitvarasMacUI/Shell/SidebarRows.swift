@@ -201,14 +201,20 @@ struct ChatRowLabel: View {
 /// Turns a row into a text field: Return keeps the text, Escape drops it.
 struct InlineName: View {
     let prompt: String
+    /// A click elsewhere is Escape.
+    let dropsOnBlur: Bool
     let commit: (String) -> Void
     let cancel: () -> Void
     @State private var text: String
     @FocusState private var focused: Bool
     @Environment(\.nestedRadius) private var radius
 
-    init(_ prompt: String, text: String = "", commit: @escaping (String) -> Void, cancel: @escaping () -> Void) {
+    init(
+        _ prompt: String, text: String = "", dropsOnBlur: Bool = false, commit: @escaping (String) -> Void,
+        cancel: @escaping () -> Void
+    ) {
         self.prompt = prompt
+        self.dropsOnBlur = dropsOnBlur
         self.commit = commit
         self.cancel = cancel
         _text = State(initialValue: text)
@@ -228,6 +234,9 @@ struct InlineName: View {
             }
             .focused($focused)
             .onAppear { focused = true }
+            .onChange(of: focused) { was, now in
+                if dropsOnBlur, was, !now { cancel() }
+            }
             .onSubmit {
                 let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if name.isEmpty { cancel() } else { commit(name) }

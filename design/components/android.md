@@ -52,7 +52,7 @@ and then it has an issue.
   away, or Android's predictive back, shows the list again underneath.
 - **The dock** floats at the bottom, as the Mac's folded sidebar does: a glass
   capsule, 60 dp high, 12 dp from the edges, with four places (**Chats**,
-  **Memory**, **Activity**, **Settings**) as icons without labels. A long press
+  **Memory**, **Activity**, **Settings**, a cogwheel) as icons without labels. A long press
   shows the name, TalkBack reads it, and each place says it in its title. The
   waiting count sits on Activity. There is no line or bar behind the dock;
   content fades out beneath.
@@ -183,7 +183,12 @@ The one entry for everything the user wants done.
 ## Chat
 
 - **Header:** a round glass back button, glyph, title, and below it the project
-  and the device; then find in chat. No line or bar: the transcript fades out
+  and the device; then find in chat. **A tap on the title renames the chat:** a
+  small pencil after it says so, and TalkBack reads "Rename chat". It opens the
+  dialog of the menu's Rename instead of a field in the header, which has no room
+  for one beside its buttons. The keyboard's Done saves, Back cancels, and Rename
+  stays greyed without a name. **A tap on the glyph** opens the chat's menu, and
+  so does a long press on the title, as on a row of the list. A copy has neither. No line or bar: the transcript fades out
   beneath it. The chats it continues or that continue it are links under it.
   **Outside the sandbox** is a chip under the title, as long as it applies, and
   so is **Local models only** (`shell-and-sidebar.md`, "Chat header"). A tap on

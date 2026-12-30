@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.coerceAtLeast
@@ -240,17 +241,21 @@ fun TextDialog(
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    val done = done@{
+        if (needsText && field.text.isBlank()) return@done
+        close()
+        val text = field.text.trim()
+        if (text != value) save(text)
+    }
     Ask(
         title, close,
-        confirm = {
-            AitvarasButton(action, kind = ButtonKind.Primary, enabled = !needsText || field.text.isNotBlank()) {
-                close()
-                val text = field.text.trim()
-                if (text != value) save(text)
-            }
-        },
+        confirm = { AitvarasButton(action, kind = ButtonKind.Primary, enabled = !needsText || field.text.isNotBlank(), onClick = done) },
     ) {
-        WellField(field, hint.ifEmpty { title }, Modifier.focusRequester(focus), lines, if (lines == 1) 1 else 12) {
+        val oneLine = lines == 1
+        WellField(
+            field, hint.ifEmpty { title }, Modifier.focusRequester(focus), lines, if (oneLine) 1 else 12,
+            keyboard = if (oneLine) KeyboardOptions(imeAction = ImeAction.Done) else KeyboardOptions.Default, actions = if (oneLine) KeyboardActions { done() } else KeyboardActions.Default,
+        ) {
             field = if (it.text.length <= limit) it else TextFieldValue(it.text.take(limit), TextRange(limit))
         }
     }
