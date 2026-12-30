@@ -34,6 +34,10 @@
 .ask-change s { color: var(--color-text-secondary); }
 .ask-change .icon { color: var(--color-text-secondary); flex: none; }
 
+.ask-sent { display: flex; flex-direction: column; gap: 8px; }
+.ask-sent > div { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--color-surface-card-well); }
+.ask-sent span { font-size: var(--text-footnote); color: var(--color-text-secondary); }
+.ask-sent p { margin: 0; overflow-wrap: anywhere; }
 .ask-thing { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--color-surface-card-well); }
 .ask-thing .svc-icon { flex: none; }
 .ask-thing .ask-title b { font-size: var(--text-body); line-height: 18px; }

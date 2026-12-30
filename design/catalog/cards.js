@@ -38,6 +38,9 @@ const changes = (rows) => `<div class="ask-changes">${rows.map(([what, old, now]
 // A thing that will be added: its icon, its name and where it lives.
 const thing = (iconName, name, where, extra = '') => `<div class="ask-thing"><span class="svc-icon">${ic(iconName, 17)}</span><div class="ask-title"><b>${name}</b><code>${where}</code></div>${extra}</div>`;
 
+// What goes out in the user's name: every text whole, under where it belongs.
+const sent = (texts, warnings = []) => `<div class="ask-sent">${texts.map(([where, text]) => `<div>${where ? `<span>${where}</span>` : ''}<p>${text}</p></div>`).join('')}</div>${warnings.length ? caution(warnings.join(', ')) : ''}`;
+
 const route = (from, to) => `<div class="ask-route"><span class="chip">${ic('branch', 13, 'dim')}${from}</span>${ic('arrowRight', 14, 'dim')}<span class="chip">${to}</span></div>`;
 
 const option = (i, on, title, text) => `<button class="ask-option ${on ? 'on' : ''}" data-ui="answer:${i}" role="radio" aria-checked="${on}"><i class="ask-radio"></i><span><b>${title}</b><span>${text}</span></span></button>`;
@@ -62,7 +65,9 @@ export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
   ${card('plus', 'Add an MCP server', `${thing('globe', 'Issue tracker', 'mcp.example.com')}<label class="ask-option own">${ic('lock', 16)}<input type="password" placeholder="Key (only you see it)" aria-label="Key"></label>`, approve(), { sub: 'For Website' })}
   ${card('globe', 'Connect to registry.example.com', '', allow(), { sub: 'New to this project' })}
   ${card('sparkle', 'Auto wasn’t sure', command('rm -rf ~/Documents/old-site'), allow(false), { tone: 'risk', sub: 'Deletes a folder the task doesn’t mention' })}
-  ${card('arrowUp', 'Push 2 commits', route('aitvaras/chat-7f3a', 'origin'), allow(false))}
+  ${card('arrowUp', 'Push wait-for-merge', sent([['2 new commits', '5f2c Wait for the merged event<br>81ab Add a test']]), allow(false), { sub: 'https://github.com/alex/site, in your name. On Website' })}
+  ${card('chat', 'Review pull request 12', sent([['', 'Two things.'], ['src/sync.rs, line 40', 'Is 5 seconds enough?']]), allow(false), { sub: 'github.com/alex/site, in your name. On Website' })}
+  ${card('chat', 'Comment on issue 3', sent([['', 'Same here.']], ['Not this project’s repository']), allow(false), { tone: 'risk', sub: 'github.com/other/lib, in your name. On Website' })}
   ${card('pullRequest', 'Open a pull request', `<b class="ask-lead">Wait for the merged event in the sync test</b>${route('aitvaras/chat-7f3a', 'main')}`, allow(false), { sub: 'As a draft' })}
   ${card('compose', 'Start a subchat?', `<label class="ask-option own"><input value="Check that the new migration keeps every row, and list what it changes." aria-label="Brief"></label><div class="row" style="gap:6px"><span class="chip">${ic('server', 13, 'dim')}Home server</span><span class="chip">Claude Opus, Medium</span><span class="chip">${ic('sparkle', 13, 'dim')}Auto</span><span class="chip">${ic('branch', 13, 'dim')}Own worktree</span></div>`, btn('Don’t start') + btn('Start', 'primary'), { sub: 'The migration can be checked while the test runs' })}
   ${card('terminal', 'Run a command', command('npm run migrate -- --dry-run'), allow(), { sub: '<a>Check the migration</a>, subchat. See what the migration would do' })}

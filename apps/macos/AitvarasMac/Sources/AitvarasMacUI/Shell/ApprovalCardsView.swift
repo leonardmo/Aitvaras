@@ -35,7 +35,7 @@ struct ApprovalCardBox: View {
         let request = RequestContent(
             tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
             warnings: view.warnings, hosts: view.hosts).stopped(view.blocked, unreviewed: view.unreviewed)
-            .allowing(view.alwaysCommand).forChat(view.forChat)
+            .allowing(view.alwaysCommand).forChat(view.forChat).publishing(view.publish, title: view.title)
         AskCard(
             content: CardContent(
                 request: request,
