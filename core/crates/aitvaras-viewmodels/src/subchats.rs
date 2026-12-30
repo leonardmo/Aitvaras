@@ -69,8 +69,15 @@ pub trait SubchatsListener: Send + Sync {
     fn on_patches(&self, patches: Vec<SubchatsPatch>);
 }
 
+/// Which chats a [`SubchatsScreen`] shows.
+enum Scope {
+    Under(ChatId),
+    /// Every chat here with a card the user can answer (#700).
+    Waiting,
+}
+
 pub(crate) struct SubchatsScreen {
-    pub(crate) parent: ChatId,
+    scope: Scope,
     pub(crate) service: Arc<ChatService>,
     pub(crate) listener: Arc<dyn SubchatsListener>,
     children: HashSet<ChatId>,
@@ -84,8 +91,17 @@ impl SubchatsScreen {
         service: Arc<ChatService>,
         listener: Arc<dyn SubchatsListener>,
     ) -> Self {
+        Self::with(Scope::Under(parent), service, listener)
+    }
+
+    /// The same rows for every chat that needs the user, whosever it is.
+    pub(crate) fn waiting(service: Arc<ChatService>, listener: Arc<dyn SubchatsListener>) -> Self {
+        Self::with(Scope::Waiting, service, listener)
+    }
+
+    fn with(scope: Scope, service: Arc<ChatService>, listener: Arc<dyn SubchatsListener>) -> Self {
         Self {
-            parent,
+            scope,
             service,
             listener,
             children: HashSet::new(),
@@ -257,15 +273,21 @@ impl Screen for SubchatsScreen {
         _changes: &[Change],
     ) -> Result<(Vec<SubchatRow>, Vec<SubchatsPatch>), StoreError> {
         let now = store.now_ms();
-        let parent = self.parent;
         let mut rows = store.read(|conn| {
-            let here = subchats::here(conn, parent)?;
+            let here = match self.scope {
+                Scope::Under(parent) => subchats::here(conn, parent)?,
+                Scope::Waiting => subchats::needing_user(conn)?,
+            };
             self.children = here.iter().copied().collect();
             self.turns.retain(|id, _| self.children.contains(id));
             let mut rows = Vec::new();
             for id in here {
                 if let Some(record) = chats::get(conn, id)? {
-                    rows.extend(self.row(conn, &record.at(now))?);
+                    let row = self.row(conn, &record.at(now))?;
+                    rows.extend(row.filter(|row| match self.scope {
+                        Scope::Under(_) => true,
+                        Scope::Waiting => crate::waiting::has_card(row),
+                    }));
                 }
             }
             Ok(rows)

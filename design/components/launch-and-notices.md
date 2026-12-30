@@ -44,10 +44,17 @@ picks one.
 |---|---|
 | **Error bar:** glass, bottom center of the window, with Dismiss | an error that belongs to no chat; stays until dismissed |
 | **Sidebar notice:** one line above the icon row with one button | an update is ready, or a device needs one; at most one, the most important |
-| **System notification** | a chat needs the user, who isn't looking at it; disappears once answered |
+| **System notification** | a chat needs the user, who isn't looking at it; disappears once answered. Not while they are active in Aitvaras on another device (below) |
 | **Browser page** after a sign-in | the dragon, "Signed in", "You can close this tab." |
 
 A problem of one chat shows in that chat, never here.
+
+**While the user is active on another device** (D39), a notification about a chat
+waits up to two minutes and comes sooner when they leave that device. It never comes
+if the chat was answered or looked at by then. That device shows it instead: in the
+sidebar, and in the bar "1 chat needs you" (`transcript-and-cards.md`, "From any
+chat"). Nothing on screen says that a notification waits. News about the devices
+themselves never waits.
 
 ## When something goes wrong inside Aitvaras
 

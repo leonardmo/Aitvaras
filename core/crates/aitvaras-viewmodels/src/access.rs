@@ -92,6 +92,8 @@ pub(crate) fn allows(message: &AppMessage) -> bool {
         AppMessage::Action { action } => {
             matches!(action, Action::SetAccess { .. } | Action::AskAccess)
         }
+        // A yes or no, and only to a device whose chats this one shows.
+        AppMessage::UserThere => true,
         // Answers to what this device asked: each is checked against it.
         AppMessage::Batch { .. }
         | AppMessage::Ended { .. }

@@ -1564,3 +1564,33 @@ the project's remote (D31, "Git that needs more than the sandbox").
   of their own.
 - Changing it is security-relevant (AGENTS.md).
   → [features/agents.md](features/agents.md), "GitHub and the remote"
+
+### D39: The device in use tells the user, the others wait ✅
+Someone who works on one device isn't disturbed by the others (#700).
+- **In use** means that Aitvaras is in front on that device and got input within
+  the last minute: a key, a click, a touch, scrolling or the pointer moving over
+  it. Another app in front, a dark or locked screen and sleep end it at once.
+- **Asked at that moment, never announced.** A device that is about to notify
+  about a chat asks the device that runs the chat, and that one asks the devices
+  that may use it (D35): is the user there now? The answer is yes or no. No device
+  tells others by itself when the user is active. Nothing is stored, in the
+  database, the synced log or the activity log; a device keeps the time of the last
+  input in memory only.
+- **Only who can show the chat counts,** and only the device that runs the chat
+  decides that, by its own list. A device answers only those whose chats it shows.
+- **When in doubt it notifies.** No answer within 2 seconds, offline, asleep,
+  resting (D9), not allowed, too old to know the question: all count as "not in
+  use". The device in use itself notifies as before.
+- **Two minutes at most.** The device that waits asks again every 10 seconds and
+  notifies as soon as the user has left the other one, and after two minutes in any
+  case. It counts the time itself, so a hacked device that always claims to be in
+  use delays a notification by two minutes and can't suppress it.
+- **News about the devices** (one waits for the OK, asks for access, is new or
+  was removed) comes at once on every device: it can be about the very one that
+  claims to be in use.
+- Settled meanwhile, a notification never comes; answered elsewhere, one that
+  shows disappears.
+- **Left out:** counting any input on a Mac, also in other apps. Then a
+  notification would have to be seen there instead, and Aitvaras can't tell whether
+  macOS showed it (Focus, permissions).
+→ [features/settings-and-proposals.md](features/settings-and-proposals.md), "Home and attention"

@@ -80,6 +80,28 @@ async fn agrees(core: &Core, parent: &str, mirror: &SubchatsMirror) {
     );
 }
 
+/// The same for the chats that wait for the user, which are those with a
+/// card and no others.
+async fn waiting_agrees(core: &Core, mirror: &SubchatsMirror, parent: &SubchatsMirror) {
+    let fresh = SubchatsMirror::new();
+    let _sub = core.subscribe_waiting(fresh.clone());
+    until_either(&mirror.deliveries, &fresh.deliveries, || {
+        fresh.deliveries.count() > 0 && mirror.rows() == fresh.rows()
+    })
+    .await;
+    // Not one step later than the parent's own rows.
+    let with_card = |mirror: &SubchatsMirror| {
+        let rows = mirror.rows().into_iter();
+        rows.filter(|row| !row.cards.is_empty())
+            .map(|row| row.chat.id)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    until_either(&mirror.deliveries, &parent.deliveries, || {
+        with_card(mirror) == with_card(parent) && mirror.rows().len() == with_card(mirror).len()
+    })
+    .await;
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 12, ..ProptestConfig::default() })]
 
@@ -100,6 +122,8 @@ proptest! {
             c.launcher.latest().await;
             let mirror = SubchatsMirror::new();
             let _sub = core.subscribe_subchats(&parent, mirror.clone()).unwrap();
+            let waiting = SubchatsMirror::new();
+            let _waiting = core.subscribe_waiting(waiting.clone());
             let mut chats = vec![start(&c, &parent).await];
             for (n, (which, step)) in steps.into_iter().enumerate() {
                 let (chat, agent) = &chats[which % chats.len()];
@@ -118,6 +142,7 @@ proptest! {
                     Step::Another => chats.push(start(&c, &parent).await),
                 }
                 agrees(core, &parent, &mirror).await;
+                waiting_agrees(core, &waiting, &mirror).await;
             }
         });
     }

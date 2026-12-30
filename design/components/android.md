@@ -219,6 +219,10 @@ The one entry for everything the user wants done.
   cards in its parent) sit between transcript
   and composer and scroll within half the screen, so the composer stays
   reachable.
+- **From any chat** (`transcript-and-cards.md`): the bar is `control.touch` high
+  below the header. The card stands between header and composer, as wide as the
+  transcript's cards, with Skip and × 48 dp high. It isn't a sheet, because a sheet closes the keyboard and
+  can be swiped. Back closes it and answers nothing.
 - **Subchats** stand in the strip of `composer.md`, "Subchats above the composer",
   with two differences for the small screen: it starts folded to its one line, and
   its rows are `layout.rowHeightTouch` high with the step below the title. **Stop
@@ -392,6 +396,9 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
   still waits for the user says so again.
 - It goes away once the chat no longer waits or the device was answered, and
   none comes for the chat that is open on the screen.
+- While the user is active in Aitvaras on another device, a notification waits up
+  to two minutes (D39). The phone stays awake for that time, because a sleeping
+  phone's timers stand still.
 - **Stay connected in the background** (This phone, Notifications; on by
   default) keeps the app running once a device is paired, also after a
   restart of the phone or an update of the app. Android shows a silent

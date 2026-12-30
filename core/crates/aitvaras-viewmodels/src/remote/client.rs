@@ -604,7 +604,7 @@ impl RemoteClient {
         CoreError::Unreachable { message }
     }
 
-    pub(super) async fn call(
+    pub(crate) async fn call(
         &self,
         device: DeviceId,
         message: &AppMessage,

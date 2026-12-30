@@ -213,6 +213,16 @@ impl crate::SubchatsListener for Forward {
         self.push(patches);
     }
 }
+
+/// What waits, for a device's screen. That a chat waits or no longer does is
+/// news of the chat list, so this one wakes no device that rests.
+struct ForwardWaiting(Arc<Forward>);
+
+impl crate::SubchatsListener for ForwardWaiting {
+    fn on_patches(&self, patches: Vec<crate::SubchatsPatch>) {
+        self.0.push_as(patches, false);
+    }
+}
 impl crate::settings::SettingsListener for Forward {
     fn on_patches(&self, patches: Vec<crate::settings::SettingsPatch>) {
         self.push(patches);
@@ -500,6 +510,9 @@ impl ScreenHost {
                     Ok(w) => Handle::Window(w),
                     Err(error) => return failed(error),
                 }
+            }
+            ScreenSpec::Waiting => {
+                Handle::Plain(core.subscribe_waiting(Arc::new(ForwardWaiting(forward))))
             }
             ScreenSpec::Subchats { parent } => match core.subscribe_subchats(&parent, forward) {
                 Ok(screen) => Handle::Plain(screen),

@@ -2132,7 +2132,10 @@ async fn a_device_that_wasnt_allowed_can_run_nothing() {
         "mirrorRows",
         "mirrorsChanged",
         "mirrorOwnerOnline",
+        // Answered with a no, whatever the user does (D39).
+        "userThere",
     ];
+    server.core.user_is_here();
     let mut refused = 0;
     for message in requests() {
         let kind = message["type"].as_str().unwrap().to_owned();

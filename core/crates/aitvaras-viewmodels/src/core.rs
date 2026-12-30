@@ -1,5 +1,6 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
+pub(crate) mod attention;
 pub mod conversation;
 pub mod find;
 pub mod history;
@@ -325,6 +326,7 @@ pub struct Core {
     /// Files of projects that other devices open now.
     pub(crate) file_leases:
         Arc<std::sync::Mutex<std::collections::HashMap<uuid::Uuid, crate::files::FileLease>>>,
+    attention: attention::Attention,
 }
 
 /// What the user set for a device's updates (D32).
@@ -687,8 +689,9 @@ impl Core {
         let notifier = Arc::new(crate::notify::ChosenNotifier {
             store: store.clone(),
             app: notifier,
+            core: OnceLock::new(),
         });
-        let engine = Engine::new(store.clone(), tools, notifier);
+        let engine = Engine::new(store.clone(), tools, notifier.clone());
         engine.recover().await?;
         let mut gateway = None;
         let installed_agents = matches!(&config.agents, AgentSource::Installed);
@@ -898,7 +901,9 @@ impl Core {
             attachment_reads: Default::default(),
             attachment_receives: tokio::sync::Semaphore::new(4),
             file_leases: Arc::default(),
+            attention: Default::default(),
         });
+        let _ = notifier.core.set(Arc::downgrade(&core));
         core.chats
             .set_context(Arc::new(DeviceFacts(Arc::downgrade(&core))));
         core.keeper.start(&core);
@@ -3722,6 +3727,20 @@ async move {
         ))
     }
 
+    /// This device's chats with a card the user can answer, for the bar that
+    /// shows them in any chat (D39).
+    pub fn subscribe_waiting(&self, listener: Arc<dyn crate::SubchatsListener>) -> Subscription {
+        let (_keep, request) = watch::channel(());
+        spawn(
+            &self.runtime,
+            crate::subchats::SubchatsScreen::waiting(self.chats.clone(), listener),
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
     /// This device's usage limits. Another device's come with its
     /// [`DeviceDetails`](crate::DeviceDetails).
     pub fn subscribe_usage(&self, listener: Arc<dyn UsageListener>) -> Subscription {
@@ -5459,6 +5478,11 @@ impl RemoteDevice {
         self.plain::<crate::SubchatsPatch, _>(ScreenSpec::Subchats { parent }, listener, |l, p| {
             l.on_patches(p)
         })
+    }
+
+    /// The device's chats with a card the user can answer.
+    pub fn subscribe_waiting(&self, listener: Arc<dyn crate::SubchatsListener>) -> Subscription {
+        self.plain::<crate::SubchatsPatch, _>(ScreenSpec::Waiting, listener, |l, p| l.on_patches(p))
     }
 
     pub fn subscribe_approvals(&self, listener: Arc<dyn ApprovalsListener>) -> Subscription {

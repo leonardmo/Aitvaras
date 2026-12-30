@@ -350,6 +350,12 @@ fn remote_messages_as_json() {
             sub: 2,
             screen: ScreenSpec::Device,
         },
+        AppMessage::Subscribe {
+            sub: 3,
+            screen: ScreenSpec::Waiting,
+        },
+        AppMessage::SomeoneThere,
+        AppMessage::UserThere,
         AppMessage::SetWindow {
             sub: 1,
             window: WindowRequest::Around {
@@ -635,6 +641,7 @@ fn remote_messages_as_json() {
         }],
     };
     let replies = vec![
+        Reply::InUse { in_use: true },
         Reply::Done,
         Reply::LoginRequested {
             login: "l".into(),
