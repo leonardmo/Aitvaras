@@ -90,9 +90,4 @@ mkdir -p "$root/apps/macos/.build-rust"
 place "$built/libaitvaras_ffi.a" "$root/apps/macos/.build-rust/libaitvaras_ffi.a"
 cargo build --quiet -p aitvaras-tools --bin aitvaras-mcp --target "$target" ${cargo_profile[@]+"${cargo_profile[@]}"}
 place "$built/aitvaras-mcp" "$root/apps/macos/.build-rust/aitvaras-mcp"
-# The speech engine for dictation, built from source (aitvaras-dictate).
-if [[ -d $root/core/bins/aitvaras-dictate ]]; then
-    cargo build --quiet -p aitvaras-dictate --release --target "$target"
-    place "${built%/*}/release/aitvaras-dictate" "$root/apps/macos/.build-rust/aitvaras-dictate"
-fi
 echo "Bindings written; library ($profile) in apps/macos/.build-rust/."

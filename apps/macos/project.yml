@@ -35,16 +35,24 @@ targets:
           - $(SRCROOT)/.build-rust/aitvaras-mcp
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/aitvaras-mcp
-      # The speech engine for dictation (aitvaras-dictation), built from
-      # source with the core.
+      # The speech engine for dictation (D39). It isn't in every checkout:
+      # a Debug build works without, and then has no mic.
       - name: Embed speech engine
+        basedOnDependencyAnalysis: false
         script: |
-          install -m 755 "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
-          codesign --force --options runtime --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" $OTHER_CODE_SIGN_FLAGS "$SCRIPT_OUTPUT_FILE_0"
-        inputFiles:
-          - $(SRCROOT)/.build-rust/aitvaras-dictate
-        outputFiles:
-          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/aitvaras-dictate
+          engine="$SRCROOT/.build-rust/aitvaras-dictate"
+          out="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/aitvaras-dictate"
+          rm -f "$out"
+          if [ ! -x "$engine" ]; then
+            if [ "$CONFIGURATION" = Release ]; then
+              echo "error: a Release build needs the speech engine: make dictate"
+              exit 1
+            fi
+            echo "warning: built without the speech engine, so there is no dictation. To add it: make dictate"
+            exit 0
+          fi
+          install -m 755 "$engine" "$out"
+          codesign --force --options runtime --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" $OTHER_CODE_SIGN_FLAGS "$out"
       # The pinned Pi for local models (scripts/pi-bundle.sh, D32). It isn't
       # in every checkout: a Debug build works without, a release never is.
       - name: Embed Pi

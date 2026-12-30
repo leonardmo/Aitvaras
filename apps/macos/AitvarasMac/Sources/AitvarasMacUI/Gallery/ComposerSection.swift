@@ -100,7 +100,7 @@ struct ComposerSection: View {
         sample("Model servers on a device's page") {
             ModelServerRows(servers: Self.local.servers).frame(width: 600)
         }
-        sample("Dictation: the mic, recording, becoming text; and a phone call's end") {
+        sample("Dictation: the mic, recording, becoming text") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
                 HStack(spacing: AitvarasTokens.Space.sm) {
                     MicButton(recording: false) {}
