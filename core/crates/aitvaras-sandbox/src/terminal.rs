@@ -351,11 +351,13 @@ mod platform {
 
     /// Whether `pid` took the signals: one with other rights doesn't.
     pub(super) fn signal(pid: libc::pid_t, signals: &[libc::c_int]) -> bool {
-        signals.iter().fold(true, |took, signal| {
+        let refused = |signal: &&libc::c_int| {
             // SAFETY: `kill` takes plain integers. The process was named as a
             // member of this command's session a moment ago.
-            (unsafe { libc::kill(pid, *signal) }) == 0 && took
-        })
+            (unsafe { libc::kill(pid, **signal) }) != 0
+        };
+        // Counted, so that every signal is sent.
+        signals.iter().filter(refused).count() == 0
     }
 
     /// The command's status. It has ended, so this doesn't wait.
@@ -551,7 +553,8 @@ mod tests {
 
     #[tokio::test]
     async fn what_it_leaves_running_counts_until_it_ends() {
-        let script = "(trap '' HUP; exec sleep 300) >/dev/null 2>&1 </dev/null & exit 0";
+        // Ignored before the shell can end and hang up on it.
+        let script = "trap '' HUP; sleep 300 >/dev/null 2>&1 </dev/null & exit 0";
         let (terminal, mut events) = Terminal::start(&sh(script), SIZE).unwrap();
         output(&mut events, "<left>").await;
         terminal.kill();

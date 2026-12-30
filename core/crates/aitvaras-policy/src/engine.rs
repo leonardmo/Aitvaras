@@ -521,8 +521,8 @@ impl Engine {
     /// Runs a call the user made with a click of their own that showed them
     /// all of it, such as Run on a suggested command (D39). The click is the
     /// yes, for this call only, so there is no card, and the entry says that
-    /// the user decided it. Never for an agent's call, and never for a tool
-    /// that always asks.
+    /// the user decided it. Never for an agent's call, never for a tool that
+    /// always asks, and never twice for one `id`.
     pub async fn invoke_clicked(
         &self,
         id: InvocationId,
@@ -535,6 +535,16 @@ impl Engine {
         if !by_user || tool.definition().always_asks {
             return Ok(CallResult::Denied {
                 reason: Some("Only the user can do this.".into()),
+            });
+        }
+        // The same click again, such as one sent twice. The caller lets one
+        // through at a time.
+        let ran = self
+            .read(move |store| store.read(|conn| activity::by_invocation(conn, id)))
+            .await?;
+        if ran.is_some() {
+            return Ok(CallResult::Denied {
+                reason: Some("This already ran.".into()),
             });
         }
         let call = ToolCall {

@@ -68,6 +68,7 @@ pub mod usage;
 pub mod web_search;
 mod window;
 
+pub use crate::core::commands::{CommandStart, RunCommand};
 pub use crate::core::conversation::MessageTool;
 pub use crate::core::find::{ChatMatches, ChatSearch};
 pub use crate::core::history::HistoryTool;

@@ -54,7 +54,7 @@ fn has_placeholder(code: &str) -> bool {
 
 /// Characters that don't show, look like a plain space, or change the order
 /// in which others show.
-fn is_hidden(c: char) -> bool {
+pub(super) fn is_hidden(c: char) -> bool {
     if matches!(c, ' ' | '\n' | '\t') {
         return false;
     }

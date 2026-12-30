@@ -1,5 +1,6 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
+pub mod commands;
 pub mod conversation;
 pub mod find;
 pub mod history;
@@ -285,6 +286,8 @@ pub struct Core {
     mail_ready: Arc<tokio::sync::Notify>,
     offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer, bool)>>,
     chats: Arc<ChatService>,
+    /// The commands the user runs in a terminal (D39).
+    commands: Arc<crate::commands::runs::Runs>,
     /// The MCP gateway every chat launch gets its tools through.
     pub(crate) mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
     device_secrets: Option<Arc<crate::DeviceSecrets>>,
@@ -865,6 +868,11 @@ impl Core {
         }
         let core = Arc::new_cyclic(|weak| Core {
             keeper: crate::code::Keeper::new(weak.clone()),
+            commands: crate::commands::runs::Runs::new(
+                store.clone(),
+                engine.clone(),
+                crate::commands::shell::Shell::of_the_user(&home),
+            ),
             store,
             engine,
             chats,
@@ -1389,9 +1397,10 @@ async move {
 
     /// Whether nothing works here now, so a restart interrupts nothing. A
     /// turn that waits for the user counts as working, and so does an open
-    /// sign-in, which a restart would end without a result.
+    /// sign-in, which a restart would end without a result, and a command
+    /// the user runs (D39).
     pub fn idle(&self) -> Result<bool, CoreError> {
-        if self.sign_in_open() {
+        if self.sign_in_open() || self.commands.any_running() {
             return Ok(false);
         }
         Ok(self.store.read(|conn| {
@@ -4687,10 +4696,10 @@ async move {
         self.keeper.set_up(project, None).await
     }
 
-    /// Ends every agent process. Call it when the app quits; turns that
+    /// Ends every agent process and every command of the user's. Call it when the app quits; turns that
     /// were running show as stopped at the next start.
     pub async fn shutdown(&self) {
-        self.chats.shutdown().await;
+        tokio::join!(self.chats.shutdown(), self.commands.shutdown());
         // Other devices then see this one leave at once instead of
         // after their connections time out.
         if let Some(mesh) = self.link.get() {

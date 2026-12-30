@@ -2031,6 +2031,17 @@ async fn a_click_runs_one_critical_call_and_is_logged_as_the_users() {
             }
         }
     );
+    // The same click again, also after a restart.
+    let again = Engine::new(s.store.clone(), ToolRegistry::new(), s.notifier.clone());
+    for engine in [&s.engine, &again] {
+        let r = engine
+            .invoke_clicked(id, run.clone(), s.call("terminal.run"))
+            .await
+            .unwrap();
+        assert!(matches!(r, CallResult::Denied { .. }));
+    }
+    assert_eq!(run.runs(), 1);
+    assert_eq!(s.entries().len(), 1);
     // No permission for the next one, and no tool anyone can call.
     let r = s
         .engine
