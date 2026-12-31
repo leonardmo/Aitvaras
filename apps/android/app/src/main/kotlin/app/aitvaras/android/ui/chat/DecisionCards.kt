@@ -67,13 +67,11 @@ import app.aitvaras.android.session.edit
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.ButtonKind
-import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.OptionList
 import app.aitvaras.android.ui.Sheet
-import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.WellField
@@ -82,13 +80,14 @@ import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.keepsSwipes
 import app.aitvaras.android.ui.rememberField
-import app.aitvaras.android.ui.typing
 import app.aitvaras.android.ui.settings.status
+import app.aitvaras.android.ui.typing
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.HandoverChoice
 import uniffi.aitvaras_viewmodels.HandoverView
+import uniffi.aitvaras_viewmodels.ProposalConnectView
 import uniffi.aitvaras_viewmodels.ProposalCredential
 import uniffi.aitvaras_viewmodels.ProposalFieldView
 import uniffi.aitvaras_viewmodels.ProposalServerView
@@ -336,6 +335,7 @@ internal fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView
         core.decideProposal(proposal.id, proposal.revision, approve, fields)
         credentials.clear()
     }
+    proposal.connects?.let { return ConnectCard(session, core, proposal, it, inputs, ::decide) }
     AskCard(
         R.drawable.sym_tune,
         // Declined, it is a line in the turn's details; accepted, it stays only while a server needs the user.
@@ -356,6 +356,58 @@ internal fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView
             }
         },
     )
+}
+
+/** The hosted server a proposal is about, when it is about nothing else and wasn't turned down: it gets the connect card. */
+internal val ProposalView.connects: ProposalConnectView? get() = changes.singleOrNull()?.connect.takeIf { status != "rejected" }
+
+/** What the card is called at each step (mcp-servers.md, "The connect card"). */
+internal fun ProposalView.connectTitle(name: String): String {
+    val server = servers.firstOrNull()
+    return when {
+        status == "pending" -> "Connect $name?"
+        server == null -> "Connecting $name…"
+        server.status == "enabled" -> "$name is connected"
+        server.keys.isNotEmpty() -> "$name needs a key"
+        server.needsSignIn && server.problem == null -> "Sign in to $name"
+        server.needsSignIn || server.status == "failed" -> "$name isn't connected"
+        else -> "Connecting $name…"
+    }
+}
+
+/** "Connect <service>": one card from the question to the connected server. */
+@Composable
+private fun ConnectCard(session: Session, core: RemoteCore, proposal: ProposalView, connect: ProposalConnectView, inputs: CardInputs, decide: (Boolean) -> Unit) {
+    val pending = proposal.status == "pending"
+    val server = proposal.servers.firstOrNull()
+    AskCard(
+        R.drawable.sym_language, proposal.connectTitle(connect.name), "${connect.scope}, on ${connect.location}",
+        if (proposal.waits) CardTone.NeedsYou else CardTone.Quiet,
+        if (pending) listOf(
+            CardButton("Not Now", ButtonKind.Secondary, needsReady = false) { decide(false) },
+            CardButton("Connect", ButtonKind.Primary) { decide(true) },
+        ) else emptyList(),
+        inputs,
+        body = when {
+            pending -> ({ Reached(connect, proposal.changes.first().warning) })
+            server != null -> ({ key(server.id, server.status) { ServerReview(session, core, proposal.id, server, alone = true) } })
+            else -> null
+        },
+    )
+}
+
+/** The whole address, wrapped rather than cut: it says who gets the data. */
+@Composable
+private fun Reached(connect: ProposalConnectView, warning: String?) = Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch)).background(T.Color.Surface.cardWell()).padding(T.Space.md),
+        verticalArrangement = Arrangement.spacedBy(T.Space.xs),
+    ) {
+        SelectionContainer { Text(connect.address, color = T.Color.Text.primary(), style = monoText()) }
+        if (connect.headers.isNotEmpty()) Text("Sent with every request:", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+        for (header in connect.headers) SelectionContainer { Text(header, color = T.Color.Text.primary(), style = monoText()) }
+    }
+    warning?.let { Box(Modifier.clip(RoundedCornerShape(T.Radius.smTouch))) { RiskLine(R.drawable.sym_gpp_maybe, it, "Careful: $it") } }
 }
 
 /** A change of a value reads as one thing: what it is, then old and new. */
@@ -381,7 +433,11 @@ private fun Changed(change: ProposalChangeView) = Column(verticalArrangement = A
 private const val MOST_TOOLS = 8
 
 @Composable
-private fun ServerReview(session: Session, core: RemoteCore, proposal: String, server: ProposalServerView) {
+private fun ServerReview(
+    session: Session, core: RemoteCore, proposal: String, server: ProposalServerView,
+    /** On the connect card, whose head already names it. */
+    alone: Boolean = false,
+) {
     // They outlive the card, for these tools as they are now: others never take them over.
     val marks = session.cardInputs(proposal, "${server.id} ${server.tools}").marks
     var choosing by remember { mutableStateOf<String?>(null) }
@@ -405,11 +461,12 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
     }
     fun submit(picks: List<ProposalToolChoice>?) = if (gate.takes()) run { core.reviewProposalServer(proposal, server.id, picks) } else Unit
     Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
-        Text(server.name, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.semibold))
+        if (!alone) Text(server.name, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.semibold))
         when {
             server.status == "enabled" -> {
-                QuietLine(R.drawable.sym_check_circle, "Server is on")
+                if (!alone) QuietLine(R.drawable.sym_check_circle, "Server is on")
                 if (server.hosted) Text(ToolMarks.counts(server.tools.map { it.mark }), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                if (server.hosted && server.tools.isNotEmpty()) Text(ToolMarks.names(server.tools.map { it.tool }), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
             // Hosted servers turn on by themselves once these are done.
             headers.isNotEmpty() -> {
@@ -458,7 +515,7 @@ private fun ServerReview(session: Session, core: RemoteCore, proposal: String, s
             }
         }
         // Until it is connected, also while something runs (mcp-servers.md, "Declining later").
-        if (server.status != "enabled") AitvarasButton("Reject", enabled = gate.armed) { if (gate.takes()) session.act { core.declineProposalServer(proposal, server.id) } }
+        if (server.status != "enabled") AitvarasButton(if (alone) "Not Now" else "Reject", enabled = gate.armed) { if (gate.takes()) session.act { core.declineProposalServer(proposal, server.id) } }
     }
     val tool = server.tools.firstOrNull { it.tool == choosing } ?: return
     Sheet(tool.tool, { choosing = null }) {
@@ -505,6 +562,12 @@ object ToolMarks {
         if (marks.isEmpty()) return "It has no tools."
         val counts = listOf(ToolMarkKind.READ, ToolMarkKind.CHANGE, ToolMarkKind.CRITICAL).mapNotNull { kind -> marks.count { it == kind }.takeIf { it > 0 }?.let { "$it ${title(kind)}" } }
         return "${marks.size} ${if (marks.size == 1) "tool" else "tools"}: ${counts.joinToString()}"
+    }
+
+    /** Tool names come from the server: a few, each on a short leash. */
+    fun names(tools: List<String>): String {
+        val shown = tools.take(8).joinToString { if (it.length > 40) it.take(40) + "…" else it }
+        return if (tools.size > 8) "$shown and ${tools.size - 8} more" else shown
     }
 
     fun risk(mark: ToolMarkKind) = when (mark) {

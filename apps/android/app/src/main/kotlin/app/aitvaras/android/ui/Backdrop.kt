@@ -30,6 +30,9 @@ enum class Backdrop(val id: String) {
 
     companion object {
         const val SETTING = "appearance.backdrop"
+
+        /** The backdrop made of two colors of the user's own. */
+        const val OWN = "custom"
         private const val CUSTOM = "appearance.backdropColors"
 
         fun of(settings: List<SettingRow>): Backdrop? {

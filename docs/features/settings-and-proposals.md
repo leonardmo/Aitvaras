@@ -237,7 +237,7 @@ is tracked in #123.
    asks again. After any other failure the key stays saved: Try Again uses it,
    and another one can be entered.
 4. **Connected:** the server turns on by itself, and the card says how many tools
-   it has and what they may do; on the Mac also what the first ones are called.
+   it has, what they may do and what the first ones are called.
    Each tool's mark follows the server's annotations, or the agent's proposal
    where that is stricter; the agent can't loosen one. A command never turns on
    by itself. The card stays until the user's next message; after that the

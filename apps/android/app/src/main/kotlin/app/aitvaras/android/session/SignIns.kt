@@ -1,12 +1,76 @@
 package app.aitvaras.android.session
 
 import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ApprovalCardView
+import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.LoginRow
 import uniffi.aitvaras_viewmodels.LoginStage
 import uniffi.aitvaras_viewmodels.SignInCli
+import uniffi.aitvaras_viewmodels.SignInState
 
 val LoginStage.ended get() = this != LoginStage.APPROVAL && this != LoginStage.STARTING && this != LoginStage.WAITING
+
+/** An account of a device, as its sign-ins name it. An agent's first account goes by the agent's own name or by none. */
+class SignInSpot(val cli: SignInCli, asked: String?) {
+    val account = asked ?: first(cli)
+
+    fun isSigned(login: LoginRow) = login.cli == cli && (login.account ?: first(cli)) == account
+
+    override fun equals(other: Any?) = other is SignInSpot && other.cli == cli && other.account == account
+    override fun hashCode() = 31 * cli.hashCode() + account.hashCode()
+
+    private companion object {
+        fun first(cli: SignInCli) = when (cli) {
+            SignInCli.CLAUDE_CODE -> "claude"
+            SignInCli.CODEX -> "codex"
+            SignInCli.GIT_HUB -> null
+        }
+    }
+}
+
+/**
+ * What went wrong outside the CLI's own sign-in: the device didn't answer, a code was refused. [login] is the sign-in it is
+ * about, or null when none could start; [after] is then the account's last one, since a newer one came through after all.
+ */
+data class SignInProblem(val text: String, val login: String? = null, val after: String? = null)
+
+/**
+ * What an account's row shows about signing in: the sign-in in progress, or why the last one didn't work. How older ones went
+ * is nobody's business (devices-and-sign-in.md, "Signing in an agent"); an older device still sends them.
+ */
+data class AccountSignIn(
+    val login: LoginRow? = null,
+    val problem: String? = null,
+    /** The device couldn't tell whether it is signed in, or read its models: Try Again asks its CLI again and starts no sign-in. */
+    val checksAgain: Boolean = false,
+) {
+    companion object {
+        /** [unchecked]: why the device couldn't tell its state. [unlisted]: why it couldn't read the account's models. */
+        fun of(spot: SignInSpot, state: SignInState, unchecked: String?, unlisted: String?, logins: List<LoginRow>, problem: SignInProblem?): AccountSignIn {
+            val own = logins.filter(spot::isSigned)
+            own.lastOrNull { !it.stage.ended }?.let { open -> return AccountSignIn(open, problem?.text.takeIf { problem?.login == open.id }) }
+            if (state == SignInState.SIGNED_IN) return AccountSignIn(problem = unlisted, checksAgain = unlisted != null)
+            if (unchecked != null) return AccountSignIn(problem = unchecked, checksAgain = true)
+            val last = own.lastOrNull()
+            val couldntStart = problem?.takeIf { it.login == null && (last == null || last.id == it.after) }?.text
+            return AccountSignIn(problem = couldntStart ?: last?.let(::failure))
+        }
+
+        /** Cancelled and finished ones have nothing left to say. */
+        private fun failure(login: LoginRow) = when (login.stage) {
+            LoginStage.FAILED -> login.message ?: "The sign-in didn't work."
+            LoginStage.EXPIRED -> login.message ?: "The sign-in took too long. Start it again."
+            else -> null
+        }
+    }
+}
+
+/** Where the button leads: the page for the code can be another site. */
+fun LoginRow.site(forCode: Boolean): String? {
+    val page = fallbackLink
+    return if (forCode && page != null) runCatching { java.net.URI(page).host }.getOrNull() else linkHost.takeIf { link != null }
+}
 
 /**
  * Sign-ins of a device's agents, started from this phone. The device's own
@@ -31,12 +95,56 @@ class SignIns(private val session: Session, private val device: PairedDevice) {
     /** Without a way back the page would lead nowhere: the card offers the code instead. */
     fun offersBrowser(login: LoginRow) = problem(login) == null || !login.acceptsCode
 
-    /** The first account of an agent has the agent's own name as its id; a sign-in leaves it out. */
-    fun isBusy(cli: SignInCli, account: String?) = busy(rows, cli, account)
+    /** What went wrong outside the CLI, and the sign-ins asked for that aren't in the list yet, by account. */
+    private val failures = mutableStateMapOf<SignInSpot, SignInProblem>()
+    private val starting = mutableStateMapOf<SignInSpot, Unit>()
 
-    fun start(cli: SignInCli, account: String?) = session.act {
-        val request = device.core.startLogin(cli, account)
-        cards[request.login] = request.card
+    fun isStarting(spot: SignInSpot) = spot in starting
+
+    fun of(spot: SignInSpot, state: SignInState, unchecked: String?, unlisted: String? = null) =
+        AccountSignIn.of(spot, state, unchecked, unlisted, rows, failures[spot])
+
+    fun start(spot: SignInSpot, account: String?) {
+        if (starting.put(spot, Unit) != null) return
+        failures.remove(spot)
+        val last = rows.lastOrNull(spot::isSigned)?.id
+        session.act {
+            try {
+                noting(spot, after = last) {
+                    val request = device.core.startLogin(spot.cli, account)
+                    cards[request.login] = request.card
+                }
+            } finally {
+                starting.remove(spot)
+            }
+        }
+    }
+
+    /** Adds the account, then signs it in, unless it is signed in already. Throws when it can't be added. */
+    suspend fun add(agent: ChatAgent, name: String) {
+        val before = device.details?.accounts.orEmpty().map { it.id }.toSet()
+        device.core.addAgent(agent, name)
+        session.act {
+            // Its row says whether it is signed in already.
+            repeat(100) {
+                val added = device.details?.accounts.orEmpty().firstOrNull { it.id !in before }
+                if (added != null && (added.state != SignInState.UNKNOWN || added.problem != null)) {
+                    val cli = if (agent == ChatAgent.CODEX) SignInCli.CODEX else SignInCli.CLAUDE_CODE
+                    if (added.state == SignInState.SIGNED_OUT) start(SignInSpot(cli, added.id), added.id)
+                    return@act
+                }
+                delay(100)
+            }
+        }
+    }
+
+    /** An error goes into the account's row, never into a dialog. */
+    private suspend fun noting(spot: SignInSpot, login: String? = null, after: String? = null, work: suspend () -> Unit) = try {
+        work()
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        failures[spot] = SignInProblem(error.words(), login, after)
     }
 
     /** Asks the device's CLIs again after a check that couldn't tell. */
@@ -69,20 +177,17 @@ class SignIns(private val session: Session, private val device: PairedDevice) {
         browse(link)
     }
 
-    fun paste(login: LoginRow, code: String) = session.act { device.core.pasteLoginCode(login.id, code.trim()) }
+    fun paste(spot: SignInSpot, login: LoginRow, code: String) {
+        failures.remove(spot)
+        session.act { noting(spot, login.id) { device.core.pasteLoginCode(login.id, code.trim()) } }
+    }
 
-    fun cancel(login: LoginRow) = session.act { device.core.cancelLogin(login.id) }
+    fun cancel(spot: SignInSpot, login: LoginRow) {
+        failures.remove(spot)
+        session.act { noting(spot, login.id) { device.core.cancelLogin(login.id) } }
+    }
 
     companion object {
-        fun busy(rows: List<LoginRow>, cli: SignInCli, account: String?): Boolean {
-            val first = when (cli) {
-                SignInCli.CLAUDE_CODE -> "claude"
-                SignInCli.CODEX -> "codex"
-                SignInCli.GIT_HUB -> null
-            }
-            return rows.any { it.cli == cli && !it.stage.ended && (it.account ?: first) == (account ?: first) }
-        }
-
         /** The other device sends the link, so only a web page opens, never another app's scheme. */
         fun isWebLink(link: String) = link.startsWith("https://")
     }

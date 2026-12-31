@@ -156,7 +156,7 @@ struct SettingsSidebar: View {
     }
 
     @ViewBuilder private var results: some View {
-        let hits = session.settings.search(query)
+        let hits = session.settings.search(query).filter { $0.page != .project || session.project(for: $0) != nil }
         if hits.isEmpty {
             Text("No settings match.")
                 .font(.system(size: AitvarasTokens.Text.footnote))
@@ -165,9 +165,10 @@ struct SettingsSidebar: View {
         }
         ForEach(Array(hits.enumerated()), id: \.offset) { _, hit in
             Button {
-                if hit.page == .project, let general = session.generalProjectId {
-                    // Each project has its own; General's page shows them all.
-                    session.select(.project(general))
+                if hit.page == .project, let project = session.project(for: hit) {
+                    session.select(.project(project.id))
+                } else if hit.page == .memory {
+                    session.select(.memory)
                 } else if session.settings.open(hit) == nil {
                     session.lastError = "\(hit.title) is on \(hit.place). Open it there."
                 }
@@ -178,7 +179,7 @@ struct SettingsSidebar: View {
                     Text(hit.title)
                         .font(.system(size: AitvarasTokens.Text.body))
                         .foregroundStyle(AitvarasTokens.Color.Text.primary)
-                    Text(hit.place)
+                    Text(session.place(of: hit))
                         .font(.system(size: AitvarasTokens.Text.footnote))
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 }

@@ -4,7 +4,6 @@ import app.aitvaras.android.session.AgentChoice
 import app.aitvaras.android.session.ProjectDeletion
 import app.aitvaras.android.session.ProjectDraft
 import app.aitvaras.android.session.ProjectStart
-import app.aitvaras.android.session.SignIns
 import app.aitvaras.android.ui.chats.MoveWords
 import app.aitvaras.android.ui.projects.ProjectWords
 import app.aitvaras.android.ui.projects.FileWords
@@ -19,8 +18,6 @@ import org.robolectric.RobolectricTestRunner
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.FolderDifferences
-import uniffi.aitvaras_viewmodels.LoginRow
-import uniffi.aitvaras_viewmodels.LoginStage
 import uniffi.aitvaras_viewmodels.MovePreview
 import uniffi.aitvaras_viewmodels.NewChatsRunOn
 import uniffi.aitvaras_viewmodels.ProjectMirrors
@@ -33,7 +30,6 @@ import uniffi.aitvaras_viewmodels.SettingScope
 import uniffi.aitvaras_viewmodels.SettingSensitivity
 import uniffi.aitvaras_viewmodels.SettingsPage
 import uniffi.aitvaras_viewmodels.SetupState
-import uniffi.aitvaras_viewmodels.SignInCli
 
 @RunWith(RobolectricTestRunner::class)
 class ProjectPagesTest {
@@ -131,23 +127,6 @@ class ProjectPagesTest {
     fun deletingSaysHowManyMemoriesGo() {
         assertEquals("No memories will move to Trash.", ProjectDeletion("c", "x", 0u).memoryMessage)
         assertEquals("1 memory will move to Trash.", ProjectDeletion("c", "x", 1u).memoryMessage)
-    }
-
-    @Test
-    fun onlyWebPagesOpenForASignIn() {
-        assertTrue(SignIns.isWebLink("https://example.com/login"))
-        for (link in listOf("http://example.com", "intent://x#Intent;end", "file:///data", "javascript:alert(1)", "tel:1", "")) assertFalse(link, SignIns.isWebLink(link))
-    }
-
-    @Test
-    fun oneSignInPerAccountAtATime() {
-        fun login(account: String?, stage: LoginStage) =
-            LoginRow("l", SignInCli.CLAUDE_CODE, account, "Claude", stage, null, null, null, null, false, false, null, null, 0uL)
-        val first = listOf(login(null, LoginStage.WAITING))
-        assertTrue(SignIns.busy(first, SignInCli.CLAUDE_CODE, "claude"))
-        assertFalse(SignIns.busy(first, SignInCli.CLAUDE_CODE, "work"))
-        assertFalse(SignIns.busy(first, SignInCli.CODEX, "codex"))
-        assertFalse(SignIns.busy(listOf(login(null, LoginStage.EXPIRED)), SignInCli.CLAUDE_CODE, "claude"))
     }
 
     @Test

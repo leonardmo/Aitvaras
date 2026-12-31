@@ -30,9 +30,8 @@ Settings under "All devices", since a server is set up once for all of them.
   server… is there for the rest.
 - **A server's tools on a card**, however many: first one line with how many there
   are and what they may do ("312 tools: 200 Read, 100 Change, 12 Critical"; a kind
-  without tools is left out). A connected server on the Mac adds the first eight
-  names; Android's proposal card has the line alone until it gets the connect card
-  (#534). A command's tools, each with
+  without tools is left out). A connected server adds the first eight
+  names. A command's tools, each with
   its choice, are listed up to eight. More are folded: "Show all 312 tools" opens
   a list that scrolls inside the card, and "Show less" closes it.
 - **A failed try** always says why, in one plain sentence with
@@ -47,12 +46,15 @@ Settings under "All devices", since a server is set up once for all of them.
     with the saved key. Where a key can be entered, **Use Another Key** (or
     **Enter a Key** if none is saved) before it opens the field in place, and
     Connect replaces Try Again.
-  - Android shows the same sentences, fields and buttons in the proposal's card.
-    It can't start a browser sign-in there: that belongs to the device the chat
+  - Android shows the same cards, sentences, fields and buttons.
+    It can't start a browser sign-in: that belongs to the device the chat
     runs on. If that sign-in couldn't start, every other device shows why, with
     Try Again.
   - **A command** that couldn't be checked looks the same: the sentence with its
     symbol, and Try Again.
+- **On a phone** Settings adds, switches and removes servers, but doesn't connect to
+  them: a phone runs no chats, so a sign-in or key there would serve nothing. The page
+  says that each device that runs chats connects by itself, and where to sign in.
 - **A project's own list** (`ListedServersCard`): the names, where they come from,
   Not Now and Review. Review puts one card per server in the chat.
 - Agents add servers through a proposal card (`transcript-and-cards.md`).

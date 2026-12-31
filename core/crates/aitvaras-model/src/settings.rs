@@ -617,7 +617,7 @@ pub const REGISTRY: &[SettingDef] = &[
         id: id::APPEARANCE_BACKDROP,
         name: "Sidebar color",
         hint: "",
-        search: &["background", "colors", "gradient"],
+        search: &["backdrop", "background", "colors", "gradient"],
         value: ValueType::Choice(BACKDROPS),
         default: DefaultValue::Text("dusk"),
         place: LOOK,

@@ -16,6 +16,8 @@ object SettingValues {
 
     fun quoted(value: String): String = JSONObject.quote(value)
 
+    fun array(values: List<String>): String = JSONArray(values).toString()
+
     /** How a choice reads. */
     fun title(choice: String) = when (choice) {
         "claude" -> "Claude Code"

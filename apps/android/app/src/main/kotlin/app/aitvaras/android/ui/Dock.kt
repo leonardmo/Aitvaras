@@ -1,6 +1,5 @@
 package app.aitvaras.android.ui
 
-import uniffi.aitvaras_viewmodels.ChatState
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.annotation.DrawableRes
@@ -84,6 +83,8 @@ import app.aitvaras.android.ui.chat.runs
 import app.aitvaras.tokens.AitvarasMotion
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlin.math.roundToInt
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatState
 
 /** What the one piece of glass at the bottom is right now (android.md, "Shape"). */
 sealed interface DockFace {
@@ -93,10 +94,10 @@ sealed interface DockFace {
     data object None : DockFace
     data class Write(val chat: OpenChat) : DockFace
 
-    /** In place of the composer: a copy, or an archived or moving chat. */
+    /** In place of the composer: a copy, an archived or moving chat, or one whose device lost its last agent. */
     data class Instead(val chat: OpenChat, val why: Why) : DockFace {
         /** Kept with the face: while it fades out, the chat has changed already. */
-        enum class Why { Copy, Archived, Moving }
+        enum class Why { Copy, Archived, Moving, NoAgent }
     }
     data class Start(val chat: NewChat) : DockFace
 
@@ -113,6 +114,7 @@ sealed interface DockFace {
                 chat != null && chat.device == null -> Instead(chat, Instead.Why.Copy)
                 chat?.summary?.archived == true -> Instead(chat, Instead.Why.Archived)
                 chat?.summary?.state == ChatState.MOVING -> Instead(chat, Instead.Why.Moving)
+                chat?.summary?.let { it.agent != ChatAgent.PI } == true && chat.device?.needsAgent == true -> Instead(chat, Instead.Why.NoAgent)
                 chat != null -> Write(chat)
                 start != null -> Start(start)
                 session.projectActions.page != null || session.settingsPage != null -> None

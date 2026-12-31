@@ -97,6 +97,22 @@ final class ProjectDraft {
 
 /// Projects, their folders and their page (projects.md).
 extension AppSession {
+    /// The project whose page has the setting a search found. Each has its
+    /// own; General's page shows them all but the builds, which only a
+    /// project with a repository has.
+    func project(for hit: SettingsSearchHit) -> ProjectRow? {
+        Self.isBuilds(hit)
+            ? projects.rows.first { $0.storage == .git } : projects.rows.first(where: \.isGeneral)
+    }
+
+    /// Where a hit is; a builds hit names the project it opens.
+    func place(of hit: SettingsSearchHit) -> String {
+        guard Self.isBuilds(hit), let project = project(for: hit) else { return hit.place }
+        return "\(project.name) › Builds"
+    }
+
+    private static func isBuilds(_ hit: SettingsSearchHit) -> Bool { hit.settingId == "project.setup.command" }
+
     /// New Project…: the project page, empty. What was typed before stays.
     func startNewProject() {
         if projectDraft == nil { projectDraft = ProjectDraft() }
@@ -203,7 +219,7 @@ extension AppSession {
         if case .oneDevice(let id) = row.storage {
             let place = place(ofDevice: id)
             guard let other = place.deviceId else { return row.folder == nil }
-            return device(other)?.isOnline == true && device(other)?.folder(for: project) == nil
+            return device(other)?.takesChats == true && device(other)?.folder(for: project) == nil
         }
         return row.folder == nil && !devices.contains { $0.folder(for: project) != nil }
     }

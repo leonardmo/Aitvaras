@@ -35,6 +35,9 @@ class ProjectDraft(device: String?) {
     var mirrors by mutableStateOf<ProjectMirrors>(ProjectMirrors.AllDevices)
     var creating by mutableStateOf(false)
 
+    /** MCP servers the user switched here; the others follow their own "All projects". */
+    var servers by mutableStateOf<Map<String, Boolean>>(emptyMap())
+
     /** Git for a folder that is a repository, until the user picks. */
     val files get() = storage ?: if (repositories.isEmpty()) ProjectStorage.LinkedFolder else ProjectStorage.Git
 
