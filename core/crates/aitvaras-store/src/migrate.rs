@@ -203,6 +203,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0051_github_posts",
         include_str!("../migrations/0051_github_posts.sql"),
     ),
+    (
+        "0052_worktree_setup",
+        include_str!("../migrations/0052_worktree_setup.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

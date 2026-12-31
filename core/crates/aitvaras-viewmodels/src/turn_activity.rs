@@ -1192,7 +1192,9 @@ fn kind(tool: &str) -> ActivityKind {
         return ActivityKind::Terminal;
     }
     match tool.to_ascii_lowercase().as_str() {
-        "bash" | "shell" | "bashoutput" | "killshell" => ActivityKind::Terminal,
+        "bash" | "shell" | "bashoutput" | "killshell" | aitvaras_chat::plain::SETUP_TOOL => {
+            ActivityKind::Terminal
+        }
         "read" | "notebookread" => ActivityKind::Read,
         "grep" | "glob" | "ls" | "toolsearch" => ActivityKind::Search,
         "edit" | "multiedit" | "write" | "notebookedit" => ActivityKind::Edit,

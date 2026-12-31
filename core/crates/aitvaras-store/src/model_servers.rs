@@ -2,11 +2,11 @@
 //! "Model access"). What they answer isn't stored: it is read when it's
 //! needed.
 
+use aitvaras_model::hides;
 use aitvaras_model::model_server::ServerAddress;
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use crate::proposals::hides;
 use crate::{Change, StoreError, WriteCtx};
 
 /// The longest server name, in characters.

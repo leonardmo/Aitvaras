@@ -109,6 +109,10 @@ const APPLY_PATCH_FLAG: &str = "--codex-run-as-apply-patch";
 /// look at `TMPDIR`, and its own `/tmp/zsh` is outside the sandbox.
 const ZSH_TEMP: &str = "TMPPREFIX";
 
+/// Options every Java program reads at its start. Java looks at neither the
+/// proxy variables nor, on macOS, at `TMPDIR`.
+const JAVA_OPTIONS: &str = "JAVA_TOOL_OPTIONS";
+
 /// Variables the sandbox sets itself; the launch's own values are dropped.
 const SANDBOX_ENV: &[&str] = &[
     "TMPDIR",
@@ -235,6 +239,7 @@ impl Prepared {
                     env.push((key.to_owned(), "localhost,127.0.0.1,::1".to_owned()));
                 }
             }
+            set_java(&mut env, &temp_dir, proxy.as_ref().map(Proxy::port));
             if let (Some(pi), Some(gate)) = (&spec.pi, &gate) {
                 let gate = gate.path().canonicalize().map_err(TransportError::Spawn)?;
                 let port = proxy.as_ref().map(Proxy::port);
@@ -295,6 +300,27 @@ fn temp_folder(prefix: &str) -> Result<tempfile::TempDir, TransportError> {
         .prefix(prefix)
         .tempdir()
         .map_err(TransportError::Spawn)
+}
+
+/// Points Java programs (Gradle, Maven, sbt) at the launch's temp folder and
+/// proxy, after any options the launch has already: the last one counts.
+fn set_java(env: &mut Vec<(String, String)>, temp: &Path, proxy: Option<u16>) {
+    let mut options: Vec<String> = Vec::new();
+    if let Some(at) = env.iter().position(|(key, _)| key == JAVA_OPTIONS) {
+        options.push(env.remove(at).1);
+    }
+    let temp = temp.display().to_string();
+    // Java splits the variable at spaces, except between quotes.
+    if !temp.contains('"') {
+        options.push(format!("\"-Djava.io.tmpdir={temp}\""));
+    }
+    if let Some(port) = proxy {
+        for scheme in ["http", "https"] {
+            options.push(format!("-D{scheme}.proxyHost=127.0.0.1"));
+            options.push(format!("-D{scheme}.proxyPort={port}"));
+        }
+    }
+    env.push((JAVA_OPTIONS.to_owned(), options.join(" ")));
 }
 
 fn set_temp(env: &mut Vec<(String, String)>, dir: &Path) {

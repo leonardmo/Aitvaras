@@ -100,13 +100,14 @@ Every agent process starts through one place (`ProcessSpec` in
   reviewer (D33) watches writes there; with Pi, which has none, a command that
   isn't a known read or on the project's list asks.
 - **Package caches** (D31): cargo, npm, pnpm, Yarn, pip, uv, Go, Bundler,
-  Gradle and Homebrew keep theirs in `<state>/caches/<project>`, set through
-  their variables (`sandbox::CACHE_ENV`), and reach their registries
+  Gradle, the Android plugin and Homebrew keep theirs in
+  `<state>/caches/<project>`, set through their variables (`sandbox::CACHE_ENV`), and reach their registries
   (`REGISTRY_HOSTS`). Caches no agent used for 30 days are deleted at the
   next start. Lockdown and one-shot runs get neither.
 - **Per launch:** a temp folder (`TMPDIR`, `TMP`, `TEMP`,
   `CLAUDE_CODE_TMPDIR` and, for zsh's here-documents, `TMPPREFIX` point at it) and a `CONNECT` proxy on loopback
-  (`HTTPS_PROXY` and friends point at it). Both end with the process. The
+  (`HTTPS_PROXY` and friends point at it; for Java both are in
+  `JAVA_TOOL_OPTIONS`). Both end with the process. The
   launch's own values for these variables are dropped.
 - **macOS:** `/usr/bin/sandbox-exec` with a closed-by-default Seatbelt
   profile (based on Codex's); paths go in as parameters, never as profile
