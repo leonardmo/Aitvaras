@@ -30,6 +30,12 @@ Notable changes per release. The format follows
   other devices wait up to two minutes before they notify you about a chat, and stay
   quiet if you react.
 
+### Changed
+
+- **A message sent while the agent works** waits above the composer and goes out
+  when the turn is done. Two buttons on it send it in between, or interrupt the
+  agent. Before, it went into the running turn at once.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

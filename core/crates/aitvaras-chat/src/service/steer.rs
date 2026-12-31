@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use aitvaras_agents::{Agent, AttachmentRef, Feature, InputId, TurnInput};
 use aitvaras_model::ChatId;
-use aitvaras_store::chats::ChatRecord;
+use aitvaras_store::chats::{self, ChatRecord};
+use aitvaras_store::turns;
 use tokio::sync::OwnedMutexGuard;
 use uuid::Uuid;
 
@@ -62,8 +63,64 @@ impl ChatService {
 
     /// Whether the running turn takes this message. A command needs a turn of
     /// its own.
-    pub(super) fn takes(&self, record: &ChatRecord, text: &str) -> bool {
+    pub fn takes(&self, record: &ChatRecord, text: &str) -> bool {
         self.takes_messages(record) && !text.trim_start().starts_with('/')
+    }
+
+    /// "Send in between": the running turn gets a message that waits for its
+    /// end. Nothing happens when the turn is over or being stopped by now: the
+    /// message goes out next, or waits in the paused queue.
+    pub async fn send_queued_into_turn(
+        self: &Arc<Self>,
+        chat: ChatId,
+        id: Uuid,
+    ) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        let queue = self.queue(chat).await?;
+        let Some(queued) = queue.into_iter().find(|queued| queued.id == id) else {
+            return Ok(());
+        };
+        if queued.held {
+            return Err(ChatError::Invalid(
+                "Finish editing the message first.".into(),
+            ));
+        }
+        if !record.status.is_active() {
+            return Ok(());
+        }
+        if !self.takes(&record, &queued.text) {
+            return Err(ChatError::Invalid(
+                "The agent can't take this message now. It goes out when the turn is done.".into(),
+            ));
+        }
+        let session = lock(&self.sessions).get(&chat).cloned();
+        self.store
+            .write(move |ctx| {
+                super::flow::queue_is_mutable(ctx, chat)?;
+                // Stop says so before it writes its pause, and the chat still
+                // counts as active until the CLI has stopped. A turn that
+                // Continue began while the chat is paused isn't meant.
+                if session.is_some_and(|session| lock(&session.pulse).outage.stopped) {
+                    return Ok(());
+                }
+                // In the write: a stopped turn has let go of its messages,
+                // and none goes into a later one by itself.
+                let now = chats::get(ctx.conn(), chat)?;
+                if !now.is_some_and(|record| record.status.is_active()) {
+                    return Ok(());
+                }
+                if turns::join_turn(ctx, chat, id)?
+                    && (turns::queue_paused(ctx.conn(), chat)?
+                        || chats::get(ctx.conn(), chat)?.is_some_and(|r| r.automation_paused))
+                {
+                    // The user's own message lets the chat go on, as any other.
+                    turns::pause_automation(ctx, chat, false)?;
+                }
+                Ok(())
+            })
+            .await?;
+        self.kick_queue(chat);
+        Ok(())
     }
 
     /// Gives the running turn the messages that wait for it, in order. What

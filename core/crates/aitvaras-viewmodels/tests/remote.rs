@@ -5273,11 +5273,12 @@ async fn looking_for_devices_brings_the_news_of_a_connection_that_died() {
     .await;
 }
 
-/// From another device a message goes into the running turn like one typed
-/// here; "Send after this turn" waits, also when it was kept offline.
+/// From another device a message waits for the turn's end like one typed
+/// here, and "Send in between" gives it to the agent. Also when it was kept
+/// offline.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_message_from_another_device_goes_into_the_running_turn() {
-    use aitvaras_viewmodels::{SendTiming, TranscriptItem};
+async fn a_message_from_another_device_waits_and_goes_in_between() {
+    use aitvaras_viewmodels::{TranscriptItem, TurnAction};
 
     let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
@@ -5292,16 +5293,18 @@ async fn a_message_from_another_device_goes_into_the_running_turn() {
     eventually("the first message", || agent.sent().len() == 1).await;
     let mirror = TranscriptMirror::new();
     let _sub = remote.subscribe_transcript(&chat, TAIL, mirror.clone());
+    remote.send_message(&chat, "later").await.unwrap();
+    remote.send_message(&chat, "now").await.unwrap();
+    let queue = || mirror.window().live.unwrap().queue;
     mirror
         .deliveries
-        .until(|| mirror.window().live.is_some_and(|l| l.takes_messages))
+        .until(|| mirror.window().live.is_some() && queue().len() == 2)
         .await;
-
-    remote
-        .send_message_at(&chat, "later", &[], SendTiming::AfterTurn)
-        .await
-        .unwrap();
-    remote.send_message(&chat, "now").await.unwrap();
+    assert!(queue().iter().all(|q| q.fits_turn && !q.into_turn));
+    assert!(agent.steered().is_empty(), "nobody has them");
+    let id = queue()[1].id.clone();
+    let action = TurnAction::SendQueuedIntoTurn { id };
+    remote.turn_action(&chat, action).await.unwrap();
     let texts = || {
         let live = mirror.window().live.unwrap();
         live.queue
@@ -5323,23 +5326,21 @@ async fn a_message_from_another_device_goes_into_the_running_turn() {
         .await;
     assert_eq!(texts(), waiting[1..]);
 
-    // Kept here while the server is away, the choice travels along.
+    // Kept here while the server is away, they wait there too.
     net.set_online(device(1), false);
     let contact = remote.list_folder(None, false).await;
     assert!(matches!(contact, Err(CoreError::Unreachable { .. })));
-    remote
-        .send_message_at(&chat, "kept later", &[], SendTiming::AfterTurn)
-        .await
-        .unwrap();
-    remote.send_message(&chat, "kept now").await.unwrap();
+    remote.send_message(&chat, "kept").await.unwrap();
     net.set_online(device(1), true);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while let Err(CoreError::Unreachable { .. }) = remote.list_folder(None, false).await {
         assert!(tokio::time::Instant::now() < deadline, "the server is back");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    eventually("the kept message", || agent.steered().len() == 1).await;
-    assert_eq!(agent.steered()[0].1, "kept now");
+    mirror
+        .deliveries
+        .until(|| texts().last() == Some(&("kept".to_owned(), false)) && queue()[1].fits_turn)
+        .await;
     let queue = server
         .core
         .store()
@@ -5349,10 +5350,8 @@ async fn a_message_from_another_device_goes_into_the_running_turn() {
         .iter()
         .map(|q| (q.text.as_str(), q.into_turn))
         .collect();
-    assert_eq!(
-        queue,
-        [("kept now", true), ("later", false), ("kept later", false)]
-    );
+    assert_eq!(queue, [("later", false), ("kept", false)]);
+    assert!(agent.steered().is_empty());
     assert_eq!(agent.sent(), ["Hello"], "no turn of its own");
 }
 

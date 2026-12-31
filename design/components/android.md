@@ -30,7 +30,6 @@ and then it has an issue.
 | Button labels | `fontWeight.medium` | `fontWeight.semibold` | At arm's length and in sunlight, and a plain button has nothing but its label. |
 | State dots | `icon.badge` (9), chat glyphs `icon.badgeSm` (7) | `icon.badgeTouch` (11), chat glyphs too | A phone is glanced at. One size, because its rows have the room. |
 | Marks in the step list | `icon.stepMark` (12) | `icon.stepMarkTouch` (16) | The rows' text is larger, and the check has to stay readable. |
-| The other ways to send while a turn runs | an arrow beside Send, a right-click, ⌥Return | holding Send | The dock's one round button has no room beside it. |
 | Text | `text.*`, `chat.size` | `textTouch.*`, `chat.sizeTouch`, in sp | Read from the hand, and it grows with the system's font size. |
 | Rows and controls | `layout.rowHeight`, `control.height.*` | `layout.rowHeightTouch`, `control.touch` | A finger needs 48 dp. |
 | A failed start | a small window with Quit and Try Again | a page with Try Again | An app is left with Home or Back on a phone; no app there has a Quit button. |
@@ -107,7 +106,6 @@ answers or sends anything.
 | Long press | a chat, a project | opens its menu | a chat's: a tap on the name in its header; a project's: TalkBack's action |
 | Long press, then drag | a project's name | puts the project in another place | the entries for it in the project's menu |
 | Long press | text | selects it, as everywhere on Android | |
-| Long press | Send during a turn | the other ways to send | TalkBack's action |
 | Long press | a place in the dock | shows its name | the title of the place |
 
 **Swiping right in a chat** drives `phone.openChat` with the finger, exactly as
@@ -301,8 +299,8 @@ The one entry for everything the user wants done.
 
 - **One line until the user types:** attach, the text, the mini usage capsule,
   the mode as an icon, Send. In a running chat Send is Stop until there is text.
-  Holding Send then offers "Send after this turn" and "Stop and send"
-  (`composer.md`, "Sending during a turn").
+  A message sent then waits above the field (`composer.md`, "Sending during a
+  turn").
 - **While typing** it grows upward: the text on top, and the model joins the row
   below. Send turns Dusk once there is something to send.
 - **The model or the mode opens one sheet** with everything the chat is set to:

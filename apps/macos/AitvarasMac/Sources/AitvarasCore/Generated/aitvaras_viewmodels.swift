@@ -14558,6 +14558,11 @@ public struct QueuedMessage: Equatable, Hashable {
      * For the running turn: the agent gets it at its next step.
      */
     public var intoTurn: Bool
+    /**
+     * The running turn can take it: "Send in between". Not once it is
+     * `into_turn`.
+     */
+    public var fitsTurn: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -14576,13 +14581,18 @@ public struct QueuedMessage: Equatable, Hashable {
          */undelivered: Bool = false, 
         /**
          * For the running turn: the agent gets it at its next step.
-         */intoTurn: Bool = false) {
+         */intoTurn: Bool = false, 
+        /**
+         * The running turn can take it: "Send in between". Not once it is
+         * `into_turn`.
+         */fitsTurn: Bool = false) {
         self.id = id
         self.text = text
         self.held = held
         self.waitingOn = waitingOn
         self.undelivered = undelivered
         self.intoTurn = intoTurn
+        self.fitsTurn = fitsTurn
     }
 
     
@@ -14606,7 +14616,8 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
                 held: FfiConverterBool.read(from: &buf), 
                 waitingOn: FfiConverterOptionString.read(from: &buf), 
                 undelivered: FfiConverterBool.read(from: &buf), 
-                intoTurn: FfiConverterBool.read(from: &buf)
+                intoTurn: FfiConverterBool.read(from: &buf), 
+                fitsTurn: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -14617,6 +14628,7 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.waitingOn, into: &buf)
         FfiConverterBool.write(value.undelivered, into: &buf)
         FfiConverterBool.write(value.intoTurn, into: &buf)
+        FfiConverterBool.write(value.fitsTurn, into: &buf)
     }
 }
 
@@ -16280,16 +16292,12 @@ public struct TranscriptLive: Equatable, Hashable {
      */
     public var proposals: [ProposalView]
     /**
-     * The queue waits for the user (a turn stopped or failed): their next
-     * message, Send now, Continue or Retry resumes it.
+     * The queue waits for the user (a turn stopped or failed), also while a
+     * turn runs that the agent started, or Continue after the user's Stop:
+     * their next message or "Send now" resumes it.
      */
     public var queuePaused: Bool
     public var automationPaused: Bool
-    /**
-     * The running turn takes a message without stopping. An older peer says
-     * no: there it waits for the turn's end.
-     */
-    public var takesMessages: Bool
     /**
      * What the stopped row offers, while there is one.
      */
@@ -16340,13 +16348,10 @@ public struct TranscriptLive: Equatable, Hashable {
          * They wait independently of the running turn.
          */proposals: [ProposalView] = [], 
         /**
-         * The queue waits for the user (a turn stopped or failed): their next
-         * message, Send now, Continue or Retry resumes it.
+         * The queue waits for the user (a turn stopped or failed), also while a
+         * turn runs that the agent started, or Continue after the user's Stop:
+         * their next message or "Send now" resumes it.
          */queuePaused: Bool = false, automationPaused: Bool = false, 
-        /**
-         * The running turn takes a message without stopping. An older peer says
-         * no: there it waits for the turn's end.
-         */takesMessages: Bool = false, 
         /**
          * What the stopped row offers, while there is one.
          */stop: StopActions?, 
@@ -16380,7 +16385,6 @@ public struct TranscriptLive: Equatable, Hashable {
         self.proposals = proposals
         self.queuePaused = queuePaused
         self.automationPaused = automationPaused
-        self.takesMessages = takesMessages
         self.stop = stop
         self.nextWakeupMs = nextWakeupMs
         self.reviewing = reviewing
@@ -16413,7 +16417,6 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
                 proposals: FfiConverterSequenceTypeProposalView.read(from: &buf), 
                 queuePaused: FfiConverterBool.read(from: &buf), 
                 automationPaused: FfiConverterBool.read(from: &buf), 
-                takesMessages: FfiConverterBool.read(from: &buf), 
                 stop: FfiConverterOptionTypeStopActions.read(from: &buf), 
                 nextWakeupMs: FfiConverterOptionUInt64.read(from: &buf), 
                 reviewing: FfiConverterSequenceTypeToolReviewView.read(from: &buf), 
@@ -16432,7 +16435,6 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         FfiConverterSequenceTypeProposalView.write(value.proposals, into: &buf)
         FfiConverterBool.write(value.queuePaused, into: &buf)
         FfiConverterBool.write(value.automationPaused, into: &buf)
-        FfiConverterBool.write(value.takesMessages, into: &buf)
         FfiConverterOptionTypeStopActions.write(value.stop, into: &buf)
         FfiConverterOptionUInt64.write(value.nextWakeupMs, into: &buf)
         FfiConverterSequenceTypeToolReviewView.write(value.reviewing, into: &buf)
@@ -24232,15 +24234,17 @@ public enum SendTiming: Equatable, Hashable {
     
     /**
      * The agent gets it at its next step, without stopping. One that can't
-     * gets it after the turn.
+     * gets it after the turn. The default only on the wire, where it is
+     * left out; the apps send [`SendTiming::AfterTurn`].
      */
     case intoTurn
     /**
-     * "Send after this turn".
+     * Waits for the turn's end, as every message does unless the user
+     * chooses otherwise.
      */
     case afterTurn
     /**
-     * "Stop and send". Kept for a device that is offline, it stops nothing
+     * The turn stops for it. Kept for a device that is offline, it stops nothing
      * once it arrives.
      */
     case stopTurn
@@ -26757,6 +26761,11 @@ public enum TurnAction: Equatable, Hashable {
      */
     case stopServer(id: UInt64
     )
+    /**
+     * Gives this message to the running turn, without stopping it.
+     */
+    case sendQueuedIntoTurn(id: String
+    )
 
 
 
@@ -26816,6 +26825,9 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
         )
         
         case 14: return .stopServer(id: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 15: return .sendQueuedIntoTurn(id: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -26894,6 +26906,11 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
         case let .stopServer(id):
             writeInt(&buf, Int32(14))
             FfiConverterUInt64.write(id, into: &buf)
+            
+        
+        case let .sendQueuedIntoTurn(id):
+            writeInt(&buf, Int32(15))
+            FfiConverterString.write(id, into: &buf)
             
         }
     }

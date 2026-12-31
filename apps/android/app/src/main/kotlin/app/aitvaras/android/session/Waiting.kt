@@ -1,89 +1,35 @@
 package app.aitvaras.android.session
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CoroutineScope
-import uniffi.aitvaras_ffi.CardDeskInterface
-import uniffi.aitvaras_viewmodels.SubchatRow
-import uniffi.aitvaras_viewmodels.WaitingCard as CoreCard
-import uniffi.aitvaras_viewmodels.WaitingPlace
-import uniffi.aitvaras_viewmodels.WaitingShown
-import uniffi.aitvaras_viewmodels.WaitingView
+import uniffi.aitvaras_viewmodels.HandoverCardView
+import uniffi.aitvaras_viewmodels.QueuedMessage
+import uniffi.aitvaras_viewmodels.TurnAction
 
-/**
- * Cards of other chats over the open one (transcript-and-cards.md, "From any chat"). The core decides which one is on top and
- * which answers count. Used on the main thread only.
- */
-class Waiting(main: CoroutineScope, cards: () -> CardDeskInterface) {
-    private val desk by lazy(cards)
+/** How a waiting message goes out before its time (composer.md, "Sending during a turn"). */
+enum class WaitingWay(val title: String) {
+    InBetween("Send in between"), Interrupt("Interrupt now"), Now("Send now");
 
-    /** Every chat with a card, on each device. */
-    val chats = Subchats(null, main)
-    var view by mutableStateOf(NOTHING)
-        private set
-
-    /** The card just went: a tap still meant for it must not reach the chat behind, where Allow may be in the same place. */
-    var rests by mutableStateOf(false)
-        private set
-
-    fun rested() {
-        rests = false
-    }
-
-    private fun show(now: WaitingView) {
-        if (view.shown != null && now.shown == null) rests = true
-        view = now
-    }
-
-    /** What the cards come from, the open chat, and how many devices wait for a yes that the user can give here. */
-    data class Source(val places: List<WaitingPlace>, val open: String?, val devices: Int = 0)
-
-    fun update(source: Source) {
-        // Nothing waits and nothing did.
-        if (view == NOTHING && source.devices == 0 && source.places.all { it.chats.isEmpty() && it.approvals.isEmpty() }) return
-        show(desk.update(source.places, source.open, source.devices.toUInt()))
-    }
-
-    fun look() {
-        show(desk.view())
-    }
-
-    fun open() {
-        show(desk.open())
-    }
-
-    fun close() {
-        if (view.shown != null) show(desk.putAway())
-    }
-
-    fun next() {
-        show(desk.next())
-    }
-
-    /** Whether an answer to the card that appeared as [turn] counts. */
-    fun takes(turn: ULong): Boolean = desk.answer(turn).also { look() }
-
-    companion object {
-        private val NOTHING = WaitingView(null, 0u, null)
-    }
+    fun action(id: String): TurnAction = if (this == InBetween) TurnAction.SendQueuedIntoTurn(id) else TurnAction.SendQueuedNow(id)
 }
 
-/** A copy has no cards of its own, so those of its chat count. */
-val Session.waitingSource
-    get() = Waiting.Source(
-        devices.map { WaitingPlace(it.id, it.row.name, it.isCurrent, waiting.chats.rows(it), it.waitingCards.map { card -> card.id }) },
-        chat?.takeIf { it.device != null }?.id,
-        devicesToLetIn.size + accessAsks.size,
-    )
+/**
+ * What a waiting message says. [paused]: the queue doesn't go out by itself, also after a turn
+ * that runs. [card]: the handover card that is up; everything waits for its answer. The cases are in design/turns.json, "waiting".
+ */
+fun QueuedMessage.note(working: Boolean, paused: Boolean = false, card: HandoverCardView? = null, archived: Boolean = false): String? = when {
+    undelivered -> "Not delivered: the project was deleted"
+    waitingOn != null -> if (archived) "Queued until you unarchive this chat" else "Queued, delivers when $waitingOn is online"
+    held -> "Editing"
+    working && card != null -> if (card.summarizing) "Sends when the summary is written" else "Waits for your answer"
+    intoTurn -> "Waiting for the agent's next step"
+    !working -> null
+    paused -> "Paused until you send it"
+    else -> "Sends when the turn is done"
+}
 
-/** The card on top, as the parent of a subchat shows it. Null once its device is gone. */
-fun Session.card(shown: WaitingShown): SubchatCard? {
-    val device = devices.firstOrNull { it.id == shown.device } ?: return null
-    val from = PlacedSubchat(device, SubchatRow(shown.chat, "", 0u, null, emptyList(), emptyList(), emptyList()))
-    return when (val card = shown.card) {
-        is CoreCard.Row -> SubchatCard.Row(from, card.row)
-        is CoreCard.Approval -> SubchatCard.Approval(from, card.card)
-        is CoreCard.Proposal -> SubchatCard.Proposal(from, card.proposal)
-    }
+fun QueuedMessage.ways(working: Boolean, card: HandoverCardView? = null): List<WaitingWay> = when {
+    waitingOn != null || undelivered || held -> emptyList()
+    !working -> listOf(WaitingWay.Now)
+    card != null -> emptyList()
+    fitsTurn -> listOf(WaitingWay.InBetween, WaitingWay.Interrupt)
+    else -> listOf(WaitingWay.Interrupt)
 }

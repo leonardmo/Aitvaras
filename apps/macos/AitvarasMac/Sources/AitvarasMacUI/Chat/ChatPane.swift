@@ -697,12 +697,9 @@ struct Composer: View {
         session.isAway(runOn) ? "\(session.name(of: runOn)) can't be reached now. The message waits." : nil
     }
 
-    /// A turn is in progress: Stop is offered, and Send gives the message to
-    /// the agent or queues it ([`TurnSend`]).
+    /// A turn is in progress: Stop is offered, and what is sent waits for its
+    /// end (`composer.md`, "Sending during a turn").
     private var isWorking: Bool { openSummary?.state == .running || openSummary?.state == .needsYou }
-
-    /// What Send does now; nil without a running turn.
-    private var turnSend: TurnSend? { isWorking ? TurnSend(takesMessages: live?.takesMessages == true) : nil }
 
     /// The chat is on its way to another device: it takes no messages.
     private var isMoving: Bool { openSummary?.state == .moving }
@@ -849,7 +846,8 @@ struct Composer: View {
                 }
             }
             if let queue = live?.queue, !queue.isEmpty {
-                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false, working: isWorking,
+                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false,
+                    card: live?.handover?.card, working: isWorking,
                     edit: queueEdit)
             }
             if let chat = session.openChat {
@@ -949,10 +947,7 @@ struct Composer: View {
                     // Send's place until there is text, so typing takes no
                     // room from the row.
                     if !canSend {
-                        Color.clear.frame(
-                            width: AitvarasTokens.Composer.sendSize + AitvarasTokens.Space.s
-                                + AitvarasTokens.Control.heightSm
-                        ).accessibilityHidden(true)
+                        Color.clear.frame(width: AitvarasTokens.Composer.sendSize).accessibilityHidden(true)
                     }
                     Button {
                         session.stopOpenChat()
@@ -980,21 +975,8 @@ struct Composer: View {
                     }
                     .buttonStyle(.aitvaras(.primary, shape: .send))
                     .disabled(!canSend)
-                    .help(turnSend?.help ?? "Send (Return)")
-                    .accessibilityLabel(turnSend?.label ?? "Send")
-                    .contextMenu { turnSend.map { $0.menu(send: send) } }
-                    if let turnSend {
-                        Menu { turnSend.menu(send: send) } label: {
-                            Image(systemName: "chevron.down").font(.system(size: AitvarasTokens.Text.caption))
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .disabled(!canSend)
-                        .help("Other ways to send")
-                        .accessibilityLabel("Other ways to send")
-                    }
+                    .help(isWorking ? "Send: it goes out when this turn is done (Return)" : "Send (Return)")
+                    .accessibilityLabel("Send")
                 }
             }
             // Send comes and goes while a turn runs; the row stays as high.
@@ -1075,7 +1057,6 @@ struct Composer: View {
         ComposerEditor(
             text: Bindable(draft).text, focusRequest: focusRequest,
             comesBack: dictatedIn == draft.place, submit: { send() },
-            submitAfterTurn: turnSend?.offersAfterTurn == true ? { send(.afterTurn) } : nil,
             pasteFiles: { urls in
                 session.attach(files: urls, to: draft)
                 return true
@@ -1092,7 +1073,7 @@ struct Composer: View {
             .background(alignment: .top) { textMeasure }
             .overlay(alignment: .topLeading) {
                 if draft.text.isEmpty {
-                    Text(isMoving ? "Moving to another device…" : turnSend?.placeholder ?? "Message")
+                    Text(isMoving ? "Moving to another device…" : isWorking ? "Message for after this turn" : "Message")
                         .font(.system(size: Appearance.shared.chatSize))
                         .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
                         .padding(.leading, 5)
@@ -1546,7 +1527,7 @@ struct Composer: View {
         .help("Runs on \(session.name(of: chat.place))" + (targets.isEmpty ? "" : ". Move to another device"))
     }
 
-    private func send(_ timing: SendTiming = .intoTurn) {
+    private func send() {
         guard canSend else { return }
         // Everything the send needs is read now: another chat may be open
         // by the time it is through.
@@ -1559,7 +1540,7 @@ struct Composer: View {
         let parent = parent?.id
         let shown = session.selection
         let work: Dictation.Send = { message, attachments in
-            if let chat { return await session.send(message, attachments: attachments, to: chat, timing: timing) }
+            if let chat { return await session.send(message, attachments: attachments, to: chat) }
             // With no model named, another device applies its own
             // project default, which an older one also understands.
             let started = await session.startChat(
@@ -1575,35 +1556,6 @@ struct Composer: View {
         }
         // The message is complete once what was said is text.
         if isRecording { dictation.stop(send: work) } else { draft.send(work) }
-    }
-}
-
-/// What Send does while a turn runs (`composer.md`, "Sending during a turn").
-struct TurnSend: Equatable {
-    /// The agent takes a message without stopping.
-    let takesMessages: Bool
-
-    var placeholder: String {
-        takesMessages ? "Message the agent while it works" : "Queue a message for after this turn"
-    }
-
-    var label: String { takesMessages ? "Send" : "Queue" }
-
-    var help: String {
-        takesMessages
-            ? "Send: the agent gets it at its next step, without stopping (Return)"
-            : "Queue: it goes out when this turn ends (Return)"
-    }
-
-    /// Without it, Send itself waits for the turn's end.
-    var offersAfterTurn: Bool { takesMessages }
-
-    @MainActor @ViewBuilder
-    func menu(send: @escaping @MainActor (SendTiming) -> Void) -> some View {
-        if offersAfterTurn {
-            Button("Send after this turn (⌥Return)") { send(.afterTurn) }
-        }
-        Button("Stop and send") { send(.stopTurn) }
     }
 }
 

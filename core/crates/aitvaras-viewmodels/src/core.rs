@@ -4253,11 +4253,10 @@ async move {
         Ok(self.chats.set_archived(chat, archived).await?)
     }
 
-    /// Sends a message. A running turn takes it without stopping, if its
-    /// agent can; otherwise it joins the chat's queue.
+    /// Sends a message. While a turn runs, it waits in the chat's queue for
+    /// the turn's end.
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
-        self.chats.send(chat_id(chat)?, text).await?;
-        Ok(())
+        self.send_message_with(chat, text, &[]).await
     }
 
     /// A message another device kept while this one was offline; a resend
@@ -4285,7 +4284,7 @@ async move {
         text: &str,
         attachments: &[String],
     ) -> Result<(), CoreError> {
-        self.send_message_at(chat, text, attachments, SendTiming::default())
+        self.send_message_at(chat, text, attachments, SendTiming::AfterTurn)
             .await
     }
 
@@ -6037,7 +6036,7 @@ impl RemoteDevice {
     /// Sends a message, or keeps it here while the device is offline
     /// ("Queued, delivers when ‹device› is online").
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
-        self.send_message_at(chat, text, &[], SendTiming::default())
+        self.send_message_at(chat, text, &[], SendTiming::AfterTurn)
             .await
     }
 
@@ -6058,7 +6057,7 @@ impl RemoteDevice {
         text: &str,
         attachments: &[String],
     ) -> Result<(), CoreError> {
-        self.send_message_at(chat, text, attachments, SendTiming::default())
+        self.send_message_at(chat, text, attachments, SendTiming::AfterTurn)
             .await
     }
 

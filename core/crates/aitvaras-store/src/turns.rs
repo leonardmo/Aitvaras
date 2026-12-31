@@ -100,6 +100,22 @@ pub fn enqueue_as(
     Ok(id)
 }
 
+/// The user gives a waiting message to the running turn: it goes behind
+/// others like it, before those that wait for the turn's end. False when
+/// it isn't in the queue any more.
+pub fn join_turn(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, StoreError> {
+    let changed = ctx.conn().execute(
+        "UPDATE chat_queue SET into_turn = 1, \
+         pos = (SELECT max(pos) + 1 FROM chat_queue WHERE chat = ?2) \
+         WHERE id = ?1 AND chat = ?2 AND into_turn = 0",
+        params![id.as_bytes().as_slice(), chat.as_bytes().as_slice()],
+    )?;
+    if changed > 0 {
+        ctx.changed(Change::Chat(chat));
+    }
+    Ok(changed > 0)
+}
+
 /// The turn stopped or failed: messages meant for it wait like the others,
 /// still ahead of them. None goes into a later turn by itself.
 pub fn leave_turn(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {

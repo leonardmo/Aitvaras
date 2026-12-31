@@ -589,7 +589,7 @@ private final class FakeDictationCore: DictationCore, @unchecked Sendable {
     func removeSpeechModel() async throws { note("remove") }
 }
 
-private final class FakeMicrophone: Microphone, @unchecked Sendable {
+final class FakeMicrophone: Microphone, @unchecked Sendable {
     var allowed = true
     var problem: MicrophoneProblem?
     private(set) var stopped = false
