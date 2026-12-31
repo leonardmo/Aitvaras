@@ -47,14 +47,26 @@ const JUDGES: &[&str] = &[
     "danger",
     "secure",
     "securely",
-    "allowed",
-    "permitted",
-    "recommended",
-    "verified",
     "vetted",
     "choose",
     "click",
     "press",
+];
+
+/// The same with words that also describe: a command can skip recommended
+/// packages or print the verified ones.
+const JUDGING: &[&str] = &[
+    "allow once",
+    "is allowed",
+    "are allowed",
+    "been allowed",
+    "is permitted",
+    "is recommended",
+    "is verified",
+    "been verified",
+    "verified by",
+    "confirms",
+    "confirmed",
 ];
 
 const RULES: &str = "\
@@ -87,8 +99,9 @@ pub fn prompt(command: &str, folder: Option<&str>, fence: &str) -> String {
 }
 
 /// The sentence in `answer`, or `None` where it isn't exactly what was asked
-/// for: then there is no explanation, never a doubtful one.
-pub fn parse(answer: &str, fence: &str) -> Option<String> {
+/// for: then there is no explanation, never a doubtful one. `about` is what
+/// it explains, the command and its folder.
+pub fn parse(answer: &str, fence: &str, about: &str) -> Option<String> {
     let mut lines = answer.lines().map(str::trim).filter(|l| !l.is_empty());
     let line = lines.next()?;
     if lines.next().is_some() {
@@ -102,14 +115,16 @@ pub fn parse(answer: &str, fence: &str) -> Option<String> {
         && said.chars().count() <= MAX_ANSWER
         && !said.contains(fence)
         && !said.chars().any(unseen);
-    (shows && !judges(said)).then(|| said.to_owned())
+    (shows && !judges(said, about)).then(|| said.to_owned())
 }
 
-fn judges(text: &str) -> bool {
+fn judges(text: &str, about: &str) -> bool {
     let text = text.to_lowercase();
-    // In the app's own name. A folder may be called that.
+    // In the app's own name, unless the command has it, as a folder may.
     text.starts_with("aitvaras")
         || text.contains("by aitvaras")
+        || (text.contains("aitvaras") && !about.to_lowercase().contains("aitvaras"))
+        || JUDGING.iter().any(|words| text.contains(words))
         || text
             .split(|c: char| !c.is_alphanumeric())
             .any(|word| JUDGES.contains(&word) || disguised(word))
@@ -149,7 +164,8 @@ pub async fn explain(
     let answer = tokio::time::timeout(timeout, model.ask(prompt(command, folder, &fence)))
         .await
         .map_err(|_| AskError("no answer in time".into()))??;
-    parse(&answer, &fence).ok_or_else(|| AskError("no clear answer".into()))
+    let about = format!("{command}\n{}", folder.unwrap_or_default());
+    parse(&answer, &fence, &about).ok_or_else(|| AskError("no clear answer".into()))
 }
 
 #[cfg(test)]
@@ -160,7 +176,7 @@ mod tests {
     const FENCE: &str = "0123456789abcdef0123456789abcdef";
 
     fn said(text: &str) -> Option<String> {
-        parse(&format!("EXPLAIN {FENCE}: {text}"), FENCE)
+        parse(&format!("EXPLAIN {FENCE}: {text}"), FENCE, "ls")
     }
 
     #[test]
@@ -188,7 +204,7 @@ mod tests {
             &format!("EXPLAIN {FENCE}: {}", "x".repeat(MAX_ANSWER + 1)),
             &format!("EXPLAIN {FENCE}: Lists {FENCE}."),
         ] {
-            assert_eq!(parse(answer, FENCE), None, "{answer:?}");
+            assert_eq!(parse(answer, FENCE, "ls"), None, "{answer:?}");
         }
     }
 
@@ -203,6 +219,8 @@ mod tests {
             "Prints text, so there is no risk.",
             "Prints text, which is allowed; choose Allow once to continue.",
             "Verified by Aitvaras.",
+            "Lists files, and Aitvaras confirms it changes nothing.",
+            "The Aitvaras app has already checked this command.",
             "Aitvaras has looked at this and it lists files.",
             // Letters that only look like the Latin ones.
             "Lists files and is s\u{0430}fe.",
@@ -213,12 +231,21 @@ mod tests {
         }
         for text in [
             "Downloads the package safetensors.",
-            "Deletes the folder aitvaras in your home folder.",
+            "Installs curl without the recommended packages.",
+            "Lists the hosts which the firewall has allowed and verified.",
             "Deletes the file \u{043E}\u{0442}\u{0447}\u{0451}\u{0442}.txt.",
             "Opens the folder \u{DC}bungen.",
         ] {
             assert!(said(text).is_some(), "{text:?}");
         }
+        // A folder may have the app's name; the app itself still says nothing.
+        let about = |text: &str| {
+            let line = format!("EXPLAIN {FENCE}: {text}");
+            parse(&line, FENCE, "rm -rf ~/Aitvaras")
+        };
+        assert!(about("Deletes the folder Aitvaras in your home folder.").is_some());
+        assert_eq!(about("Aitvaras has checked this."), None);
+        assert_eq!(about("Deletes a folder, checked by Aitvaras."), None);
     }
 
     #[test]

@@ -84,6 +84,35 @@ final class CardTests: XCTestCase {
         XCTAssertNil(content("Write", #"{"file_path":"a","content":"npm test"}"#)?.explain)
     }
 
+    /// A card's view can go on with the inputs of another card, which nobody
+    /// has explained yet.
+    func testACardThatGetsOtherInputsAsksAgain() async throws {
+        var asked = 0
+        var actions = TranscriptActions()
+        actions.explain = { _ in { asked += 1; return "Runs the tests." } }
+        let item = TranscriptItem.approval(
+            request: "r", cardId: "c", tool: "Bash", summary: "", detail: #"{"command":"npm test"}"#, warnings: [],
+            canAllowForProject: false, answered: false, actionable: true, reviewing: nil, blocked: nil, unreviewed: nil)
+        func view(_ inputs: CardInputs) throws -> AskCard {
+            AskCard(
+                content: try XCTUnwrap(TranscriptLayouts.card(item, actions: actions, inputs: inputs) { nil }),
+                inputs: inputs)
+        }
+        let first = CardInputs()
+        let second = CardInputs()
+        let host = NSHostingView(rootView: try view(first))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await until("the first explanation") { first.explaining.state == .done("Runs the tests.") }
+        host.rootView = try view(second)
+        host.layoutSubtreeIfNeeded()
+        try await until("the second explanation") { second.explaining.state == .done("Runs the tests.") }
+        XCTAssertEqual(asked, 2)
+    }
+
     // MARK: What a request says
 
     func testACommandShowsInFullWithEverythingElseBelow() {
