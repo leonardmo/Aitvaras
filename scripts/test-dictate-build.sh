@@ -69,6 +69,11 @@ echo planted > "$work/cache/$good/more.txt"
 build --cached && [ "$(cat "$out")" = good ] || bad "a changed source was built"
 ok "a source changed since is put back first"
 
+# A folder that says it is something else is fetched again.
+echo "ref: refs/heads/main" > "$work/cache/$good/.git/HEAD"
+build && [ "$(cat "$out")" = good ] || bad "a source at another commit"
+ok "a source at another commit is fetched again"
+
 printf '[status]\n\tshowUntrackedFiles = no\n' > "$work/gitconfig"
 echo planted > "$work/cache/$good/more.txt"
 GIT_CONFIG_GLOBAL="$work/gitconfig" build --cached && [ "$(cat "$out")" = good ] || bad "a file git was told not to list"
@@ -81,7 +86,7 @@ PATH="$work/bin:$PATH" "$work/other/scripts/dictate-build.sh" --source "$work/pi
     "$work/other/out" > "$work/log" 2>&1 && build --cached || bad "two worktrees with one cache"
 ok "two worktrees build from one cache"
 
-for round in 1 2 3; do
+for round in 1 2 3 4 5 6 7 8 9 10; do
     rm -rf "$work/cache"
     runs=()
     for run in 1 2 3; do

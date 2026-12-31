@@ -48,34 +48,44 @@ source="$cache/$commit"
 
 # Without the variables a git hook sets, which name another repository.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
-fetched() { [ -d "$source/.git" ] && [ "$(git -C "$source" rev-parse --verify -q HEAD 2>/dev/null)" = "$commit" ]; }
+# Read from the file, not asked of git: this decides whether a folder that
+# another run may be building from is replaced.
+fetched() { [ "$(cat "$source/.git/HEAD" 2>/dev/null)" = "$commit" ]; }
 if ! fetched; then
     if [ -n "$cached" ]; then
         rm -f "$out"
         echo "The speech engine is missing: this build has no dictation. To add it (about 30 MB of source from GitHub): make dictate" >&2
         exit 3
     fi
-    # Two worktrees may do this at once.
+    # Two worktrees may do this at once: one fetches, the others wait.
     mkdir -p "$cache"
-    part=$(mktemp -d "$cache/part.XXXXXX")
-    trap 'rm -rf "$part"' EXIT
-    git -C "$part" init -q
-    git -C "$part" fetch -q --depth 1 "https://github.com/$repository" "$commit" \
-        || die "can't fetch $repository $version"
-    git -C "$part" checkout -q --detach "$commit"
-    # Whoever makes this folder puts the source in place; another run may be
-    # building from it already, so a good one stays.
-    for _ in $(seq 100); do
-        fetched && break
+    part=
+    waited=0
+    while ! fetched; do
         if mkdir "$source.lock" 2>/dev/null; then
             trap 'rm -rf "$part" "$source.lock"' EXIT
-            fetched || { rm -rf "$source"; mv "$part" "$source"; }
+            if ! fetched; then
+                part=$(mktemp -d "$cache/part.XXXXXX")
+                git -C "$part" init -q
+                # Nothing of git's goes on in the folder afterwards.
+                git -C "$part" config gc.auto 0
+                git -C "$part" config maintenance.auto false
+                git -C "$part" fetch -q --depth 1 "https://github.com/$repository" "$commit" \
+                    || die "can't fetch $repository $version"
+                git -C "$part" checkout -q --detach "$commit"
+                rm -rf "$source"
+                mv "$part" "$source"
+                fetched || die "the fetched source isn't at $commit"
+            fi
+            # From here on the lock may be another run's.
+            trap - EXIT
             rm -rf "$source.lock"
-            break
+        else
+            [ $waited -lt 1200 ] || die "another run holds $source.lock; delete it if none does"
+            waited=$((waited + 1))
+            sleep 0.1
         fi
-        sleep 0.1
     done
-    fetched || die "another run holds $source.lock; delete it if none does"
 fi
 # As it was committed, whatever happened to the folder since.
 if [ -n "$(GIT_OPTIONAL_LOCKS=0 git -C "$source" status --porcelain --ignored --untracked-files=normal)" ]; then
