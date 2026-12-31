@@ -14,6 +14,9 @@ use aitvaras_testkit::fixture::fixtures_dir;
 use aitvaras_testkit::scenario::{PROJECT, input_id};
 
 fn stub(extra: &[&str]) -> Arc<ProcessTransport> {
+    aitvaras_sandbox::set_test_helper(std::path::Path::new(env!(
+        "CARGO_BIN_EXE_aitvaras-testkit-sandbox-helper"
+    )));
     let mut args = vec![
         fixtures_dir()
             .join("claude/minimal.jsonl")
