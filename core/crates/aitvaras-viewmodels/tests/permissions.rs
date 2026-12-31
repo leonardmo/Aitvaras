@@ -250,3 +250,25 @@ async fn a_command_added_in_settings_is_listed_and_removed() {
             .any(|hit| hit.summary == "Stop always allowing npm test")
     );
 }
+
+/// "Clear" on the project's page deletes that project's build caches and
+/// nothing else, and is logged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_projects_build_caches_have_a_size_and_can_be_cleared() {
+    let h = open().await;
+    let project = h.core.create_project("Site").await.unwrap().id;
+    let other = h.core.create_project("Shop").await.unwrap().id;
+    assert_eq!(h.core.project_cache_size(&project).await.unwrap(), 0);
+    let caches = h.dir.path().join("caches");
+    for id in [&project, &other] {
+        std::fs::create_dir_all(caches.join(id)).unwrap();
+        std::fs::write(caches.join(id).join("package"), vec![1; 50_000]).unwrap();
+    }
+    assert!(h.core.project_cache_size(&project).await.unwrap() >= 50_000);
+    h.core.clear_project_caches(&project).await.unwrap();
+    assert_eq!(h.core.project_cache_size(&project).await.unwrap(), 0);
+    assert!(caches.join(&other).join("package").exists());
+    let log = h.core.search_activity("caches".into(), 10).await.unwrap();
+    assert_eq!(log.hits.len(), 1);
+    assert!(h.core.clear_project_caches("../other").await.is_err());
+}

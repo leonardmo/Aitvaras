@@ -66,7 +66,6 @@ import app.aitvaras.android.ui.projects.ProjectScreen
 import app.aitvaras.android.ui.settings.SettingsScreen
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.launch
 import uniffi.aitvaras_viewmodels.GroupState
 
 @Composable
@@ -125,7 +124,7 @@ private sealed interface Behind {
  * which floats above both.
  */
 @Composable
-private fun Member(session: Session) {
+internal fun Member(session: Session) {
     val activity = LocalActivity.current as? ComponentActivity
     // Asked for once there is something to notify about: after pairing. Android remembers the answer.
     LaunchedEffect(activity) {
@@ -147,7 +146,10 @@ private fun Member(session: Session) {
             last = null
         }
     }
-    CompositionLocalProvider(LocalDock provides dock) {
+    val scope = rememberCoroutineScope()
+    val drag = remember(session) { ChatDrag(session, dock, away, scope) { Behind.of(session) is Behind.Of } }
+    val starts = remember { SwipeStarts() }
+    CompositionLocalProvider(LocalDock provides dock, LocalSwipeStarts provides starts) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val width = with(LocalDensity.current) { maxWidth.toPx() }
             // A cutout at the side of a phone held sideways stays free.
@@ -161,14 +163,14 @@ private fun Member(session: Session) {
                 ) { BackLayer(session) }
                 val shown = open ?: last
                 if (shown != null) Box(
-                    Modifier.graphicsLayer { translationX = width * 1.02f * away.value }.softShadow(T.Shadow.popover, 0.dp).background(T.Color.Surface.content())
+                    (if (open == null) Modifier else Modifier.swipesBack(open, drag, starts)).graphicsLayer { translationX = width * 1.02f * away.value }.softShadow(T.Shadow.popover, 0.dp).background(T.Color.Surface.content())
                         // Nothing under it can be pressed through it.
                         .pointerInput(Unit) {}.then(sides),
                 ) { ChatScreen(session, shown) }
             }
             Box(sides) { Dock(session, source, dock) }
         }
-        BackHandlers(session, dock, away::snapTo) { away.animateTo(0f, Motion.snappy()) }
+        BackHandlers(session, drag)
     }
     session.moving?.let { MoveSheet(session, it) }
     session.projectActions.draft?.let { NewProjectSheet(session, it) }
@@ -204,40 +206,31 @@ private fun change(from: Behind, to: Behind): ContentTransform = when {
 
 /** Back undoes the last step. One that is on top is registered later, so it is asked first. */
 @Composable
-private fun BackHandlers(session: Session, dock: DockState, drag: suspend (Float) -> Unit, putBack: suspend () -> Unit) {
+private fun BackHandlers(session: Session, drag: ChatDrag) {
     BackHandler(session.place != Place.Chats) { session.show(Place.Chats) }
     if (session.search != null) BackHandler { session.endSearch() }
     if (session.settingsPage != null) BackHandler { session.settingsPage = null }
     if (session.projectActions.page != null) BackHandler { session.projectActions.close() }
     if (session.newChat != null) BackHandler { session.backFromNewChat() }
     val chat = session.chat ?: return
-    if (chat.finds) BackHandler { chat.endFind() } else ChatBack(session, chat, dock, drag, putBack)
+    if (chat.finds) BackHandler { chat.endFind() } else ChatBack(chat, drag)
 }
 
-/** The chat follows the finger, and the composer turns back into the bar on the way. */
+/** Android's own back gesture, from the edge. */
 @Composable
-private fun ChatBack(session: Session, chat: OpenChat, dock: DockState, drag: suspend (Float) -> Unit, putBack: suspend () -> Unit) {
-    val scope = rememberCoroutineScope()
+private fun ChatBack(chat: OpenChat, drag: ChatDrag) {
     val width = LocalWindowInfo.current.containerSize.width.coerceAtLeast(1).toFloat()
     PredictiveBackHandler { events ->
-        val bar = Behind.of(session) is Behind.Of
         try {
             events.collect { event ->
                 val by = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) width - event.touchX else event.touchX
-                val part = (by / width).coerceIn(0f, 1f)
-                drag(part)
-                if (bar) {
-                    dock.peeks = true
-                    dock.wide.snapTo(1 - (part / 0.4f).coerceIn(0f, 1f))
-                }
+                // A held back button has no finger, only its progress.
+                drag.to(chat, if (by.isNaN()) event.progress else by / width)
             }
-            if (session.chat === chat) session.closeChat()
+            drag.leave(chat)
         } catch (stopped: CancellationException) {
-            scope.launch { putBack() }
-            scope.launch { dock.wide.animateTo(1f, Motion.snappy()) }
+            drag.putBack(chat)
             throw stopped
-        } finally {
-            dock.peeks = false
         }
     }
 }

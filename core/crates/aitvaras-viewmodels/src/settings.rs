@@ -141,7 +141,7 @@ impl From<ValueType> for SettingControl {
             ValueType::Choice(choices) => SettingControl::Choice {
                 choices: choices.iter().map(|c| (*c).to_owned()).collect(),
             },
-            ValueType::Text { max } => SettingControl::Text {
+            ValueType::Text { max } | ValueType::Command { max } => SettingControl::Text {
                 max_length: u32::try_from(max).unwrap_or(u32::MAX),
             },
             ValueType::Addresses => SettingControl::Addresses,
