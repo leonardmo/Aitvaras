@@ -248,7 +248,10 @@ struct InlineName: View {
 
 /// Calls `action` on a click outside its bounds. A text field keeps the
 /// focus when the click lands on something that doesn't take it.
-private struct ClickElsewhere: NSViewRepresentable {
+struct ClickElsewhere: NSViewRepresentable {
+    /// Tests hold a button that no mouse holds.
+    @MainActor static var buttonIsDown = { NSEvent.pressedMouseButtons != 0 }
+
     let action: () -> Void
 
     func makeNSView(context: Context) -> Watcher { Watcher() }
@@ -283,7 +286,7 @@ private struct ClickElsewhere: NSViewRepresentable {
                 MainActor.assumeIsolated {
                     // A window drag or an AppKit control keeps the release to
                     // itself, and gets here only once it is over.
-                    guard let self, self.elsewhere, !down || NSEvent.pressedMouseButtons == 0 else { return }
+                    guard let self, self.elsewhere, !down || !ClickElsewhere.buttonIsDown() else { return }
                     self.elsewhere = false
                     self.action()
                 }

@@ -41,13 +41,16 @@ final class ChatTitleTests: XCTestCase {
     }
 
     /// Through the app, as a real click: one given to the window alone
-    /// passes no event monitor. Both halves at once, since no button is
-    /// really down in between.
+    /// passes no event monitor. The view is laid out while the button is held.
     private func click(x: CGFloat) throws {
+        let real = ClickElsewhere.buttonIsDown
+        defer { ClickElsewhere.buttonIsDown = real }
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            ClickElsewhere.buttonIsDown = { type == .leftMouseDown }
             NSApplication.shared.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
                 with: type, location: NSPoint(x: x, y: 20), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            settle(for: 0.1)
         }
     }
 
