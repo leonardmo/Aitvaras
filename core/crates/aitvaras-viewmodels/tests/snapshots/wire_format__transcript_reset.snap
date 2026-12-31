@@ -265,7 +265,6 @@ expression: fresh.patches()
       "state": "needsYou",
       "queue": [],
       "queuePaused": false,
-      "takesMessages": true,
       "stop": null,
       "nextWakeupMs": null
     },

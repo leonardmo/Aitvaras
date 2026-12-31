@@ -1627,9 +1627,15 @@ impl ChatService {
                         {
                             return Err(StoreError::Refused(flow::ALREADY_DELIVERED));
                         }
-                        if chats::get(ctx.conn(), chat)?
-                            .is_some_and(|r| (r.automation_paused || waits) && start.may_resume(&r))
-                        {
+                        let resumes = match chats::get(ctx.conn(), chat)? {
+                            Some(r) if r.automation_paused || waits => start.may_resume(&r),
+                            // Paused by a failure alone, as the agent's own
+                            // turn in a failed chat leaves it: any message of
+                            // the user's resumes it, as in a chat at rest.
+                            Some(_) => start.from_user && turns::queue_paused(ctx.conn(), chat)?,
+                            None => false,
+                        };
+                        if resumes {
                             turns::pause_automation(ctx, chat, false)?;
                         }
                         turns::enqueue_as(ctx, chat, &queued_text, &queued_attachments, into_turn)

@@ -1,13 +1,11 @@
 package app.aitvaras.android
 
+import android.os.SystemClock
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertCountEquals
-import app.aitvaras.android.session.TurnSend
-import app.aitvaras.android.ui.SendSheet
 import app.aitvaras.android.ui.chat.Queue
 import app.aitvaras.android.ui.chat.TranscriptRowView
-import uniffi.aitvaras_viewmodels.SendTiming
 import uniffi.aitvaras_viewmodels.TranscriptItem
 import uniffi.aitvaras_viewmodels.TranscriptRow
 import androidx.compose.foundation.layout.Box
@@ -20,6 +18,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -40,6 +40,7 @@ import app.aitvaras.android.ui.LocalDock
 import app.aitvaras.android.ui.SendThenStop
 import app.aitvaras.android.ui.chat.KeptMessages
 import app.aitvaras.android.ui.chat.MarkdownView
+import app.aitvaras.android.ui.chat.NoteLines
 import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.cardRoom
@@ -61,6 +62,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ColumnAlignment
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
@@ -69,6 +71,7 @@ import uniffi.aitvaras_viewmodels.MdBlock
 import uniffi.aitvaras_viewmodels.MdBlockKind
 import uniffi.aitvaras_viewmodels.MdSpan
 import uniffi.aitvaras_viewmodels.QueuedMessage
+import uniffi.aitvaras_viewmodels.ServerView
 import uniffi.aitvaras_viewmodels.SettingControl
 import uniffi.aitvaras_viewmodels.SettingRow
 import uniffi.aitvaras_viewmodels.SettingScope
@@ -76,6 +79,7 @@ import uniffi.aitvaras_viewmodels.SettingSensitivity
 import uniffi.aitvaras_viewmodels.SettingsPage
 import uniffi.aitvaras_viewmodels.SettingsPatch
 import uniffi.aitvaras_viewmodels.SpanKind
+import uniffi.aitvaras_viewmodels.TranscriptLive
 import uniffi.aitvaras_viewmodels.TurnAction
 
 /** Whole screens with contents that once crashed them, or hid what matters. */
@@ -130,19 +134,46 @@ class ScreensTest {
     }
 
     @Test
-    fun aMessageForTheRunningTurnSaysWhatItWaitsFor() {
+    fun aWaitingMessageGoesInBetweenOrInterruptsWithOneTap() {
         val holds = mutableMapOf<String, () -> Unit>()
         val actions = mutableListOf<TurnAction>()
-        val queue = listOf(QueuedMessage("a", "Also this", false, null, intoTurn = true), QueuedMessage("b", "Then that", false, null))
+        val queue = listOf(QueuedMessage("a", "Also this", false, null, intoTurn = true), QueuedMessage("b", "Then that", false, null, fitsTurn = true))
         compose.setContent { AitvarasTheme(dark = false) { Column { Queue(queue, false, { actions += it }, {}, { id, done -> holds[id] = done }, {}, working = true) { _, _, _ -> } } } }
         compose.onAllNodes(hasText("Waiting for the agent's next step")).assertCountEquals(1)
-        compose.onAllNodes(hasContentDescription("Stop and send"))[1].performClick()
-        assertEquals(listOf<TurnAction>(TurnAction.SendQueuedNow("b")), actions)
+        compose.onNodeWithText("Sends when the turn is done").assertExists()
+        compose.onNodeWithText("Send in between").performClick()
+        // The second press of a double tap: "Interrupt now" is in that place by then.
+        compose.onAllNodes(hasText("Interrupt now"))[1].performClick()
+        assertEquals(listOf<TurnAction>(TurnAction.SendQueuedIntoTurn("b")), actions)
+        SystemClock.sleep(600)
+        compose.onAllNodes(hasText("Interrupt now"))[1].performClick()
+        assertEquals(listOf(TurnAction.SendQueuedIntoTurn("b"), TurnAction.SendQueuedNow("b")), actions)
         // No editor for a message the agent may already have.
         compose.onAllNodes(hasContentDescription("Edit"))[0].performClick()
         compose.onNodeWithText("Edit message").assertDoesNotExist()
         compose.runOnIdle { holds.getValue("a")() }
         compose.onNodeWithText("Edit message").assertExists()
+    }
+
+    /** Both stand above the field during a turn, and each button does its own. */
+    @Test
+    fun aWaitingMessageAndARunningServerStandTogether() {
+        val actions = mutableListOf<TurnAction>()
+        val live = TranscriptLive(
+            state = ChatState.RUNNING, queue = listOf(QueuedMessage("b", "Then that", false, null, fitsTurn = true)), stop = null, nextWakeupMs = null,
+            servers = listOf(ServerView(1u, "Server on port 3000", "npm run dev", 1_000_000u)),
+        )
+        compose.setContent {
+            AitvarasTheme(dark = false) {
+                NoteLines(live, { actions += it }) { Queue(it.queue, it.queuePaused, { action -> actions += action }, {}, { _, _ -> }, {}, working = true) { _, _, _ -> } }
+            }
+        }
+        val server = compose.onNodeWithText("Server on port 3000", substring = true).assertIsDisplayed().getBoundsInRoot()
+        val message = compose.onNodeWithText("Then that").assertIsDisplayed().getBoundsInRoot()
+        assertTrue(server.bottom <= message.top)
+        compose.onNodeWithContentDescription("Stop Server on port 3000").performClick()
+        compose.onNodeWithText("Send in between").performClick()
+        assertEquals(listOf(TurnAction.StopServer(1u), TurnAction.SendQueuedIntoTurn("b")), actions)
     }
 
     @Test
@@ -159,22 +190,6 @@ class ScreensTest {
         compose.waitForIdle()
         held!!()
         assertEquals(listOf<TurnAction>(TurnAction.ReleaseQueued("a")), quiet)
-    }
-
-    @Test
-    fun holdingSendOffersTheOtherWays() {
-        assertEquals("Message the agent while it works", TurnSend(true).hint)
-        assertEquals(listOf(SendTiming.AFTER_TURN, SendTiming.STOP_TURN), TurnSend(true).others.map { it.second })
-        // An agent that takes nothing during a turn: Send queues, and only stopping is another way.
-        assertEquals("Queue", TurnSend(false).label)
-        assertEquals("Queue a message for after this turn", TurnSend(false).hint)
-        assertEquals(listOf(SendTiming.STOP_TURN), TurnSend(false).others.map { it.second })
-
-        val chosen = mutableListOf<SendTiming>()
-        compose.setContent { AitvarasTheme(dark = false) { SendSheet(TurnSend(true).others, {}) { chosen += it } } }
-        compose.onNodeWithText("Send after this turn").performClick()
-        compose.onNodeWithText("Stop and send").assertExists()
-        assertEquals(listOf(SendTiming.AFTER_TURN), chosen)
     }
 
     @Test

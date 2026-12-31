@@ -1556,6 +1556,17 @@ async fn a_paused_queue_shows_as_paused_until_the_user_resumes_it() {
         .until(|| mirror.window().live.is_some_and(|l| l.queue.len() == 1))
         .await;
     assert!(!live().queue_paused, "waits for the running turn");
+    assert!(live().queue[0].fits_turn);
+    // A command needs a turn of its own: no "Send in between".
+    core.send_message(&chat, "/review").await.unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.queue.len() == 2))
+        .await;
+    let command = live().queue[1].clone();
+    assert!(!command.fits_turn);
+    let action = aitvaras_viewmodels::TurnAction::DeleteQueued { id: command.id };
+    core.turn_action(&chat, action).await.unwrap();
 
     agent.emit(turn_ended(TurnOutcome::Interrupted));
     mirror
@@ -1568,6 +1579,14 @@ async fn a_paused_queue_shows_as_paused_until_the_user_resumes_it() {
     agent.emit(AgentEvent::TurnStarted {
         origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
     });
+    mirror
+        .deliveries
+        .until(|| {
+            mirror.window().live.is_some_and(|l| {
+                l.state == aitvaras_viewmodels::ChatState::Running && l.queue_paused
+            })
+        })
+        .await;
     agent.emit(turn_ended(TurnOutcome::Completed));
     mirror
         .deliveries
