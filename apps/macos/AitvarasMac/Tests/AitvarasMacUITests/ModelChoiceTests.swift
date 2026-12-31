@@ -291,10 +291,10 @@ final class ModelChoiceTests: XCTestCase {
             kind: .ollama, trust: trust, confirmable: nil, models: models)
     }
 
-    private func local(_ id: String, tokens: UInt64? = nil, running: Bool? = nil, unusable: String? = nil) -> ServerModel {
+    private func local(_ id: String, tokens: UInt64? = nil, running: Bool? = nil, unusable: String? = nil, note: String? = nil) -> ServerModel {
         ServerModel(
             id: id, contextTokens: tokens, maxContextTokens: 262_144, images: nil, tools: true, running: running,
-            local: true, coding: .yes, choice: "\(Self.server)/\(id)", unusable: unusable)
+            local: true, coding: .yes, choice: "\(Self.server)/\(id)", unusable: unusable, note: note)
     }
 
     private static let server = "00000000-0000-0000-0000-000000000001"
@@ -304,7 +304,17 @@ final class ModelChoiceTests: XCTestCase {
         XCTAssertEqual(LocalModels.ending(local("a", tokens: 32_768, running: true)), "32k")
         XCTAssertEqual(LocalModels.ending(local("a", running: false)), "Not running")
         XCTAssertEqual(LocalModels.ending(local("a", running: true)), "")
-        XCTAssertEqual(LocalModels.ending(local("a", running: false, unusable: "No tools")), "No tools")
+        // Why it can't run a chat stands under its name; an older device
+        // says only the few words.
+        XCTAssertEqual(LocalModels.ending(local("a", running: false, unusable: "No tools")), "")
+        XCTAssertEqual(LocalModels.note(local("a", running: false, unusable: "No tools")), "No tools")
+        XCTAssertEqual(LocalModels.note(local("a", unusable: "No tools", note: "Can't use tools")), "Can't use tools")
+        // Its size isn't known, and it can be picked.
+        let unread = local("a", running: false, note: "Couldn't read its size. Load and check")
+        XCTAssertEqual(LocalModels.ending(unread), "")
+        XCTAssertEqual(LocalModels.note(unread), "Couldn't read its size. Load and check")
+        XCTAssertTrue(LocalModels.any(in: [row([unread])]))
+        XCTAssertNil(LocalModels.note(local("a")))
         XCTAssertEqual(LocalModels.note(row([], checking: true)), "Checking…")
         XCTAssertEqual(LocalModels.note(row([], problem: "Nothing answers.")), "Can't be reached")
         XCTAssertEqual(LocalModels.note(row([])), "No models")

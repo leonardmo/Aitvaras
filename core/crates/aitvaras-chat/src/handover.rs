@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 
 use aitvaras_agents::AgentKind;
 use aitvaras_agents::transcript::{Marker, Row, ToolState};
+use aitvaras_model::handed;
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::{edited_paths, is_command, summarize};
@@ -85,13 +86,14 @@ impl Missed {
                 Row::User {
                     text, attachments, ..
                 } => {
+                    let author = handed::author(text);
                     let mut text = text.clone();
                     for attachment in attachments {
                         let _ = write!(text, "\n[Attached: {}]", attachment.name);
                     }
                     missed.items.push(Item {
                         message: true,
-                        text: format!("User:\n{}", text.trim_end()),
+                        text: format!("{author}:\n{}", text.trim_end()),
                     });
                 }
                 Row::Assistant {
@@ -202,7 +204,7 @@ pub fn full(header: &str, missed: &Missed) -> String {
 }
 
 /// The shortened handover within `budget` tokens: the first missed user
-/// message in full (cut in the middle if it alone exceeds the budget),
+/// message or task in full (cut in the middle if it alone exceeds the budget),
 /// a line for what's left out, every file touched in the chat, then the
 /// newest items filling the rest.
 pub fn shortened(
@@ -221,10 +223,11 @@ pub fn shortened(
         head.push_str(&files.iter().cloned().collect::<Vec<_>>().join(", "));
         head.push_str("\n\n");
     }
-    let first = missed
-        .items
-        .iter()
-        .position(|item| item.message && item.text.starts_with("User:"));
+    let first = missed.items.iter().position(|item| {
+        // A subchat's assignment is its task.
+        let by = item.text.split(':').next();
+        item.message && matches!(by, Some("User" | handed::TASK_AUTHOR))
+    });
     let mut kept_first = None;
     if let Some(index) = first {
         let room = max.saturating_sub(head.len() + SLACK).max(256);
@@ -309,7 +312,7 @@ pub fn transcript_markdown(
                 attachments,
                 ..
             } => {
-                text.push_str("## User\n\n");
+                let _ = write!(text, "## {}\n\n", handed::author(message));
                 text.push_str(message.trim_end());
                 text.push('\n');
                 for attachment in attachments {
@@ -522,6 +525,17 @@ mod tests {
         assert!(text.contains("messages left out, full text in /t.md]"));
         assert!(text.contains("answer 199"));
         assert!(!text.contains("question 0 "));
+    }
+
+    #[test]
+    fn shortened_keeps_a_subchats_task() {
+        let parent = "00000000-0000-7000-8000-000000000001".parse().unwrap();
+        let mut rows = vec![user(&handed::task(parent, false, "Check the tables."))];
+        rows.extend((0..200).map(|i| answer(&format!("answer {i} {}", "y".repeat(200)))));
+        let missed = Missed::read(&rows);
+        let text = shortened("H", &missed, &BTreeSet::new(), "/t.md", 2_000);
+        assert!(tokens(&text) <= 2_000);
+        assert!(text.contains("Check the tables."), "{text}");
     }
 
     #[test]

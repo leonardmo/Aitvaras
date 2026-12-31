@@ -379,7 +379,7 @@ public final class TranscriptListController: NSObject {
                 updatePanel(key, activity)
                 let place = activity.below == 0 ? row.seq : activity.below
                 if place == row.seq { placement.panel = key } else { next[place, default: Placement()].panel = key }
-            } else if case .user = row.item {
+            } else if HandedWords.startsTurn(row.item) {
                 turn = nil
             }
             let open = turn.map { openDetails.contains($0) } ?? false

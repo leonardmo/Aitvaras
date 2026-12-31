@@ -426,6 +426,122 @@ async fn a_launch_has_only_a_few_requests_waiting() {
     assert!(early.await.is_err(), "the others wait");
 }
 
+/// A model whose size nobody knows is loaded and checked, like one that
+/// doesn't run.
+#[tokio::test]
+async fn a_model_without_a_size_is_loaded_and_checked() {
+    let device = Device::new().await;
+    let server = &device.server;
+    let ran = || {
+        let asked = server.asked();
+        asked.iter().filter(|one| one.contains("/generate")).count()
+    };
+    let without = aitvaras_testkit::model_server::ollama_model_without_size(SMALL, "d");
+    server.ollama(&json!([without]), &json!([]));
+    server.shows_answer(SMALL, 500, "");
+    server.answer_json("/api/generate", &json!({"done": true}));
+    server.loads(&json!([running(SMALL, 40_000)]));
+    let route = device.route(SMALL).await.unwrap();
+    assert_eq!((route.context_tokens(), ran()), (40_000, 1));
+    server.answer_json("/api/ps", &json!({"models": []}));
+    server.loads(&json!([running(SMALL, 8_192)]));
+    let small = device.route(SMALL).await;
+    assert!(
+        matches!(small, Err(NoModel::SmallContext { has: 8_192, .. })),
+        "{small:?}"
+    );
+}
+
+/// A server that lists names only: it is loaded for its size once, not with
+/// every message, and its row says so then.
+#[tokio::test]
+async fn a_model_that_never_tells_its_size_is_loaded_once() {
+    let device = Device::new().await;
+    let server = &device.server;
+    for path in ["/api/tags", "/api/ps", "/api/version"] {
+        server.answer(path, 404, "");
+    }
+    server.plain(&[SMALL]);
+    server.answer_json("/v1/chat/completions", &json!({"choices": []}));
+    let loads = || {
+        let asked = server.asked();
+        asked.iter().filter(|one| one.contains("/chat/")).count()
+    };
+    let silent = async || {
+        let listed = device.servers.list().await.unwrap();
+        listed[0]
+            .state
+            .as_ref()
+            .unwrap()
+            .found
+            .as_ref()
+            .unwrap()
+            .models[0]
+            .silent
+    };
+    for _ in 0..3 {
+        let route = device.route(SMALL).await;
+        assert!(matches!(route, Err(NoModel::UnknownContext)), "{route:?}");
+    }
+    assert_eq!(loads(), 1);
+    device.servers.refresh(true).await.unwrap();
+    assert!(silent().await);
+}
+
+/// Ollama doesn't say what runs while it loads another model. That isn't a
+/// server that can't say: the next message loads the model as ever, also one
+/// without a size.
+#[tokio::test]
+async fn one_unanswered_question_doesnt_block_a_model() {
+    let known = ollama_model(SMALL, 262_144);
+    let unknown = aitvaras_testkit::model_server::ollama_model_without_size(SMALL, "d");
+    for model in [known, unknown] {
+        let Device {
+            server,
+            servers,
+            id,
+            _dir,
+            ..
+        } = Device::new().await;
+        let server = Arc::new(server);
+        server.ollama(&json!([model]), &json!([]));
+        server.shows_answer(SMALL, 500, "");
+        server.answer_json("/api/generate", &json!({"done": true}));
+        let blocks = Arc::downgrade(&server);
+        server.on_load(move || blocks.upgrade().unwrap().answer("/api/ps", 0, ""));
+        let wanted = || Wanted {
+            server: id,
+            model: SMALL.into(),
+            min_context_tokens: 32_000,
+            priority: Priority::Chat,
+        };
+        assert!(servers.route(wanted()).await.is_err());
+        server.answer_json("/api/ps", &json!({"models": []}));
+        server.loads(&json!([running(SMALL, 40_000)]));
+        let route = servers.route(wanted()).await.unwrap();
+        assert_eq!(route.context_tokens(), 40_000);
+    }
+}
+
+/// Loading one that runs elsewhere would only cost the user money.
+#[tokio::test]
+async fn a_model_elsewhere_without_a_size_is_never_loaded_to_learn_it() {
+    let device = Device::new().await;
+    let server = &device.server;
+    let mut without = aitvaras_testkit::model_server::ollama_model_without_size(SMALL, "d");
+    without["remote_host"] = json!("https://ollama.com:443");
+    server.ollama(&json!([without]), &json!([]));
+    server.answer_json("/api/generate", &json!({"done": true}));
+    server.loads(&json!([running(SMALL, 40_000)]));
+    let route = device.route(SMALL).await;
+    assert!(matches!(route, Err(NoModel::UnknownContext)), "{route:?}");
+    let asked = server.asked();
+    assert!(
+        !asked.iter().any(|one| one.contains("/generate")),
+        "{asked:?}"
+    );
+}
+
 /// The context is what the model runs with, so it is loaded to learn it.
 #[tokio::test]
 async fn the_context_is_known_before_the_launch() {

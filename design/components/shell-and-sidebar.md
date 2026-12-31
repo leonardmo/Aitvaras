@@ -141,7 +141,8 @@ Home server" when this one is older.
 
 **Menus.** A chat: New Subchat (not in a subchat), Stop All (while a subchat runs),
 Rename, Choose Glyph…, Move to, Allow Cloud Models… (only in a restricted chat),
-Archive, Delete… (an approval card asks first). A copy: Continue Here. A project, from its "…" on hover: New
+Archive, Delete… (a dialog asks, [launch-and-notices.md](launch-and-notices.md),
+"Before something can't be undone"). A copy: Continue Here, Delete…. A project, from its "…" on hover: New
 Chat, Rename, Choose Icon…, Project Settings…, Show in Finder; its + starts a chat. Archived
 chats are the collapsed "Archived (n)" row at the end of their project.
 

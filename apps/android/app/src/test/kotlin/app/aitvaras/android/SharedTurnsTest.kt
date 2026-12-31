@@ -1,5 +1,6 @@
 package app.aitvaras.android
 
+import app.aitvaras.android.session.HandedWords
 import app.aitvaras.android.ui.chats.signal
 import app.aitvaras.android.ui.chats.ChatOnDevice
 import app.aitvaras.android.ui.chats.ChatFolder
@@ -81,6 +82,7 @@ class SharedTurnsTest {
         fun approval(waits: Boolean) = TranscriptItem.Approval("r", "c".takeIf { waits }, "Bash", "", "{}", emptyList(), true, null, !waits, waits, null, null)
         return when (kind) {
             "user" -> TranscriptItem.User("Go", true, emptyList())
+            "handed" -> TranscriptItem.Handed("Task from", "Release", "a", "Go", "Go", "You are a subchat.", false)
             "answer" -> TranscriptItem.Assistant(text, false)
             "tool" -> TranscriptItem.Tool("Read", "a.rs", ToolRowState.SUCCEEDED, null, "", false, emptyList(), null, null)
             "approval" -> approval(true)
@@ -89,6 +91,27 @@ class SharedTurnsTest {
             "reconnected" -> TranscriptItem.Marker("Connection was lost, continued automatically", MarkerTone.INFO)
             "question" -> TranscriptItem.Questions("q", emptyList(), false, true)
             else -> error(kind)
+        }
+    }
+
+    @Test
+    fun whatTheUserDidntTypeSaysTheSame() {
+        val handed = cases.getJSONArray("handed").map { it as JSONObject }
+        assertTrue(handed.isNotEmpty())
+        fun JSONObject.text(key: String) = if (isNull(key)) null else getString(key)
+        for (case in handed) {
+            val name = case.getString("name")
+            val item = case.getJSONObject("item")
+            val words = HandedWords(
+                TranscriptItem.Handed(
+                    item.getString("summary"), item.text("from"), item.text("chat"), item.getString("line"), item.getString("text"),
+                    item.getString("instructions"), item.getBoolean("edited"),
+                ),
+            )
+            assertEquals(name, case.getString("row"), words.row)
+            assertEquals(name, case.text("note"), words.note)
+            assertEquals(name, case.text("opens"), words.opens)
+            assertEquals(name, case.getJSONArray("open").map { (it as JSONArray).let { part -> part.getString(0) to part.getString(1) } }, words.open)
         }
     }
 

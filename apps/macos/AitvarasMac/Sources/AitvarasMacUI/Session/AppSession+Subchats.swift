@@ -49,15 +49,6 @@ extension AppSession {
         return nil
     }
 
-    /// A model of a start card by its name, where its device has told it.
-    func modelName(of choice: WorkerChoice) -> String? {
-        let place: Place = choice.device == "local" ? .mac : place(ofDevice: choice.device)
-        if choice.agent == .pi {
-            return localModel(choice: choice.model, servers: modelServers(on: place)).name
-        }
-        return agentModels(on: place)[choice.agent]?.first { $0.id == choice.model }?.name
-    }
-
     func openChat(id: String) {
         guard let found = find(chat: id) else {
             lastError = "That chat isn't on this Mac, and its device can't be reached."
