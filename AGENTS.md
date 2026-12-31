@@ -130,7 +130,7 @@ reaches every app:
    Core first: <what the apps get next>  (spec or core, no app's code)
    Maintainer allows a gap on Android: <what they said>
    Spec unchanged: <reason>        (such as a fix back to what the spec says)
-   No visible change: <what>       (a refactor; covers all of the above)
+   No visible change: <what>       (a refactor; never replaces Mac, Android, Server)
    ```
 
    "On purpose" names the heading in the spec that says so and why; if the

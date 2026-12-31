@@ -18,7 +18,7 @@ Server: <what was built and tested>
 
 ## Design
 
-<!-- Only for changes to an app's UI, a component spec or the catalog (AGENTS.md, "One design, every app"); otherwise delete this section. When an app or the spec is left out, write the line that applies, outside this comment ("No visible change" covers the others):
+<!-- Only for changes to an app's UI, a component spec or the catalog (AGENTS.md, "One design, every app"); otherwise delete this section. When an app or the spec is left out, write the line that applies, outside this comment ("No visible change" covers the others here, but not Mac, Android and Server above):
 Not on Android: <on purpose, design/components/….md, "heading that says why">
 Not on Mac: <the same>
 Already on Mac: <#merged PR, when this is the missing half; also: Already on Android>
