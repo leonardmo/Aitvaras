@@ -230,8 +230,15 @@ class WaitingTest {
         compose.onNodeWithText("Deny").assertExists()
         compose.mainClock.autoAdvance = false
         desk.view = WaitingView(null, 0u, null)
-        compose.runOnUiThread { session.waiting.look() }
-        compose.mainClock.advanceTimeBy(100)
+        compose.runOnUiThread {
+            session.waiting.look()
+            Snapshot.sendApplyNotifications()
+        }
+        repeat(3) {
+            compose.mainClock.advanceTimeByFrame()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        compose.onNodeWithText("Deny").assertDoesNotExist()
         compose.onRoot().performTouchInput { click(center) }
         compose.mainClock.advanceTimeBy(300)
         assertEquals(0, tapped)
