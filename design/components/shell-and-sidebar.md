@@ -135,6 +135,10 @@ their own status, marks and menu, the oldest first. There is one level.
 **Inline editing.** Rename and New project turn the row into a text field.
 Return keeps the text, Escape drops it. No pop-up.
 
+**Two versions that don't fit.** The notice line names the side that has to
+update: "Home server needs an update", or "This Mac needs an update to sync with
+Home server" when this one is older.
+
 **Menus.** A chat: New Subchat (not in a subchat), Stop All (while a subchat runs),
 Rename, Choose Glyph…, Move to, Allow Cloud Models… (only in a restricted chat),
 Archive, Delete… (an approval card asks first). A copy: Continue Here. A project, from its "…" on hover: New

@@ -1,5 +1,6 @@
 package app.aitvaras.android.session
 
+import uniffi.aitvaras_ffi.projectStatus
 import android.os.SystemClock
 import uniffi.aitvaras_viewmodels.WorkerChoice
 import uniffi.aitvaras_ffi.foldedStatus
@@ -105,6 +106,8 @@ class Session(
     cardDesk: () -> CardDeskInterface = ::CardDesk, microphone: Microphone = NoMicrophone,
     /** What a folded parent shows instead of its own status. The core decides, so every app shows the same. */
     val foldedStatus: (ChatSignal, List<SubchatSignal>) -> ProjectStatus? = ::foldedStatus,
+    /** What a folded project shows at its icon, as above. */
+    val projectStatus: (List<ChatSignal>) -> ProjectStatus? = ::projectStatus,
 ) {
     /** Cards of other chats over the open one. */
     val waiting = Waiting(main, cardDesk)
@@ -209,7 +212,7 @@ class Session(
 
     /** Every chat this phone can show, newest first. */
     val allChats: List<ChatOnDevice>
-        get() = mergedChats(devices.map { DeviceChats(it.id, it.row.name, it.chats.rows, it.reach) }, copies.rows)
+        get() = mergedChats(devices.map { DeviceChats(it.id, it.row.name, it.chats.rows, it.reach, it.awayWords) }, copies.rows)
 
     /** The search over all chats, while it is open. It stays under a chat opened from it. */
     var search by mutableStateOf<ChatFinder?>(null)
@@ -711,6 +714,15 @@ class PairedDevice(
     val takesChats get() = isOnline && !isBlocked
 
     val reach get() = Reach.of(row.link, row.mayUse ?: details?.mayUse)
+
+    /** Why this phone sees nothing new of it, while it doesn't. */
+    val awayWords: String
+        get() = when {
+            row.link == DeviceLink.CONNECTING -> "Connecting to ${row.name}…"
+            row.link == DeviceLink.UPDATE_NEEDED -> if (row.newer) "This phone needs an update to sync with ${row.name}" else "${row.name} needs an update"
+            row.link == DeviceLink.ONLINE -> "${row.name} doesn't allow this phone"
+            else -> "${row.name} is offline"
+        }
 
     /** Its chats and cards here are what it shows now, not what it sent last. */
     val isCurrent get() = reach == Reach.CURRENT

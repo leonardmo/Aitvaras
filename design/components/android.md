@@ -185,13 +185,11 @@ The one entry for everything the user wants done.
   its own `surface.sidebarBox`, `space.sm` apart, so names and gray lines stay
   easy to read over the backdrop. The heading has the project's icon, its name,
   how many chats run or wait (amber when one waits), "+", and the chevron at the
-  end. Several can be open; a closed one also shows a failed or finished chat's
-  dot. The chats' glyphs start where the project's name does; then "Show more".
+  end. Several can be open; a closed one has the circle of a folded box at its
+  icon, and TalkBack reads its text ("1 chat needs you"). The chats' glyphs start where the project's name does; then "Show more".
   Copies don't count: what they say may have passed since. **New project** and
   the notice line are on the same ground.
-  Until #555 it doesn't ask the core's `project_status`: the dot is at the
-  row's end, not at the icon, and the app itself decides which status is the
-  most urgent.
+  **Archived (n)** is the last row of a box, as in the sidebar, and opens in place.
 - **Order of the projects** as on the Mac (`shell-and-sidebar.md`, "The user's
   order"): hold a heading and drag it onto another box. The heading follows the
   finger, a line shows where it lands, and the list scrolls at its edges. Held
@@ -203,7 +201,9 @@ The one entry for everything the user wants done.
   quiet chat shows its device. The needs-you background and all states are the
   sidebar's. The line for a running chat needs an addition to the core's chat
   list; until then the row shows the state in words. A restricted chat has the
-  lock before the age, as in the sidebar.
+  lock before the age, as in the sidebar, and so are the marks for Full access,
+  a chat that moves and one that keeps its device awake. The mark "runs on another
+  device" is missing, because every chat does.
 - A project's "+" opens the start page on that project.
 - **Subchats** are indented below their parent as in the sidebar. The chevron is a
   48 dp target at the end of the row; folded, the number stands beside it, and the
@@ -211,7 +211,10 @@ The one entry for everything the user wants done.
   because a phone has no tooltip.
 - **Long press** opens the row's menu as a sheet, with the same entries as on
   the Mac: Rename, Choose glyph, Move to…, Allow cloud models… (restricted
-  chats), Archive, Delete…. On a project it
+  chats), Archive, Delete…. What the chat can't do now is greyed, with the reason
+  below it, because a phone has no tooltip: "Once this turn has ended", "Once its
+  card is answered", "Once it has moved". While its device can't be reached, all of
+  it is greyed and the line below the title says why. On a project it
   offers New chat, Rename, Choose icon (with **Automatic** once the user chose
   one) and Project settings.
 - **New project…** is the last row of the list.
@@ -225,10 +228,12 @@ The one entry for everything the user wants done.
   line and the copy's bar say that it can't be reached, and lead to its page,
   which says what to check if it's awake.
 - **Search:** the dock becomes the field, above the keyboard, and the hits
-  replace the list, with the same options as on the Mac. A hit opens the chat at the match, with the find bar open; back
+  replace the list, with the same options as on the Mac. A chat found by its
+  messages shows how many match. A hit opens the chat at the match, with the find bar open; back
   returns to the hits.
 - **Notice line** above the first project (a device away, an update, a device
-  asking to pair).
+  asking to pair). With an update it says which side needs it: "This phone needs an
+  update to sync with Mac" or "Mac needs an update".
 
 ## Chat
 
@@ -293,6 +298,13 @@ The one entry for everything the user wants done.
   the live chat by itself. In a copy, one line takes the composer's place: whose
   copy it is, and **Open on …** or **Allow…**. There is no Continue Here,
   because no agent runs on the phone.
+
+- **While a chat loads:** its first rows come from its device, over a slow
+  connection after seconds. After half a second the page says "Getting the chat from
+  Mac…" over the bar of "Opening Aitvaras…", or why nothing comes, as on the Mac
+  (`transcript-and-cards.md`, "While a chat loads").
+- **While it moves** the line "Moving to another device…" takes the composer's
+  place (`moving-and-folders.md`), without a button.
 
 ## Composer
 
@@ -381,7 +393,8 @@ The one entry for everything the user wants done.
   Files, New chats run on and Copies of chats as on the page. A row opens its
   choice in the same sheet, with **Back**. The first device that can be reached
   gets its default folder unless the user changes it; **Leave Out** takes a
-  device off again. Instructions, the agent and MCP servers are on the page
+  device off again. What was typed and chosen stays when the sheet closes, until the
+  project is created or the app ends. Instructions, the agent and MCP servers are on the page
   afterwards: a phone starts a project with as little typing as possible.
 - A device without a folder for the project says so in a new chat, with
   **Choose Folder…**.
@@ -397,7 +410,9 @@ The one entry for everything the user wants done.
   notifications, appearance and the version.
 - A device's page has its connection, agents with their sign-in, "May use this
   device" and its own settings. What only a Mac or a server does (updates of
-  the phone app, shortcuts, network addresses) is left out.
+  the phone app, shortcuts, network addresses) is left out. While it can't be
+  reached its rows are greyed, and the text below its state says why and what to do:
+  it is offline, it can't be reached from here, or one side needs an update.
 - **Permissions** shows allowed commands as on the Mac, each with Remove. Adding
   one is left to the Mac: an entry belongs to a folder there.
 - **Signing in an agent:** the page opens in the phone's browser. The phone

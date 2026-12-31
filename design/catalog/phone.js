@@ -91,15 +91,15 @@ const chatRow = (id, { dim = false, sub = false, parent = false, draft = false, 
 };
 const count = (running, waiting) => running + waiting ? `<span class="active-count num ${waiting ? 'waits' : ''}" title="${[waiting && `${waiting} waiting`, running && `${running} running`].filter(Boolean).join(', ')}">${running + waiting}</span>` : '';
 // A project's box, as in the Mac's sidebar.
-const folder = (name, symbol, rows, { open = true, running = 0, waiting = 0, ended = null, more = false } = {}) => `<section class="ph-folder" data-open="${open}"><div class="ph-folder-head"><button class="ph-fold" data-ph="fold" aria-expanded="${open}">${ic(symbol)}<b>${name}</b>${count(running, waiting)}</button>${ended ? `<span class="agg">${d.badgeHtml(ended)}</span>` : ''}<button class="ph-plus" data-ph="new:${name}" title="New chat in ${name}" aria-label="New chat in ${name}">${ic('plus', 19)}</button>${ic('chevronRight', 18, 'chev')}</div>
-    ${rows.length ? `<div class="ph-rows"><div>${rows.join('')}${more ? '<button class="ph-more">Show more</button>' : ''}</div></div>` : ''}</section>`;
+const folder = (name, symbol, rows, { open = true, running = 0, waiting = 0, status = null, archived = 0, more = false } = {}) => `<section class="ph-folder" data-open="${open}"><div class="ph-folder-head"><button class="ph-fold" data-ph="fold" aria-expanded="${open}">${glyph(symbol, open ? null : status)}<b>${name}</b>${count(running, waiting)}</button><button class="ph-plus" data-ph="new:${name}" title="New chat in ${name}" aria-label="New chat in ${name}">${ic('plus', 19)}</button>${ic('chevronRight', 18, 'chev')}</div>
+    ${rows.length ? `<div class="ph-rows"><div>${rows.join('')}${more ? '<button class="ph-more">Show more</button>' : ''}${archived ? `<button class="ph-more">Archived (${archived})${ic('chevronRight', 18)}</button>` : ''}</div></div>` : ''}</section>`;
 // The general chat, first in the list as on the Mac's sidebar.
 const aiRow = (waiting = 2) => `<button class="ph-row ph-ai" data-ph="aitvaras">${ember(28)}<span class="ph-text"><b>Aitvaras</b><span>${waiting ? 'What’s left on the garden plan?' : 'One chat for everything'}</span></span>${waiting ? `<span class="wait-count num" title="${waiting} waiting for you">${waiting}</span>` : ''}</button>`;
 const homeActions = () => round('search', 'Search', 'search');
 const chatsPlace = (body, waiting) => place('chats', 'Chats', `${aiRow(waiting)}${body ?? `
-    ${folder('Website', 'globe', [chatRow('sync', { parent: true }), chatRow('migration', { sub: true }), chatRow('notes', { draft: true }), chatRow('branch')], { more: true, running: 2, waiting: 1 })}
+    ${folder('Website', 'globe', [chatRow('sync', { parent: true }), chatRow('migration', { sub: true }), chatRow('notes', { draft: true }), chatRow('branch')], { more: true, archived: 4, running: 2, waiting: 1 })}
     ${folder('Garden planner', 'home', [chatRow('week'), chatRow('chart'), chatRow('script')])}
-    ${folder('Recipes app', 'food', [chatRow('branch', { doing: 'Home server', time: '5 d' })], { open: false, waiting: 1 })}
+    ${folder('Recipes app', 'food', [chatRow('branch', { doing: 'Home server', time: '5 d' })], { open: false, waiting: 1, status: 'needs' })}
     ${folder('Travel 2027', 'trip', [], { open: false })}
     <button class="ph-new-project" data-ph="sheet:project">${ic('folderPlus')}New project</button>`}`, { actions: homeActions() });
 
@@ -317,8 +317,7 @@ export function addPhone(helpers) {
     () => page('Garden planner', '', `${group('Instructions', setting('Short answers. Metric units. Name plants in English.', '', next()))}
       ${group('Folders', setting('Home server', '~/projects/garden', next(), { lead: tile('server') }), setting('Mac', 'No folder yet', btn('Choose…'), { lead: tile('laptop') }))}
       ${group('New chats', setting('Model', '', next('Opus, Medium')), setting('Permissions', '', next('Auto')))}
-      ${group('Builds', setting('Setup command', 'npm ci', next()))}
-      ${group('', setting('Archived chats', '', next('4')))}`, { caption: 'Project' })));
+      ${group('Builds', setting('Setup command', 'npm ci', next()))}`, { caption: 'Project' })));
 
   section('phone-devices', 'Devices and pairing', 'The first start is the dragon and one decision. A device’s page starts with how it is doing.', () => set(
     () => welcome(`<div class="ph-hero">${mark(132)}<h1>Aitvaras</h1><p>Your agents run on your Mac or server. Pair this phone to follow them, answer them and start new work.</p></div><div class="ph-foot">${btn(`${ic('qrCode', 20)}Scan Code`, 'primary')}${btn('Paste Link', 'plain')}</div>`, { caption: 'First start' }),

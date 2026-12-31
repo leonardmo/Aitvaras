@@ -1,5 +1,6 @@
 package app.aitvaras.android.ui
 
+import uniffi.aitvaras_viewmodels.ChatState
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.annotation.DrawableRes
@@ -92,8 +93,11 @@ sealed interface DockFace {
     data object None : DockFace
     data class Write(val chat: OpenChat) : DockFace
 
-    /** In place of the composer: a copy, or an archived chat. */
-    data class Instead(val chat: OpenChat) : DockFace
+    /** In place of the composer: a copy, or an archived or moving chat. */
+    data class Instead(val chat: OpenChat, val why: Why) : DockFace {
+        /** Kept with the face: while it fades out, the chat has changed already. */
+        enum class Why { Copy, Archived, Moving }
+    }
     data class Start(val chat: NewChat) : DockFace
 
     /** The field of a search, over all chats or in [chat]. */
@@ -106,7 +110,10 @@ sealed interface DockFace {
             val search = session.search
             return when {
                 chat != null && chat.finds -> Find(chat.finder, chat)
-                chat != null -> if (chat.device == null || chat.summary?.archived == true) Instead(chat) else Write(chat)
+                chat != null && chat.device == null -> Instead(chat, Instead.Why.Copy)
+                chat?.summary?.archived == true -> Instead(chat, Instead.Why.Archived)
+                chat?.summary?.state == ChatState.MOVING -> Instead(chat, Instead.Why.Moving)
+                chat != null -> Write(chat)
                 start != null -> Start(start)
                 session.projectActions.page != null || session.settingsPage != null -> None
                 search != null -> Find(search, null)
@@ -291,7 +298,7 @@ private fun Face(on: Boolean, state: DockState, bar: Boolean, gone: () -> Unit, 
 private fun FaceContent(session: Session, face: DockFace) = when (face) {
     DockFace.Bar, DockFace.None -> PlacesBar(session.place, session.approvals.size, session::show)
     is DockFace.Write -> Composer(session, face.chat)
-    is DockFace.Instead -> InsteadOfComposer(session, face.chat)
+    is DockFace.Instead -> InsteadOfComposer(session, face.chat, face.why)
     is DockFace.Start -> StartComposer(session, face.chat)
     is DockFace.Find -> FindField(face.finder, face.chat) { face.chat?.endFind() ?: session.endSearch() }
 }

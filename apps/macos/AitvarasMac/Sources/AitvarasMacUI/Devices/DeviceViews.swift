@@ -120,10 +120,47 @@ extension DeviceRow {
         }
     }
 
+    /// Which side has to update, while the two versions can't sync.
+    var updateNotice: String {
+        newer ? "This Mac needs an update to sync with \(name)" : "\(name) needs an update"
+    }
+
+    /// What a chat there that hasn't loaded yet waits for.
+    func loading(_ reach: DeviceReach) -> String {
+        guard let away = awayNote(reach) else { return "Getting the chat from \(name)…" }
+        return link == .offline ? "\(name) can't be reached now. The chat comes when it's back." : away.asSentence
+    }
+
+    /// Why this Mac sees nothing new of it: "Home server is offline".
+    func awayNote(_ reach: DeviceReach) -> String? {
+        switch (reach, link) {
+        case (.current, _): nil
+        case (.notAllowed, _): "\(name) doesn't allow this Mac"
+        case (.offline, .connecting): "Connecting to \(name)…"
+        case (.offline, .updateNeeded): updateNotice
+        case (.offline, _): "\(name) is offline"
+        }
+    }
+
+    func named(_ name: String) -> DeviceRow {
+        var row = self
+        row.name = name
+        return row
+    }
+
+    /// The line of a copy of its chat.
+    func copyNote(_ reach: DeviceReach) -> String {
+        "A copy. " + (awayNote(reach)?.asSentence ?? "\(name) runs this chat.")
+    }
+
     /// Why its settings can't be changed here now.
     var outOfReach: String {
         syncsThrough.map {
             "This Mac can't reach \(name) itself; they sync through \($0). Change its settings on \(name)."
         } ?? "\(name) is offline. Its settings can be changed when it's back."
     }
+}
+
+private extension String {
+    var asSentence: String { hasSuffix("…") ? self : self + "." }
 }

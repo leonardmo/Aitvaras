@@ -79,7 +79,8 @@ sentence names it. Try Again repeats what was asked for: the code, or the copy.
 **A device that goes away** while a new project is written keeps its row, says
 that it can't be reached, and can still be removed. The project is created on
 a device that can be reached, else on the first one with a folder. One that is
-no longer paired leaves the draft.
+no longer paired leaves the draft, its folder and its copies of chats. If no
+other device was chosen for the copies, they are off, never on all devices.
 
 **View Files.** With "Only on" another device that can be used now, the group
 has a row **Files on *device*** below Files, with the hint "Look through them

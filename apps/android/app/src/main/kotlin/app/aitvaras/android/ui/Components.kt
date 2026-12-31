@@ -161,9 +161,9 @@ val ChatSummary.dot: DotState
 
 /** The colored dot of a chat (shell-and-sidebar.md, "Chat row"). A seen chat has none. */
 @Composable
-fun StateDot(state: DotState, modifier: Modifier = Modifier, size: Dp = T.Icon.badgeTouch) {
-    val label = state.label ?: return
-    Dot(state, modifier.semantics { contentDescription = label }, size)
+fun StateDot(state: DotState, modifier: Modifier = Modifier, size: Dp = T.Icon.badgeTouch, label: String? = state.label) {
+    if (state == DotState.Seen) return
+    Dot(state, modifier.semantics { if (label != null) contentDescription = label }, size)
 }
 
 /** The dot of a device that can be reached. */

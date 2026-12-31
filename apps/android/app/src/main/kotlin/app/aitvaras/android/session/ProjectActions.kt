@@ -35,6 +35,10 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
 
     /** The project being created, while its sheet is open. */
     var draft by mutableStateOf<ProjectDraft?>(null)
+        private set
+
+    /** What was typed stays when the sheet closes, until the project is created. */
+    private var kept: ProjectDraft? = null
     var deletion by mutableStateOf<ProjectDeletion?>(null)
         private set
     private var deleting = false
@@ -44,7 +48,16 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
     }
 
     fun startNew() {
-        draft = ProjectDraft(session.devices.firstOrNull { it.takesChats }?.id)
+        val first = session.devices.firstOrNull { it.takesChats }?.id
+        val new = kept ?: ProjectDraft(first).also { kept = it }
+        // Unpaired since, or paired only now.
+        new.keepOnly(session.devices.map { it.id }.toSet(), session.core.deviceId())
+        if (new.folders.isEmpty() && first != null) new.setFolder(first, null, false)
+        draft = new
+    }
+
+    fun closeNew() {
+        draft = null
     }
 
     fun close() {
@@ -60,10 +73,11 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
             val core = session.core
             val id = try {
                 core.createProjectWith(NewProject(new.name.trim(), "", NewProjectFolder.Elsewhere, first)).id
-            } finally {
+            } catch (error: Throwable) {
                 new.creating = false
+                throw error
             }
-            // The project is there from here on: what fails now can be set again on its page.
+            // The project is there from here on, and Create stays off, so that there is only one: what fails now can be set again on its page.
             val files = new.files
             var filesSet = false
             try {
@@ -79,7 +93,10 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
             }
             for ((device, path) in new.folders) folderOnceSynced(id, device, path, files.takeIf { filesSet })
             repeat(50) { if (session.projects.rows.none { it.id == id }) delay(20) }
-            if (draft === new) draft = null
+            if (kept === new) kept = null
+            // Closed meanwhile, it leaves the user where they are.
+            if (draft !== new) return@act
+            draft = null
             session.startNewChat(id)
         }
     }

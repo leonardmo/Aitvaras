@@ -108,7 +108,7 @@ struct SidebarView: View {
             return SidebarNotice(kind: .settings(ask.location), text: "\(ask.row.name) wants to use \(on)", button: "Review")
         }
         if let outdated = session.devices.first(where: { $0.row.link == .updateNeeded }) {
-            return SidebarNotice(kind: .device(outdated.id), text: "\(outdated.name) needs an update", button: "Open")
+            return SidebarNotice(kind: .device(outdated.id), text: outdated.row.updateNotice, button: "Open")
         }
         if case .available(let version) = session.updates.state {
             return SidebarNotice(kind: .update, text: "Aitvaras \(version) is ready", button: "Update")
@@ -148,15 +148,17 @@ struct SidebarView: View {
     private func marks(_ placed: PlacedChat) -> RowMarks {
         let draft = session.drafts.chats.contains(placed.chat.id)
         if let mirror = placed.mirror {
+            let owner = session.device(mirror.owner)?.row
             return RowMarks(
                 device: session.ownerName(of: mirror), copy: true, reach: session.reach(owner: mirror.owner),
-                draft: draft)
+                link: owner?.link ?? .offline, newer: owner?.newer == true, draft: draft)
         }
         guard let device = placed.place.deviceId.flatMap({ session.device($0) }) else {
             return RowMarks(
                 draft: draft, command: session.commands.running(in: placed.chat.id).map { CommandPanel<EmptyView>.oneLine($0.command) })
         }
-        return RowMarks(device: device.name, reach: device.reach, draft: draft)
+        return RowMarks(
+            device: device.name, reach: device.reach, link: device.row.link, newer: device.row.newer, draft: draft)
     }
 
 }
@@ -379,7 +381,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 }
                 if !model.unfiledChats.isEmpty {
                     box {
-                        Text("Without a project")
+                        Text("Chats without a project")
                             .fontWeight(AitvarasTokens.FontWeight.semibold)
                             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                             .frame(
@@ -634,7 +636,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 } label: {
                     Label("Move To", systemImage: "arrow.right.circle")
                 }
-                .disabled(busy)
+                .disabled(!chat.canMove)
             }
             if chat.restricted {
                 Button("Allow Cloud Models…", systemImage: "lock.open") { lifting = placed.id }
@@ -765,4 +767,13 @@ enum ProjectHeaderMirrors {
         let rest = devices.filter { $0 != id }
         return on ? rest + [id] : rest
     }
+}
+
+extension ChatSummary {
+    /// During a turn too: the move then waits until it has ended. A card
+    /// has to be answered first.
+    var canMove: Bool { state != .needsYou && state != .moving }
+
+    /// Has a composer, so files can be dropped too.
+    var takesMessages: Bool { !archived && state != .moving }
 }
