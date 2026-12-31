@@ -95,6 +95,7 @@ impl NoEntry {
 
 /// One tool the gateway offers a launch right now.
 pub(crate) struct Entry {
+    pub(crate) server: uuid::Uuid,
     pub(crate) definition: ToolDefinition,
     pub(crate) exposed: McpTool,
     pub(crate) upstream_name: String,
@@ -617,6 +618,7 @@ impl Inner {
                     definition.always_asks = true;
                 }
                 Entry {
+                    server: record.id,
                     exposed: exposed(&definition, tool),
                     definition,
                     upstream_name: tool.name.to_string(),
@@ -632,14 +634,18 @@ impl Inner {
 
     /// A tool the server changed loses its grants for the old definition
     /// in this project (#53). Only this project: the same server can define
-    /// a tool differently in another project's folder. Checked once per
+    /// a tool differently in another project's folder. So does one of an
+    /// earlier server with this name. Checked once per
     /// project, tool and definition.
     async fn retire_stale_grants(&self, project: ProjectId, entries: &[Entry]) {
         let changed: Vec<(String, DefinitionHash)> = {
             let retired = self.lock_retired();
             entries
                 .iter()
-                .map(|e| (e.definition.name.clone(), e.definition.hash()))
+                .map(|e| {
+                    let grants = e.definition.hash().within(&e.server.to_string());
+                    (e.definition.name.clone(), grants)
+                })
                 .filter(|(name, hash)| retired.get(&(project, name.clone())) != Some(hash))
                 .collect()
         };
@@ -714,6 +720,7 @@ impl Inner {
         }
         let tool = Arc::new(UpstreamTool::new(
             definition,
+            entry.server,
             entry.upstream_name.clone(),
             entry.upstream.clone(),
         ));

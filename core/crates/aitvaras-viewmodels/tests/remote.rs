@@ -5793,6 +5793,11 @@ async fn a_servers_key_goes_to_the_device_it_is_for() {
     .expect("the server synced");
     assert_eq!(kept(&server).as_deref(), Some("Bearer first-key"));
     assert_eq!(kept(&mac), None, "only the device it is for");
+    let log = server.core.store();
+    let log = log.read(|c| aitvaras_store::activity::range(c, 1, 100));
+    let entry = log.unwrap().into_iter().rfind(|e| e.tool == "mcp.set_key");
+    let by = entry.unwrap().provenance.input.unwrap_or_default();
+    assert!(by.contains(&device(2).to_hex()[..12]), "who sent it: {by}");
     assert!(replace("X-Other", "second-key").await.is_err());
     assert!(replace("Authorization", " ").await.is_err());
 

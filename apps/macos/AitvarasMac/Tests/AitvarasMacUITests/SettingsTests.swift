@@ -291,6 +291,10 @@ final class SettingsTests: XCTestCase {
             try await settings.replaceSecret("X-Other", of: try XCTUnwrap(row()), with: "example-key")
             XCTFail("it has no such secret")
         } catch {}
+        do {
+            try await settings.replaceSecret("X-Key", of: try XCTUnwrap(row()), with: "example-key", on: "gone")
+            XCTFail("the chosen device isn't there, and this Mac must not take its place")
+        } catch { XCTAssertEqual(AppSession.describe(error), ServerWords.gone) }
     }
 
     /// A corrected address or key is tried at once, and an attempt with the

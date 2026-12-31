@@ -162,6 +162,24 @@ final class ServerPairingTests: XCTestCase {
         }
         XCTAssertEqual(session.places(for: garden), [.mac], "no folder anywhere yet")
 
+        // A key given to the server goes there and nowhere else.
+        let tracker = try await session.core.addMcpServer(input: McpServerInput(
+            name: "tracker", kind: .http, target: "https://127.0.0.1:9/mcp", args: [],
+            settings: [McpSettingInput(name: "Authorization", value: nil)], runsLocallyOnly: false, allProjects: true))
+        let settings = session.settings
+        try await until("the MCP server") { settings.mcpServers.rows.contains { $0.id == tracker } }
+        let mcp = try XCTUnwrap(settings.mcpServers.rows.first { $0.id == tracker })
+        var given = false
+        for _ in 0..<100 where !given {
+            given = (try? await settings.replaceSecret(
+                "Authorization", of: mcp, with: "example-key", on: server.id, among: session.devices)) != nil
+            // Not synced there yet.
+            if !given { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        XCTAssertTrue(given)
+        XCTAssertTrue(settings.connecting.isEmpty, "this Mac tries nothing with it")
+        try await session.core.deleteMcpServer(serverId: tracker)
+
         // The server's folder picker starts in its (temporary) home.
         let home = await session.listFolder(nil, on: .device(server.id), hidden: false)
         XCTAssertEqual(

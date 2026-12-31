@@ -312,11 +312,17 @@ public final class SettingsModel {
         return id
     }
 
-    /// On this Mac, or on `device`, which then tries the server by itself.
+    /// On this Mac, or on the device `place`, which then tries the server by
+    /// itself. One that is gone from `devices` gets nothing, and nor does
+    /// this Mac instead.
     func replaceSecret(
-        _ name: String, of server: McpServerRow, with value: String, on device: PairedDevice? = nil
+        _ name: String, of server: McpServerRow, with value: String, on place: String? = nil,
+        among devices: [PairedDevice] = []
     ) async throws {
-        if let device {
+        if let place {
+            guard let device = devices.first(where: { $0.id == place }) else {
+                throw CoreError.Invalid(message: ServerWords.gone)
+            }
             try await device.remote.replaceMcpSecret(serverId: server.id, setting: name, value: value)
             return
         }

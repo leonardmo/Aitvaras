@@ -19,8 +19,8 @@ Settings under "All devices", since a server is set up once for all of them.
   - **Another host** (or port, or without encryption) is a new server under the
     old name: on in the same projects, and tools the user made stricter stay so. One
     from an agent's proposal still counts each tool nobody marked as Critical. No device
-    sends it the old key or sign-in, and what was always allowed asks again; each
-    device connects anew. The sheet says so
+    sends it the old key or sign-in, and what was always allowed asks again, also if a device
+    hears of the move only later; each device connects anew. The sheet says so
     while the address is typed. A server that only one device has can't change
     hosts: remove it and add the new one.
   - **Secrets by name**, never their value, each with Replace…. The sheet asks on
@@ -93,7 +93,8 @@ Settings under "All devices", since a server is set up once for all of them.
   key, and none while none can be reached. It lists the
   tools somebody marked, on any device: only a device that connects knows the others.
 - **The Linux server** has no pages. What is changed on another device's page applies
-  there too, and its key is entered there with Replace….
+  there too, and it gets its key with Replace… from one of them. A server that nobody
+  gave a key yet names none: its first one is entered on the Mac, or on the card of a chat.
 - **A project's own list** (`ListedServersCard`): the names, where they come from,
   Not Now and Review. Review puts one card per server in the chat.
 - Agents add servers through a proposal card (`transcript-and-cards.md`).

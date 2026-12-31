@@ -111,6 +111,7 @@ struct ServerPage: View {
 
 enum ServerWords {
     static let marks = "Ask runs reads by itself. Auto also runs changes. Critical tools always ask, except in Full access."
+    static let gone = "This device isn't connected any more."
     static let changed = "The server changed it since you set this"
 
     static func noTools(_ server: McpServerRow) -> String {
@@ -160,7 +161,7 @@ struct EditAddressSheet: View {
 
     private var note: String {
         if ServerWords.moves(from: server.target, to: address.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            "This is another host. It doesn't get the key or sign-in of the old one: each device connects anew."
+            "This is another host. It doesn't get the key or sign-in of the old one, and what you always allowed asks again."
         } else {
             "On the same host, its key stays. The name can't change: agents call its tools by it."
         }
@@ -177,29 +178,31 @@ struct ReplaceSecretSheet: View {
     @State private var value = ""
     @State private var place: String?
 
-    private var device: PairedDevice? { devices.first { $0.id == place } }
+    private var note: String {
+        guard let place else { return "The new value goes to this Mac's Keychain. Your other devices keep theirs." }
+        guard let device = devices.first(where: { $0.id == place }) else { return ServerWords.gone }
+        return "The new value goes to \(device.name). Your other devices keep theirs."
+    }
 
     var body: some View {
         ServerFieldSheet(
-            title: "Replace \(name)", 
-            note: "The new value goes to \(device.map { $0.name } ?? "this Mac's Keychain"). Your other devices keep theirs.",
+            title: "Replace \(name)",  note: note,
             action: "Replace", canSave: !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ) {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-                if !devices.isEmpty {
+                if !devices.isEmpty || place != nil {
                     Picker("On", selection: $place) {
                         Text("This Mac").tag(String?.none)
                         ForEach(devices, id: \.id) { Text(verbatim: $0.name).tag(Optional($0.id)) }
+                        if let place, !devices.contains(where: { $0.id == place }) {
+                            Text("Not connected").tag(Optional(place))
+                        }
                     }
                 }
                 SecureField("New value", text: $value)
             }
         } save: {
-            // Gone while the sheet was open: never to another device instead.
-            guard place == nil || device != nil else {
-                throw CoreError.Invalid(message: "This device isn't connected any more.")
-            }
-            try await model.replaceSecret(name, of: server, with: value, on: device)
+            try await model.replaceSecret(name, of: server, with: value, on: place, among: devices)
         }
     }
 }

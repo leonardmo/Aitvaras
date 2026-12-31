@@ -29,7 +29,8 @@ Notable changes per release. The format follows
 - Devices in the Mac's Settings show their state and how many chats run.
 - The dialog that deletes a memory for good says which one.
 - A tool you marked Critical stays Critical when its server changes it.
-- Removing an MCP server also removes its Always allow entries, and adding, removing and
+- **Always allow for an MCP tool is for that one server.** Those you gave before this
+  version ask once more. Removing an MCP server also removes its entries, and adding, removing and
   switching one is in Activity.
 
 ## [0.3.1] - 2026-12-31

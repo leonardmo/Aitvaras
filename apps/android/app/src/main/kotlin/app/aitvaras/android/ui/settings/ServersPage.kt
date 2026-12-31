@@ -206,7 +206,7 @@ private const val SHOWN = 8
 internal object ServerWords {
     const val MARKS = "Ask runs reads by itself. Auto also runs changes. Critical tools always ask, except in Full access."
     const val NO_TOOLS = "This phone doesn't connect to servers, so it shows a tool once you set what it counts as on a computer."
-    const val ELSEWHERE = "Each device that runs chats connects to a server by itself. If one wants a sign-in, open Settings, MCP servers on that device."
+    const val ELSEWHERE = "Each device that runs chats connects to a server by itself. If one wants a sign-in or its first key, open Settings, MCP servers on that device."
 
     fun kind(server: McpServerRow) = listOfNotNull(if (server.kind == McpServerKind.HTTP) "Web address" else "Command", "only on this device".takeIf { server.onlyHere }, "not encrypted".takeIf { server.unencrypted }).joinToString()
 
@@ -233,7 +233,7 @@ internal object ServerWords {
     }
 
     fun addressNote(old: String, new: String) =
-        if (moves(old, new)) "This is another host. It doesn't get the key or sign-in of the old one: each device connects anew."
+        if (moves(old, new)) "This is another host. It doesn't get the key or sign-in of the old one, and what you always allowed asks again."
         else "On the same host, its key stays. The name can't change: agents call its tools by it."
 
     fun moves(old: String, new: String): Boolean {
