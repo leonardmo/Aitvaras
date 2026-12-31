@@ -43,6 +43,8 @@ public final class ActivityListController: NSObject {
     public private(set) var window = ActivityWindow()
 
     private let request: (WindowRequest) -> Void
+    /// What explains an entry's command; nil where nothing does.
+    var explain: @MainActor (ActivityRow) -> AskExplanation? = { _ in nil }
     private var lastRequest: WindowRequest
     /// Inside the controller's own scroll or table update.
     private var adjusting = 0
@@ -305,6 +307,7 @@ extension ActivityListController: NSTableViewDataSource, NSTableViewDelegate {
         let view = tableView.makeView(withIdentifier: ActivityRowView.identifier, owner: nil)
             as? ActivityRowView ?? ActivityRowView()
         let entry = window.rows[row]
+        view.explain = explain(entry)
         view.show(entry, highlighted: entry.seq == highlighted)
         return view
     }

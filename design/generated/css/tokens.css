@@ -104,6 +104,8 @@
   --layout-sidebar-icon-width: 34px;
   --layout-settings-width: 680px;
   --layout-sheet-width: 380px;
+  --layout-explanation-width: 420px;
+  --layout-explanation-width-short: 250px;
   --layout-number-field-width: 84px;
   --layout-instructions-height: 96px;
   --layout-terminal-width: 420px;
@@ -157,6 +159,7 @@
   --duration-live-min-dwell: 1200ms;
   --duration-icon-only-below: 400ms;
   --count-needs-you-pulses: 3;
+  --count-placeholder-faint: 0.45;
   --easing-standard: cubic-bezier(0.2, 0, 0, 1);
   --easing-in-out: cubic-bezier(0.45, 0, 0.55, 1);
   --easing-out: cubic-bezier(0, 0, 0.2, 1);

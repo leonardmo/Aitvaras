@@ -66,6 +66,7 @@ import uniffi.aitvaras_viewmodels.DevicesListener
 import uniffi.aitvaras_viewmodels.DictationListener
 import uniffi.aitvaras_viewmodels.DraftPick
 import uniffi.aitvaras_viewmodels.DraftPlace
+import uniffi.aitvaras_viewmodels.ExplainTarget
 import uniffi.aitvaras_viewmodels.FfiConverterTypeAccessRow
 import uniffi.aitvaras_viewmodels.FfiConverterTypeActivityListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeActivitySearch
@@ -94,6 +95,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeDevicesListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDictationListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDraftPick
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDraftPlace
+import uniffi.aitvaras_viewmodels.FfiConverterTypeExplainTarget
 import uniffi.aitvaras_viewmodels.FfiConverterTypeFolderListing
 import uniffi.aitvaras_viewmodels.FfiConverterTypeGroupListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeHandoverChoice
@@ -238,6 +240,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDevicesListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDictationListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDraftPick
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDraftPlace
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferExplainTarget
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferFolderListing
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferGroupListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferHandoverChoice
@@ -1230,6 +1233,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_explain(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_finish_dictation(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_forget_command(
@@ -1548,6 +1553,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_explain(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_hide_outdated_agent(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_id(
@@ -1816,6 +1823,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_enter_server_key(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`keys`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`listener`: Long,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_explain(`ptr`: Long,`target`: RustBufferExplainTarget.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_finish_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,`send`: Byte,
     ): Long
@@ -2172,6 +2181,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_end_full_access(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_enter_server_key(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`keys`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_explain(`ptr`: Long,`target`: RustBufferExplainTarget.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_hide_outdated_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,`version`: RustBuffer.ByValue,
     ): Long
@@ -2601,6 +2612,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() and 0xFFFF) != 26714) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_explain() and 0xFFFF) != 16506) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_finish_dictation() and 0xFFFF) != 29595) {
@@ -3078,6 +3092,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() and 0xFFFF) != 26702) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_explain() and 0xFFFF) != 31571) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_hide_outdated_agent() and 0xFFFF) != 38285) {
@@ -4342,6 +4359,13 @@ public interface AitvarasCoreInterface {
      * "Delete Now": erases the memory on every device. Can't be undone.
      */
     suspend fun `eraseMemory`(`memoryId`: kotlin.String, `listener`: MemoryEraseListener): kotlin.Boolean
+    
+    /**
+     * What a command on this device does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+    suspend fun `explain`(`target`: ExplainTarget): kotlin.String?
     
     /**
      * The user stopped speaking; with `send` the text is to be sent.
@@ -6448,6 +6472,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_i8(future) },
         // lift function
         { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * What a command on this device does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `explain`(`target`: ExplainTarget) : kotlin.String? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_explain(
+                uniffiHandle,
+                
+        FfiConverterTypeExplainTarget.lower(`target`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalString.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -11671,6 +11722,13 @@ public interface RemoteCoreInterface {
     suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>)
     
     /**
+     * What a command there does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+    suspend fun `explain`(`target`: ExplainTarget): kotlin.String?
+    
+    /**
      * Hides that on this device for this version of the CLI.
      */
     suspend fun `hideOutdatedAgent`(`agent`: ChatAgent, `version`: kotlin.String)
@@ -12567,6 +12625,33 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * What a command there does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `explain`(`target`: ExplainTarget) : kotlin.String? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_explain(
+                uniffiHandle,
+                
+        FfiConverterTypeExplainTarget.lower(`target`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalString.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -15521,6 +15606,8 @@ object CoreExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<Core
             }
         )
 }
+
+
 
 
 

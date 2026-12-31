@@ -16,6 +16,7 @@
 //! review stays local.
 
 pub mod agent;
+pub mod explain;
 mod prompt;
 
 use std::time::{Duration, Instant};

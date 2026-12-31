@@ -153,27 +153,18 @@ pub(crate) fn review_call(
     folder: Option<&Path>,
     warnings: &[CommandWarning],
 ) -> Call {
-    if is_command(kind, tool) {
-        let command = match &input["command"] {
-            Value::String(command) => Some(command.clone()),
-            Value::Array(args) => args
-                .iter()
-                .map(|arg| arg.as_str().map(quote))
-                .collect::<Option<Vec<_>>>()
-                .map(|args| args.join(" ")),
-            _ => None,
+    if is_command(kind, tool)
+        && let Some(command) = command_text(input)
+    {
+        return Call::Command {
+            command,
+            cwd: input["cwd"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| folder.map(|folder| folder.to_string_lossy().into_owned())),
+            warnings: warnings.to_vec(),
+            hosts: Vec::new(),
         };
-        if let Some(command) = command {
-            return Call::Command {
-                command,
-                cwd: input["cwd"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .or_else(|| folder.map(|folder| folder.to_string_lossy().into_owned())),
-                warnings: warnings.to_vec(),
-                hosts: Vec::new(),
-            };
-        }
     }
     // The agent's own justification stays out: the reviewer judges what
     // the user asked for, not what the agent argues (D33).
@@ -187,6 +178,19 @@ pub(crate) fn review_call(
         server: agent_name(kind).to_owned(),
         tool: tool.to_owned(),
         input,
+    }
+}
+
+/// The command in a call's input, as a shell would read it.
+pub(crate) fn command_text(input: &Value) -> Option<String> {
+    match &input["command"] {
+        Value::String(command) => Some(command.clone()),
+        Value::Array(args) => args
+            .iter()
+            .map(|arg| arg.as_str().map(quote))
+            .collect::<Option<Vec<_>>>()
+            .map(|args| args.join(" ")),
+        _ => None,
     }
 }
 

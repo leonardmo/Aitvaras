@@ -264,6 +264,8 @@ The one entry for everything the user wants done.
   all** is a row 48 dp high below the terminal.
   When several wait, each says "1 of 3", also those below the transcript.
   A decided card becomes one quiet line; a plan's has **Show** for its text.
+- **Activity** has no **Explain**: the phone's own log has no commands of
+  agents, which run on other devices.
 - **Activity panel, details and summary** are those of `activity-panel.md`, with
   the same rows, words and order as on the Mac. Two things differ:
   - The panel starts as the working pill and opens in place, because open it

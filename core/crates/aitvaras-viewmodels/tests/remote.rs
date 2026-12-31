@@ -928,6 +928,36 @@ async fn approvals_on_the_server_are_answered_from_the_mac() {
     ));
 }
 
+/// The other device says which command it means, never a text to explain
+/// (D30): what isn't a command there gets no explanation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_device_explains_only_the_commands_it_has() {
+    use aitvaras_viewmodels::ExplainTarget;
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let cards = ApprovalsMirror::new();
+    let _sub = remote.subscribe_approvals(cards.clone());
+    server
+        .core
+        .run_demo(aitvaras_viewmodels::DemoAction::WriteNote, None)
+        .unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    let card = cards.cards()[0].id.clone();
+    for target in [
+        ExplainTarget::Card { card },
+        ExplainTarget::Card { card: "x".into() },
+        ExplainTarget::Activity { seq: 1 },
+        ExplainTarget::Activity { seq: 999_999 },
+    ] {
+        let answer = remote.explain(&target).await;
+        assert!(
+            matches!(&answer, Err(e) if !matches!(e, CoreError::Unreachable { .. })),
+            "{target:?}: {answer:?}"
+        );
+    }
+    assert_eq!(cards.cards().len(), 1, "the card still waits");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_devices_list_names_the_server_and_sees_it_go_offline() {
     let (_server, mac, net) = pair(None, Duration::from_secs(60)).await;

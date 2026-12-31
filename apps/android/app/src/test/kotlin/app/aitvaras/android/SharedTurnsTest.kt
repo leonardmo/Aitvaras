@@ -23,6 +23,8 @@ import app.aitvaras.android.session.Placed
 import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.session.TurnFacts
 import app.aitvaras.android.ui.chat.RequestContent
+import app.aitvaras.android.ui.chat.head
+import app.aitvaras.android.session.Explained
 import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.session.cardCount
 import app.aitvaras.android.session.offersStop
@@ -162,6 +164,30 @@ class SharedTurnsTest {
             assertEquals(name, warnings, content.warnings)
             assertEquals(name, input.getString("command"), content.shown(all = true).first)
             assertEquals(name, null, content.detail)
+        }
+    }
+
+    @Test
+    fun anExplanationReadsTheSame() {
+        val explains = cases.getJSONArray("explains").map { it as JSONObject }
+        assertTrue(explains.isNotEmpty())
+        for (case in explains) {
+            val name = case.getString("name")
+            val warnings = case.optJSONArray("warnings").map { it as String }
+            val content = RequestContent.of(case.getString("tool"), "", case.getJSONObject("input").toString(), warnings)
+            val state = when (case.getString("state")) {
+                "running" -> Explained.Running
+                "done" -> Explained.Done(case.getString("text"))
+                "failed" -> Explained.Failed("why")
+                "off" -> Explained.Off
+                else -> null
+            }
+            val words = content.head(state)
+            fun text(key: String) = if (case.isNull(key)) null else case.getString(key)
+            assertEquals(name, Triple(text("headline"), text("note"), text("said")), Triple(words.headline, words.note, words.said))
+            assertEquals(name, case.getBoolean("button"), words.retries)
+            assertEquals(name, warnings, content.warnings)
+            assertEquals(name, case.optBoolean("risky"), content.risky)
         }
     }
 

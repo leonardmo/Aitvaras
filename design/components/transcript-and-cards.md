@@ -48,15 +48,48 @@ breathing, no entry flashes; a risky one uses `state.riskCard` to
 `state.riskCardEnd` instead, so red never sits on amber. Its text is in the contrast check at the
 breathing's brightest moment. VoiceOver reads "Needs you".
 
-**A command's reason is its main text.** When the agent says why it wants to run
-a command, its words are the headline, in quotation marks. Above them, in
-`text.footnote` medium, is what Aitvaras knows: "Run a command" or "Run a command
-outside the sandbox" (in the risk color), and the place. Below them, in secondary
-text: "In the agent's words, not checked". So the claim is easy to read and never
-looks like Aitvaras's own (D19): the glyph, the tone, the line above and the
-warnings come from the command alone. Line breaks in a reason become spaces.
-Without a reason the headline is "Run a command", as on any other card.
-VoiceOver names the card by Aitvaras's words, then reads the reason.
+**A command's explanation is its main text** (D30). A small model of the chat's
+agent says in one sentence what the command does, for people who don't read shell.
+From top to bottom, the head has:
+
+1. in `text.footnote` medium, what Aitvaras knows: "Run a command" or "Run a
+   command outside the sandbox" (in the risk color), and the place;
+2. the explanation as the headline, without quotation marks, and below it in
+   secondary text "Explained by a small model, which can be wrong";
+3. the agent's own reason in `text.body`, in quotation marks, after "The agent
+   says, not checked:".
+
+The model sees only the command and its folder, never the chat, and its words
+decide nothing (D14): the glyph, the tone, the line above and the warnings come from
+fixed rules on the command, whatever the model says. A sentence with a word that
+judges the command ("safe", "harmless") is thrown away, and the card reads as without
+one. No list of words catches every judgment, which is why the line below it says who
+wrote it.
+
+- **The card never waits for it.** It shows at once, with its buttons. While the
+  explanation is on its way, two quiet bars (`fill.secondary`, `radius.sm`) breathe in
+  the headline's place. VoiceOver reads "Explaining this command". The sentence fades
+  in and the card's height follows (`duration.standard`); under Reduce Motion the bars
+  are still and the height changes at once.
+- **It runs by itself** only for a card that waits, on the device that shows it.
+- **When it fails,** the card reads as without one, and below the terminal stands
+  "Couldn't explain this command" with **Explain** (plain, small) to try again.
+- **Turned off** for the agent (Settings, Chats; for local models it starts off), the
+  card reads as without one, and no Explain button shows anywhere for its commands.
+
+**Without an explanation the agent's reason is the headline,** in quotation marks,
+with "In the agent's words, not checked" below it in secondary text. So the claim is
+easy to read and never looks like Aitvaras's own (D19). Line breaks in a reason become
+spaces. Without a reason either, the headline is "Run a command", as on any other
+card. VoiceOver names the card by Aitvaras's words, then reads the rest.
+
+**Everywhere else a command has an Explain button** (plain, small), and nothing runs
+before it is pressed: in a command's row in a turn's details, once it is opened (so a
+turn with forty commands doesn't show forty buttons), and in an entry's details in
+Activity. The answer takes the button's place, with "Explained by a small model,
+which can be wrong" below it. While it runs: "Explaining…"; when it fails, why, and
+Explain again. A copy of a chat has none: its commands are on the device that ran
+them.
 
 **A long command is cut** after three lines or 200 characters, whichever comes
 first, and ends in "…"; a reason after 160 characters. **Show all** below the

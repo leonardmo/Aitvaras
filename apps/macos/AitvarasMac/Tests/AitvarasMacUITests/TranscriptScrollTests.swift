@@ -139,6 +139,39 @@ final class TranscriptScrollTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(h.position(of: 21)), before, accuracy: 1)
     }
 
+    /// D30: a running command's next output must not throw away what was
+    /// asked about it.
+    func testNewOutputKeepsACommandsExplanation() {
+        let h = TranscriptHarness()
+        h.apply([.reset(rows: messages(1...3) + [tool(4, outputLines: 1)], total: 4, newer: 0, live: idle, streaming: nil)])
+        let explaining = h.controller.inputs(for: 4).explaining
+        explaining.start({ try await Task.sleep(for: .seconds(60)); return nil })
+        h.apply([.update(rows: [tool(4, outputLines: 2)])])
+        XCTAssertTrue(h.controller.inputs(for: 4).explaining === explaining)
+        // Another row in its place starts over.
+        h.apply([.update(rows: [message(4, lines: 1)])])
+        XCTAssertFalse(h.controller.inputs(for: 4).explaining === explaining)
+    }
+
+    /// News about a waiting card keeps its explanation; another card in the
+    /// same row, even for the same request, starts over.
+    func testAWaitingCardKeepsItsExplanationAndAnotherHasItsOwn() {
+        func card(_ id: String, command: String, blocked: String? = nil) -> TranscriptRow {
+            TranscriptRow(seq: 4, item: .approval(
+                request: "0", cardId: id, tool: "shell", summary: "", detail: #"{"command":"\#(command)"}"#,
+                warnings: [], canAllowForProject: false, answered: false, actionable: true,
+                reviewing: nil, blocked: blocked, unreviewed: nil))
+        }
+        let h = TranscriptHarness()
+        let first = card("a", command: "npm test")
+        h.apply([.reset(rows: messages(1...3) + [first], total: 4, newer: 0, live: idle, streaming: nil)])
+        let explaining = h.controller.inputs(for: 4).explaining
+        h.apply([.update(rows: [card("a", command: "npm test", blocked: "Not asked for")])])
+        XCTAssertTrue(h.controller.inputs(for: 4).explaining === explaining)
+        h.apply([.update(rows: [card("b", command: "rm -rf build")])])
+        XCTAssertFalse(h.controller.inputs(for: 4).explaining === explaining)
+    }
+
     func testFollowingKeepsAGrowingToolRowVisible() {
         let h = TranscriptHarness()
         h.apply([.reset(rows: messages(1...40) + [tool(41, outputLines: 1)], total: 41, newer: 0, live: idle, streaming: nil)])

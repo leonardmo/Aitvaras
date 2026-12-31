@@ -721,6 +721,11 @@ pub enum Action {
     ApprovePair {
         card: String,
     },
+    /// Says what a command there does (D30). It names the command; its text
+    /// is the owner's.
+    Explain {
+        target: crate::ExplainTarget,
+    },
     Approve {
         card: String,
         for_project: bool,
@@ -957,6 +962,10 @@ pub enum Reply {
         project: aitvaras_model::ProjectId,
         rows: Vec<crate::ActiveChat>,
         truncated: bool,
+    },
+    /// `None`: explanations are off for that agent.
+    Explained {
+        text: Option<String>,
     },
     Done,
     /// [`Action::StopAll`]: the devices it couldn't reach.
