@@ -14,6 +14,7 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.Backdrop
 import app.aitvaras.android.ui.MotionScale
 import app.aitvaras.tokens.AitvarasTokens as T
+import uniffi.aitvaras_viewmodels.ProjectStorage
 import uniffi.aitvaras_viewmodels.SettingsPage
 import uniffi.aitvaras_viewmodels.SettingsSearchHit
 
@@ -23,6 +24,7 @@ internal object SettingsSearch {
 
     const val ACTIVITY = "device.activity.clear"
     const val COLORS = "appearance.backdropColors"
+    const val SETUP = "project.setup.command"
 
     /** Hits the phone has: what only a Mac or a server does is left out, as on the pages. */
     fun hits(session: Session, query: String): List<Hit> = session.core.searchSettings(query).filter { shows(session, it) }.map { hit ->
@@ -30,17 +32,28 @@ internal object SettingsSearch {
         val group = hit.place.substringAfter(" › ", "")
         val place = when {
             hit.settingId in backdrop -> "Settings"
+            hit.settingId == SETUP -> "${builds(session)?.name} › $group"
             phone -> listOf("This phone", group).filter { it.isNotEmpty() }.joinToString(" › ")
             else -> hit.place
         }
-        Hit(if (hit.settingId == MotionScale.SETTING) "Always play animations" else if (hit.page == SettingsPage.DEVICE && hit.settingId == null) "This phone" else hit.title, place) { open(session, hit) }
+        val title = when {
+            hit.settingId == MotionScale.SETTING -> "Always play animations"
+            hit.settingId == Backdrop.SETTING -> "Backdrop"
+            hit.page == SettingsPage.DEVICE && hit.settingId == null -> "This phone"
+            else -> hit.title
+        }
+        Hit(title, place) { open(session, hit) }
     }
 
     private val backdrop = setOf(Backdrop.SETTING, COLORS)
 
+    /** Only a project with a repository has builds, so never General. */
+    private fun builds(session: Session) = session.projects.rows.firstOrNull { it.storage == ProjectStorage.Git }
+
     private fun shows(session: Session, hit: SettingsSearchHit): Boolean {
         val id = hit.settingId ?: return true
         return when {
+            id == SETUP -> builds(session) != null
             hit.page == SettingsPage.PROJECT || id == ACTIVITY || id == Backdrop.SETTING -> true
             // They only show once the backdrop is made of them, as on the Mac.
             id == COLORS -> Backdrop.of(session.settings.rows) == null
@@ -51,7 +64,7 @@ internal object SettingsSearch {
     private fun open(session: Session, hit: SettingsSearchHit) {
         when (hit.page) {
             // Each project has its own; General's page shows them all.
-            SettingsPage.PROJECT -> session.projects.rows.firstOrNull { it.isGeneral }?.let { session.projectActions.open(it.id) }
+            SettingsPage.PROJECT -> (if (hit.settingId == SETUP) builds(session) else session.projects.rows.firstOrNull { it.isGeneral })?.let { session.projectActions.open(it.id) }
             SettingsPage.MEMORY -> session.show(Place.Memory)
             SettingsPage.CHATS -> session.openSettings(CHATS, hit.settingId)
             SettingsPage.MCP_SERVERS -> session.openSettings(SERVERS)

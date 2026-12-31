@@ -57,7 +57,9 @@ Read these before adding a setting. Tests check rules 1, 3 and 8.
 6. **The current value is always visible,** and a greyed-out control says
    why.
 7. **What is used often** belongs where it's used, not in Settings.
-8. **Search finds every setting** and jumps to it.
+8. **Search finds every setting** and jumps to it. A project's setting opens
+   General's page, which shows them all; the setup command opens a project with a
+   repository, and isn't found while there is none.
 
 And before adding one at all: pick a good default first. It becomes a
 setting only if people really want different things.

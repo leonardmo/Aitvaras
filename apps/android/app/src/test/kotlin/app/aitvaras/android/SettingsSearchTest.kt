@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -13,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.Place
@@ -34,6 +37,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStorage
+import uniffi.aitvaras_viewmodels.ProjectsPatch
 import uniffi.aitvaras_viewmodels.SettingControl
 import uniffi.aitvaras_viewmodels.SettingRow
 import uniffi.aitvaras_viewmodels.SettingScope
@@ -96,7 +102,7 @@ class SettingsSearchTest {
             hit("device.updates.check", "Check for updates", SettingsPage.DEVICE, "This device › Updates"),
             hit("device.network.port", "Port", SettingsPage.DEVICE, "This device › Network"),
             hit("device.activity.clear", "Clear entries older than", SettingsPage.DEVICE, "This device › Activity"),
-            hit("appearance.backdrop", "Backdrop", SettingsPage.APPEARANCE, "Appearance › Appearance"),
+            hit("appearance.backdrop", "Sidebar color", SettingsPage.APPEARANCE, "Appearance › Appearance"),
             hit("appearance.backdropColors", "Custom colors", SettingsPage.APPEARANCE, "Appearance › Appearance"),
             hit(null, "This device", SettingsPage.DEVICE, "This device"),
             hit(null, "Memory", SettingsPage.MEMORY, "Memory"),
@@ -114,6 +120,30 @@ class SettingsSearchTest {
         assertEquals(Place.Memory, session.place)
         settings("custom")
         assertEquals(1, SettingsSearch.hits(session, "x").count { it.title == "Custom colors" })
+    }
+
+    /** Only a project with a repository has a setup command, and then its page opens. */
+    @Test
+    fun theSetupCommandIsFoundWhereItIs() {
+        phone.found = listOf(hit("project.setup.command", "Setup command", SettingsPage.PROJECT, "Project › Builds"))
+        val general = ProjectRow("general", "General", true, null, null, null, null, null)
+        phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(general))))
+        assertEquals(0, SettingsSearch.hits(session, "setup").size)
+        phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(general, ProjectRow("site", "Site", false, null, null, null, null, null).copy(storage = ProjectStorage.Git)))))
+        val hit = SettingsSearch.hits(session, "setup").single()
+        assertEquals("Site › Builds", hit.place)
+        hit.open()
+        assertEquals("site", session.projectActions.page)
+    }
+
+    /** On the narrowest phone too, each color can be hit with a finger. */
+    @Test
+    @Config(qualifiers = "w320dp-h700dp-xhdpi")
+    fun everyBackdropStaysWideEnoughToTap() {
+        settings()
+        session.openSettings(null, "appearance.backdrop")
+        screen()
+        compose.onNodeWithContentDescription("Custom").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
     }
 
     @Test

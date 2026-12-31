@@ -211,7 +211,7 @@ class NewChat(
         }
 
     /** A local model picked before waits for its server instead, which the chip says. */
-    val needsAgent get() = localOn == null && device?.let { it.takesChats && it.needsAgent } == true
+    val needsAgent get() = localOn == null && device?.needsAgent == true
 
     /** Files that are still being added go along, so it waits for them. */
     val canStart get() = written.waits && !attachments.adding && !starting && (known || touched) && problem == null

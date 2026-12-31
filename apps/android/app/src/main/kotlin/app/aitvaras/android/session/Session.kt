@@ -719,7 +719,7 @@ class PairedDevice(
     val isOnline get() = row.link == DeviceLink.ONLINE
 
     /** Nothing there can run a chat: no agent is set up, and no local model may run. Not said before the device told. */
-    val needsAgent get() = details?.let { it.accounts.isEmpty() && !(LocalModels.only(it) && LocalModels.mayRun(it.modelServers)) } == true
+    val needsAgent get() = takesChats && details?.let { it.accounts.isEmpty() && !(LocalModels.only(it) && LocalModels.mayRun(it.modelServers)) } == true
 
     /** Who asks to use it and can be answered here, with when they asked. */
     val asks: List<Pair<AccessRow, ULong>>

@@ -204,6 +204,8 @@ final class ServerPairingTests: XCTestCase {
         let server = try XCTUnwrap(session.devices.first)
         let place = Place.device(server.id)
         let row = try XCTUnwrap(server.details?.access.first { $0.device == session.deviceId })
+        XCTAssertFalse(server.takesChats)
+        XCTAssertFalse(session.needsAgent(on: place), "it doesn't let this Mac in, which is no missing agent")
         await session.setAccess(row, allowed: true, on: place)
         try await until("the server allowed") { server.takesChats }
 

@@ -5,6 +5,7 @@ import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.SavedPick
 import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.DockFace
 import app.aitvaras.android.ui.chat.AccountChoice
 import app.aitvaras.android.ui.chat.holding
 import java.io.File
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,6 +28,9 @@ import uniffi.aitvaras_viewmodels.BundledPi
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
+import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.ChatsPatch
 import uniffi.aitvaras_viewmodels.CoreException
 import uniffi.aitvaras_viewmodels.DeviceDetails
 import uniffi.aitvaras_viewmodels.DeviceLink
@@ -114,6 +119,34 @@ class NewChatChoiceTest {
         session.addAgent(session.devices.first { it.id == "a" })
         assertEquals("a" to Session.ADD_AGENT, session.settingsPage to session.markedSetting)
         assertNull(session.newChat)
+    }
+
+    /** An open chat: only the last agent's going takes its composer, not a local model's chat and not a device that takes back its permission. */
+    @Test
+    fun aChatWhoseDeviceLostItsLastAgentOffersOne() {
+        val session = session(listOf(account("claude")), emptyList())
+        fun chat(id: String, agent: ChatAgent) = ChatSummary(
+            id = id, projectId = "other", title = id, glyph = "chat", archived = false, agentTitle = "", state = ChatState.SEEN, unseen = false, updatedMs = 1uL,
+            mode = ChatMode.ASK, sandboxed = true, continuedFrom = null, continuedAs = emptyList(), worktree = null,
+        ).copy(agent = agent)
+        val remote = phone.remotes["a"]!!
+        remote.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(chat("cloud", ChatAgent.CLAUDE_CODE), chat("local", ChatAgent.PI)))))
+        val device = session.devices.first { it.id == "a" }
+        val details = device.details!!
+        fun says(to: DeviceDetails) = remote.details!!.onPatches(listOf(DevicePatch.Reset(to)))
+        session.open(device, "cloud")
+        val open = session.chat!!
+        assertEquals(DockFace.Write(open), DockFace.of(session))
+        says(details.copy(accounts = emptyList()))
+        assertEquals(DockFace.Instead(open, DockFace.Instead.Why.NoAgent), DockFace.of(session))
+        // It took back its permission, and then says it has none.
+        fun allows(it: Boolean) = phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("a", "a", true, DeviceLink.ONLINE, null, false, null, it)))))
+        allows(false)
+        assertEquals(false, session.devices.single().needsAgent)
+        assertNotEquals(DockFace.Instead.Why.NoAgent, (DockFace.of(session) as? DockFace.Instead)?.why)
+        allows(true)
+        session.open(device, "local")
+        assertEquals(DockFace.Write(session.chat!!), DockFace.of(session))
     }
 
     @Test

@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -147,7 +148,11 @@ private fun Pages(session: Session, open: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
     PlacePage("Settings", {
-        IconAction(R.drawable.sym_search, "Search settings", size = T.Icon.frameMd) { query = if (query == null) "" else null }
+        IconAction(R.drawable.sym_search, "Search settings", size = T.Icon.frameMd) {
+            // Without the last hit's mark, so that finding it again scrolls to it again.
+            session.openSettings(null)
+            query = if (query == null) "" else null
+        }
     }, list) {
         query?.let { typed -> item(key = "search") { PageSearch(typed, "Search settings", { query = null }) { query = it } } }
         val typed = query?.trim().orEmpty()
@@ -215,9 +220,9 @@ private fun Backdrops(session: Session, row: SettingRow) = Group(title = "Backdr
     val chosen = SettingValues.string(row.valueJson)
     val custom = Backdrop.custom(session.settings.rows)
     val swatches = Backdrop.entries.map { Triple(it.id, it.name, it.colors()) } + listOfNotNull(custom?.let { Triple(Backdrop.OWN, "Custom", it) })
-    Marked(session.markedSetting == Backdrop.SETTING) { Row(
+    Marked(session.markedSetting == Backdrop.SETTING) { FlowRow(
         Modifier.fillMaxWidth().heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = 15.dp, vertical = T.Space.xs).selectableGroup(), Arrangement.SpaceBetween,
-        Alignment.CenterVertically,
+        Arrangement.Center,
     ) {
         for ((id, name, colors) in swatches) Box(
             Modifier.size(T.Control.touch).clip(CircleShape).selectable(id == chosen, role = Role.RadioButton) { session.set(row, SettingValues.quoted(id)) }

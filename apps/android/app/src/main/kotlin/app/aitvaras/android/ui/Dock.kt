@@ -112,7 +112,7 @@ sealed interface DockFace {
                 chat != null && chat.device == null -> Instead(chat, Instead.Why.Copy)
                 chat?.summary?.archived == true -> Instead(chat, Instead.Why.Archived)
                 chat?.summary?.state == ChatState.MOVING -> Instead(chat, Instead.Why.Moving)
-                chat?.summary?.let { it.agent != ChatAgent.PI } == true && chat.device?.let { it.isOnline && it.needsAgent } == true -> Instead(chat, Instead.Why.NoAgent)
+                chat?.summary?.let { it.agent != ChatAgent.PI } == true && chat.device?.needsAgent == true -> Instead(chat, Instead.Why.NoAgent)
                 chat != null -> Write(chat)
                 start != null -> Start(start)
                 session.projectActions.page != null || session.settingsPage != null -> None

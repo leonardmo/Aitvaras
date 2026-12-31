@@ -30,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.aitvaras_viewmodels.AgentAccount
 import uniffi.aitvaras_viewmodels.ApprovalCardView
@@ -114,6 +115,26 @@ class SignInTest {
     fun onlyWebPagesOpenForASignIn() {
         assertTrue(SignIns.isWebLink("https://example.com/login"))
         for (link in listOf("http://example.com", "intent://x#Intent;end", "file:///data", "javascript:alert(1)", "tel:1", "")) assertFalse(link, SignIns.isWebLink(link))
+    }
+
+    /** The other device sends the links: the buttons open a web page and nothing else. */
+    @Test
+    fun theButtonsNeverOpenAnotherAppsLink() {
+        page()
+        fun tap(link: String): String? {
+            says(SignInState.SIGNED_OUT, login(LoginStage.WAITING, id = link).copy(link = link, fallbackLink = link))
+            compose.onNodeWithText("Open in Browser").performClick()
+            compose.waitForIdle()
+            val browser = shadowOf(app).nextStartedActivity?.dataString
+            compose.onNodeWithText("Use a Code Instead").performClick()
+            compose.onNodeWithText("Open Page").performClick()
+            compose.waitForIdle()
+            assertEquals(browser, shadowOf(app).nextStartedActivity?.dataString)
+            compose.onNodeWithText("Use the Browser Instead").performClick()
+            return browser
+        }
+        assertEquals("https://claude.example/x", tap("https://claude.example/x"))
+        for (link in listOf("intent://x#Intent;end", "http://claude.example", "file:///data")) assertNull(link, tap(link))
     }
 
     @Test

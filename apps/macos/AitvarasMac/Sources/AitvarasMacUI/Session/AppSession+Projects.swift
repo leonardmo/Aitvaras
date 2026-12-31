@@ -97,6 +97,14 @@ final class ProjectDraft {
 
 /// Projects, their folders and their page (projects.md).
 extension AppSession {
+    /// The project whose page has the setting a search found. Each has its
+    /// own; General's page shows them all but the builds, which only a
+    /// project with a repository has.
+    func project(for hit: SettingsSearchHit) -> ProjectRow? {
+        hit.settingId == "project.setup.command"
+            ? projects.rows.first { $0.storage == .git } : projects.rows.first(where: \.isGeneral)
+    }
+
     /// New Project…: the project page, empty. What was typed before stays.
     func startNewProject() {
         if projectDraft == nil { projectDraft = ProjectDraft() }

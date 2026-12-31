@@ -95,6 +95,16 @@ class ConnectServerTest {
     }
 
     @Test
+    fun connectApprovesIt() {
+        card()
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals("nothing before the tap", emptyList<Boolean>(), remote.decided)
+        compose.onNodeWithText("Connect").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(true), remote.decided)
+    }
+
+    @Test
     fun itsTitleFollowsTheStep() {
         card()
         val tools = (1..10).map { ToolMarkView("tool$it", ToolMarkKind.READ) }

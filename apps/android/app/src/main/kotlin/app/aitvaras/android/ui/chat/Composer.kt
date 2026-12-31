@@ -335,7 +335,7 @@ private fun InsteadLine(session: Session, chat: OpenChat, why: DockFace.Instead.
     }
     if (why == DockFace.Instead.Why.NoAgent) {
         Symbol(R.drawable.sym_auto_awesome, tint = T.Color.Text.secondary(), size = T.Icon.frameMd)
-        Text("Add an agent to go on chatting.", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
+        Text("Add an agent to start chatting.", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
         if (device != null) AitvarasButton("Add Agent…", kind = ButtonKind.Primary, small = true) { session.addAgent(device) }
         return@Row
     }
