@@ -488,6 +488,41 @@ async fn a_model_that_never_tells_its_size_is_loaded_once() {
     assert!(silent().await);
 }
 
+/// Ollama doesn't say what runs while it loads another model. That isn't a
+/// server that can't say: the next message loads the model as ever, also one
+/// without a size.
+#[tokio::test]
+async fn one_unanswered_question_doesnt_block_a_model() {
+    let known = ollama_model(SMALL, 262_144);
+    let unknown = aitvaras_testkit::model_server::ollama_model_without_size(SMALL, "d");
+    for model in [known, unknown] {
+        let Device {
+            server,
+            servers,
+            id,
+            _dir,
+            ..
+        } = Device::new().await;
+        let server = Arc::new(server);
+        server.ollama(&json!([model]), &json!([]));
+        server.shows_answer(SMALL, 500, "");
+        server.answer_json("/api/generate", &json!({"done": true}));
+        let blocks = Arc::downgrade(&server);
+        server.on_load(move || blocks.upgrade().unwrap().answer("/api/ps", 0, ""));
+        let wanted = || Wanted {
+            server: id,
+            model: SMALL.into(),
+            min_context_tokens: 32_000,
+            priority: Priority::Chat,
+        };
+        assert!(servers.route(wanted()).await.is_err());
+        server.answer_json("/api/ps", &json!({"models": []}));
+        server.loads(&json!([running(SMALL, 40_000)]));
+        let route = servers.route(wanted()).await.unwrap();
+        assert_eq!(route.context_tokens(), 40_000);
+    }
+}
+
 /// Loading one that runs elsewhere would only cost the user money.
 #[tokio::test]
 async fn a_model_elsewhere_without_a_size_is_never_loaded_to_learn_it() {

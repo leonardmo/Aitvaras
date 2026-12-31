@@ -273,6 +273,20 @@ async fn check_same(
     Ok(now)
 }
 
+/// Its server lists names and nothing else. One question that wasn't answered
+/// in time can look the same, so it counts only before and after a load.
+fn names_only(now: &Checked) -> bool {
+    let model = &now.model;
+    now.kind == ServerKind::Other
+        && (model.running, model.max_context_tokens) == (None, None)
+        && model.context_tokens.is_none()
+}
+
+/// It was loaded before and didn't say, and its server is still such a one.
+fn knows_silent(now: &Checked) -> bool {
+    now.model.silent && names_only(now)
+}
+
 /// The model with the context it runs with, loaded first where only that
 /// tells. More than once: another chat's model may take its place at once
 /// where the server has room for one. The caller has the model's turn.
@@ -282,6 +296,7 @@ async fn running(
     given: Option<Given<'_>>,
 ) -> Result<(Checked, u64), NoModel> {
     let mut now = check_same(servers, wanted, given).await?;
+    let before = names_only(&now);
     for round in 0..LOADS {
         // Where the server doesn't say what runs, loading may still make it
         // tell the size, but not a second time.
@@ -289,7 +304,7 @@ async fn running(
             Some(runs) => !runs,
             None => round == 0,
         };
-        if now.context().is_some() || !helps || now.model.elsewhere() || now.model.silent {
+        if now.context().is_some() || !helps || now.model.elsewhere() || knows_silent(&now) {
             break;
         }
         now.load().await?;
@@ -303,7 +318,7 @@ async fn running(
         None => {
             // Neither its list nor loading says: every message would load it
             // again for nothing.
-            if now.model.running.is_none() && !now.model.elsewhere() && !now.model.silent {
+            if before && names_only(&now) && !now.model.elsewhere() && !now.model.silent {
                 servers.sizes().told_nothing(now.reached.at, &now.model.id);
             }
             Err(NoModel::UnknownContext)

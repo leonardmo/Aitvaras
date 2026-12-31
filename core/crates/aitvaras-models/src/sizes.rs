@@ -106,3 +106,18 @@ impl Sizes {
             .retain(|which, _| which.0 != at || listed(which));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_model_is_asked_again_after_an_hour() {
+        let sizes = Sizes::default();
+        let at: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        sizes.told_nothing(at, "a");
+        assert!(sizes.is_silent(at, "a") && !sizes.is_silent(at, "b"));
+        tokio::time::advance(SILENT).await;
+        assert!(!sizes.is_silent(at, "a"));
+    }
+}
