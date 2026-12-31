@@ -312,6 +312,8 @@ Context: the share used, what Aitvaras added, and Compact Now.
 
   Edit and Delete are icons after them. On the phone the two buttons stand below
   the text, and Edit and Delete beside it.
+- **After Stop and Continue** the queue stays paused while the turn runs. A message
+  in it says "Paused until you send it", with the same buttons.
 - The cases are in `design/turns.json`, "waiting".
 - **Without "Send in between":** a message the running turn can't take. Its agent
   takes none during a turn, it starts with `/`, or it is for the next turn

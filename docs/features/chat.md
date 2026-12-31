@@ -440,8 +440,8 @@ issues from that app that are still wanted.
     leaves the queue in the same write that puts it into the transcript, so
     it is never lost and never sent twice. After a stop, a failure or a
     restart it waits in the paused queue like the others.
-  - A click that comes as the turn ends changes nothing: the message goes out
-    next, or waits in the paused queue.
+  - A click that comes as the turn ends or is being stopped changes nothing: the
+    message goes out next, or waits in the paused queue.
   - It never answers an open approval card, question or plan, and neither does a
     message that waits for the turn's end. The card stays, and the agent reads
     the message after the answer.

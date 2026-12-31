@@ -819,7 +819,8 @@ struct Composer: View {
                 ReviewStrip(reviews: reviews)
             }
             if let queue = live?.queue, !queue.isEmpty {
-                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false, working: isWorking,
+                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false,
+                    automationPaused: live?.automationPaused ?? false, working: isWorking,
                     edit: queueEdit)
             }
             if let chat = session.openChat {

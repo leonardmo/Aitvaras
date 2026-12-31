@@ -246,7 +246,7 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
         if (live.queue.isNotEmpty()) Queue(
-            live.queue, live.queuePaused, ::turn, working = chat.working,
+            live.queue, live.queuePaused, ::turn, automationPaused = live.automationPaused, working = chat.working,
             // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.
             quietly = { action -> session.act(quiet = true) { device.core.turnAction(chat.id, action) } },
             // The editor opens once the message is held: the agent may have it already, and then the error says so.
@@ -333,7 +333,7 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
 @Composable
 internal fun Queue(
     queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, quietly: (TurnAction) -> Unit, hold: (String, () -> Unit) -> Unit, keep: (String) -> Unit,
-    archived: Boolean = false, working: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
+    archived: Boolean = false, automationPaused: Boolean = false, working: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
     val left = remember { mutableStateOf(false) }
@@ -344,7 +344,7 @@ internal fun Queue(
             Symbol(if (message.intoTurn) R.drawable.sym_subdirectory_arrow_right else R.drawable.sym_schedule, tint = T.Color.Text.tertiary(), size = T.Icon.frameMd)
             Column(Modifier.weight(1f).padding(horizontal = T.Space.sm)) {
                 Text(message.text.lineSequence().firstOrNull().orEmpty(), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
-                val note = message.note(working, archived)
+                val note = message.note(working, automationPaused, archived)
                 if (note != null) Text(note, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
             }
             if (message.waitingOn == null) {

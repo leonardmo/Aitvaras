@@ -67,6 +67,9 @@ struct QueueStrip: View {
     let session: AppSession
     let queue: [QueuedMessage]
     var paused = false
+    /// The chat's automation is paused, also while a turn runs that Continue
+    /// began: nothing here goes out by itself.
+    var automationPaused = false
     /// A turn runs: each message waits for its end.
     var working = false
     /// The chat is archived: its device takes no messages until it isn't.
@@ -119,7 +122,7 @@ struct QueueStrip: View {
                     Text(message.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
                         .foregroundStyle(AitvarasTokens.Color.Text.primary)
                     if let note = message.note(
-                        working: working, archived: archived,
+                        working: working, paused: automationPaused, archived: archived,
                         blocked: session.blockedDevices.contains { $0.name == message.waitingOn }) {
                         Text(verbatim: note)
                             .font(.caption)
@@ -208,7 +211,7 @@ enum WaitingWay: String {
 
 /// The cases are in design/turns.json, "waiting".
 extension QueuedMessage {
-    func note(working: Bool, archived: Bool = false, blocked: Bool = false) -> String? {
+    func note(working: Bool, paused: Bool = false, archived: Bool = false, blocked: Bool = false) -> String? {
         // Its device answered that it can't take it any more.
         if undelivered { return "Not delivered: the project was deleted" }
         if let waitingOn {
@@ -219,7 +222,7 @@ extension QueuedMessage {
         }
         if held { return "Editing" }
         if intoTurn { return "Waiting for the agent's next step" }
-        return working ? "Sends when the turn is done" : nil
+        return !working ? nil : paused ? "Paused until you send it" : "Sends when the turn is done"
     }
 
     func ways(working: Bool) -> [WaitingWay] {

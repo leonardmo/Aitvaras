@@ -34,6 +34,7 @@ final class SharedTurnsTests: XCTestCase {
         }
         let name: String
         let working: Bool
+        let paused: Bool?
         let message: Message
         let note: String?
         let buttons: [String]
@@ -430,7 +431,7 @@ final class SharedTurnsTests: XCTestCase {
             let message = QueuedMessage(
                 id: "a", text: "Hi", held: said.held ?? false, waitingOn: said.waitingOn, undelivered: said.undelivered ?? false,
                 intoTurn: said.intoTurn ?? false, fitsTurn: said.fitsTurn ?? false)
-            XCTAssertEqual(message.note(working: one.working), one.note, one.name)
+            XCTAssertEqual(message.note(working: one.working, paused: one.paused ?? false), one.note, one.name)
             XCTAssertEqual(message.ways(working: one.working).map(\.rawValue), one.buttons, one.name)
         }
         XCTAssertEqual(WaitingWay.inBetween.action("a"), .sendQueuedIntoTurn(id: "a"))

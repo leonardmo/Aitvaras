@@ -10,14 +10,18 @@ enum class WaitingWay(val title: String) {
     fun action(id: String): TurnAction = if (this == InBetween) TurnAction.SendQueuedIntoTurn(id) else TurnAction.SendQueuedNow(id)
 }
 
-/** What a waiting message says. The cases are in design/turns.json, "waiting". */
-fun QueuedMessage.note(working: Boolean, archived: Boolean = false): String? = when {
+/**
+ * What a waiting message says. [paused]: the chat's automation, also while a turn runs that
+ * Continue began, so nothing goes out by itself. The cases are in design/turns.json, "waiting".
+ */
+fun QueuedMessage.note(working: Boolean, paused: Boolean = false, archived: Boolean = false): String? = when {
     undelivered -> "Not delivered: the project was deleted"
     waitingOn != null -> if (archived) "Queued until you unarchive this chat" else "Queued, delivers when $waitingOn is online"
     held -> "Editing"
     intoTurn -> "Waiting for the agent's next step"
-    working -> "Sends when the turn is done"
-    else -> null
+    !working -> null
+    paused -> "Paused until you send it"
+    else -> "Sends when the turn is done"
 }
 
 fun QueuedMessage.ways(working: Boolean): List<WaitingWay> = when {

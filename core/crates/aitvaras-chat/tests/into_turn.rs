@@ -449,6 +449,50 @@ async fn a_click_after_the_turn_puts_nothing_into_a_later_one() {
     assert_eq!(agent.sent(), ["first"]);
 }
 
+/// A Stop is on its way when the click arrives: it stays in force, and the
+/// turn being stopped gets nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_during_a_stop_doesnt_undo_it() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    let id = send(&s, chat, "waits", SendTiming::AfterTurn).await;
+    agent.late_interrupt.store(true, Ordering::SeqCst);
+    let service = Arc::clone(&s.service);
+    let stopping = tokio::spawn(async move { service.stop(chat).await });
+    poll("the stop", || agent.interrupted.load(Ordering::SeqCst)).await;
+    assert!(s.chat(chat).status.is_active(), "still stopping");
+    in_between(&s, chat, id).await.unwrap();
+    assert!(s.chat(chat).automation_paused);
+    assert!(s.queue(chat).iter().all(|message| !message.into_turn));
+    agent.emit(turn_ended(TurnOutcome::Interrupted));
+    stopping.await.unwrap().unwrap();
+    wait_status(&s, chat, ChatStatus::Stopped).await;
+    assert!(s.chat(chat).automation_paused);
+    assert!(given(&agent).is_empty());
+    assert_eq!(queued(&s, chat), ["waits"]);
+}
+
+/// Continue starts a turn while the queue stays paused. A click there is the
+/// user's word: the agent gets the message, and the chat goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_in_a_continued_turn_lifts_the_pause() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, _) = running(&s, &fake).await;
+    let id = send(&s, chat, "waits", SendTiming::AfterTurn).await;
+    s.service.stop(chat).await.unwrap();
+    wait_status(&s, chat, ChatStatus::Stopped).await;
+    let seq = s.chat(chat).rows;
+    s.service.continue_turn(chat, seq).await.unwrap();
+    wait_status(&s, chat, ChatStatus::Running).await;
+    assert!(s.chat(chat).automation_paused);
+    in_between(&s, chat, id).await.unwrap();
+    let agent = fake.latest();
+    wait_given(&agent, &["waits"]).await;
+    assert!(!s.chat(chat).automation_paused);
+}
+
 /// The agent asks while a message waits: the card stays open, and neither
 /// the message nor its click answers it.
 #[tokio::test(flavor = "multi_thread")]

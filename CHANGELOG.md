@@ -20,6 +20,12 @@ Notable changes per release. The format follows
   Code or Codex update for a newer model, and keeps saying it when the version there
   is too old for Aitvaras. The card leads to the page with the update.
 
+### Changed
+
+- **A message sent while the agent works** waits above the composer and goes out
+  when the turn is done. Two buttons on it send it in between, or interrupt the
+  agent. Before, it went into the running turn at once.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

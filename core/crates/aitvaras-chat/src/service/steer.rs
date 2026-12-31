@@ -68,8 +68,8 @@ impl ChatService {
     }
 
     /// "Send in between": the running turn gets a message that waits for its
-    /// end. Nothing happens when the turn is over by now: the message goes out
-    /// next, or waits in the paused queue.
+    /// end. Nothing happens when the turn is over or being stopped by now: the
+    /// message goes out next, or waits in the paused queue.
     pub async fn send_queued_into_turn(
         self: &Arc<Self>,
         chat: ChatId,
@@ -93,9 +93,16 @@ impl ChatService {
                 "The agent can't take this message now. It goes out when the turn is done.".into(),
             ));
         }
+        let session = lock(&self.sessions).get(&chat).cloned();
         self.store
             .write(move |ctx| {
                 super::flow::queue_is_mutable(ctx, chat)?;
+                // Stop says so before it writes its pause, and the chat still
+                // counts as active until the CLI has stopped. A turn that
+                // Continue began while the chat is paused isn't meant.
+                if session.is_some_and(|session| lock(&session.pulse).outage.stopped) {
+                    return Ok(());
+                }
                 // In the write: a stopped turn has let go of its messages,
                 // and none goes into a later one by itself.
                 let now = chats::get(ctx.conn(), chat)?;
