@@ -706,10 +706,10 @@ async fn keys_behind_a_lost_one_are_dropped() {
     assert_eq!(std::fs::read_to_string(s.ran()).unwrap(), "new\n");
 }
 
-/// The answer to a click got lost, but the app saw the command in the list:
-/// pressing again after its end is a new click.
+/// The answer to a click got lost, but the command is in the list. Pressing
+/// again is the same click until the user was shown that command.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_click_seen_in_the_list_is_answered() {
+async fn a_click_is_answered_once_its_command_was_shown() {
     let s = setup(&["echo x >> ran"]).await;
     let remote = s.remote();
     let lists = Lists::of(|listener| remote.subscribe_commands(listener));
@@ -724,10 +724,16 @@ async fn a_click_seen_in_the_list_is_answered() {
     let click = s.server.wire.with(r#""type":"run""#).remove(0);
     let first = send_again(&s.mac, &s.server, click).await.unwrap();
     let first = first["start"]["run"].as_str().unwrap().to_owned();
-    lists
-        .until(&first, CommandState::Ended { code: Some(0) })
-        .await;
-    assert_ne!(s.run(1, "echo x >> ran").await, first);
+    let ended = CommandState::Ended { code: Some(0) };
+    lists.until(&first, ended).await;
+    assert_eq!(s.lines(), 1, "seen in the list, not on the screen");
+    let _shown = remote
+        .subscribe_command_output(&first, Panel::new())
+        .unwrap();
+    let second = s.run(1, "echo x >> ran").await;
+    assert_ne!(second, first);
+    lists.until(&second, ended).await;
+    assert_eq!(s.lines(), 2);
 }
 
 /// Another of the user's devices sees the command and can stop it.

@@ -957,9 +957,10 @@ above; the Mac or the phone in the user's hand only shows it.
   command goes on and still shows with Stop.
 - An answer to a click can get lost. The same command pressed again within an hour
   is then the same click, so it opens the command that runs instead of starting
-  it twice.
-- If Aitvaras on the other device quits, that ends its commands, and the terminal
-  says so once it is back.
+  it twice. When the command turns up in the list first, the terminal shows it.
+- If Aitvaras on the other device quits, that ends its commands. The terminal of
+  one that ran then says that its end is unknown: it may also have finished and
+  been closed on another device meanwhile.
 - On a server installed before this, `sudo` in a command says that "no new
   privileges" is set, until the service has its new unit file
   ([deploy/README.md](../../deploy/README.md)).

@@ -99,6 +99,8 @@ class Commands(
         this.rows = rows
         val known = rows.associateBy { it.id }
         for ((chat, panel) in panels.toMap()) {
+            // Only the answer to the tap got lost.
+            if (panel is CommandPanel.Failed) started(panel.command, before.keys)?.let { set(chat, CommandPanel.Run(it.id)) }
             if (panel !is CommandPanel.Run) continue
             val row = known[panel.id]
             val was = before[panel.id]
@@ -137,6 +139,9 @@ class Commands(
         Button.Show -> "Show"
         Button.Again -> "Run Again"
     }
+
+    /** The command that a tap started although no answer came. */
+    private fun started(command: SuggestedCommand, known: Set<String>) = latest(command)?.takeIf { it.id !in known }
 
     private fun latest(command: SuggestedCommand) = rows.lastOrNull { it.suggested == command }
 
@@ -178,6 +183,7 @@ class Commands(
         // One press starts it once, however fast the next one comes.
         if (!starting.add(command)) return
         val click = RunCommand(command.chat, command.seq, command.command, UUID.randomUUID().toString(), confirmed, size.first, size.second)
+        val known = rows.map { it.id }.toSet()
         main.launch {
             try {
                 when (val start = core.runCommand(click)) {
@@ -190,7 +196,7 @@ class Commands(
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                set(command.chat, CommandPanel.Failed(command, error.words()))
+                set(command.chat, started(command, known)?.let { CommandPanel.Run(it.id) } ?: CommandPanel.Failed(command, error.words()))
             } finally {
                 starting.remove(command)
             }

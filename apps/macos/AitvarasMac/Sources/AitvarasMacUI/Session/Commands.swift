@@ -96,6 +96,10 @@ final class Commands {
         self.rows = rows
         let known = Set(rows.map(\.id))
         for (chat, panel) in panels {
+            if case .failed(let suggested, _) = panel, let started = started(suggested, unknownTo: Set(before.keys)) {
+                // Only the answer to the click got lost.
+                set(.run(started.id), in: chat)
+            }
             guard case .run(let id) = panel else { continue }
             if !known.contains(id), let gone = before[id] {
                 // Its chat is gone, it made room for newer ones, or it was
@@ -158,6 +162,11 @@ final class Commands {
         return row.running || !seen.contains(row.id) ? .show : .again
     }
 
+    /// The command that a click started although no answer came.
+    private func started(_ suggested: SuggestedCommand, unknownTo known: Set<String>) -> CommandRow? {
+        latest(suggested).flatMap { known.contains($0.id) ? nil : $0 }
+    }
+
     private func latest(_ suggested: SuggestedCommand) -> CommandRow? {
         rows.last { SuggestedCommand($0) == suggested }
     }
@@ -201,6 +210,7 @@ final class Commands {
         let click = RunCommand(
             chat: suggested.chat, seq: suggested.seq, command: suggested.command, click: UUID().uuidString,
             confirmed: confirmed, columns: size.columns, rows: size.rows)
+        let known = Set(rows.map(\.id))
         Task {
             defer { starting.remove(suggested) }
             do {
@@ -212,7 +222,10 @@ final class Commands {
                     set(.asks(suggested, warnings: warnings, folder: folder), in: suggested.chat)
                 }
             } catch {
-                set(.failed(suggested, reason: AppSession.describe(error)), in: suggested.chat)
+                let row = started(suggested, unknownTo: known)
+                set(
+                    row.map { .run($0.id) } ?? .failed(suggested, reason: AppSession.describe(error)),
+                    in: suggested.chat)
             }
         }
     }

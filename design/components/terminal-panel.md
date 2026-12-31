@@ -64,7 +64,7 @@ coming back shows it again.
 | Ended by a signal | exclamation dot, "Ended by a signal" | Send to Chat, Run Again |
 | Its output broke the terminal | exclamation dot, "Stopped: its output couldn't be shown" | Send to Chat, Run Again |
 | Stopped | pause dot, "Stopped by you" | Send to Chat, Run Again |
-| Couldn't start | exclamation dot, the reason | Run Again |
+| Couldn't start | exclamation dot, the reason. If only the answer got lost, its terminal shows as soon as the command is in the list | Run Again |
 | Its device can't be reached | crossed-out Wi-Fi, "Home server can't be reached. What runs there goes on." | Stop |
 | Stop pressed meanwhile | crossed-out Wi-Fi, "Stops as soon as Home server answers" | Stop, greyed |
 | It ran, and is gone from its device's list | exclamation dot, "It's unknown how this ended: Aitvaras on Home server quit, or the terminal was closed on another device." | Run Again |

@@ -72,8 +72,10 @@ impl Env {
         self.root.path().join("home")
     }
 
+    /// With the umask of its service.
     fn command(&self) -> Command {
-        let mut cmd = Command::new(BIN);
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "umask 077; exec \"$0\" \"$@\"", BIN]);
         cmd.env_clear()
             .env("PATH", "/usr/bin:/bin:/usr/local/bin")
             .env("HOME", self.home())
@@ -689,8 +691,9 @@ async fn a_suggested_command_runs_on_the_server_that_has_the_chat() {
         .subscribe_command_output(&run, rights.clone())
         .expect("output");
     eventually("its rights", || rights.has("looked")).await;
-    assert!(rights.has("022"), "{:?}", rights.text);
     if cfg!(target_os = "linux") {
+        // Not its service's (`Env::command`).
+        assert!(rights.has("022"), "{:?}", rights.text);
         assert!(
             rights.has("NoNewPrivs:\t0") || rights.has("NoNewPrivs:     0"),
             "{:?}",

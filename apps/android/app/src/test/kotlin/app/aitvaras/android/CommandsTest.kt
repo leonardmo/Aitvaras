@@ -201,6 +201,21 @@ class CommandsTest {
         assertEquals("Stopped by you", commands.head(stopped).title)
     }
 
+    /** The answer to the tap got lost, and the list has the command. */
+    @Test
+    fun aCommandThatStartedAfterAllIsShown() {
+        remote.answer = { throw CoreException.Unreachable("No answer.") }
+        commands.press(suggested)
+        assertTrue(commands.panels["c"] is CommandPanel.Failed)
+        commands.show(emptyList())
+        assertTrue(commands.panels["c"] is CommandPanel.Failed)
+        commands.show(listOf(ended()))
+        assertEquals(CommandPanel.Run(ended().id), commands.panels["c"])
+        time += 1_000
+        commands.runAgain("c")
+        assertTrue("an earlier one is no answer", commands.panels["c"] is CommandPanel.Failed)
+    }
+
     @Test
     fun aRunningCommandThatIsGoneSaysWhy() {
         for ((reach, reason) in listOf(Reach.CURRENT to "It's unknown how this ended: Aitvaras on Home server quit, or the terminal was closed on another device.", Reach.NOT_ALLOWED to "Home server doesn't let this phone use it any more.")) {

@@ -259,6 +259,33 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(server.head(stopped).title, "Stopped by you")
     }
 
+    /// The answer to the click got lost, and the list has the command.
+    func testACommandThatStartedAfterAllIsShown() async {
+        runner.answer = { _ in throw CoreError.Unreachable(message: "No answer.") }
+        let ended = row("r2", .ended(code: 0), running: false)
+        let late = onServer()
+        late.show([row("r1", .ended(code: 0), running: false)])
+        late.press(suggested)
+        late.press(suggested)
+        await settle()
+        guard case .run("r1") = late.panels["c"] else { return XCTFail("the earlier one is shown first") }
+        time += .seconds(1)
+        late.runAgain(in: "c")
+        await settle()
+        guard case .failed = late.panels["c"] else { return XCTFail("no answer") }
+        late.show([row("r1", .ended(code: 0), running: false)])
+        guard case .failed = late.panels["c"] else { return XCTFail("not an earlier one") }
+        late.show([row("r1", .ended(code: 0), running: false), ended])
+        XCTAssertEqual(late.panels["c"], .run("r2"))
+
+        // The list was faster than the end of the wait.
+        let early = onServer()
+        early.press(suggested)
+        early.show([ended])
+        await settle()
+        XCTAssertEqual(early.panels["c"], .run("r2"))
+    }
+
     func testARunningCommandThatIsGoneSaysWhy() async {
         for (reach, reason) in [
             (DeviceReach.current, "It's unknown how this ended: Aitvaras on Home server quit, or the terminal was closed on another device."),

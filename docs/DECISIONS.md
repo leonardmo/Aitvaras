@@ -1746,10 +1746,12 @@ suggested command of a chat on a Mac or on the server (#692).
   keys.
 - **Logged (D14)** on the device that runs it, with the device the click came
   from. Never the output, and never what was typed.
-- **On a server only these commands can gain rights (`sudo`).** The systemd unit
-  no longer sets `NoNewPrivileges`, which would stop them too. `aitvarasd` sets
-  it by itself at its start, for all but the one thread that starts them. So
-  agents, also with Full access, and MCP servers still can't use `sudo` there.
+- **On a server only these commands can gain rights (`sudo`) directly.** The
+  systemd unit no longer sets `NoNewPrivileges`, which would stop them too.
+  `aitvarasd` sets it by itself at its start, for all but the one thread that
+  starts them, so for agents and MCP servers as well. For sandboxed agents (D31)
+  that is a wall. It is none against an agent with Full access: it acts as the
+  user, and can have something outside of `aitvarasd` run for it.
 - **What it runs in:** the user's own shell, or bash on a server whose service has
   none set. New files get a login's usual rights (umask 022), not the service's
   own strict ones.
