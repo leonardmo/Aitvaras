@@ -6740,6 +6740,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func openAttachment(chatId: String, seq: UInt64, attachmentId: String) async throws  -> String
     
     /**
+     * Brings a picture of a chat there to this device (`ImageSource`'s
+     * `Elsewhere`). Returns where it is here. `asked`: the user tapped it.
+     */
+    func openPicture(chatId: String, seq: UInt64, reference: String, version: String, asked: Bool) async throws  -> String
+    
+    /**
      * Gets a read-only copy of one of the project's files there, to show
      * it. Returns where the copy is on this device.
      */
@@ -7647,6 +7653,26 @@ open func openAttachment(chatId: String, seq: UInt64, attachmentId: String)async
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_open_attachment(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterUInt64.lower(seq),FfiConverterString.lower(attachmentId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Brings a picture of a chat there to this device (`ImageSource`'s
+     * `Elsewhere`). Returns where it is here. `asked`: the user tapped it.
+     */
+open func openPicture(chatId: String, seq: UInt64, reference: String, version: String, asked: Bool)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_open_picture(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterUInt64.lower(seq),FfiConverterString.lower(reference),FfiConverterString.lower(version),FfiConverterBool.lower(asked)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
@@ -10516,6 +10542,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_open_attachment() != 15474) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_open_picture() != 50146) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_open_project_file() != 41752) {

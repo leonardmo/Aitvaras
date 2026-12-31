@@ -372,6 +372,7 @@ export function addSurfaces(helpers) {
     <div class="stopped-row"><span class="glyph s-badc">${ic('exclamation', 14)}</span>Connection lost${btn('Retry', 'plain')}${btn('Continue', 'plain')}</div>
     <div class="stopped-row"><span class="glyph s-badc">${ic('exclamation', 14)}</span>Signed out of Claude${btn('Sign In…', 'plain')}</div>
     ${lbl('Pictures and code')}<div class="s-code-block"><div class="s-code-head">rust<span class="grow"></span><button class="btn plain icon-only sm" title="Copy">${ic('copy', 13)}</button></div><pre>sync.until(Event::Merged).await?;</pre></div><div class="s-picture missing">${ic('image', 18)}<span>chart.png isn’t there</span></div>
+    ${lbl('A picture on another device: on its way, over 2 MB or on a metered connection, didn’t come')}<div class="s-picture away">Loading picture…</div><div class="s-picture away"><span class="link">Show Picture</span> (3.2 MB)</div><div class="s-picture away">Home server can’t be reached. <span class="link">Try Again</span></div>
     ${lbl('Scrolled up while new text arrives')}<div class="row" style="justify-content:center"><span class="s-jump glass">${ic('arrowDown', 13)}Jump to latest <span class="dim">(3 new)</span></span></div>
   </div>`));
 

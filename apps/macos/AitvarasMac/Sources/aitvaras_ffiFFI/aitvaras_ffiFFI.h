@@ -1634,6 +1634,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_move_chat(uint64_t ptr, RustBu
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_open_attachment(uint64_t ptr, RustBuffer chat_id, uint64_t seq, RustBuffer attachment_id
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_PICTURE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_PICTURE
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_open_picture(uint64_t ptr, RustBuffer chat_id, uint64_t seq, RustBuffer reference, RustBuffer version, int8_t asked
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_PROJECT_FILE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_PROJECT_FILE
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_open_project_file(uint64_t ptr, RustBuffer project_id, RustBuffer path
@@ -3693,6 +3698,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_move_chat(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_OPEN_ATTACHMENT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_OPEN_ATTACHMENT
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_open_attachment(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_OPEN_PICTURE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_OPEN_PICTURE
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_open_picture(void
     
 );
 #endif

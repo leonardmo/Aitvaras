@@ -350,6 +350,7 @@ fn remote_messages_as_json() {
                 conversations: false,
                 commands: false,
                 handed: false,
+                pictures: false,
                 chat: "c".into(),
                 window: WindowRequest::Tail { rows: 50 },
             },
@@ -410,6 +411,13 @@ fn remote_messages_as_json() {
         },
         AppMessage::Action {
             action: Action::LiftRestriction { chat: "c".into() },
+        },
+        AppMessage::Action {
+            action: Action::OpenPicture {
+                chat: "c".into(),
+                seq: 3,
+                reference: "out/a.png".into(),
+            },
         },
         AppMessage::Action {
             action: Action::StartChatInMode {

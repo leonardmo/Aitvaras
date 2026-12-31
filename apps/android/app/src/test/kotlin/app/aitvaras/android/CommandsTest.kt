@@ -199,6 +199,23 @@ class CommandsTest {
         assertEquals(CommandPanel.Failed(suggested, "Home server can't be reached."), commands.panels["c"])
     }
 
+    /** The list was faster than the lost answer: the terminal shows the command, not a failure. */
+    @Test
+    fun aLostAnswerShowsTheCommandTheListHas() {
+        remote.answer = {
+            commands.show(listOf(row()))
+            throw CoreException.Unreachable("Home server can't be reached.")
+        }
+        commands.press(suggested)
+        assertEquals(CommandPanel.Run("r1"), commands.panels["c"])
+        time += 9_000
+        // One that was in the list before isn't what this press started.
+        val other = SuggestedCommand("c", 5uL, "npm run build")
+        remote.answer = { throw CoreException.Unreachable("Home server can't be reached.") }
+        commands.press(other)
+        assertEquals(CommandPanel.Failed(other, "Home server can't be reached."), commands.panels["c"])
+    }
+
     @Test
     fun whatArrivesNeverStartsOrOpensAnything() {
         commands.show(listOf(row()))

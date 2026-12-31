@@ -722,8 +722,27 @@ that of the project used last.
     the activity panel. Wherever it counts from, the file must really be inside
     the chat's folder. A picture that isn't shown says why
     (`design/components/transcript-and-cards.md`, "Code and pictures").
-    A chat on another device, and a copy, say that the picture is there:
-    fetching it is #698.
+    A copy says that the picture is on the device that runs the chat.
+  - **Pictures of a chat on another device** come over the mesh when the app
+    asks for one (#698). When they load by themselves is in
+    `design/components/transcript-and-cards.md`, "Code and pictures".
+    - Only a device that may use the one with the chat gets them (D35).
+    - The other device names the chat, the row and the picture as the answer
+      calls it, never a path. The device with the chat reads its own stored row
+      again, and gives the picture out only if that row shows it: the same
+      search, limits and folder as on its own screen. A file put in its place
+      afterwards doesn't arrive.
+    - Giving a picture and receiving it pass both devices' policies and are
+      logged. What arrives is checked against its hash and has to be a picture
+      within the limits before the app decodes it. The agent chose its name,
+      so the copy always ends like a picture (`setup.apk.png`), and nothing
+      opens it as a program.
+    - At most three come from one device at a time; the others wait.
+    - An app from before this can't read a row with such a picture. So an app
+      says when it can, and one that doesn't gets the words "is on the device
+      that runs this chat" in the picture's place (D9).
+    - It is kept as a read-only copy in a cache of at most 256 MB, the oldest
+      go first, and the next start empties it.
   - A code block has a Copy button and shows at most 64 KB.
 - **Streaming answers** flow in instead of jumping in bursts:
   - **Checkpoints.** The core cuts the streaming text at the start of each

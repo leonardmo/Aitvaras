@@ -21349,6 +21349,16 @@ public enum ImageSource: Equatable, Hashable {
     case file(path: String, width: UInt32, height: UInt32
     )
     /**
+     * The same on the device that runs the chat. `open_picture` brings it
+     * here, which the app does by itself when it is `small` and the
+     * connection isn't metered.
+     */
+    case elsewhere(reference: String, width: UInt32, height: UInt32, bytes: UInt64, 
+        /**
+         * Another one after the file changed.
+         */version: String, small: Bool
+    )
+    /**
      * On the web: never fetched by itself, shown as a link.
      */
     case remote(url: String
@@ -21383,10 +21393,13 @@ public struct FfiConverterTypeImageSource: FfiConverterRustBuffer {
         case 1: return .file(path: try FfiConverterString.read(from: &buf), width: try FfiConverterUInt32.read(from: &buf), height: try FfiConverterUInt32.read(from: &buf)
         )
         
-        case 2: return .remote(url: try FfiConverterString.read(from: &buf)
+        case 2: return .elsewhere(reference: try FfiConverterString.read(from: &buf), width: try FfiConverterUInt32.read(from: &buf), height: try FfiConverterUInt32.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), version: try FfiConverterString.read(from: &buf), small: try FfiConverterBool.read(from: &buf)
         )
         
-        case 3: return .unavailable(reference: try FfiConverterString.read(from: &buf), note: try FfiConverterString.read(from: &buf)
+        case 3: return .remote(url: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 4: return .unavailable(reference: try FfiConverterString.read(from: &buf), note: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -21404,13 +21417,23 @@ public struct FfiConverterTypeImageSource: FfiConverterRustBuffer {
             FfiConverterUInt32.write(height, into: &buf)
             
         
-        case let .remote(url):
+        case let .elsewhere(reference,width,height,bytes,version,small):
             writeInt(&buf, Int32(2))
+            FfiConverterString.write(reference, into: &buf)
+            FfiConverterUInt32.write(width, into: &buf)
+            FfiConverterUInt32.write(height, into: &buf)
+            FfiConverterUInt64.write(bytes, into: &buf)
+            FfiConverterString.write(version, into: &buf)
+            FfiConverterBool.write(small, into: &buf)
+            
+        
+        case let .remote(url):
+            writeInt(&buf, Int32(3))
             FfiConverterString.write(url, into: &buf)
             
         
         case let .unavailable(reference,note):
-            writeInt(&buf, Int32(3))
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(reference, into: &buf)
             FfiConverterString.write(note, into: &buf)
             

@@ -18,6 +18,9 @@ Notable changes per release. The format follows
   click, and the phone has the terminal too. If the connection is lost, the command
   goes on and Stop still reaches it. Servers that are already installed need the new
   service file for `sudo` in such a command (`deploy/README.md`).
+- **Pictures from other devices:** a chat that runs on another device now shows the
+  pictures in its answers, on the Mac and on the phone. Those up to 2 MB load by
+  themselves; larger ones, and all of them on a metered connection, after a tap.
 
 ### Fixed
 

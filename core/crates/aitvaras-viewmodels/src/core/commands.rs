@@ -753,7 +753,7 @@ mod tests {
         let listener = Arc::new(Rows(sender));
         let _screen = if served {
             s.core
-                .subscribe_served_transcript(&chat, false, window, listener)
+                .subscribe_served_transcript(&chat, (false, false), window, listener)
         } else {
             s.core.subscribe_transcript(&chat, window, listener)
         }
