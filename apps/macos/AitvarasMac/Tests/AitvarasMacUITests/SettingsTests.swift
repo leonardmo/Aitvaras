@@ -169,6 +169,17 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(Motion.alwaysAnimate)
     }
 
+    /// Only this Mac's own page passes on what macOS allows; the row goes to
+    /// the group of the setting it belongs to.
+    func testARefusalStandsWithTheNotificationSettings() throws {
+        let rows = session.settings.rows(on: .device)
+        let group = try XCTUnwrap(rows.first { $0.id == SettingIds.notifications }).group
+        let mine = RegistryGroups(model: session.settings, rows: rows, notifications: .refused)
+        XCTAssertEqual(mine.notice(in: group)?.label, "macOS doesn't allow notifications")
+        for other in Set(rows.map(\.group)) where other != group { XCTAssertNil(mine.notice(in: other)) }
+        XCTAssertNil(RegistryGroups(model: session.settings, rows: rows).notice(in: group), "another device's page")
+    }
+
     /// A chat shows the sign-in card whenever its project's server lacks one
     /// here: it ended, or this Mac never had it. Not Now and Sign Out end it.
     func testAChatAsksForAMissingSignIn() async throws {

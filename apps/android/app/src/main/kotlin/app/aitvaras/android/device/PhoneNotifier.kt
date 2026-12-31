@@ -88,6 +88,17 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
         private const val NEEDS_YOU = "needs-you"
         private const val CHATS = "chats"
 
+        /** What Settings says while Android keeps notifications back: all of them, or those of a chat that waits. */
+        fun keptBack(context: Context): Pair<String, String>? {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            return when {
+                !manager.areNotificationsEnabled() -> "Android doesn't allow notifications" to "You don't hear when a chat needs you. Allow them in Android's settings."
+                manager.getNotificationChannel(NEEDS_YOU)?.importance == NotificationManager.IMPORTANCE_NONE ->
+                    "“Needs you” is off in Android" to "You don't hear when a chat needs you. Turn it on in Android's settings."
+                else -> null
+            }
+        }
+
         private fun id(device: String, chat: String) = "chat-$device-$chat"
     }
 }
