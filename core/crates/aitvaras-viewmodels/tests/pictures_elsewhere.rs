@@ -245,6 +245,15 @@ async fn a_replaced_file_is_not_given_out() {
     assert!(!gives(&raw(&s.mac, &s.server, ask).await));
 }
 
+/// The agent chose the name: it can't make a device open the copy as a program.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_picture_named_like_a_program_arrives_as_a_picture() {
+    let s = setup(&["![a](setup.apk)"]).await;
+    std::fs::write(site(&s).join("setup.apk"), png(4, 4)).unwrap();
+    let path = s.remote().open_picture(&s.chat, 1, "setup.apk", "1").await;
+    assert!(path.unwrap().ends_with("/setup.apk.png"));
+}
+
 /// A chat with more pictures than there are leases loads them all.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn many_pictures_all_come() {

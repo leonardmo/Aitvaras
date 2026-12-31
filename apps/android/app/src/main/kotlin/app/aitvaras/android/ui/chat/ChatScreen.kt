@@ -472,10 +472,11 @@ internal class Actions(private val session: Session, private val chat: String, p
     override fun offer(seq: ULong, command: String) = device?.let { RunOffer(it.commands, SuggestedCommand(chat, seq, command)) }
 
     override fun picture(seq: ULong, source: ImageSource.Elsewhere) = device?.let { on ->
-        val name = source.reference.substringAfterLast('/')
         PictureOffer(
             on.pictures, PictureKey(chat, seq, source), { on.core.openPicture(chat, seq, source.reference, source.version) },
         ) { path ->
+            // The core names the copy, always like a picture.
+            val name = path.substringAfterLast('/')
             session.act { if (!session.files.open(path, name, FileWords.type(name))) session.lastError = "No app on this phone opens $name." }
         }
     }

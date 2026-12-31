@@ -730,7 +730,9 @@ that of the project used last.
       afterwards doesn't arrive.
     - Giving a picture and receiving it pass both devices' policies and are
       logged. What arrives is checked against its hash and has to be a picture
-      within the limits before the app decodes it.
+      within the limits before the app decodes it. The agent chose its name,
+      so the copy always ends like a picture (`setup.apk.png`), and nothing
+      opens it as a program.
     - It is kept as a read-only copy in a cache of at most 256 MB, the oldest
       go first, and the next start empties it.
   - A code block has a Copy button and shows at most 64 KB.

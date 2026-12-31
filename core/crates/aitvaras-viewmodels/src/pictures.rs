@@ -74,7 +74,7 @@ impl RemoteDevice {
         let id = chat_id(chat)?;
         let from = self.device();
         // Named here: what the other device says never becomes a path.
-        let name = clean_name(reference.rsplit('/').next().unwrap_or_default());
+        let name = picture_name(reference);
         let key = serde_json::json!([from.to_hex(), id.to_string(), seq, reference, version]);
         let kept = core.chats().attachments().root().join("cache/pictures");
         let folder = kept.join(hash_hex(&Sha256::digest(key.to_string())));
@@ -122,6 +122,19 @@ impl RemoteDevice {
     }
 }
 
+/// The copy's name. The agent chose the reference, and a system opens a file
+/// by its extension, so that is always a picture's.
+fn picture_name(reference: &str) -> String {
+    let name = clean_name(reference);
+    let extension = Path::new(&name).extension().and_then(|end| end.to_str());
+    let named = extension.is_some_and(|end| {
+        ["png", "jpg", "jpeg"]
+            .iter()
+            .any(|known| end.eq_ignore_ascii_case(known))
+    });
+    if named { name } else { format!("{name}.png") }
+}
+
 /// Removes the oldest pictures until those left take at most `max`. `newest`
 /// stays in any case.
 fn make_room(kept: &Path, newest: &Path, max: u64) {
@@ -157,6 +170,21 @@ fn make_room(kept: &Path, newest: &Path, max: u64) {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_is_always_named_like_a_picture() {
+        for (reference, name) in [
+            ("out/a.png", "a.png"),
+            ("a.JPEG", "a.JPEG"),
+            ("a.apk", "a.apk.png"),
+            ("a.png.command", "a.png.command.png"),
+            ("../..", "attachment.png"),
+            ("chart", "chart.png"),
+            ("a.png?x=/../b.html", "b.html.png"),
+        ] {
+            assert_eq!(picture_name(reference), name);
+        }
+    }
 
     #[test]
     fn the_oldest_pictures_make_room() {
