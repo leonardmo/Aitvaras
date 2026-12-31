@@ -52,6 +52,7 @@ fn open(dir: &tempfile::TempDir) -> (Arc<AitvarasCore>, Receiver<NotificationReq
             db_path: dir.path().join("core.sqlite").display().to_string(),
             frame_ms: Some(1),
             agents_enabled: false,
+            speech_engine: None,
         },
         Arc::new(Sink(Mutex::new(sender))),
     )
@@ -148,6 +149,7 @@ fn opening_a_missing_folder_is_an_error() {
                 .to_string(),
             frame_ms: None,
             agents_enabled: false,
+            speech_engine: None,
         },
         Arc::new(Sink(Mutex::new(sender))),
     );
@@ -165,6 +167,7 @@ fn a_second_copy_is_refused_until_the_first_shuts_down() {
                 db_path: dir.path().join("core.sqlite").display().to_string(),
                 frame_ms: None,
                 agents_enabled: false,
+                speech_engine: None,
             },
             Arc::new(Sink(Mutex::new(sender))),
         )

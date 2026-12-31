@@ -38,6 +38,7 @@ core/                     Rust workspace
     aitvaras-tools/       tool registry, capability routing (local or remote), MCP gateway
     aitvaras-agents/      agent trait, built-in agent loop; adapters: claude, codex, pi, acp (Copilot, harnesses the user adds)
     aitvaras-models/      model servers the user runs, what counts as local, the address each launch reaches its model at, the llama.cpp server Aitvaras installs and runs itself with its models; later the model router and engine trait
+    aitvaras-dictation/   recordings, the speech model, and the engine program that turns them into text (D40)
     aitvaras-memory/      (later) episodes, profiles, entities, consolidation; the
                           memories themselves are in aitvaras-store
     aitvaras-knowledge/   folder indexing, chunking, retrieval

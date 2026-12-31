@@ -1,0 +1,12 @@
+{
+  "id": "parakeet-tdt-0.6b-v3-q8_0",
+  "name": "Parakeet v3",
+  "repository": "ggml-org/parakeet-GGUF",
+  "revision": "35156454d1a39de06863303dd209fd2bed6ee079",
+  "file": "ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
+  "size": 668757119,
+  "sha256": "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e",
+  "license": "CC-BY-4.0",
+  "memory": 2500000000,
+  "context_tokens": 1
+}

@@ -645,6 +645,8 @@ struct Composer: View {
     @State private var chromeHeight: CGFloat = 0
     /// Raised to put the caret in the message field.
     @State private var focusRequest = 0
+    /// Where a dictation last took the message field's place.
+    @State private var dictatedIn: DraftPlace?
     /// The edit of a queued message. Here, because the queue strip goes
     /// away with the last queued message.
     @State private var queueEdit = QueueEdit()
@@ -783,13 +785,22 @@ struct Composer: View {
         }
     }
 
+    private var dictation: Dictation { session.dictation }
+
     private var canSend: Bool {
+        switch dictation.field(in: draft.place) {
+        case .recording: canSendMessage
+        case .transcribing: false
+        case .text: canSendMessage && (draft.hasText || draft.staged.contains { $0.core != nil })
+        }
+    }
+
+    /// Everything but the message itself is there.
+    private var canSendMessage: Bool {
         let staged = draft.staged
-        let ready = staged.contains { $0.core != nil }
         let adding = staged.contains { $0.state == .staging }
         return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired
             && (session.openChat != nil || canStart)
-            && (draft.hasText || ready)
     }
 
     private var canStart: Bool {
@@ -886,30 +897,20 @@ struct Composer: View {
                     .padding(.top, AitvarasTokens.Space.xs)
                     .padding(.trailing, AitvarasTokens.Space.sm)
             }
-            ComposerEditor(
-                text: Bindable(draft).text, focusRequest: focusRequest, submit: { send() },
-                pasteFiles: { urls in
-                    session.attach(files: urls, to: draft)
-                    return true
-                },
-                pastePicture: { png in
-                    session.attach(picture: png, to: draft)
-                    return true
-                },
-                fontSize: Appearance.shared.chatSize)
-                // A field per chat, so Undo never brings another chat's text.
-                .id(draft.place)
-                .frame(height: editorHeight)
-                .background(alignment: .top) { textMeasure }
-                .overlay(alignment: .topLeading) {
-                    if draft.text.isEmpty {
-                        Text(isMoving ? "Moving to another device…" : isWorking ? "Message for after this turn" : "Message")
-                            .font(.system(size: Appearance.shared.chatSize))
-                            .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-                            .padding(.leading, 5)
-                            .allowsHitTesting(false)
-                    }
-                }
+            DictationLines(dictation: dictation, place: draft.place)
+            switch dictation.field(in: draft.place) {
+            case .text: editor
+            case .recording(let since):
+                DictationStrip(
+                    since: since, levels: dictation.levels, discard: { dictation.discard(in: draft.place) },
+                    send: { send() })
+                    .frame(height: editorHeight)
+                    .onAppear { dictatedIn = draft.place }
+            case .transcribing:
+                DictationStrip(since: nil, discard: { dictation.discard(in: draft.place) })
+                    .frame(height: editorHeight)
+                    .onAppear { dictatedIn = draft.place }
+            }
             HStack(spacing: AitvarasTokens.Space.s) {
                 ComposerControls {
                     Button(action: pickFiles) {
@@ -934,6 +935,10 @@ struct Composer: View {
                     TimelineView(.everyMinute) { time in
                         meters(fold, now: time.date)
                     }
+                }
+                if dictation.isThere {
+                    MicButton(recording: isRecording) { dictation.press(in: draft) }
+                        .disabled(isMoving || draft.sending || isTranscribing)
                 }
                 if isWorking {
                     // Send's place until there is text, so typing takes no
@@ -986,6 +991,15 @@ struct Composer: View {
             focusRequest += 1
         }
         .task { await session.loadLocalModelWarning() }
+        .onChange(of: draft.place, initial: true) { dictation.shows(draft.place) }
+        .onDisappear { dictation.shows(nil) }
+        .confirmationDialog(DictationWords.question, isPresented: Binding(
+            get: { dictation.asksToDownload == draft.place }, set: { if !$0 { dictation.asksToDownload = nil } })
+        ) {
+            Button("Download", action: dictation.download)
+        } message: {
+            if let model = dictation.view?.model { Text(verbatim: DictationWords.explanation(model)) }
+        }
         .onChange(of: session.openChat?.transcript.state.live.context?.windowTokens, initial: true) {
             noteContextSize()
         }
@@ -1026,6 +1040,43 @@ struct Composer: View {
                 MoveSheet(session: session, chat: chat, to: request.place) { moving = nil }
             }
         }
+    }
+
+    private var isRecording: Bool {
+        if case .recording = dictation.field(in: draft.place) { true } else { false }
+    }
+
+    private var isTranscribing: Bool {
+        if case .transcribing = dictation.field(in: draft.place) { true } else { false }
+    }
+
+    private var editor: some View {
+        ComposerEditor(
+            text: Bindable(draft).text, focusRequest: focusRequest,
+            comesBack: dictatedIn == draft.place, submit: { send() },
+            pasteFiles: { urls in
+                session.attach(files: urls, to: draft)
+                return true
+            },
+            pastePicture: { png in
+                session.attach(picture: png, to: draft)
+                return true
+            },
+            selected: { [draft] in draft.selected = $0 }, takeCaret: { [draft] in draft.takeCaret() },
+            fontSize: Appearance.shared.chatSize)
+            // A field per chat, so Undo never brings another chat's text.
+            .id(draft.place)
+            .frame(height: editorHeight)
+            .background(alignment: .top) { textMeasure }
+            .overlay(alignment: .topLeading) {
+                if draft.text.isEmpty {
+                    Text(isMoving ? "Moving to another device…" : isWorking ? "Message for after this turn" : "Message")
+                        .font(.system(size: Appearance.shared.chatSize))
+                        .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 
     private var editorHeight: CGFloat {
@@ -1484,14 +1535,15 @@ struct Composer: View {
         let inWorktree = offersWorktree && worktree == true
         let session = session
         let parent = parent?.id
-        draft.send { message, attachments in
+        let shown = session.selection
+        let work: Dictation.Send = { message, attachments in
             if let chat { return await session.send(message, attachments: attachments, to: chat) }
             // With no model named, another device applies its own
             // project default, which an older one also understands.
             let started = await session.startChat(
                 from: draft, in: project, on: place, agent: choice.agent, text: message, mode: mode,
                 openFullAccess: openFullAccess, worktree: inWorktree, attachments: attachments,
-                model: choice.sentModel, effort: choice.sentEffort, account: choice.account, parent: parent)
+                model: choice.sentModel, effort: choice.sentEffort, account: choice.account, parent: parent, shown: shown)
             // The project remembers the choice now.
             if started {
                 draft.pick = NewChatPick()
@@ -1499,6 +1551,8 @@ struct Composer: View {
             }
             return started
         }
+        // The message is complete once what was said is text.
+        if isRecording { dictation.stop(send: work) } else { draft.send(work) }
     }
 }
 
