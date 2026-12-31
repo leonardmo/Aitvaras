@@ -92,7 +92,8 @@ another key there, the card is the warning. Aitvaras can tell by its network add
 reached through a jump host, and not when `known_hosts` keeps its names unreadable.
 
 **Where a confirmed key goes:** to Aitvaras's own list, as a grant that Settings →
-Permissions shows with Remove, for this device only. Not to `known_hosts`: there it would count for every program
+Permissions shows with Remove, for this device only. It is listed under General and outlives the project
+it was confirmed in, because it is about the device. Not to `known_hosts`: there it would count for every program
 of the user, and Aitvaras would write to a file that it only reads. For an address in Aitvaras's list
 that entry counts, for every other the user's `known_hosts` does.
 
@@ -111,14 +112,16 @@ that entry counts, for every other the user's `known_hosts` does.
   written them. Posting and pushing (D38) keep their own, stricter question.
 - **Without a reviewer** (Pi, or the reviewer turned off) every change is a card.
 - **A subchat** gets its own card for the server, and then works like any other chat.
-- **Full access** has no card for the area either, and leaves none behind. End still closes the
-  connection.
+- **Full access** has no card for the area either, and leaves none behind, so the chat has no
+  area to end. Stop ends what runs there; the connection closes after 30 minutes without a command, or
+  with Aitvaras. An area the chat had before stays, and its End closes the connection in Full access, too.
 
 ### Looking
 
 A command counts as looking only if every program in it is on a short list of
 programs that only read, called with options known to only read. Everything else needs
-"Look and change", also a harmless command nobody listed. With `sudo` in front of it such a command still
+"Look and change", also a harmless command nobody listed, and looking up a name on the
+network, which sends the name away. With `sudo` in front of it such a command still
 only looks.
 
 This is a list, not a wall: the server runs the commands, and Aitvaras can't check what a
@@ -136,13 +139,16 @@ A fixed list, whatever the reviewer says and also after "Look and change":
   firewall, encryption;
 - reading passwords and keys, also in an area that may only look: known files and folders,
   a program's variables, and searches for words such as "password". A password in an ordinary
-  settings file, or found by another word, isn't recognized;
+  settings file (a service's unit is one), or found by another word, isn't recognized;
 - sending data somewhere, and going on to another machine.
 
 **A command the fixed rules can't read to the end** (text that is decoded or downloaded and
 then run, a program whose name is put together while it runs, a script fed into an
 interpreter) goes to the reviewer with its whole text. It is a card only if the reviewer
 can't read it either, or finds one of the above in it.
+
+A `cd` before it, or another option that names the folder, changes nothing: a relative path counts from
+every folder the command goes to.
 
 The card says which of these it is, in plain words ("Restarts or shuts down the machine"), with the
 command below. Allow once runs that one command. Like D30's rules the list is a
