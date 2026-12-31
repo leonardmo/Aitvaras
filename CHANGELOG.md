@@ -25,8 +25,7 @@ Notable changes per release. The format follows
 - **GitHub without cards:** agents read issues, pull requests and checks of the
   project's own repository and fetch from it. They can comment, review and push the
   chat's own branch with your GitHub login: in Ask you decide, in Auto the reviewer
-  does, and Full access asks only about a few, such as a push that changes what
-  GitHub Actions runs.
+  does. In Full access an agent can do this without asking you.
 - **What a project's builds need:** a setup command that runs in each new worktree,
   and agents can propose a host the project's builds always need. The Mac's project
   page shows the size of the build caches and clears them.
@@ -81,7 +80,8 @@ Notable changes per release. The format follows
   a yes for that one command, ends, the programs it left in the background end too.
   An app or service it had macOS start stays.
 - **Mac:** MCP servers, git and its hooks no longer act under the macOS permissions you
-  gave Aitvaras, such as the microphone or your Documents folder. macOS may ask again in the program's own name.
+  gave Aitvaras, such as the microphone or your Documents folder. macOS may
+  ask again in the program's own name.
 
 ## [0.3.0] - 2026-12-28
 
