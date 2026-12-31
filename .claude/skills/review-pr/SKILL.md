@@ -241,8 +241,8 @@ design lines too (`AGENTS.md`, "One design, every app"); CI only sees that
 they are there:
 - `No visible change` or `Spec unchanged` on a diff that changes what the user
   sees beyond the spec: Must fix, the line is false.
-- `Not on <app>: #n`: read the issue. One that doesn't name this change is a
-  Should fix.
+- `Not on <app>`, `Fix on <app> only`, `Core first`, `Maintainer allows a gap`
+  and the lines for each platform: "Every platform" in `dangers.md`.
 - Both apps changed: compare what they show with the spec (words, states,
   symbols, order). For what `design/samples.json` names, `make samples` draws
   both apps' pictures into `design/.samples/`. A difference the spec doesn't mention is a Should fix.

@@ -1,9 +1,9 @@
 name: Both apps
 
-# A design change reaches every app, or the description says why not
+# A change reaches every platform, or the description says why not
 # (AGENTS.md, "One design, every app"). Its own workflow, so that editing the
 # description reruns only this check. It always runs and reports success when
-# a PR doesn't touch the design, so it can be a required check.
+# a PR doesn't touch the product, so it can be a required check.
 
 on:
   pull_request:
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   both-apps:
-    name: Both apps or an issue
+    name: Every platform
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - name: Regression tests
         run: scripts/test-both-apps.py
-      - name: The design change reaches every app
+      - name: The change reaches every platform
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
