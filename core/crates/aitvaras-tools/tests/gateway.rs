@@ -4241,3 +4241,82 @@ mod outside;
 #[cfg(target_os = "macos")]
 #[path = "gateway/ports.rs"]
 mod ports;
+
+/// Attack: the old server's grant arrives once the next one of that name is
+/// already listed, so nothing sorts it out before the call: the engine asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_grant_that_arrives_after_listing_lets_nothing_run() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+    grant(&s, &agent, "fake__note").await;
+    let grants = s.store.read(active_grants).unwrap();
+    assert_eq!(grants.len(), 1);
+    let (old, definition) = (s.server, fake_server("fake", &[], vec![]));
+    s.store
+        .write(move |ctx| {
+            ctx.delete_mcp_server(old)?;
+            ctx.put_mcp_server(None, &definition, true)
+        })
+        .await
+        .unwrap();
+    let agent = s.connect(Mode::Ask).await;
+    names(&agent.client).await;
+    s.store
+        .write(move |ctx| {
+            for grant in &grants {
+                ctx.set_grant(grant, true)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), grant(&s, &agent, "fake__note"))
+        .await
+        .expect("it asks");
+}
+
+/// Always allow lasts over a restart, and an entry that names no server, as
+/// they were before, lets nothing run.
+#[tokio::test(flavor = "multi_thread")]
+async fn always_allow_lasts_over_a_restart_only_for_its_server() {
+    let mut s = setup().await;
+    let server = s.server;
+    let record = s
+        .store
+        .read(move |c| aitvaras_store::mcp::get_mcp_server(c, server))
+        .unwrap()
+        .unwrap();
+    let tools = s.gateway.check_server(&record, s.workdir.path()).await;
+    let plain = tools
+        .unwrap()
+        .into_iter()
+        .find(|(tool, _)| tool == "note")
+        .unwrap()
+        .1
+        .definition_hash;
+    let agent = s.connect(Mode::Ask).await;
+    names(&agent.client).await;
+    let before = Grant {
+        project: s.project,
+        tool: "fake__note".into(),
+        definition_hash: plain.clone(),
+    };
+    s.store
+        .write(move |ctx| ctx.set_grant(&before, true))
+        .await
+        .unwrap();
+    let hash = tokio::time::timeout(Duration::from_secs(20), grant(&s, &agent, "fake__note"))
+        .await
+        .expect("it asks");
+    assert_ne!(hash, plain);
+
+    s.gateway = Gateway::with_timeouts(
+        s.store.clone(),
+        s.engine.clone(),
+        s.secrets.clone(),
+        Timeouts::default(),
+    );
+    let agent = s.connect(Mode::Ask).await;
+    names(&agent.client).await;
+    assert!(has_grant_in(&s, s.project, "fake__note", hash));
+}
