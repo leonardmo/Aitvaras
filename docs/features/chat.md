@@ -695,13 +695,23 @@ that of the project used last.
   - Links open on click only for `http`, `https` and `mailto`. A link to
     a local path, or a code span that is a path (`src/main.rs`, also with
     `:line`), becomes a file link when the core finds an existing file
-    inside the chat's folder (after symlinks); it opens in Quick Look,
+    inside the chat's folder (after symlinks, "Where files are looked for"); it opens in Quick Look,
     never in its app. Any other target keeps its text without the link.
   - Pictures (PNG, JPEG) show only from inside the chat's folder, at a
     size the core reads first, so the row never jumps when the picture
     loads. A picture over 64 million pixels doesn't show, and the app
     decodes pictures at display size, never at full size. Pictures on
     the web are never fetched by themselves: they show as a link.
+  - **Where files are looked for.** The chat's folder is its worktree, or its
+    project's folder, or General's own. A name in an answer counts from there
+    first, then from the folders the agent's commands ran in during the same
+    turn, the newest first (`cd site && make shots`, then
+    `![](shots/a.png)`). A new turn starts at the chat's folder again, as in
+    the activity panel. Wherever it counts from, the file must really be inside
+    the chat's folder. A picture that isn't shown says why
+    (`design/components/transcript-and-cards.md`, "Code and pictures").
+    A chat on another device, and a copy, say that the picture is there:
+    fetching it is #698.
   - A code block has a Copy button and shows at most 64 KB.
 - **Streaming answers** flow in instead of jumping in bursts:
   - **Checkpoints.** The core cuts the streaming text at the start of each

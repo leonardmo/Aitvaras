@@ -10,15 +10,18 @@ import app.aitvaras.android.session.cardCount
 import app.aitvaras.android.ui.LineButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -45,6 +48,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -69,6 +73,7 @@ import app.aitvaras.android.ui.Surfaces
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.chats.ChatMenu
+import app.aitvaras.android.ui.chats.RenameChat
 import app.aitvaras.android.ui.chats.marked
 import app.aitvaras.android.ui.chats.whereabouts
 import app.aitvaras.android.ui.dot
@@ -83,6 +88,7 @@ import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.MemoryRow
 import uniffi.aitvaras_viewmodels.MemoryUndoView
 import uniffi.aitvaras_viewmodels.QuestionAnswer
@@ -134,12 +140,15 @@ internal fun Modifier.cardRoom(taken: Density.() -> Int) = layout { measurable, 
     layout(placed.width, placed.height) { placed.place(0, 0) }
 }
 
-/** No line or bar: the transcript fades out beneath it. A tap on the name opens the chat's menu. */
+/** No line or bar: the transcript fades out beneath it. A tap on the name renames the chat, one on the glyph opens its menu. */
 @Composable
 private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
     val summary = chat.summary
     val device = chat.device
     var menu by remember { mutableStateOf(false) }
+    var renaming by remember(chat) { mutableStateOf(false) }
+    // Nothing in a copy can be changed.
+    val can = summary != null && device != null
     val ground = T.Color.Surface.content()
     // Where the text is very large, the name counts more than the place.
     val large = LocalDensity.current.fontScale > 1.5f
@@ -149,32 +158,49 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
             GlassAction(R.drawable.sym_chevron_left, "Back", null) { session.closeChat() }
-            Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(T.Radius.lg)).clickable(summary != null && device != null, onClickLabel = "Open the chat's menu", role = Role.Button) { menu = true }
-                    .heightIn(min = T.Control.touch),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (summary != null) ChatGlyph(AitvarasGlyph.of(summary.glyph).drawable, summary.dot, ring = ground)
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        summary?.title ?: "Chat", Modifier.semantics { heading() }, color = T.Color.Text.primary(), maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis,
-                        style = TypeRole.Row.style(T.FontWeight.semibold),
-                    )
-                    if (summary != null && !large) Text(
-                        session.whereabouts(summary, device?.row?.name ?: session.copy(chat.id)?.ownerName ?: "Another device"), color = T.Color.Text.secondary(), maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(),
-                    )
-                }
-            }
+            ChatName(
+                summary, if (summary == null || large) null else session.whereabouts(summary, device?.row?.name ?: session.copy(chat.id)?.ownerName ?: "Another device"),
+                openMenu = { menu = true }.takeIf { can }, rename = { renaming = true }.takeIf { can && summary?.state != ChatState.MOVING },
+            )
             GlassAction(R.drawable.sym_search, "Find in chat", null) { if (chat.finds) chat.endFind() else chat.find() }
         }
-        Column(Modifier.padding(start = 94.dp)) {
+        Column(Modifier.padding(start = (T.Control.touch + T.Space.sm) * 2)) {
             if (summary?.restricted == true) RestrictedChip(summary, Modifier.padding(top = T.Space.xs), device?.let { { session.act { it.core.liftRestriction(chat.id) } } })
             if (summary?.sandboxed == false) UnsandboxedChip(Modifier.padding(top = T.Space.xs))
             LinkedChats(session, chat)
         }
     }
     if (menu && summary != null && device != null) ChatMenu(session, device, summary) { menu = false }
+    if (renaming && summary != null && device != null) RenameChat(session, device, summary) { renaming = false }
+}
+
+/** The glyph opens the chat's menu, the title renames the chat, and the pencil says so. Neither in a copy. */
+@Composable
+internal fun RowScope.ChatName(summary: ChatSummary?, place: String?, openMenu: (() -> Unit)?, rename: (() -> Unit)?) {
+    if (summary != null) Box(
+        Modifier.size(T.Control.touch).clip(CircleShape).then(
+            if (openMenu == null) Modifier else Modifier.clickable(role = Role.Button, onClick = openMenu).semantics { contentDescription = "Chat menu" },
+        ),
+        contentAlignment = Alignment.Center,
+    ) { ChatGlyph(AitvarasGlyph.of(summary.glyph).drawable, summary.dot, ring = T.Color.Surface.content()) }
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(T.Radius.lg)).then(
+            if (openMenu == null) Modifier
+            else Modifier.combinedClickable(
+                onClickLabel = "Rename chat".takeIf { rename != null }, role = Role.Button, onLongClickLabel = "Chat menu", onLongClick = openMenu, onClick = rename ?: openMenu,
+            ),
+        ).heightIn(min = T.Control.touch),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(T.Space.s), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                summary?.title ?: "Chat", Modifier.weight(1f, fill = false).semantics { heading() }, color = T.Color.Text.primary(),
+                maxLines = if (LocalDensity.current.fontScale > 1.5f) 2 else 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Row.style(T.FontWeight.semibold),
+            )
+            if (rename != null) Symbol(R.drawable.sym_edit, tint = T.Color.Text.secondary(), size = 16.dp)
+        }
+        if (place != null) Text(place, color = T.Color.Text.secondary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
+    }
 }
 
 /** Full access in a chat the user started runs without Aitvaras's sandbox; the header always says so (D31). */

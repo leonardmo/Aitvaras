@@ -323,7 +323,8 @@ export function addSurfaces(helpers) {
       [`${d.glyph('server', 'running')}Nightly import<span class="sub">Codex, Website, on Home server</span>`, 'On another device'],
       [`${d.glyph('doc')}Draft release notes<span class="chip s-branch">${ic('branch', 12, 'dim')}aitvaras/chat-21bc</span><span class="grow"></span><span class="chip risk s-branch">${ic('shieldAlert', 12)}Outside the sandbox</span>`, 'Its own worktree, and Full access'],
       [`${d.glyph('doc')}Ask about the lab results<span class="sub">General</span><span class="grow"></span><span class="chip s-branch">${ic('lock', 12, 'dim')}Local models only</span>`, 'Restricted: it contains something from a sensitive memory'],
-      [`${d.glyph('calendar')}Plan the week<span class="sub">Garden planner, continued from <a>Plan the garden</a></span>`, 'Continued from another chat']].map(([html, l]) => h`${lbl(l)}<div class="content s-head">${header(html)}</div>`)}
+      [`${d.glyph('calendar')}Plan the week<span class="sub">Garden planner, continued from <a>Plan the garden</a></span>`, 'Continued from another chat'],
+      [`${d.glyph('doc')}<span class="s-field">Draft release notes</span><span class="sub">Website</span>`, 'After a click on the title: Return keeps the name, Escape doesn’t']].map(([html, l]) => h`${lbl(l)}<div class="content s-head">${header(html)}</div>`)}
   </div>`));
 
   section('notices', 'Errors, notifications and updates', 'An error Aitvaras can’t tie to one chat shows as a bar at the bottom until you dismiss it. A waiting update is one quiet line above the sidebar icons, never a pop-up.', () => two(() => h`<div class="stack">

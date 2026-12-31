@@ -201,14 +201,20 @@ struct ChatRowLabel: View {
 /// Turns a row into a text field: Return keeps the text, Escape drops it.
 struct InlineName: View {
     let prompt: String
+    /// A click elsewhere is Escape.
+    let dropsOnBlur: Bool
     let commit: (String) -> Void
     let cancel: () -> Void
     @State private var text: String
     @FocusState private var focused: Bool
     @Environment(\.nestedRadius) private var radius
 
-    init(_ prompt: String, text: String = "", commit: @escaping (String) -> Void, cancel: @escaping () -> Void) {
+    init(
+        _ prompt: String, text: String = "", dropsOnBlur: Bool = false, commit: @escaping (String) -> Void,
+        cancel: @escaping () -> Void
+    ) {
         self.prompt = prompt
+        self.dropsOnBlur = dropsOnBlur
         self.commit = commit
         self.cancel = cancel
         _text = State(initialValue: text)
@@ -226,13 +232,71 @@ struct InlineName: View {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(AitvarasTokens.Color.Line.focus)
             }
+            .background { if dropsOnBlur { ClickElsewhere(action: cancel) } }
             .focused($focused)
             .onAppear { focused = true }
+            .onChange(of: focused) { was, now in
+                if dropsOnBlur, was, !now { cancel() }
+            }
             .onSubmit {
                 let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if name.isEmpty { cancel() } else { commit(name) }
             }
             .onExitCommand(perform: cancel)
+    }
+}
+
+/// Calls `action` on a click outside its bounds. A text field keeps the
+/// focus when the click lands on something that doesn't take it.
+struct ClickElsewhere: NSViewRepresentable {
+    /// Tests hold a button that no mouse holds.
+    @MainActor static var buttonIsDown = { NSEvent.pressedMouseButtons != 0 }
+
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> Watcher { Watcher() }
+    func updateNSView(_ view: Watcher, context: Context) { view.action = action }
+    static func dismantleNSView(_ view: Watcher, coordinator: ()) { view.stop() }
+
+    final class Watcher: NSView {
+        var action: () -> Void = {}
+        private var monitor: Any?
+        private var elsewhere = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp]) { [weak self] event in
+                self?.saw(event)
+                return event
+            }
+        }
+
+        /// The click arrives first: closing the field moves what is beside it
+        /// away from the pointer.
+        private func saw(_ event: NSEvent) {
+            let down = event.type == .leftMouseDown || event.type == .rightMouseDown
+            if down {
+                elsewhere = event.window === window && !bounds.contains(convert(event.locationInWindow, from: nil))
+            }
+            guard elsewhere else { return }
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                MainActor.assumeIsolated {
+                    // A window drag or an AppKit control keeps the release to
+                    // itself, and gets here only once it is over.
+                    guard let self, self.elsewhere, !down || !ClickElsewhere.buttonIsDown() else { return }
+                    self.elsewhere = false
+                    self.action()
+                }
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
     }
 }
 
