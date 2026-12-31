@@ -61,7 +61,9 @@ import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.Place
+import app.aitvaras.android.session.RunOffer
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.SuggestedCommand
 import app.aitvaras.android.session.explain
 import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.ui.ChatGlyph
@@ -169,6 +171,8 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
         Column(Modifier.padding(start = (T.Control.touch + T.Space.sm) * 2)) {
             if (summary?.restricted == true) RestrictedChip(summary, Modifier.padding(top = T.Space.xs), device?.let { { session.act { it.core.liftRestriction(chat.id) } } })
             if (summary?.sandboxed == false) UnsandboxedChip(Modifier.padding(top = T.Space.xs))
+            val commands = with(session) { chat.commands }
+            commands?.running(chat.id)?.let { running -> Chip("Command running", symbol = R.drawable.sym_terminal, height = HEADER_CHIP) { commands.open(running) } }
             LinkedChats(session, chat)
         }
     }
@@ -421,6 +425,8 @@ internal class Actions(private val session: Session, private val chat: String, p
 
     override fun explainCard(card: String) = session.explain(device, chat, ExplainTarget.Card(card))
     override fun explainRow(seq: ULong) = session.explain(device, chat, ExplainTarget.Row(chat, seq))
+
+    override fun offer(seq: ULong, command: String) = device?.let { RunOffer(it.commands, SuggestedCommand(chat, seq, command)) }
 
     override fun openFile(seq: ULong, file: AttachmentView) = ask {
         val path = it.openAttachment(chat, seq, file.id)

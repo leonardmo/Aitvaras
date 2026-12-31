@@ -131,7 +131,7 @@ fun ChatsScreen(session: Session) {
             itemsIndexed(rows, key = { _, it -> "chat ${it.row.device} ${it.row.chat.id}" }) { index, (row, fold, below) ->
                 ChatRow(
                     row, Modifier.animateItem().boxSlice(last = index == rows.lastIndex && !more), start = if (below) SUBCHAT_INDENT else CHAT_INDENT, menu = if (row.copy) null else ({ menu = row }),
-                    draft = row.chat.id in session.drafts.chats, fold = fold, toggleFold = { folded.toggle(row.chat.id) },
+                    draft = row.chat.id in session.drafts.chats, runs = session.commandsOf(row.device)?.running(row.chat.id) != null, fold = fold, toggleFold = { folded.toggle(row.chat.id) },
                 ) { session.open(row) }
             }
             if (more) item(key = "more ${folder.id}") {
@@ -240,7 +240,7 @@ val ChatOnDevice.line: String
 @Composable
 fun ChatRow(
     row: ChatOnDevice, modifier: Modifier = Modifier, line: AnnotatedString = AnnotatedString(row.line), plain: Boolean = false, start: Dp = T.Space.md,
-    menu: (() -> Unit)? = null, draft: Boolean = false, fold: SubchatFold? = null, toggleFold: () -> Unit = {}, onClick: () -> Unit,
+    menu: (() -> Unit)? = null, draft: Boolean = false, runs: Boolean = false, fold: SubchatFold? = null, toggleFold: () -> Unit = {}, onClick: () -> Unit,
 ) {
     // Large text needs the room; nothing is cut then.
     val lines = if (LocalDensity.current.fontScale > 1.3f) 3 else 1
@@ -267,6 +267,7 @@ fun ChatRow(
             // What a tooltip says on the Mac.
             Text(folded?.let { AnnotatedString(it.text) } ?: line, color = quiet, maxLines = lines, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
         }
+        if (runs) Symbol(R.drawable.sym_terminal, label = "Command running", tint = quiet, size = T.Icon.frameSm)
         if (draft) Symbol(R.drawable.sym_edit, label = "Unsent draft", tint = quiet, size = 14.dp)
         if (row.chat.restricted) Symbol(R.drawable.sym_lock, Modifier.semantics { contentDescription = RestrictedChat.LABEL }, tint = quiet, size = 14.dp)
         if (row.copy) Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 14.dp)

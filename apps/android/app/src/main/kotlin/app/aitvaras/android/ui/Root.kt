@@ -9,12 +9,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -31,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,6 +58,7 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Start
 import app.aitvaras.android.ui.activity.ActivityScreen
 import app.aitvaras.android.ui.chat.ChatScreen
+import app.aitvaras.android.ui.chat.TerminalPage
 import app.aitvaras.android.ui.chats.ChatsScreen
 import app.aitvaras.android.ui.chats.MoveSheet
 import app.aitvaras.android.ui.chats.SearchHits
@@ -171,9 +175,22 @@ internal fun Member(session: Session) {
             Box(sides) { Dock(session, source, dock) }
         }
         BackHandlers(session, drag)
+        Terminal(session)
     }
     session.moving?.let { MoveSheet(session, it) }
     session.projectActions.draft?.let { NewProjectSheet(session, it) }
+}
+
+/** Over the chat and the dock. Back hides it, and what runs goes on. */
+@Composable
+private fun Terminal(session: Session) {
+    val open = session.terminal
+    var last by remember { mutableStateOf(open) }
+    if (open != null) last = open
+    AnimatedVisibility(open != null, enter = slideInVertically(Motion.snappy()) { it }, exit = slideOutVertically(Motion.snappy()) { it }) {
+        last?.let { (commands, chat, panel) -> key(commands, chat) { TerminalPage(commands, chat, panel) } }
+    }
+    if (open != null) BackHandler { open.first.close(open.second) }
 }
 
 @Composable

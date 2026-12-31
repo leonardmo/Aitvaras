@@ -24,7 +24,6 @@
     "ChatMatches.count": "#534",
     "ChatSummary.keepAwake": "#534",
     "ChatWorktree": "No branch chip on the phone yet (android.md, \"Chat\")",
-    "CommandRow": "#692",
     "ContextGauge.addedBytes": "#534",
     "ContextGauge.canCompact": "#534",
     "ContextGauge.compactQueued": "#534",
@@ -52,14 +51,6 @@
     "PullRequestDraft.head": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "SettingsSearchHit": "#534",
     "SwitchNote.short": "The tiles have room for the whole sentence (android.md, \"Agents and accounts\")",
-    "TerminalCursor": "#692",
-    "TerminalLine": "#692",
-    "TerminalSpan": "#692",
-    "TerminalStyle.background": "#692",
-    "TerminalStyle.color": "#692",
-    "TerminalStyle.dim": "#692",
-    "TerminalStyle.inverse": "#692",
-    "TerminalStyle.underline": "#692",
     "UsageLimitView.short": "The capsule has no text on the phone (android.md, \"Composer\")"
   }
 }

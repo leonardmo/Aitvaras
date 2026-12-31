@@ -225,7 +225,7 @@ private fun Archived(session: Session, project: ProjectRow) {
     var open by remember { mutableStateOf(false) }
     Group { ListRow("Archived chats", onClick = if (chats.isEmpty()) null else ({ open = true })) { if (chats.isEmpty()) Text("0", color = T.Color.Text.secondary(), style = TypeRole.Body.style()) else Next("${chats.size}") } }
     if (open) Sheet("Archived chats", { open = false }) {
-        for (row in chats) ChatRow(row, draft = row.chat.id in session.drafts.chats) {
+        for (row in chats) ChatRow(row, draft = row.chat.id in session.drafts.chats, runs = session.commandsOf(row.device)?.running(row.chat.id) != null) {
             open = false
             session.open(row)
         }
