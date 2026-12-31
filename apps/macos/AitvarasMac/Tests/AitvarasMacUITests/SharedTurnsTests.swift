@@ -260,7 +260,7 @@ final class SharedTurnsTests: XCTestCase {
             let row = TranscriptItem.handed(
                 summary: item.summary, from: item.from, chat: item.chat, line: item.line, text: item.text,
                 instructions: item.instructions, edited: item.edited)
-            let closed = TranscriptLayout.layout(row, actions: actions)
+            let closed = TranscriptLayouts.layout(row, actions: actions)
             guard closed.parts.count == 1, case .line(let line) = closed.parts[0], case .plain = closed.style else {
                 return XCTFail(given.name)
             }
@@ -273,7 +273,7 @@ final class SharedTurnsTests: XCTestCase {
                 field?.open(link)
             }
             XCTAssertEqual(opened, given.opens.map { [$0] } ?? [], given.name)
-            let open = TranscriptLayout.layout(row, actions: actions, expanded: true)
+            let open = TranscriptLayouts.layout(row, actions: actions, expanded: true)
             let texts = open.parts.compactMap { if case .text(let text) = $0 { text.string } else { nil } }
             XCTAssertEqual(texts, given.open.flatMap { $0.filter { !$0.isEmpty } }, given.name)
         }
