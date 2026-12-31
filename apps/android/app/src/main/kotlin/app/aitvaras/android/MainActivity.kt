@@ -79,6 +79,22 @@ class MainActivity : FragmentActivity() {
         session.showNumber()
     }
 
+    override fun onResume() {
+        super.onResume()
+        (application as AitvarasApp).session?.dictation?.inFront = true
+    }
+
+    override fun onPause() {
+        super.onPause()
+        (application as AitvarasApp).session?.dictation?.inFront = false
+    }
+
+    /** Off the screen, or the screen is dark: nobody is recorded where they don't see it. */
+    override fun onStop() {
+        super.onStop()
+        (application as AitvarasApp).session?.dictation?.stop()
+    }
+
     private fun openFrom(intent: Intent) {
         val device = intent.getStringExtra(PhoneNotifier.DEVICE) ?: return
         val chat = intent.getStringExtra(PhoneNotifier.CHAT) ?: return

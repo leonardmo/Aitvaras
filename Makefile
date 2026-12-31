@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: bindings-android test-android app-android samples sweep disk disk-clean help setup core bindings bindings-check test-mac test-mac-signing pi dictate test-dictate-build test-pi-bundle test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog e2e-mesh e2e-mac-server live-gateway record-agents privacy rules commits check clean
+.PHONY: dictate-android bindings-android test-android app-android samples sweep disk disk-clean help setup core bindings bindings-check test-mac test-mac-signing pi dictate test-dictate-build test-pi-bundle test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog e2e-mesh e2e-mac-server live-gateway record-agents privacy rules commits check clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -191,7 +191,21 @@ bindings-android: ## Build the core for Android and regenerate its Kotlin bindin
 test-android: ## Android app unit and layout tests on the JVM (no emulator, no core library)
 	cd apps/android && ./gradlew -q :app:testDebugUnitTest
 
+# The speech engine, a program of its own. Android lets an app run only what
+# came with it as a native library, so it is named like one.
+ANDROID_ENGINE = $(or $(AITVARAS_ANDROID_BUILD_DIR),apps/android/.build-rust)/aitvaras-dictate
+ANDROID_LIBRARIES := apps/android/core/src/main/jniLibs/arm64-v8a
+
+dictate-android: ## The speech engine for the Android app: fetch its pinned source once (about 30 MB), build it (needs the NDK)
+	scripts/dictate-build.sh android-aarch64 "$(ANDROID_ENGINE)"
+
+# Puts in the engine whose source this computer already has; without it (exit 3)
+# the app is built without, and says so.
 app-android: bindings-android ## Debug build of the Android app
+	@scripts/dictate-build.sh --cached android-aarch64 "$(ANDROID_ENGINE)" || [ $$? -eq 3 ]
+	@if [ -f "$(ANDROID_ENGINE)" ]; then mkdir -p $(ANDROID_LIBRARIES); \
+		cmp -s "$(ANDROID_ENGINE)" $(ANDROID_LIBRARIES)/libaitvaras-dictate.so || cp "$(ANDROID_ENGINE)" $(ANDROID_LIBRARIES)/libaitvaras-dictate.so; \
+	else rm -f $(ANDROID_LIBRARIES)/libaitvaras-dictate.so; fi
 	cd apps/android && ./gradlew -q :app:assembleDebug
 
 # The design system (design/README.md): tokens, generated code, contrast,

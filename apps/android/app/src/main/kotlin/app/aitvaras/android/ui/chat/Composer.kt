@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +31,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -39,6 +41,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -53,6 +56,7 @@ import androidx.compose.ui.util.lerp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.Attachments
 import app.aitvaras.android.session.ChatSet
+import app.aitvaras.android.session.Draft
 import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.PairedDevice
@@ -119,6 +123,7 @@ fun Composer(session: Session, chat: OpenChat) {
             )
         }
         Notes(session, chat, device)
+        DictationLines(session.dictation, chat.written.place)
         val subchats = chat.subchats.rows
         val opened = rememberChatSet(ChatSet.OPEN_STRIP)
         if (subchats.isNotEmpty()) Subchats(
@@ -127,7 +132,7 @@ fun Composer(session: Session, chat: OpenChat) {
         ) { session.stopAll(device, chat.id) }
         Writer(
             chat.draft, { chat.draft = it }, if (chat.working) "Message for after this turn" else "Message", chat.attachments, { AttachButton(session, chat.attachments) },
-            { settings?.let { ModelChip(it) { choosing = true } } },
+            { settings?.let { ModelChip(it) { choosing = true } } }, rememberVoice(session.dictation, chat.written, !chat.sending),
         ) {
             UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context)
             settings?.let { ModeChip(it) { choosing = true } }
@@ -140,9 +145,11 @@ fun Composer(session: Session, chat: OpenChat) {
 @Composable
 fun StartComposer(session: Session, chat: NewChat) = Column(Modifier.fillMaxWidth()) {
     if (session.showsLocalModelWarning && chat.agent == ChatAgent.PI) LocalModelNotice(session::readLocalModelWarning)
-    Writer(chat.draft, { chat.draft = it }, "First message", chat.attachments, { AttachButton(session, chat.attachments) }, {}) {
-        UsagePill(chat.usage, null)
-    }
+    DictationLines(session.dictation, chat.written.place)
+    Writer(
+        chat.draft, { chat.draft = it }, "First message", chat.attachments, { AttachButton(session, chat.attachments) }, {},
+        rememberVoice(session.dictation, chat.written, !chat.starting),
+    ) { UsagePill(chat.usage, null) }
 }
 
 private const val FILES = 0
@@ -154,25 +161,34 @@ private const val TOOLS = 4
 /**
  * One line until the user writes: then the text goes above the tools, over
  * the whole width. The field is the same one in both, so it keeps its cursor
- * and the keyboard. Send is the dock's button, at the right.
+ * and the keyboard. Send is the dock's button, at the right. While the user
+ * dictates into [voice], that takes the field's place.
  */
 @Composable
 internal fun Writer(
     text: String, change: (String) -> Unit, hint: String, files: Attachments, attach: @Composable () -> Unit, model: @Composable () -> Unit,
-    tools: @Composable RowScope.() -> Unit,
+    voice: Voice? = null, tools: @Composable RowScope.() -> Unit,
 ) {
+    val speaks = voice?.takesField == true
     var focused by remember { mutableStateOf(false) }
-    val writes = focused || text.isNotEmpty() || files.items.isNotEmpty()
+    // Also while the user speaks: the wave and the time get the whole line.
+    val writes = focused || speaks || text.isNotEmpty() || files.items.isNotEmpty()
     val open by animateFloatAsState(if (writes) 1f else 0f, Motion.snappy(), label = "writes")
     val seen by animateFloatAsState(if (writes) 1f else 0f, Motion.fade(), label = "model")
-    LeavesWithKeyboard(focused)
+    LeavesWithKeyboard(focused, speaks)
     Layout(
         {
             Box { StagedFiles(files) }
-            Field(text, hint, change) { focused = it }
+            Box {
+                Field(text, hint, change, voice?.draft, speaks) { focused = it }
+                if (speaks) DictationStrip(voice, Modifier.matchParentSize())
+            }
             Box { attach() }
             Box(Modifier.graphicsLayer { alpha = seen }) { if (writes || seen > 0f) model() }
-            Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically, content = tools)
+            Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
+                tools()
+                if (voice != null) MicButton(voice)
+            }
         },
         Modifier.fillMaxWidth(),
     ) { children, constraints ->
@@ -210,8 +226,10 @@ internal fun Writer(
 }
 
 @Composable
-private fun Field(text: String, hint: String, change: (String) -> Unit, focus: (Boolean) -> Unit) {
-    var field by rememberField(text)
+private fun Field(text: String, hint: String, change: (String) -> Unit, draft: Draft?, hidden: Boolean, focus: (Boolean) -> Unit) {
+    var field by rememberField(text) { draft?.takeCaret() }
+    // Dictated text goes where the cursor is.
+    SideEffect { draft?.selected = field.selection }
     val style = TypeRole.Row.style().copy(color = T.Color.Text.primary(), lineHeight = 22.sp)
     // A long message scrolls in its field: the chat above it stays readable.
     val most = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 0.3f).toDp() }.coerceIn(94.dp, 320.dp)
@@ -221,7 +239,10 @@ private fun Field(text: String, hint: String, change: (String) -> Unit, focus: (
             field = it
             if (it.text != text) change(it.text)
         },
-        Modifier.heightIn(min = T.Control.touch, max = most).onFocusChanged { focus(it.isFocused) }.semantics { contentDescription = hint },
+        Modifier.heightIn(min = T.Control.touch, max = most).onFocusChanged { focus(it.isFocused) }
+            .then(if (hidden) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier.semantics { contentDescription = hint }),
+        // Not disabled: it keeps the cursor and the keyboard's place for when it is back.
+        readOnly = hidden,
         textStyle = style, cursorBrush = SolidColor(T.Color.Line.focus()), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
         decorationBox = { inner ->
             Box(Modifier.padding(vertical = 13.dp), contentAlignment = Alignment.CenterStart) {
@@ -232,16 +253,16 @@ private fun Field(text: String, hint: String, change: (String) -> Unit, focus: (
     )
 }
 
-/** Closing the keyboard ends the writing, so an empty field is one line again. */
+/** Closing the keyboard ends the writing, so an empty field is one line again. Not while the user [speaks]: that closes it, too. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LeavesWithKeyboard(focused: Boolean) {
+private fun LeavesWithKeyboard(focused: Boolean, speaks: Boolean) {
     val manager = LocalFocusManager.current
     val shown = WindowInsets.isImeVisible
     var was by remember { mutableStateOf(false) }
-    LaunchedEffect(shown, focused) {
-        if (was && !shown && focused) manager.clearFocus()
-        was = shown && focused
+    LaunchedEffect(shown, focused, speaks) {
+        if (was && !shown && focused && !speaks) manager.clearFocus()
+        was = shown && focused && !speaks
     }
 }
 

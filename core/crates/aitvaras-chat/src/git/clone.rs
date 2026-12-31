@@ -164,8 +164,8 @@ pub(super) async fn run_whole(mut command: Command, what: &str) -> Result<String
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     command.process_group(0);
-    let child = command
-        .spawn()
+    let child = super::disclaimed(&mut command)
+        .and_then(|()| command.spawn())
         .map_err(|error| super::not_started(what, &error))?;
     #[cfg(unix)]
     let id = child.id();

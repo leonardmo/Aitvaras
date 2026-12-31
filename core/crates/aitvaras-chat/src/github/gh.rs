@@ -10,6 +10,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use aitvaras_agents::login::{LoginCli, locate};
+use aitvaras_sandbox::disclaim::{Environment, disclaim};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -301,9 +302,13 @@ impl Gh {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut child = command.spawn().map_err(|_| {
-            Refused::Other("GitHub's command line tool (gh) doesn't start on this device.".into())
-        })?;
+        let mut child = disclaim(command.as_std_mut(), Environment::Cleared)
+            .and_then(|()| command.spawn())
+            .map_err(|_| {
+                Refused::Other(
+                    "GitHub's command line tool (gh) doesn't start on this device.".into(),
+                )
+            })?;
         let (stdin, stdout, stderr) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let work = async {

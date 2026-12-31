@@ -198,6 +198,7 @@
 :is([data-view="chat"], [data-view="start"]) .ph-glass, [data-view="find"] .ph-glass { width: calc(100% - 2 * var(--edge)); }
 :is([data-view="chat"], [data-view="start"])[data-compose] .ph-glass { height: 106px; }
 :is([data-view="chat"], [data-view="start"])[data-files] .ph-glass { height: 174px; }
+[data-view="chat"][data-line] .ph-glass { height: 154px; }
 .ph-bar, .ph-comp, .ph-find { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity var(--duration-fast) var(--easing-out), visibility 0s var(--duration-fast); }
 [data-view="home"] .ph-bar, :is([data-view="chat"], [data-view="start"]) .ph-comp, [data-view="find"] .ph-find { opacity: 1; visibility: visible; transition-delay: 80ms, 0s; }
 .ph-bar { display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px; width: calc(384px - 2 * var(--edge) - var(--dock-h) - var(--space-sm)); }
@@ -217,9 +218,17 @@
 .ph-screen .chip.risk { background: var(--color-risk-fill); color: var(--color-risk-text); }
 .ph-screen .ph-mode { padding: 0 10px !important; }
 .ph-screen .usage-mini { width: 46px; flex: none; height: 26px; }
-.ph-editor { position: absolute; left: 50px; right: 176px; bottom: 19px; min-height: 22px; max-height: 66px; overflow: hidden; font-size: 16px; line-height: 22px; outline: 0; transition: left var(--move), right var(--move), bottom var(--move); }
+.ph-mic { flex: none; width: 48px; height: 48px; margin-left: -4px; margin-right: -8px; border-radius: var(--radius-full); display: grid; place-items: center; }
+.ph-mic.on { background: var(--color-fill-secondary); } .ph-mic:disabled { opacity: 0.4; }
+/* Dictation in the field's place, and its quiet line above the field. */
+.ph-voice { position: absolute; left: 6px; right: 20px; bottom: 54px; height: 48px; display: flex; align-items: center; gap: var(--space-xs); font-size: 16px; }
+.ph-voice button { flex: none; width: 48px; height: 48px; display: grid; place-items: center; color: var(--color-text-secondary); }
+.ph-voice .sound-wave { margin-right: var(--space-xs); } .ph-voice .num { font-size: var(--text-footnote); color: var(--color-text-secondary); }
+.ph-line { position: absolute; left: 20px; right: 20px; top: 10px; font-size: var(--text-footnote); line-height: 20px; color: var(--color-text-secondary); }
+.ph-line button { margin-right: var(--space-sm); font-weight: var(--font-weight-medium); color: var(--color-text-link); }
+.ph-editor { position: absolute; left: 50px; right: 220px; bottom: 19px; min-height: 22px; max-height: 66px; overflow: hidden; font-size: 16px; line-height: 22px; outline: 0; transition: left var(--move), right var(--move), bottom var(--move); }
 .ph-editor:empty::before { content: attr(data-placeholder); color: var(--color-text-secondary); }
-.ph-glass:has(.ph-mode.risk) .ph-editor { right: 206px; }
+.ph-glass:has(.ph-mode.risk) .ph-editor { right: 250px; }
 .ph-screen[data-compose] .ph-editor { left: 20px; right: 20px; bottom: 66px; }
 [data-text]:not([data-compose]) .ph-editor { white-space: nowrap; }
 .ph-files { position: absolute; left: 12px; right: 12px; top: 12px; display: flex; gap: 8px; }
@@ -231,9 +240,9 @@
 .ph-find .ph-attach { margin: 0; } .ph-query { display: flex; align-items: center; font-size: 16px; } .ph-ph { color: var(--color-text-secondary); }
 .ph-caret { display: inline-block; width: 2px; height: 20px; margin-left: 1px; background: var(--color-line-focus); }
 /* Aitvaras only reads and proposes, so there is no mode to pick. */
-[data-to="aitvaras"] .ph-mode { display: none; } [data-to="aitvaras"]:not([data-compose]) .ph-editor { right: 132px; }
+[data-to="aitvaras"] .ph-mode { display: none; } [data-to="aitvaras"]:not([data-compose]) .ph-editor { right: 176px; }
 /* A new chat's options are on the page above. */
-[data-view="start"][data-to="project"] .ph-mode, .ph-screen[data-view="start"][data-to="project"] .ph-model { display: none; } [data-view="start"][data-to="project"]:not([data-compose]) .ph-editor { right: 132px; }
+[data-view="start"][data-to="project"] .ph-mode, .ph-screen[data-view="start"][data-to="project"] .ph-model { display: none; } [data-view="start"][data-to="project"]:not([data-compose]) .ph-editor { right: 176px; }
 /* The Aitvaras button becomes Send: one circle, which moves into the glass. */
 .ph-orb { position: absolute; right: var(--edge); bottom: var(--dock-b); width: var(--dock-h); height: var(--dock-h); border-radius: var(--radius-full); overflow: hidden; box-shadow: var(--shadow-floating); color: var(--color-text-on-accent) !important; transition: right var(--move), bottom var(--move), width var(--move), height var(--move), box-shadow var(--fade), color var(--fade), opacity var(--fade); }
 .ph-orb::before, .ph-orb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }

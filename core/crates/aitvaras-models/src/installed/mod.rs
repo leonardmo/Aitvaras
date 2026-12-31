@@ -12,6 +12,8 @@ pub mod download;
 pub mod engine;
 pub mod library;
 pub mod pin;
+#[cfg(any(target_os = "android", test))]
+mod roots;
 pub mod system;
 mod unpack;
 

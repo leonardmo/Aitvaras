@@ -153,12 +153,13 @@ fn github_login() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let mut command = std::process::Command::new(program);
-    let status = aitvaras_sandbox::spawn::default_signals(&mut command)
+    aitvaras_sandbox::spawn::default_signals(&mut command)
         .args(cli.login_args())
         .env_clear()
-        .envs(login::login_env(&parent))
-        .status();
-    match status {
+        .envs(login::login_env(&parent));
+    let cleared = aitvaras_sandbox::disclaim::Environment::Cleared;
+    let started = aitvaras_sandbox::disclaim::disclaim(&mut command, cleared);
+    match started.and_then(|()| command.status()) {
         Ok(s) if s.success() => ExitCode::SUCCESS,
         Ok(_) => ExitCode::FAILURE,
         Err(e) => {

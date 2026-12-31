@@ -42,6 +42,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["a
 
 [dev-dependencies]
 aitvaras-chat.workspace = true
+aitvaras-sandbox = { workspace = true, features = ["testing"] }
 aitvaras-testkit.workspace = true
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros", "time"] }

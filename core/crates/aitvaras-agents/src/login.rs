@@ -26,6 +26,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
+use aitvaras_sandbox::disclaim::{Environment, disclaim};
 use aitvaras_sandbox::spawn::default_signals;
 
 use crate::AgentKind;
@@ -349,6 +350,7 @@ pub fn start(command: &LoginCommand) -> std::io::Result<LoginSession> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    disclaim(child.as_std_mut(), Environment::Cleared)?;
     let mut child = child.spawn()?;
     let stdin = child.stdin.take();
     let (events, rx) = mpsc::channel(16);

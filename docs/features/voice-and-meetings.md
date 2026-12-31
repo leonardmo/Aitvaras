@@ -49,7 +49,7 @@ Decision: D40. What the user sees: `design/components/composer.md`, "Dictation".
   there. It also gives the model's memory back at once. The model is loaded
   while the user speaks. On the Mac it runs in the sandbox, without network and
   without the user's files; on Android it has the app's own rights.
-- **It is whisper.cpp,** built by `make dictate` from its source at the commit in
+- **It is whisper.cpp,** built by `make dictate` and `make dictate-android` from its source at the commit in
   `core/crates/aitvaras-dictation/engine/source.json`; nothing prebuilt is
   downloaded. The program around it is `engine/main.cpp`. What it is asked and
   answers is in `src/engine.rs`: another engine only has to do the same.
@@ -61,6 +61,18 @@ Decision: D40. What the user sees: `design/components/composer.md`, "Dictation".
 - **The Mac compiles the engine's GPU programs once,** at its first start after
   an install or update (about 10 seconds), and keeps them in a folder that only
   the engine uses, the only one it may write.
+- **On Android the engine comes with the app as a native library**
+  (`libaitvaras-dictate.so`, built by `make dictate-android`), because an app may
+  start only programs that Android unpacked at its installation, never one it
+  wrote or downloaded itself. The package is unpacked for that
+  (`useLegacyPackaging`), and CI checks both.
+- **The phone's microphone** is read at 16 kHz, what the model wants, with
+  Android's source for speech recognition. Android doesn't tell an app that
+  another one has the microphone: it delivers silence. So the app asks Android
+  four times a second whether it is silenced.
+- **The download on Android** trusts the system's certificates, which the core
+  reads from their files. The way that asks Android itself needs Java set up at
+  every start and ends the download without a word if it isn't.
 
 ## Meeting mode
 

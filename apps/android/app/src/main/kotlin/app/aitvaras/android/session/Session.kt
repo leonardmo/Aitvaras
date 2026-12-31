@@ -14,6 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.semantics.selected
+import app.aitvaras.android.device.Microphone
+import app.aitvaras.android.device.NoMicrophone
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.ui.chat.holding
@@ -57,6 +59,8 @@ import uniffi.aitvaras_viewmodels.DevicePatch
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.DevicesListener
 import uniffi.aitvaras_viewmodels.DevicesPatch
+import uniffi.aitvaras_viewmodels.DictationListener
+import uniffi.aitvaras_viewmodels.DictationView
 import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.GrantRow
 import uniffi.aitvaras_viewmodels.GroupListener
@@ -99,7 +103,7 @@ enum class Place { Chats, Memory, Activity, Settings }
  */
 class Session(
     val core: AitvarasCore, private val notifier: PhoneNotifier, val files: SharedFiles, private val main: CoroutineScope,
-    cardDesk: () -> CardDeskInterface = ::CardDesk,
+    cardDesk: () -> CardDeskInterface = ::CardDesk, microphone: Microphone = NoMicrophone,
     /** What a folded parent shows instead of its own status. The core decides, so every app shows the same. */
     val foldedStatus: (ChatSignal, List<SubchatSignal>) -> ProjectStatus? = ::foldedStatus,
     /** What a folded project shows at its icon, as above. */
@@ -157,6 +161,8 @@ class Session(
 
     /** Messages that aren't sent yet. */
     val drafts = Drafts(core, files, main) { lastError = it.words() }
+
+    val dictation = Dictation(core, microphone, drafts, main, ::userSpeaks) { lastError = it.words() }
 
     private val cardInputs = mutableMapOf<Pair<String, String>, CardInputs>()
 
@@ -411,6 +417,9 @@ class Session(
                 followChat()
             }
         })
+        subscriptions += core.subscribeDictation(object : DictationListener {
+            override fun onDictation(view: DictationView) = deliver { dictation.apply(view) }
+        })
         act(quiet = true) { showsLocalModelWarning = core.localModelWarningUnread() }
     }
 
@@ -441,14 +450,23 @@ class Session(
     fun userIsHere(now: Long = SystemClock.elapsedRealtime()) {
         if (toldHere != 0L && now - toldHere in 0 until HERE_EVERY_MS) return
         toldHere = now
+        left = false
         core.userIsHere()
     }
 
     fun userIsHereNow() = userIsHere()
 
+    private var left = false
+
+    /** Into this phone. Not once they left: the microphone hears a little more until the app is off the screen. */
+    private fun userSpeaks() {
+        if (!left) userIsHere()
+    }
+
     /** Another app is in front, or the screen is dark. */
     fun userLeft() {
         toldHere = 0L
+        left = true
         core.userLeft()
     }
 
@@ -599,6 +617,7 @@ class Session(
         followsWaiting?.cancel()
         chat?.close()
         waiting.chats.close()
+        dictation.close()
         drafts.close()
         memories.close()
         activitySubscription?.end()
@@ -628,14 +647,14 @@ class Session(
         fun putBack(text: String, draft: String) = if (text.isEmpty() || draft.isEmpty()) text + draft else "$text\n$draft"
 
         /** Opens the core. It blocks while the database migrates, so it runs off the main thread. */
-        suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, main: CoroutineScope): Session {
+        suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, microphone: Microphone, speechEngine: File?, main: CoroutineScope): Session {
             val core = withContext(Dispatchers.IO) {
                 database.parentFile?.mkdirs()
                 files.clear()
                 // No agents on the phone until the Android spike (#110).
-                AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false), notifier)
+                AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false, speechEngine = speechEngine?.path), notifier)
             }
-            return over(core) { Session(core, notifier, files, main) }.also { it.drafts.begin() }
+            return over(core) { Session(core, notifier, files, main, microphone = microphone) }.also { it.drafts.begin() }
         }
 
         /** Whatever fails once the core is open closes it: else the next try finds the data in use. */

@@ -70,7 +70,7 @@ final class WaitingTests: XCTestCase {
         model.update(source("a"))
         model.open()
         var discarded = 0
-        let strip = DictationStrip(since: .now, discard: { discarded += 1 }, escape: { model.escape() })
+        let strip = DictationStrip(records: true, since: .now, discard: { discarded += 1 }, escape: { model.escape() })
         let escape = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
             characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))

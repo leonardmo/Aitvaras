@@ -232,11 +232,28 @@ pub(crate) struct Launch {
     /// The calls that haven't been answered, by the agent's own id for them.
     open: Mutex<Vec<(String, CancellationToken)>>,
     memory_receipts: Mutex<VecDeque<(aitvaras_model::InvocationId, aitvaras_model::MemoryReceipt)>>,
+    /// Counts the calls that run now: a call that is stopped is dropped, and
+    /// ends its command as it goes.
+    pub(crate) running: tokio::sync::watch::Sender<usize>,
     /// Its commands with ports; they end with `ended`.
     pub(crate) runs: Arc<crate::ports::Runs>,
 }
 
+/// One running call, for as long as this lives.
+pub(crate) struct Running<'a>(&'a tokio::sync::watch::Sender<usize>);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|running| *running -= 1);
+    }
+}
+
 impl Launch {
+    pub(crate) fn running(&self) -> Running<'_> {
+        self.running.send_modify(|running| *running += 1);
+        Running(&self.running)
+    }
+
     /// The token that stops a call made now.
     pub(crate) fn calls(&self) -> CancellationToken {
         self.lock_calls().clone()
@@ -344,6 +361,7 @@ impl Launches {
             calls: Mutex::default(),
             open: Mutex::default(),
             memory_receipts: Mutex::default(),
+            running: Default::default(),
             runs: Arc::default(),
         });
         self.lock().insert(key, launch.clone());
@@ -417,12 +435,16 @@ impl LaunchRegistration {
         self.launch.runs.servers()
     }
 
-    /// Ends the launch, and returns once its commands with ports are gone:
-    /// for an app that is about to quit, after which nobody ends them.
+    /// Ends the launch, and returns once its commands are gone: for an app
+    /// that is about to quit, after which nobody ends them.
     pub async fn end(&self) {
         // No command starts any more.
         self.launch.ended.cancel();
-        let gone = self.launch.runs.end();
+        let gone = async {
+            self.launch.runs.end().await;
+            let mut running = self.launch.running.subscribe();
+            let _ = running.wait_for(|running| *running == 0).await;
+        };
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), gone).await;
     }
 

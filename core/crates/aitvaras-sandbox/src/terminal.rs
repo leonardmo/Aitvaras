@@ -82,6 +82,7 @@ impl UserCommand {
             args: self.args.clone(),
             cwd: self.cwd.clone(),
             env: self.env.clone(),
+            own: crate::spawn::Own::Group,
         }
     }
 }

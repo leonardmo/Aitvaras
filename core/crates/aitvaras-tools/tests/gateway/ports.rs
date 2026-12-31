@@ -454,6 +454,7 @@ async fn a_program_of_ones_own() {
             args: std::env::args().skip(1).collect(),
             cwd: "/".into(),
             env: env.map(|(k, v)| (k.to_owned(), v.to_owned())).to_vec(),
+            own: Default::default(),
         }
     };
     match how.as_str() {

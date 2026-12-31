@@ -54,7 +54,7 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
     }
 
     /** What isn't sent yet. The session keeps it, also while the chat is closed. */
-    private val written = session.drafts[DraftPlace.Chat(id)]
+    internal val written = session.drafts[DraftPlace.Chat(id)]
     var draft by written::text
     val attachments get() = written.attachments
 
@@ -62,9 +62,13 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
     val sending get() = id in session.sending
 
     /** While a turn runs, the message waits for its end. */
-    fun send() {
+    fun send() = send(written)
+
+    /** Also once the user went elsewhere: what was said is text only then. */
+    internal fun send(message: Draft) {
         val core = device?.core ?: return
-        val text = draft.trim()
+        val text = message.text.trim()
+        val attachments = message.attachments
         val files = attachments.ready.map { it.id }
         if ((text.isEmpty() && files.isEmpty()) || attachments.adding || sending) return
         session.sending[id] = Unit
@@ -73,7 +77,7 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
                 core.sendMessageWith(id, text, files, SendTiming.AFTER_TURN)
                 attachments.sent(files.toSet())
                 // What was typed meanwhile stays.
-                if (draft.trim() == text) draft = ""
+                if (message.text.trim() == text) message.text = ""
                 transcript.toEnd()
             } finally {
                 session.sending.remove(id)

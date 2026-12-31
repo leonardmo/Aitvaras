@@ -138,7 +138,9 @@ expect([], [CORE, SPEC], "Core first: the apps show it in one PR\nServer: tested
 for code in ("core/bins/aitvarasd/src/daemon.rs", "core/crates/aitvaras-store/migrations/0053_x.sql", "apps/macos/App/main.swift", "deploy/install.sh"):
     expect(WORDS, [code], platforms="")
 expect([], ["deploy/README.md"], platforms="")
-expect([], [CORE], "No visible change: splits a file in two", platforms="", about="a refactor of the core")
+expect(WORDS, [CORE], "No visible change: how programs are started", platforms="", about="an invisible change of the core still names every platform")
+expect(["No word on Server"], [MAC], "No visible change: a fix\nMac: tested by hand\nAndroid: doesn't have the problem", platforms="", about="the same for an app, with one platform missing")
+expect([], [CORE], "No visible change: splits a file in two", about="a refactor of the core that names them")
 for quiet in ("core/crates/aitvaras-chat/tests/chat.rs", "core/Cargo.lock", "scripts/check-rules.sh",
               "apps/macos/AitvarasMac/Sources/AitvarasCore/Generated/aitvaras_ffi.swift",
               "apps/macos/AitvarasMac/Sources/AitvarasMacUI/Gallery/CardSections.swift"):
@@ -207,7 +209,7 @@ with tempfile.TemporaryDirectory() as root:
     git("commit", "-qm", "Move the view away")
     run(1, "a view moved out of the app counts", NO_ANDROID)
     run(1, "the message names the short way out", "No visible change: <what it is>")
-    run(0, "the line in the description settles it", PR_BODY="No visible change: moves a file")
+    run(0, "the line in the description settles it", PR_BODY="No visible change: moves a file" + ALL)
     git("switch", "-qc", "accent", "main~1")
     write("apps/macos/AitvarasMac/Sources/AitvarasMacUI/Chat/Café.swift")
     git("add", "-A")

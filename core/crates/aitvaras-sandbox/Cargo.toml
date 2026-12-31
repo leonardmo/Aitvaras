@@ -8,9 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 # The workspace lints, except that `unsafe_code` is `deny` instead of
-# `forbid`: the disclaimed spawn (`spawn.rs`, macOS) calls `posix_spawn`
-# with an attribute std has no API for. That module is the only place that
-# allows it, each block with a SAFETY note.
+# `forbid`: starting programs (`spawn.rs`, `disclaim.rs`) and finding what
+# they started (`ports.rs`, `carried.rs`) need system calls std has no API
+# for. Each place that allows it has a SAFETY note.
 [lints.rust]
 unsafe_code = "deny"
 missing_debug_implementations = "warn"
@@ -31,6 +31,8 @@ testing = []
 [dependencies]
 # This device's own networks, which no name an agent chose may lead to.
 if-addrs = "0.16"
+# The word a command's processes are known by (`spawn::Own`).
+getrandom = "0.4"
 serde.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
