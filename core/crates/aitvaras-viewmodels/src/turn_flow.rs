@@ -196,6 +196,10 @@ pub enum TurnAction {
     SendQueuedNow {
         id: String,
     },
+    /// Ends a server the agent started ([`crate::ServerView`]).
+    StopServer {
+        id: u64,
+    },
     /// Gives this message to the running turn, without stopping it.
     SendQueuedIntoTurn {
         id: String,
@@ -352,6 +356,7 @@ impl Core {
         let service = self.chats();
         match action {
             TurnAction::Resume => service.resume(chat).await?,
+            TurnAction::StopServer { id } => service.stop_server(chat, id).await?,
             TurnAction::StopAndContinue => service.stop_and_continue(chat).await?,
             TurnAction::Continue { after_seq } => service.continue_turn(chat, after_seq).await?,
             TurnAction::Retry { after_seq } => service.retry(chat, after_seq).await?,

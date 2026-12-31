@@ -14078,6 +14078,83 @@ public func FfiConverterTypeServerModel_lift(_ buf: RustBuffer) throws -> Server
 
 
 /**
+ * A server the chat's agent started (`run_with_ports`, D31).
+ */
+public struct ServerView: Equatable, Hashable {
+    /**
+     * For [`crate::TurnAction::StopServer`].
+     */
+    public var id: UInt64
+    /**
+     * "Server on port 3000".
+     */
+    public var title: String
+    public var command: String
+    public var startedMs: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * For [`crate::TurnAction::StopServer`].
+         */id: UInt64, 
+        /**
+         * "Server on port 3000".
+         */title: String, command: String, startedMs: UInt64) {
+        self.id = id
+        self.title = title
+        self.command = command
+        self.startedMs = startedMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ServerView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeServerView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ServerView {
+        return
+            try ServerView(
+                id: FfiConverterUInt64.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                command: FfiConverterString.read(from: &buf), 
+                startedMs: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ServerView, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.command, into: &buf)
+        FfiConverterUInt64.write(value.startedMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeServerView_lift(_ buf: RustBuffer) throws -> ServerView {
+    return try FfiConverterTypeServerView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeServerView_lower(_ value: ServerView) -> RustBuffer {
+    return FfiConverterTypeServerView.lower(value)
+}
+
+
+/**
  * One setting on a page.
  */
 public struct SettingRow: Equatable, Hashable {
@@ -14908,6 +14985,10 @@ public struct TranscriptLive: Equatable, Hashable {
      */
     public var reviewing: [ToolReviewView]
     /**
+     * Servers its agent started that run now (D31), oldest first.
+     */
+    public var servers: [ServerView]
+    /**
      * A switch to another agent waits for the next message (#282): what
      * it will catch up on, and the over-budget card while a message
      * waits for it.
@@ -14954,6 +15035,9 @@ public struct TranscriptLive: Equatable, Hashable {
          * oldest first. Their rows come from the CLI and stay as they are.
          */reviewing: [ToolReviewView] = [], 
         /**
+         * Servers its agent started that run now (D31), oldest first.
+         */servers: [ServerView] = [], 
+        /**
          * A switch to another agent waits for the next message (#282): what
          * it will catch up on, and the over-budget card while a message
          * waits for it.
@@ -14976,6 +15060,7 @@ public struct TranscriptLive: Equatable, Hashable {
         self.stop = stop
         self.nextWakeupMs = nextWakeupMs
         self.reviewing = reviewing
+        self.servers = servers
         self.handover = handover
         self.sessions = sessions
         self.quietSinceMs = quietSinceMs
@@ -15007,6 +15092,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
                 stop: FfiConverterOptionTypeStopActions.read(from: &buf), 
                 nextWakeupMs: FfiConverterOptionUInt64.read(from: &buf), 
                 reviewing: FfiConverterSequenceTypeToolReviewView.read(from: &buf), 
+                servers: FfiConverterSequenceTypeServerView.read(from: &buf), 
                 handover: FfiConverterOptionTypeHandoverView.read(from: &buf), 
                 sessions: FfiConverterSequenceTypeBackendSessionView.read(from: &buf), 
                 quietSinceMs: FfiConverterOptionUInt64.read(from: &buf)
@@ -15024,6 +15110,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         FfiConverterOptionTypeStopActions.write(value.stop, into: &buf)
         FfiConverterOptionUInt64.write(value.nextWakeupMs, into: &buf)
         FfiConverterSequenceTypeToolReviewView.write(value.reviewing, into: &buf)
+        FfiConverterSequenceTypeServerView.write(value.servers, into: &buf)
         FfiConverterOptionTypeHandoverView.write(value.handover, into: &buf)
         FfiConverterSequenceTypeBackendSessionView.write(value.sessions, into: &buf)
         FfiConverterOptionUInt64.write(value.quietSinceMs, into: &buf)
@@ -24034,6 +24121,11 @@ public enum TurnAction: Equatable, Hashable {
     case sendQueuedNow(id: String
     )
     /**
+     * Ends a server the agent started ([`crate::ServerView`]).
+     */
+    case stopServer(id: UInt64
+    )
+    /**
      * Gives this message to the running turn, without stopping it.
      */
     case sendQueuedIntoTurn(id: String
@@ -24096,7 +24188,10 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
         case 13: return .sendQueuedNow(id: try FfiConverterString.read(from: &buf)
         )
         
-        case 14: return .sendQueuedIntoTurn(id: try FfiConverterString.read(from: &buf)
+        case 14: return .stopServer(id: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 15: return .sendQueuedIntoTurn(id: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -24172,8 +24267,13 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
             FfiConverterString.write(id, into: &buf)
             
         
-        case let .sendQueuedIntoTurn(id):
+        case let .stopServer(id):
             writeInt(&buf, Int32(14))
+            FfiConverterUInt64.write(id, into: &buf)
+            
+        
+        case let .sendQueuedIntoTurn(id):
+            writeInt(&buf, Int32(15))
             FfiConverterString.write(id, into: &buf)
             
         }
@@ -27212,6 +27312,31 @@ fileprivate struct FfiConverterSequenceTypeServerModel: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeServerModel.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeServerView: FfiConverterRustBuffer {
+    typealias SwiftType = [ServerView]
+
+    public static func write(_ value: [ServerView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeServerView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ServerView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ServerView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeServerView.read(from: &buf))
         }
         return seq
     }

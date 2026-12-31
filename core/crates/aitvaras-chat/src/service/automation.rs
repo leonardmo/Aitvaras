@@ -13,6 +13,8 @@ enum Action {
     Reconnect,
     Resume,
     Wake(Uuid),
+    /// Ends a server the chat's agent started (D31).
+    StopServer(u64),
 }
 
 #[derive(Debug)]
@@ -40,6 +42,13 @@ impl Tool for Automation {
             Action::Pause => service.pause_automation(self.chat, false).await,
             Action::Reconnect => service.pause_automation(self.chat, true).await,
             Action::Resume => service.resume_automation(self.chat).await,
+            Action::StopServer(id) => {
+                let session = lock(&service.sessions).get(&self.chat).cloned();
+                match session.is_some_and(|session| session.stop_server(id)) {
+                    true => Ok(()),
+                    false => Err(ChatError::NotFound("running server")),
+                }
+            }
             Action::Wake(id) => {
                 let start = TurnStart {
                     mail: Some(id),
@@ -84,6 +93,12 @@ impl ChatService {
             .await
     }
 
+    /// The user ends a server the chat's agent started.
+    pub async fn stop_server(self: &Arc<Self>, chat: ChatId, id: u64) -> Result<(), ChatError> {
+        self.automation(self.record(chat).await?, Action::StopServer(id))
+            .await
+    }
+
     async fn automation(
         self: &Arc<Self>,
         record: ChatRecord,
@@ -107,6 +122,12 @@ impl ChatService {
                 "Resume chat automation",
                 Trigger::User,
                 "Resume".to_string(),
+            ),
+            Action::StopServer(_) => (
+                "chat.stop_server",
+                "Stop a server the agent started",
+                Trigger::User,
+                "Stop server".to_string(),
             ),
             Action::Wake(id) => (
                 "chat.wake",

@@ -329,6 +329,10 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   turn"). When no turn runs, one has "Send now" instead of the two buttons.
   After a stopped turn the queue says it is paused. A message sent in between
   comes first.
+- **Running server:** one caption line per server the agent started, also
+  while no turn runs: a server glyph, "Server on port 3000", its command (cut
+  first when there is no room) and the time it runs ("4:12"), then **Stop** as a
+  plain text button. The line goes when the server ends.
 - **Usage limit:** when it resets, Move to another device, Continue with another
   agent, a switch to continue then, a switch to keep this Mac awake.
 - **First local model:** one quiet line with **Got It**, from the first time the
