@@ -911,7 +911,8 @@ everything it started in its terminal. What a finished command leaves in the
 background still counts as running. A program that starts a service of its own
 (Docker, a login item) leaves the terminal, as it does everywhere. A command with
 admin rights can't always be ended by the user: then the panel says that it still
-runs. At most eight run at once on a device.
+runs. If the core can't read a command's output, it ends that command and the
+panel says so. At most eight run at once on a device.
 
 **Send to chat** sends the command, how it ended and its last output, up to
 16 KB, as a message of the user. The output is marked as information (D19),

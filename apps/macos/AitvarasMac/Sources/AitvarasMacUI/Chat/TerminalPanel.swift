@@ -185,7 +185,8 @@ struct CommandPanel<Output: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AitvarasTokens.Color.Surface.content)
         .overlay(alignment: .leading) {
-            Rectangle().fill(AitvarasTokens.Color.Line.separator).frame(width: 1)
+            // Upright, as it is in a row.
+            HStack(spacing: 0) { Divider() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Terminal")

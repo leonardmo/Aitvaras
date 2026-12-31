@@ -107,7 +107,7 @@ class ScreensTest {
     @Test
     fun veryLongCodeAndCellsShow() {
         val table = MdBlockKind.Table(listOf(ColumnAlignment.LEFT), listOf(span("Name")), listOf(listOf(span("x".repeat(20_000)))))
-        val code = MdBlockKind.Code(null, List(8_000) { "line $it" }.joinToString("\n"), false)
+        val code = MdBlockKind.Code(null, List(8_000) { "line $it" }.joinToString("\n"), false, false)
         compose.setContent { AitvarasTheme(dark = false) { Column(Modifier.verticalScroll(rememberScrollState())) { MarkdownView(listOf(MdBlock(0u, 0u, null, table), MdBlock(0u, 0u, null, code)), T.Color.Text.primary()) } } }
         compose.onNodeWithText("Name").assertExists()
         assertEquals("a\nb", shortened("a\nb"))

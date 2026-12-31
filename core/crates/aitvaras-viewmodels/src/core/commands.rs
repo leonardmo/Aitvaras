@@ -459,12 +459,7 @@ mod tests {
             matches!(asks, CommandStart::Asks { warnings, folder } if !warnings.is_empty() && !folder.is_empty())
         );
         let asks = s.core.run_command(s.click(2, &long)).await.unwrap();
-        assert_eq!(
-            asks,
-            CommandStart::Asks {
-                warnings: Vec::new()
-            }
-        );
+        assert!(matches!(asks, CommandStart::Asks { warnings, .. } if warnings.is_empty()));
         assert!(s.entries().is_empty());
         let run = s.run(2, &long).await;
         assert_eq!(s.ended(run).await, State::Ended(Some(0)));
