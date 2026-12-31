@@ -159,8 +159,8 @@ opened by a chip with the composer's words, "Opus 5.6, High"; there is no chip f
 the effort alone. The picker shows what the composer's shows for that device, usage
 included, but offers only what this subchat can run: only local models, with the
 chip glyph, below a sensitive chat. An agent that names only "Opus" gets the
-newest Opus there. A device chosen on the card keeps the agent, model and effort
-where it has them.
+newest Opus there. A device chosen on the card keeps the agent, account name, model and
+effort where it has them.
 
 Each account has a row of its own in that picker, as in the composer's (D47). The
 card starts on the parent chat's account. Beside the model the chip and the line of a
@@ -170,7 +170,9 @@ is "Main account" there. The chip cuts a long name, so a line below the chips ha
 in full, in secondary text and in the core's words:
 
 - "Runs on “Work”, like this chat.", or only "Runs on “Work”." for another agent than
-  the chat's
+  the chat's, or once the chat itself went on to another account
+- "Runs on the main account on Home server, which may not be this chat's account.", when
+  the chat's has no name to compare
 - "This chat runs on “Work”, the subchat on “Private”."
 - "This chat's account “Work” isn't available on Home server. The subchat runs on
   “Private”."

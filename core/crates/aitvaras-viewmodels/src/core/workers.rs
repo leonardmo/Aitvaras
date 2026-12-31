@@ -85,6 +85,18 @@ impl WorkerChoice {
             })
     }
 
+    /// The chat went on to another account after this was proposed: only what
+    /// it runs on is still true.
+    fn forget_parent(&mut self) {
+        if self.account.is_some()
+            && let Some(note) = &mut self.account_note
+        {
+            let own = self.account_name.as_deref();
+            let own = own.filter(|name| *name != MAIN_ACCOUNT).unwrap_or("");
+            *note = format!("Runs on {}.", called(own));
+        }
+    }
+
     /// Says so on the card where the device picks the account itself: one on
     /// an older version, or a card from before this one.
     fn say_unknown_account(&mut self) {
@@ -98,17 +110,41 @@ impl WorkerChoice {
         }
     }
 
-    /// The choice as the agent reads it: accounts by their names only.
-    fn report(&self) -> Value {
-        let mut out = json!(self);
-        if let Value::Object(fields) = &mut out {
-            fields.remove("account");
-            fields.remove("accountNote");
-            if let Some(name) = fields.remove("accountName") {
-                fields.insert("account".into(), name);
+    /// The choices as the agent reads them: accounts by their names only, and
+    /// the efforts of a model together, so that several accounts still fit.
+    fn report(choices: &[Self]) -> Vec<Value> {
+        let alike = |a: &Self, b: &Self| {
+            let effort = b.effort.clone();
+            *b == Self {
+                effort,
+                ..a.clone()
             }
-        }
-        out
+        };
+        choices
+            .chunk_by(alike)
+            .filter_map(|same| {
+                let Value::Object(mut fields) = json!(same.first()?) else {
+                    return None;
+                };
+                for own in ["account", "accountNote", "effort"] {
+                    fields.remove(own);
+                }
+                if let Some(name) = fields.remove("accountName") {
+                    fields.insert("account".into(), name);
+                }
+                let efforts: Vec<_> = same.iter().map(|c| c.effort.as_str()).collect();
+                fields.insert("efforts".into(), json!(efforts));
+                Some(Value::Object(fields))
+            })
+            .collect()
+    }
+}
+
+/// How a sentence names an account.
+fn called(name: &str) -> String {
+    match name {
+        "" => "the main account".to_owned(),
+        name => format!("“{name}”"),
     }
 }
 
@@ -122,13 +158,15 @@ struct ParentAccount {
 }
 impl ParentAccount {
     /// Ids belong to a device. Between two of them only the user's names say
-    /// which accounts are the same.
+    /// which accounts are the same, so one without a name is never another
+    /// device's.
     fn is(&self, choice: &WorkerChoice) -> bool {
         self.agent == choice.agent
             && if self.device == choice.device {
                 choice.account.as_deref() == Some(&self.id)
             } else {
-                choice.account.is_some()
+                !self.name.is_empty()
+                    && choice.account.is_some()
                     && choice.account_name.as_deref().unwrap_or("").to_lowercase()
                         == self.name.to_lowercase()
             }
@@ -145,10 +183,6 @@ impl ParentAccount {
         }
         choices.sort_by_key(|choice| !self.is(choice));
         let there = choices.first().is_some_and(|choice| self.is(choice));
-        let called = |name: &str| match name {
-            "" => "the main account".to_owned(),
-            name => format!("“{name}”"),
-        };
         for choice in choices {
             let own = called(choice.account_name.as_deref().unwrap_or(""));
             choice.account_note = if choice.account.is_none() {
@@ -161,6 +195,11 @@ impl ParentAccount {
                 };
                 let named = choice.account_name.is_some();
                 named.then(|| format!("Runs on {own}{like}."))
+            } else if self.name.is_empty() && self.device != choice.device {
+                let device = &choice.name;
+                Some(format!(
+                    "Runs on {own} on {device}, which may not be this chat's account."
+                ))
             } else if there {
                 let mine = called(&self.name);
                 Some(format!("This chat runs on {mine}, the subchat on {own}."))
@@ -219,6 +258,10 @@ pub struct WorkerCard {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub edited: bool,
+    /// The account the chat was on then, which the notes compare with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub parent_account: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,7 +313,22 @@ fn encode(card: &WorkerCard) -> Result<String, StoreError> {
 }
 pub(crate) fn load(c: &rusqlite::Connection, chat: ChatId) -> Result<Vec<WorkerCard>, StoreError> {
     let cards = workers::cards(c, chat)?;
-    cards.iter().map(String::as_str).map(decode).collect()
+    let mut cards: Vec<_> = cards
+        .iter()
+        .map(|card| decode(card))
+        .collect::<Result<_, _>>()?;
+    if cards.is_empty() {
+        return Ok(cards);
+    }
+    let now = chats::get(c, chat)?.map(|row| row.agent);
+    for card in &mut cards {
+        if card.parent_account.is_some() && card.parent_account != now {
+            card.choices
+                .iter_mut()
+                .for_each(WorkerChoice::forget_parent);
+        }
+    }
+    Ok(cards)
 }
 
 /// The card and its stored form.
@@ -531,7 +589,7 @@ impl Core {
             .flat_map(|d| d.choices)
             .filter(|choice| choice.local || !sensitive)
             .collect::<Vec<_>>();
-        let offered: Vec<_> = choices.iter().map(WorkerChoice::report).collect();
+        let offered = WorkerChoice::report(&choices);
         let report = json!({"subscriptions":subscriptions,"deviceChoices":offered,"unavailable":unavailable});
         Ok((choices, report))
     }
@@ -567,7 +625,7 @@ impl AitvarasTool for WorkerTool {
             (
                 "aitvaras_propose_subchat",
                 "Propose a subchat",
-                "Hand a part of the work to a chat of its own that reports back by itself. Explain the choice in chat. Propose a clean standalone brief without copying chat history. Use an exact device, agent, model and effort from aitvaras_subchat_options; its `kind`, such as opus, as the model means the newest of that kind. Leave out `account` for the one this chat runs on; name another only for a reason you give, such as its limits. Every subchat has its own card, and only the user's Start creates it. End your turn afterwards: each finished turn of a subchat wakes you with its answer.",
+                "Hand a part of the work to a chat of its own that reports back by itself. Explain the choice in chat. Propose a clean standalone brief without copying chat history. Use an exact device, agent, model and one of its efforts from aitvaras_subchat_options; its `kind`, such as opus, as the model means the newest of that kind. Leave out `account` for the one this chat runs on; name another only for a reason you give, such as its limits. Every subchat has its own card, and only the user's Start creates it. End your turn afterwards: each finished turn of a subchat wakes you with its answer.",
                 Risk::ReversibleWrite,
                 json!({"type":"object","additionalProperties":false,"required":["device","agent","model","effort","reason","brief","mode","worktree"],"properties":{
                    "device":{"type":"string"},"agent":{"enum":["claudeCode","codex","pi"]},"model":{"type":"string"},"effort":{"type":"string"},"account":{"type":"string"},"reason":{"type":"string"},"brief":{"type":"string"},"mode":{"enum":["ask","auto"]},"worktree":{"type":"boolean"}
@@ -707,6 +765,7 @@ impl Tool for Bound {
             })
             .await
             .map_err(failure)?;
+        let parent_account = parent.as_ref().map(|parent| parent.id.clone());
         let (choices, report) = core
             .inventory(project, sensitive, parent)
             .await
@@ -751,6 +810,7 @@ impl Tool for Bound {
                     state: WorkerState::Draft,
                     allow_auto: record.mode != Mode::Ask && state.borrow().mode != Mode::Ask,
                     edited: false,
+                    parent_account,
                 };
                 card.approved()?;
                 workers::stage(ctx, creator, worker, encode(&card)?)
@@ -1324,6 +1384,7 @@ mod worker_guards {
                     state: WorkerState::Waiting,
                     allow_auto: false,
                     edited: false,
+                    parent_account: None,
                     choices: vec![WorkerChoice {
                         device: "02".repeat(32),
                         name: "Laptop".into(),
@@ -1530,6 +1591,19 @@ mod worker_guards {
             let chat = core.store.read(|c| chats::get(c, worker)).unwrap();
             assert!(chat.is_none(), "{forged}");
         }
+    }
+
+    /// A card from before accounts says that it can't name one (D47).
+    #[tokio::test]
+    async fn a_card_from_an_older_version_says_that_it_names_no_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open(&dir).await;
+        let (creator, _) = pending(&core).await;
+        let card = core.store.read(|c| load(c, creator)).unwrap().remove(0);
+        assert_eq!(
+            card.choices[0].account_note.as_deref(),
+            Some("This start names no account. Laptop uses the oldest one of Codex.")
+        );
     }
 
     /// What another device says about its accounts is outside text.

@@ -207,10 +207,11 @@ class StartPicks(private val choices: List<WorkerChoice>) {
         return there.firstOrNull { choices[it].effort == effort } ?: there.firstOrNull()
     }
 
-    /** The same on another device as far as it has it: the model with its effort, else the model, else the agent. */
+    /** The same on another device as far as it has it: the account of that name, then the model with its effort, else the model, else the agent. */
     fun move(from: Int, device: String): Int {
         val old = choices.getOrNull(from) ?: return 0
-        val there = choices.indices.filter { choices[it].device == device }
+        val all = choices.indices.filter { choices[it].device == device }
+        val there = all.filter { old.accountName != null && choices[it].agent == old.agent && choices[it].accountName.equals(old.accountName, ignoreCase = true) }.ifEmpty { all }
         return there.firstOrNull { choices[it].agent == old.agent && choices[it].model == old.model && choices[it].effort == old.effort }
             ?: there.firstOrNull { choices[it].agent == old.agent && choices[it].model == old.model }
             ?: there.firstOrNull { choices[it].agent == old.agent } ?: there.firstOrNull() ?: from

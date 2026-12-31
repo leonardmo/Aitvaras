@@ -65,7 +65,7 @@ async fn worker_offline_cancel_and_reconnect_then_exchange_messages() {
     models(&mac, "codex", "small").await;
     let report: Value = serde_json::from_str(&tool(&mac, a, json!({})).await.unwrap()).unwrap();
     assert_eq!(report["subscriptions"].as_array().unwrap().len(), 2);
-    assert_eq!(report["deviceChoices"].as_array().unwrap().len(), 6);
+    assert_eq!(report["deviceChoices"].as_array().unwrap().len(), 3);
     tool(&mac, a, draft(1)).await.unwrap();
     let first = card(&mac, a).unwrap();
     assert_eq!(first.state, WorkerState::Draft);
@@ -743,6 +743,10 @@ async fn an_agent_sees_accounts_by_name_and_can_propose_one() {
         [(json!("Work"), json!(95)), (json!("Home"), json!(10))]
     );
     assert_eq!(report["deviceChoices"][0]["account"], "Work");
+    assert_eq!(
+        report["deviceChoices"][0]["efforts"],
+        json!(["low", "high"])
+    );
 
     let mut named = claude(2);
     named["account"] = json!("claude");
@@ -763,8 +767,8 @@ async fn an_agent_sees_accounts_by_name_and_can_propose_one() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn on_another_device_the_account_of_the_same_name_is_the_default() {
     let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
-    accounts(&mac, &[("Work", "x"), ("Private", "b2"), ("Club", "c3")]).await;
-    accounts(&server, &[("Club", "x"), ("work", "d4")]).await;
+    accounts(&mac, &[("Work", "x"), ("Private", "b2"), ("Team", "c3")]).await;
+    accounts(&server, &[("Team", "x"), ("work", "d4")]).await;
     let a = chat_on(&mac, "claude").await;
     tool(&mac, a, claude(1)).await.unwrap();
     let first = card(&mac, a).unwrap();
@@ -785,7 +789,7 @@ async fn on_another_device_the_account_of_the_same_name_is_the_default() {
     assert_eq!(chosen(&second).account.as_deref(), Some("claude"));
     let note = chosen(&second).account_note.clone().unwrap();
     assert!(note.starts_with("This chat's account “Private” isn't available on "));
-    assert!(note.ends_with(". The subchat runs on “Club”."), "{note}");
+    assert!(note.ends_with(". The subchat runs on “Team”."), "{note}");
 }
 
 /// The click was for one account. Nothing takes another one after it.
@@ -889,4 +893,85 @@ async fn a_restart_keeps_the_account_of_a_start() {
     start(&after, a, drafted).await;
     wait_card(&after, a, WorkerState::Started).await;
     assert_eq!(runs_on(&after, &id).as_deref(), Some("claude@b2"));
+}
+
+/// Nobody named them, so nothing says that they are the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unnamed_accounts_of_two_devices_are_never_called_the_same() {
+    for there in [&[("", "x"), ("Private", "d4")][..], &[("", "x")][..]] {
+        let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+        accounts(&mac, &[("", "x"), ("Work", "b2")]).await;
+        accounts(&server, there).await;
+        let a = chat_on(&mac, "claude").await;
+        tool(&mac, a, claude(1)).await.unwrap();
+        let card = card(&mac, a).unwrap();
+        assert_eq!(chosen(&card).account.as_deref(), Some("claude"));
+        let note = chosen(&card).account_note.clone().unwrap();
+        assert!(note.starts_with("Runs on the main account on "), "{note}");
+        assert!(note.ends_with(", which may not be this chat's account."));
+    }
+}
+
+/// The parent goes on on another account while its card waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_card_stops_comparing_once_its_parent_switched() {
+    let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    accounts(&mac, &[("Home", "x"), ("Work", "b2")]).await;
+    let a = chat_on(&mac, "claude@b2").await;
+    tool(&mac, a, claude(2)).await.unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = mac
+        .core
+        .subscribe_transcript(&a.to_string(), TAIL, mirror.clone());
+    let note = || {
+        let card = mirror.window().live?.workers.first().cloned();
+        card.and_then(|card| chosen(&card).account_note.clone())
+    };
+    eventually("compared", || {
+        note().as_deref() == Some("Runs on “Work”, like this chat.")
+    })
+    .await;
+    mac.core
+        .set_chat_agent(&a.to_string(), ChatAgent::ClaudeCode, "small", "low")
+        .await
+        .unwrap();
+    eventually("only its own", || {
+        note().as_deref() == Some("Runs on “Work”.")
+    })
+    .await;
+}
+
+/// Another account that still has the model doesn't stand in for the one
+/// that lost it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_fails_when_only_another_account_has_its_model() {
+    let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    accounts(&mac, &[("Home", "x"), ("Work", "b2")]).await;
+    let a = chat_on(&mac, "claude@b2").await;
+    tool(&mac, a, claude(2)).await.unwrap();
+    let card = card(&mac, a).unwrap();
+    models(&mac, "claude@b2", "new").await;
+    let id = card.id.clone();
+    start(&mac, a, card).await;
+    wait_card(&mac, a, WorkerState::Failed).await;
+    assert_eq!(runs_on(&mac, &id), None);
+}
+
+/// What a device on 0.3.1 asks, over the mesh.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_older_device_is_offered_no_accounts() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    accounts(&server, &[("Home", "x"), ("Work", "b2")]).await;
+    let ask = async |body: Value| {
+        let body = Envelope::new(Request::App { body }).encode();
+        let wait = Duration::from_secs(5);
+        let answer = mac.mesh.request(device(1), body, wait).await.unwrap();
+        String::from_utf8_lossy(&answer).into_owned()
+    };
+    let mut asked = json!({"type":"workerOptions","project":ProjectId::GENERAL});
+    let old = ask(asked.clone()).await;
+    assert!(old.contains("\"model\":\"small\""), "{old}");
+    assert!(!old.contains("accountName") && !old.contains("claude@b2"));
+    asked["accounts"] = json!(true);
+    assert!(ask(asked).await.contains("claude@b2"));
 }

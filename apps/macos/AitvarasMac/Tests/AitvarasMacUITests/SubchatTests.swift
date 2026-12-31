@@ -197,6 +197,14 @@ final class SubchatTests: XCTestCase {
 
         XCTAssertEqual(offer.models(of: choices[3]).map(\.id), ["big", "small"], "a decided card names its account's model")
 
+        // Another device: the account of the same name, else its first one.
+        var private_ = choice("claude@p", "Private", "big")
+        var there = [choice("claude", "Work", "big"), choice("claude@q", "private", "big")]
+        for at in there.indices { there[at].device = "b" }
+        XCTAssertEqual(StartPicks(choices: [private_] + there).move(0, to: "b"), 2)
+        private_.accountName = "Team"
+        XCTAssertEqual(StartPicks(choices: [private_] + there).move(0, to: "b"), 1)
+
         // An older device names no account: it takes its first one.
         let old = [choice(nil, nil, "big")]
         XCTAssertEqual(known.limited(to: old).accounts.map(\.id), ["claude"])

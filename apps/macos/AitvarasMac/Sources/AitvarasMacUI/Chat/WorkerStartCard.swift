@@ -300,12 +300,15 @@ struct StartPicks {
         return there.first { choices[$0].effort == picked.effort } ?? there.first
     }
 
-    /// The same on another device as far as it has it: the model with its
-    /// effort, else the model, else the agent.
+    /// The same on another device as far as it has it: the account of that
+    /// name, then the model with its effort, else the model, else the agent.
     func move(_ from: Int, to device: String) -> Int {
         guard choices.indices.contains(from) else { return 0 }
         let old = choices[from]
-        let there = choices.indices.filter { choices[$0].device == device }
+        let all = choices.indices.filter { choices[$0].device == device }
+        let name = old.accountName?.lowercased()
+        let same = all.filter { name != nil && choices[$0].agent == old.agent && choices[$0].accountName?.lowercased() == name }
+        let there = same.isEmpty ? all : same
         return there.first { choices[$0].agent == old.agent && choices[$0].model == old.model && choices[$0].effort == old.effort }
             ?? there.first { choices[$0].agent == old.agent && choices[$0].model == old.model }
             ?? there.first { choices[$0].agent == old.agent } ?? there.first ?? from

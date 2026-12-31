@@ -248,6 +248,11 @@ class SubchatTest {
         assertEquals(4, index("claude@new", "big"))
         assertNull("only the main account has it", index("claude@work", "small"))
 
+        // Another device: the account of the same name, else its first one.
+        val there = listOf(own("claude", "Work", "big"), own("claude@q", "private", "big")).map { it.copy(device = "b") }
+        assertEquals(2, StartPicks(listOf(own("claude@p", "Private", "big")) + there).move(0, "b"))
+        assertEquals(1, StartPicks(listOf(own("claude@p", "Team", "big")) + there).move(0, "b"))
+
         // An older device names no account: it takes its first one.
         val old = own(null, null, "big")
         assertEquals("claude", StartOffer.accountOf(old, known))

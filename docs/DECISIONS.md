@@ -1769,7 +1769,8 @@ subchat's text, so it is never chosen without a word.
 - **The parent's account by default,** when the subchat uses the same agent on the
   same device. Account ids belong to a device, so on another one it is the account
   with the same name, if there is one: only the user's names say which accounts are
-  the same, and Aitvaras never claims to know it by itself.
+  the same, and Aitvaras never claims to know it by itself. For one without a name the
+  card says that it may be another one.
 - **Another account is always said.** Where the parent's isn't available, or the
   agent or the user picked a different one, the card names both.
 - **The agent may name an account,** by the user's name for it and with that
