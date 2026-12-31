@@ -59,8 +59,9 @@ class QuickHitsTest {
 
     @Test
     fun anActivityLineReadsAsOne() {
-        assertEquals("Website, ran automatically", ActivityWords.line("Website", "Ran automatically"))
-        assertEquals("Ran automatically", ActivityWords.line(null, "Ran automatically"))
+        assertEquals("Fix the test, Website, ran automatically", ActivityWords.line("Fix the test", "Website", "Ran automatically"))
+        assertEquals("Website, ran automatically", ActivityWords.line(null, "Website", "Ran automatically"))
+        assertEquals("Ran automatically", ActivityWords.line(null, null, "Ran automatically"))
     }
 
     @Test

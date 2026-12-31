@@ -728,6 +728,13 @@ async fn a_plan_is_approved_from_its_card() {
         .answer_plan_on(chat, &request, true, None, Some("Phone".into()))
         .await
         .unwrap();
+    // Another device answers a moment later: the first answer counts, and
+    // the card keeps saying so.
+    let late = s
+        .service
+        .answer_plan_on(chat, &request, false, None, Some("Tablet".into()))
+        .await;
+    assert!(late.is_err());
     let record = s.finish_turn(chat, None).await;
     assert_eq!(record.status, ChatStatus::Idle);
     let on_the_phone = CardDecision {

@@ -732,6 +732,23 @@ async fn warnings_reach_the_transcript_cards_and_log() {
     core.deny(&card.id, None).await.unwrap();
     log.deliveries.until(|| log.window().total == 1).await;
     assert_eq!(log.window().rows[0].warnings, expected);
+
+    // The log says in which chat, also after a rename and without the chat.
+    assert_eq!(log.window().rows[0].chat_title.as_deref(), Some("Clean up"));
+    core.rename_chat(&chat, "Tidy the build").await.unwrap();
+    log.deliveries
+        .until(|| log.window().rows[0].chat_title.as_deref() == Some("Tidy the build"))
+        .await;
+    core.delete_chat_confirmed(&chat, true).await.unwrap();
+    log.deliveries
+        .until(|| {
+            let window = log.window();
+            window
+                .rows
+                .first()
+                .is_some_and(|row| row.warnings == expected && row.chat_title.is_none())
+        })
+        .await;
     core.shutdown().await;
 }
 

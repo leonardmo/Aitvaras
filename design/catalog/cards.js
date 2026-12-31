@@ -86,5 +86,5 @@ export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
   ${card('download', 'Home server needs a Claude Code update for Opus 6', '', btn('Not now') + btn('Open Settings', 'primary'), { tone: 'quiet', sub: 'It is version 2.1.0. Chats there go on working with it.' })}
   ${card('download', 'Claude Code on Home server is too old', '', btn('Open Settings', 'primary'), { tone: 'quiet', sub: 'It is version 2.0.0, and Aitvaras needs at least 2.1.0. Chats there may not work until it is updated.' })}
   ${lbl('One quiet line each')}${memoryLines}
-  ${lbl('Once decided')}<div class="ask-after">${resolved('Allowed: npm run build &amp;&amp; npm test')}${resolved('Denied: git push --force', 'x')}${resolved('Answered on Phone')}${resolved('No longer waiting', 'clock')}</div>`;
+  ${lbl('Once decided')}<div class="ask-after">${resolved('Allowed: npm run build &amp;&amp; npm test')}${resolved('Denied: git push --force', 'x')}${resolved('Allowed on Phone: npm test')}${resolved('No longer waiting', 'clock')}</div>`;
 };

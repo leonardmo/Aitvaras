@@ -47,6 +47,11 @@ picks one.
 | **System notification** | a chat needs the user, who isn't looking at it; disappears once answered. Not while they are active in Aitvaras on another device (below) |
 | **Browser page** after a sign-in | the dragon, "Signed in", "You can close this tab." |
 
+**Pressing a notification** opens its chat, also when that started the app, and one
+about a device opens the devices. A chat that is gone by then opens nothing. The
+Mac and the phone both tell about chats of every paired device they reach, not only
+of their own; each chat has one notification at a time.
+
 **While the user is active on another device** (D41), a notification about a chat
 waits up to two minutes and comes sooner when they leave that device. It never comes
 if the chat was answered or went on by then; a phone also drops one about a chat

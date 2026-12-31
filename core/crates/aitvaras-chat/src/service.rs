@@ -2207,10 +2207,10 @@ impl ChatService {
             Answer::Answers(_) => Decided::Answered,
         };
         // Before: the agent may settle the request at once.
-        Self::note_decision(&session, request, Some(CardDecision { how, on }));
+        let noted = Self::note_decision(&session, request, CardDecision { how, on });
         let given = agent.answer(&RequestId(request.to_owned()), answer).await;
-        if given.is_err() {
-            Self::note_decision(&session, request, None);
+        if noted && given.is_err() {
+            Self::forget_decision(&session, request);
         }
         given.map_err(|error| ChatError::Invalid(error.to_string()))
     }
@@ -4014,7 +4014,7 @@ impl ChatService {
                             let reason = caught.to_string();
                             let how = Decided::Denied;
                             let denied = CardDecision { how, on: None };
-                            Self::note_decision(&session, &request.0, Some(denied));
+                            Self::note_decision(&session, &request.0, denied);
                             let _ = agent.answer(&request, Answer::Deny { reason }).await;
                         }
                     });
@@ -4247,7 +4247,7 @@ impl ChatService {
         }
         if let Some(reason) = denial(result) {
             let how = Decided::Denied;
-            Self::note_decision(&session, &request.0, Some(CardDecision { how, on: None }));
+            Self::note_decision(&session, &request.0, CardDecision { how, on: None });
             let _ = agent.answer(&request, Answer::Deny { reason }).await;
         }
     }
@@ -4696,8 +4696,6 @@ impl ChatService {
         })
     }
 
-    /// Stops approvals still waiting on the policy: one request's, or all.
-    /// Their cards are cancelled; one already decided stays as it is.
     /// How a request the agent settled was decided. Cancels its card if the
     /// agent gave up on it.
     async fn settled(&self, session: &Session, id: &RequestId) -> Option<CardDecision> {
@@ -4732,14 +4730,29 @@ impl ChatService {
         Some(CardDecision { how, on })
     }
 
-    /// Notes what a request is being answered with.
-    fn note_decision(session: &Session, request: &str, decision: Option<CardDecision>) {
+    /// Notes what a request is being answered with. The first answer
+    /// counts: a later one, such as another device's, changes nothing.
+    fn note_decision(session: &Session, request: &str, decision: CardDecision) -> bool {
         let mut live = lock(&session.live);
-        if let Some(open) = live.open_requests.iter_mut().find(|r| r.id == request) {
-            open.decision = decision;
+        match live.open_requests.iter_mut().find(|r| r.id == request) {
+            Some(open) if open.decision.is_none() => {
+                open.decision = Some(decision);
+                true
+            }
+            _ => false,
         }
     }
 
+    /// The agent didn't take the answer: the request waits on.
+    fn forget_decision(session: &Session, request: &str) {
+        let mut live = lock(&session.live);
+        if let Some(open) = live.open_requests.iter_mut().find(|r| r.id == request) {
+            open.decision = None;
+        }
+    }
+
+    /// Stops approvals still waiting on the policy: one request's, or all.
+    /// Their cards are cancelled; one already decided stays as it is.
     async fn stop_approvals(&self, session: &Session, request: Option<&RequestId>) {
         self.end_cancelled(session.cancel_approvals(request)).await;
     }

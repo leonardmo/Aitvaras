@@ -68,8 +68,10 @@ final class MacGapsTests: XCTestCase {
         XCTAssertEqual(name(2026, 12, 15), "Yesterday")
         XCTAssertEqual(name(2026, 12, 14), "Monday, December 14")
         XCTAssertEqual(name(2025, 12, 14), "December 14, 2025")
-        XCTAssertEqual(ActivityWords.line("Website", "Ran automatically"), "Website, ran automatically")
-        XCTAssertEqual(ActivityWords.line(nil, "Ran automatically"), "Ran automatically")
+        XCTAssertEqual(
+            ActivityWords.line("Fix the test", "Website", "Ran automatically"), "Fix the test, Website, ran automatically")
+        XCTAssertEqual(ActivityWords.line(nil, "Website", "Ran automatically"), "Website, ran automatically")
+        XCTAssertEqual(ActivityWords.line(nil, nil, "Ran automatically"), "Ran automatically")
     }
 
     // MARK: Cards

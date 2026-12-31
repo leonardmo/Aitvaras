@@ -203,7 +203,7 @@ class LayoutTest {
         LocalModelNotice {}
         AttachBody({}, {}, {})
         Segments(listOf(Option(1, "Claude Code"), Option(2, "Codex")), 1) {}
-        Group(title = "Devices") { ListRow("Server", "Online, 2 chats running", symbol = R.drawable.sym_dns, online = true, onClick = {}) { Next("Opus, Medium") } }
+        Group(title = "Devices") { ListRow("Server", "Running 2 chats", symbol = R.drawable.sym_dns, online = true, onClick = {}) { Next("Opus, Medium") } }
         GlassButton("Unpair…") {}
         AccessGroup("May use Home server", listOf(AccessLine(
             "me", "This phone", "Can sync and read chat copies, but can't run anything.", allowed = false, canChange = false,

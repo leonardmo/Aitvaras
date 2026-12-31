@@ -10375,6 +10375,11 @@ data class ActivityRow (
     , 
     var `projectName`: kotlin.String?
     , 
+    /**
+     * The chat it happened in, while that chat exists here.
+     */
+    var `chatTitle`: kotlin.String? = null 
+    , 
     var `createdMs`: kotlin.ULong
     , 
     /**
@@ -10407,6 +10412,7 @@ public object FfiConverterTypeActivityRow: FfiConverterRustBuffer<ActivityRow> {
             FfiConverterTypeActivityOutcome.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterBoolean.read(buf),
         )
@@ -10422,6 +10428,7 @@ public object FfiConverterTypeActivityRow: FfiConverterRustBuffer<ActivityRow> {
             FfiConverterTypeActivityOutcome.allocationSize(value.`outcome`) +
             FfiConverterString.allocationSize(value.`outcomeText`) +
             FfiConverterOptionalString.allocationSize(value.`projectName`) +
+            FfiConverterOptionalString.allocationSize(value.`chatTitle`) +
             FfiConverterULong.allocationSize(value.`createdMs`) +
             FfiConverterBoolean.allocationSize(value.`command`)
     )
@@ -10436,6 +10443,7 @@ public object FfiConverterTypeActivityRow: FfiConverterRustBuffer<ActivityRow> {
             FfiConverterTypeActivityOutcome.write(value.`outcome`, buf)
             FfiConverterString.write(value.`outcomeText`, buf)
             FfiConverterOptionalString.write(value.`projectName`, buf)
+            FfiConverterOptionalString.write(value.`chatTitle`, buf)
             FfiConverterULong.write(value.`createdMs`, buf)
             FfiConverterBoolean.write(value.`command`, buf)
     }

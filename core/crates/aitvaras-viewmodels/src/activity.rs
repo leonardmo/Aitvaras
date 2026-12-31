@@ -16,10 +16,11 @@
 //! a dense position index keeps window reads bounded after retention.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
-use aitvaras_model::{ActivityEntry, DecidedBy, Outcome, ProjectId};
-use aitvaras_store::{Change, Store, StoreError, activity, ops};
+use aitvaras_model::{ActivityEntry, ChatId, DecidedBy, Outcome, ProjectId};
+use aitvaras_store::{Change, Store, StoreError, activity, chats, ops};
 use serde::{Deserialize, Serialize};
 
 use crate::metrics::Metrics;
@@ -112,6 +113,10 @@ pub struct ActivityRow {
     /// One line on how it ended, such as "Ran after you allowed it once".
     pub outcome_text: String,
     pub project_name: Option<String>,
+    /// The chat it happened in, while that chat exists here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub chat_title: Option<String>,
     pub created_ms: u64,
     /// An agent's command, which can be explained
     /// ([`crate::ExplainTarget::Activity`]).
@@ -120,8 +125,15 @@ pub struct ActivityRow {
     pub command: bool,
 }
 
+/// The titles of the chats whose entries are shown; `None`: not here (any more).
+type Titles = HashMap<ChatId, Option<String>>;
+
+fn title(conn: &rusqlite::Connection, chat: ChatId) -> Result<Option<String>, StoreError> {
+    Ok(chats::get(conn, chat)?.map(|chat| chat.title))
+}
+
 impl ActivityRow {
-    fn new(entry: &ActivityEntry, names: &HashMap<ProjectId, String>) -> Self {
+    fn new(entry: &ActivityEntry, names: &HashMap<ProjectId, String>, titles: &Titles) -> Self {
         let (outcome, outcome_text) = describe(&entry.outcome);
         ActivityRow {
             seq: entry.seq,
@@ -138,6 +150,10 @@ impl ActivityRow {
             outcome,
             outcome_text,
             project_name: entry.project.and_then(|p| names.get(&p).cloned()),
+            chat_title: entry
+                .provenance
+                .chat
+                .and_then(|chat| titles.get(&chat).cloned().flatten()),
             created_ms: entry.created_ms,
             command: entry.provenance.chat.is_some() && aitvaras_chat::runs_command(&entry.tool),
         }
@@ -270,6 +286,7 @@ pub(crate) struct WindowState {
     total: u64,
     generation: u64,
     names: Arc<HashMap<ProjectId, String>>,
+    titles: Titles,
 }
 
 impl WindowState {
@@ -292,13 +309,18 @@ impl ActivityScreen {
         conn: &rusqlite::Connection,
         first: u64,
         last: u64,
-        names: &HashMap<ProjectId, String>,
+        next: &mut WindowState,
     ) -> Result<Vec<ActivityRow>, StoreError> {
         let entries = activity::position_range(conn, first, last)?;
         self.metrics.rows_read(entries.len());
+        for chat in entries.iter().filter_map(|entry| entry.provenance.chat) {
+            if let Entry::Vacant(unknown) = next.titles.entry(chat) {
+                unknown.insert(title(conn, chat)?);
+            }
+        }
         Ok(entries
             .iter()
-            .map(|entry| ActivityRow::new(entry, names))
+            .map(|entry| ActivityRow::new(entry, &next.names, &next.titles))
             .collect())
     }
 }
@@ -309,7 +331,7 @@ impl Screen for ActivityScreen {
     type Patch = ActivityPatch;
 
     fn cares(&self, change: Change) -> bool {
-        matches!(change, Change::Activity | Change::Projects)
+        matches!(change, Change::Activity | Change::Projects | Change::Chats)
     }
 
     fn update(
@@ -352,15 +374,28 @@ impl Screen for ActivityScreen {
                     (Arc::new(names), changed)
                 }
             };
-            let next = WindowState {
+            // So does another title of a chat with an entry in it.
+            let mut titles = previous.map_or_else(Titles::new, |p| p.titles.clone());
+            let mut titles_changed = false;
+            if changes.contains(&Change::Chats) {
+                for (chat, known) in &mut titles {
+                    let now = title(conn, *chat)?;
+                    titles_changed |= *known != now;
+                    *known = now;
+                }
+            }
+            let mut next = WindowState {
                 range,
                 total,
                 generation,
                 names,
+                titles,
             };
 
             let steps = match previous {
-                Some(previous) if !names_changed && previous.generation == generation => {
+                Some(previous)
+                    if !names_changed && !titles_changed && previous.generation == generation =>
+                {
                     window::plan(previous.range, range)
                 }
                 _ => WindowPlan::Reset,
@@ -375,8 +410,10 @@ impl Screen for ActivityScreen {
             else {
                 // A first load, a jump to rows the app doesn't have, or a
                 // rename or retention clear.
+                // Only of the chats that are shown now.
+                next.titles.clear();
                 let rows = match range {
-                    Some((first, last)) => self.rows(conn, first, last, &next.names)?,
+                    Some((first, last)) => self.rows(conn, first, last, &mut next)?,
                     None => Vec::new(),
                 };
                 let newer = next.newer();
@@ -396,12 +433,12 @@ impl Screen for ActivityScreen {
             }
             if let Some((first, last)) = prepend {
                 patches.push(ActivityPatch::Prepend {
-                    rows: self.rows(conn, first, last, &next.names)?,
+                    rows: self.rows(conn, first, last, &mut next)?,
                 });
             }
             if let Some((first, last)) = append {
                 patches.push(ActivityPatch::Append {
-                    rows: self.rows(conn, first, last, &next.names)?,
+                    rows: self.rows(conn, first, last, &mut next)?,
                 });
             }
             let (old_total, old_newer) =

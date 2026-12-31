@@ -6171,6 +6171,10 @@ public struct ActivityRow: Equatable, Hashable {
      */
     public var outcomeText: String
     public var projectName: String?
+    /**
+     * The chat it happened in, while that chat exists here.
+     */
+    public var chatTitle: String?
     public var createdMs: UInt64
     /**
      * An agent's command, which can be explained
@@ -6190,7 +6194,10 @@ public struct ActivityRow: Equatable, Hashable {
          */warnings: [String] = [], outcome: ActivityOutcome, 
         /**
          * One line on how it ended, such as "Ran after you allowed it once".
-         */outcomeText: String, projectName: String?, createdMs: UInt64, 
+         */outcomeText: String, projectName: String?, 
+        /**
+         * The chat it happened in, while that chat exists here.
+         */chatTitle: String? = nil, createdMs: UInt64, 
         /**
          * An agent's command, which can be explained
          * ([`crate::ExplainTarget::Activity`]).
@@ -6204,6 +6211,7 @@ public struct ActivityRow: Equatable, Hashable {
         self.outcome = outcome
         self.outcomeText = outcomeText
         self.projectName = projectName
+        self.chatTitle = chatTitle
         self.createdMs = createdMs
         self.command = command
     }
@@ -6233,6 +6241,7 @@ public struct FfiConverterTypeActivityRow: FfiConverterRustBuffer {
                 outcome: FfiConverterTypeActivityOutcome.read(from: &buf), 
                 outcomeText: FfiConverterString.read(from: &buf), 
                 projectName: FfiConverterOptionString.read(from: &buf), 
+                chatTitle: FfiConverterOptionString.read(from: &buf), 
                 createdMs: FfiConverterUInt64.read(from: &buf), 
                 command: FfiConverterBool.read(from: &buf)
         )
@@ -6248,6 +6257,7 @@ public struct FfiConverterTypeActivityRow: FfiConverterRustBuffer {
         FfiConverterTypeActivityOutcome.write(value.outcome, into: &buf)
         FfiConverterString.write(value.outcomeText, into: &buf)
         FfiConverterOptionString.write(value.projectName, into: &buf)
+        FfiConverterOptionString.write(value.chatTitle, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
         FfiConverterBool.write(value.command, into: &buf)
     }

@@ -14,7 +14,7 @@ class ActivityLogTest {
     private val asked = mutableListOf<WindowRequest>()
     private val log = ActivityLog(asked::add)
 
-    private fun row(seq: Int) = ActivityRow(seq.toULong(), "id-$seq", "Bash", "Entry $seq", null, emptyList(), ActivityOutcome.SUCCEEDED, "Ran", null, 0uL)
+    private fun row(seq: Int) = ActivityRow(seq.toULong(), "id-$seq", "Bash", "Entry $seq", null, emptyList(), ActivityOutcome.SUCCEEDED, "Ran", null, null, 0uL)
 
     private val shown get() = log.rows.map { it.seq.toInt() }
 

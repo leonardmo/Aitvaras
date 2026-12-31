@@ -9,10 +9,17 @@ settings page, with the title and search in the header.
 
 - **Waiting for you** first: the approval cards in full, so they can be answered
   here.
-- Then one line per action, by day: outcome tile (done, denied, failed), what,
-  then which chat, project and **why it was allowed** ("without asking (Full
-  access)", "after you allowed it once"), and the time. Similar commands are one
-  line. Pressing a line opens the details; a command's have **Explain**
+- Then one line per action, the newest first, in a group for each day ("Today",
+  "Yesterday", "Monday, December 14"): outcome tile, what, below it which chat,
+  project and **why it was allowed** ("without asking (Full access)", "after you
+  allowed it once"), and the time at the end. The title of a chat follows its
+  renames; a chat that is deleted is left out. Commands a turn ran without asking
+  share one line ("Ran 14 commands").
+- **Outcome tile:** a check when it ran, a red exclamation mark when it failed, and
+  a neutral cross when it was denied, stopped or never ran: that is no error.
+- New actions come in at the top. Who has scrolled down keeps their place and gets
+  "Jump to latest" with an arrow up.
+- Pressing a line opens the details; a command's have **Explain**
   (transcript-and-cards.md, "A command's explanation is its main text").
 
 ## Memory

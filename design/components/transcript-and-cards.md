@@ -178,8 +178,17 @@ sync test is still planning. It has this plan now." VoiceOver reads
 "Needs you, from the subchat Check the migration".
 
 Once decided, a card collapses into a quiet **resolved line**: a check glyph and
-"Allowed: …" in secondary text; the same line says Denied, Answered on another
-device, or No longer waiting.
+"Allowed: npm test" in secondary text. The core words it, so every app says the same:
+
+| Line begins with | When | Glyph |
+|---|---|---|
+| Allowed, Answered, Approved (a plan) | the user said yes or answered | check |
+| Denied, Not approved (a plan) | the user said no | cross |
+| No longer waiting | the agent went on or stopped before an answer | clock |
+
+Answered on another device than the one that runs the chat, it adds which:
+"Allowed on Phone: npm test". A card from before the core kept this says
+"Answered". A plan's line has **Show** for its text, then **Hide**.
 
 **One command in a chat on Pi** (local-models.md, "The list of allowed
 commands"): the first button says "Always allow `npm test`" in place of "Always

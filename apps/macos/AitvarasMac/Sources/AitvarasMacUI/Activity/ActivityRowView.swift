@@ -5,10 +5,11 @@ import SwiftUI
 
 /// The words of the activity page.
 enum ActivityWords {
-    /// "Website, ran automatically".
-    static func line(_ project: String?, _ outcome: String) -> String {
-        guard let project else { return outcome }
-        return "\(project), \(outcome.prefix(1).lowercased())\(outcome.dropFirst())"
+    /// "Fix flaky sync test, Website, ran automatically".
+    static func line(_ chat: String?, _ project: String?, _ outcome: String) -> String {
+        let place = [chat, project].compactMap { $0 }
+        if place.isEmpty { return outcome }
+        return (place + [outcome.prefix(1).lowercased() + outcome.dropFirst()]).joined(separator: ", ")
     }
 
     /// "Today", "Yesterday", "Monday, December 14", "December 14, 2024".
@@ -190,7 +191,7 @@ final class ActivityRowView: NSTableCellView {
         detailsButton.isHidden = details == nil
         needsLayout = true
         title.stringValue = row.summary
-        info = ActivityWords.line(row.projectName, row.outcomeText)
+        info = ActivityWords.line(row.chatTitle, row.projectName, row.outcomeText)
         time.stringValue = Date(timeIntervalSince1970: TimeInterval(row.createdMs) / 1000)
             .formatted(.dateTime.hour().minute())
         warnings = CommandWarnings.line(row.warnings)

@@ -7,6 +7,24 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Decided cards say how, and where:** "Allowed on Phone: npm test" instead of
+  "Answered", on every device.
+- **Activity names the chat** an action happened in.
+- **Notifications on the Mac** also come for chats on your other devices, and a click
+  opens the chat.
+- **Search on the Mac** finds chats by their title and shows the text around a match.
+- A project can be renamed from its menu on the Mac.
+
+### Changed
+
+- **Activity on the Mac** starts with the newest, grouped by day, as on the phone. A
+  denied action no longer looks like a failed one.
+- An answered plan is one line; Show opens its text.
+- Devices in the Mac's Settings show their state and how many chats run.
+- The dialog that deletes a memory for good says which one.
+
 ## [0.3.1] - 2026-12-31
 
 ### Added

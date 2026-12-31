@@ -1086,3 +1086,27 @@ pub enum MoveAnswer {
     /// Still undecided: ask again.
     Open,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Which device answered comes from its connection. A device that names
+    /// another one in its message changes nothing.
+    #[test]
+    fn an_answer_cannot_say_which_device_it_came_from() {
+        for action in [
+            serde_json::json!({ "type": "approve", "card": "c", "forProject": false }),
+            serde_json::json!({ "type": "deny", "card": "c", "reason": null }),
+            serde_json::json!({ "type": "approvePair", "card": "c" }),
+        ] {
+            let plain: Action = serde_json::from_value(action.clone()).unwrap();
+            let mut posing = action;
+            posing["on"] = "Mac".into();
+            posing["from"] = "Mac".into();
+            if let Ok(read) = serde_json::from_value::<Action>(posing) {
+                assert_eq!(read, plain);
+            }
+        }
+    }
+}
