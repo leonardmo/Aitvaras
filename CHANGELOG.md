@@ -20,19 +20,20 @@ Notable changes per release. The format follows
   chats that run on that Mac.
 - **Cards say what a command does** in one plain sentence, written by a small model
   of the chat's own agent. It can be wrong and decides nothing. You can choose the
-  model or turn it off in Settings, Chats.
+  model or turn it off in Settings, Chats; for local models it is off until you turn
+  it on. Explain does the same for commands that already ran.
 - **GitHub without cards:** agents read issues, pull requests and checks of the
   project's own repository and fetch from it. They can comment, review and push the
   chat's own branch: in Auto the reviewer decides, in Ask you do.
 - **What a project's builds need:** a setup command that runs in each new worktree,
-  and hosts its chats may always reach. The Mac's project page shows the size of the
-  build caches and clears them.
+  and agents can propose a host the project's builds always need. The Mac's project
+  page shows the size of the build caches and clears them.
 - **Local servers for agents (Mac):** a command can get the local ports it needs, such
   as a dev server and the tests against it. Stop above the message box ends it.
 - **Agent versions:** a device's page shows which Claude Code and Codex its chats
   run and whether a newer one is there. Update gets Aitvaras's own copy from the
-  maker, checks it and tests it before new chats use it; running chats stay on
-  theirs. You can go back to the version before, install a missing one from Add
+  maker, checks it and tests it before chats use it. A running turn finishes on the
+  old one, and its chat switches with the next message. You can go back to the version before, install a missing one from Add
   Agent, and do all of it for a paired device after approving its card.
 - **Steps from Claude Code and Pi:** on a longer task the activity panel now shows
   the agent's steps and how far it is, as it did only for Codex.
@@ -46,31 +47,36 @@ Notable changes per release. The format follows
 - **Notifications the system blocks:** Settings says when macOS or Android keeps them
   back, with a button to the right page.
 - **Android app** (not part of the release's downloads yet): swipe right to leave a
-  chat, search in Settings, signing in an agent in its account's row, connecting a
-  server from one card, and the same marks in the chat list as on the Mac.
+  chat, search in Settings, signing in an agent in its account's row, adding a server
+  and connecting it from one card, clearing old activity, a backdrop of your own
+  colors, and the same marks in the chat list as on the Mac.
 
 ### Changed
 
 - **Quieter notifications:** while you are active in Aitvaras on one device, your
   other devices wait up to two minutes before they notify you about a chat, and stay
   quiet if you react.
+- **How many answers wait for you:** the number on the Mac's Dock icon now also counts
+  questions, plans and proposals, and the phone says it in one silent notification.
 - **A message sent while the agent works** waits above the composer and goes out
   when the turn is done. Two buttons on it send it in between, or interrupt the
   agent. Before, it went into the running turn at once.
+- Chats and devices that can't be reached say why.
 - A click on a chat's title renames it, and Settings has a cogwheel.
 - The Android app needs Android 13 or newer.
 
 ### Fixed
 
-- Pictures in an agent's answer show again when the chat works in a worktree or a
-  subfolder.
-- A chat with a waiting card opens at its end.
+- **Mac:** pictures in an agent's answer show again when a chat on that Mac works in a
+  worktree or a subfolder.
+- **Mac:** a chat with a waiting card opens at its end.
 
 ### Security
 
 - **Mac:** a command in the sandbox can no longer read the arguments and environment
   of your other programs.
-- **Mac:** a command that ends takes the programs it left in the background along.
+- **Mac:** a command an agent runs with extra hosts or outside the sandbox takes along
+  what it left in the background when it ends.
 - **Mac:** MCP servers, git and its hooks no longer act under Aitvaras's own
   permissions, such as the microphone.
 
