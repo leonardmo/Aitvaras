@@ -97,6 +97,30 @@ class CommandsTest {
     private fun reset(vararg lines: String, cursor: TerminalCursor? = null, takesPaste: Boolean = false) = TerminalPatch.Reset(0uL, lines.map { line(it) }, cursor, takesPaste)
 
     @Test
+    fun whatIsTypedGoesToTheShownCommand() {
+        val first = row()
+        val second = row(id = "r2")
+        commands.show(listOf(first, second))
+        commands.open(first)
+        lateinit var root: View
+        compose.setContent {
+            root = LocalView.current
+            AitvarasTheme(dark = false) { Box(Modifier.size(360.dp, 740.dp)) { commands.panels["c"]?.let { TerminalPage(commands, "c", it) } } }
+        }
+        compose.waitForIdle()
+        fun find(view: View): TerminalKeyView? = view as? TerminalKeyView ?: (view as? ViewGroup)?.children?.firstNotNullOfOrNull { find(it) }
+        fun type() = compose.runOnIdle {
+            find(root)!!.onCreateInputConnection(EditorInfo())!!.commitText("x", 1)
+        }
+        type()
+        assertEquals(listOf("r1"), remote.typedInto)
+        compose.runOnIdle { commands.open(second) }
+        compose.waitForIdle()
+        type()
+        assertEquals(listOf("r1", "r2"), remote.typedInto)
+    }
+
+    @Test
     fun aDoubleTapStartsOnceAndStopsNothing() {
         commands.press(suggested)
         assertFalse(remote.clicks.single().confirmed)

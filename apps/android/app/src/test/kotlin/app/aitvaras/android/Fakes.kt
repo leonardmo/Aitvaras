@@ -181,7 +181,8 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     override suspend fun runCommand(click: RunCommand) = answer(click).also { clicks += click }
     override fun subscribeCommands(listener: CommandsListener) = SilentSubscription().also { commands = listener }
     override fun subscribeCommandOutput(runId: String, listener: TerminalListener) = SilentSubscription().also { terminal = listener }
-    override fun typeIntoCommand(runId: String, input: TerminalInput) { typed += input }
+    val typedInto = mutableListOf<String>()
+    override fun typeIntoCommand(runId: String, input: TerminalInput) { typed += input; typedInto += runId }
     override fun resizeCommand(runId: String, columns: UShort, rows: UShort) { sizes += columns.toInt() to rows.toInt() }
     override suspend fun stopCommand(runId: String) = stop.also { stopped += runId }
     override fun forgetCommand(runId: String) { forgotten += runId }
