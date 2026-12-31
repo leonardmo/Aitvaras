@@ -2132,7 +2132,7 @@ async fn a_device_that_wasnt_allowed_can_run_nothing() {
         "mirrorRows",
         "mirrorsChanged",
         "mirrorOwnerOnline",
-        // Answered with a no, whatever the user does (D40).
+        // Answered with a no, whatever the user does (D41).
         "userThere",
     ];
     server.core.user_is_here();

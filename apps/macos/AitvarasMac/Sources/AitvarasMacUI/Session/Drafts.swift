@@ -34,6 +34,34 @@ final class Draft {
     /// The files that can be sent.
     var ready: [String] { staged.compactMap(\.core?.id) }
 
+    /// What is selected in the field, in UTF-16; `nil` before it was used.
+    @ObservationIgnored var selected: NSRange?
+    /// Where the cursor goes once the field shows what was put in.
+    @ObservationIgnored private var caret: Int?
+
+    /// Puts dictated text at the cursor, or over what is selected, with a
+    /// space where two words would touch.
+    func insert(_ dictated: String) {
+        let before = text as NSString
+        let end = NSRange(location: before.length, length: 0)
+        let place = selected.flatMap { NSMaxRange($0) <= before.length ? $0 : nil } ?? end
+        let left = before.substring(to: place.location)
+        let right = before.substring(from: NSMaxRange(place))
+        var added = dictated
+        if let last = left.last, !last.isWhitespace, !"([{\"„“‚‘".contains(last) { added = " " + added }
+        if let next = right.first, next.isLetter || next.isNumber { added += " " }
+        let after = place.location + (added as NSString).length
+        (selected, caret) = (NSRange(location: after, length: 0), after)
+        text = left + added + right
+    }
+
+    /// Where the field puts the cursor when its text was changed from
+    /// outside; `nil` is the end.
+    func takeCaret() -> Int? {
+        defer { caret = nil }
+        return caret
+    }
+
     /// Puts `text` in front of what is written, so neither is lost.
     func prepend(_ text: String) {
         guard !text.isEmpty else { return }
@@ -126,6 +154,8 @@ final class Drafts {
     private(set) var chats: Set<String> = []
     @ObservationIgnored private var all: [DraftPlace: Draft] = [:]
     @ObservationIgnored private var unsaved: Set<DraftPlace> = []
+    /// Whose last save failed.
+    @ObservationIgnored private var failed: Set<DraftPlace> = []
     @ObservationIgnored private var timer: Task<Void, Never>?
     /// The last read or write of the core. Each waits for the one before,
     /// so an older text never lands on a newer one.
@@ -218,13 +248,25 @@ final class Drafts {
             for draft in changed {
                 do {
                     try await save(draft.place, draft.text, draft.ready, draft.stored(kept(draft)))
+                    failed.remove(draft.place)
                 } catch {
                     // Tried again with the next change, and on quitting.
                     unsaved.insert(draft.place)
+                    failed.insert(draft.place)
                     report(error)
                 }
             }
         }
+    }
+
+    /// Saves what `draft` has now. False if that failed; it is tried again
+    /// later. What changes meanwhile is saved after it, as always.
+    func save(_ draft: Draft) async -> Bool {
+        flush()
+        await last?.value
+        // It moved into its chat meanwhile, which isn't saved yet.
+        if draft.current !== draft { return await save(draft.current) }
+        return !failed.contains(draft.place)
     }
 
     /// Returns once everything is saved.

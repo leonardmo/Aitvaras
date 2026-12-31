@@ -125,6 +125,10 @@ pub struct CoreOptions {
     /// Whether chats may start the installed agent CLIs. Off for isolated
     /// profiles and tests: chats then say that agents are turned off.
     pub agents_enabled: bool,
+    /// The speech engine's program, on Android with the app's native
+    /// libraries. Next to the app's own executable when `None`.
+    #[uniffi(default = None)]
+    pub speech_engine: Option<String>,
 }
 
 /// A notification the core asks the app to post.
@@ -219,6 +223,10 @@ impl AitvarasCore {
             config.ollama = Some(aitvaras_viewmodels::OLLAMA_ADDRESS.to_owned());
         }
         config.gateway_helper = Some(bundled_helper());
+        config.speech_engine = Some(match options.speech_engine {
+            Some(program) => program.into(),
+            None => beside_the_app("aitvaras-dictate"),
+        });
         // MCP secrets live in the app's own store, next to the device key
         // (one Keychain item on the Mac), from when it connects devices.
         config.device_secrets = Some(Arc::new(DeviceSecrets::new()));
@@ -244,11 +252,15 @@ impl AitvarasCore {
 /// executable.
 fn bundled_helper() -> GatewayHelper {
     GatewayHelper {
-        program: std::env::current_exe()
-            .unwrap_or_default()
-            .with_file_name("aitvaras-mcp"),
+        program: beside_the_app("aitvaras-mcp"),
         args: Vec::new(),
     }
+}
+
+fn beside_the_app(name: &str) -> std::path::PathBuf {
+    std::env::current_exe()
+        .unwrap_or_default()
+        .with_file_name(name)
 }
 
 #[uniffi::export]
@@ -415,7 +427,7 @@ impl AitvarasCore {
         ScreenSubscription::start(&self.runtime, || self.core.subscribe_waiting(listener))
     }
 
-    /// The user did something in the app while it was in front (D40). Cheap;
+    /// The user did something in the app while it was in front (D41). Cheap;
     /// a call every few seconds is enough.
     pub fn user_is_here(&self) {
         let _ = caught_now(|| self.core.user_is_here());
@@ -427,7 +439,7 @@ impl AitvarasCore {
     }
 
     /// Returns once this device should notify about a chat on the device
-    /// `owner` (D40): at once, or when the user leaves the device where they
+    /// `owner` (D41): at once, or when the user leaves the device where they
     /// are active, or after two minutes. Cancel it once the matter is
     /// settled. False when the core closed.
     pub async fn time_to_notify(&self, owner: Option<String>) -> bool {
@@ -1489,6 +1501,72 @@ impl AitvarasCore {
     }
 
     /// The browser sign-ins to MCP servers on this device.
+    pub fn subscribe_dictation(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::DictationListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_dictation(listener))
+    }
+
+    /// Starts the speech model's download, or goes on with it. The user has
+    /// seen its size and confirmed.
+    pub async fn download_speech_model(&self) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.download_speech_model().await })
+            .await
+    }
+
+    pub async fn pause_speech_model(&self) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.pause_speech_model().await })
+            .await
+    }
+
+    pub async fn remove_speech_model(&self) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.remove_speech_model().await })
+            .await
+    }
+
+    /// Starts a recording for the message at `place`; its ID.
+    pub async fn begin_dictation(&self, place: DraftPlace) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.begin_dictation(place).await })
+            .await
+    }
+
+    /// Adds sound: 16-bit little-endian samples, one channel, 16,000 a
+    /// second. False once the longest recording is reached. Writes to a
+    /// file; call it off the main thread.
+    pub fn append_dictation(&self, id: String, sound: Vec<u8>) -> Result<bool, CoreError> {
+        called(|| self.core.append_dictation(&id, &sound))
+    }
+
+    /// The user stopped speaking; with `send` the text is to be sent.
+    pub async fn finish_dictation(&self, id: String, send: bool) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.finish_dictation(&id, send) })
+            .await
+    }
+
+    /// Something else took the microphone; what was said is kept.
+    pub async fn interrupt_dictation(&self, id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.interrupt_dictation(&id) }).await
+    }
+
+    pub async fn retry_dictation(&self, id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.retry_dictation(&id) }).await
+    }
+
+    /// Deletes a recording: the user doesn't want it, or its text is where
+    /// it belongs.
+    pub async fn discard_dictation(&self, id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.discard_dictation(&id) }).await
+    }
+
     pub fn subscribe_mcp_sign_ins(
         &self,
         listener: Arc<dyn McpSignInsListener>,

@@ -204,14 +204,14 @@ fun Tag(text: String, @DrawableRes symbol: Int? = null) = Row(
 /** Typing goes to the keyboard's own window, so the activity doesn't hear of it. */
 internal val LocalUserIsHere = staticCompositionLocalOf { {} }
 
-/** A sheet and a dialog are windows of their own, too: a touch in one counts as input (D40). */
+/** A sheet and a dialog are windows of their own, too: a touch in one counts as input (D41). */
 @Composable
 internal fun Modifier.touching(): Modifier {
     val here by rememberUpdatedState(LocalUserIsHere.current)
     return pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); here() } } }
 }
 
-/** What a field does with typed text. Every field passes it through here, so typing counts as input (D40). */
+/** What a field does with typed text. Every field passes it through here, so typing counts as input (D41). */
 @Composable
 internal fun <T> typing(change: (T) -> Unit): (T) -> Unit {
     val here = LocalUserIsHere.current

@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: bindings-android test-android app-android samples sweep disk disk-clean help setup core bindings bindings-check test-mac test-mac-signing pi test-pi-bundle test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog e2e-mesh e2e-mac-server live-gateway record-agents privacy rules commits check clean
+.PHONY: bindings-android test-android app-android samples sweep disk disk-clean help setup core bindings bindings-check test-mac test-mac-signing pi dictate test-dictate-build test-pi-bundle test-mac-update test-install-mac install-mac install-mac-setup mac-snapshots-accept app-mac release-mac design tokens catalog e2e-mesh e2e-mac-server live-gateway record-agents privacy rules commits check clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -102,13 +102,20 @@ MAC_SIGNING = $(if $(filter-out -,$(MAC_SIGN)),AITVARAS_SIGN_IDENTITY="$(MAC_SIG
 pi: ## The pinned Pi for local models: download once (about 50 MB), check, unpack for the Mac app
 	scripts/pi-bundle.sh macos-aarch64 $(MAC_DIR)/.build-rust/pi
 
+dictate: ## The speech engine for dictation: fetch its pinned source once (about 30 MB), build it for the Mac app
+	scripts/dictate-build.sh macos-aarch64 $(MAC_DIR)/.build-rust/aitvaras-dictate
+
 test-pi-bundle: ## Tests scripts/pi-bundle.sh: a wrong hash, a wrong version and links stop the build
 	scripts/test-pi-bundle.sh
+
+test-dictate-build: ## Tests scripts/dictate-build.sh: another commit or a changed source is never built
+	scripts/test-dictate-build.sh
 
 # Puts in the Pi this Mac already has; without it (exit 3) the app is built
 # without, and says so.
 app-mac: bindings ## Debug build of the Mac app into apps/macos/.build-xcode (Developer ID if in the Keychain, else ad-hoc)
 	@scripts/pi-bundle.sh --cached macos-aarch64 $(MAC_DIR)/.build-rust/pi || [ $$? -eq 3 ]
+	@scripts/dictate-build.sh --cached macos-aarch64 $(MAC_DIR)/.build-rust/aitvaras-dictate || [ $$? -eq 3 ]
 	cd $(MAC_DIR) && xcodegen generate --quiet
 	@mkdir -p $(MAC_DIR)/.build-xcode; xcodebuild $(MAC_FLAGS) -configuration Debug \
 		-derivedDataPath $(MAC_DIR)/.build-xcode $(MAC_SIGNING) build > $(MAC_DIR)/.build-xcode/build.log 2>&1 \
@@ -208,7 +215,7 @@ samples: bindings ## Draw the same sample states with both apps, to see them sid
 	cd $(MAC_DIR)/AitvarasMac && AITVARAS_SAMPLES_DIR="$(CURDIR)/design/.samples/mac" swift test --filter SharedSamplesTests
 	cd apps/android && AITVARAS_SAMPLES_DIR="$(CURDIR)/design/.samples/android" ./gradlew -q :app:testDebugUnitTest --tests '*SharedSamplesTest' --rerun
 
-check: privacy rules test-pi-bundle core bindings-check design ## Everything except the app tests and builds (before every commit)
+check: privacy rules test-pi-bundle test-dictate-build core bindings-check design ## Everything except the app tests and builds (before every commit)
 
 # Updates the installed Mac app from this checkout in a few minutes,
 # signed and checked as a release (scripts/install-mac.sh, CONTRIBUTING.md

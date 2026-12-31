@@ -58,6 +58,7 @@ fn open(dir: &tempfile::TempDir) -> Arc<AitvarasCore> {
             db_path: dir.path().join("core.sqlite").display().to_string(),
             frame_ms: Some(1),
             agents_enabled: false,
+            speech_engine: None,
         },
         Arc::new(Silent),
     )

@@ -188,7 +188,7 @@ is tracked in #123.
   device in use, held for later or immediately, bundled at a break. Urgent
   items always go through. It is quiet by design: every proactive
   notification can say why it came now.
-- **The device in use comes first** (D40, #700). While the user is active in
+- **The device in use comes first** (D41, #700). While the user is active in
   Aitvaras on one device, that one shows what came up, and the others wait up to
   two minutes for a reaction. They notify sooner when the user leaves it. Built
   on the phone for chats that need the user and for finished, failed and stopped

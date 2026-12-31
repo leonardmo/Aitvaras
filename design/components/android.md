@@ -336,6 +336,10 @@ The one entry for everything the user wants done.
   that doesn't answer has one line that says so. **Add server** opens the
   device's page (`composer.md`, "Pickers").
 - Return makes a new line; Send is the button.
+- **The mic** stands right before Send, in every composer (`composer.md`,
+  "Dictation"). While it records, the ✕, the sound wave and the time take the
+  field's place, the model and the usage make room, and Send is Send also in a
+  running chat. The screen stays on meanwhile. A tap is all there is, no holding.
 - **Attach** offers Photos, Camera and Files. Every file in the composer is a
   chip with its name, kind and size, pictures too. HEIC pictures become JPEG,
   because agents don't read HEIC. A file opens in the app the user has for it.
@@ -462,7 +466,7 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
 - It goes away once the chat no longer waits or the device was answered, and
   none comes for the chat that is open on the screen.
 - While the user is active in Aitvaras on another device, a notification waits up
-  to two minutes (D40). The phone stays awake for that time, because a sleeping
+  to two minutes (D41). The phone stays awake for that time, because a sleeping
   phone's timers stand still.
 - **Stay connected in the background** (This phone, Notifications; on by
   default) keeps the app running once a device is paired, also after a

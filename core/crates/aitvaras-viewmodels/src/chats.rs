@@ -110,8 +110,9 @@ impl From<ChatMode> for Mode {
 }
 
 /// Whose message field a draft is in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(tag = "in", rename_all = "camelCase")]
 pub enum DraftPlace {
     Chat {
         id: String,

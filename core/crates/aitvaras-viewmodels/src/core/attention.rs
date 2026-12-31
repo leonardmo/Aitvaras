@@ -1,4 +1,4 @@
-//! Which of the user's devices notifies (D40): the one in use shows what
+//! Which of the user's devices notifies (D41): the one in use shows what
 //! came up, and the others wait a moment before they say it too.
 //!
 //! - **Asked at that moment.** A device that is about to notify asks the

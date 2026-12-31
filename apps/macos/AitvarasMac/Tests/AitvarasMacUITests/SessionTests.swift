@@ -91,6 +91,19 @@ final class SessionTests: XCTestCase {
         }
     }
 
+    /// A dictated first message starts its chat only once it is text. Who
+    /// opened another chat since they pressed Send stays there.
+    func testAChatThatStartsLaterDoesNotPullTheUserAway() async throws {
+        try await until("General") { session.generalProjectId != nil }
+        _ = await session.startChat(in: nil, agent: .codex, text: "The one being read")
+        let read = try XCTUnwrap(session.openChat)
+        let started = await session.startChat(
+            from: session.drafts[.newChat(project: nil)], in: nil, on: .mac, agent: .codex, text: "Dictated", mode: nil,
+            worktree: false, attachments: [], model: nil, effort: nil, account: nil, shown: .newChat(project: nil))
+        XCTAssertTrue(started)
+        XCTAssertEqual(session.openChat?.id, read.id)
+    }
+
     func testFindAndSidebarUseStoredRowsAndOnlyJumpOnRequest() async throws {
         try await until("General") { session.generalProjectId != nil }
         let project = try XCTUnwrap(session.generalProjectId)
@@ -230,6 +243,58 @@ final class SessionTests: XCTestCase {
         try await until("archived") { session.chats.rows.first?.archived == true }
         try await showsKept("archived")
         window.contentView = nil
+    }
+
+    /// The text of a dictation comes while the user types elsewhere, such as
+    /// a password in the terminal: the keyboard stays there. Otherwise the
+    /// message field has it.
+    func testTheTextOfADictationTakesNoKeyboard() async throws {
+        try await session.core.addAgent(agent: .claudeCode, name: "")
+        try await until("the agent") { session.accounts(on: .mac)?.count == 1 }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let terminal = TerminalTextView.make()
+        terminal.frame = NSRect(x: 0, y: 500, width: 700, height: 100)
+        let host = NSHostingView(rootView: ChatPane(session: session).frame(width: 700, height: 500))
+        host.frame = NSRect(x: 0, y: 0, width: 700, height: 500)
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 600))
+        content.addSubview(host)
+        content.addSubview(terminal)
+        window.contentView = content
+        window.orderBack(nil)
+        defer { window.close() }
+        try await until("the message field has the keyboard") {
+            host.layoutSubtreeIfNeeded()
+            return window.firstResponder is PastingTextView
+        }
+
+        let place = session.draft.place
+        func show(_ stage: DictationStage) {
+            session.dictation.apply(DictationView(
+                model: SpeechModel(name: "M", size: 1, state: .ready),
+                recordings: [DictationRecording(id: "r1", place: place, seconds: 3, stage: stage)]))
+        }
+        func field() -> PastingTextView? {
+            func find(in view: NSView) -> PastingTextView? {
+                view as? PastingTextView ?? view.subviews.lazy.compactMap(find).first
+            }
+            host.layoutSubtreeIfNeeded()
+            return find(in: host)
+        }
+        for typesElsewhere in [true, false] {
+            show(.transcribing(send: false))
+            try await until("the field is gone") { field() == nil }
+            window.makeFirstResponder(typesElsewhere ? terminal : nil)
+            show(.text(text: "said", send: false))
+            try await until("the field is back") { field() != nil }
+            if typesElsewhere {
+                try await Task.sleep(for: .milliseconds(300))
+                XCTAssertTrue(window.firstResponder === terminal, "the keyboard left the terminal")
+            } else {
+                try await until("the message field has the keyboard") { window.firstResponder === field() }
+            }
+        }
     }
 
     /// A chat with something waiting opens at its end, the card fully in view

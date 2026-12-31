@@ -47,7 +47,7 @@ picks one.
 | **System notification** | a chat needs the user, who isn't looking at it; disappears once answered. Not while they are active in Aitvaras on another device (below) |
 | **Browser page** after a sign-in | the dragon, "Signed in", "You can close this tab." |
 
-**While the user is active on another device** (D40), a notification about a chat
+**While the user is active on another device** (D41), a notification about a chat
 waits up to two minutes and comes sooner when they leave that device. It never comes
 if the chat was answered or went on by then; a phone also drops one about a chat
 that was looked at. That device shows it instead: in the

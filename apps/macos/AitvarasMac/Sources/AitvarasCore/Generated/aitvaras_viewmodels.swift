@@ -2542,6 +2542,206 @@ public func FfiConverterTypeDevicesListener_lift(_ handle: UInt64) throws -> Dev
 
 
 
+public protocol DictationListener: AnyObject, Sendable {
+    
+    func onDictation(view: DictationView) 
+    
+}
+open class DictationListenerImpl: DictationListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_dictationlistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_dictationlistener(handle, $0) }
+    }
+
+    
+
+    
+open func onDictation(view: DictationView)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_dictationlistener_on_dictation(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeDictationView_lower(view),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceDictationListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceDictationListener = UniffiVTableCallbackInterfaceDictationListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeDictationListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface DictationListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeDictationListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface DictationListener: handle missing in uniffiClone")
+            }
+        },
+        onDictation: { (
+            uniffiHandle: UInt64,
+            view: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let view = view
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeDictationListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onDictation(
+                     view: try FfiConverterTypeDictationView_lift(view)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceDictationListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceDictationListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitDictationListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_dictationlistener(UniffiCallbackInterfaceDictationListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDictationListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<DictationListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = DictationListener
+
+    public static func lift(_ handle: UInt64) throws -> DictationListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return DictationListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: DictationListener) -> UInt64 {
+         if let rustImpl = value as? DictationListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DictationListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: DictationListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDictationListener_lift(_ handle: UInt64) throws -> DictationListener {
+    return try FfiConverterTypeDictationListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDictationListener_lower(_ value: DictationListener) -> UInt64 {
+    return FfiConverterTypeDictationListener.lower(value)
+}
+
+
+
+
+
+
 public protocol GroupListener: AnyObject, Sendable {
     
     func onPatches(patches: [GroupPatch]) 
@@ -9008,6 +9208,145 @@ public func FfiConverterTypeDeviceRow_lift(_ buf: RustBuffer) throws -> DeviceRo
 }
 
 
+public struct DictationRecording: Equatable, Hashable {
+    public var id: String
+    /**
+     * Whose message its text goes into.
+     */
+    public var place: DraftPlace
+    public var seconds: UInt64
+    public var stage: DictationStage
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, 
+        /**
+         * Whose message its text goes into.
+         */place: DraftPlace, seconds: UInt64, stage: DictationStage) {
+        self.id = id
+        self.place = place
+        self.seconds = seconds
+        self.stage = stage
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DictationRecording: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDictationRecording: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DictationRecording {
+        return
+            try DictationRecording(
+                id: FfiConverterString.read(from: &buf), 
+                place: FfiConverterTypeDraftPlace.read(from: &buf), 
+                seconds: FfiConverterUInt64.read(from: &buf), 
+                stage: FfiConverterTypeDictationStage.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DictationRecording, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterTypeDraftPlace.write(value.place, into: &buf)
+        FfiConverterUInt64.write(value.seconds, into: &buf)
+        FfiConverterTypeDictationStage.write(value.stage, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDictationRecording_lift(_ buf: RustBuffer) throws -> DictationRecording {
+    return try FfiConverterTypeDictationRecording.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDictationRecording_lower(_ value: DictationRecording) -> RustBuffer {
+    return FfiConverterTypeDictationRecording.lower(value)
+}
+
+
+/**
+ * Everything about dictation on this device.
+ */
+public struct DictationView: Equatable, Hashable {
+    /**
+     * `None` when this copy of Aitvaras came without the speech engine:
+     * then there is no mic.
+     */
+    public var model: SpeechModel?
+    /**
+     * The oldest first.
+     */
+    public var recordings: [DictationRecording]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `None` when this copy of Aitvaras came without the speech engine:
+         * then there is no mic.
+         */model: SpeechModel?, 
+        /**
+         * The oldest first.
+         */recordings: [DictationRecording]) {
+        self.model = model
+        self.recordings = recordings
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DictationView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDictationView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DictationView {
+        return
+            try DictationView(
+                model: FfiConverterOptionTypeSpeechModel.read(from: &buf), 
+                recordings: FfiConverterSequenceTypeDictationRecording.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DictationView, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeSpeechModel.write(value.model, into: &buf)
+        FfiConverterSequenceTypeDictationRecording.write(value.recordings, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDictationView_lift(_ buf: RustBuffer) throws -> DictationView {
+    return try FfiConverterTypeDictationView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDictationView_lower(_ value: DictationView) -> RustBuffer {
+    return FfiConverterTypeDictationView.lower(value)
+}
+
+
 public struct DraftChoice: Equatable, Hashable {
     public var agent: ChatAgent
     public var account: String?
@@ -14966,6 +15305,70 @@ public func FfiConverterTypeSettingsSearchHit_lift(_ buf: RustBuffer) throws -> 
 }
 
 
+public struct SpeechModel: Equatable, Hashable {
+    public var name: String
+    /**
+     * Bytes to download, and on the disk.
+     */
+    public var size: UInt64
+    public var state: SpeechModelState
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, 
+        /**
+         * Bytes to download, and on the disk.
+         */size: UInt64, state: SpeechModelState) {
+        self.name = name
+        self.size = size
+        self.state = state
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SpeechModel: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSpeechModel: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SpeechModel {
+        return
+            try SpeechModel(
+                name: FfiConverterString.read(from: &buf), 
+                size: FfiConverterUInt64.read(from: &buf), 
+                state: FfiConverterTypeSpeechModelState.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SpeechModel, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterUInt64.write(value.size, into: &buf)
+        FfiConverterTypeSpeechModelState.write(value.state, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSpeechModel_lift(_ buf: RustBuffer) throws -> SpeechModel {
+    return try FfiConverterTypeSpeechModel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSpeechModel_lower(_ value: SpeechModel) -> RustBuffer {
+    return FfiConverterTypeSpeechModel.lower(value)
+}
+
+
 /**
  * What the stopped row offers. Present only while the chat's last row is
  * a stop that wasn't continued yet.
@@ -19449,6 +19852,199 @@ public func FfiConverterTypeDevicesPatch_lift(_ buf: RustBuffer) throws -> Devic
 #endif
 @Sendable public func FfiConverterTypeDevicesPatch_lower(_ value: DevicesPatch) -> RustBuffer {
     return FfiConverterTypeDevicesPatch.lower(value)
+}
+
+
+
+
+public enum DictationProblem: Equatable, Hashable {
+    
+    /**
+     * Something else took the microphone, such as a call.
+     */
+    case interrupted
+    /**
+     * Aitvaras ended before the text was there.
+     */
+    case closed
+    case failed
+    case slow
+    /**
+     * The model isn't here any more, or is damaged.
+     */
+    case noModel
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DictationProblem: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDictationProblem: FfiConverterRustBuffer {
+    typealias SwiftType = DictationProblem
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DictationProblem {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .interrupted
+        
+        case 2: return .closed
+        
+        case 3: return .failed
+        
+        case 4: return .slow
+        
+        case 5: return .noModel
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: DictationProblem, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .interrupted:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .closed:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .slow:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .noModel:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDictationProblem_lift(_ buf: RustBuffer) throws -> DictationProblem {
+    return try FfiConverterTypeDictationProblem.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDictationProblem_lower(_ value: DictationProblem) -> RustBuffer {
+    return FfiConverterTypeDictationProblem.lower(value)
+}
+
+
+
+
+public enum DictationStage: Equatable, Hashable {
+    
+    case recording
+    case transcribing(send: Bool
+    )
+    /**
+     * The recording is kept, for the user to try again or delete.
+     */
+    case failed(problem: DictationProblem
+    )
+    /**
+     * The app puts it into the message, sends that if `send`, and then
+     * discards the recording. Empty when nothing was said.
+     */
+    case text(text: String, send: Bool
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DictationStage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDictationStage: FfiConverterRustBuffer {
+    typealias SwiftType = DictationStage
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DictationStage {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .recording
+        
+        case 2: return .transcribing(send: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 3: return .failed(problem: try FfiConverterTypeDictationProblem.read(from: &buf)
+        )
+        
+        case 4: return .text(text: try FfiConverterString.read(from: &buf), send: try FfiConverterBool.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: DictationStage, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .recording:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .transcribing(send):
+            writeInt(&buf, Int32(2))
+            FfiConverterBool.write(send, into: &buf)
+            
+        
+        case let .failed(problem):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeDictationProblem.write(problem, into: &buf)
+            
+        
+        case let .text(text,send):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(text, into: &buf)
+            FfiConverterBool.write(send, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDictationStage_lift(_ buf: RustBuffer) throws -> DictationStage {
+    return try FfiConverterTypeDictationStage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDictationStage_lower(_ value: DictationStage) -> RustBuffer {
+    return FfiConverterTypeDictationStage.lower(value)
 }
 
 
@@ -24519,6 +25115,99 @@ public func FfiConverterTypeSpanKind_lift(_ buf: RustBuffer) throws -> SpanKind 
 
 
 /**
+ * The speech model on this device.
+ */
+
+public enum SpeechModelState: Equatable, Hashable {
+    
+    case missing
+    case downloading(done: UInt64
+    )
+    /**
+     * It goes on from `done`. `why` if the user didn't stop it.
+     */
+    case paused(done: UInt64, why: String?
+    )
+    case ready
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SpeechModelState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSpeechModelState: FfiConverterRustBuffer {
+    typealias SwiftType = SpeechModelState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SpeechModelState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .missing
+        
+        case 2: return .downloading(done: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 3: return .paused(done: try FfiConverterUInt64.read(from: &buf), why: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 4: return .ready
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SpeechModelState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .missing:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .downloading(done):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt64.write(done, into: &buf)
+            
+        
+        case let .paused(done,why):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt64.write(done, into: &buf)
+            FfiConverterOptionString.write(why, into: &buf)
+            
+        
+        case .ready:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSpeechModelState_lift(_ buf: RustBuffer) throws -> SpeechModelState {
+    return try FfiConverterTypeSpeechModelState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSpeechModelState_lower(_ value: SpeechModelState) -> RustBuffer {
+    return FfiConverterTypeSpeechModelState.lower(value)
+}
+
+
+
+/**
  * How the streaming text changed.
  */
 
@@ -27442,6 +28131,30 @@ fileprivate struct FfiConverterOptionTypeReviewingView: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeSpeechModel: FfiConverterRustBuffer {
+    typealias SwiftType = SpeechModel?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSpeechModel.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSpeechModel.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeStopActions: FfiConverterRustBuffer {
     typealias SwiftType = StopActions?
 
@@ -28633,6 +29346,31 @@ fileprivate struct FfiConverterSequenceTypeDeviceRow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeDeviceRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeDictationRecording: FfiConverterRustBuffer {
+    typealias SwiftType = [DictationRecording]
+
+    public static func write(_ value: [DictationRecording], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDictationRecording.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DictationRecording] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DictationRecording]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDictationRecording.read(from: &buf))
         }
         return seq
     }
@@ -30287,6 +31025,16 @@ public func switchNotes(rows: [String], current: String, sessions: [BackendSessi
 })
 }
 /**
+ * The licenses of the speech model and its engine.
+ */
+public func dictationNotices() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_func_dictation_notices(uniffiCallStatus
+    )
+})
+}
+/**
  * Looks up a chat's model in the servers of the device that runs it;
  * `None` for servers while they aren't known. Empty names no model yet.
  */
@@ -30353,6 +31101,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_func_switch_notes() != 9518) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_func_dictation_notices() != 42921) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_func_local_model() != 61845) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -30384,6 +31135,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_method_terminallistener_on_patches() != 54657) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_method_dictationlistener_on_dictation() != 4467) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_method_mcpserverslistener_on_patches() != 31473) {
@@ -30444,6 +31198,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitDeviceKeyStore()
     uniffiCallbackInitDeviceListener()
     uniffiCallbackInitDevicesListener()
+    uniffiCallbackInitDictationListener()
     uniffiCallbackInitGroupListener()
     uniffiCallbackInitMcpServersListener()
     uniffiCallbackInitMcpSignInsListener()

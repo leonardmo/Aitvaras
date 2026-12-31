@@ -63,6 +63,7 @@ import uniffi.aitvaras_viewmodels.DemoAction
 import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceListener
 import uniffi.aitvaras_viewmodels.DevicesListener
+import uniffi.aitvaras_viewmodels.DictationListener
 import uniffi.aitvaras_viewmodels.DraftPick
 import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.FfiConverterTypeAccessRow
@@ -90,6 +91,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeDemoAction
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDeviceKeyStore
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDeviceListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDevicesListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeDictationListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDraftPick
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDraftPlace
 import uniffi.aitvaras_viewmodels.FfiConverterTypeFolderListing
@@ -237,6 +239,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDemoAction
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDeviceKeyStore
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDeviceListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDevicesListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDictationListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDraftPick
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDraftPlace
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferFolderListing
@@ -1151,11 +1154,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_questions(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_append_dictation(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_begin_dictation(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_login(
     ): Int
@@ -1215,6 +1222,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_dictation(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_download_speech_model(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_drafts(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory(
@@ -1225,9 +1236,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_finish_dictation(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_forget_command(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_interrupt_dictation(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model(
     ): Int
@@ -1273,6 +1288,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_paste_login_code(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_pause_speech_model(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_preview_move(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_project_cache_size(
@@ -1297,6 +1314,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_model_server(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_speech_model(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_web_search(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_agent(
@@ -1308,6 +1327,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_resize_command(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_dictation(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_sign_in_check(
     ): Int
@@ -1420,6 +1441,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_commands(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_devices(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_dictation(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_group(
     ): Int
@@ -1742,11 +1765,15 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_questions(`ptr`: Long,`chatId`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,`answers`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_append_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,`sound`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve(`ptr`: Long,`cardId`: RustBuffer.ByValue,`forProject`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_device(`ptr`: Long,`device`: RustBuffer.ByValue,`hasScreen`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(`ptr`: Long,`cardId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_begin_dictation(`ptr`: Long,`place`: RustBufferDraftPlace.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_cancel_login(`ptr`: Long,`login`: RustBuffer.ByValue,
     ): Long
@@ -1806,6 +1833,10 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_changes(`ptr`: Long,`chatId`: RustBuffer.ByValue,`paths`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_download_speech_model(`ptr`: Long,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_drafts(`ptr`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`input`: RustBufferMemoryEditInput.ByValue,
@@ -1816,9 +1847,13 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`listener`: Long,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_finish_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,`send`: Byte,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_forget_command(`ptr`: Long,`runId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_hide_outdated_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,`version`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_interrupt_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_keep_chat_model(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
@@ -1864,6 +1899,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_paste_login_code(`ptr`: Long,`login`: RustBuffer.ByValue,`code`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_pause_speech_model(`ptr`: Long,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_preview_move(`ptr`: Long,`chatId`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_project_cache_size(`ptr`: Long,`projectId`: RustBuffer.ByValue,
@@ -1888,6 +1925,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_speech_model(`ptr`: Long,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_web_search(`ptr`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_rename_agent(`ptr`: Long,`account`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
@@ -1899,6 +1938,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_resize_command(`ptr`: Long,`runId`: RustBuffer.ByValue,`columns`: Short,`rows`: Short,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_restore_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_sign_in_check(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
@@ -2011,6 +2052,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_commands(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_devices(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_dictation(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_group(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -2495,6 +2538,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_questions() and 0xFFFF) != 52298) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_append_dictation() and 0xFFFF) != 35484) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() and 0xFFFF) != 38055) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2502,6 +2548,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair() and 0xFFFF) != 22162) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_begin_dictation() and 0xFFFF) != 33250) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_login() and 0xFFFF) != 7982) {
@@ -2591,6 +2640,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes() and 0xFFFF) != 12080) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_dictation() and 0xFFFF) != 34740) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_download_speech_model() and 0xFFFF) != 35211) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_drafts() and 0xFFFF) != 17094) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2606,10 +2661,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() and 0xFFFF) != 26714) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_finish_dictation() and 0xFFFF) != 29595) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_forget_command() and 0xFFFF) != 5504) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent() and 0xFFFF) != 35833) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_interrupt_dictation() and 0xFFFF) != 34730) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model() and 0xFFFF) != 52695) {
@@ -2678,6 +2739,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_paste_login_code() and 0xFFFF) != 20991) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_pause_speech_model() and 0xFFFF) != 51080) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_preview_move() and 0xFFFF) != 16091) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2714,6 +2778,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_model_server() and 0xFFFF) != 39982) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_speech_model() and 0xFFFF) != 42393) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_web_search() and 0xFFFF) != 13486) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2730,6 +2797,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory() and 0xFFFF) != 6260) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_dictation() and 0xFFFF) != 9698) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_sign_in_check() and 0xFFFF) != 60620) {
@@ -2900,13 +2970,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_devices() and 0xFFFF) != 46758) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_dictation() and 0xFFFF) != 52169) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_group() and 0xFFFF) != 9130) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_servers() and 0xFFFF) != 3252) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_sign_ins() and 0xFFFF) != 38705) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_sign_ins() and 0xFFFF) != 33980) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_memories() and 0xFFFF) != 36026) {
@@ -2948,7 +3021,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree() and 0xFFFF) != 52355) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_time_to_notify() and 0xFFFF) != 4550) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_time_to_notify() and 0xFFFF) != 53569) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_trash_memory() and 0xFFFF) != 44452) {
@@ -2981,7 +3054,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app_on_its_own() and 0xFFFF) != 45636) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_is_here() and 0xFFFF) != 65231) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_is_here() and 0xFFFF) != 36334) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_left() and 0xFFFF) != 38692) {
@@ -4174,6 +4247,13 @@ public interface AitvarasCoreInterface {
     
     suspend fun `answerQuestions`(`chatId`: kotlin.String, `request`: kotlin.String, `answers`: List<QuestionAnswer>)
     
+    /**
+     * Adds sound: 16-bit little-endian samples, one channel, 16,000 a
+     * second. False once the longest recording is reached. Writes to a
+     * file; call it off the main thread.
+     */
+    fun `appendDictation`(`id`: kotlin.String, `sound`: kotlin.ByteArray): kotlin.Boolean
+    
     suspend fun `approve`(`cardId`: kotlin.String, `forProject`: kotlin.Boolean)
     
     /**
@@ -4187,6 +4267,11 @@ public interface AitvarasCoreInterface {
      * "Allow once" (`for_project` false) or "Always allow in this project".
      */
     suspend fun `approvePair`(`cardId`: kotlin.String)
+    
+    /**
+     * Starts a recording for the message at `place`; its ID.
+     */
+    suspend fun `beginDictation`(`place`: DraftPlace): kotlin.String
     
     suspend fun `cancelLogin`(`login`: kotlin.String)
     
@@ -4318,6 +4403,18 @@ public interface AitvarasCoreInterface {
     suspend fun `discardChanges`(`chatId`: kotlin.String, `paths`: List<kotlin.String>)
     
     /**
+     * Deletes a recording: the user doesn't want it, or its text is where
+     * it belongs.
+     */
+    suspend fun `discardDictation`(`id`: kotlin.String)
+    
+    /**
+     * Starts the speech model's download, or goes on with it. The user has
+     * seen its size and confirmed.
+     */
+    suspend fun `downloadSpeechModel`()
+    
+    /**
      * Every message not sent yet on this device: one per chat, wherever it
      * runs, and one per project for a new chat.
      */
@@ -4341,6 +4438,11 @@ public interface AitvarasCoreInterface {
     suspend fun `eraseMemory`(`memoryId`: kotlin.String, `listener`: MemoryEraseListener): kotlin.Boolean
     
     /**
+     * The user stopped speaking; with `send` the text is to be sent.
+     */
+    suspend fun `finishDictation`(`id`: kotlin.String, `send`: kotlin.Boolean)
+    
+    /**
      * Forgets a command that ended: its panel closed.
      */
     fun `forgetCommand`(`runId`: kotlin.String)
@@ -4349,6 +4451,11 @@ public interface AitvarasCoreInterface {
      * Hides that on this device for this version of the CLI.
      */
     suspend fun `hideOutdatedAgent`(`agent`: ChatAgent, `version`: kotlin.String)
+    
+    /**
+     * Something else took the microphone; what was said is kept.
+     */
+    suspend fun `interruptDictation`(`id`: kotlin.String)
     
     /**
      * Keeps the chat on its model's version: the newer one is no longer
@@ -4461,6 +4568,8 @@ public interface AitvarasCoreInterface {
     
     suspend fun `pasteLoginCode`(`login`: kotlin.String, `code`: kotlin.String)
     
+    suspend fun `pauseSpeechModel`()
+    
     /**
      * What moving a chat of this device to `device` would do.
      */
@@ -4512,6 +4621,8 @@ public interface AitvarasCoreInterface {
     
     suspend fun `removeModelServer`(`serverId`: kotlin.String)
     
+    suspend fun `removeSpeechModel`()
+    
     suspend fun `removeWebSearch`()
     
     suspend fun `renameAgent`(`account`: kotlin.String, `name`: kotlin.String)
@@ -4529,6 +4640,8 @@ public interface AitvarasCoreInterface {
      * Brings a trashed or archived memory back into use.
      */
     suspend fun `restoreMemory`(`memoryId`: kotlin.String)
+    
+    suspend fun `retryDictation`(`id`: kotlin.String)
     
     /**
      * Asks the agents' CLIs again after a check that couldn't tell.
@@ -4794,6 +4907,11 @@ public interface AitvarasCoreInterface {
     fun `subscribeDevices`(`listener`: DevicesListener): ScreenSubscription
     
     /**
+     * The browser sign-ins to MCP servers on this device.
+     */
+    fun `subscribeDictation`(`listener`: DictationListener): ScreenSubscription
+    
+    /**
      * Whether this device belongs to the user's others or waits, and which
      * devices wait for the user's OK.
      */
@@ -4804,9 +4922,6 @@ public interface AitvarasCoreInterface {
      */
     fun `subscribeMcpServers`(`listener`: McpServersListener): ScreenSubscription
     
-    /**
-     * The browser sign-ins to MCP servers on this device.
-     */
     fun `subscribeMcpSignIns`(`listener`: McpSignInsListener): ScreenSubscription
     
     /**
@@ -4874,7 +4989,7 @@ public interface AitvarasCoreInterface {
     
     /**
      * Returns once this device should notify about a chat on the device
-     * `owner` (D40): at once, or when the user leaves the device where they
+     * `owner` (D41): at once, or when the user leaves the device where they
      * are active, or after two minutes. Cancel it once the matter is
      * settled. False when the core closed.
      */
@@ -4932,7 +5047,7 @@ public interface AitvarasCoreInterface {
     suspend fun `updateAppOnItsOwn`(`app`: kotlin.String, `running`: kotlin.String, `offered`: kotlin.String, `installer`: AppInstaller): kotlin.Boolean
     
     /**
-     * The user did something in the app while it was in front (D40). Cheap;
+     * The user did something in the app while it was in front (D41). Cheap;
      * a call every few seconds is enough.
      */
     fun `userIsHere`()
@@ -5447,6 +5562,27 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     }
 
     
+    /**
+     * Adds sound: 16-bit little-endian samples, one channel, 16,000 a
+     * second. False once the longest recording is reached. Writes to a
+     * file; call it off the main thread.
+     */
+    @Throws(CoreException::class)override fun `appendDictation`(`id`: kotlin.String, `sound`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_append_dictation(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterByteArray.lower(`sound`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `approve`(`cardId`: kotlin.String, `forProject`: kotlin.Boolean) {
@@ -5519,6 +5655,31 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Starts a recording for the message at `place`; its ID.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `beginDictation`(`place`: DraftPlace) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_begin_dictation(
+                uniffiHandle,
+                
+        FfiConverterTypeDraftPlace.lower(`place`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -6230,6 +6391,59 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Deletes a recording: the user doesn't want it, or its text is where
+     * it belongs.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `discardDictation`(`id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_dictation(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Starts the speech model's download, or goes on with it. The user has
+     * seen its size and confirmed.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `downloadSpeechModel`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_download_speech_model(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Every message not sent yet on this device: one per chat, wherever it
      * runs, and one per project for a new chat.
      */
@@ -6359,6 +6573,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * The user stopped speaking; with `send` the text is to be sent.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `finishDictation`(`id`: kotlin.String, `send`: kotlin.Boolean) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_finish_dictation(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+        FfiConverterBoolean.lower(`send`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Forgets a command that ended: its panel closed.
      */
     @Throws(CoreException::class)override fun `forgetCommand`(`runId`: kotlin.String)
@@ -6388,6 +6629,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 
         FfiConverterTypeChatAgent.lower(`agent`),
         FfiConverterString.lower(`version`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Something else took the microphone; what was said is kept.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `interruptDictation`(`id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_interrupt_dictation(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -6955,6 +7222,28 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     }
 
     
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `pauseSpeechModel`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_pause_speech_model(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     /**
      * What moving a chat of this device to `device` would do.
      */
@@ -7258,6 +7547,28 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `removeSpeechModel`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_speech_model(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `removeWebSearch`() {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -7381,6 +7692,29 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 uniffiHandle,
                 
         FfiConverterString.lower(`memoryId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `retryDictation`(`id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_dictation(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -8782,6 +9116,23 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * The browser sign-ins to MCP servers on this device.
+     */override fun `subscribeDictation`(`listener`: DictationListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_dictation(
+        it,
+        
+        FfiConverterTypeDictationListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Whether this device belongs to the user's others or waits, and which
      * devices wait for the user's OK.
      */override fun `subscribeGroup`(`listener`: GroupListener): ScreenSubscription {
@@ -8815,10 +9166,7 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     }
     
 
-    
-    /**
-     * The browser sign-ins to MCP servers on this device.
-     */override fun `subscribeMcpSignIns`(`listener`: McpSignInsListener): ScreenSubscription {
+    override fun `subscribeMcpSignIns`(`listener`: McpSignInsListener): ScreenSubscription {
             return FfiConverterTypeScreenSubscription.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -9073,7 +9421,7 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     
     /**
      * Returns once this device should notify about a chat on the device
-     * `owner` (D40): at once, or when the user leaves the device where they
+     * `owner` (D41): at once, or when the user leaves the device where they
      * are active, or after two minutes. Cancel it once the matter is
      * settled. False when the core closed.
      */
@@ -9360,7 +9708,7 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
-     * The user did something in the app while it was in front (D40). Cheap;
+     * The user did something in the app while it was in front (D41). Cheap;
      * a call every few seconds is enough.
      */override fun `userIsHere`()
         = 
@@ -14761,6 +15109,12 @@ data class CoreOptions (
      * profiles and tests: chats then say that agents are turned off.
      */
     var `agentsEnabled`: kotlin.Boolean
+    , 
+    /**
+     * The speech engine's program, on Android with the app's native
+     * libraries. Next to the app's own executable when `None`.
+     */
+    var `speechEngine`: kotlin.String? = null 
     
 ){
     
@@ -14780,19 +15134,22 @@ public object FfiConverterTypeCoreOptions: FfiConverterRustBuffer<CoreOptions> {
             FfiConverterString.read(buf),
             FfiConverterOptionalUInt.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
     override fun allocationSize(value: CoreOptions) = (
             FfiConverterString.allocationSize(value.`dbPath`) +
             FfiConverterOptionalUInt.allocationSize(value.`frameMs`) +
-            FfiConverterBoolean.allocationSize(value.`agentsEnabled`)
+            FfiConverterBoolean.allocationSize(value.`agentsEnabled`) +
+            FfiConverterOptionalString.allocationSize(value.`speechEngine`)
     )
 
     override fun write(value: CoreOptions, buf: ByteBuffer) {
             FfiConverterString.write(value.`dbPath`, buf)
             FfiConverterOptionalUInt.write(value.`frameMs`, buf)
             FfiConverterBoolean.write(value.`agentsEnabled`, buf)
+            FfiConverterOptionalString.write(value.`speechEngine`, buf)
     }
 }
 
@@ -15637,6 +15994,8 @@ public object FfiConverterSequenceTypeWaitingPlace: FfiConverterRustBuffer<List<
         }
     }
 }
+
+
 
 
 

@@ -19,7 +19,8 @@ Carry-over: #35.
   model, effort), **Mode** chip (Ask, Auto, or Full access in the risk color
   with the minutes left or "no time limit"), **How** chip (Plan; after the first build), spacer,
   context pill, usage capsule, Send (40 pt Dusk
-  capsule). While a turn runs: Stop (40 pt secondary), and Send after it once
+  capsule). The **mic** (plain icon button) stands right before Stop and Send
+  (below, "Dictation"). While a turn runs: Stop (40 pt secondary), and Send after it once
   there is text (below, "Sending during a turn"). Send's room is kept free before Stop until
   then, so typing never changes the chips or the usage.
 - **Own worktree:** in a new chat of a git project, a chip that is on or off,
@@ -312,6 +313,57 @@ Context: the share used, what Aitvaras added, and Compact Now.
   access without the user's yes: the empty editor says "Queue a
   message for after this turn", Send queues, and the menu has only "Stop and
   send".
+
+## Dictation
+
+`docs/features/voice-and-meetings.md`, "Dictation". The mic is in every
+composer: a chat, a new chat, a new subchat. A copy of Aitvaras without the
+speech engine has none.
+
+- **The first press** asks before it downloads anything: "Download the speech
+  model?", "Dictation needs a speech model of 669 MB on this device. It is
+  downloaded once. The recording never leaves this device.", and below it
+  "Parakeet v3 by NVIDIA, licensed under CC BY 4.0, converted by ggml-org.",
+  Download, Cancel.
+  Then one quiet line above the editor says how far it is, "Speech model: 210 of
+  669 MB", with **Pause**; paused or cut off, it says why and has **Resume**.
+  The line is in every composer until the model is there; then "You can dictate
+  now." for four seconds.
+- **Recording:** the editor's place shows, left to right, the ✕ ("Discard
+  recording"), the sound wave and the time in tabular digits ("0:12"). The text
+  written before is hidden, not gone. The editor keeps its height. The mic
+  becomes a secondary button, "Stop and insert text"; Send is active, also with
+  no text yet. The row's other controls stay as they are.
+- **The sound wave** is a row of bars (2 pt wide, 2 pt apart, round ends,
+  `text.secondary`), a new one at the right every 50 ms, as high as it was loud,
+  at least 2 pt. The bars only show the level. With Reduce Motion the row stands
+  still and one bar in five changes.
+- **Mic again** stops. The text goes into the message at the cursor, or over
+  what was selected, with a space where two words would touch. The cursor stands
+  after it.
+- **Send** stops, turns it into text and sends the whole message, to the chat,
+  agent and device chosen when Send was pressed. Return does the same on the Mac.
+- **Transcribing:** the editor's place says "Transcribing…" with the ✕ before
+  it, from the moment the recording ends, so nothing is sent without what was
+  said. The user can go to another chat and isn't pulled out of it; the text still goes to the message where
+  they started, and a chat with it gets the pencil of an unsent message. When
+  the message field comes back, it takes the keyboard only if no other field has
+  it: a password being typed in the terminal never ends up in the message.
+- **Nothing said:** "Nothing was said." as a quiet line for four seconds. Nothing
+  is sent, also when there was text before; it stays.
+- **It didn't work:** the text field is back, and a quiet line above it says why
+  and how long the recording is, with **Try Again** and **Delete**: "The recording
+  was interrupted (0:42).", "Aitvaras closed before this recording was text
+  (0:42).", "This recording couldn't be turned into text (0:42).", "The speech
+  model is missing or damaged (0:42)." The last one has **Download** instead of
+  Try Again until the model is there; a damaged one is deleted first. Trying again never sends: the text goes into the message.
+- **No microphone:** "Aitvaras isn't allowed to use the microphone." with **Open
+  Settings**; "No microphone found."; "The microphone delivers no sound." when
+  nothing came for two seconds, also after a second start.
+- **One recording at a time.** Leaving the chat, or the app on the phone, while
+  it records is like pressing the mic: nobody is recorded where they don't see
+  it. After 30 minutes a recording ends the same way.
+- **Mac:** ⇧⌘D is the mic, and Esc the ✕ while it records.
 
 ## On top of the editor
 

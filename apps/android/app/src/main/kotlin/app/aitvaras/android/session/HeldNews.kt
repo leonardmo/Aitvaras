@@ -6,7 +6,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * News of chats that waits while the user is active on another device (D40). The core says when it is time; until then newer
+ * News of chats that waits while the user is active on another device (D41). The core says when it is time; until then newer
  * news of a chat takes the place of the older, and a settled chat posts nothing. Used on the main thread only.
  */
 class HeldNews(

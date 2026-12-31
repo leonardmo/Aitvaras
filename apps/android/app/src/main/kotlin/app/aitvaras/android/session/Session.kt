@@ -421,7 +421,7 @@ class Session(
 
     private var toldHere = 0L
 
-    /** The user did something in the app, which is in front (D40). The core counts a minute, so every few seconds is enough. */
+    /** The user did something in the app, which is in front (D41). The core counts a minute, so every few seconds is enough. */
     fun userIsHere(now: Long = SystemClock.elapsedRealtime()) {
         if (toldHere != 0L && now - toldHere in 0 until HERE_EVERY_MS) return
         toldHere = now
