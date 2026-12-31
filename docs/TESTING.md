@@ -22,7 +22,9 @@ suites run weekly instead.
    bogus IDs, approval racing Stop, partial writes. A happy-path-only test is
    incomplete.
 5. **Every test has a time limit.** A stuck test fails within a minute under
-   its own name. A whole suite never hangs.
+   its own name. A whole suite never hangs. The limit is only for stuck tests: a
+   machine that builds something else is ten times slower, so a test needs seconds
+   alone, and waits for what it expects, never for a certain time or order.
 6. **No leftovers.** Tests own their temp dirs and child processes and clean
    them up. A leftover check runs after every suite.
 

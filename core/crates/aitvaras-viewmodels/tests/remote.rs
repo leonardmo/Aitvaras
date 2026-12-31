@@ -2074,6 +2074,18 @@ async fn eventually_within(limit: Duration, what: &str, done: impl Fn() -> bool)
     }
 }
 
+/// Sends a message to a device that is gone, which is kept. An answer it gave
+/// just before may still arrive after it was found gone and show it online
+/// again: then the next try finds it gone once more, and nothing is kept.
+async fn keep(remote: &aitvaras_viewmodels::RemoteDevice, chat: &str, text: &str) {
+    while let Err(error) = remote.send_message(chat, text).await {
+        assert!(
+            matches!(error, CoreError::Unreachable { .. }),
+            "{text}: {error:?}"
+        );
+    }
+}
+
 /// Messages for a chat whose device is offline wait on the Mac ("Queued,
 /// delivers when server is online"), show in the chat's queue, can be
 /// deleted there, and go out in order, once each, when it's back.
@@ -2109,14 +2121,14 @@ async fn messages_for_an_offline_device_wait_here_and_go_out_in_order() {
     let _sub = remote.subscribe_transcript(&chat, TAIL, mirror.clone());
     mirror.deliveries.until(|| mirror.window().total >= 1).await;
 
-    net.set_online(device(1), false);
     // The first try finds it gone: the message stays in the composer.
+    net.lose_at(device(1), "lost");
     assert!(matches!(
         remote.send_message(&chat, "lost").await,
         Err(CoreError::Unreachable { .. })
     ));
     for text in ["first", "second", "third"] {
-        remote.send_message(&chat, text).await.unwrap();
+        keep(&remote, &chat, text).await;
     }
     assert!(matches!(
         remote.send_message(&chat, "   ").await,
@@ -2179,19 +2191,18 @@ async fn messages_for_an_offline_device_wait_here_and_go_out_in_order() {
         .set_device_access(&me, false, None)
         .await
         .unwrap();
-    net.set_online(device(1), true);
+    // The mesh's back-off has its own tests; without it nothing here waits
+    // for a clock.
+    net.bring_back(device(1));
     let blocked = || {
         rows.lock()
             .unwrap()
             .iter()
             .any(|r: &DeviceRow| r.name == "server" && r.may_use == Some(false))
     };
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    while !blocked() {
-        assert!(tokio::time::Instant::now() < deadline, "the refusal shows");
-        let _ = remote.list_folder(None, false).await;
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    // Any contact sees it back.
+    let _ = remote.list_folder(None, false).await;
+    wait_on(&mut rx, blocked).await;
     let Err(CoreError::Invalid { message }) = remote
         .turn_action(
             &chat,
@@ -2208,17 +2219,6 @@ async fn messages_for_an_offline_device_wait_here_and_go_out_in_order() {
 
     // Allowed again: they go out in order, as separate turns.
     remote.set_access(&me, true).await.unwrap();
-    // Any contact sees it back (in the app: the subscription's keep-alive
-    // or the minute's check), once the mesh's back-off after the failed
-    // contact (OFFLINE_BACKOFF at most) is over.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    while let Err(error @ CoreError::Unreachable { .. }) = remote.list_folder(None, false).await {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the server is back: {error:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
     eventually("the first kept message", || agent.sent().len() == 2).await;
     agent.emit(turn_ended(TurnOutcome::Completed));
     eventually("the second kept message", || agent.sent().len() == 3).await;
@@ -3857,7 +3857,7 @@ async fn a_message_kept_while_offline_replaces_a_retired_model() {
     // This contact finds it gone; from now on messages wait.
     let contact = remote.list_folder(None, false).await;
     assert!(matches!(contact, Err(CoreError::Unreachable { .. })));
-    remote.send_message(&chat, "Still there?").await.unwrap();
+    keep(&remote, &chat, "Still there?").await;
     assert_eq!(model_of(&server, &chat), "old-1");
 
     net.set_online(device(1), true);
@@ -5405,7 +5405,7 @@ async fn a_message_from_another_device_waits_and_goes_in_between() {
     net.set_online(device(1), false);
     let contact = remote.list_folder(None, false).await;
     assert!(matches!(contact, Err(CoreError::Unreachable { .. })));
-    remote.send_message(&chat, "kept").await.unwrap();
+    keep(&remote, &chat, "kept").await;
     net.set_online(device(1), true);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while let Err(CoreError::Unreachable { .. }) = remote.list_folder(None, false).await {
