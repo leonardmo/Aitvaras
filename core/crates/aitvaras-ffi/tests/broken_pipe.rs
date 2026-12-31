@@ -49,6 +49,7 @@ fn app_process() {
             args: vec!["-c".into(), "exit 0".into()],
             cwd: std::env::temp_dir(),
             env: Vec::new(),
+            own: Default::default(),
         })
         .unwrap();
         let mut stdin = child.stdin.take().unwrap();

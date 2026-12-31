@@ -179,3 +179,17 @@ async fn an_ignored_signal_works_in_the_login() {
     let mut session = login::start(&command(dir.path(), program, vec![])).unwrap();
     assert!(exit(&mut session).await, "signals are still ignored");
 }
+
+/// Attack: the CLI, or what it starts, acts as Aitvaras, microphone included.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_login_has_none_of_aitvarass_grants() {
+    use aitvaras_sandbox::spawn::{WAITING_SCRIPT, waiting_shares_our_grants};
+    let dir = tempfile::tempdir().unwrap();
+    let program = fake(dir.path(), &format!("#!/bin/sh\n{WAITING_SCRIPT}"));
+    let at = program.clone();
+    let look = std::thread::spawn(move || waiting_shares_our_grants(&at));
+    let mut session = login::start(&command(dir.path(), program, vec![])).unwrap();
+    assert!(exit(&mut session).await);
+    assert!(!look.join().unwrap());
+}

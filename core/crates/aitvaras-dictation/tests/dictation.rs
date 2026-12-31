@@ -421,6 +421,18 @@ echo "{{\"text\":\"$t\"}}"
         loading: Duration::from_secs(20),
     };
     let loaded = engine.load(&root.join("model/model")).await.unwrap();
+    // Attack: it acts as Aitvaras, whose microphone it could then use.
+    let name = engine.program.display().to_string();
+    let found = std::process::Command::new("/usr/bin/pgrep")
+        .args(["-f", &name])
+        .output()
+        .unwrap();
+    let found = String::from_utf8(found.stdout).unwrap();
+    let pids: Vec<u32> = found.lines().map(|pid| pid.parse().unwrap()).collect();
+    assert!(!pids.is_empty());
+    for pid in pids {
+        assert!(!aitvaras_sandbox::spawn::shares_our_grants(pid));
+    }
     let reached = loaded
         .transcribe(&sound, Duration::from_secs(20))
         .await

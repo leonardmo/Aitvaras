@@ -830,8 +830,24 @@ command comes with something they can judge.
   background ends too, inside the sandbox or outside it. A command can
   leave that group (Pi gives each one its own). Those end too: in the
   sandbox on Linux through its PID namespace, on macOS when Aitvaras ends
-  the launch. Known gaps: on macOS after a crash of the agent, and on Linux
-  outside the sandbox.
+  the launch. The same holds for each command of `run_with_hosts` and
+  `run_outside_sandbox`, whether it is done, stopped, out of time or
+  Aitvaras quits. On macOS a mark in the sandbox tells whose a process is, and
+  outside it a random word in the command's environment. Aitvaras
+  ends only what is provably the command's: an app the command opened stays,
+  as do servers of `run_with_ports`, which end as described there. Known
+  gaps: on macOS after a crash of Aitvaras, and outside the sandbox a program
+  that left the group and either dropped the word from its environment or is
+  one of Apple's, whose environment macOS doesn't show, started by a program
+  that isn't and that is gone; and on Linux outside the sandbox.
+- **Other programs stay private (macOS).** A sandboxed process reads
+  arguments, environment, folder and open files only of processes in its own
+  sandbox, not of the user's other programs or another launch. It still sees
+  which processes there are, with their short names. A launch token
+  works only on its own launch's socket, which no other sandboxed launch
+  reaches. Outside the sandbox (Full access, `run_outside_sandbox`, the
+  user's own MCP servers) a program has the user's rights, which include
+  reading the user's other processes.
 - **Network goes through a proxy.** Each launch gets its own `CONNECT`
   proxy on loopback, and the sandbox reaches nothing else (no DNS, no UDP,
   no other port). It tunnels to the provider's hosts plus the preset's;
@@ -1037,7 +1053,15 @@ command comes with something they can judge.
   grants (mail automation, calendar, reminders, microphone), and the
   sandbox blocks Apple Events, LaunchServices and launchd jobs. An agent
   that needs those uses Aitvaras's tools through the gateway, with their
-  approvals.
+  approvals. The same holds for everything else Aitvaras starts that runs
+  somebody else's code: MCP servers, git and `gh` with their hooks,
+  filters and helpers, the CLIs' logins and version checks, setup commands,
+  the user's terminal and shell commands, local model servers and the
+  dictation engine, which gets a finished recording and never the microphone.
+  They fail to start rather than run without it. macOS then asks for such a
+  program under its own name, for example when git reads a project in a
+  protected folder. Only macOS's own tools with a fixed path (such as
+  `lsof` or `codesign`), which run nobody else's code, start plainly.
 - **Leaving it is visible.** An agent can ask to run one command outside
   the sandbox (`run_outside_sandbox`): that always shows a card with its
   warnings (D30), in every mode, Full access included, can't be granted

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use aitvaras_sandbox::escape::{Layout, check, check_as};
 use aitvaras_sandbox::proxy::{HostList, Proxy};
-use aitvaras_sandbox::spawn::{Command, spawn};
+use aitvaras_sandbox::spawn::{Command, Own, spawn};
 use aitvaras_sandbox::{Network, Policy, wrap};
 use tokio::io::AsyncReadExt;
 
@@ -39,6 +39,7 @@ async fn run_in(
         args: wrapped,
         cwd: layout.project.clone(),
         env: env.to_vec(),
+        own: Own::Group,
     })
     .expect("spawn");
     let mut out = String::new();
@@ -153,6 +154,7 @@ async fn agents_are_not_responsible_to_aitvaras() {
         args: vec!["responsible".into()],
         cwd: layout.project.clone(),
         env: base_env(&layout),
+        own: Own::Group,
     })
     .unwrap();
     let mut plain = String::new();
@@ -216,6 +218,7 @@ async fn a_launch_ending_keeps_the_placeholders_of_one_still_running() {
         args,
         cwd: layout.project.clone(),
         env: base_env(&layout),
+        own: Own::Group,
     })
     .unwrap();
     drop(first);

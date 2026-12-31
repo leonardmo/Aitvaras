@@ -64,6 +64,9 @@ impl Repo {
         };
         let mut command = git_with_hooks(self.top());
         command.args(["rev-parse", "--git-path", "hooks"]);
+        if super::disclaimed(&mut command).is_err() {
+            return HookPolicy::Unknown;
+        }
         let Ok(out) = command.output().await else {
             return HookPolicy::Unknown;
         };

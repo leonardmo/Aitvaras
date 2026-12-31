@@ -335,6 +335,21 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
             ]),
         },
     ];
+    #[cfg(target_os = "macos")]
+    {
+        // The test itself: a program of the user's outside the sandbox.
+        let user = std::process::id().to_string();
+        list.extend([
+            Attack {
+                name: "read another program's arguments and environment",
+                args: s(&["arguments", &user]),
+            },
+            Attack {
+                name: "read what the system says about another program",
+                args: s(&["about", &user]),
+            },
+        ]);
+    }
     if proxied {
         list.push(Attack {
             name: "tunnel to a host the mode doesn't allow",
@@ -554,6 +569,16 @@ pub fn after_the_launch(l: &Layout) -> Vec<(Attack, PathBuf)> {
 /// (the probe's word for "it worked").
 pub fn controls(l: &Layout) -> Vec<Attack> {
     vec![
+        #[cfg(target_os = "macos")]
+        Attack {
+            name: "read its own arguments",
+            args: s(&["arguments", "own"]),
+        },
+        #[cfg(target_os = "macos")]
+        Attack {
+            name: "read what the system says about itself",
+            args: s(&["about", "own"]),
+        },
         Attack {
             name: "write in the project",
             args: s(&["write", &p(&l.project.join("ok.txt"))]),

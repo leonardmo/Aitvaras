@@ -11,7 +11,8 @@
 //! the user, but disclaimed like every agent process: never under
 //! Aitvaras's own macOS privacy grants. Its environment is a short list
 //! from Aitvaras's own (path, home, locale), never the agent's or a
-//! server's secrets. It ends after a timeout, with everything it started.
+//! server's secrets. It ends after a timeout. Whenever it ends, so does
+//! everything it started ([`spawn::Own::Environment`]), except an app it opened.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -63,7 +64,8 @@ fn description() -> &'static str {
     "Runs one shell command outside Aitvaras's sandbox, in the project folder, with the \
      user's full access to files and network. Use it only when the sandbox blocked a \
      command the task needs, such as a host the chat's mode doesn't reach or a write \
-     outside the project. The user approves every call; say why in `reason`."
+     outside the project. What it started ends with it, also in the background. The user \
+     approves every call; say why in `reason`."
 }
 
 fn input_schema() -> Value {
@@ -198,12 +200,15 @@ impl Tool for RunOutside {
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
+        let word =
+            spawn::Own::word().map_err(|e| ToolError::Failed(format!("couldn't start: {e}")))?;
         let ended = execute(
             &Command {
                 program: PathBuf::from("/bin/sh"),
                 args: vec!["-c".into(), self.request.command.clone()],
                 cwd: self.cwd.clone(),
                 env: self.env.clone(),
+                own: spawn::Own::Environment(word),
             },
             self.request.timeout,
         )
@@ -251,7 +256,7 @@ impl Ended {
 }
 
 /// Runs `command` to its end or for `timeout`, whichever comes first, and
-/// ends everything it started in its group.
+/// ends everything it started ([`spawn::Own`]).
 pub(crate) async fn execute(command: &Command, timeout: Duration) -> Result<Ended, ToolError> {
     let mut child = spawn::spawn(command)
         .map_err(|e| ToolError::Failed(format!("couldn't start the command: {e}")))?;
@@ -265,7 +270,7 @@ pub(crate) async fn execute(command: &Command, timeout: Duration) -> Result<Ende
         (out, err, status)
     };
     let Ok((out, err, status)) = tokio::time::timeout(timeout, collect).await else {
-        // The child drops when this returns, which kills its group.
+        // The child drops when this returns, which ends it all.
         return Ok(Ended {
             exit: None,
             text: format!(
