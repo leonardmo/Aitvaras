@@ -614,6 +614,9 @@ async fn calls_with_an_id_used_before_are_told_apart() {
 #[tokio::test]
 async fn a_long_repetition_at_the_end_of_a_turn_ends_nothing() {
     use aitvaras_agents::{MAX_LINE_BYTES, ProcessSpec, ProcessTransport, Transport};
+    aitvaras_sandbox::set_test_helper(std::path::Path::new(env!(
+        "CARGO_BIN_EXE_aitvaras-agents-sandbox-helper"
+    )));
     let script = |kind: &str| {
         format!(
             "printf '{{\"type\":\"{kind}\",\"x\":\"'; head -c {} /dev/zero | tr '\\0' a; \
