@@ -67,7 +67,7 @@ that the lines are there ("Every platform"); whether they are true is yours.
   issue) doesn't block a fix or a small improvement of what one app already
   has. A new part of the feature that widens the gap does.
 - "Already on <app>: #n": did that PR build this feature there? CI accepts any
-  merged PR that touched the app's UI. Another feature's number is a Must fix.
+  merged PR that touched the app's code. Another feature's number is a Must fix.
 - "Core first": the PR adds nothing the user sees in one app only, and says what
   both apps get next. Then the missing apps are no finding.
 - "Maintainer allows a gap": quote the line in the report, so the maintainer

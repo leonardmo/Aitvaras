@@ -13,7 +13,7 @@ every app"). Used by the "Both apps" workflow.
 
     Not on Android: on purpose, design/components/android.md, "Chat"
                     a heading that exists there   also: Not on Mac
-    Already on Mac: #704    a merged PR that changed that app's UI
+    Already on Mac: #704    a merged PR that changed that app's code
     Fix on Mac only: <why the other app doesn't have the problem>
     Spec unchanged: <the reason>
     Core first: <what the apps get next>   a spec or core change before both
@@ -63,22 +63,20 @@ SHARED = r"^design/(components/|catalog/(?!references/|LUCIDE-LICENSE))"
 # Tokens and motion reach the apps as generated code, so they ask nothing of
 # an app here.
 SPEC = SHARED[:-1] + r"|tokens/|motion/)"
-# The product's code, without tests, samples and generated bindings.
-PRODUCT = r"^(core/(crates|bins)/[^/]+/(src|migrations)/|deploy/(?!.*\.md$)|apps/macos/App/|apps/macos/AitvarasMac/Sources/(?!.*(/Generated/|FFI/|/Gallery/))|apps/android/app/src/main/)"
+# The product's code, without tests, samples, generated bindings and symbols.
+PRODUCT = r"^(core/(crates|bins)/[^/]+/(src|migrations)/|deploy/(?!.*\.md$)|apps/macos/App/|apps/macos/AitvarasMac/Sources/(?!.*(/Generated/|FFI/|/Gallery/))|apps/android/app/src/main/(?!res/drawable/sym_))"
 PLATFORMS = [*APPS, "Server"]
 BASELINE = "design/core-state-baseline.json"
 # A promise instead of the work, as phrases: "the Later button works" is none.
 LATER = re.compile(
     r"\b(todo|tbd|follow-?ups?|postponed|tracked in|for later|coming soon"
     r"|(comes?|follows?|built|done|added) (it )?(later|soon|next)|later(?=[.,;)]|$)"
-    r"|(another|separate|later|next|its own) (pr|pull request)|will be (built|done|added|tested)"
+    r"|(another|separate|later|next|its own) (pr|pull request)\b(?! #\d)|will be (built|done|added|tested)"
     r"|waits? for (the issue|an issue|#\d+|\S*/issues/)"
     r"|not (yet )?(built|done|supported|implemented)( yet)?(?=[.,;)]|$)|not (built|done|there|supported|implemented) yet|still missing)", re.I)
 ISSUE = re.compile(r"#\d+|\S*/(issues|pull)/\d+\S*")
-# A platform's line says one of these: what was done there, or why nothing was.
-# "Not tested" alone isn't one; beside something that was done it is honest.
-DONE = re.compile(r"\b(test|built\b|builds?\b|tried|ran\b|runs?\b|check|verified|covered|same|unchanged|affect|appl(y|ies)\b|only\b|no change|by hand)", re.I)
-UNDONE = re.compile(r"\b(not|nothing|never|\w+n't)( yet| been| was| is)* (test|built|build|tried|ran\b|run\b|check|verified|covered)\w*", re.I)
+WORK = re.compile(r"\b(test|built\b|tried|ran\b|check|verified|pass)", re.I)
+UNDONE = re.compile(r"\b(not|nothing|never|\w+n't) (yet |been |was |is )*(tested|built|tried|run|checked|verified)\b( (yet|there|here))*", re.I)
 
 
 def lines(body):
@@ -87,7 +85,11 @@ def lines(body):
 
 
 def done(reason):
-    return DONE.search(UNDONE.sub("", ISSUE.sub("", reason)))
+    """Not only a number, "n/a" or "not tested". Whether it is true, and
+    enough, is for the review: a script can't tell."""
+    if ISSUE.search(reason) and not WORK.search(reason):
+        return False
+    return re.search(r"\w{4}", UNDONE.sub("", ISSUE.sub("", reason)))
 
 
 def says(body, label, good=lambda reason: True, promise=False):
@@ -104,6 +106,10 @@ def says(body, label, good=lambda reason: True, promise=False):
     return None
 
 
+def reaches(name, files):
+    return any(re.search(PRODUCT, file) and file.startswith(APPS[name]["code"]) for file in files)
+
+
 def problems(files, body, read=lambda path: "", merged=lambda number: []):
     """`read`: a file's text in the PR. `merged`: the files that a merged
     pull request changed, [] for anything else."""
@@ -118,14 +124,14 @@ def problems(files, body, read=lambda path: "", merged=lambda number: []):
     def already(name):
         for line in lines(body):
             match = re.match(rf"[\s*_-]*Already on {name}\s*:[*_]*\s*#(\d+)\b", line, re.I)
-            if match and any(re.search(APPS[name]["ui"], file) for file in merged(match[1])):
+            if match and reaches(name, merged(match[1])):
                 return True
         return False
 
     if says(body, "No visible change"):
         return []
     # What reaches an app is any of its code: a change may sit in its session.
-    reached = [name for name, app in APPS.items() if any(re.search(PRODUCT, file) and file.startswith(app["code"]) for file in files)]
+    reached = [name for name in APPS if reaches(name, files)]
     core_first = not reached and says(body, "Core first", promise=True)
     changed = [name for name, app in APPS.items() if touches(app["ui"])]
     own = [name for name, app in APPS.items() if touches(app["own"])]

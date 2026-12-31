@@ -27,7 +27,7 @@ Follow `AGENTS.md` → "How work flows". Steps:
    would drop the commit its review is recorded for). On conflicts in migrations
    or `D<n>` numbers, follow the collision rules. Then
    `git push -u origin HEAD`.
-7. **PR.** Run `gh pr create` with a body from `.github/pull_request_template.md`:
+7. **PR.** Run `gh pr create` with a body from `.github/PULL_REQUEST_TEMPLATE.md`:
    what changed, how it was verified, what wasn't, and the line for each
    platform. `PR_BODY="$(cat body.md)" scripts/check-both-apps.py` checks it
    before.

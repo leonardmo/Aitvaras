@@ -22,7 +22,7 @@ failed = False
 
 
 SPECS = {PHONE: "# Android\n\n## Chat\n\nText about Drafts.\n"}
-MERGED = {"704": [MAC], "693": ["core/crates/aitvaras-chat/src/lib.rs"]}
+MERGED = {"704": [MAC], "705": ["apps/android/app/src/main/kotlin/app/aitvaras/android/session/NewChat.kt"], "693": ["core/crates/aitvaras-chat/src/lib.rs"]}
 # What rule 2 asks for, so that the cases below are about rule 1 alone.
 ALL = "\nMac: built and tested\nAndroid: built and tested\nServer: not affected, app only\n"
 
@@ -106,6 +106,10 @@ expect([NO_ANDROID], [MAC, SPEC], "Maintainer allows a gap on Mac: said in chat"
 
 SESSION = "apps/android/app/src/main/kotlin/app/aitvaras/android/session/NewChat.kt"
 expect([], [MAC, SPEC, SESSION], about="Android's part outside its ui folder")
+SYM = "apps/android/app/src/main/res/drawable/sym_bolt.xml"
+expect([NO_ANDROID], [MAC, SPEC, "design/glyphs.json", SYM], about="a new symbol doesn't build it there")
+expect([], [SPEC, "design/glyphs.json", SYM], "Core first: both apps show it in one PR", "core first with a new symbol")
+expect([], [MAC, SPEC], "Already on Android: #705", "the other half was in its session code")
 expect([NO_ANDROID], [MAC, SPEC, "apps/android/app/src/test/kotlin/app/aitvaras/android/ChatTest.kt"], about="a test alone doesn't build it there")
 expect([], [SPEC], "Core first: both apps show it in the next PR", "core first in the words people use")
 expect([], [MAC, SPEC], "Maintainer allows a gap on Android: said in chat that it can come later", "a gap for later, allowed")
@@ -124,7 +128,8 @@ for no in ("tracked in #712", "see #712", "will come soon", "postponed to M2", "
     expect(WORDS[1:2], [CORE], f"Mac: tested by hand\nAndroid: {no}\nServer: the same code", f'"{no}" is no answer', "")
 for fine in ("tested, shows the notice when the CLI is missing", "tested; the Later button works", "not affected: this screen is not there on the phone",
              "built and tested; not included in the widget on purpose", "tested: a message waits for the end of the turn", "tests of #721 still pass", "verified on the emulator", "tested opening a pull request",
-             "unit tests pass, not tested on a real phone", "not affected, nothing to build"):
+             "unit tests pass, not tested on a real phone", "not affected, nothing to build",
+             "nothing changes there", "nothing to do, the code is shared", "the phone doesn't run agents", "built and tested in another PR #704"):
     expect([], [CORE], f"Mac: tested by hand\nAndroid: {fine}\nServer: the same code", f'"{fine}"', "")
 expect(["No word on Server"], [CORE], "Core first: the apps show it in one PR", "core first still names the server", "")
 expect(WORDS, [CORE, "apps/macos/AitvarasMac/Sources/AitvarasMacUI/Session/MacNotifier.swift"], "Core first: the apps come next", "core first with an app's code in it", "")
