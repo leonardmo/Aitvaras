@@ -157,7 +157,7 @@ private fun Panel(commands: Commands, chat: String, panel: CommandPanel, close: 
         is CommandPanel.Run -> commands.row(panel.id)?.let {
             // Each command has its own page: no key and no paste of one goes to another.
             key(it.id) { RunningPage(commands, it, close) }
-        } ?: Box(Modifier.fillMaxSize().background(T.Color.Surface.content()))
+        } ?: Box(Modifier.fillMaxSize().background(T.Color.Surface.content()).pointerInput(Unit) { detectTapGestures {} })
     }
 }
 
@@ -321,7 +321,11 @@ private fun TerminalText(
         follows = true
         send(input)
     }
-    val keys = remember(output) { TerminalKeys(give) }
+    val put = { text: String ->
+        // One line stays unsent until the user presses Enter.
+        if (output.takesPaste) give(TerminalInput.Paste(text)) else if (lineCount(text) > 1) askPaste(text) else give(TerminalInput.Paste(text.trim('\n', '\r')))
+    }
+    val keys = remember(output) { TerminalKeys(put, give) }
     val page = LocalTerminalFocus.current
     LaunchedEffect(view, takesKeys) {
         val shown = view ?: return@LaunchedEffect
@@ -339,9 +343,7 @@ private fun TerminalText(
             OutputLines(output, label, follows, { follows = it }, focused && takesKeys, resized) { if (takesKeys) view?.showKeyboard() }
         }
         if (takesKeys) KeyRow(keys) {
-            val text = pasted(it) ?: return@KeyRow
-            // One line stays unsent until the user presses Enter.
-            if (output.takesPaste) give(TerminalInput.Paste(text)) else if (lineCount(text) > 1) askPaste(text) else give(TerminalInput.Paste(text.trim('\n', '\r')))
+            put(pasted(it) ?: return@KeyRow)
         }
     }
 }

@@ -19,6 +19,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -118,6 +120,41 @@ class CommandsTest {
         compose.waitForIdle()
         type()
         assertEquals(listOf("r1", "r2"), remote.typedInto)
+    }
+
+    /** From the keyboard's own clipboard: no line of it runs before the user said so. */
+    @Test
+    fun linesTheKeyboardPutsInAreAPaste() {
+        commands.show(listOf(row()))
+        commands.open(row())
+        lateinit var root: View
+        compose.setContent {
+            root = LocalView.current
+            AitvarasTheme(dark = false) { Box(Modifier.size(360.dp, 740.dp)) { commands.panels["c"]?.let { TerminalPage(commands, "c", it) } } }
+        }
+        compose.waitForIdle()
+        fun find(view: View): TerminalKeyView? = view as? TerminalKeyView ?: (view as? ViewGroup)?.children?.firstNotNullOfOrNull { find(it) }
+        fun put(text: String, unfinished: Boolean = false) {
+            compose.runOnIdle {
+                val input = find(root)!!.onCreateInputConnection(EditorInfo())!!
+                if (unfinished) input.setComposingText(text, 1).also { input.finishComposingText() } else input.commitText(text, 1)
+            }
+            compose.waitForIdle()
+        }
+        for (unfinished in listOf(false, true)) {
+            put("cd site\nrm -rf build\n", unfinished)
+            compose.onNodeWithText("Paste 2 lines?").assertExists()
+            assertEquals(emptyList<TerminalInput>(), remote.typed)
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("Paste 2 lines?").assertDoesNotExist()
+        }
+        put("rm -rf build\n")
+        put("ls\r")
+        assertEquals("the line end stays out", listOf<TerminalInput>(TerminalInput.Paste("rm -rf build"), TerminalInput.Paste("ls")), remote.typed)
+        remote.typed.clear()
+        put("a\nb")
+        compose.onAllNodesWithText("Paste").onLast().performClick()
+        assertEquals(listOf<TerminalInput>(TerminalInput.Paste("a\nb")), remote.typed)
     }
 
     @Test
@@ -332,7 +369,8 @@ class CommandsTest {
     // The keyboard
 
     private val typed = mutableListOf<TerminalInput>()
-    private val keys = TerminalKeys { typed += it }
+    private val putIn = mutableListOf<String>()
+    private val keys = TerminalKeys({ putIn += it }) { typed += it }
 
     @Test
     fun theKeyboardLearnsAndSuggestsNothing() {
@@ -351,7 +389,8 @@ class CommandsTest {
         input.setComposingText("하", 1)
         input.finishComposingText()
         input.deleteSurroundingText(1, 0)
-        input.commitText("a\n", 1)
+        input.commitText("a", 1)
+        input.commitText("\n", 1)
         input.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
         input.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
         val expected = listOf(

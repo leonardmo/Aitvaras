@@ -337,6 +337,8 @@ own: beside the chat there is no room.
 - **Keyboard:** a command that just started opens it, and so does a tap on the output.
   It doesn't suggest, correct or learn anything here, since what is typed may be a
   password.
+- **Text with a line end** that the keyboard puts in at once, such as from its own
+  clipboard, is a paste and asks as one; only Enter by itself is Enter.
 - **Keys** a phone's keyboard doesn't have, in one row above it, each
   `control.touch` high: Esc, Tab, Ctrl, the four arrows, Paste. Ctrl stays on for the
   next key. In large text the row scrolls sideways. A connected keyboard works
