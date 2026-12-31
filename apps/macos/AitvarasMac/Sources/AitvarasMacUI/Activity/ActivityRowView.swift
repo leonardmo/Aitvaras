@@ -68,7 +68,7 @@ private final class OutcomeTile: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let circle = NSBezierPath(ovalIn: bounds)
         let symbol: String
-        var tint = NSColor.white
+        var tint = NSColor(AitvarasTokens.Color.Text.onAccent)
         switch outcome {
         case .succeeded:
             let stops = AitvarasTokens.Gradient.finished.stops
