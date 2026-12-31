@@ -191,7 +191,7 @@ impl Upstream {
 
     /// Whether the server is gone: ended by Aitvaras, or by itself, which
     /// only the connection knows.
-    fn has_ended(&self) -> bool {
+    pub(crate) fn has_ended(&self) -> bool {
         self.service.is_closed() || self.service.peer().is_transport_closed()
     }
 

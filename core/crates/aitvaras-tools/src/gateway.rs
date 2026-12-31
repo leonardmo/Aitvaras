@@ -571,6 +571,12 @@ impl Inner {
         let upstream = self
             .upstream(&record, &launch.context)
             .await
+            // Listed while it waits to start again, but nothing to ask the
+            // user about.
+            .and_then(|upstream| match upstream.has_ended() {
+                true => Err(UpstreamError::Closed),
+                false => Ok(upstream),
+            })
             .map_err(|error| NoEntry {
                 text: format!("The server {server:?} isn't available: {error}"),
                 servers: error.is_the_servers(),

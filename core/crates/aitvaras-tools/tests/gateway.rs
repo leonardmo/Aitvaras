@@ -4190,6 +4190,10 @@ async fn a_server_that_ends_right_after_its_start_waits() {
         assert_eq!(answer.is_error, Some(true));
         assert!(text(&answer).contains("stopped"), "{}", text(&answer));
     }
+    // Nobody is asked about a call that can't run.
+    let note = call(&agent.client, "fake__note", json!({"text": "milk"})).await;
+    assert!(text(&note).contains("stopped"), "{}", text(&note));
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
     // Its tools stay listed, also for a chat that starts only now.
     let late = s.connect(Mode::Ask).await;
     for client in [&agent.client, &late.client] {
