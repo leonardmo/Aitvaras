@@ -277,7 +277,8 @@ The one entry for everything the user wants done.
   The agent's reason and a long command look and are cut as on the Mac; **Show
   all** is a row 48 dp high below the terminal.
   **Start a subchat** opens the composer's sheet for agent, model and effort, with
-  only what this subchat can run. Like the composer's sheet it shows no usage.
+  only what this subchat can run. Its agents are always tiles, each with its
+  usage, because a new subchat is a choice between them.
   When several wait, each says "1 of 3", also those below the transcript.
   A decided card becomes one quiet line; a plan's has **Show** for its text.
 - **Activity** has no **Explain**: the phone's own log has no commands of

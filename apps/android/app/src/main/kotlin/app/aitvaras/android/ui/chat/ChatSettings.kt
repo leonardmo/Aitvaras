@@ -569,7 +569,8 @@ internal fun SettingsBody(settings: RunSettings) {
     val offered = settings.agents
     val cloud = if (offered != null) offered - ChatAgent.PI else if (restricted || LocalModels.only(settings.device?.details) && settings.agent == ChatAgent.PI) emptyList() else listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)
     val agents = cloud + listOfNotNull(ChatAgent.PI.takeIf { offered?.contains(it) ?: (browsing || LocalModels.runOn(settings.device)) })
-    val tiles = settings.accounts.tiles && !settings.onlyAgent && !restricted
+    // A subchat's card has the usage beside each agent, for which a segment has no room.
+    val tiles = !restricted && (offered != null || settings.accounts.tiles && !settings.onlyAgent)
     if (tiles) {
         // Several accounts, or a chat that runs: each says what switching to it does.
         val now = remember { Instant.now() }
