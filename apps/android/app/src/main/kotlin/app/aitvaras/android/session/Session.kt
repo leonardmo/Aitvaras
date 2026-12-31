@@ -507,7 +507,7 @@ class Session(
         }
         devicesProblem = null
         followsWaiting = main.launch {
-            launch { snapshotFlow { waitingSource }.collect(waiting::update) }
+            launch { snapshotFlow { waitingSource }.collect { waiting.update(it) } }
             // The number is a notification here, so it goes with them.
             snapshotFlow { if (notifies) waiting.view.number.toInt() else 0 }.collect(notifier::number)
         }

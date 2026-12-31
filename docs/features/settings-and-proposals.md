@@ -195,6 +195,9 @@ is tracked in #123.
 - **From any chat:** a bar in the open chat says "1 chat needs you" and opens the
   full card on top of it (`design/components/transcript-and-cards.md`, "From any
   chat").
+- **The number on the app's icon** says how many answers are waited for, the same on
+  every device, also while the user is active elsewhere
+  (`design/components/launch-and-notices.md`).
 - **On this device** (its own page only, never another device's): notifications
   on or off, and their sound. Nothing is posted for the chat the user is
   looking at. Agents can't propose turning them off.
