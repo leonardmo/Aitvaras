@@ -836,9 +836,10 @@ command comes with something they can judge.
   outside it a random word in the command's environment. Aitvaras
   ends only what is provably the command's: an app the command opened stays,
   as do servers of `run_with_ports`, which end as described there. Known
-  gaps: on macOS after a crash of Aitvaras, and a program outside the sandbox
-  that leaves the group and drops the word from its environment; and on Linux
-  outside the sandbox.
+  gaps: on macOS after a crash of Aitvaras, and outside the sandbox a program
+  that left the group and either dropped the word from its environment or is
+  one of Apple's, whose environment macOS doesn't show, started by a program
+  that isn't and that is gone; and on Linux outside the sandbox.
 - **Other programs stay private (macOS).** A sandboxed process reads
   arguments, environment, folder and open files only of processes in its own
   sandbox, not of the user's other programs or another launch. It still sees

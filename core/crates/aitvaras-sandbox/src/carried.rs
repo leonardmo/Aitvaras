@@ -7,13 +7,15 @@
 //! the environment of every program but Apple's own; those it holds the
 //! command responsible for, as long as that lives.
 //!
-//! Two kinds of processes are left alone:
+//! These processes are left alone:
 //!
 //! - An app the command opened (`open`): macOS starts it, but with the
 //!   command's environment. It is the user's from then on, with everything it
 //!   starts. It is in a coalition of its own, which no program can leave.
 //! - A program that took the word out of its environment and left the group.
 //!   Nothing says whose it is.
+//! - One of Apple's that left the group, started by a program that isn't
+//!   Apple's and that is gone. The word is there, but macOS doesn't show it.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_int;
