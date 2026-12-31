@@ -946,7 +946,14 @@ pub(crate) fn is_secret_part(part: &str) -> bool {
 
 /// Whether reading `path` shows a password or a key.
 fn reveals(given: &str, folder: Option<&str>) -> bool {
-    let path = resolved(given, folder).to_lowercase();
+    // `{}` alone is what another program lists, which has its own rules. In a
+    // folder it is any file there.
+    let given = match given.strip_prefix("{}") {
+        Some("") => return false,
+        Some(rest) => rest.split_once('/').map_or(given, |(_, below)| below),
+        None => given,
+    };
+    let path = resolved(given, folder).replace("{}", "*").to_lowercase();
     // A whole disk or the memory has every file in it.
     if is_disk(&path, None)
         || behind_link(given).is_some_and(|path| is_disk(&path, None))
@@ -961,30 +968,75 @@ fn reveals(given: &str, folder: Option<&str>) -> bool {
     }
     let mut above = String::new();
     let mut in_ssh = false;
-    // `{}` is what `find` found, which has its own rules.
-    for part in (path.split('/')).filter(|part| !matches!(*part, "" | "{}")) {
-        // Everything in `.ssh` but what holds no key.
+    for part in path.split('/').filter(|part| !part.is_empty()) {
+        // Everything in `.ssh` and among the private keys but what holds none.
         if in_ssh
             && !(part.starts_with("known_hosts") || part == "config" || part == "authorized_keys")
             && !part.ends_with(".pub")
+            && !part.ends_with(".crt")
         {
             return true;
         }
-        if part.contains(['*', '?', '[', '{']) {
+        // `${F}` is no pattern. `${F%.pub}` can be anything.
+        let pattern = without_names(part);
+        if pattern.contains(['*', '?', '[', '{']) {
             // Any file of a folder that has some, or a name that fits one.
             let all = part.chars().all(|c| c == '*');
             let may = SECRET_NAMES.iter().any(|name| fits(part, name));
-            if part.contains(['[', '{']) || (may && (!all || holds_secrets(&above))) {
+            if pattern.contains(['[', '{']) || (may && (!all || holds_secrets(&above))) {
                 return true;
             }
         } else if is_secret_part(part) {
             return true;
         }
-        in_ssh = part == ".ssh";
         above.push('/');
         above.push_str(part);
+        in_ssh = part == ".ssh"
+            // `.s*`
+            || is_hidden_ssh(part)
+            || above == "/etc/ssl/private";
     }
     false
+}
+
+/// `part` without the braces of `${name}` and `${name[0]}`.
+fn without_names(part: &str) -> String {
+    let mut out = String::with_capacity(part.len());
+    let mut rest = part;
+    while let Some(at) = rest.find("${") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 2..];
+        let end = rest.find('}').unwrap_or(rest.len());
+        let name = rest[..end].split('[').next().unwrap_or_default();
+        if name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "_@*".contains(c))
+        {
+            out.push('$');
+            out.push_str(name.trim_matches('*'));
+            rest = rest.get(end + 1..).unwrap_or_default();
+        } else {
+            out.push_str("${");
+        }
+    }
+    out + rest
+}
+
+/// Whether everything in a folder may be a key.
+pub(crate) fn is_key_folder(path: &str) -> bool {
+    path.contains("/.ssh")
+        || path.contains("/.gnupg")
+        || path.starts_with("/etc/ssl/private")
+        || is_certificates(path)
+}
+
+/// Where the keys of a web server's certificates are, one folder per name.
+fn is_certificates(path: &str) -> bool {
+    path.strip_prefix("/etc/letsencrypt/").is_some_and(|rest| {
+        ["live", "archive", "accounts", "keys"]
+            .iter()
+            .any(|folder| rest.starts_with(folder))
+    })
 }
 
 /// Folders with passwords or keys somewhere in them, themselves ordinary.
@@ -1005,6 +1057,7 @@ fn holds_secrets(folder: &str) -> bool {
             | "/var"
             | "/var/lib"
     ) || folder.ends_with("/.ssh")
+        || is_certificates(folder)
         || folder
             .strip_prefix("/home/")
             .is_some_and(|rest| !rest.contains('/'))
@@ -1542,6 +1595,11 @@ fn is_device(path: &str, folder: &str) -> bool {
             || behind_link(path).is_some_and(|path| device(&path, false)))
 }
 
+/// `.s*`
+fn is_hidden_ssh(part: &str) -> bool {
+    part.starts_with(".s") && part.contains('*') && fits(part, ".ssh")
+}
+
 /// The secrets no program but the system's own has to touch, the folders of
 /// them included.
 fn is_system_secret(path: &str) -> bool {
@@ -1553,6 +1611,7 @@ fn is_system_secret(path: &str) -> bool {
         || (path.contains("/.ssh/") && reveals(path, None))
         || (name.starts_with("ssh_host_") && name.ends_with("_key"))
         || path.contains("/.gnupg")
+        || path.split('/').any(is_hidden_ssh)
 }
 
 // MARK: What always asks
@@ -1712,7 +1771,10 @@ pub(crate) const SECURITY_FILES: &[&str] = &[
 
 pub(crate) fn is_security_file(path: &str, folder: Option<&str>) -> bool {
     let path = resolved(path, folder);
-    SECURITY_FILES.iter().any(|file| path.contains(file)) || may_be(&path, SECURITY_FILES)
+    let keys = path.rsplit_once("/.ssh/");
+    SECURITY_FILES.iter().any(|file| path.contains(file))
+        || may_be(&path, SECURITY_FILES)
+        || keys.is_some_and(|(_, name)| fits(name, "authorized_keys"))
 }
 
 const SECURITY_SERVICES: &[&str] = &[
@@ -2312,28 +2374,14 @@ pub(crate) fn holds(folder: &str, files: &[&str]) -> bool {
     files.iter().any(below)
 }
 
-/// Whether `{ssh,pam.d}` can stand for `name`. One that goes on after a `/`
-/// can be anything.
-fn in_braces(part: &str, name: &str) -> bool {
-    let Some((before, rest)) = part.split_once('{') else {
-        return false;
-    };
-    match rest.split_once('}') {
-        Some((names, after)) if !rest.contains('{') => names
-            .split(',')
-            .any(|one| fits(&format!("{before}{one}{after}"), name)),
-        _ => true,
-    }
-}
-
 /// Whether a pattern can stand for one of `files`, or a folder above it.
 pub(crate) fn may_be(pattern: &str, files: &[&str]) -> bool {
     pattern.starts_with('/')
-        && pattern.contains(['*', '?', '[', '{'])
+        && pattern.contains(['*', '?', '['])
         && files.iter().any(|file| {
             pattern.split('/').zip(file.split('/')).all(|(part, name)| {
                 let hidden = name.starts_with('.') && !part.starts_with('.');
-                part.contains('[') || in_braces(part, name) || !hidden && fits(part, name)
+                part.contains('[') || !hidden && fits(part, name)
             })
         })
 }

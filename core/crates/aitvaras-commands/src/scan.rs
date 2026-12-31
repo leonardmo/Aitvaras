@@ -305,6 +305,13 @@ impl<'a> Scan<'a> {
                 self.command(&words);
             }
             "variable_assignment" | "for_statement" => self.variable(node, source),
+            "function_definition" => {
+                if let (Some(name), Some(server)) =
+                    (node.child_by_field_name("name"), &mut self.server)
+                {
+                    server.apart.function(text(name, source));
+                }
+            }
             // `read f <<< /etc/x`.
             "herestring_redirect" => {
                 let given = self.herestring(node, source);

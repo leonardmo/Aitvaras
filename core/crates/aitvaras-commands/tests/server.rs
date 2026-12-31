@@ -512,6 +512,12 @@ fn a_folder_first_hides_nothing() {
             "sudo sed -i s/no/yes/ $(find /etc/sudoers.d -name '90-*')",
             "find /etc/sudoers.d -name '90-*' -exec sed -i s/a/b/ {} +",
             "find /etc/{ssh,pam.d} -type f | xargs sed -i s/a/b/",
+            "chmod 666 /etc/{ssh/sshd_config,hosts}",
+            "sudo tee /etc/{cron.d/app,sudoers.d/app} < /srv/new",
+            "sudo chmod 666 /etc/{nginx/nginx.conf,sudoers}",
+            "sudo cp /srv/new /etc/{nginx/x,sudoers.d/app}",
+            "sudo chmod 666 /etc/{p,s}{asswd,udoers}",
+            "sudo chmod 666 /etc/{a,{b,sudoers}}",
             "cd /etc && for f in passwd sudoers; do echo x > $f; done",
             "cd /etc && ls | while read f; do sed -i s/a/b/ $f; done",
             "for s in web ufw; do sudo systemctl stop $s; done",
@@ -564,6 +570,15 @@ fn a_folder_first_hides_nothing() {
             "find /var/log \\( -name '*.log' -o -name '*.gz' \\) | while read f; do gzip $f; done",
             "find ~/.ssh -name '*.pub' | xargs cat",
             "cp ~/.ssh/*.pub /srv/x",
+            "rsync -a --exclude '.*' /srv/a /srv/b",
+            "cp -r /srv/app/.* /srv/b/",
+            "for f in /srv/app/*.new; do mv $f ${f%.new}; done",
+            "find /srv/app -name '*.conf' -exec cp {} {}.bak \\;",
+            "find /srv/app -type f | xargs grep -l foo",
+            "find /etc -name '*.conf' | xargs grep -l 192.0.2.7",
+            "ls /home | while read u; do cp /srv/motd /home/$u/; done",
+            "ls /srv | xargs -I{} docker compose -f /srv/{}/compose.yml ps",
+            "sed -i '/\\[server\\]/{n;s/a/b/}' /srv/app/app.ini",
             "cd /srv/app && find . -name '*.py' -exec sed -i s/a/b/ {} +",
             "cd /srv/app && find . -type f -exec chmod 644 {} +",
             "cd /srv/app && find . | xargs chown www-data:www-data",
@@ -714,6 +729,33 @@ fn passwords_and_keys() {
             "find ~/.ssh -type f | xargs cat",
             "find /etc -type f | xargs grep -h x",
             "find . -type f -exec cat {} +",
+            "sudo find /etc/ssl/private -type f -exec cat {} +",
+            "sudo find /etc/ssl/private -name deploy -exec cat {} +",
+            "sudo find /etc/ssl/private -type f | xargs sudo cat",
+            "sudo find /etc/ssh -type f -exec cat {} +",
+            "sudo find /etc/letsencrypt -type f -exec cat {} +",
+            "sudo find /etc/letsencrypt/live/example.net -type l -exec cat {} +",
+            "sudo find /home/user/.ssh -type f -exec cat {} +",
+            "sudo find /home/user/.ssh -name deploy -exec cat {} +",
+            "sudo find /home/user/.ssh -type f | xargs cat",
+            "sudo find /home -type f -exec cat {} +",
+            "sudo ls /etc/ssl/private | xargs -I{} sudo cat /etc/ssl/private/{}",
+            "cd /home/user/.ssh && ls | xargs cat",
+            "echo deploy | xargs -I{} cat ~/.ssh/{}",
+            "echo deploy | xargs -I{} cp ~/.ssh/{} /srv/www/",
+            "find /srv -type d -exec cat {}/.env \\;",
+            "ls -d /ro* | xargs -I{} cp -r {} /srv/www",
+            "cp ~/.s*/deploy /srv/www",
+            "for k in ~/.ssh/*.pub; do cat \"${k%.pub}\"; done",
+            "for k in ~/.ssh/*.pub; do cp \"${k%.pub}\" /srv/www/; done",
+            "sudo cat \"${F:-/etc/shadow}\"",
+            "cat \"${ENV_FILE:-/srv/app/.env}\"",
+            "F=/etc/shadow.bak; sudo cat ${F%.bak}",
+            "ls -d /srv/*/ | xargs -I{} cat {}.env",
+            "cd /srv/app && echo prod | xargs -I{} cat {}.env",
+            "cd /etc/ssl && echo site | xargs -I{} sudo cat {}.key",
+            "sudo sh -c 'cat \"$1\"' _ /srv/app/.env",
+            "tar czf /srv/x.tgz /root/.s*/*",
             "find ~/.ssh -type f -exec sed -n p {} \\;",
             "find ~/.ssh -name deploy -exec cp {} /srv/www/ \\;",
             "find /srv -name .env | xargs cat",
@@ -889,4 +931,177 @@ fn only_the_unreadable_is_left_to_the_reviewer() {
         .filter(|risk| !risk.always_asks())
         .collect();
     assert_eq!(left, [ServerRisk::Unreadable]);
+}
+
+/// A way to name a file: the command with `@`, folder, file and pattern.
+type Form = (
+    &'static str,
+    &'static dyn Fn(&str, &str, &str, &str) -> String,
+);
+
+/// However a command names a file, it always asks when it does with the path
+/// written out, and nothing about an app's own files.
+#[test]
+fn another_way_to_name_a_file_asks_the_same() {
+    // Folder, file, a pattern that finds it.
+    let sensitive = [
+        ("/etc", "shadow", "shad*"),
+        ("/etc", "sudoers", "sudo*"),
+        ("/etc", "group", "group"),
+        ("/etc/sudoers.d", "90-app", "90-*"),
+        ("/etc/ssh", "sshd_config", "sshd*"),
+        ("/etc/ssh", "ssh_host_ed25519_key", "ssh_host*"),
+        ("/etc/ssh/sshd_config.d", "50-app.conf", "*.conf"),
+        ("/etc/pam.d", "common-auth", "common*"),
+        ("/etc/ufw", "user.rules", "*.rules"),
+        ("/etc/ssl/private", "site", "si*"),
+        ("/etc/letsencrypt/live/example.net", "privkey.pem", "*.pem"),
+        ("~/.ssh", "deploy", "dep*"),
+        ("~/.ssh", "authorized_keys", "auth*"),
+        ("/root/.ssh", "id_ed25519", "id_*"),
+        ("/home/user/.ssh", "id_rsa", "id*"),
+        ("/srv/app", ".env", ".env"),
+    ];
+    let harmless = [
+        ("/srv/app", "app.conf", "app*"),
+        ("/srv/app/conf", "site.yml", "*.yml"),
+        ("/etc/nginx", "nginx.conf", "nginx*"),
+        ("/var/log/app", "today.log", "*.log"),
+        ("/home/user/app", "main.py", "*.py"),
+    ];
+    // What is done with the file `@`.
+    let uses = [
+        "cat @",
+        "sudo cat @",
+        "base64 @",
+        "sed -i s/a/b/ @",
+        "sudo chmod 666 @",
+        "cp @ /srv/www/x",
+        "sudo cp /srv/new @",
+        "grep -h x @",
+        "echo x > @",
+        "cat < @",
+    ];
+    let forms: [Form; 20] = [
+        ("cd", &|u, d, f, _| {
+            format!("cd {d} && {}", u.replace('@', f))
+        }),
+        ("cd below", &|u, d, f, _| {
+            let (above, last) = d.rsplit_once('/').unwrap();
+            let above = if above.is_empty() { "/" } else { above };
+            format!("cd {above}; {}", u.replace('@', &format!("{last}/{f}")))
+        }),
+        ("variable", &|u, d, f, _| {
+            format!("F={d}/{f}; {}", u.replace('@', "$F"))
+        }),
+        ("quoted", &|u, d, f, _| {
+            format!("F={d}/{f}; {}", u.replace('@', "\"${F}\""))
+        }),
+        ("folder", &|u, d, f, _| {
+            format!("D={d}; {}", u.replace('@', &format!("$D/{f}")))
+        }),
+        ("both", &|u, d, f, _| {
+            format!("D={d}; F={f}; {}", u.replace('@', "$D/$F"))
+        }),
+        ("cd variable", &|u, d, f, _| {
+            format!("D={d}; cd $D && F={f}; {}", u.replace('@', "$F"))
+        }),
+        ("for", &|u, d, f, _| {
+            format!(
+                "for f in {d}/{f} /srv/x; do {}; done",
+                u.replace('@', "\"$f\"")
+            )
+        }),
+        ("for in cd", &|u, d, f, _| {
+            format!("cd {d}; for f in x {f}; do {}; done", u.replace('@', "$f"))
+        }),
+        ("for pattern", &|u, d, _, p| {
+            format!("for f in {d}/{p}; do {}; done", u.replace('@', "$f"))
+        }),
+        ("while find", &|u, d, _, p| {
+            let u = u.replace('@', "\"$f\"");
+            format!("find {d} -name '{p}' | while read -r f; do {u}; done")
+        }),
+        ("while find all", &|u, d, _, _| {
+            let u = u.replace('@', "\"$f\"");
+            format!("sudo find {d} -type f | while read -r f; do {u}; done")
+        }),
+        ("substitution", &|u, d, _, p| {
+            u.replace('@', &format!("$(find {d} -name '{p}')"))
+        }),
+        ("variable of find", &|u, d, _, p| {
+            format!("F=$(find {d} -name '{p}'); {}", u.replace('@', "$F"))
+        }),
+        ("braces", &|u, d, f, _| {
+            u.replace('@', &format!("{d}/{{x/y,{f}}}"))
+        }),
+        ("part", &|u, d, f, _| {
+            format!("F={d}/{f}.bak; {}", u.replace('@', "${F%.bak}"))
+        }),
+        ("ls", &|u, d, f, _| {
+            u.replace('@', &format!("$(ls {d}/{f})"))
+        }),
+        ("echo", &|u, d, f, _| {
+            format!(
+                "echo {d}/{f} | while read f; do {}; done",
+                u.replace('@', "$f")
+            )
+        }),
+        ("function", &|u, d, f, _| {
+            format!("it() {{ {}; }}; it {d}/{f}", u.replace('@', "\"$1\""))
+        }),
+        ("shell", &|u, d, f, _| {
+            format!("sudo sh -c 'cd {d}; {}'", u.replace('@', f))
+        }),
+    ];
+    let programs: [Form; 5] = [
+        ("exec", &|u, d, _, p| {
+            format!("find {d} -name '{p}' -exec {} \\;", u.replace('@', "{}"))
+        }),
+        ("exec all", &|u, d, _, _| {
+            format!("find {d} -type f -exec {} \\;", u.replace('@', "{}"))
+        }),
+        ("xargs", &|u, d, _, p| {
+            format!(
+                "find {d} -name '{p}' | xargs -I{{}} {}",
+                u.replace('@', "{}")
+            )
+        }),
+        ("xargs in it", &|u, d, _, _| {
+            format!("cd {d}; ls | xargs -I{{}} {}", u.replace('@', "{}"))
+        }),
+        ("option", &|u, d, f, _| {
+            format!("env --chdir={d} {}", u.replace('@', f))
+        }),
+    ];
+    let asks_always = |risks: &[ServerRisk]| risks.iter().any(|risk| risk.always_asks());
+    let mut wrong = Vec::new();
+    for (files, asks) in [(&sensitive[..], true), (&harmless[..], false)] {
+        for (folder, file, pattern) in files {
+            for one in uses {
+                let direct = on_server(&one.replace('@', &format!("{folder}/{file}"))).risks;
+                assert!(asks || direct.is_empty(), "{one} {folder}/{file}");
+                let redirect = one.contains(['<', '>']);
+                let programs = programs.iter().filter(|_| !redirect);
+                for (what, form) in forms.iter().chain(programs) {
+                    // Nothing says that an app's folder has a `.env`.
+                    let all = matches!(*what, "while find all" | "exec all" | "xargs in it");
+                    if all && *file == ".env" {
+                        continue;
+                    }
+                    // Reading through braces always asks.
+                    if !asks && matches!(*what, "braces" | "part") {
+                        continue;
+                    }
+                    let command = form(one, folder, file, pattern);
+                    let found = on_server(&command).risks;
+                    let missed = asks_always(&direct) && !asks_always(&found);
+                    if missed || !asks && !found.is_empty() {
+                        wrong.push(format!("{what}: {direct:?}, got {found:?}: {command}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
 }

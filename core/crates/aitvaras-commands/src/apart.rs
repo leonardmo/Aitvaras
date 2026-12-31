@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use crate::ServerRisk;
 use crate::scan::Scan;
 use crate::server::{
-    HOME, MAX_FOLDERS, SECURITY_FILES, SYSTEM_SECRETS, fits, holds, is_secret_part,
+    HOME, MAX_FOLDERS, SECURITY_FILES, SYSTEM_SECRETS, fits, holds, is_key_folder, is_secret_part,
     is_security_file, may_be, resolved,
 };
 use crate::words::Word;
@@ -20,7 +20,7 @@ const MAX_ARGS: usize = 20_000;
 const MAX_TRIED: usize = 60_000;
 const MAX_VARIABLES: usize = 64;
 /// Values tried for one argument with variables.
-const MAX_VALUES: usize = 16;
+const MAX_VALUES: usize = 128;
 
 /// One program with its arguments, or a file it reads or writes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -52,12 +52,16 @@ pub(crate) struct Apart {
     lists: Vec<Lists>,
     /// The words after an `xargs`: those programs get more than they say.
     xargs: HashSet<String>,
+    /// The names of its own functions.
+    functions: HashSet<String>,
     /// A `read` puts something into variables.
     reads: bool,
     uses: Vec<Use>,
     seen: HashSet<Use>,
     args: usize,
     too_much: bool,
+    /// Something had more values than were tried.
+    cut: std::cell::Cell<bool>,
 }
 
 impl Apart {
@@ -69,6 +73,39 @@ impl Apart {
         {
             self.folders.push(to.to_owned());
             self.too_much |= self.folders.len() > MAX_FOLDERS;
+        }
+    }
+
+    pub(crate) fn function(&mut self, name: &str) {
+        self.functions.insert(name.to_owned());
+    }
+
+    /// What its functions and `sh -c` get is `$1` and so on in them.
+    fn arguments(&mut self) {
+        let mut given = Vec::new();
+        for one in &self.uses {
+            let Use::Program(name, texts) = one else {
+                continue;
+            };
+            let args = if self.functions.contains(name) {
+                &texts[..]
+            } else if crate::scan::is_shell(name)
+                && let Some(code) = texts.iter().position(|arg| {
+                    arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c')
+                })
+            {
+                // After the code comes `$0`.
+                texts.get(code + 3..).unwrap_or_default()
+            } else {
+                continue;
+            };
+            for (at, arg) in args.iter().enumerate().take(MAX_VARIABLES) {
+                given.push(((at + 1).to_string(), arg.clone()));
+                given.push(("@".to_owned(), arg.clone()));
+            }
+        }
+        for (name, value) in given {
+            self.variable(&name, &value);
         }
     }
 
@@ -163,23 +200,29 @@ impl Apart {
         }
     }
 
-    /// What `text` can be with the variables of the command, itself left out.
+    /// What `text` can be with the variables of the command and its braces
+    /// (`{a,b}`), itself left out.
     fn values(&self, text: &str) -> Vec<String> {
         let mut values = vec![text.to_owned()];
         // A variable's value may have another in it.
         let mut at = 0;
-        while at < values.len() && values[at].contains('$') {
-            for (name, value) in &self.variables {
-                let now = values[at].clone();
-                let with = put_in(&now, name, value);
-                if with != now && with.len() < 4096 && !values.contains(&with) {
+        while at < values.len() {
+            let now = values[at].clone();
+            at += 1;
+            let mut more = braces(&now);
+            if now.contains('$') {
+                let with = |(name, value): &(String, String)| put_in(&now, name, value);
+                more.extend(self.variables.iter().map(with));
+            }
+            for with in more {
+                if with.len() < 4096 && !values.contains(&with) {
                     if values.len() > MAX_VALUES {
+                        self.cut.set(true);
                         return values.split_off(1);
                     }
                     values.push(with);
                 }
             }
-            at += 1;
         }
         values.split_off(1)
     }
@@ -236,16 +279,51 @@ impl Apart {
     }
 }
 
+/// The words the shell makes of the innermost first `{a,b}`.
+fn braces(text: &str) -> Vec<String> {
+    let mut open = None;
+    for (at, c) in text.char_indices() {
+        match c {
+            '{' if !text[..at].ends_with('$') => open = Some(at),
+            '{' => open = None,
+            '}' => {
+                if let Some(from) = open.take()
+                    && text[from..at].contains(',')
+                {
+                    return (text[from + 1..at].split(','))
+                        .map(|one| format!("{}{one}{}", &text[..from], &text[at + 1..]))
+                        .collect();
+                }
+            }
+            _ => {}
+        }
+    }
+    Vec::new()
+}
+
 /// `text` with `$name` and `${name}` replaced.
 fn put_in(text: &str, name: &str, value: &str) -> String {
     let mut text = text.replace(&format!("${{{name}}}"), value);
-    // One of a list: `${F[0]}`.
-    let list = format!("${{{name}[");
-    if let Some(at) = text.find(&list)
-        && let Some(end) = text[at..].find(']')
-        && text[at + end..].starts_with("]}")
-    {
-        text.replace_range(at..at + end + 2, value);
+    // One of a list (`${F[0]}`), or a part of it (`${F%.bak}`).
+    let start = format!("${{{name}");
+    let mut from = 0;
+    while let Some(at) = text[from..].find(&start).map(|at| at + from) {
+        let rest = &text[at + start.len()..];
+        let Some(end) = rest
+            .find('}')
+            .filter(|_| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+        else {
+            from = at + start.len();
+            continue;
+        };
+        let suffix = rest[..end].trim_start_matches('%');
+        let value = if rest.starts_with('%') {
+            value.strip_suffix(suffix).unwrap_or(value)
+        } else {
+            value
+        };
+        text.replace_range(at..at + start.len() + end + 1, value);
+        from = at + value.len();
     }
     let sign = format!("${name}");
     let mut out = String::with_capacity(text.len());
@@ -366,6 +444,7 @@ impl Scan<'_> {
             return;
         };
         let mut apart = std::mem::take(&mut server.apart);
+        apart.arguments();
         let starts = apart.starts();
         let mut tried = 0;
         let mut lists = std::mem::take(&mut apart.lists);
@@ -393,7 +472,7 @@ impl Scan<'_> {
         for one in std::mem::take(&mut apart.uses) {
             tried += match &one {
                 Use::Program(_, texts) => (texts.len() + 1) * (starts.len() + 1),
-                Use::Reads(file) | Use::Writes(file) if file.contains('$') => {
+                Use::Reads(file) | Use::Writes(file) if file.contains(['$', '{']) => {
                     (starts.len() + 1) * MAX_VALUES
                 }
                 _ => starts.len() + 1,
@@ -436,7 +515,7 @@ impl Scan<'_> {
                 }
             }
         }
-        if apart.too_much {
+        if apart.too_much || apart.cut.get() {
             self.risk(ServerRisk::Unreadable);
         }
     }
@@ -539,11 +618,16 @@ impl Scan<'_> {
                 files.extend(lists.roots.iter().cloned());
             }
             // In a folder that is protected itself, by the whole path.
-            for root in &lists.roots {
-                let protected = is_security_file(root, None)
-                    || SYSTEM_SECRETS.iter().any(|secret| root.contains(secret));
+            for root in lists.roots.iter().filter(|root| root.starts_with('/')) {
+                let protected = is_security_file(root, None) || is_key_folder(root);
+                let root = root.trim_end_matches('/');
+                if lists.names.is_empty() && (lists.deep || protected) {
+                    files.push(format!("{root}/*"));
+                    if root.ends_with("/.ssh") {
+                        files.push(format!("{root}/authorized_keys"));
+                    }
+                }
                 if protected {
-                    let root = root.trim_end_matches('/');
                     files.extend(lists.names.iter().map(|name| format!("{root}/{name}")));
                 }
             }
