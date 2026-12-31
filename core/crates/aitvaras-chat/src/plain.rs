@@ -3,8 +3,8 @@
 //! JSON.
 
 use aitvaras_model::{
-    is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts, is_web_search,
-    repository_tool,
+    is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts,
+    is_run_with_ports, is_running_servers, is_web_search, repository_tool,
 };
 use serde_json::Value;
 
@@ -46,6 +46,24 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
             "Ran a command with other hosts",
         ],
         &["command"],
+    ),
+    (
+        &["run_with_ports"],
+        [
+            "Run a command with ports",
+            "Running a command with ports",
+            "Ran a command with ports",
+        ],
+        &["command"],
+    ),
+    (
+        &["running_servers"],
+        [
+            "Check its servers",
+            "Checking its servers",
+            "Checked its servers",
+        ],
+        &[],
     ),
     (
         &[aitvaras_model::GITHUB_TOOL],
@@ -132,6 +150,10 @@ fn words(
         "websearch".to_owned()
     } else if is_run_with_hosts(tool) {
         "run_with_hosts".to_owned()
+    } else if is_run_with_ports(tool) {
+        "run_with_ports".to_owned()
+    } else if is_running_servers(tool) {
+        "running_servers".to_owned()
     } else if let Some(own) = repository_tool(tool) {
         own.to_owned()
     } else {

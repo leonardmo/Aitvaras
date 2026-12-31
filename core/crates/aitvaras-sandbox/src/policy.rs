@@ -24,6 +24,15 @@ pub enum Network {
     Serve { port: u16 },
 }
 
+/// A TCP port of this device that a sandboxed command may use besides its
+/// [`Network`] ([`crate::ports`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalPort {
+    pub port: u16,
+    /// It may listen there, too; else it only connects.
+    pub serve: bool,
+}
+
 /// Files and network for one sandboxed process and everything it starts.
 /// Everything not listed here is denied, except reading, which is allowed
 /// everywhere outside [`Policy::deny_read`]. No Unix socket is ever
@@ -91,6 +100,14 @@ pub struct Policy {
     #[serde(default)]
     pub on_the_way: Vec<PathBuf>,
     pub network: Network,
+    /// macOS only: elsewhere [`crate::wrap`] refuses them.
+    #[serde(default)]
+    pub ports: Vec<LocalPort>,
+    /// macOS only, like the ports: a random word, by which
+    /// [`crate::spawn::is_marked`] finds what runs in this sandbox. Letters
+    /// and digits.
+    #[serde(default)]
+    pub mark: Option<String>,
     /// It may compute on the GPU (macOS: Metal). It never opens a window.
     #[serde(default)]
     pub gpu: bool,
@@ -162,6 +179,8 @@ impl Policy {
             locked: Vec::new(),
             on_the_way: Vec::new(),
             network: Network::Off,
+            ports: Vec::new(),
+            mark: None,
             gpu: false,
         }
     }

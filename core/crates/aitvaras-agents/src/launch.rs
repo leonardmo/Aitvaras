@@ -471,6 +471,9 @@ pub const RUN_OUTSIDE_TOOL: &str = "run_outside_sandbox";
 /// reach (D31).
 pub const RUN_WITH_HOSTS_TOOL: &str = aitvaras_model::RUN_WITH_HOSTS_TOOL;
 
+/// The gateway's tool that runs one command with ports of this device (D31).
+pub const RUN_WITH_PORTS_TOOL: &str = aitvaras_model::RUN_WITH_PORTS_TOOL;
+
 /// The gateway's one-turn chat label tool.
 pub const SET_CHAT_TITLE_TOOL: &str = "aitvaras_set_title";
 
