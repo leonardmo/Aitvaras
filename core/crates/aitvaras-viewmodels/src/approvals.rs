@@ -87,7 +87,7 @@ pub struct ApprovalCardView {
     pub hosts: Vec<String>,
     /// It asks for one shell command, whatever its title says, so the card
     /// shows and explains it as one (D30). From the policy's name, too.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub command: bool,
     /// For a post on GitHub or a push: shown in place of `detail`, with
