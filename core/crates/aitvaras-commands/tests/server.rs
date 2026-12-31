@@ -526,6 +526,8 @@ fn a_folder_first_hides_nothing() {
             "stop() { sudo systemctl stop \"${1:?}\"; }; stop ufw",
             "for u in ssh.service ufw.service; do sudo systemctl stop ${u%.*}; done",
             "S=ssh; systemctl stop ${S:-nginx}",
+            "S=\"ufw nginx\"; for s in $S; do sudo systemctl stop $s; done",
+            "sudo chmod 666 /etc/s[s]h/sshd_config",
             "systemctl stop ${S:-ssh}",
             "echo sudoers | xargs -I{} sudo chmod 666 /etc/{}",
             "cd /etc && for f in passwd sudoers; do echo x > $f; done",
@@ -933,6 +935,23 @@ fn what_cant_be_read() {
     let folders: String = (0..32).map(|n| format!("cd /a{n}; ")).collect();
     let places = folders.clone();
     let folders = format!("{folders}docker run -i {}", "sh ".repeat(4000));
+    let open = format!(
+        "{}{}cp '{}{}' /srv; docker restart web",
+        "F=a;".repeat(121),
+        (0..6).map(|n| format!("V{n}=b;")).collect::<String>(),
+        "${F ".repeat(700),
+        (0..6).map(|n| format!("$V{n} ")).collect::<String>(),
+    );
+    on_server(&open);
+    let values = format!(
+        "{}cp '{}' /srv",
+        "F=a;".repeat(120),
+        "$F ${F} ".repeat(1500)
+    );
+    on_server(&values);
+    // Too many braces to write out can't be read.
+    let braces = format!("sudo cp /etc/{}{{shadow,x}} /srv/www/", "{,}".repeat(70));
+    assert!(!on_server(&braces).risks.is_empty());
     let nested = format!("F={}{}", "(".repeat(8000), ")".repeat(8000));
     on_server(&nested);
     let more: String = (0..40).map(|n| format!("cd /a{n}; ")).collect();
@@ -1197,6 +1216,13 @@ fn everyday_work_in_any_folder_stays_quiet() {
         "TS=$(date +%s); cp /srv/app/app.conf /srv/app/app.conf.${TS:-x}",
         "for f in /srv/app/*.new; do mv \"$f\" \"${f%.new}\"; done",
         "sudo systemctl restart \"${APP:-web}\"",
+        "docker logs web 2>&1 | grep -E ' [0-9]{3} ' > /srv/x",
+        "jq '.items[] | {name: .name}' /srv/a.json > /srv/b.json",
+        "jq '.items[]' /srv/a.json > /srv/b.json",
+        "curl -s http://localhost/x | jq '.[] | {n: .name}' > /srv/b.json",
+        "yq -i '.services[] |= . + {restart: \"always\"}' /srv/compose.yml",
+        "git -C /srv/app commit -m 'Fix {a} and [b]'",
+        "curl -s -X POST -d '{\"tags\":[\"a\"]}' http://localhost:8080/x",
         "find /srv/app -name '*.php' -print0 | xargs -0 sed -i 's/a/b/g'",
     ];
     let mut wrong = Vec::new();

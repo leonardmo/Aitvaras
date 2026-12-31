@@ -2425,15 +2425,44 @@ pub(crate) fn holds(folder: &str, files: &[&str]) -> bool {
     files.iter().any(below)
 }
 
+/// `[ab]` stands for one letter, as `?` does. `[]` is only text.
+fn without_brackets(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut rest = pattern;
+    while let Some(at) = rest.find('[') {
+        out.push_str(&rest[..at]);
+        // A `]` that comes first is one of the letters.
+        let first = rest[at + 1..].chars().next().map_or(1, char::len_utf8);
+        let end = rest
+            .get(at + 1 + first..)
+            .and_then(|after| after.find(']').map(|end| at + 1 + first + end));
+        match end.filter(|end| !rest[at..*end].contains('/')) {
+            Some(end) => {
+                out.push('?');
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('[');
+                rest = &rest[at + 1..];
+            }
+        }
+    }
+    out + rest
+}
+
 /// Whether a pattern can stand for one of `files`, or a folder above it.
 pub(crate) fn may_be(pattern: &str, files: &[&str]) -> bool {
-    let pattern = &pattern.replace("{}", "*");
+    // A program for `jq`, JSON or a message is only text.
+    if pattern.contains(|c: char| c.is_whitespace() || c == '"') {
+        return false;
+    }
+    let pattern = &without_brackets(&pattern.replace("{}", "*"));
     pattern.starts_with('/')
-        && pattern.contains(['*', '?', '['])
+        && pattern.contains(['*', '?'])
         && files.iter().any(|file| {
             pattern.split('/').zip(file.split('/')).all(|(part, name)| {
                 let hidden = name.starts_with('.') && !part.starts_with('.');
-                part.contains('[') || !hidden && fits(part, name)
+                !hidden && fits(part, name)
             })
         })
 }

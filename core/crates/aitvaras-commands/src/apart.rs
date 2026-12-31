@@ -18,6 +18,8 @@ use crate::words::Word;
 /// be read.
 const MAX_ARGS: usize = 20_000;
 const MAX_TRIED: usize = 60_000;
+/// Letters gone over to put values in.
+const MAX_WORK: usize = 20_000_000;
 /// Braces that are looked into in one argument.
 const MAX_BRACES: usize = 64;
 const MAX_VARIABLES: usize = 128;
@@ -64,6 +66,8 @@ pub(crate) struct Apart {
     too_much: bool,
     /// Something had more values than were tried.
     cut: std::cell::Cell<bool>,
+    /// The letters gone over so far to put values in.
+    work: std::cell::Cell<usize>,
 }
 
 impl Apart {
@@ -133,12 +137,20 @@ impl Apart {
                 .collect(),
             None => vec![value],
         };
-        for value in values {
+        // `S="ssh web"; for s in $S`
+        let words = values.iter().flat_map(|value| value.split_whitespace());
+        let words: Vec<&str> = words.filter(|word| !values.contains(word)).collect();
+        let words = if words.len() > MAX_FOLDERS {
+            &[]
+        } else {
+            &words[..]
+        };
+        for value in values.iter().chain(words) {
             if self.variables.len() >= MAX_VARIABLES {
                 self.too_much = true;
                 return;
             }
-            self.variables.push((name.to_owned(), value.to_owned()));
+            self.variables.push((name.to_owned(), (*value).to_owned()));
         }
     }
 
@@ -233,6 +245,16 @@ impl Apart {
         while at < values.len() {
             let now = values[at].clone();
             at += 1;
+            if !now.contains(['$', '{']) {
+                continue;
+            }
+            // Each variable goes over the text again.
+            let work = self.work.get() + now.len() * (self.variables.len() + 1);
+            self.work.set(work);
+            if work > MAX_WORK {
+                self.cut.set(true);
+                break;
+            }
             let mut more = braces(&now);
             if now.matches('{').count() > MAX_BRACES {
                 self.cut.set(true);
@@ -426,11 +448,14 @@ fn put_one(text: &str, name: &str, value: &str, change: bool) -> String {
     while let Some(at) = rest.find('$') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        if rest.starts_with(&brace)
-            && !rest[brace.len()..].starts_with(word)
-            && let Some((end, _)) = closes(rest, 1)
-            && let Some(how) = rest.get(brace.len()..end)
-        {
+        if rest.starts_with(&brace) && !rest[brace.len()..].starts_with(word) {
+            let closed = closes(rest, 1);
+            let Some((end, how)) =
+                closed.and_then(|(end, _)| Some((end, rest.get(brace.len()..end)?)))
+            else {
+                // It never closes, and no later one does.
+                break;
+            };
             match changed(value, how).filter(|_| change) {
                 Some(value) => out.push_str(&value),
                 None => out.push_str(value),
