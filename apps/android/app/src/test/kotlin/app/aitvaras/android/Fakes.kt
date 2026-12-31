@@ -96,6 +96,10 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     override suspend fun outdatedAgent(agent: ChatAgent) = outdated?.takeIf { it.stays || it.version !in hidden }
     override suspend fun hideOutdatedAgent(agent: ChatAgent, version: String) { hidden += version }
 
+    /** Each chat deleted there, with whether it is stopped first. */
+    val deleted = mutableListOf<Pair<String, Boolean>>()
+    override suspend fun deleteChat(chatId: String, stop: Boolean) { deleted += chatId to stop }
+
     /** The devices "Stop all" doesn't reach. */
     var unreached = emptyList<String>()
     override suspend fun stopAll(chatId: String) = unreached

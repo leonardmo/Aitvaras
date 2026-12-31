@@ -37,7 +37,10 @@ never store settings their own way.
 - **New chats** start with the agent, model, effort and mode the project
   fixes on its page, else what was last chosen in the project on this
   device, else Settings > Chats. A chat Aitvaras starts itself isn't a
-  choice.
+  choice. The agent includes its account, also an added one. Where that account
+  was removed or is another device's, the chat starts on another account of the
+  same agent, and the Model chip shows which; a chat on the device that has it
+  still starts with it.
 - **Full access is never a synced default:** the mode in Settings > Chats
   and on a project's page offers Ask and Auto only. Full access is chosen
   per chat on each device (devices-and-sync.md), so a change on one device

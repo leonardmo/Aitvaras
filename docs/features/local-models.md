@@ -446,7 +446,11 @@ Built (#508, the apps with #511). How it looks:
   by a device that may use this one (D35). It passes this device's policy, and
   the log says which device asked.
 - **What a chat can pick** is a model with tools and 32k usable tokens, or one
-  whose context is known only once it runs. A model of a server that can't be
+  whose context is known only once it runs. Ollama's list leaves the size out
+  for some models (its MLX format); then each of these is asked for once
+  (`/api/show`), a few at a time and never longer than two seconds together, and
+  the answer is kept. One whose size stays unknown can be picked too: it is
+  loaded and checked with the first message. A model of a server that can't be
   reached stays chosen: the chat says what is wrong when a message is sent. One
   that its server no longer has, or whose server was removed, is gone, and Send
   waits for another. Nothing else is ever picked in its place.

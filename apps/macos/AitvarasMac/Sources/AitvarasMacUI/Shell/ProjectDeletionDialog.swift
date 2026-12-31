@@ -18,6 +18,9 @@ struct ProjectDeletionCard: Identifiable {
 }
 
 struct ProjectDeletionDialog: View {
+    /// Of every dialog that asks before something is gone.
+    static let width: CGFloat = 380
+
     let card: ProjectDeletionCard
     let answering: Bool
     let answer: (Bool) -> Void
@@ -36,7 +39,7 @@ struct ProjectDeletionDialog: View {
             .disabled(answering)
         }
         .padding(AitvarasTokens.Space.xl)
-        .frame(width: 380)
+        .frame(width: ProjectDeletionDialog.width)
         .interactiveDismissDisabled()
     }
 }

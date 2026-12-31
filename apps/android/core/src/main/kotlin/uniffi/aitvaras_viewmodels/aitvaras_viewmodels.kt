@@ -15188,6 +15188,13 @@ data class NewChatDefaultsView (
     var `effort`: kotlin.String
     , 
     var `mode`: ChatMode
+    , 
+    /**
+     * What the project's last chat used, when this device doesn't have that
+     * account and starts on another: a chat on the device that has it still
+     * starts with it.
+     */
+    var `elsewhere`: UsedElsewhere? = null 
     
 ){
     
@@ -15209,6 +15216,7 @@ public object FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer<NewCha
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeChatMode.read(buf),
+            FfiConverterOptionalTypeUsedElsewhere.read(buf),
         )
     }
 
@@ -15217,7 +15225,8 @@ public object FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer<NewCha
             FfiConverterOptionalString.allocationSize(value.`account`) +
             FfiConverterString.allocationSize(value.`model`) +
             FfiConverterString.allocationSize(value.`effort`) +
-            FfiConverterTypeChatMode.allocationSize(value.`mode`)
+            FfiConverterTypeChatMode.allocationSize(value.`mode`) +
+            FfiConverterOptionalTypeUsedElsewhere.allocationSize(value.`elsewhere`)
     )
 
     override fun write(value: NewChatDefaultsView, buf: ByteBuffer) {
@@ -15226,6 +15235,7 @@ public object FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer<NewCha
             FfiConverterString.write(value.`model`, buf)
             FfiConverterString.write(value.`effort`, buf)
             FfiConverterTypeChatMode.write(value.`mode`, buf)
+            FfiConverterOptionalTypeUsedElsewhere.write(value.`elsewhere`, buf)
     }
 }
 
@@ -16998,6 +17008,12 @@ data class ServerModel (
      * Why no chat can run on it, in a few words; `None` when one can.
      */
     var `unusable`: kotlin.String?
+    , 
+    /**
+     * Below its name: why no chat can run on it, or that its size isn't
+     * known, and what to do. An older device sends none.
+     */
+    var `note`: kotlin.String?
     
 ){
     
@@ -17024,6 +17040,7 @@ public object FfiConverterTypeServerModel: FfiConverterRustBuffer<ServerModel> {
             FfiConverterTypeModelFit.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -17037,7 +17054,8 @@ public object FfiConverterTypeServerModel: FfiConverterRustBuffer<ServerModel> {
             FfiConverterBoolean.allocationSize(value.`local`) +
             FfiConverterTypeModelFit.allocationSize(value.`coding`) +
             FfiConverterString.allocationSize(value.`choice`) +
-            FfiConverterOptionalString.allocationSize(value.`unusable`)
+            FfiConverterOptionalString.allocationSize(value.`unusable`) +
+            FfiConverterOptionalString.allocationSize(value.`note`)
     )
 
     override fun write(value: ServerModel, buf: ByteBuffer) {
@@ -17051,6 +17069,7 @@ public object FfiConverterTypeServerModel: FfiConverterRustBuffer<ServerModel> {
             FfiConverterTypeModelFit.write(value.`coding`, buf)
             FfiConverterString.write(value.`choice`, buf)
             FfiConverterOptionalString.write(value.`unusable`, buf)
+            FfiConverterOptionalString.write(value.`note`, buf)
     }
 }
 
@@ -18551,6 +18570,50 @@ public object FfiConverterTypeUsageLimitView: FfiConverterRustBuffer<UsageLimitV
 
 
 /**
+ * An agent and its account on another device.
+ */
+data class UsedElsewhere (
+    var `agent`: kotlin.String
+    , 
+    /**
+     * As [`NewChatDefaultsView::account`].
+     */
+    var `account`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeUsedElsewhere: FfiConverterRustBuffer<UsedElsewhere> {
+    override fun read(buf: ByteBuffer): UsedElsewhere {
+        return UsedElsewhere(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: UsedElsewhere) = (
+            FfiConverterString.allocationSize(value.`agent`) +
+            FfiConverterOptionalString.allocationSize(value.`account`)
+    )
+
+    override fun write(value: UsedElsewhere, buf: ByteBuffer) {
+            FfiConverterString.write(value.`agent`, buf)
+            FfiConverterOptionalString.write(value.`account`, buf)
+    }
+}
+
+
+
+/**
  * A device that waits for the user's OK.
  */
 data class WaitingDevice (
@@ -19010,6 +19073,11 @@ data class WorkerCard (
     var `state`: WorkerState
     , 
     var `allowAuto`: kotlin.Boolean
+    , 
+    /**
+     * The user changed the agent's task before the start.
+     */
+    var `edited`: kotlin.Boolean = false 
     
 ){
     
@@ -19034,6 +19102,7 @@ public object FfiConverterTypeWorkerCard: FfiConverterRustBuffer<WorkerCard> {
             FfiConverterTypeWorkerEdit.read(buf),
             FfiConverterTypeWorkerState.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -19045,7 +19114,8 @@ public object FfiConverterTypeWorkerCard: FfiConverterRustBuffer<WorkerCard> {
             FfiConverterSequenceTypeWorkerChoice.allocationSize(value.`choices`) +
             FfiConverterTypeWorkerEdit.allocationSize(value.`edit`) +
             FfiConverterTypeWorkerState.allocationSize(value.`state`) +
-            FfiConverterBoolean.allocationSize(value.`allowAuto`)
+            FfiConverterBoolean.allocationSize(value.`allowAuto`) +
+            FfiConverterBoolean.allocationSize(value.`edited`)
     )
 
     override fun write(value: WorkerCard, buf: ByteBuffer) {
@@ -19057,6 +19127,7 @@ public object FfiConverterTypeWorkerCard: FfiConverterRustBuffer<WorkerCard> {
             FfiConverterTypeWorkerEdit.write(value.`edit`, buf)
             FfiConverterTypeWorkerState.write(value.`state`, buf)
             FfiConverterBoolean.write(value.`allowAuto`, buf)
+            FfiConverterBoolean.write(value.`edited`, buf)
     }
 }
 
@@ -19082,6 +19153,12 @@ data class WorkerChoice (
      * text (#580).
      */
     var `local`: kotlin.Boolean = false 
+    , 
+    /**
+     * The name under which its CLI offers the newest model of a kind, such
+     * as `opus`, when this is that model (#637).
+     */
+    var `kind`: kotlin.String? = null 
     
 ){
     
@@ -19106,6 +19183,7 @@ public object FfiConverterTypeWorkerChoice: FfiConverterRustBuffer<WorkerChoice>
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -19117,7 +19195,8 @@ public object FfiConverterTypeWorkerChoice: FfiConverterRustBuffer<WorkerChoice>
             FfiConverterString.allocationSize(value.`effort`) +
             FfiConverterBoolean.allocationSize(value.`worktrees`) +
             FfiConverterBoolean.allocationSize(value.`online`) +
-            FfiConverterBoolean.allocationSize(value.`local`)
+            FfiConverterBoolean.allocationSize(value.`local`) +
+            FfiConverterOptionalString.allocationSize(value.`kind`)
     )
 
     override fun write(value: WorkerChoice, buf: ByteBuffer) {
@@ -19129,6 +19208,7 @@ public object FfiConverterTypeWorkerChoice: FfiConverterRustBuffer<WorkerChoice>
             FfiConverterBoolean.write(value.`worktrees`, buf)
             FfiConverterBoolean.write(value.`online`, buf)
             FfiConverterBoolean.write(value.`local`, buf)
+            FfiConverterOptionalString.write(value.`kind`, buf)
     }
 }
 
@@ -26541,6 +26621,43 @@ sealed class TranscriptItem {
     }
     
     /**
+     * A message the user didn't type (`aitvaras_model::handed`): never
+     * shown as theirs.
+     */
+    data class Handed(
+        /**
+         * "Task from", before the name of the chat, or a sentence alone.
+         */
+        val `summary`: kotlin.String, 
+        /**
+         * The chat it is from, by name and, where it can be opened, by ID.
+         */
+        val `from`: kotlin.String?, 
+        val `chat`: kotlin.String?, 
+        /**
+         * The first line of `text`.
+         */
+        val `line`: kotlin.String, 
+        /**
+         * What the other chat's agent wrote; empty for a note of Aitvaras.
+         */
+        val `text`: kotlin.String, 
+        /**
+         * What Aitvaras itself told the agent.
+         */
+        val `instructions`: kotlin.String, 
+        /**
+         * The user changed the text before the start.
+         */
+        val `edited`: kotlin.Boolean) : TranscriptItem()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * The agent's answer, or a progress note between tool calls
      * (`commentary`, shown quieter), as Markdown blocks.
      */
@@ -26618,7 +26735,7 @@ sealed class TranscriptItem {
         val `detail`: kotlin.String, 
         val `cancellable`: kotlin.Boolean, 
         /**
-         * The subchat a report or question is from, for Open (#595).
+         * The chat it is from, or went to, for Open (#595).
          */
         val `subchat`: kotlin.String? = null ) : TranscriptItem()
         
@@ -26774,11 +26891,20 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterSequenceTypeAttachmentView.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
-            2 -> TranscriptItem.Assistant(
+            2 -> TranscriptItem.Handed(
+                FfiConverterString.read(buf),
+                FfiConverterOptionalString.read(buf),
+                FfiConverterOptionalString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
+            3 -> TranscriptItem.Assistant(
                 FfiConverterTypeMarkdown.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
-            3 -> TranscriptItem.Tool(
+            4 -> TranscriptItem.Tool(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterTypeToolRowState.read(buf),
@@ -26792,18 +26918,18 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterOptionalString.read(buf),
                 FfiConverterOptionalTypeProposalLineView.read(buf),
                 )
-            4 -> TranscriptItem.Conversation(
+            5 -> TranscriptItem.Conversation(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
-            5 -> TranscriptItem.Command(
+            6 -> TranscriptItem.Command(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
-            6 -> TranscriptItem.Approval(
+            7 -> TranscriptItem.Approval(
                 FfiConverterString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 FfiConverterString.read(buf),
@@ -26819,23 +26945,23 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterOptionalString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
-            7 -> TranscriptItem.Plan(
+            8 -> TranscriptItem.Plan(
                 FfiConverterString.read(buf),
                 FfiConverterTypeMarkdown.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
-            8 -> TranscriptItem.Questions(
+            9 -> TranscriptItem.Questions(
                 FfiConverterString.read(buf),
                 FfiConverterSequenceTypeQuestionView.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
-            9 -> TranscriptItem.Marker(
+            10 -> TranscriptItem.Marker(
                 FfiConverterString.read(buf),
                 FfiConverterTypeMarkerTone.read(buf),
                 )
-            10 -> TranscriptItem.CaughtUp(
+            11 -> TranscriptItem.CaughtUp(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
@@ -26853,6 +26979,19 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterBoolean.allocationSize(value.`accepted`)
                 + FfiConverterSequenceTypeAttachmentView.allocationSize(value.`attachments`)
                 + FfiConverterBoolean.allocationSize(value.`intoTurn`)
+            )
+        }
+        is TranscriptItem.Handed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`summary`)
+                + FfiConverterOptionalString.allocationSize(value.`from`)
+                + FfiConverterOptionalString.allocationSize(value.`chat`)
+                + FfiConverterString.allocationSize(value.`line`)
+                + FfiConverterString.allocationSize(value.`text`)
+                + FfiConverterString.allocationSize(value.`instructions`)
+                + FfiConverterBoolean.allocationSize(value.`edited`)
             )
         }
         is TranscriptItem.Assistant -> {
@@ -26969,14 +27108,25 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterBoolean.write(value.`intoTurn`, buf)
                 Unit
             }
-            is TranscriptItem.Assistant -> {
+            is TranscriptItem.Handed -> {
                 buf.putInt(2)
+                FfiConverterString.write(value.`summary`, buf)
+                FfiConverterOptionalString.write(value.`from`, buf)
+                FfiConverterOptionalString.write(value.`chat`, buf)
+                FfiConverterString.write(value.`line`, buf)
+                FfiConverterString.write(value.`text`, buf)
+                FfiConverterString.write(value.`instructions`, buf)
+                FfiConverterBoolean.write(value.`edited`, buf)
+                Unit
+            }
+            is TranscriptItem.Assistant -> {
+                buf.putInt(3)
                 FfiConverterTypeMarkdown.write(value.`answer`, buf)
                 FfiConverterBoolean.write(value.`commentary`, buf)
                 Unit
             }
             is TranscriptItem.Tool -> {
-                buf.putInt(3)
+                buf.putInt(4)
                 FfiConverterString.write(value.`name`, buf)
                 FfiConverterString.write(value.`summary`, buf)
                 FfiConverterTypeToolRowState.write(value.`state`, buf)
@@ -26992,7 +27142,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 Unit
             }
             is TranscriptItem.Conversation -> {
-                buf.putInt(4)
+                buf.putInt(5)
                 FfiConverterString.write(value.`id`, buf)
                 FfiConverterString.write(value.`summary`, buf)
                 FfiConverterString.write(value.`detail`, buf)
@@ -27001,13 +27151,13 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 Unit
             }
             is TranscriptItem.Command -> {
-                buf.putInt(5)
+                buf.putInt(6)
                 FfiConverterString.write(value.`command`, buf)
                 FfiConverterString.write(value.`output`, buf)
                 Unit
             }
             is TranscriptItem.Approval -> {
-                buf.putInt(6)
+                buf.putInt(7)
                 FfiConverterString.write(value.`request`, buf)
                 FfiConverterOptionalString.write(value.`cardId`, buf)
                 FfiConverterString.write(value.`tool`, buf)
@@ -27025,7 +27175,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 Unit
             }
             is TranscriptItem.Plan -> {
-                buf.putInt(7)
+                buf.putInt(8)
                 FfiConverterString.write(value.`request`, buf)
                 FfiConverterTypeMarkdown.write(value.`plan`, buf)
                 FfiConverterBoolean.write(value.`answered`, buf)
@@ -27033,7 +27183,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 Unit
             }
             is TranscriptItem.Questions -> {
-                buf.putInt(8)
+                buf.putInt(9)
                 FfiConverterString.write(value.`request`, buf)
                 FfiConverterSequenceTypeQuestionView.write(value.`questions`, buf)
                 FfiConverterBoolean.write(value.`answered`, buf)
@@ -27041,13 +27191,13 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 Unit
             }
             is TranscriptItem.Marker -> {
-                buf.putInt(9)
+                buf.putInt(10)
                 FfiConverterString.write(value.`text`, buf)
                 FfiConverterTypeMarkerTone.write(value.`tone`, buf)
                 Unit
             }
             is TranscriptItem.CaughtUp -> {
-                buf.putInt(10)
+                buf.putInt(11)
                 FfiConverterString.write(value.`text`, buf)
                 FfiConverterString.write(value.`handover`, buf)
                 FfiConverterString.write(value.`file`, buf)
@@ -29416,6 +29566,38 @@ public object FfiConverterOptionalTypeUsageLimitOptions: FfiConverterRustBuffer<
         } else {
             buf.put(1)
             FfiConverterTypeUsageLimitOptions.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeUsedElsewhere: FfiConverterRustBuffer<UsedElsewhere?> {
+    override fun read(buf: ByteBuffer): UsedElsewhere? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeUsedElsewhere.read(buf)
+    }
+
+    override fun allocationSize(value: UsedElsewhere?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeUsedElsewhere.allocationSize(value)
+        }
+    }
+
+    override fun write(value: UsedElsewhere?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeUsedElsewhere.write(value, buf)
         }
     }
 }
