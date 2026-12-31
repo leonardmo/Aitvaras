@@ -53,6 +53,7 @@ RULESET=$(cat <<'JSON'
         {"context": "Core (Rust)"},
         {"context": "Mac app"},
         {"context": "Android app"},
+        {"context": "Every platform"},
         {"context": "Deep review recorded"}]}}
   ]
 }
