@@ -13,6 +13,7 @@
 //! pipes, loops and substitutions are looked into. Broken input gives
 //! whatever could be made out, possibly nothing; it never fails.
 
+mod apart;
 mod place;
 mod reads;
 mod rules;

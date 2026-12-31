@@ -93,7 +93,7 @@ pub fn on_server(command: &str) -> ServerCommand {
 // MARK: Looking
 
 /// More folders than this aren't followed.
-const MAX_FOLDERS: usize = 32;
+pub(crate) const MAX_FOLDERS: usize = 32;
 
 /// Whether `command` reads secrets, if it only looks.
 fn looks(command: &str) -> Option<bool> {
@@ -110,16 +110,22 @@ fn looks(command: &str) -> Option<bool> {
             return None;
         }
         let (name, args) = part.program().1.split_first()?;
-        // Opening a device can do more than read it: the watchdog's restarts
-        // the machine.
-        let printed = PRINTERS.contains(&name.text.as_str()).then_some(args);
-        let opened = (printed.into_iter().flatten()).chain(part.redirects.iter().map(|r| &r.to));
-        if opened.clone().any(|file| {
-            (folders.iter()).any(|folder| is_device(&resolved(&file.text, Some(folder))))
-        }) {
+        if !name.is_fixed() || part.end == split::End::Background {
             return None;
         }
-        if !name.is_fixed() || part.end == split::End::Background {
+        // Opening a device can do more than read it: the watchdog's restarts
+        // the machine.
+        let opens = !matches!(
+            name.text.as_str(),
+            "smartctl" | "lsblk" | "findmnt" | "lsof" | "mount"
+        ) && (!NAMES_ONLY.contains(&name.text.as_str())
+            || args.iter().any(|arg| arg.text.contains("0-from")));
+        let files = part.redirects.iter().map(|redirect| &redirect.to);
+        let mut files = files.chain(args.iter().filter(|_| opens));
+        if files.any(|file| {
+            values(&file.text)
+                .any(|path| (folders.iter()).any(|folder| is_device(path, folder.as_str())))
+        }) {
             return None;
         }
         // What a shell in the shell does is for the other walk.
@@ -238,6 +244,28 @@ impl Options {
     }
 }
 
+const SS: Options = Options {
+    short: "tuwxlnapeimosrHZ046SdO",
+    valued: "fA",
+    long: &[
+        "tcp",
+        "udp",
+        "unix",
+        "listening",
+        "numeric",
+        "all",
+        "processes",
+        "extended",
+        "info",
+        "memory",
+        "options",
+        "summary",
+        "no-header",
+        "ipv4",
+        "ipv6",
+    ],
+    long_valued: &["family", "query"],
+};
 const SYSTEMCTL: Options = Options {
     short: "lar",
     valued: "ntpo",
@@ -410,28 +438,6 @@ fn looker(name: &str) -> Option<Options> {
             valued: "npst",
             ..NONE
         },
-        "ss" => Options {
-            short: "tuwxlnapeimosrHZ046SdO",
-            valued: "fA",
-            long: &[
-                "tcp",
-                "udp",
-                "unix",
-                "listening",
-                "numeric",
-                "all",
-                "processes",
-                "extended",
-                "info",
-                "memory",
-                "options",
-                "summary",
-                "no-header",
-                "ipv4",
-                "ipv6",
-            ],
-            long_valued: &["family", "query"],
-        },
         "lsblk" => Options {
             short: "abdfilmnprstzDJOPST",
             valued: "oexIw",
@@ -545,10 +551,51 @@ fn listed(name: &str, args: &[Word]) -> Option<bool> {
     let looks = match name {
         // On the other list, and shows every variable, passwords among them.
         "printenv" => return None,
-        "lsof" => plain(&Options {
-            short: "nPltUi",
-            valued: "pcu",
-            ..NONE
+        // A name of another computer is looked up, which sends it away.
+        "lsof" => {
+            !texts.iter().any(|arg| arg.contains('@'))
+                && plain(&Options {
+                    short: "nPltUi",
+                    valued: "pcu",
+                    ..NONE
+                })
+        }
+        "ss" => SS.operands(args).is_some_and(|words| {
+            words
+                .iter()
+                .flat_map(|word| word.split_whitespace())
+                .all(|word| {
+                    let port = word.strip_prefix(':').unwrap_or(word);
+                    matches!(
+                        word,
+                        "state"
+                            | "exclude"
+                            | "sport"
+                            | "dport"
+                            | "src"
+                            | "dst"
+                            | "and"
+                            | "or"
+                            | "not"
+                            | "("
+                            | ")"
+                            | "="
+                            | "=="
+                            | "!="
+                            | "eq"
+                            | "ne"
+                            | "listening"
+                            | "established"
+                            | "connected"
+                            | "synchronized"
+                            | "time-wait"
+                            | "close-wait"
+                            | "syn-sent"
+                            | "syn-recv"
+                            | "all"
+                    ) || !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+                        || word.parse::<std::net::IpAddr>().is_ok()
+                })
         }),
         "hostname" => matches!(texts.as_slice(), [] | ["-f" | "-I" | "-i" | "-s" | "-d"]),
         "date" => texts
@@ -723,6 +770,8 @@ fn compose(args: &[Word]) -> bool {
         COMPOSE
             .operands(&args[..at])
             .is_some_and(|rest| rest.is_empty())
+            // `-f oci://…` is fetched.
+            && !args[..at].iter().any(|word| word.text.contains(':'))
             && !(args[at].text == "logs" && after.iter().any(|word| word.text.starts_with("-f")))
             && DOCKER.operands(after).is_some()
     })
@@ -774,11 +823,11 @@ fn git(args: &[Word]) -> bool {
 // MARK: Secrets
 
 /// The login's home on the server, whose real place nobody knows here.
-const HOME: &str = "/~";
+pub(crate) const HOME: &str = "/~";
 
 /// `path` from `folder`, without `.` and `..`. A path that isn't known stays
 /// relative.
-fn resolved(path: &str, folder: Option<&str>) -> String {
+pub(crate) fn resolved(path: &str, folder: Option<&str>) -> String {
     let path = path
         .strip_prefix("$HOME")
         .or_else(|| path.strip_prefix("${HOME}"))
@@ -831,7 +880,7 @@ const SECRET_NAMES: &[&str] = &[
 ];
 
 /// Whether one part of a path (in lower case) names a secret.
-fn is_secret_part(part: &str) -> bool {
+pub(crate) fn is_secret_part(part: &str) -> bool {
     let ends = |ends: &[&str]| ends.iter().any(|end| part.ends_with(end));
     if ends(&[".pub", ".example", ".sample", ".template", ".crt", ".md"]) {
         return false;
@@ -896,10 +945,11 @@ fn is_secret_part(part: &str) -> bool {
 }
 
 /// Whether reading `path` shows a password or a key.
-fn reveals(path: &str, folder: Option<&str>) -> bool {
-    let path = resolved(path, folder).to_lowercase();
+fn reveals(given: &str, folder: Option<&str>) -> bool {
+    let path = resolved(given, folder).to_lowercase();
     // A whole disk or the memory has every file in it.
     if is_disk(&path, None)
+        || behind_link(given).is_some_and(|path| is_disk(&path, None))
         || path == "/dev/mem"
         || (path.starts_with("/proc/") && path.ends_with("/mem"))
     {
@@ -960,7 +1010,7 @@ fn holds_secrets(folder: &str) -> bool {
 }
 
 /// Whether a file could be called `name` for a pattern of `*` and `?`.
-fn fits(pattern: &str, name: &str) -> bool {
+pub(crate) fn fits(pattern: &str, name: &str) -> bool {
     let (pattern, name): (Vec<char>, Vec<char>) =
         (pattern.chars().collect(), name.chars().collect());
     // Which positions of the pattern the name so far can be at.
@@ -1056,8 +1106,9 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
                 || (has(&["config"]) && !has(&["-q", "--quiet", "--services"]))
                 || has(&["secret"]);
         }
-        "kubectl" | "oc" if any(&["secret"]) => return true,
-        "kubectl" | "oc" => return kubectl_reveals(args),
+        "kubectl" | "oc" | "microk8s.kubectl" => {
+            return any(&["secret"]) || has(&["--raw"]) || kubectl_reveals(args);
+        }
         "k3s" | "microk8s" if args.first() == Some(&"kubectl") => {
             return reads_secrets("kubectl", &args[1..], folder, sure);
         }
@@ -1396,9 +1447,7 @@ fn kubectl_reveals(args: &[&str]) -> bool {
     if after("set").is_some_and(|rest| rest.contains(&"env")) {
         return true;
     }
-    let Some(rest) = after("describe").or(after("get")) else {
-        return false;
-    };
+    let rest = after("describe").or(after("get")).unwrap_or_default();
     // Kinds that hold none. All of them, as in `svc,pod` or `svc/x pod/y`.
     let harmless = |kinds: &str| {
         kinds.split(',').all(|kind| {
@@ -1467,20 +1516,29 @@ fn kubectl_reveals(args: &[&str]) -> bool {
     false
 }
 
+/// The paths an argument can hold: itself, `--file=x`, `-f/x`.
+fn values(arg: &str) -> impl Iterator<Item = &str> {
+    let option = arg.starts_with('-');
+    let value = arg.split_once('=').map(|(_, value)| value);
+    let glued = arg.find(['/', '~', '.']).map(|at| &arg[at..]);
+    std::iter::once(arg).chain([value, glued].into_iter().flatten().filter(move |_| option))
+}
+
 /// A device a program must not even open to only look. The disks have their
 /// own rule.
-fn is_device(path: &str) -> bool {
-    let parts: Vec<&str> = path.split('/').skip(1).collect();
-    // `/proc/1/root/dev/…` leads there as well.
-    let places = if parts.first() == Some(&"proc") {
-        parts.len()
-    } else {
-        1
-    };
-    !is_disk(path, None)
-        && (parts.iter().enumerate().take(places)).any(|(at, part)| {
+fn is_device(path: &str, folder: &str) -> bool {
+    let here = resolved(path, Some(folder));
+    let device = |path: &str, anywhere: bool| {
+        let parts: Vec<&str> = path.split('/').skip(1).collect();
+        let places = if anywhere { parts.len() } else { 1 };
+        (parts.iter().enumerate().take(places)).any(|(at, part)| {
             fits(part, "dev") && !matches!(parts.get(at + 1), Some(&("null" | "shm")))
         })
+    };
+    // `/proc/1/root/dev/…` leads there as well.
+    !is_disk(path, Some(folder))
+        && (device(&here, here.starts_with("/proc/"))
+            || behind_link(path).is_some_and(|path| device(&path, false)))
 }
 
 /// The secrets no program but the system's own has to touch, the folders of
@@ -1630,7 +1688,7 @@ const DELETING: &[&str] = &[
 ];
 
 /// Settings that decide who gets in.
-const SECURITY_FILES: &[&str] = &[
+pub(crate) const SECURITY_FILES: &[&str] = &[
     "authorized_keys",
     "/etc/ssh",
     "/etc/sudoers",
@@ -1653,7 +1711,7 @@ const SECURITY_FILES: &[&str] = &[
 
 pub(crate) fn is_security_file(path: &str, folder: Option<&str>) -> bool {
     let path = resolved(path, folder);
-    SECURITY_FILES.iter().any(|file| path.contains(file))
+    SECURITY_FILES.iter().any(|file| path.contains(file)) || may_be(&path, SECURITY_FILES)
 }
 
 const SECURITY_SERVICES: &[&str] = &[
@@ -1769,28 +1827,11 @@ impl Scan<'_> {
     /// What always asks in `command`, for one that doesn't only look.
     fn on_server(command: &str) -> Vec<ServerRisk> {
         let place = Place::default();
-        let scan = |folders: Vec<String>| {
-            let mut scan = Scan::new(&place, None);
-            scan.server = Some(OnServer {
-                folders,
-                ..OnServer::default()
-            });
-            scan.run_on_server(command)
-        };
+        let mut scan = Scan::new(&place, None);
+        scan.server = Some(OnServer::default());
         // Anywhere in it, a here-document for a database client included.
         let deletes = deletes_rows(command);
-        let mut found = scan(Vec::new());
-        if !found.folders.is_empty() {
-            // Again with all of them: a loop or a function runs a line after
-            // a `cd` further down.
-            let folders = std::mem::take(&mut found.folders);
-            if folders.len() > MAX_FOLDERS {
-                found.risks.insert(ServerRisk::Unreadable);
-            }
-            let again = scan(folders.into_iter().take(MAX_FOLDERS).collect());
-            found.risks.extend(again.risks);
-            found.database |= again.database;
-        }
+        let mut found = scan.run_on_server(command);
         if found.database && deletes {
             found.risks.insert(ServerRisk::DeletesData);
         }
@@ -1800,39 +1841,6 @@ impl Scan<'_> {
     pub(crate) fn risk(&mut self, risk: ServerRisk) {
         if let Some(server) = &mut self.server {
             server.risks.insert(risk);
-        }
-    }
-
-    /// Where a relative path may start: unknown, and wherever a `cd` leads.
-    fn starts(&self) -> Vec<Option<String>> {
-        let folders = self.server.iter().flat_map(|server| &server.folders);
-        std::iter::once(None)
-            .chain(folders.cloned().map(Some))
-            .collect()
-    }
-
-    /// Notes the folder a program moves to or works in.
-    fn moves(&mut self, name: &str, texts: &[&str]) {
-        let to = match name {
-            "cd" | "pushd" => texts.iter().find(|to| !to.starts_with(['-', '+'])).copied(),
-            // Of what it finds, only `{}` is said.
-            "find" => texts.iter().find(|to| !to.starts_with('-')).copied(),
-            // `tar -C`, `make --directory=`, `env --chdir=`.
-            _ => texts.iter().enumerate().find_map(|(at, arg)| match *arg {
-                "-C" | "--directory" | "--chdir" => texts.get(at + 1).copied(),
-                arg => arg
-                    .strip_prefix("--directory=")
-                    .or(arg.strip_prefix("--chdir=")),
-            }),
-        };
-        let starts = self.starts();
-        if let (Some(to), Some(server)) = (to, &mut self.server) {
-            for start in starts {
-                let to = resolved(to, Some(start.as_deref().unwrap_or(HOME)));
-                if server.folders.len() <= MAX_FOLDERS && !server.folders.contains(&to) {
-                    server.folders.push(to);
-                }
-            }
         }
     }
 
@@ -1860,14 +1868,10 @@ impl Scan<'_> {
         let name = words::program(word);
         let texts: Vec<&str> = args.iter().map(|arg| arg.text.as_str()).collect();
         let has = |wanted: &[&str]| texts.iter().any(|arg| wanted.contains(arg));
-        self.moves(name, &texts);
-        let starts = self.starts();
-        let anywhere = |is: &dyn Fn(&str, Option<&str>) -> bool| {
-            (starts.iter()).any(|start| texts.iter().any(|arg| is(arg, start.as_deref())))
-        };
-        if texts.iter().any(|arg| arg.contains("/dev/watchdog")) {
-            self.risk(Restarts);
+        if let Some(server) = &mut self.server {
+            server.apart.program(name, &texts);
         }
+        self.files(name, &texts, None);
 
         match code(name, args) {
             Some(Code::Input) if !has(&["--version", "-V", "-v", "--help"]) => {
@@ -1934,11 +1938,6 @@ impl Scan<'_> {
             }
             "wipefs" | "blkdiscard" | "fdisk" | "sfdisk" | "sgdisk" | "gdisk" | "parted"
             | "mkswap" | "pvcreate" | "badblocks" | "hdparm" | "nvme" => self.risk(WipesDisk),
-            "dd" | "tee" | "cp"
-                if anywhere(&|arg, from| is_disk(arg.strip_prefix("of=").unwrap_or(arg), from)) =>
-            {
-                self.risk(WipesDisk)
-            }
             "mdadm" if has(&["--zero-superblock", "--create", "-C", "--grow", "-G"]) => {
                 self.risk(WipesDisk)
             }
@@ -2083,21 +2082,6 @@ impl Scan<'_> {
                 self.risk(DeletesData);
             }
         }
-        if !matches!(name, "cd" | "echo" | "printf") {
-            let reads = PRINTERS.contains(&name) || NAMES_ONLY.contains(&name);
-            let writes = !reads
-                || matches!(
-                    name,
-                    "chmod" | "chown" | "rm" | "sed" | "vi" | "vim" | "nano" | "touch"
-                );
-            if writes && anywhere(&is_security_file) {
-                self.risk(Security);
-            }
-        }
-        if (starts.iter()).any(|start| reads_secrets(name, &texts, start.as_deref(), false)) {
-            self.risk(Secrets);
-        }
-
         let rest = runs_rest(name, &texts);
         if let Some(at) = rest {
             self.command(&args[at..]);
@@ -2226,30 +2210,145 @@ impl Scan<'_> {
         }
     }
 
+    /// The rules about files a program gets, with relative ones in `folder`.
+    pub(crate) fn files(&mut self, name: &str, texts: &[&str], folder: Option<&str>) {
+        use ServerRisk::*;
+        let any = |is: &dyn Fn(&str) -> bool| texts.iter().any(|arg| is(arg));
+        let names_only = NAMES_ONLY.contains(&name);
+        if !names_only && any(&|arg| is_watchdog(arg, folder)) {
+            self.risk(Restarts);
+        }
+        if matches!(name, "dd" | "tee" | "cp" | "mv")
+            && any(&|arg| is_disk(arg.strip_prefix("of=").unwrap_or(arg), folder))
+        {
+            self.risk(WipesDisk);
+        }
+        if !matches!(name, "cd" | "pushd" | "echo" | "printf") {
+            let reads = PRINTERS.contains(&name) || names_only;
+            let changes_modes = matches!(name, "chmod" | "chown" | "chgrp" | "setfacl");
+            let writes = !reads
+                || changes_modes
+                || matches!(name, "rm" | "sed" | "vi" | "vim" | "nano" | "touch");
+            let below = changes_modes && is_recursive(texts);
+            if writes
+                && any(&|arg| {
+                    is_security_file(arg, folder)
+                        || below && holds(&resolved(arg, folder), SECURITY_FILES)
+                })
+            {
+                self.risk(Security);
+            }
+        }
+        if reads_secrets(name, texts, folder, false) || copies_secrets(name, texts, folder) {
+            self.risk(Secrets);
+        }
+    }
+
     /// A file the command writes to.
     pub(crate) fn server_writes(&mut self, file: &words::Word) {
-        if file.text.contains("sysrq-trigger") || file.text.contains("/dev/watchdog") {
+        if let Some(server) = &mut self.server {
+            server.apart.redirect(&file.text, true);
+        }
+        self.writes(&file.text, None);
+    }
+
+    pub(crate) fn writes(&mut self, file: &str, folder: Option<&str>) {
+        if resolved(file, folder).contains("sysrq-trigger") || is_watchdog(file, folder) {
             self.risk(ServerRisk::Restarts);
         }
-        for start in self.starts() {
-            if is_disk(&file.text, start.as_deref()) {
-                self.risk(ServerRisk::WipesDisk);
-            }
-            if is_security_file(&file.text, start.as_deref()) {
-                self.risk(ServerRisk::Security);
-            }
+        if is_disk(file, folder) {
+            self.risk(ServerRisk::WipesDisk);
+        }
+        if is_security_file(file, folder) {
+            self.risk(ServerRisk::Security);
         }
     }
 
     /// A file a program gets as its input.
     pub(crate) fn server_reads(&mut self, file: &words::Word) {
-        if file.text.contains("/dev/watchdog") {
+        if let Some(server) = &mut self.server {
+            server.apart.redirect(&file.text, false);
+        }
+        self.reads(&file.text, None);
+    }
+
+    pub(crate) fn reads(&mut self, file: &str, folder: Option<&str>) {
+        if is_watchdog(file, folder) {
             self.risk(ServerRisk::Restarts);
         }
-        if (self.starts().iter()).any(|start| reveals(&file.text, start.as_deref())) {
+        if reveals(file, folder) {
             self.risk(ServerRisk::Secrets);
         }
     }
+}
+
+fn is_recursive(texts: &[&str]) -> bool {
+    texts.iter().any(|arg| {
+        *arg == "--recursive"
+            || *arg == "--archive"
+            || arg.starts_with('-') && !arg.starts_with("--") && arg.contains(['r', 'R', 'a'])
+    })
+}
+
+/// The folders with the login's keys and the system's passwords.
+pub(crate) const SYSTEM_SECRETS: &[&str] = &[
+    "/etc/shadow",
+    "/etc/gshadow",
+    "/~/.ssh",
+    "/~/.gnupg",
+    "/root/.ssh",
+    "/root/.gnupg",
+];
+
+/// Whether one of `files` is somewhere below the folder.
+pub(crate) fn holds(folder: &str, files: &[&str]) -> bool {
+    let folder = folder.trim_end_matches('/');
+    let below = |file: &&str| {
+        file.strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    files.iter().any(below)
+}
+
+/// Whether a pattern can stand for one of `files`, or a folder above it.
+pub(crate) fn may_be(pattern: &str, files: &[&str]) -> bool {
+    pattern.starts_with('/')
+        && pattern.contains(['*', '?', '['])
+        && files.iter().any(|file| {
+            pattern.split('/').zip(file.split('/')).all(|(part, name)| {
+                let hidden = name.starts_with('.') && !part.starts_with('.');
+                part.contains('[') || !hidden && fits(part, name)
+            })
+        })
+}
+
+/// Whether a copy or an archive takes the system's secrets along: a pattern
+/// that fits them, or the whole of a folder above them.
+fn copies_secrets(name: &str, texts: &[&str], folder: Option<&str>) -> bool {
+    if NAMES_ONLY.contains(&name) {
+        return false;
+    }
+    let packs = match name {
+        // Not when it unpacks.
+        "tar" | "bsdtar" => !texts.iter().enumerate().any(|(at, arg)| {
+            matches!(*arg, "--extract" | "--get" | "--list")
+                || (at == 0 || arg.starts_with('-'))
+                    && !arg.starts_with("--")
+                    && !arg.contains('/')
+                    && arg.contains(['x', 't'])
+        }),
+        "zip" | "7z" | "rsync" | "restic" | "borg" => true,
+        "cp" | "scp" => is_recursive(texts),
+        _ => false,
+    };
+    // Where a copy goes to isn't read.
+    let last = matches!(name, "cp" | "scp" | "rsync").then(|| texts.len().saturating_sub(1));
+    texts.iter().enumerate().any(|(at, arg)| {
+        let path = resolved(arg, folder);
+        Some(at) != last
+            && (may_be(&path, SYSTEM_SECRETS)
+                || packs && path.starts_with('/') && holds(&path, SYSTEM_SECRETS))
+    })
 }
 
 /// A file or folder below a folder for temporary files. A pattern only as its
@@ -2267,22 +2366,34 @@ fn is_scratch(path: &str) -> bool {
 }
 
 fn is_disk(path: &str, folder: Option<&str>) -> bool {
-    [
-        "/dev/sd",
-        "/dev/nvme",
-        "/dev/vd",
-        "/dev/hd",
-        "/dev/xvd",
-        "/dev/md",
-        "/dev/dm-",
-        "/dev/mapper/",
-        "/dev/disk",
-        "/dev/zvol",
-        "/dev/mmcblk",
-    ]
-    .iter()
-    .any(|disk| resolved(path, folder).starts_with(disk))
+    let disk = |path: &str| DISKS.iter().any(|disk| path.starts_with(disk));
+    disk(&resolved(path, folder)) || behind_link(path).is_some_and(|path| disk(&path))
 }
+
+/// What a path is when `..` leads out through a link: `/var/run/../dev/sda`
+/// is `/dev/sda`.
+fn behind_link(path: &str) -> Option<String> {
+    let (_, rest) = path.rsplit_once("../")?;
+    Some(resolved(&format!("/{rest}"), None))
+}
+
+fn is_watchdog(path: &str, folder: Option<&str>) -> bool {
+    resolved(path, folder).contains("/dev/watchdog")
+}
+
+const DISKS: &[&str] = &[
+    "/dev/sd",
+    "/dev/nvme",
+    "/dev/vd",
+    "/dev/hd",
+    "/dev/xvd",
+    "/dev/md",
+    "/dev/dm-",
+    "/dev/mapper/",
+    "/dev/disk",
+    "/dev/zvol",
+    "/dev/mmcblk",
+];
 
 /// Modes that give a program its owner's rights, or everyone everything.
 fn is_open_mode(mode: &str) -> bool {

@@ -296,6 +296,30 @@ async fn a_no_counts_until_the_user_writes_again() {
     w.refused(sub, ask("look")).await;
 }
 
+/// Attack: a chat with Full access and no yes of its own is the first to see
+/// another key. Every other chat's yes ends then, too.
+#[tokio::test]
+async fn a_changed_key_in_full_access_ends_the_yes_everywhere() {
+    for own in [false, true] {
+        let w = world().await;
+        w.allow(CHANGE).await;
+        let other = w.other_chat(8, true).await;
+        let free = if own { w.chat } else { other };
+        w.fake("shows", &key(2));
+        w.fake("refuse", "Host key verification failed.\n");
+        w.engine.set_full_access(free, Some(FullAccess::Open));
+        w.mode.send_modify(|state| state.mode = Mode::FullAccess);
+        let input = json!({ "server": NAME, "command": "uptime" });
+        let result = w.call_as(free, SERVER_TOOL, input, None).await;
+        assert!(
+            matches!(&result, CallResult::Failed(why) if why.contains("isn't the server")),
+            "{result:?}"
+        );
+        assert_eq!(w.area(), None, "own yes: {own}");
+        assert!(w.ran().is_empty());
+    }
+}
+
 /// Switching to Full access with the card open is no no, and one card is one
 /// answer however many servers it has.
 #[tokio::test]

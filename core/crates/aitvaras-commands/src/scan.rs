@@ -19,6 +19,8 @@ const MAX_DEPTH: usize = 16;
 /// How many programs are looked at. No real command comes close; input
 /// made to be slow stops here.
 const MAX_PROGRAMS: usize = 3000;
+/// And words of programs on a server, all together.
+const MAX_WORDS: usize = 100_000;
 
 /// How much text of glued lines is read again, in bytes.
 const MAX_GLUED: usize = 4 * crate::MAX_COMMAND;
@@ -58,8 +60,10 @@ pub(crate) struct OnServer {
     pub(crate) database: bool,
     /// It names a file that is run later: a script, or a schedule.
     pub(crate) script: bool,
-    /// Where a `cd` leads anywhere in it. Relative paths may start there.
-    pub(crate) folders: Vec<String>,
+    /// The words of all its programs.
+    words: usize,
+    /// What it names in parts, put together at the end (`apart.rs`).
+    pub(crate) apart: crate::apart::Apart,
 }
 
 /// What a scan found in one command.
@@ -114,6 +118,7 @@ impl<'a> Scan<'a> {
         }
         self.script(command);
         self.glued_lines();
+        self.put_together();
         // Whatever was left out there could be anything.
         if self.programs > MAX_PROGRAMS {
             self.risk(ServerRisk::Unreadable);
@@ -299,6 +304,7 @@ impl<'a> Scan<'a> {
                 }
                 self.command(&words);
             }
+            "variable_assignment" | "for_statement" => self.variable(node, source),
             "pipeline" => self.pipeline(node, source),
             "file_redirect" => self.redirect(node, source),
             "redirected_statement" => self.redirected(node, source),
@@ -327,6 +333,27 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// `F=/etc/x`, and what `for f in …` goes through.
+    fn variable(&mut self, node: Node<'_>, source: &str) {
+        if self.server.is_none() {
+            return;
+        }
+        let field = if node.kind() == "for_statement" {
+            "variable"
+        } else {
+            "name"
+        };
+        let mut cursor = node.walk();
+        let values: Vec<String> = (node.children_by_field_name("value", &mut cursor))
+            .map(|value| words::word(value, source, &self.known()).text)
+            .collect();
+        if let (Some(name), Some(server)) = (node.child_by_field_name(field), &mut self.server) {
+            for value in values {
+                server.apart.variable(text(name, source), &value);
+            }
+        }
+    }
+
     fn words(&self, command: Node<'_>, source: &str) -> Vec<Word> {
         words::of_command(command, source, &self.known())
     }
@@ -350,6 +377,16 @@ impl<'a> Scan<'a> {
         if self.depth > MAX_DEPTH || self.programs > MAX_PROGRAMS {
             self.risk(ServerRisk::Unreadable);
             return;
+        }
+        if let Some(server) = &mut self.server {
+            server.words += words.len();
+            // Each `sh` of `docker run sh sh sh …` may start the rest.
+            if server.words > MAX_WORDS {
+                self.programs = MAX_PROGRAMS + 1;
+                self.risk(ServerRisk::Unreadable);
+                return;
+            }
+            server.apart.folder_options(words);
         }
         let command = stripped(words);
         if command.admin {

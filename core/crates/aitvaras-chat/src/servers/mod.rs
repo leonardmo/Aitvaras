@@ -429,8 +429,15 @@ impl Call {
                     ToolError::InvalidInput(format!("`timeout_seconds` is 1 to {MOST_TIME}."))
                 })?,
         };
-        let sorted = on_server(&command);
+        // Before the command is read, which can take a moment.
         let yes = self.yes(&server)?;
+        if yes.is_none() {
+            self.covers(&server, None, false)?;
+        }
+        let text = command.clone();
+        let sorted = tokio::task::spawn_blocking(move || on_server(&text))
+            .await
+            .map_err(|_| failed("Aitvaras can't read this command."))?;
         self.covers(&server, yes.as_ref(), sorted.looks)?;
         let mut definition = run_definition();
         definition.always_asks = sorted.risks.iter().any(|risk| risk.always_asks());
@@ -586,6 +593,11 @@ impl Call {
                 // Nothing goes there again without a new yes.
                 if let Some(place) = allowed {
                     self.forget(vec![place]).await;
+                }
+                // In every chat and project, also when this one has Full
+                // access and no yes of its own.
+                if free {
+                    let _ = self.identify(server).await;
                 }
                 Err(failed(format!(
                     "{NOTHING_RAN} {server} isn't the server the user allowed any more: its host \

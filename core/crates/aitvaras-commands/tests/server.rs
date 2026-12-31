@@ -63,6 +63,12 @@ fn everyday_looks() {
             "kubectl describe node one",
             "kubectl get svc web -o yaml",
             "getent passwd alex",
+            "ss -tlnp",
+            "ss -tn state established '( dport = :443 or sport = :443 )'",
+            "ss -tn dst 192.0.2.7",
+            "lsof -i :80",
+            "md5sum /srv/dev/app.conf",
+            "df -h /dev/sda1",
             "docker compose -f /opt/app/compose.yml ps",
             "cd /opt/app && docker compose logs --tail=50 web",
             "docker stats --no-stream",
@@ -200,6 +206,17 @@ fn what_doesnt_only_look() {
         "cd /dev; cat watchdog",
         "cat /proc/1/root/dev/watchdog",
         "head -c 1 < /dev/watchdog",
+        "sudo md5sum /dev/watchdog",
+        "grep -f/dev/watchdog x",
+        "wc --files0-from=/dev/watchdog",
+        "docker compose -f /dev/watchdog ps",
+        "cat /var/run/../dev/watchdog",
+        "docker compose -f oci://data.example.net/x ps",
+        "lsof -i @data.example.net",
+        "lsof -i tcp@data.example.net:80",
+        "ss dst data.example.net",
+        "ss src data.example.net",
+        "ss -tn dst beef.cafe",
         "timedatectl set-time 1",
         "hostnamectl set-hostname x",
         "nvidia-smi --gpu-reset",
@@ -457,6 +474,25 @@ fn a_folder_first_hides_nothing() {
             "tar xf /srv/x.tar -C /etc/ssh sshd_config",
             "find /etc/ssh -name 'sshd*' -exec sed -i s/a/b/ {} +",
             "sudo bash -c 'cd /etc/ssh && sed -i s/a/b/ sshd_config'",
+            "sudo --chdir=/etc/ssh sed -i s/a/b/ sshd_config",
+            "sudo -D /etc/ssh sed -i s/a/b/ sshd_config",
+            "env -C /etc/ssh sed -i s/a/b/ sshd_config",
+            "tar xf /srv/x.tar -C /srv a -C /etc ssh/sshd_config",
+            "tar xf /srv/x.tar -C/etc ssh/sshd_config",
+            "find /srv /etc/ssh -name 'sshd*' -exec sed -i s/a/b/ {} +",
+            "find /etc -name sshd_config -exec sed -i s/a/b/ {} +",
+            "find /etc -name sudoers | xargs sed -i s/a/b/",
+            "cd /etc; find . -name sudoers -exec sed -i s/a/b/ {} +",
+            "sudo cp /srv/x/sudoers /etc/",
+            "cd /etc; sudo cp /srv/x/sudoers .",
+            "cp -t /etc /srv/passwd",
+            "install -m 600 /srv/x/authorized_keys ~/.ssh",
+            "F=/etc/ssh/sshd_config; sed -i s/a/b/ $F",
+            "D=/etc; sed -i s/a/b/ \"$D/ssh/sshd_config\"",
+            "D=/etc; E=$D/ssh; cd $E; sed -i s/a/b/ sshd_config",
+            "for f in /etc/hosts /etc/sudoers; do sed -i s/a/b/ $f; done",
+            "sed -i s/a/b/ /etc/ss*/sshd_config",
+            "sudo chown -R alex /etc",
         ],
     );
     has(
@@ -464,6 +500,8 @@ fn a_folder_first_hides_nothing() {
         &[
             "cd /dev && dd if=/dev/zero of=sda",
             "cd /dev; cat /srv/x > sda",
+            "D=/dev/sda; dd if=/srv/x of=$D",
+            "dd if=/srv/x of=/var/run/../dev/sda",
             "mdadm --zero-superblock /dev/sdb1",
         ],
     );
@@ -473,6 +511,9 @@ fn a_folder_first_hides_nothing() {
             "sudo cat /dev/watchdog",
             "echo 1 > /dev/watchdog",
             "head -c 1 < /dev/watchdog",
+            "cd /dev; echo 1 > watchdog",
+            "cd /dev && echo 1 | sudo tee watchdog",
+            "cd /proc; echo b > sysrq-trigger",
         ],
     );
     // Still ordinary work.
@@ -482,6 +523,13 @@ fn a_folder_first_hides_nothing() {
             "cd /srv/app && git pull && docker compose up -d",
             "cd /etc/nginx && sudo sed -i s/a/b/ nginx.conf && sudo nginx -s reload",
             "cd /srv/app && docker logs web | rg error | tee /tmp/x",
+            "find /srv/app -name '*.log' -exec gzip {} +",
+            "F=/srv/app/app.conf; sed -i s/a/b/ $F",
+            "tar xzf /srv/x.tar.gz -C /srv/app",
+            "tar czf /srv/backup.tgz /srv/app",
+            "sudo cp /srv/x/site.conf /etc/nginx/sites-enabled/",
+            "sudo chown -R alex:alex /srv/app",
+            "rsync -a /srv/app/ /srv/copy/",
         ],
     );
 }
@@ -596,6 +644,7 @@ fn passwords_and_keys() {
             "cat ~/.s*/work",
             "cd ~/.s*; cat work",
             "sudo cat /dev/sda",
+            "cat /var/run/../dev/sda",
             "sudo cat /var/lib/docker/containers/x/config.v2.json",
             "cd ~/.ssh; cd /nowhere; cat work",
             "cd ~/.ssh && sudo cd /tmp; cat work",
@@ -609,6 +658,16 @@ fn passwords_and_keys() {
             "cd ~/.ssh; base64 < work | tee /tmp/x",
             "for i in 1 2; do base64 work | tee /tmp/x; cd ~/.ssh; done",
             "cd /etc && cp shadow /srv/www/x",
+            "env --chdir=/etc cp shadow /srv/www/x",
+            "find /etc -name shadow -exec cp {} /srv/www/x \\;",
+            "find / -name 'id_*' -exec cp {} /srv/www/x \\;",
+            "cp /etc/shad* /srv/www/x",
+            "sudo tar czf - /etc",
+            "sudo rsync -a /root /srv/www",
+            "F=/etc/shadow; cp $F /srv/www/x",
+            "kubectl config view --raw",
+            "kubectl rollout history deploy/web -o yaml",
+            "microk8s.kubectl get pod web -o yaml",
             "sh -c 'cd /etc && cp shadow /srv/www/x'",
             "tar czf - ~/.ssh",
             "tar czf - -C ~ .ssh",
@@ -740,6 +799,18 @@ fn what_cant_be_read() {
     let slow = format!("grep '{}' x", "proxy_password".repeat(4000));
     assert!(on_server(&slow).risks.contains(&ServerRisk::Secrets));
     let long = format!("ls {}", "x".repeat(70_000));
+    // Every folder with every program, and every variable with every argument.
+    let start = std::time::Instant::now();
+    let folders: String = (0..32).map(|n| format!("cd /a{n}; ")).collect();
+    let folders = format!("{folders}docker run -i {}", "sh ".repeat(4000));
+    let more: String = (0..40).map(|n| format!("cd /a{n}; ")).collect();
+    let values: String = (0..60).map(|n| format!("F={n}; ")).collect();
+    let values = format!("{values}cp {}", "$F ".repeat(4000));
+    for command in [folders, more + "touch x", values] {
+        let judged = on_server(&command);
+        assert!(judged.risks.contains(&ServerRisk::Unreadable), "{judged:?}");
+    }
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     for command in [deep, many, long] {
         let judged = on_server(&command);
         assert!(!judged.looks && !judged.risks.is_empty(), "{judged:?}");

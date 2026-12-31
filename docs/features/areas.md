@@ -147,8 +147,9 @@ then run, a program whose name is put together while it runs, a script fed into 
 interpreter) goes to the reviewer with its whole text. It is a card only if the reviewer
 can't read it either, or finds one of the above in it.
 
-A `cd` before it, or another option that names the folder, changes nothing: a relative path counts from
-every folder the command goes to.
+A file counts as well when the command names it in parts: after a `cd`, with the folder in an option (`tar -C`),
+in a variable, as what `find` finds, or as a copy into a folder. A command with too much of
+that is one the rules can't read.
 
 The card says which of these it is, in plain words ("Restarts or shuts down the machine"), with the
 command below. Allow once runs that one command. Like D30's rules the list is a
