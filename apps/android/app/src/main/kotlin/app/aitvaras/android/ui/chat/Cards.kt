@@ -375,15 +375,21 @@ private fun Option(option: QuestionOptionView, question: QuestionView, inputs: C
         Modifier.selectable(on, role = if (question.multiple) Role.Checkbox else Role.RadioButton) { inputs.pick(option.label, question) }.well(on),
         horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
     ) {
-        val line = if (on) T.Color.Line.focus() else T.Color.Text.secondary()
-        val shape = if (question.multiple) RoundedCornerShape(T.Space.xs) else CircleShape
-        Box(Modifier.size(T.Icon.frameSm).border(if (on && !question.multiple) 5.dp else 1.5.dp, line, shape), contentAlignment = Alignment.Center) {
-            if (on && question.multiple) Symbol(R.drawable.sym_check, tint = line, size = 13.dp)
-        }
+        ChoiceMark(on, question.multiple)
         Column {
             Text(option.label, color = T.Color.Text.primary(), style = TypeRole.Body.style(T.FontWeight.medium))
             if (option.description.isNotEmpty()) Text(option.description, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
         }
+    }
+}
+
+/** Before a choice: a box with a check where several go, else a dot. */
+@Composable
+internal fun ChoiceMark(on: Boolean, box: Boolean) {
+    val line = if (on) T.Color.Line.focus() else T.Color.Text.secondary()
+    val shape = if (box) RoundedCornerShape(T.Space.xs) else CircleShape
+    Box(Modifier.size(T.Icon.frameSm).border(if (on && !box) 5.dp else 1.5.dp, line, shape), contentAlignment = Alignment.Center) {
+        if (on && box) Symbol(R.drawable.sym_check, tint = line, size = 13.dp)
     }
 }
 

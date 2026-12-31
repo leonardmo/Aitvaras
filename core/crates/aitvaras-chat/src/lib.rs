@@ -34,6 +34,7 @@ mod local_models;
 mod network;
 pub mod plain;
 mod review;
+pub mod servers;
 mod service;
 mod title;
 

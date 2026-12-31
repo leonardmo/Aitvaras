@@ -140,7 +140,11 @@ impl Scan<'_> {
         match name {
             // MARK: Deletes files
             "rm" | "grm" | "unlink" | "rmdir" | "shred" | "srm" | "trash" | "rimraf" => {
-                if (fed || !args.is_empty()) && !has(&["--help", "--version"]) {
+                // On a server, `server.rs` says which count.
+                if self.server.is_none()
+                    && (fed || !args.is_empty())
+                    && !has(&["--help", "--version"])
+                {
                     self.warn(DeletesFiles);
                 }
             }

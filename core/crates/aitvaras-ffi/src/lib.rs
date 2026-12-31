@@ -1851,6 +1851,28 @@ impl AitvarasCore {
             .await
     }
 
+    /// The answers on a card for servers, by their names on it: which it may
+    /// only look at, which it may change, and whether that holds for the
+    /// project. `approve` is "Only look" at all.
+    pub async fn approve_servers(
+        &self,
+        card_id: String,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+    ) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.approve_servers(&card_id, look, change, always).await })
+            .await
+    }
+
+    /// Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+    pub async fn end_server(&self, chat_id: String, server: String) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.end_server(&chat_id, &server).await })
+            .await
+    }
+
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.approve(&card_id, for_project).await })
@@ -2585,6 +2607,28 @@ impl RemoteCore {
     pub async fn approve_pair(&self, card_id: String) -> Result<(), CoreError> {
         let target = self.remote.clone();
         self.run(async move { target.approve_pair(&card_id).await })
+            .await
+    }
+
+    /// The answers on a card for servers, by their names on it: which it may
+    /// only look at, which it may change, and whether that holds for the
+    /// project. `approve` is "Only look" at all.
+    pub async fn approve_servers(
+        &self,
+        card_id: String,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+    ) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.approve_servers(&card_id, look, change, always).await })
+            .await
+    }
+
+    /// Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+    pub async fn end_server(&self, chat_id: String, server: String) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.end_server(&chat_id, &server).await })
             .await
     }
 

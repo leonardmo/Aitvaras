@@ -885,6 +885,19 @@ impl ScreenHost {
                 core.approve_pair(&card).await?;
                 Reply::Done
             }
+            Action::ApproveServers {
+                card,
+                look,
+                change,
+                always,
+            } => {
+                core.approve_servers(&card, look, change, always).await?;
+                Reply::Done
+            }
+            Action::EndServer { chat, server } => {
+                core.end_server(&chat, &server).await?;
+                Reply::Done
+            }
             Action::Approve { card, for_project } => {
                 core.approve(&card, for_project).await?;
                 Reply::Done

@@ -133,7 +133,7 @@ fn describe(input: &Value, title: &str) -> String {
 /// A text the user may not see as it is: characters that don't show or turn
 /// the writing around, and gaps that push the rest out of sight. Such a post
 /// is refused, so what stands on the card is all there is.
-fn hides(text: &str) -> bool {
+pub(crate) fn hides(text: &str) -> bool {
     let unseen = |c: char| {
         (c.is_control() && !matches!(c, '\n' | '\t'))
             || matches!(c,
