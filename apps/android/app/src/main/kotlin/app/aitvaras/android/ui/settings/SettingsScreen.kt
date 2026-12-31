@@ -206,15 +206,18 @@ val DeviceRow.status: String
         DeviceLink.ONLINE -> "Online"
         DeviceLink.OFFLINE -> syncsThrough?.let { "Syncs through $it" } ?: "Offline"
         DeviceLink.CONNECTING -> "Connecting…"
-        DeviceLink.UPDATE_NEEDED -> "Needs an update"
+        DeviceLink.UPDATE_NEEDED -> if (newer) "This phone needs an update" else "Needs an update"
     }
 
 /**
- * What to do about a device that syncs through a server but can't be reached from here. It may only be asleep: the
- * phone can't tell that from a network that keeps the two apart.
+ * Why a device's settings can't be changed now, or what to do about it. One that syncs through a server but can't be
+ * reached from here may only be asleep: the phone can't tell that from a network that keeps the two apart.
  */
 val DeviceRow.outOfReach: String?
-    get() = if (syncsThrough == null) null else
+    get() = if (link == DeviceLink.UPDATE_NEEDED) {
+        if (newer) "$name runs a newer version. Update this phone to sync with it." else "$name runs an older version and syncs nothing until it's updated there."
+    } else if (link != DeviceLink.OFFLINE) null
+    else if (syncsThrough == null) "Its settings can be changed when it's back." else
         "It's off or asleep, or this phone can't reach it. For a Mac that's awake, put both on the same network or VPN. Then check on the Mac, in Settings on its own page, that this phone may use it and that it's reachable on that network. Phones can't be used from here."
 
 /** What does something on a phone. The updater, the Mac's backdrop and its shortcuts don't. */
@@ -435,9 +438,12 @@ private fun AskForAccess(line: AccessAskLine, ready: Boolean, ask: () -> Unit) =
     line.button?.let { AitvarasButton(it, Modifier.fillMaxWidth(), ButtonKind.Primary, enabled = ready, onClick = ask) }
 }
 
-/** The code two devices show, to compare. */
+/** The code two devices show, to compare. TalkBack reads it character by character. */
 @Composable
-private fun Code(code: String) = Text(code, color = T.Color.Text.primary(), style = TypeRole.Title2.style(T.FontWeight.semibold))
+internal fun Code(code: String) = Text(
+    code, Modifier.semantics { contentDescription = "Code ${code.toList().joinToString(" ")}" }, color = T.Color.Text.primary(),
+    style = TypeRole.Title2.style(T.FontWeight.semibold).copy(fontFamily = FontFamily.Monospace),
+)
 
 /** A device that asks to use another one. The yes is the same switch, with the user's check; the core refuses it once the request ended. */
 @Composable

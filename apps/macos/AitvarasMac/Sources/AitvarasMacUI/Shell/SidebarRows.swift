@@ -98,6 +98,8 @@ struct RowMarks: Equatable {
     var copy = false
     /// That device can't be reached.
     var offline = false
+    /// Why, in the tooltip.
+    var why = "offline"
     /// That device is online but doesn't let this Mac in (D35).
     var notAllowed = false
     /// Something written here waits to be sent.
@@ -106,9 +108,11 @@ struct RowMarks: Equatable {
     var command: String?
 
     init(
-        device: String? = nil, copy: Bool = false, reach: DeviceReach = .current, draft: Bool = false,
-        command: String? = nil
+        device: String? = nil, copy: Bool = false, reach: DeviceReach = .current, link: DeviceLink = .offline,
+        newer: Bool = false, draft: Bool = false, command: String? = nil
     ) {
+        if link == .connecting { why = "connecting" }
+        if link == .updateNeeded { why = newer ? "but this Mac needs an update" : "which needs an update" }
         self.command = command
         self.device = device
         self.copy = copy
@@ -124,7 +128,7 @@ struct RowMarks: Equatable {
     func help(title: String) -> String {
         guard let device else { return title }
         let place = copy ? "Copy from \(device)" : "On \(device)"
-        return offline ? place + ", offline" : notAllowed ? place + ", which doesn't allow this Mac" : place
+        return offline ? "\(place), \(why)" : notAllowed ? place + ", which doesn't allow this Mac" : place
     }
 }
 
