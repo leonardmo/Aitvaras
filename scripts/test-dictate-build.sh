@@ -78,6 +78,12 @@ echo "ref: refs/heads/main" > "$work/cache/$good/.git/HEAD"
 build && [ "$(cat "$out")" = good ] || bad "a source at another commit"
 ok "a source at another commit is fetched again"
 
+# One that is cleanly at another commit.
+echo changed > "$work/cache/$good/engine.txt"
+git -C "$work/cache/$good" -c user.name=test -c user.email=test@example.invalid commit -qam changed
+build && [ "$(cat "$out")" = good ] || bad "a source with a commit of its own"
+ok "a source with a commit of its own is fetched again"
+
 printf '[status]\n\tshowUntrackedFiles = no\n' > "$work/gitconfig"
 echo planted > "$work/cache/$good/more.txt"
 GIT_CONFIG_GLOBAL="$work/gitconfig" build --cached && [ "$(cat "$out")" = good ] || bad "a file git was told not to list"
@@ -120,14 +126,24 @@ ok "a run leaves another one's lock alone"
 real=$(command -v git)
 cat > "$work/bin/git" <<GIT
 #!/usr/bin/env bash
-case " \$* " in *" rev-parse "*) exit 128 ;; esac
+case " \$* " in *" \${FAILS:-rev-parse} "*) exit 128 ;; esac
 exec "$real" "\$@"
 GIT
 chmod +x "$work/bin/git"
 touch "$work/cache/$good/.git/kept"
 build && [ -e "$work/cache/$good/.git/kept" ] || bad "a good source was replaced or not found"
-rm "$work/bin/git"
 ok "a good source stays when git can't say what it is"
+
+echo planted > "$work/cache/$good/engine.txt"
+rm -f "$out"
+FAILS=status build --cached && bad "a source git can't check was built"
+[ ! -e "$out" ] || bad "a program from a source git can't check"
+rm "$work/bin/git"
+# Deleting the folder was interrupted.
+rm -rf "$work/cache/$good/.git/objects"
+build --cached && bad "what is left of a source was built"
+[ ! -e "$out" ] || bad "a program from what is left of a source"
+ok "a source git can't check is never built"
 
 touch "$BROKEN"
 build && bad "a broken build passed"

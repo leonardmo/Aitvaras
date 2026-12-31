@@ -88,7 +88,11 @@ if ! fetched; then
     done
 fi
 # As it was committed, whatever happened to the folder since.
-if [ -n "$(GIT_OPTIONAL_LOCKS=0 git -C "$source" status --porcelain --ignored --untracked-files=normal)" ]; then
+# When git can't tell, nothing is built: no answer isn't "unchanged".
+state() { GIT_OPTIONAL_LOCKS=0 git -C "$source" status --porcelain --ignored --untracked-files=normal; }
+changes=$(state) || { sleep 0.5; changes=$(state); } || { sleep 2; changes=$(state); } \
+    || die "git can't check $source; delete it if no other run uses it"
+if [ -n "$changes" ]; then
     git -C "$source" reset -q --hard "$commit"
     git -C "$source" clean -fdxq
 fi
