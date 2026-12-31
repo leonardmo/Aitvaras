@@ -110,7 +110,7 @@ struct ComposerSection: View {
                     SoundWave(levels: Self.speech)
                     Text(verbatim: "0:12").font(.aitvaras(.footnote)).monospacedDigit()
                 }
-                DictationStrip(since: nil) {}.frame(height: AitvarasTokens.Control.heightLg)
+                DictationStrip(records: false) {}.frame(height: AitvarasTokens.Control.heightLg)
             }
             .frame(width: 600)
         }

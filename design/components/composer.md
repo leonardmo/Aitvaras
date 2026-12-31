@@ -345,7 +345,8 @@ speech engine has none.
   The line is in every composer until the model is there; then "You can dictate
   now." for four seconds.
 - **Recording:** the editor's place shows, left to right, the ✕ ("Discard
-  recording"), the sound wave and the time in tabular digits ("0:12"). The text
+  recording"), the sound wave and the time in tabular digits ("0:12"), which stands
+  at 0:00 until the microphone listens, also while the system asks for it. The text
   written before is hidden, not gone. The editor keeps its height. The mic
   becomes a secondary button, "Stop and insert text"; Send is active, also with
   no text yet. The row's other controls stay as they are.

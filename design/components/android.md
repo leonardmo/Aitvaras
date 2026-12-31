@@ -353,7 +353,7 @@ The one entry for everything the user wants done.
   running chat. The screen stays on meanwhile. The keyboard closes and is back
   with the text if it was there before. A tap is all there is, no holding.
 - **The microphone** is asked for at the first press, once the speech model is
-  there; the time stays at 0:00 until the microphone listens. After a no, the line has **Open Settings**, which opens Aitvaras in
+  there. After a no, the line has **Open Settings**, which opens Aitvaras in
   Android's settings.
 - **A phone whose processor can't run the speech engine** (older than ARMv8.2
   with dot product instructions) has no mic and no Dictation in its settings,

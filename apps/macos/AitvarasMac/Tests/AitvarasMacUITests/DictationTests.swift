@@ -251,16 +251,16 @@ final class DictationTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(30))
     }
 
-    /// The clock doesn't count the time macOS asks.
+    /// The clock stands while macOS asks: nothing is recorded yet.
     func testTheClockStartsWhenItListens() async throws {
         microphone.asks = true
         dictation.press(in: drafts[chat])
         await until("macOS asks") { microphone.asked == 1 }
-        let pressed = try XCTUnwrap(dictation.running?.began)
-        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(dictation.field(in: chat), .recording(since: nil))
+        let answered = Date.now
         microphone.asks = false
-        await until("it listens") { dictation.running?.began != pressed }
-        XCTAssertGreaterThan(try XCTUnwrap(dictation.running?.began).timeIntervalSince(pressed), 0.09)
+        await until("it listens") { dictation.running?.began != nil }
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(dictation.running?.began), answered)
     }
 
     /// Also one that was already becoming text.
