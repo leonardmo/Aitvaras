@@ -443,11 +443,6 @@ int8_t uniffi_aitvaras_ffi_fn_method_aitvarascore_append_dictation(uint64_t ptr,
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve(uint64_t ptr, RustBuffer card_id, int8_t for_project
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_CHANGES
-#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_CHANGES
-uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_changes(uint64_t ptr, RustBuffer card_id
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_DEVICE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_DEVICE
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_device(uint64_t ptr, RustBuffer device, int8_t has_screen
@@ -456,6 +451,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_device(uint64_t ptr,
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_PAIR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_PAIR
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(uint64_t ptr, RustBuffer card_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_SERVERS
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_servers(uint64_t ptr, RustBuffer card_id, RustBuffer look, RustBuffer change, int8_t always
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_BEGIN_DICTATION
@@ -1499,14 +1499,14 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_answer_questions(uint64_t ptr,
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_approve(uint64_t ptr, RustBuffer card_id, int8_t for_project
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_CHANGES
-#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_CHANGES
-uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_approve_changes(uint64_t ptr, RustBuffer card_id
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_PAIR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_PAIR
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(uint64_t ptr, RustBuffer card_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_SERVERS
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_approve_servers(uint64_t ptr, RustBuffer card_id, RustBuffer look, RustBuffer change, int8_t always
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ASK_ACCESS
@@ -2342,12 +2342,6 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_CHANGES
-#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_CHANGES
-uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_changes(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_DEVICE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_DEVICE
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device(void
@@ -2357,6 +2351,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_PAIR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_PAIR
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_SERVERS
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_servers(void
     
 );
 #endif
@@ -3494,15 +3494,15 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_approve(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_CHANGES
-#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_CHANGES
-uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_approve_changes(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_PAIR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_PAIR
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_SERVERS
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_approve_servers(void
     
 );
 #endif

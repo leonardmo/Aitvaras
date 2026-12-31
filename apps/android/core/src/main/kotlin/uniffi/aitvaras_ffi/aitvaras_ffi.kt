@@ -1161,11 +1161,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve(
     ): Int
-    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_changes(
-    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_servers(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_begin_dictation(
     ): Int
@@ -1545,9 +1545,9 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_approve(
     ): Int
-    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_approve_changes(
-    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_approve_servers(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_ask_access(
     ): Int
@@ -1784,11 +1784,11 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve(`ptr`: Long,`cardId`: RustBuffer.ByValue,`forProject`: Byte,
     ): Long
-    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_changes(`ptr`: Long,`cardId`: RustBuffer.ByValue,
-    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_device(`ptr`: Long,`device`: RustBuffer.ByValue,`hasScreen`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(`ptr`: Long,`cardId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_servers(`ptr`: Long,`cardId`: RustBuffer.ByValue,`look`: RustBuffer.ByValue,`change`: RustBuffer.ByValue,`always`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_begin_dictation(`ptr`: Long,`place`: RustBufferDraftPlace.ByValue,
     ): Long
@@ -2206,9 +2206,9 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_approve(`ptr`: Long,`cardId`: RustBuffer.ByValue,`forProject`: Byte,
     ): Long
-    external fun uniffi_aitvaras_ffi_fn_method_remotecore_approve_changes(`ptr`: Long,`cardId`: RustBuffer.ByValue,
-    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(`ptr`: Long,`cardId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_approve_servers(`ptr`: Long,`cardId`: RustBuffer.ByValue,`look`: RustBuffer.ByValue,`change`: RustBuffer.ByValue,`always`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_ask_access(`ptr`: Long,
     ): Long
@@ -2571,13 +2571,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() and 0xFFFF) != 38055) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_changes() and 0xFFFF) != 14449) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device() and 0xFFFF) != 16569) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair() and 0xFFFF) != 22162) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_servers() and 0xFFFF) != 62552) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_begin_dictation() and 0xFFFF) != 33250) {
@@ -3147,10 +3147,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_approve() and 0xFFFF) != 24522) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_approve_changes() and 0xFFFF) != 52188) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair() and 0xFFFF) != 37285) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair() and 0xFFFF) != 37285) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_approve_servers() and 0xFFFF) != 12304) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_ask_access() and 0xFFFF) != 29047) {
@@ -4302,11 +4302,6 @@ public interface AitvarasCoreInterface {
     suspend fun `approve`(`cardId`: kotlin.String, `forProject`: kotlin.Boolean)
     
     /**
-     * "Look and change" on the card for a server; `approve` is "Only look".
-     */
-    suspend fun `approveChanges`(`cardId`: kotlin.String)
-    
-    /**
      * The user's OK for a waiting device, as the group screen showed it.
      * Call it only after the system's user check (Touch ID or password).
      * Whether the device is in now.
@@ -4317,6 +4312,13 @@ public interface AitvarasCoreInterface {
      * "Allow once" (`for_project` false) or "Always allow in this project".
      */
     suspend fun `approvePair`(`cardId`: kotlin.String)
+    
+    /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
+    suspend fun `approveServers`(`cardId`: kotlin.String, `look`: List<kotlin.String>, `change`: List<kotlin.String>, `always`: kotlin.Boolean)
     
     /**
      * Starts a recording for the message at `place`; its ID.
@@ -5670,32 +5672,6 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
-     * "Look and change" on the card for a server; `approve` is "Only look".
-     */
-    @Throws(CoreException::class)
-    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `approveChanges`(`cardId`: kotlin.String) {
-        return uniffiRustCallAsync(
-        callWithHandle { uniffiHandle ->
-            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_changes(
-                uniffiHandle,
-                
-        FfiConverterString.lower(`cardId`),
-            )
-        },
-        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
-        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
-        // lift function
-        { },
-        
-        // Error FFI converter
-        CoreExceptionExternalErrorHandler,
-    )
-    }
-
-    
-    /**
      * The user's OK for a waiting device, as the group screen showed it.
      * Call it only after the system's user check (Touch ID or password).
      * Whether the device is in now.
@@ -5735,6 +5711,37 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 uniffiHandle,
                 
         FfiConverterString.lower(`cardId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `approveServers`(`cardId`: kotlin.String, `look`: List<kotlin.String>, `change`: List<kotlin.String>, `always`: kotlin.Boolean) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_servers(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`cardId`),
+        FfiConverterSequenceString.lower(`look`),
+        FfiConverterSequenceString.lower(`change`),
+        FfiConverterBoolean.lower(`always`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -12337,12 +12344,14 @@ public interface RemoteCoreInterface {
     
     suspend fun `approve`(`cardId`: kotlin.String, `forProject`: kotlin.Boolean)
     
-    /**
-     * "Look and change" on the card for a server; `approve` is "Only look".
-     */
-    suspend fun `approveChanges`(`cardId`: kotlin.String)
-    
     suspend fun `approvePair`(`cardId`: kotlin.String)
+    
+    /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
+    suspend fun `approveServers`(`cardId`: kotlin.String, `look`: List<kotlin.String>, `change`: List<kotlin.String>, `always`: kotlin.Boolean)
     
     /**
      * Asks the user, on their devices that can say yes, to let this one
@@ -12980,15 +12989,12 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     }
 
     
-    /**
-     * "Look and change" on the card for a server; `approve` is "Only look".
-     */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `approveChanges`(`cardId`: kotlin.String) {
+    override suspend fun `approvePair`(`cardId`: kotlin.String) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
-            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_approve_changes(
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(
                 uniffiHandle,
                 
         FfiConverterString.lower(`cardId`),
@@ -13006,15 +13012,23 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     }
 
     
+    /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `approvePair`(`cardId`: kotlin.String) {
+    override suspend fun `approveServers`(`cardId`: kotlin.String, `look`: List<kotlin.String>, `change`: List<kotlin.String>, `always`: kotlin.Boolean) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
-            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_approve_servers(
                 uniffiHandle,
                 
         FfiConverterString.lower(`cardId`),
+        FfiConverterSequenceString.lower(`look`),
+        FfiConverterSequenceString.lower(`change`),
+        FfiConverterBoolean.lower(`always`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },

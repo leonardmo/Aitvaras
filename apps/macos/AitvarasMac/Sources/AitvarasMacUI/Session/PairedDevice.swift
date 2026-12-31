@@ -460,10 +460,10 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
-    func approveChanges(card: String) async throws {
+    func approveServers(card: String, look: [String], change: [String], always: Bool) async throws {
         switch self {
-        case .mac(let c): try await c.approveChanges(cardId: card)
-        case .device(let r): try await r.approveChanges(cardId: card)
+        case .mac(let c): try await c.approveServers(cardId: card, look: look, change: change, always: always)
+        case .device(let r): try await r.approveServers(cardId: card, look: look, change: change, always: always)
         }
     }
 

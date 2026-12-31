@@ -49,6 +49,7 @@ final class SharedSamplesTests: XCTestCase {
         for (name, index) in [
             "command": 0, "explaining": 1, "unexplained": 2, "risky": 3, "long": 4, "outside-sandbox": 5,
             "stopped-by-reviewer": 7, "server": 10, "server-command": 11, "question": 13, "plan": 14,
+            "servers": 15, "server-new": 16, "server-changed": 17,
         ] {
             all["cards-\(name)"] = (AnyView(AskCard(content: cards[index].0, inputs: cards[index].1)), 760)
         }

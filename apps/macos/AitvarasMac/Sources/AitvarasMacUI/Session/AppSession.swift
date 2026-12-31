@@ -1755,11 +1755,11 @@ public final class AppSession {
         }
     }
 
-    /// "Look and change" on the card for a server.
-    func approveChanges(_ card: PlacedCard) {
+    /// The answers on a card for servers, by their names.
+    func approveServers(_ card: PlacedCard, look: [String], change: [String], always: Bool) {
         guard let target = target(card.place) else { return }
         let id = card.card.id
-        run(target) { try await $0.approveChanges(card: id) }
+        run(target) { try await $0.approveServers(card: id, look: look, change: change, always: always) }
     }
 
     public func deny(_ card: PlacedCard) {

@@ -52,29 +52,16 @@ struct ApprovalCardBox: View {
     }
 
     private func buttons(always title: String) -> [RowButton] {
-        if card.card.server?.chooses == true {
-            return Self.serverAnswers(
-                deny: { session.deny(card) }, look: { session.approve(card, forProject: false) },
-                change: { session.approveChanges(card) })
-        }
+        let answers = card.card.server?.buttons(
+            inputs, deny: { session.deny(card) }, approve: { session.approve(card, forProject: false) },
+            allow: { session.approveServers(card, look: $0, change: $1, always: $2) })
+        if let answers { return answers }
         let always = RowButton(title: card.card.conversation ? "Allow across project" : title, kind: .plain) {
             session.approve(card, forProject: true)
         }
         return (card.card.canAllowForProject ? [always] : []) + [
             RowButton(title: "Deny", kind: .normal) { session.deny(card) },
             RowButton(title: Self.allow(card.card), kind: .primary) { session.approve(card, forProject: false) },
-        ]
-    }
-
-    /// A server has two kinds of yes.
-    static func serverAnswers(
-        deny: @escaping @MainActor () -> Void, look: @escaping @MainActor () -> Void,
-        change: @escaping @MainActor () -> Void
-    ) -> [RowButton] {
-        [
-            RowButton(title: "Don't allow", kind: .normal, action: deny),
-            RowButton(title: "Only look", kind: .normal, action: look),
-            RowButton(title: "Look and change", kind: .primary, action: change),
         ]
     }
 

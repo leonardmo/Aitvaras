@@ -17020,12 +17020,12 @@ public object FfiConverterTypeSearchServiceChoice: FfiConverterRustBuffer<Search
 
 
 /**
- * A card for one of the user's servers, or for one command there (D42), to
- * be shown whole in place of `detail`.
+ * A card for the user's servers, for one command there, or about whose
+ * server it is (D42), to be shown whole in place of `detail`.
  */
 data class ServerAskView (
     /**
-     * Which machine, and as whom.
+     * Which machine, and as whom. Empty when the card asks for several.
      */
     var `place`: kotlin.String
     , 
@@ -17042,15 +17042,25 @@ data class ServerAskView (
     var `command`: kotlin.String?
     , 
     /**
-     * The server's keys, as `ssh` shows them.
+     * The keys, as `ssh` shows them; for several servers with their names.
      */
     var `keys`: List<kotlin.String>
     , 
     /**
-     * Two kinds of yes: "Only look" (`approve`) and "Look and change"
-     * (`approve_changes`). Without it, only Allow once.
+     * The servers it asks for. Each gets its own answer (`approve_servers`):
+     * not, only look, or look and change.
      */
-    var `chooses`: kotlin.Boolean
+    var `asks`: List<ServerChoiceView>
+    , 
+    /**
+     * The answers can hold for the project's other chats, too.
+     */
+    var `canAlways`: kotlin.Boolean
+    , 
+    /**
+     * Whose server it is: "yes" is `approve`, "no" is `deny`.
+     */
+    var `confirm`: ServerConfirmView?
     
 ){
     
@@ -17072,7 +17082,9 @@ public object FfiConverterTypeServerAskView: FfiConverterRustBuffer<ServerAskVie
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceTypeServerChoiceView.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeServerConfirmView.read(buf),
         )
     }
 
@@ -17082,7 +17094,9 @@ public object FfiConverterTypeServerAskView: FfiConverterRustBuffer<ServerAskVie
             FfiConverterOptionalString.allocationSize(value.`reason`) +
             FfiConverterOptionalString.allocationSize(value.`command`) +
             FfiConverterSequenceString.allocationSize(value.`keys`) +
-            FfiConverterBoolean.allocationSize(value.`chooses`)
+            FfiConverterSequenceTypeServerChoiceView.allocationSize(value.`asks`) +
+            FfiConverterBoolean.allocationSize(value.`canAlways`) +
+            FfiConverterOptionalTypeServerConfirmView.allocationSize(value.`confirm`)
     )
 
     override fun write(value: ServerAskView, buf: ByteBuffer) {
@@ -17091,7 +17105,105 @@ public object FfiConverterTypeServerAskView: FfiConverterRustBuffer<ServerAskVie
             FfiConverterOptionalString.write(value.`reason`, buf)
             FfiConverterOptionalString.write(value.`command`, buf)
             FfiConverterSequenceString.write(value.`keys`, buf)
-            FfiConverterBoolean.write(value.`chooses`, buf)
+            FfiConverterSequenceTypeServerChoiceView.write(value.`asks`, buf)
+            FfiConverterBoolean.write(value.`canAlways`, buf)
+            FfiConverterOptionalTypeServerConfirmView.write(value.`confirm`, buf)
+    }
+}
+
+
+
+data class ServerChoiceView (
+    var `server`: kotlin.String
+    , 
+    var `place`: kotlin.String
+    , 
+    /**
+     * The agent asks to change things there, too. Nothing wider than what it
+     * asks for is selected by itself.
+     */
+    var `change`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeServerChoiceView: FfiConverterRustBuffer<ServerChoiceView> {
+    override fun read(buf: ByteBuffer): ServerChoiceView {
+        return ServerChoiceView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ServerChoiceView) = (
+            FfiConverterString.allocationSize(value.`server`) +
+            FfiConverterString.allocationSize(value.`place`) +
+            FfiConverterBoolean.allocationSize(value.`change`)
+    )
+
+    override fun write(value: ServerChoiceView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`server`, buf)
+            FfiConverterString.write(value.`place`, buf)
+            FfiConverterBoolean.write(value.`change`, buf)
+    }
+}
+
+
+
+/**
+ * The two answers to whose server it is, as their buttons say them.
+ */
+data class ServerConfirmView (
+    var `yes`: kotlin.String
+    , 
+    var `no`: kotlin.String
+    , 
+    /**
+     * Its identity changed: a warning, and "no" is the primary button.
+     */
+    var `warns`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeServerConfirmView: FfiConverterRustBuffer<ServerConfirmView> {
+    override fun read(buf: ByteBuffer): ServerConfirmView {
+        return ServerConfirmView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ServerConfirmView) = (
+            FfiConverterString.allocationSize(value.`yes`) +
+            FfiConverterString.allocationSize(value.`no`) +
+            FfiConverterBoolean.allocationSize(value.`warns`)
+    )
+
+    override fun write(value: ServerConfirmView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`yes`, buf)
+            FfiConverterString.write(value.`no`, buf)
+            FfiConverterBoolean.write(value.`warns`, buf)
     }
 }
 
@@ -29373,6 +29485,38 @@ public object FfiConverterOptionalTypeServerAskView: FfiConverterRustBuffer<Serv
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeServerConfirmView: FfiConverterRustBuffer<ServerConfirmView?> {
+    override fun read(buf: ByteBuffer): ServerConfirmView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeServerConfirmView.read(buf)
+    }
+
+    override fun allocationSize(value: ServerConfirmView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeServerConfirmView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ServerConfirmView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeServerConfirmView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeSpeechModel: FfiConverterRustBuffer<SpeechModel?> {
     override fun read(buf: ByteBuffer): SpeechModel? {
         if (buf.get().toInt() == 0) {
@@ -31683,6 +31827,34 @@ public object FfiConverterSequenceTypeSearchServiceChoice: FfiConverterRustBuffe
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeSearchServiceChoice.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeServerChoiceView: FfiConverterRustBuffer<List<ServerChoiceView>> {
+    override fun read(buf: ByteBuffer): List<ServerChoiceView> {
+        val len = buf.getInt()
+        return List<ServerChoiceView>(len) {
+            FfiConverterTypeServerChoiceView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ServerChoiceView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeServerChoiceView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ServerChoiceView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeServerChoiceView.write(it, buf)
         }
     }
 }

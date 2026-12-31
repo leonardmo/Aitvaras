@@ -153,6 +153,8 @@ import app.aitvaras.android.ui.chat.ServerLines
 import uniffi.aitvaras_viewmodels.ChatServer
 import uniffi.aitvaras_viewmodels.PublishText
 import uniffi.aitvaras_viewmodels.ServerAskView
+import uniffi.aitvaras_viewmodels.ServerChoiceView
+import uniffi.aitvaras_viewmodels.ServerConfirmView
 
 /**
  * The states of design/samples.json, which every app draws, so they can be
@@ -342,15 +344,21 @@ class SharedSamplesTest {
 
     private fun span(text: String, kind: SpanKind = SpanKind.TEXT) = MdSpan(text, kind, false, false, false, null, null)
 
+    private val KEY = "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+    private val OTHER_KEY = "ssh-ed25519 SHA256:n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg"
+
     private val server = ServerAskView(
         "alex@home.example.net",
         listOf(
             PublishText("Only look", "Runs a short list of commands that only read, also with admin rights. It can see almost everything there, private files included."),
-            PublishText("Look and change", "Can change everything there, also with admin rights. Deleting, restarting, passwords and a few other things still ask."),
+            PublishText("Look and change", "Can change everything there, also with admin rights. Deleting data, restarting the machine, passwords and a few other things still ask."),
             PublishText("", "Nothing on this computer can be changed from there. It ends with this chat, or when you end it."),
         ),
-        "To find out why the backup stopped.", null, listOf("ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"), true,
+        "To find out why the backup stopped.", null, listOf(KEY), listOf(ServerChoiceView("home", "alex@home.example.net", true)), true, null,
     )
+
+    private fun whose(line: String, vararg lines: PublishText, confirm: ServerConfirmView) =
+        ServerAskView("alex@home.example.net", listOf(PublishText("", line), *lines), null, null, listOf(if (confirm.warns) OTHER_KEY else KEY), emptyList(), false, confirm)
 
     private fun cards(): Map<String, @Composable () -> Unit> {
         val question = QuestionView(
@@ -395,13 +403,36 @@ class SharedSamplesTest {
             "cards-server" to {
                 RequestCard(
                     RequestContent.of("", "", "", emptyList()).onServer(server, "Work on your server “home”?"), null, false, CardInputs(),
-                    approveChanges = {}, deny = {}, approve = {},
+                    deny = {}, approve = {},
                 )
+            },
+            "cards-servers" to {
+                val two = server.copy(
+                    place = "", reason = "To move the backup.", keys = listOf("home: $KEY", "backup: $KEY"),
+                    asks = server.asks + ServerChoiceView("backup", "alex@backup.example.net", false),
+                )
+                RequestCard(RequestContent.of("", "", "", emptyList()).onServer(two, "Work on these servers?"), null, false, CardInputs(), deny = {}, approve = {})
+            },
+            "cards-server-new" to {
+                val new = whose(
+                    "The device this chat runs on has never connected to it. Is this really your server?",
+                    PublishText("To check it", "On the server itself, or in your provider's console, run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub and compare it with the key below."),
+                    confirm = ServerConfirmView("Yes, it's mine", "Don't connect", false),
+                )
+                RequestCard(RequestContent.of("", "", "", emptyList()).onServer(new, "Is “home” your server?"), null, false, CardInputs(), deny = {}, approve = {})
+            },
+            "cards-server-changed" to {
+                val changed = whose(
+                    "It shows another key than when you last connected. That's normal after a reinstall, but it can also mean that someone is in between. If you don't know why it changed, don't connect.",
+                    PublishText("", "Everything you allowed for this server has ended, in every chat and project."), PublishText("The key before", KEY),
+                    confirm = ServerConfirmView("Connect anyway", "Don't connect", true),
+                )
+                RequestCard(RequestContent.of("", "", "", emptyList()).onServer(changed, "The identity of “home” has changed"), null, false, CardInputs(), deny = {}, approve = {})
             },
             "cards-server-command" to {
                 RequestCard(
-                    RequestContent.of("", "", "", listOf("Restarts or shuts down"))
-                        .onServer(ServerAskView("alex@home.example.net", emptyList(), null, "sudo reboot", emptyList(), false), "Run this on “home”?"),
+                    RequestContent.of("", "", "", listOf("Restarts or shuts down the machine"))
+                        .onServer(ServerAskView("alex@home.example.net", emptyList(), null, "sudo reboot", emptyList(), emptyList(), false, null), "Run this on “home”?"),
                     null, false, CardInputs(), deny = {}, approve = {},
                 )
             },

@@ -206,8 +206,8 @@ private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInpu
 @Composable
 fun RequestCard(
     request: RequestContent, place: String?, forProject: Boolean, inputs: CardInputs, conversation: Boolean = false, forChat: Boolean = false, open: (() -> Unit)? = null,
-    /** A server's card has two kinds of yes; `approve` is "Only look" there. */
-    approveChanges: (() -> Unit)? = null,
+    /** The answers on a card for servers, by their names: only look, look and change, and whether the project's chats get it, too. */
+    approveServers: (List<String>, List<String>, Boolean) -> Unit = { _, _, _ -> },
     explain: Explain? = null, deny: () -> Unit, approve: (Boolean) -> Unit,
 ) {
     val asks = explain.takeIf { request.command != null }
@@ -217,22 +217,21 @@ fun RequestCard(
     AskCard(
     request.symbol, request.title, listOfNotNull(request.reason, place).joinToString(". "),
     if (request.risky) CardTone.Risk else CardTone.NeedsYou,
-    if (approveChanges != null) serverAnswers(deny, { approve(false) }, approveChanges) else buildList {
+    serverButtons(request.server, inputs.servers, deny, { approve(false) }, approveServers) ?: buildList {
         // Letting two chats talk is another question than running a tool.
         if (forProject) add(CardButton(if (conversation) "Allow across project" else request.always, ButtonKind.Plain) { approve(true) })
         add(CardButton("Deny", ButtonKind.Secondary) { deny() })
         // Never "once" where the answer holds for longer.
         add(CardButton(if (forChat) "Allow in this chat" else if (conversation) "Allow between chats" else "Allow once", ButtonKind.Primary) { approve(false) })
     },
-    inputs, open = open, words = words,
-    ) { RequestBody(request, inputs.showsAll, if (words.retries && asks != null) ({ asks(inputs.explaining) }) else null) { inputs.showsAll = !inputs.showsAll } }
+    inputs, open = open, words = words, ready = request.server?.asks.orEmpty().let { it.isEmpty() || inputs.servers.any(it) },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+            RequestBody(request, inputs.showsAll, if (words.retries && asks != null) ({ asks(inputs.explaining) }) else null) { inputs.showsAll = !inputs.showsAll }
+            request.server?.let { ServerChoices(it, inputs.servers) }
+        }
+    }
 }
-
-fun serverAnswers(deny: () -> Unit, look: () -> Unit, change: () -> Unit) = listOf(
-    CardButton("Don't allow", ButtonKind.Secondary) { deny() },
-    CardButton("Only look", ButtonKind.Secondary) { look() },
-    CardButton("Look and change", ButtonKind.Primary) { change() },
-)
 
 /** "Reviewing, quick check 0:03", counting up. */
 @Composable

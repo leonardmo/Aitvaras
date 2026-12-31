@@ -924,11 +924,6 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func approve(cardId: String, forProject: Bool) async throws 
     
     /**
-     * "Look and change" on the card for a server; `approve` is "Only look".
-     */
-    func approveChanges(cardId: String) async throws 
-    
-    /**
      * The user's OK for a waiting device, as the group screen showed it.
      * Call it only after the system's user check (Touch ID or password).
      * Whether the device is in now.
@@ -939,6 +934,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * "Allow once" (`for_project` false) or "Always allow in this project".
      */
     func approvePair(cardId: String) async throws 
+    
+    /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
+    func approveServers(cardId: String, look: [String], change: [String], always: Bool) async throws 
     
     /**
      * Starts a recording for the message at `place`; its ID.
@@ -2125,25 +2127,6 @@ open func approve(cardId: String, forProject: Bool)async throws   {
 }
     
     /**
-     * "Look and change" on the card for a server; `approve` is "Only look".
-     */
-open func approveChanges(cardId: String)async throws   {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_changes(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
-                )
-            },
-            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
-            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
-            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
-            liftFunc: { $0 },
-            errorHandler: FfiConverterTypeCoreError_lift
-        )
-}
-    
-    /**
      * The user's OK for a waiting device, as the group screen showed it.
      * Call it only after the system's user check (Touch ID or password).
      * Whether the device is in now.
@@ -2173,6 +2156,27 @@ open func approvePair(cardId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(
                         self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
+open func approveServers(cardId: String, look: [String], change: [String], always: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_servers(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterSequenceString.lower(look),FfiConverterSequenceString.lower(change),FfiConverterBool.lower(always)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -6618,12 +6622,14 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func approve(cardId: String, forProject: Bool) async throws 
     
-    /**
-     * "Look and change" on the card for a server; `approve` is "Only look".
-     */
-    func approveChanges(cardId: String) async throws 
-    
     func approvePair(cardId: String) async throws 
+    
+    /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
+    func approveServers(cardId: String, look: [String], change: [String], always: Bool) async throws 
     
     /**
      * Asks the user, on their devices that can say yes, to let this one
@@ -7128,14 +7134,11 @@ open func approve(cardId: String, forProject: Bool)async throws   {
         )
 }
     
-    /**
-     * "Look and change" on the card for a server; `approve` is "Only look".
-     */
-open func approveChanges(cardId: String)async throws   {
+open func approvePair(cardId: String)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
-                uniffi_aitvaras_ffi_fn_method_remotecore_approve_changes(
+                uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(
                         self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
                 )
             },
@@ -7147,12 +7150,17 @@ open func approveChanges(cardId: String)async throws   {
         )
 }
     
-open func approvePair(cardId: String)async throws   {
+    /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
+open func approveServers(cardId: String, look: [String], change: [String], always: Bool)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
-                uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
+                uniffi_aitvaras_ffi_fn_method_remotecore_approve_servers(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterSequenceString.lower(look),FfiConverterSequenceString.lower(change),FfiConverterBool.lower(always)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -9682,13 +9690,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() != 38055) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_changes() != 14449) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device() != 16569) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair() != 22162) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_servers() != 62552) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_begin_dictation() != 33250) {
@@ -10258,10 +10266,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve() != 24522) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve_changes() != 52188) {
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair() != 37285) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair() != 37285) {
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve_servers() != 12304) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_ask_access() != 29047) {

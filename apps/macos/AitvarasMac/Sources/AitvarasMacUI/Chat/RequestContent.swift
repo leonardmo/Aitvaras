@@ -18,6 +18,8 @@ struct RequestContent: Equatable {
     /// What goes out in the user's name: each text whole, and where it
     /// belongs, such as a line of a file.
     var texts: [Sent] = []
+    /// The card about the user's servers, for its answers.
+    var server: ServerAskView?
     var warnings: [String] = []
     /// Dangerous even without a warning.
     var alwaysRisky = false
@@ -114,9 +116,12 @@ struct RequestContent: Equatable {
     func onServer(_ server: ServerAskView?, title: String) -> RequestContent {
         guard let server else { return self }
         var content = self
-        content.symbol = "server.rack"
+        let warns = server.confirm?.warns == true
+        content.symbol = warns ? "exclamationmark.triangle" : "server.rack"
+        content.alwaysRisky = warns
+        content.server = server
         content.title = Self.visible(title)
-        content.reason = Self.visible(server.place)
+        content.reason = server.place.isEmpty ? nil : Self.visible(server.place)
         content.said = nil
         content.command = server.command.map(Self.visible)
         content.detail = nil
@@ -125,8 +130,9 @@ struct RequestContent: Equatable {
             content.texts.append(Sent(label: Self.serverReason, text: Self.visible(reason)))
         }
         if !server.keys.isEmpty {
+            let label = warns ? "The key now" : server.asks.count > 1 ? "The servers' keys" : "The server's key"
             content.texts.append(
-                Sent(label: "The server's key", text: server.keys.map(Self.visible).joined(separator: "\n")))
+                Sent(label: label, text: server.keys.map(Self.visible).joined(separator: "\n")))
         }
         return content
     }
