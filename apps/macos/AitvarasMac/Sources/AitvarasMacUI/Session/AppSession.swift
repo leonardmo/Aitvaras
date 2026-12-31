@@ -117,7 +117,6 @@ public final class AppSession {
     @ObservationIgnored private let userCheck: UserCheck
     @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity, .drafts])
     @ObservationIgnored private let notifier: MacNotifier
-    @ObservationIgnored private(set) var isClosed = false
     @ObservationIgnored private let keepAwake = KeepAwake()
 
     private enum Screen { case projects, approvals, chats, activity, drafts }
@@ -261,6 +260,8 @@ public final class AppSession {
     private func markLoaded(_ screen: Screen) {
         firstContentGate.markLoaded(screen)
     }
+
+    @ObservationIgnored private(set) var isClosed = false
 
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {

@@ -47,8 +47,6 @@ picks one.
 | **System notification** | a chat needs the user, who isn't looking at it; disappears once answered. Not while they are active in Aitvaras on another device (below) |
 | **Browser page** after a sign-in | the dragon, "Signed in", "You can close this tab." |
 
-A problem of one chat shows in that chat, never here.
-
 **While the user is active on another device** (D39), a notification about a chat
 waits up to two minutes and comes sooner when they leave that device. It never comes
 if the chat was answered or went on by then; a phone also drops one about a chat
@@ -66,7 +64,9 @@ and shows while the user is active on another device, because it disturbs nobody
 It drops as soon as something is answered anywhere and goes away at zero. What
 waits on a device that can't be reached doesn't count: it can't be answered, and
 nobody knows whether it still waits. On the Mac it needs macOS's permission for
-notifications.
+notifications; Settings says "macOS shows no banners and no number" when both are off.
+
+A problem of one chat shows in that chat, never here.
 
 ## When something goes wrong inside Aitvaras
 
