@@ -8,6 +8,9 @@ struct ComposerEditor: NSViewRepresentable {
     @Binding var text: String
     /// Raised to put the caret in the field.
     var focusRequest: Int
+    /// The field comes back after a dictation: it then leaves the caret to
+    /// another field that has it, such as a password in the terminal.
+    var comesBack = false
     var submit: () -> Void
     /// ⌥Return: "Send after this turn". Nil when there is no such choice, and
     /// it is a new line then.
@@ -69,8 +72,12 @@ struct ComposerEditor: NSViewRepresentable {
             putCaret(in: view)
         }
         if context.coordinator.focusRequest != focusRequest {
+            let yields = comesBack && context.coordinator.focusRequest == -1
             context.coordinator.focusRequest = focusRequest
-            DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+            DispatchQueue.main.async {
+                if yields, view.window?.firstResponder is NSTextView { return }
+                view.window?.makeFirstResponder(view)
+            }
         }
     }
 

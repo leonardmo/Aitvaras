@@ -346,7 +346,9 @@ speech engine has none.
 - **Transcribing:** the editor's place says "Transcribing…" with the ✕ before
   it, from the moment the recording ends, so nothing is sent without what was
   said. The user can go to another chat and isn't pulled out of it; the text still goes to the message where
-  they started, and a chat with it gets the pencil of an unsent message.
+  they started, and a chat with it gets the pencil of an unsent message. When
+  the message field comes back, it takes the keyboard only if no other field has
+  it: a password being typed in the terminal never ends up in the message.
 - **Nothing said:** "Nothing was said." as a quiet line for four seconds. Nothing
   is sent, also when there was text before; it stays.
 - **It didn't work:** the text field is back, and a quiet line above it says why

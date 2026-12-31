@@ -645,6 +645,8 @@ struct Composer: View {
     @State private var chromeHeight: CGFloat = 0
     /// Raised to put the caret in the message field.
     @State private var focusRequest = 0
+    /// Where a dictation last took the message field's place.
+    @State private var dictatedIn: DraftPlace?
     /// The edit of a queued message. Here, because the queue strip goes
     /// away with the last queued message.
     @State private var queueEdit = QueueEdit()
@@ -905,9 +907,11 @@ struct Composer: View {
                     since: since, levels: dictation.levels, discard: { dictation.discard(in: draft.place) },
                     send: { send() })
                     .frame(height: editorHeight)
+                    .onAppear { dictatedIn = draft.place }
             case .transcribing:
                 DictationStrip(since: nil, discard: { dictation.discard(in: draft.place) })
                     .frame(height: editorHeight)
+                    .onAppear { dictatedIn = draft.place }
             }
             HStack(spacing: AitvarasTokens.Space.s) {
                 ComposerControls {
@@ -1066,7 +1070,8 @@ struct Composer: View {
 
     private var editor: some View {
         ComposerEditor(
-            text: Bindable(draft).text, focusRequest: focusRequest, submit: { send() },
+            text: Bindable(draft).text, focusRequest: focusRequest,
+            comesBack: dictatedIn == draft.place, submit: { send() },
             submitAfterTurn: turnSend?.offersAfterTurn == true ? { send(.afterTurn) } : nil,
             pasteFiles: { urls in
                 session.attach(files: urls, to: draft)
