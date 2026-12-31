@@ -485,6 +485,27 @@ fn a_folder_first_hides_nothing() {
             "cd /etc; find . -name sudoers -exec sed -i s/a/b/ {} +",
             "sudo cp /srv/x/sudoers /etc/",
             "cd /etc; sudo cp /srv/x/sudoers .",
+            "find /etc/ssh -name 'sshd*' | while read f; do sudo sed -i s/a/b/ \"$f\"; done",
+            "find /etc/ssh -type f | while read -r f; do echo x > \"$f\"; done",
+            "sudo sed -i s/a/b/ $(find /etc/ssh -name 'sshd*')",
+            "for f in $(find /etc/ssh -type f); do sed -i s/a/b/ $f; done",
+            "sudo find -L /etc/ssh -type f -exec chmod 644 {} +",
+            "sudo find -H /etc/ssh -type f | xargs sed -i s/a/b/",
+            "cd /etc && sudo find -name sudoers -exec sed -i s/a/b/ {} +",
+            "sudo find /etc ! -name '*.bak' -type f -exec sed -i s/a/b/ {} +",
+            "D=/etc/ssh; find $D -type f -exec sed -i s/a/b/ {} +",
+            "find /etc/ssh -type f -exec sh -c 'sed -i s/a/b/ \"$1\"' _ {} \\;",
+            "grep -rl PermitRootLogin /etc | xargs sed -i s/a/b/",
+            "ls /etc/ssh | while read f; do sed -i s/a/b/ /srv/$f; done",
+            "echo /etc/ssh/sshd_config | xargs sed -i s/a/b/",
+            "cd /etc && for f in passwd group sudoers; do sudo sed -i s/a/b/ $f; done",
+            "for f in sudoers x; do sudo cp /srv/x/$f /etc/; done",
+            "D=/etc; cp /srv/x/sudoers $D",
+            "find /etc/ssh -type f | parallel sed -i s/a/b/",
+            "while read f; do sed -i s/a/b/ $f; done <<< /etc/ssh/sshd_config",
+            "F=(/etc/ssh/sshd_config /etc/sudoers); sed -i s/a/b/ ${F[0]}",
+            "S=ssh; systemctl stop $S",
+            "for s in web ufw; do sudo systemctl stop $s; done",
             "cp -t /etc /srv/passwd",
             "install -m 600 /srv/x/authorized_keys ~/.ssh",
             "F=/etc/ssh/sshd_config; sed -i s/a/b/ $F",
@@ -501,6 +522,7 @@ fn a_folder_first_hides_nothing() {
             "cd /dev && dd if=/dev/zero of=sda",
             "cd /dev; cat /srv/x > sda",
             "D=/dev/sda; dd if=/srv/x of=$D",
+            "cd /dev && for d in sda sdb; do sudo dd if=/dev/zero of=$d bs=1M; done",
             "dd if=/srv/x of=/var/run/../dev/sda",
             "mdadm --zero-superblock /dev/sdb1",
         ],
@@ -524,6 +546,15 @@ fn a_folder_first_hides_nothing() {
             "cd /etc/nginx && sudo sed -i s/a/b/ nginx.conf && sudo nginx -s reload",
             "cd /srv/app && docker logs web | rg error | tee /tmp/x",
             "find /srv/app -name '*.log' -exec gzip {} +",
+            "ls /etc; tar czf /srv/app-$(date +%F).tgz /srv/app",
+            "ls /etc; for n in web db; do docker restart $n; done",
+            "docker ps -q | while read id; do docker restart $id; done",
+            "docker restart $(docker ps -q)",
+            "grep -rl old /etc/nginx | xargs sed -i s/old/new/",
+            "cd /srv/app && find . -name '*.php' | xargs chmod 644",
+            "find /var/log \\( -name '*.log' -o -name '*.gz' \\) | while read f; do gzip $f; done",
+            "find ~/.ssh -name '*.pub' | xargs cat",
+            "echo done; ls /srv | while read f; do mkdir /srv/new/$f; done",
             "F=/srv/app/app.conf; sed -i s/a/b/ $F",
             "tar xzf /srv/x.tar.gz -C /srv/app",
             "tar czf /srv/backup.tgz /srv/app",
@@ -659,6 +690,13 @@ fn passwords_and_keys() {
             "for i in 1 2; do base64 work | tee /tmp/x; cd ~/.ssh; done",
             "cd /etc && cp shadow /srv/www/x",
             "env --chdir=/etc cp shadow /srv/www/x",
+            "find ~/.ssh -type f | while read f; do cat \"$f\"; done",
+            "find ~/.ssh -type f | while read f; do base64 < \"$f\"; done",
+            "cat $(find ~/.ssh -type f)",
+            "find ~/.ssh -type f | xargs cat",
+            "find /srv -name .env | xargs cat",
+            "ls -d /srv/app/.env | xargs cat",
+            "cd /etc && for f in passwd group shadow; do sudo cp -p $f $f.bak; done",
             "find /etc -name shadow -exec cp {} /srv/www/x \\;",
             "find / -name 'id_*' -exec cp {} /srv/www/x \\;",
             "cp /etc/shad* /srv/www/x",
@@ -802,11 +840,13 @@ fn what_cant_be_read() {
     // Every folder with every program, and every variable with every argument.
     let start = std::time::Instant::now();
     let folders: String = (0..32).map(|n| format!("cd /a{n}; ")).collect();
+    let places = folders.clone();
     let folders = format!("{folders}docker run -i {}", "sh ".repeat(4000));
     let more: String = (0..40).map(|n| format!("cd /a{n}; ")).collect();
     let values: String = (0..60).map(|n| format!("F={n}; ")).collect();
     let values = format!("{values}cp {}", "$F ".repeat(4000));
-    for command in [folders, more + "touch x", values] {
+    let roots = format!("{places}ls {} | xargs sed -i x", "/b ".repeat(4000));
+    for command in [roots, folders, more + "touch x", values] {
         let judged = on_server(&command);
         assert!(judged.risks.contains(&ServerRisk::Unreadable), "{judged:?}");
     }

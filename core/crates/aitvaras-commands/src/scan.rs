@@ -305,6 +305,13 @@ impl<'a> Scan<'a> {
                 self.command(&words);
             }
             "variable_assignment" | "for_statement" => self.variable(node, source),
+            // `read f <<< /etc/x`.
+            "herestring_redirect" => {
+                let given = self.herestring(node, source);
+                if let Some(server) = &mut self.server {
+                    server.apart.program("echo", &[&given]);
+                }
+            }
             "pipeline" => self.pipeline(node, source),
             "file_redirect" => self.redirect(node, source),
             "redirected_statement" => self.redirected(node, source),

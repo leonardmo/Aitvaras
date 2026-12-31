@@ -1811,6 +1811,7 @@ fn runs_rest(name: &str, args: &[&str]) -> Option<usize> {
         }
         ("chroot", _) => after("", 0) + 1,
         ("systemd-run", _) => after("upEM", 0),
+        ("parallel", _) => after("jInNLadS", 0),
         _ => return None,
     };
     (at < args.len()).then_some(at)

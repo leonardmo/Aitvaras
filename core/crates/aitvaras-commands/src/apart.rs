@@ -30,11 +30,18 @@ enum Use {
     Writes(String),
 }
 
-/// What `find` looks for, and where.
-#[derive(Debug)]
-struct Finds {
+/// A program that lists files, for another one to work on: `find`, `ls`, or
+/// an `echo` before `xargs`.
+#[derive(Debug, Default)]
+struct Lists {
+    /// Where, as written, and then every place that can be.
     roots: Vec<String>,
+    /// What the names must fit. Empty: any.
     names: Vec<String>,
+    /// Also what is further down.
+    deep: bool,
+    /// Starts where the command does, hidden files included.
+    here: bool,
 }
 
 #[derive(Debug, Default)]
@@ -42,9 +49,11 @@ pub(crate) struct Apart {
     /// Where the command goes, as written.
     folders: Vec<String>,
     variables: Vec<(String, String)>,
-    finds: Vec<Finds>,
-    /// `xargs` gives a program more than its arguments say.
-    xargs: bool,
+    lists: Vec<Lists>,
+    /// The words after an `xargs`: those programs get more than they say.
+    xargs: HashSet<String>,
+    /// A `read` puts something into variables.
+    reads: bool,
     uses: Vec<Use>,
     seen: HashSet<Use>,
     args: usize,
@@ -64,6 +73,13 @@ impl Apart {
     }
 
     pub(crate) fn variable(&mut self, name: &str, value: &str) {
+        // `F=(a b)`.
+        if let Some(list) = value.strip_prefix('(').and_then(|v| v.strip_suffix(')')) {
+            for value in list.split_whitespace().take(MAX_VARIABLES + 1) {
+                self.variable(name, value.trim_matches(['"', '\'']));
+            }
+            return;
+        }
         if self.variables.len() >= MAX_VARIABLES {
             self.too_much = true;
         } else {
@@ -74,8 +90,12 @@ impl Apart {
     /// Folders in the options of any program, those that start another one
     /// included: `tar -C`, `env --chdir=`, `sudo -D`.
     pub(crate) fn folder_options(&mut self, words: &[Word]) {
-        self.xargs |=
-            (words.iter()).any(|word| matches!(crate::words::program(word), "xargs" | "parallel"));
+        if let Some(at) = (words.iter())
+            .position(|word| matches!(crate::words::program(word), "xargs" | "parallel"))
+        {
+            let after = words[at + 1..].iter().take(MAX_FOLDERS);
+            (self.xargs).extend(after.map(|word| crate::words::program(word).to_owned()));
+        }
         let sudo = words
             .iter()
             .any(|word| crate::words::program(word) == "sudo");
@@ -106,22 +126,15 @@ impl Apart {
                     self.folder(to);
                 }
             }
-            "find" => {
-                let roots = (texts.iter())
-                    .take_while(|arg| !arg.starts_with(['-', '(', '!']))
-                    .map(|&root| root.to_owned())
-                    .collect();
-                let names = (texts.windows(2))
-                    .filter(|pair| matches!(pair[0], "-name" | "-iname"))
-                    .map(|pair| pair[1].to_owned())
-                    .collect();
-                if self.finds.len() < MAX_FOLDERS {
-                    self.finds.push(Finds { roots, names });
-                } else {
-                    self.too_much = true;
-                }
-            }
+            "read" | "mapfile" | "readarray" => self.reads = true,
             _ => {}
+        }
+        if let Some(lists) = Lists::of(name, texts) {
+            if self.lists.len() < MAX_FOLDERS {
+                self.lists.push(lists);
+            } else {
+                self.too_much = true;
+            }
         }
         let texts = texts.iter().map(|&text| text.to_owned()).collect();
         self.keep(Use::Program(name.to_owned(), texts));
@@ -168,6 +181,31 @@ impl Apart {
         values.split_off(1)
     }
 
+    /// Whether the program gets names in `text` that another one lists.
+    fn is_fed(&self, text: &str) -> bool {
+        if text.contains("{}") {
+            return true;
+        }
+        if !text.contains('$') {
+            return false;
+        }
+        let positional = |text: &str| {
+            text.split('$').skip(1).any(|rest| {
+                let rest = rest.strip_prefix('{').unwrap_or(rest);
+                rest.starts_with(|c: char| c.is_ascii_digit() || c == '@' || c == '*')
+            })
+        };
+        let mut values = self.values(text);
+        values.push(text.to_owned());
+        values.iter().any(|value| {
+            // Not a date in the middle of a name.
+            value.trim() == "$()"
+                || value.ends_with("/$()")
+                || value.replace("$()", "").contains('$')
+                    && (self.reads || !self.xargs.is_empty() || positional(value))
+        })
+    }
+
     /// Every folder a relative path can start in: any `cd` may fail, or move
     /// only a copy of the shell.
     fn starts(&mut self) -> Vec<String> {
@@ -197,7 +235,15 @@ impl Apart {
 
 /// `text` with `$name` and `${name}` replaced.
 fn put_in(text: &str, name: &str, value: &str) -> String {
-    let text = text.replace(&format!("${{{name}}}"), value);
+    let mut text = text.replace(&format!("${{{name}}}"), value);
+    // One of a list: `${F[0]}`.
+    let list = format!("${{{name}[");
+    if let Some(at) = text.find(&list)
+        && let Some(end) = text[at..].find(']')
+        && text[at + end..].starts_with("]}")
+    {
+        text.replace_range(at..at + end + 2, value);
+    }
     let sign = format!("${name}");
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
@@ -212,32 +258,100 @@ fn put_in(text: &str, name: &str, value: &str) -> String {
     out + rest
 }
 
-impl Finds {
-    /// Whether it can find one of `files`, or something in one of them.
-    fn finds(&self, files: &[&str], starts: &[String]) -> bool {
-        let named = |file: &str| {
-            let name = file.rsplit('/').next().unwrap_or_default();
-            let inside: &[&str] = match name {
-                "ssh" => &["sshd_config", "ssh_config", "ssh_host_ed25519_key"],
-                ".ssh" => &["id_ed25519", "id_rsa", "id_ecdsa"],
-                _ => &[],
-            };
-            self.names.is_empty()
-                || (self.names.iter())
-                    .any(|pattern| fits(pattern, name) || inside.iter().any(|n| fits(pattern, n)))
+impl Lists {
+    fn of(name: &str, texts: &[&str]) -> Option<Lists> {
+        let operands = || {
+            (texts.iter())
+                .filter(|arg| !arg.starts_with('-'))
+                .flat_map(|arg| arg.split_whitespace())
+                .map(str::to_owned)
         };
-        let from = |root: &String| {
-            let mut roots = vec![resolved(root, None)];
-            roots.extend(starts.iter().map(|start| resolved(root, Some(start))));
-            roots
+        let short = |flags: &[char]| {
+            (texts.iter())
+                .any(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.contains(flags))
         };
-        (self.roots.iter().flat_map(from)).any(|root| {
-            files.iter().any(|file| {
-                root.contains(file)
-                    || may_be(&root, &[file])
-                    || root.starts_with('/') && holds(&root, &[file]) && named(file)
+        let mut lists = Lists::default();
+        match name {
+            "find" => {
+                let mut at = 0;
+                while let Some(arg) = texts.get(at) {
+                    match *arg {
+                        "-D" => at += 2,
+                        "-H" | "-L" | "-P" | "--" => at += 1,
+                        arg if arg.starts_with("-O") => at += 1,
+                        _ => break,
+                    }
+                }
+                let tests = &texts[at.min(texts.len())..];
+                let until = (tests.iter())
+                    .position(|arg| arg.starts_with(['-', '(', '!']))
+                    .unwrap_or(tests.len());
+                let (roots, tests) = tests.split_at(until);
+                lists.roots = roots.iter().map(|&root| root.to_owned()).collect();
+                let named = |tests: &[&str]| {
+                    (tests.windows(2))
+                        .filter(|pair| matches!(pair[0], "-name" | "-iname"))
+                        .map(|pair| pair[1].to_owned())
+                        .collect::<Vec<_>>()
+                };
+                // `! -name x` and `-name x -o -type f` find others, too.
+                let any = tests.iter().any(|arg| matches!(*arg, "!" | "-not"))
+                    || (tests.split(|arg| matches!(*arg, "-o" | "-or" | ",")))
+                        .any(|part| named(part).is_empty());
+                if !any {
+                    lists.names = named(tests);
+                }
+                lists.deep = true;
+                lists.here = true;
+            }
+            "fd" | "fdfind" | "locate" | "tree" => {
+                lists.roots = operands().collect();
+                lists.deep = true;
+            }
+            "grep" | "egrep" | "fgrep" | "zgrep" | "rg"
+                if short(&['l', 'L']) || texts.iter().any(|arg| arg.starts_with("--files")) =>
+            {
+                // The first is the pattern.
+                let given = short(&['e', 'f']) || texts.contains(&"--files");
+                lists.roots = operands().skip(usize::from(!given)).collect();
+                lists.deep = true;
+            }
+            "ls" | "du" | "realpath" | "readlink" | "dirname" => {
+                lists.roots = operands().collect();
+            }
+            // Not a message: `echo done`.
+            "echo" | "printf" => {
+                lists.roots = operands().collect();
+                return (!lists.roots.is_empty()).then_some(lists);
+            }
+            _ => return None,
+        }
+        if lists.roots.is_empty() {
+            lists.roots.push(".".to_owned());
+        }
+        Some(lists)
+    }
+
+    /// Whether it can list `file`, or something in it.
+    fn has(&self, file: &str) -> bool {
+        let name = file.rsplit('/').next().unwrap_or_default();
+        let inside: &[&str] = match name {
+            "ssh" => &["sshd_config", "ssh_config", "ssh_host_ed25519_key"],
+            ".ssh" => &["id_ed25519", "id_rsa", "id_ecdsa"],
+            _ => &[],
+        };
+        let named = self.names.is_empty()
+            || (self.names.iter())
+                .any(|pattern| fits(pattern, name) || inside.iter().any(|n| fits(pattern, n)));
+        let above = file.rsplit_once('/').map_or("", |(above, _)| above);
+        named
+            && self.roots.iter().any(|root| {
+                let root = root.trim_end_matches('/');
+                root.ends_with(file)
+                    || may_be(root, &[file])
+                    || root == above
+                    || self.deep && (root.is_empty() || holds(root, &[file]))
             })
-        })
     }
 }
 
@@ -250,9 +364,34 @@ impl Scan<'_> {
         let mut apart = std::mem::take(&mut server.apart);
         let starts = apart.starts();
         let mut tried = 0;
+        let mut lists = std::mem::take(&mut apart.lists);
+        for list in &mut lists {
+            let mut roots = std::mem::take(&mut list.roots);
+            let values: Vec<String> = roots.iter().flat_map(|root| apart.values(root)).collect();
+            roots.extend(values);
+            tried += roots.len() * (starts.len() + 1);
+            if tried > MAX_TRIED {
+                apart.too_much = true;
+                break;
+            }
+            for root in roots {
+                list.roots.push(resolved(&root, None));
+                let from = starts.iter().map(|start| resolved(&root, Some(start)));
+                list.roots.extend(from);
+                if list.here && apart.folders.is_empty() {
+                    list.roots.push(resolved(&root, Some(HOME)));
+                }
+            }
+            list.roots.sort();
+            list.roots.dedup();
+        }
+        apart.lists = lists;
         for one in std::mem::take(&mut apart.uses) {
             tried += match &one {
                 Use::Program(_, texts) => (texts.len() + 1) * (starts.len() + 1),
+                Use::Reads(file) | Use::Writes(file) if file.contains('$') => {
+                    (starts.len() + 1) * MAX_VALUES
+                }
                 _ => starts.len() + 1,
             };
             if tried > MAX_TRIED {
@@ -264,16 +403,28 @@ impl Scan<'_> {
                     for start in &starts {
                         self.reads(file, Some(start));
                     }
-                    for file in apart.values(file) {
-                        self.reads(&file, None);
+                    for value in apart.values(file) {
+                        self.reads(&value, None);
+                        for start in &starts {
+                            self.reads(&value, Some(start));
+                        }
+                    }
+                    if apart.is_fed(file) {
+                        self.listed(&apart, None, false, &mut tried);
                     }
                 }
                 Use::Writes(file) => {
                     for start in &starts {
                         self.writes(file, Some(start));
                     }
-                    for file in apart.values(file) {
-                        self.writes(&file, None);
+                    for value in apart.values(file) {
+                        self.writes(&value, None);
+                        for start in &starts {
+                            self.writes(&value, Some(start));
+                        }
+                    }
+                    if apart.is_fed(file) {
+                        self.listed(&apart, None, true, &mut tried);
                     }
                 }
                 Use::Program(name, texts) => {
@@ -301,27 +452,39 @@ impl Scan<'_> {
         // Each value in its place, the others as they are.
         for (at, text) in texts.iter().enumerate() {
             for value in apart.values(text) {
-                *tried += texts.len() + 1;
+                *tried += (texts.len() + 1) * (starts.len() + 1);
                 if *tried > MAX_TRIED {
                     self.risk(ServerRisk::Unreadable);
                     return;
                 }
                 let mut with = whole.clone();
                 with[at] = &value;
-                self.files(name, &with, None);
+                // Every rule, not only those about files: `systemctl stop $S`.
+                let words: Vec<Word> = std::iter::once(name)
+                    .chain(with.iter().copied())
+                    .map(Word::fixed)
+                    .collect();
+                self.command(&words);
+                for start in starts {
+                    self.files(name, &with, Some(start));
+                }
             }
         }
-        self.copied_to(starts, name, &whole);
-        // What `find` found is `{}`, or comes through `xargs`.
-        if name != "find" && (apart.xargs || texts.iter().any(|text| text.contains("{}"))) {
-            for finds in &apart.finds {
-                self.found(finds, starts, name);
-            }
+        self.copied_to(apart, starts, name, &whole, tried);
+        if apart.xargs.contains(name) || texts.iter().any(|text| apart.is_fed(text)) {
+            self.listed(apart, Some(name), false, tried);
         }
     }
 
     /// A copy into a folder keeps its name there: `cp x/sudoers /etc/`.
-    fn copied_to(&mut self, starts: &[String], name: &str, texts: &[&str]) {
+    fn copied_to(
+        &mut self,
+        apart: &Apart,
+        starts: &[String],
+        name: &str,
+        texts: &[&str],
+        tried: &mut usize,
+    ) {
         if !matches!(name, "cp" | "mv" | "install" | "ln" | "rsync") {
             return;
         }
@@ -332,31 +495,63 @@ impl Scan<'_> {
         let Some(to) = given.or(texts.last().copied()) else {
             return;
         };
-        let mut folders = vec![resolved(to, None)];
-        folders.extend(starts.iter().map(|start| resolved(to, Some(start))));
+        let mut folders = Vec::new();
+        for to in std::iter::once(to.to_owned()).chain(apart.values(to)) {
+            folders.push(resolved(&to, None));
+            folders.extend(starts.iter().map(|start| resolved(&to, Some(start))));
+        }
         for arg in texts.iter().filter(|arg| **arg != to) {
-            let base = arg.trim_end_matches('/').rsplit('/').next().unwrap_or(arg);
-            if (folders.iter()).any(|folder| is_security_file(base, Some(folder))) {
-                self.risk(ServerRisk::Security);
+            for arg in std::iter::once((*arg).to_owned()).chain(apart.values(arg)) {
+                *tried += folders.len();
+                if *tried > MAX_TRIED {
+                    self.risk(ServerRisk::Unreadable);
+                    return;
+                }
+                let base = arg.trim_end_matches('/').rsplit('/').next().unwrap_or(&arg);
+                if (folders.iter()).any(|folder| is_security_file(base, Some(folder))) {
+                    self.risk(ServerRisk::Security);
+                }
             }
         }
     }
 
-    /// The rules about files for whatever `finds` gives the program.
-    fn found(&mut self, finds: &Finds, starts: &[String], name: &str) {
-        let keys = (finds.names.iter()).any(|pattern| fits(pattern, "authorized_keys"));
-        if keys || finds.finds(SECURITY_FILES, starts) {
-            self.files(name, &["/etc/ssh"], None);
-        }
-        // By their own name, wherever they are.
-        for pattern in &finds.names {
-            if is_secret_part(&pattern.to_lowercase()) {
-                self.files(name, &[pattern.as_str()], None);
+    /// The rules about files for whatever another program lists for this one:
+    /// a program, or a file it reads or writes.
+    fn listed(&mut self, apart: &Apart, name: Option<&str>, writes: bool, tried: &mut usize) {
+        for lists in &apart.lists {
+            *tried += lists.roots.len() + 1;
+            if *tried > MAX_TRIED {
+                self.risk(ServerRisk::Unreadable);
+                return;
             }
-        }
-        for secret in SYSTEM_SECRETS {
-            if finds.finds(&[secret], starts) {
-                self.files(name, &[secret], None);
+            let mut files: Vec<String> = Vec::new();
+            if lists.names.is_empty() {
+                files.extend(lists.roots.iter().cloned());
+            }
+            // By their own name, wherever they are.
+            files.extend((lists.names.iter()).filter_map(|pattern| {
+                let known = is_secret_part(&pattern.trim_end_matches('*').to_lowercase())
+                    || is_secret_part(&pattern.to_lowercase());
+                known.then(|| pattern.clone())
+            }));
+            let keys = (lists.names.iter()).any(|pattern| fits(pattern, "authorized_keys"));
+            if keys || SECURITY_FILES.iter().any(|file| lists.has(file)) {
+                files.push("/etc/ssh".to_owned());
+            }
+            for secret in SYSTEM_SECRETS.iter().filter(|secret| lists.has(secret)) {
+                let key = if secret.ends_with(".ssh") {
+                    "/id_ed25519"
+                } else {
+                    ""
+                };
+                files.push(format!("{secret}{key}"));
+            }
+            for file in files {
+                match name {
+                    Some(name) => self.files(name, &[file.as_str()], None),
+                    None if writes => self.writes(&file, None),
+                    None => self.reads(&file, None),
+                }
             }
         }
     }
