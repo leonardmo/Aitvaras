@@ -9,6 +9,8 @@ import uniffi.aitvaras_viewmodels.AccessLine
 import uniffi.aitvaras_viewmodels.AccessAskLine
 import uniffi.aitvaras_viewmodels.AccessAskCard
 import app.aitvaras.android.ui.LineButton
+import android.app.NotificationManager
+import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -123,6 +126,7 @@ fun SettingsScreen(session: Session, page: String?) {
 
 private const val CHATS = "chats"
 private const val DEVICE_NAME = "device.name"
+private const val NOTIFICATIONS = "device.notifications"
 private const val PERMISSIONS = "permissions"
 private const val PHONE = "phone"
 private const val SERVERS = "servers"
@@ -229,17 +233,35 @@ private fun RegistryPage(session: Session, title: String, pages: List<SettingsPa
     val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() } }.map { it.onPhone() }
     SubPage(title, back) {
         if (rows.isEmpty()) item(key = "empty") { EmptyState("Nothing to set here yet") }
-        registry(rows) { row, json -> session.set(row, json) }
+        registry(rows, thisPhone = true) { row, json -> session.set(row, json) }
         more()
     }
 }
 
-private fun LazyListScope.registry(rows: List<SettingRow>, enabled: Boolean = true, change: (SettingRow, String) -> Unit) {
+private fun LazyListScope.registry(rows: List<SettingRow>, enabled: Boolean = true, thisPhone: Boolean = false, change: (SettingRow, String) -> Unit) {
     for ((group, inside) in rows.groupBy { it.group }) item(key = "group $group") {
         Group(title = group) { for (row in inside) key(row.id) {
+            if (row.id == NOTIFICATIONS && thisPhone) NotificationsRefused()
             SettingControlRow(row, enabled) { json -> change(row, json) }
             if (row.id == Session.STAY_CONNECTED && SettingValues.bool(row.valueJson) == true) BatterySaving()
         } }
+    }
+}
+
+/** Above the switch: Android itself keeps notifications back. It asks once at most, and never says so again. */
+@Composable
+internal fun NotificationsRefused() {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(NotificationManager::class.java) }
+    var allowed by remember { mutableStateOf(manager.areNotificationsEnabled()) }
+    LifecycleResumeEffect(Unit) {
+        allowed = manager.areNotificationsEnabled()
+        onPauseOrDispose {}
+    }
+    if (!allowed) ListRow("Android doesn't allow notifications", "You don't hear when a chat needs you. Allow them in Android's settings.") {
+        LineButton("Open settings") {
+            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }
     }
 }
 

@@ -14,6 +14,8 @@ public final class MacNotifier: NSObject, NotificationSink, UNUserNotificationCe
     private let center: UNUserNotificationCenter?
     private let lock = NSLock()
     private var watched: String?
+    /// Why macOS couldn't ask the user, from the last request.
+    private var problem: String?
 
     public init(enabled: Bool) {
         center = enabled && Bundle.main.bundleIdentifier != nil ? .current() : nil
@@ -44,9 +46,22 @@ public final class MacNotifier: NSObject, NotificationSink, UNUserNotificationCe
         return MacNotifier(enabled: !disabled)
     }
 
-    /// Asks once; macOS remembers the answer.
+    /// Asks once; macOS remembers the answer. After a no it comes back with an
+    /// error at once, which `access` tells as what it is.
     public func requestPermission() {
-        center?.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        center?.requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] _, error in
+            guard let self else { return }
+            lock.withLock { self.problem = error?.localizedDescription }
+        }
+    }
+
+    /// What macOS allows right now.
+    func access() async -> NotificationAccess {
+        guard let center else { return .allowed }
+        let settings = await center.notificationSettings()
+        return NotificationAccess(
+            status: settings.authorizationStatus, alertStyle: settings.alertStyle, badge: settings.badgeSetting,
+            problem: lock.withLock { problem })
     }
 
     public func post(notification: NotificationRequest) {
