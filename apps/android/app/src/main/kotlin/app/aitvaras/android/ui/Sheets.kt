@@ -226,9 +226,9 @@ internal fun <T> typing(change: (T) -> Unit): (T) -> Unit {
  * (a draft, a name to change) gets the cursor at its end, not at its start.
  */
 @Composable
-fun rememberField(text: String): MutableState<TextFieldValue> {
+fun rememberField(text: String, cursor: () -> Int? = { null }): MutableState<TextFieldValue> {
     val field = remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
-    if (field.value.text != text) field.value = TextFieldValue(text, TextRange(text.length))
+    if (field.value.text != text) field.value = TextFieldValue(text, TextRange((cursor() ?: text.length).coerceIn(0, text.length)))
     return field
 }
 

@@ -20,6 +20,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import app.aitvaras.android.device.Crashes
 import app.aitvaras.android.device.KeystoreBox
 import app.aitvaras.android.device.KeystoreKeyStore
+import app.aitvaras.android.device.PhoneMicrophone
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.Reopen
 import app.aitvaras.android.device.SharedFiles
@@ -49,7 +50,15 @@ class AitvarasApp : Application() {
         private set
 
     /** Opens the core, and knows why it didn't. */
-    val start = Start(main, { Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this), SharedFiles(this), main) }, ::opened)
+    val start = Start(
+        main,
+        {
+            // Android lets an app run only what came with it as a native library, so the engine is named like one.
+            val engine = File(applicationInfo.nativeLibraryDir, "libaitvaras-dictate.so")
+            Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this), SharedFiles(this), PhoneMicrophone(this), engine, main)
+        },
+        ::opened,
+    )
 
     private val crashes by lazy { Crashes(this) }
 
