@@ -212,6 +212,8 @@ required fail "the key of a job that has a name" "tests" <<< "$ALWAYS"$'\n'"$JOB
 required fail "a step's name" "Some step" <<< "$ALWAYS"$'\n'"$JOBS"
 required fail "a job that never runs on a pull request" "plain" <<< "on: push"$'\n'"$JOBS"
 required fail "a job that runs only for some paths" "plain" <<< $'on:\n  pull_request:\n    paths: [core/**]\n'"$JOBS"
+required fail "a job that runs only for some branches" "plain" <<< $'on:\n  pull_request:\n    branches: [main]\n'"$JOBS"
+required fail "a job that leaves some branches out" "plain" <<< $'on:\n  pull_request:\n    branches-ignore: [docs]\n'"$JOBS"
 required fail "a job that doesn't run again after a push" "plain" <<< $'on:\n  pull_request:\n    types: [opened, reopened]\n'"$JOBS"
 required fail "the same with types on lines of their own" "plain" <<< $'on:\n  pull_request:\n    types:\n      - opened\n      - reopened\n'"$JOBS"
 required pass "all needed types on lines of their own" "plain" <<< $'on:\n  pull_request:\n    types:\n      - opened\n      - reopened\n      - synchronize\n'"$JOBS"
