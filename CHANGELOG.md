@@ -9,6 +9,13 @@ Notable changes per release. The format follows
 
 ### Added
 
+- **Run suggested commands:** a command an agent suggests has a Run button, on the
+  Mac and on the phone. It runs on the device that has the chat, also on a server,
+  with your rights there and only after your click. A terminal shows the output and
+  takes what you type; the agent sees none of it until you press Send to Chat. If
+  the connection is lost, the command goes on and Stop still reaches it. Servers
+  that are already installed need the new service file for `sudo` in such a command
+  (`deploy/README.md`).
 - **Agent versions:** a device's page shows which Claude Code and Codex its chats
   run and whether a newer one is there. Update gets Aitvaras's own copy from the
   maker, checks it and tests it before new chats use it; running chats stay on

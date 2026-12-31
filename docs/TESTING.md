@@ -263,6 +263,15 @@ cargo-deny`) to run exactly what CI runs.
   listens is in `aitvaras-viewmodels/tests/listening.rs`. The Mac's half is
   `JoiningTests`: three sessions over loopback with a fake Touch ID, where
   a check that is closed or fails must change nothing.
+- **Suggested commands on another device** (D43, #692):
+  `aitvaras-viewmodels/tests/commands_elsewhere.rs` runs real shells over an
+  in-memory mesh. The attacks: an unpaired, a revoked and a not allowed device,
+  a server that clicks, a click for another chat or for a command that isn't on
+  the screen, a risky one without its second click, replayed clicks and keys,
+  and a Stop that has to wait for the connection. Against the real binary, with
+  a stand-in CLI that says what it is told:
+  `aitvarasd/tests/move_chats.rs` (also on Linux) and the Mac app's
+  `ServerPairingTests` (set `AITVARASD_BIN`). The phone's half is `CommandsTest`.
 - **Accounts from the server's terminal** (#344):
   `aitvarasd/tests/accounts.rs` runs the real binary with stand-in CLIs: a
   first and a second account, a pasted code, an unknown account that starts
