@@ -414,6 +414,13 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
     })
 }
 
+/// Whether this version offers the agent of a backend name, which may be an
+/// added account's (`claude@1f3a`).
+pub fn offered(backend: &str) -> bool {
+    crate::accounts::split(backend)
+        .is_some_and(|(kind, _)| aitvaras_model::settings::AGENTS.contains(&kind))
+}
+
 pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, StoreError> {
     let now = ctx.now_ms();
     let mode = match chat.mode {
@@ -454,9 +461,9 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
         start_full_access(ctx, chat.id, back)?;
         full_access_for(ctx, chat.id, FullAccessFor::of(&chat.agent))?;
     }
-    // The user's agent is the project's last choice; one Aitvaras starts
-    // itself, or an agent this version doesn't offer, isn't.
-    let offered = aitvaras_model::settings::AGENTS.contains(&chat.agent.as_str());
+    // The user's agent and account are the project's last choice; one
+    // Aitvaras starts itself, or an agent this version doesn't offer, isn't.
+    let offered = offered(&chat.agent);
     if chat.user_started && offered {
         ctx.remember_choice(
             chat.project,
@@ -501,8 +508,7 @@ pub fn set_model(
         "UPDATE chats SET model = ?2, effort = ?3, model_kind = '' WHERE id = ?1",
         params![id.as_bytes().as_slice(), model, effort],
     )?;
-    let offered = crate::accounts::split(&chat.agent)
-        .is_some_and(|(kind, _)| aitvaras_model::settings::AGENTS.contains(&kind));
+    let offered = offered(&chat.agent);
     if chosen && chat.user_started && !model.is_empty() && offered {
         ctx.remember_choice(
             chat.project,
@@ -532,8 +538,7 @@ pub fn follow(
         "UPDATE chats SET model_kind = ?2 WHERE id = ?1",
         params![id.as_bytes().as_slice(), kind],
     )?;
-    let offered = crate::accounts::split(&chat.agent)
-        .is_some_and(|(kind, _)| aitvaras_model::settings::AGENTS.contains(&kind));
+    let offered = offered(&chat.agent);
     if chosen && chat.user_started && !kind.is_empty() && !chat.model.is_empty() && offered {
         ctx.remember_choice(
             chat.project,
@@ -550,8 +555,7 @@ pub fn follow(
 /// with it, on whatever model the project remembers.
 pub fn remember_effort(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
     let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
-    let offered = crate::accounts::split(&chat.agent)
-        .is_some_and(|(kind, _)| aitvaras_model::settings::AGENTS.contains(&kind));
+    let offered = offered(&chat.agent);
     if chat.user_started && !chat.model.is_empty() && offered {
         ctx.remember_choice(
             chat.project,

@@ -101,6 +101,16 @@ class NewChatChoiceTest {
         assertEquals("claude", phone.remembered.toMap()["chats.agent"])
     }
 
+    /** The next new chat starts with the account this one used, not with the agent's first one. */
+    @Test
+    fun anAddedAccountIsTheNextChatsToo() {
+        val session = session(listOf(account("claude"), account("claude@b2")), emptyList())
+        session.startNewChat("general")
+        session.on("a").choose(ChatAgent.CLAUDE_CODE, "claude@b2")
+        assertEquals("claude@b2", session.starts("a").account)
+        assertEquals("claude@b2", phone.remembered.toMap()["chats.agent"])
+    }
+
     @Test
     fun theDevicesOnlyAccountIsNamed() {
         phone.defaults = NewChatDefaultsView("pi", null, "", "", ChatMode.ASK)
