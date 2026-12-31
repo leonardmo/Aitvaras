@@ -168,6 +168,8 @@ struct SettingsSidebar: View {
                 if hit.page == .project, let general = session.generalProjectId {
                     // Each project has its own; General's page shows them all.
                     session.select(.project(general))
+                } else if hit.page == .memory {
+                    session.select(.memory)
                 } else if session.settings.open(hit) == nil {
                     session.lastError = "\(hit.title) is on \(hit.place). Open it there."
                 }

@@ -1,11 +1,11 @@
 package app.aitvaras.android.ui.projects
 
-import app.aitvaras.android.ui.settings.symbol
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
+import app.aitvaras.android.R
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.ProjectDraft
 import app.aitvaras.android.session.Session
@@ -25,8 +26,10 @@ import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.SheetGroupTitle
+import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.WellField
 import app.aitvaras.android.ui.rememberField
+import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.tokens.AitvarasTokens as T
 
 /** What the sheet shows instead of the form, until something is chosen. */
@@ -113,6 +116,12 @@ private fun Form(session: Session, draft: ProjectDraft, devices: List<PairedDevi
             }
         }
         FilesGroup(session, FilesValues(draft.files, draft.runsOn, draft.mirrors)) { open(Step.Files(it)) }
+        val servers = session.servers.rows
+        if (servers.isNotEmpty()) Group(title = "MCP servers") {
+            for (server in servers) key(server.id) {
+                SwitchRow(server.name, "", draft.servers[server.id] ?: server.allProjects, symbol = R.drawable.sym_extension) { draft.servers += server.id to it }
+            }
+        }
     }
     AitvarasButton(
         if (draft.creating) "Creating…" else "Create", Modifier.fillMaxWidth().padding(top = 14.dp), ButtonKind.Primary,

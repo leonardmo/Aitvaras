@@ -1,6 +1,5 @@
 package app.aitvaras.android.session
 
-import uniffi.aitvaras_viewmodels.ChatSummary
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -9,6 +8,7 @@ import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.LocalModelState
 import uniffi.aitvaras_viewmodels.NewChatDefaultsView
@@ -204,10 +204,14 @@ class NewChat(
                 device == null -> "Pair a Mac or a server first. Agents don't run on the phone yet."
                 !device.isOnline -> "${device.row.name} can't be reached now."
                 device.isBlocked -> "${device.row.name} doesn't let this phone run chats yet."
+                needsAgent -> "Add an agent to start chatting."
                 !hasFolder(device) -> "${device.row.name} has no folder for ${project.name} yet."
                 else -> null
             }
         }
+
+    /** A local model picked before waits for its server instead, which the chip says. */
+    val needsAgent get() = localOn == null && device?.let { it.takesChats && it.needsAgent } == true
 
     /** Files that are still being added go along, so it waits for them. */
     val canStart get() = written.waits && !attachments.adding && !starting && (known || touched) && problem == null

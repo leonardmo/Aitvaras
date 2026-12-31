@@ -79,7 +79,7 @@ class NewChatChoiceTest {
 
     @Test
     fun withoutAnAgentItRunsLocallyWhichIsNoChoiceForLater() {
-        val session = session(emptyList(), listOf(account("claude")))
+        val session = session(emptyList(), listOf(account("claude")), listOf(modelServer(checking = true)))
         session.startNewChat("general")
         assertEquals(ChatAgent.CLAUDE_CODE, session.on("b").agent)
         assertEquals(ChatAgent.PI, session.starts("a").agent)
@@ -98,6 +98,22 @@ class NewChatChoiceTest {
         // The other device doesn't have that account.
         assertNull(session.starts("b").account)
         assertEquals("claude", phone.remembered.toMap()["chats.agent"])
+    }
+
+    /** A device where nothing can run a chat offers to add an agent; one with a local model doesn't. */
+    @Test
+    fun aDeviceWithoutAnAgentTakesNoMessage() {
+        val session = session(emptyList(), listOf(account("claude")))
+        session.startNewChat("general")
+        phone.remotes["a"]!!.details!!.onPatches(listOf(DevicePatch.Reset(session.devices.first { it.id == "a" }.details!!.copy(modelServers = emptyList()))))
+        val chat = session.on("a")
+        chat.draft = "Plan the garden"
+        assertEquals("Add an agent to start chatting.", chat.problem)
+        assertEquals(false, chat.canStart)
+        assertEquals("the other one has an agent", null, session.on("b").problem)
+        session.addAgent(session.devices.first { it.id == "a" })
+        assertEquals("a" to Session.ADD_AGENT, session.settingsPage to session.markedSetting)
+        assertNull(session.newChat)
     }
 
     @Test
@@ -171,12 +187,12 @@ class NewChatChoiceTest {
 
     @Test
     fun aDeviceChosenWithNothingElseSurvivesToo() {
-        val before = session(listOf(account("claude")), emptyList())
+        val before = session(listOf(account("claude")), emptyList(), listOf(modelServer(checking = true)))
         before.startNewChat("general")
         before.on("b").draft = "Plan the garden"
         assertEquals(ChatAgent.PI, before.newChat!!.agent)
         before.leaveNewChat()
-        val after = session(listOf(account("claude")), emptyList())
+        val after = session(listOf(account("claude")), emptyList(), listOf(modelServer(checking = true)))
         after.startNewChat("general")
         assertEquals(ChatAgent.PI, after.starts("b").agent)
     }

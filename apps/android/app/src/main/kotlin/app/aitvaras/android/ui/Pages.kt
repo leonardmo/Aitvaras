@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.ui.chat.hint
 import app.aitvaras.android.ui.chat.title
+import app.aitvaras.android.ui.pairing.Mark
 import app.aitvaras.tokens.AitvarasTokens as T
 
 /** Where the floating glass sits (android.md, "Shape"). */
@@ -151,9 +152,11 @@ fun PlacePage(title: String, actions: @Composable () -> Unit = {}, list: LazyLis
 
 /** A page that opens from a place, such as a device's: the round back button and its name, and no dock. */
 @Composable
-fun SubPage(title: String, back: () -> Unit, trailing: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) = LazyColumn(
+fun SubPage(
+    title: String, back: () -> Unit, trailing: @Composable () -> Unit = {}, list: LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit,
+) = LazyColumn(
     // Without the dock, only the system's bar covers something.
-    Modifier.fillMaxSize().fadedEnds(barAtRest),
+    Modifier.fillMaxSize().fadedEnds(barAtRest), list,
     contentPadding = PaddingValues(Dock.edge, systemTop + T.Space.s, Dock.edge, maxOf(systemBottom + T.Space.s2xl, keyboard + T.Space.lg)),
 ) {
     item(key = "title") {
@@ -169,12 +172,13 @@ fun SubPage(title: String, back: () -> Unit, trailing: @Composable () -> Unit = 
     content()
 }
 
-/** What a screen says when it has nothing to show. */
+/** What a screen says when it has nothing to show. The dragon is gray where nothing is wrong, and in color where the user can begin (settings-and-empty-states.md). */
 @Composable
-fun EmptyState(title: String, text: String = "", modifier: Modifier = Modifier) = Column(
+fun EmptyState(title: String, text: String = "", modifier: Modifier = Modifier, gray: Boolean = true) = Column(
     modifier.fillMaxWidth().heightIn(min = 520.dp).padding(horizontal = T.Space.s3xl), horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
 ) {
+    Mark(64, gray)
     Text(title, color = T.Color.Text.primary(), style = TypeRole.Title2.style(T.FontWeight.bold), textAlign = TextAlign.Center)
     if (text.isNotEmpty()) Text(
         text, color = T.Color.Text.secondary(), style = TypeRole.Body.style().copy(lineBreak = LineBreak.Heading), textAlign = TextAlign.Center,

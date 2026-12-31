@@ -1,15 +1,14 @@
 package app.aitvaras.android
 
-import uniffi.aitvaras_viewmodels.TranscriptListener
-import uniffi.aitvaras_viewmodels.SubchatsListener
 import kotlinx.coroutines.CompletableDeferred
+import uniffi.aitvaras_ffi.ActivityClearListener
 import uniffi.aitvaras_ffi.AitvarasCore
+import uniffi.aitvaras_ffi.CardDeskInterface
 import uniffi.aitvaras_ffi.MemoryScreenSubscription
 import uniffi.aitvaras_ffi.NoHandle
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_ffi.ScreenSubscription
 import uniffi.aitvaras_ffi.WindowScreenSubscription
-import uniffi.aitvaras_ffi.ActivityClearListener
 import uniffi.aitvaras_viewmodels.ActivityListener
 import uniffi.aitvaras_viewmodels.AgentCopy
 import uniffi.aitvaras_viewmodels.ApprovalsListener
@@ -25,9 +24,9 @@ import uniffi.aitvaras_viewmodels.DevicesListener
 import uniffi.aitvaras_viewmodels.DraftPick
 import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.GroupListener
-import uniffi.aitvaras_viewmodels.McpServersListener
-import uniffi.aitvaras_viewmodels.SignInCli
 import uniffi.aitvaras_viewmodels.LoginRequest
+import uniffi.aitvaras_viewmodels.McpServerInput
+import uniffi.aitvaras_viewmodels.McpServersListener
 import uniffi.aitvaras_viewmodels.MemoryFilter
 import uniffi.aitvaras_viewmodels.MemoryListener
 import uniffi.aitvaras_viewmodels.MirrorsListener
@@ -38,11 +37,14 @@ import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.SettingsListener
+import uniffi.aitvaras_viewmodels.SettingsSearchHit
+import uniffi.aitvaras_viewmodels.SignInCli
+import uniffi.aitvaras_viewmodels.SubchatsListener
+import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.UpdateTo
-import uniffi.aitvaras_viewmodels.WindowRequest
-import uniffi.aitvaras_ffi.CardDeskInterface
 import uniffi.aitvaras_viewmodels.WaitingPlace
 import uniffi.aitvaras_viewmodels.WaitingView
+import uniffi.aitvaras_viewmodels.WindowRequest
 
 /** Ends quietly: without a core, the real one throws into whichever test runs next. */
 internal class SilentSubscription : ScreenSubscription(NoHandle) {
@@ -154,6 +156,27 @@ internal class SilentCore : AitvarasCore(NoHandle) {
 
     override fun deviceId(): String? = "this-phone"
 
+    /** Settings found, whatever is typed; and what was set. */
+    var found = emptyList<SettingsSearchHit>()
+    override fun searchSettings(query: String) = if (query == "nothing") emptyList() else found
+    val changed = mutableListOf<Pair<String, String?>>()
+    override suspend fun setSetting(settingId: String, projectId: String?, valueJson: String?) {
+        changed += settingId to valueJson
+    }
+
+    /** MCP servers added here, and each switched on or off in a project. */
+    val servers = mutableListOf<McpServerInput>()
+    val switched = mutableListOf<Triple<String, String, Boolean>>()
+    var serverProblem: Exception? = null
+    override suspend fun addMcpServer(input: McpServerInput): String {
+        serverProblem?.let { throw it }
+        servers += input
+        return input.name
+    }
+    override suspend fun setMcpServerOn(serverId: String, projectId: String, on: Boolean) {
+        switched += Triple(serverId, projectId, on)
+    }
+
     /** The clearing asked for: its days, whom to ask, and what comes of it. */
     var clearingDays: UInt? = null
     lateinit var clearer: ActivityClearListener
@@ -227,7 +250,8 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     override fun subscribeActivity(window: WindowRequest, listener: ActivityListener) = WindowScreenSubscription(NoHandle)
     override fun subscribeDevices(listener: DevicesListener) = SilentSubscription().also { devices = listener }
     override fun subscribeGroup(listener: GroupListener) = SilentSubscription()
-    override fun subscribeMcpServers(listener: McpServersListener) = SilentSubscription()
+    lateinit var mcpServers: McpServersListener
+    override fun subscribeMcpServers(listener: McpServersListener) = SilentSubscription().also { mcpServers = listener }
     override fun subscribeMemories(filter: MemoryFilter, listener: MemoryListener) = MemoryScreenSubscription(NoHandle)
     var mirrors: MirrorsListener? = null
     override fun subscribeMirrors(listener: MirrorsListener) = SilentSubscription().also { mirrors = listener }

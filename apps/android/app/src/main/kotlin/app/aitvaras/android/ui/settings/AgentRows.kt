@@ -78,7 +78,7 @@ fun AgentRows(session: Session, device: PairedDevice) {
     var options by remember { mutableStateOf<AgentAccount?>(null) }
     var renaming by remember { mutableStateOf<AgentAccount?>(null) }
     var removing by remember { mutableStateOf<AgentAccount?>(null) }
-    var adding by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(session.markedSetting == Session.ADD_AGENT) }
     Group(title = "Agents") {
         for (account in details.accounts) AccountRow(
             session, device, signIns, account.title, SignInSpot(account.agent.cli, account.id), account.id, account.state, account.problem, account.modelsProblem,
@@ -119,7 +119,11 @@ fun AgentRows(session: Session, device: PairedDevice) {
             },
         ) { AskText("It's signed out and new chats can't use it. Its chats stay readable.") }
     }
-    if (adding) AddAgent(session, device) { adding = false }
+    if (adding) AddAgent(session, device) {
+        adding = false
+        // Coming back to this page adds nothing.
+        if (session.markedSetting == Session.ADD_AGENT) session.openSettings(device.id)
+    }
 }
 
 /**

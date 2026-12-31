@@ -1,17 +1,5 @@
 package app.aitvaras.android.ui.settings
 
-import app.aitvaras.android.session.ActivityClearing
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.foundation.text.selection.SelectionContainer
-import app.aitvaras.android.session.AccessRequest
-import uniffi.aitvaras_viewmodels.accessLines
-import uniffi.aitvaras_viewmodels.accessAskCard
-import uniffi.aitvaras_viewmodels.AccessLine
-import uniffi.aitvaras_viewmodels.AccessAskLine
-import uniffi.aitvaras_viewmodels.AccessAskCard
-import app.aitvaras.android.ui.LineButton
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
@@ -28,15 +16,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -58,13 +52,15 @@ import app.aitvaras.android.R
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.StayConnected
 import app.aitvaras.android.device.Trust
+import app.aitvaras.android.session.AccessRequest
+import app.aitvaras.android.session.ActivityClearing
 import app.aitvaras.android.session.AgentChoice
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.Explainers
 import app.aitvaras.android.session.PairedDevice
-import app.aitvaras.android.session.chatAgent
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SettingValues
+import app.aitvaras.android.session.chatAgent
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.AskText
@@ -73,13 +69,16 @@ import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.EmptyState
 import app.aitvaras.android.ui.GlassButton
 import app.aitvaras.android.ui.Group
+import app.aitvaras.android.ui.IconAction
+import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.ListRow
-import app.aitvaras.android.ui.ROW_INSET
 import app.aitvaras.android.ui.MotionScale
 import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.OptionList
+import app.aitvaras.android.ui.PageSearch
 import app.aitvaras.android.ui.PlacePage
+import app.aitvaras.android.ui.ROW_INSET
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.SubPage
 import app.aitvaras.android.ui.SwitchRow
@@ -98,6 +97,9 @@ import app.aitvaras.android.ui.group
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.pairing.AddDevicePage
 import app.aitvaras.tokens.AitvarasTokens as T
+import uniffi.aitvaras_viewmodels.AccessAskCard
+import uniffi.aitvaras_viewmodels.AccessAskLine
+import uniffi.aitvaras_viewmodels.AccessLine
 import uniffi.aitvaras_viewmodels.AccessRow
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatState
@@ -107,6 +109,8 @@ import uniffi.aitvaras_viewmodels.SettingControl
 import uniffi.aitvaras_viewmodels.SettingRow
 import uniffi.aitvaras_viewmodels.SettingsPage
 import uniffi.aitvaras_viewmodels.WaitingDevice
+import uniffi.aitvaras_viewmodels.accessAskCard
+import uniffi.aitvaras_viewmodels.accessLines
 
 /**
  * Settings (settings-and-empty-states.md): the four places' list, or the
@@ -121,7 +125,7 @@ fun SettingsScreen(session: Session, page: String?) {
         CHATS -> RegistryPage(session, "Chats", listOf(SettingsPage.CHATS), leave)
         PERMISSIONS -> Permissions(session, leave)
         PHONE -> RegistryPage(session, "This phone", listOf(SettingsPage.DEVICE, SettingsPage.APPEARANCE), leave) {
-            item(key = "activity") { ActivityRetention(session.activityClearing) }
+            item(key = "activity") { ActivityRetention(session.activityClearing, session.markedSetting == SettingsSearch.ACTIVITY) }
             item(key = "version") { Group(title = "Version") { ListRow("Aitvaras") { Text(BuildConfig.VERSION_NAME, color = T.Color.Text.secondary(), style = TypeRole.Body.style()) } } }
         }
         ADD_DEVICE -> AddDevicePage(session, leave)
@@ -130,16 +134,39 @@ fun SettingsScreen(session: Session, page: String?) {
     }
 }
 
-private const val CHATS = "chats"
+internal const val CHATS = "chats"
 private const val DEVICE_NAME = "device.name"
 private const val NOTIFICATIONS = "device.notifications"
-private const val PERMISSIONS = "permissions"
-private const val PHONE = "phone"
-private const val SERVERS = "servers"
-private const val ADD_DEVICE = "add-device"
+internal const val PERMISSIONS = "permissions"
+internal const val PHONE = "phone"
+internal const val SERVERS = "servers"
+internal const val ADD_DEVICE = "add-device"
 
 @Composable
-private fun Pages(session: Session, open: (String) -> Unit) = PlacePage("Settings") {
+private fun Pages(session: Session, open: (String) -> Unit) {
+    var query by rememberSaveable { mutableStateOf<String?>(null) }
+    val list = rememberLazyListState()
+    PlacePage("Settings", {
+        IconAction(R.drawable.sym_search, "Search settings", size = T.Icon.frameMd) { query = if (query == null) "" else null }
+    }, list) {
+        query?.let { typed -> item(key = "search") { PageSearch(typed, "Search settings", { query = null }) { query = it } } }
+        val typed = query?.trim().orEmpty()
+        if (typed.isEmpty()) return@PlacePage places(session, open)
+        val hits = SettingsSearch.hits(session, typed)
+        if (hits.isEmpty()) item(key = "none") { EmptyState("No settings match.") }
+        else item(key = "hits") {
+            Group { for (hit in hits) ListRow(hit.title, hit.place, onClick = {
+                query = null
+                hit.open()
+            }) { Next() } }
+        }
+    }
+    // The backdrop is the last thing on this page.
+    val marked = session.markedSetting
+    LaunchedEffect(marked) { if (marked != null) list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) }
+}
+
+private fun LazyListScope.places(session: Session, open: (String) -> Unit) {
     items(session.group.waiting, key = { "waiting ${it.id}" }) {
         Box(Modifier.animateItem().padding(bottom = T.Space.xl)) { JoinCard(session, it) }
     }
@@ -186,18 +213,23 @@ private val PairedDevice.running: String?
 @Composable
 private fun Backdrops(session: Session, row: SettingRow) = Group(title = "Backdrop") {
     val chosen = SettingValues.string(row.valueJson)
-    Row(
+    val custom = Backdrop.custom(session.settings.rows)
+    val swatches = Backdrop.entries.map { Triple(it.id, it.name, it.colors()) } + listOfNotNull(custom?.let { Triple(Backdrop.OWN, "Custom", it) })
+    Marked(session.markedSetting == Backdrop.SETTING) { Row(
         Modifier.fillMaxWidth().heightIn(min = T.Layout.rowHeightTouch).padding(horizontal = 15.dp, vertical = T.Space.xs).selectableGroup(), Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
-        for (backdrop in Backdrop.entries) Box(
-            Modifier.size(T.Control.touch).clip(CircleShape).selectable(backdrop.id == chosen, role = Role.RadioButton) { session.set(row, SettingValues.quoted(backdrop.id)) }
-                .semantics { contentDescription = backdrop.name },
+        for ((id, name, colors) in swatches) Box(
+            Modifier.size(T.Control.touch).clip(CircleShape).selectable(id == chosen, role = Role.RadioButton) { session.set(row, SettingValues.quoted(id)) }
+                .semantics { contentDescription = name },
             contentAlignment = Alignment.Center,
         ) {
-            val ring = if (backdrop.id == chosen) Modifier.border(2.dp, T.Color.Line.focus(), CircleShape) else Modifier
-            Box(Modifier.size(38.dp).background(backdrop.colors().diagonal(), CircleShape).then(ring))
+            val ring = if (id == chosen) Modifier.border(2.dp, T.Color.Line.focus(), CircleShape) else Modifier
+            Box(Modifier.size(38.dp).background(colors.diagonal(), CircleShape).then(ring))
         }
+    } }
+    if (chosen == Backdrop.OWN) session.settings.rows.firstOrNull { it.id == SettingsSearch.COLORS }?.let { colors ->
+        Marked(session.markedSetting == colors.id) { Column { BackdropColors(colors) { json -> session.set(colors, json) } } }
     }
 }
 
@@ -240,20 +272,29 @@ private fun SettingRow.onPhone() = if (id == MotionScale.SETTING) copy(name = "A
 @Composable
 private fun RegistryPage(session: Session, title: String, pages: List<SettingsPage>, back: () -> Unit, more: LazyListScope.() -> Unit = {}) {
     val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() } }.map { it.onPhone() }
-    SubPage(title, back) {
+    val list = rememberLazyListState()
+    val marked = session.markedSetting
+    val group = rows.map { it.group }.distinct().indexOf(rows.firstOrNull { it.id == marked }?.group)
+    // Its group first, which may not be on the screen yet; the row itself then moves into view. The title comes before the groups.
+    LaunchedEffect(marked, rows.isEmpty()) {
+        if (group >= 0) list.scrollToItem(group + 1) else if (marked != null) list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+    }
+    SubPage(title, back, list = list) {
         if (rows.isEmpty()) item(key = "empty") { EmptyState("Nothing to set here yet") }
-        registry(rows, explainers = session.devices.firstOrNull { it.takesChats }, thisPhone = true) { row, json -> session.set(row, json) }
+        registry(rows, marked = marked, explainers = session.devices.firstOrNull { it.takesChats }, thisPhone = true) { row, json -> session.set(row, json) }
         more()
     }
 }
 
-private fun LazyListScope.registry(rows: List<SettingRow>, enabled: Boolean = true, explainers: PairedDevice? = null, thisPhone: Boolean = false, change: (SettingRow, String) -> Unit) {
+private fun LazyListScope.registry(rows: List<SettingRow>, enabled: Boolean = true, marked: String? = null, explainers: PairedDevice? = null, thisPhone: Boolean = false, change: (SettingRow, String) -> Unit) {
     for ((group, inside) in rows.groupBy { it.group }) item(key = "group $group") {
         Group(title = group) { for (row in inside) key(row.id) {
             if (row.id == NOTIFICATIONS && thisPhone) NotificationsRefused()
             val agent = Explainers.agent(row.id)
-            if (agent != null) Explainer(row, agent, Explainers.models(explainers, agent), enabled) { json -> change(row, json) }
-            else SettingControlRow(row, enabled) { json -> change(row, json) }
+            Marked(row.id == marked) {
+                if (agent != null) Explainer(row, agent, Explainers.models(explainers, agent), enabled) { json -> change(row, json) }
+                else SettingControlRow(row, enabled) { json -> change(row, json) }
+            }
             if (row.id == Session.STAY_CONNECTED && SettingValues.bool(row.valueJson) == true) BatterySaving()
         } }
     }
@@ -291,11 +332,13 @@ private fun BatterySaving() {
 
 /** Clear old entries of this phone's log (docs/features/settings-and-proposals.md, "Activity retention"). */
 @Composable
-internal fun ActivityRetention(clearing: ActivityClearing) {
+internal fun ActivityRetention(clearing: ActivityClearing, marked: Boolean = false) {
     var days by rememberSaveable { mutableIntStateOf(30) }
     var choosing by remember { mutableStateOf(false) }
     Group(title = "Activity") {
-        ListRow("Clear entries older than", "Removes them from this phone's activity log and search for good.", onClick = { choosing = true }) { Next("$days days") }
+        Marked(marked) {
+            ListRow("Clear entries older than", "Removes them from this phone's activity log and search for good.", onClick = { choosing = true }) { Next("$days days") }
+        }
         ListRow("Clear entries", clearing.result.orEmpty()) {
             AitvarasButton("Clear…", kind = ButtonKind.Destructive, enabled = !clearing.busy, small = true) { clearing.start(days.toUInt()) }
         }
