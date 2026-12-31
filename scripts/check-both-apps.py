@@ -71,7 +71,7 @@ BASELINE = "design/core-state-baseline.json"
 LATER = re.compile(
     r"\b(todo|tbd|follow-?ups?|postponed|tracked in|for later|coming soon"
     r"|(comes?|follows?|built|done|added) (it )?(later|soon|next)|later(?=[.,;)]|$)"
-    r"|(another|separate|later|next|its own) (pr|pull request)\b(?! #\d)|will be (built|done|added|tested)"
+    r"|(another|separate|later|next|its own) (pr|pull request)\b|will be (built|done|added|tested)"
     r"|waits? for (the issue|an issue|#\d+|\S*/issues/)"
     r"|not (yet )?(built|done|supported|implemented)( yet)?(?=[.,;)]|$)|not (built|done|there|supported|implemented) yet|still missing)", re.I)
 ISSUE = re.compile(r"#\d+|\S*/(issues|pull)/\d+\S*")

@@ -98,6 +98,7 @@ expect([NO_ANDROID, NO_SPEC], [MAC], "Text\n<!-- hint -->\n<!-- No visible chang
 expect([], [MAC], "<!-- hint -->\nNo visible change: a refactor\n<!-- hint -->", "between two hints")
 
 expect([NO_ANDROID], [MAC, SPEC], "Fix on Mac only: Android waits for #712", "a fix that waits for an issue")
+expect([NO_ANDROID], [MAC, SPEC], "Fix on Mac only: Android gets it in its own PR #712", "a fix that waits for a numbered PR")
 expect([], [MAC, SPEC], "Fix on Mac only: Android has no dictation (#702)", "a fix of what one app has")
 expect([], [SPEC], "Core first: both apps show the new state in one PR", "a spec alone")
 expect([NO_ANDROID], [MAC, SPEC], "Core first: Android shows the new state", "core first with an app in it")
@@ -129,7 +130,7 @@ for no in ("tracked in #712", "see #712", "will come soon", "postponed to M2", "
 for fine in ("tested, shows the notice when the CLI is missing", "tested; the Later button works", "not affected: this screen is not there on the phone",
              "built and tested; not included in the widget on purpose", "tested: a message waits for the end of the turn", "tests of #721 still pass", "verified on the emulator", "tested opening a pull request",
              "unit tests pass, not tested on a real phone", "not affected, nothing to build",
-             "nothing changes there", "nothing to do, the code is shared", "the phone doesn't run agents", "built and tested in another PR #704"):
+             "nothing changes there", "nothing to do, the code is shared", "the phone doesn't run agents"):
     expect([], [CORE], f"Mac: tested by hand\nAndroid: {fine}\nServer: the same code", f'"{fine}"', "")
 expect(["No word on Server"], [CORE], "Core first: the apps show it in one PR", "core first still names the server", "")
 expect(WORDS, [CORE, "apps/macos/AitvarasMac/Sources/AitvarasMacUI/Session/MacNotifier.swift"], "Core first: the apps come next", "core first with an app's code in it", "")
@@ -149,6 +150,7 @@ for wanted, before, after, about in (
         (1, {"android": {"A.b": "#1"}}, {"android": {"A.b": "#1", "A.c": "#2"}}, "a new gap with an issue"),
         (1, {}, {"mac": {"A.b": "waits for #2"}}, "a new app's gap"),
         (1, {}, {"android": {"A.b": "Not built yet, comes in a later pull request"}}, "a new gap with a promise"),
+        (1, {}, {"android": {"A.b": "Android shows it in its own PR #712"}}, "a new gap with a numbered promise"),
         (1, {}, {"android": {"A.b": "https://github.com/example/example/issues/12"}}, "a new gap with an issue's address"),
         (0, {}, {"android": {"A.b": "The phone has no window to show it, decided in #12"}}, "a reason that cites an issue"),
         (0, {}, {"android": {"A.b": "The phone has no window"}}, "a new gap with a reason")):
