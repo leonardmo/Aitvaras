@@ -55,6 +55,8 @@ struct SidebarRowStyle: ButtonStyle {
     var selected = false
     var needsYou = false
     var leading: CGFloat = AitvarasTokens.Space.sm
+    /// Room for a second line.
+    var tall = false
     /// Space at the trailing edge for buttons that lie over the row.
     var trailing: CGFloat = AitvarasTokens.Space.sm
 
@@ -68,13 +70,16 @@ struct SidebarRowStyle: ButtonStyle {
         @State private var hovering = false
         @Environment(\.nestedRadius) private var radius
 
+        private var height: CGFloat {
+            AitvarasTokens.Layout.rowHeight + (style.tall ? AitvarasTokens.Space.lg : 0)
+        }
+
         var body: some View {
             configuration.label
                 .lineLimit(1)
                 .padding(.leading, style.leading)
                 .padding(.trailing, style.trailing)
-                .frame(maxWidth: .infinity, minHeight: AitvarasTokens.Layout.rowHeight,
-                       maxHeight: AitvarasTokens.Layout.rowHeight, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
                 .background {
                     if style.needsYou { NeedsYouBackground() }
                     if style.selected {

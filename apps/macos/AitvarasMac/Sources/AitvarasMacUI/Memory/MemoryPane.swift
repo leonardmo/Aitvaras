@@ -49,6 +49,9 @@ struct MemoryPane: View {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
                 Text("Delete this memory now?")
                     .font(.headline)
+                Text(verbatim: card.text)
+                    .lineLimit(6)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("It will be erased on all your devices, with its history. This can’t be undone.")
                 HStack {
                     Spacer()

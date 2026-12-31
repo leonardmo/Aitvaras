@@ -1,5 +1,9 @@
 package app.aitvaras.android
 
+import uniffi.aitvaras_viewmodels.SettledView
+import uniffi.aitvaras_viewmodels.SettledMark
+import uniffi.aitvaras_viewmodels.Markdown
+import androidx.compose.foundation.layout.Column
 import app.aitvaras.android.ui.chats.chatFolders
 import app.aitvaras.android.ui.chats.ChatsScreen
 import app.aitvaras.android.ui.LocalDock
@@ -173,6 +177,15 @@ class SubchatTest {
         compose.onNodeWithText("Check the migration").performClick()
         compose.onNodeWithText("Allow once").performClick()
         assertEquals(listOf("opened", "c false"), answered)
+    }
+
+    @Test
+    fun aDecidedCardSaysHowAndWhere() {
+        fun decided(settled: SettledView?) = TranscriptItem.Approval("r", null, "Bash", "make test", "{}", emptyList(), false, null, true, false, null, null, settled = settled)
+        val plan = TranscriptItem.Plan("p", Markdown("", emptyList()), true, false, SettledView("Approved on Phone", SettledMark.YES))
+        val rows = listOf(decided(SettledView("Allowed on Phone", SettledMark.YES)), decided(SettledView("Denied", SettledMark.NO)), decided(null), plan)
+        compose.setContent { Column { for (item in rows) TranscriptRowView(TranscriptRow(1u, item), { CardInputs() }, FollowTest.None) } }
+        for (words in listOf("Allowed on Phone: make test", "Denied: make test", "Answered: make test", "Approved on Phone: plan")) compose.onNodeWithText(words).assertExists()
     }
 
     @Test

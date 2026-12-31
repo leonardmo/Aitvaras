@@ -124,6 +124,7 @@ final class MemoryTests: XCTestCase {
         model.erase(memory)
         try await until("the pending policy card") { model.eraseConfirmation != nil }
         XCTAssertEqual(memories.first?.id, memory.id)
+        XCTAssertEqual(model.eraseConfirmation?.text, memory.text, "the dialog says which one goes")
         model.answerErase(try XCTUnwrap(model.eraseConfirmation), approve: false)
         try await until("the cancelled confirmation") { model.eraseConfirmation == nil }
         XCTAssertEqual(memories.first?.id, memory.id)

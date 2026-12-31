@@ -23,6 +23,29 @@ public final class MacNotifier: NSObject, NotificationSink, UNUserNotificationCe
         center?.delegate = self
     }
 
+    /// Opens what a pressed notification is about. One pressed before this is
+    /// set, as when it started the app, comes as soon as it is.
+    @MainActor var open: ((SidebarSelection?) -> Void)? {
+        didSet {
+            guard let open, let first = pressed else { return }
+            pressed = nil
+            open(first.target)
+        }
+    }
+    @MainActor private var pressed: (target: SidebarSelection?, Void)?
+
+    @MainActor func press(_ target: SidebarSelection?) {
+        if let open { open(target) } else { pressed = (target, ()) }
+    }
+
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+    ) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        let target = NoticeTarget.read(response.notification.request.content.userInfo)
+        await press(target)
+    }
+
     /// This Mac's own chat on screen in the front window, if any.
     func looking(at chat: String?) {
         lock.withLock { watched = chat }
@@ -65,10 +88,16 @@ public final class MacNotifier: NSObject, NotificationSink, UNUserNotificationCe
     }
 
     public func post(notification: NotificationRequest) {
-        guard let center, isNews(notification) else { return }
+        guard isNews(notification) else { return }
+        post(notification, opening: NoticeTarget.of(notification))
+    }
+
+    func post(_ notification: NotificationRequest, opening target: SidebarSelection?) {
+        guard let center else { return }
         let content = UNMutableNotificationContent()
         content.title = notification.title
         content.body = notification.body
+        content.userInfo = target.map(NoticeTarget.info) ?? [:]
         if notification.needsYou {
             content.sound = notification.silent ? nil : .default
             content.interruptionLevel = .timeSensitive

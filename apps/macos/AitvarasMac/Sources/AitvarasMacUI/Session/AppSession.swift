@@ -123,6 +123,20 @@ public final class AppSession {
     @ObservationIgnored private let userCheck: UserCheck
     @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity, .drafts])
     @ObservationIgnored let notifier: MacNotifier
+    /// About the chats of paired devices.
+    @ObservationIgnored private lazy var notices = ChatNotices(
+        now: .init(
+            notifies: { [unowned self] in settings.isOn("device.notifications") },
+            sound: { [unowned self] in settings.isOn("device.notifications.sound") },
+            inFront: { NSApp?.isActive == true },
+            looksAt: { [unowned self] device, chat in
+                NSApp?.isActive == true && openChat?.id == chat && openChat?.place == .device(device)
+            }),
+        time: { [core] in await core.timeToNotify(owner: $0) },
+        post: { [notifier] in notifier.post($0, opening: $1) },
+        withdraw: { [notifier] in notifier.withdraw($0) })
+    /// What a pressed notification is about, until it is here.
+    @ObservationIgnored var opening: SidebarSelection?
     @ObservationIgnored private let keepAwake = KeepAwake()
 
     private enum Screen { case projects, approvals, chats, activity, drafts }
@@ -232,6 +246,7 @@ public final class AppSession {
             // Only this Mac's own chats keep it awake.
             keepAwake.set(chats.rows.contains { $0.keepAwake })
             followSelection()
+            followNotice()
         }))
         subscriptions.append(core.subscribeMirrors(listener: PatchFeed<MirrorsPatch> { [weak self] in
             guard let self else { return }
@@ -558,9 +573,9 @@ public final class AppSession {
         return others
     }
 
-    func openMatch(_ placed: PlacedChat, seq: UInt64) {
+    func openMatch(_ placed: PlacedChat, seq: UInt64?) {
         select(placed.selection)
-        guard let openChat, openChat.id == placed.chat.id else { return }
+        guard let seq, let openChat, openChat.id == placed.chat.id else { return }
         find.open(openChat)
         find.toolOutput = search.toolOutput
         find.thinking = search.thinking
@@ -922,6 +937,9 @@ public final class AppSession {
     /// agent there catches up on what it missed (#282).
     func setModel(_ choice: ModelChoice, for chat: OpenChat) async {
         let row = summary(of: chat.id, on: chat.place)
+        if let row, row.agent != choice.agent || row.model != choice.model {
+            contextSizes.changed(chat.id, working: row.state == .running || row.state == .needsYou)
+        }
         do {
             try await chat.target.setAgent(
                 chat: chat.id, agent: choice.agent, model: choice.model, effort: choice.effort,
@@ -1506,6 +1524,18 @@ public final class AppSession {
                     self?.followAsks()
                     self?.markOpenChatSeen()
                     self?.followSelection()
+                    self?.followNotice()
+                }
+                device.onNews = { [weak self, weak device] change in
+                    guard let self, let device else { return }
+                    if change.standing {
+                        // What an earlier run of the app posted.
+                        notifier.withdrawOthers(
+                            prefix: ChatNotices.prefix(device.id),
+                            keeping: Set(device.chats.rows.filter { $0.state == .needsYou || $0.unseen }
+                                .map { ChatNotices.prefix(device.id) + $0.id }))
+                    }
+                    notices.tell(device.id, name: device.name, change)
                 }
                 next.append(device)
             }
@@ -1517,6 +1547,8 @@ public final class AppSession {
         followSelection()
         for device in gone {
             if openChat?.place == .device(device.id) { select(.devices) }
+            notices.forget(device.id)
+            notifier.withdrawOthers(prefix: ChatNotices.prefix(device.id), keeping: [])
             Task { await device.close() }
         }
     }

@@ -16,8 +16,8 @@ struct SidebarView: View {
         let model = model
         VStack(spacing: 0) {
             SettingsSwap(settings: session.selection.isSettings) {
-                SidebarContent(model: model, actions: actions, appearance: appearance, folded: session.foldedChats) { project, chooseIcon in
-                    ProjectMenu(project: project, session: session, chooseIcon: chooseIcon) { session.requestProjectDeletion(project) }
+                SidebarContent(model: model, actions: actions, appearance: appearance, folded: session.foldedChats) { project, rename, chooseIcon in
+                    ProjectMenu(project: project, session: session, rename: rename, chooseIcon: chooseIcon) { session.requestProjectDeletion(project) }
                 }
             } pages: {
                 SettingsSidebar(session: session, appearance: appearance)
@@ -36,8 +36,8 @@ struct SidebarView: View {
     /// What the open floating bar shows beside its icons.
     var list: some View {
         SettingsSwap(settings: session.selection.isSettings) {
-            SidebarContent(model: model, actions: actions, appearance: appearance, listOnly: true, folded: session.foldedChats) { project, chooseIcon in
-                ProjectMenu(project: project, session: session, chooseIcon: chooseIcon) { session.requestProjectDeletion(project) }
+            SidebarContent(model: model, actions: actions, appearance: appearance, listOnly: true, folded: session.foldedChats) { project, rename, chooseIcon in
+                ProjectMenu(project: project, session: session, rename: rename, chooseIcon: chooseIcon) { session.requestProjectDeletion(project) }
             }
         } pages: {
             SettingsSidebar(session: session, appearance: appearance, listOnly: true)
@@ -75,6 +75,7 @@ struct SidebarView: View {
             openMatch: { appearance.endPeek(); session.openMatch($0, seq: $1) },
             newProject: { appearance.endPeek(); session.startNewProject() },
             rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
+            renameProject: { session.rename($0.id, to: $1) },
             archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
             delete: { session.chatDeletion = $0 },
             setGlyph: { session.setGlyph($1.rawValue, for: $0.chat.id, on: $0.place) },
@@ -276,6 +277,7 @@ struct SidebarActions {
     var openMatch: (PlacedChat, UInt64) -> Void = { _, _ in }
     var newProject: () -> Void = {}
     var rename: (PlacedChat, String) -> Void = { _, _ in }
+    var renameProject: (ProjectRow, String) -> Void = { _, _ in }
     var archive: (PlacedChat, Bool) -> Void = { _, _ in }
     var delete: (PlacedChat) -> Void = { _ in }
     var setGlyph: (PlacedChat, AitvarasGlyph) -> Void = { _, _ in }
@@ -307,7 +309,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     var listOnly = false
     /// The parents whose subchats are folded away.
     let folded: FoldedChats
-    @ViewBuilder let projectMenu: (ProjectRow, _ chooseIcon: @escaping () -> Void) -> ProjectMenuItems
+    @ViewBuilder let projectMenu: (ProjectRow, _ rename: @escaping () -> Void, _ chooseIcon: @escaping () -> Void) -> ProjectMenuItems
 
     @State var collapsed: Set<String> = []
     /// Projects showing all their chats.
@@ -315,6 +317,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
     @State private var expandedArchives: Set<String> = []
     /// The chat whose row is a text field.
     @State private var renaming: String?
+    @State private var renamingProject: String?
     /// The chat whose glyph picker is open.
     @State private var choosingGlyph: String?
     /// The restricted chat the user is asked about.
@@ -335,7 +338,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .padding(.horizontal, AitvarasTokens.Space.sm)
         .padding(.top, listOnly ? AitvarasTokens.Space.sm : 0)
         .padding(.bottom, listOnly ? AitvarasTokens.Space.sm : 0)
-        .onChange(of: renaming != nil || choosingGlyph != nil || choosingIcon != nil || lifting != nil) { _, busy in
+        .onChange(of: renaming != nil || renamingProject != nil || choosingGlyph != nil || choosingIcon != nil || lifting != nil) { _, busy in
             if listOnly { appearance.holdFloating(busy) }
         }
         .font(.system(size: AitvarasTokens.Text.body))
@@ -428,7 +431,25 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         }
     }
 
+    private func menu(_ project: ProjectRow) -> some View {
+        projectMenu(project) { renamingProject = project.id } _: { choosingIcon = project.id }
+    }
+
+    @ViewBuilder
     private func folderHead(_ project: SidebarModel.Project, open: Bool) -> some View {
+        if renamingProject == project.id {
+            InlineName("Name", text: project.row.name) {
+                renamingProject = nil
+                actions.renameProject(project.row, $0)
+            } cancel: {
+                renamingProject = nil
+            }
+        } else {
+            folderButton(project, open: open)
+        }
+    }
+
+    private func folderButton(_ project: SidebarModel.Project, open: Bool) -> some View {
         let row = project.row
         let hovering = hovered == project.id
         let status = open ? nil : project.status
@@ -452,7 +473,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .overlay(alignment: .trailing) {
             // Always there for the keyboard and VoiceOver, seen on hover.
             HStack(spacing: 0) {
-                Menu { projectMenu(row) { choosingIcon = project.id } } label: { Image(systemName: "ellipsis") }
+                Menu { menu(row) } label: { Image(systemName: "ellipsis") }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
                     .help("Project options")
@@ -469,7 +490,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             if inside { hovered = project.id } else if hovered == project.id { hovered = nil }
         }
         .modifier(ProjectDrag(project: row, order: $order))
-        .contextMenu { projectMenu(row) { choosingIcon = project.id } }
+        .contextMenu { menu(row) }
         .popover(isPresented: Binding(
             get: { choosingIcon == project.id }, set: { if !$0 { choosingIcon = nil } }
         ), arrowEdge: .trailing) {
@@ -728,12 +749,14 @@ private struct NoticeLine: View {
 private struct ProjectMenu: View {
     let project: ProjectRow
     let session: AppSession
+    let rename: () -> Void
     let chooseIcon: () -> Void
     let delete: () -> Void
 
     var body: some View {
         Group {
             Button("New Chat", systemImage: "square.and.pencil") { session.select(.newChat(project: project.id)) }
+            if !project.isGeneral { Button("Rename", systemImage: "pencil", action: rename) }
             Button("Choose Icon…", systemImage: project.icon.sfSymbol, action: chooseIcon)
             Button("Project Settings…", systemImage: AitvarasGlyph.gear.sfSymbol) { session.select(.project(project.id)) }
             if let folder = project.folder {

@@ -78,6 +78,8 @@ struct CardContent {
         case questions([QuestionView])
         /// A code to compare with another device's, and what to do with it.
         case code(String, note: String)
+        /// What there is to know, in secondary text.
+        case note(String)
     }
 
     enum Tone { case needsYou, risk, quiet }
@@ -156,7 +158,7 @@ struct AskCard: View {
     private var hasBody: Bool {
         switch content.body {
         case .request(let request): request.command != nil || request.detail != nil || !request.texts.isEmpty || request.risky || request.more != nil
-        case .plan, .questions, .code: true
+        case .plan, .questions, .code, .note: true
         }
     }
 
@@ -167,6 +169,11 @@ struct AskCard: View {
                 if let toggle = content.toggleAll { toggle() } else { inputs.showsAll.toggle() }
             }
         case .plan(let plan): MarkdownBlocks(markdown: plan)
+        case .note(let note):
+            Text(verbatim: note)
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         case .code(let code, let note):
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
                 Text(verbatim: note)
@@ -210,7 +217,8 @@ struct AskCard: View {
         }
         return Button(button.title) { inputs.send(if: takesAnswer.takesAnswer, button.action) }
             .buttonStyle(.aitvaras(button.style))
-            .disabled(incomplete)
+            .disabled(incomplete || button.blocked != nil)
+            .help(button.blocked ?? "")
     }
 }
 

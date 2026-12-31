@@ -583,52 +583,30 @@ struct HandoverCard: View {
     let handover: HandoverView
     let card: HandoverCardView
     let answer: (HandoverChoice) async -> Void
-    @State private var answering = OneAtATime()
+    @State private var inputs = CardInputs()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-            HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
-                Image(systemName: "arrow.triangle.swap")
-                    .foregroundStyle(AitvarasTokens.Color.State.needsYou)
-                    .accessibilityHidden(true)
-                Text(Self.title(handover))
-                    .foregroundStyle(AitvarasTokens.Color.Text.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if card.summarizing {
-                Label("\(handover.from.title) is writing the summary…", systemImage: "ellipsis")
-                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            } else if let failed = card.failed {
-                Text("The summary didn't arrive: \(failed)")
-                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: AitvarasTokens.Space.sm) {
-                Spacer(minLength: 0)
-                Button("Cancel") { act(.cancel) }
-                    .buttonStyle(.aitvaras(.plain, size: .sm))
-                    .help("The message goes back into the editor")
-                Button("Shorten") { act(.shorten) }
-                    .buttonStyle(.aitvaras(.secondary, size: .sm))
-                    .help("First and newest messages, within the budget")
-                if handover.everything {
-                    Button("Send everything") { act(.everything) }
-                        .buttonStyle(.aitvaras(.secondary, size: .sm))
-                        .help("All of it; it fits the model's window")
-                }
-                Button("Summarize with \(handover.from.title)") { act(.summarize) }
-                    .buttonStyle(.aitvaras(.primary, size: .sm))
-                    .disabled(card.summarizeBlocked != nil)
-                    .help(card.summarizeBlocked ?? "\(handover.from.title) writes a handover first")
-            }
-            .disabled(answering.busy || card.summarizing)
+        AskCard(content: Self.content(handover, card) { choice in Task { await answer(choice) } }, inputs: inputs)
+            // Another state of the card is another question.
+            .onChange(of: card) { inputs = CardInputs() }
+    }
+
+    static func content(
+        _ handover: HandoverView, _ card: HandoverCardView, answer: @escaping @MainActor (HandoverChoice) -> Void
+    ) -> CardContent {
+        let from = handover.from.title
+        let writing = card.summarizing ? "\(from) is writing the summary…" : nil
+        let note = writing ?? card.failed.map { "The summary didn't arrive: \($0)" } ?? card.summarizeBlocked
+            ?? "Shorten keeps the first and the newest messages. Or \(from) writes a summary first."
+        func button(_ title: String, _ kind: RowButton.Kind, _ choice: HandoverChoice, blocked: String? = nil) -> RowButton {
+            RowButton(title: title, kind: kind, action: { answer(choice) }, blocked: writing ?? blocked)
         }
-        .font(.system(size: AitvarasTokens.Text.footnote))
-        .padding(.vertical, AitvarasTokens.Space.s)
-        .overlay(alignment: .top) { DashedLine() }
-        .overlay(alignment: .bottom) { DashedLine() }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Catch-up over budget")
+        return CardContent(
+            symbol: "arrow.triangle.swap", title: "Catch-up over budget", subtitle: title(handover),
+            tone: .needsYou, body: .note(note),
+            buttons: [button("Cancel", .plain, .cancel), button("Shorten", .normal, .shorten)]
+                + (handover.everything ? [button("Send everything", .normal, .everything)] : [])
+                + [button("Summarize with \(from)", .primary, .summarize, blocked: card.summarizeBlocked)])
     }
 
     /// "Codex hasn't seen 212 messages (about 80k tokens), more than the
@@ -637,9 +615,5 @@ struct HandoverCard: View {
         let messages = handover.messages == 1 ? "1 message" : "\(handover.messages) messages"
         return "\(handover.to.title) hasn't seen \(messages) (about \(CatchUpLine.tokens(handover.tokens)) tokens), "
             + "more than the \(CatchUpLine.tokens(handover.budget)) it takes at once."
-    }
-
-    private func act(_ choice: HandoverChoice) {
-        answering.run { await answer(choice) }
     }
 }

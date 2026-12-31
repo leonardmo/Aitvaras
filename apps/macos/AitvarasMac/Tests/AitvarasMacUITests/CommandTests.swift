@@ -282,7 +282,7 @@ final class CommandTests: XCTestCase {
         defer { window.close() }
         window.contentView = NSHostingView(rootView: SidebarContent(
             model: model, actions: actions, appearance: GallerySample.appearance, listOnly: true,
-            folded: GallerySample.folded, projectMenu: { _, _ in EmptyView() }, collapsed: [])
+            folded: GallerySample.folded, projectMenu: { _, _, _ in EmptyView() }, collapsed: [])
             .frame(width: size.width, height: size.height))
         window.orderFront(nil)
         RunLoop.main.run(until: .now + 0.5)

@@ -6,10 +6,12 @@ import SwiftUI
 /// exist they sit above the activity log, newest last.
 struct ApprovalCardsView: View {
     let session: AppSession
+    let title: String
 
     var body: some View {
         ScrollView {
-            VStack(spacing: AitvarasTokens.Space.lg) {
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
+                GroupTitle(title)
                 ForEach(session.allApprovals) { card in
                     ApprovalCardBox(card: card, session: session)
                 }

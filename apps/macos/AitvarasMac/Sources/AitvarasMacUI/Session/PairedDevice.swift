@@ -64,6 +64,8 @@ public final class PairedDevice {
     @ObservationIgnored let remote: RemoteCore
     /// Runs after its chats, approval cards or page changed.
     @ObservationIgnored var onChange: () -> Void = {}
+    /// Runs when its chat list says something new.
+    @ObservationIgnored var onNews: (ChatNews) -> Void = { _ in }
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
 
     init(row: DeviceRow, remote: RemoteCore) {
@@ -74,8 +76,11 @@ public final class PairedDevice {
             self?.projects.apply($0)
         }))
         subscriptions.append(remote.subscribeChats(listener: PatchFeed<ChatsPatch> { [weak self] in
-            self?.chats.apply($0)
-            self?.onChange()
+            guard let self else { return }
+            let before = chats.hasLoaded ? chats.rows : nil
+            chats.apply($0)
+            onChange()
+            onNews(before.map { ChatNews.between($0, self.chats.rows) } ?? .standing(chats.rows))
         }))
         subscriptions.append(remote.subscribeApprovals(listener: PatchFeed<ApprovalsPatch> { [weak self] in
             self?.approvals.apply($0)
@@ -126,6 +131,11 @@ public final class PairedDevice {
     /// It says that this Mac may not use it. Its page can say so a moment
     /// before its row does.
     var isBlocked: Bool { (row.mayUse ?? details?.mayUse) == false }
+    /// "Running 2 chats", as far as this Mac sees it now.
+    var running: String? {
+        let count = isCurrent ? chats.rows.count { $0.state == .running && !$0.archived } : 0
+        return count == 0 ? nil : count == 1 ? "Running 1 chat" : "Running \(count) chats"
+    }
     /// Its icon: a server has no screen.
     var symbol: String { row.hasScreen == true ? "laptopcomputer" : "server.rack" }
 
