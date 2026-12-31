@@ -1,5 +1,8 @@
 package app.aitvaras.android.ui.settings
 
+import app.aitvaras.android.session.ActivityClearing
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.text.selection.SelectionContainer
 import app.aitvaras.android.session.AccessRequest
@@ -118,6 +121,7 @@ fun SettingsScreen(session: Session, page: String?) {
         CHATS -> RegistryPage(session, "Chats", listOf(SettingsPage.CHATS), leave)
         PERMISSIONS -> Permissions(session, leave)
         PHONE -> RegistryPage(session, "This phone", listOf(SettingsPage.DEVICE, SettingsPage.APPEARANCE), leave) {
+            item(key = "activity") { ActivityRetention(session.activityClearing) }
             item(key = "version") { Group(title = "Version") { ListRow("Aitvaras") { Text(BuildConfig.VERSION_NAME, color = T.Color.Text.secondary(), style = TypeRole.Body.style()) } } }
         }
         ADD_DEVICE -> AddDevicePage(session, leave)
@@ -282,6 +286,31 @@ private fun BatterySaving() {
     }
     if (!allowed) ListRow("Battery saving", "Some phones stop apps while they sleep. If news comes late, let Aitvaras go on.") {
         LineButton("Allow") { StayConnected.askUnrestricted(activity) }
+    }
+}
+
+/** Clear old entries of this phone's log (docs/features/settings-and-proposals.md, "Activity retention"). */
+@Composable
+internal fun ActivityRetention(clearing: ActivityClearing) {
+    var days by rememberSaveable { mutableIntStateOf(30) }
+    var choosing by remember { mutableStateOf(false) }
+    Group(title = "Activity") {
+        ListRow("Clear entries older than", "Removes them from this phone's activity log and search for good.", onClick = { choosing = true }) { Next("$days days") }
+        ListRow("Clear entries", clearing.result.orEmpty()) {
+            AitvarasButton("Clear…", kind = ButtonKind.Destructive, enabled = !clearing.busy, small = true) { clearing.start(days.toUInt()) }
+        }
+    }
+    if (choosing) Sheet("Clear entries older than", { choosing = false }) {
+        OptionList(ActivityClearing.AGES.map { Option(it.toInt(), "$it days") }, days) {
+            choosing = false
+            days = it
+        }
+    }
+    clearing.question?.let { question ->
+        Ask(
+            "Clear entries?", { clearing.answer(false) },
+            confirm = { AitvarasButton("Clear Entries", kind = ButtonKind.DestructiveConfirm) { clearing.answer(true) } },
+        ) { AskText(question.summary) }
     }
 }
 

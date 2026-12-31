@@ -259,6 +259,7 @@ class Session(
     /** The MCP servers, the same on every device. */
     val servers = KeyedList<McpServerRow>()
     val projectActions = ProjectActions(this, main)
+    val activityClearing = ActivityClearing(this)
 
     /** A chat the user is about to move to another device. */
     var moving by mutableStateOf<MoveRequest?>(null)
@@ -563,6 +564,11 @@ class Session(
     suspend fun forgetFullAccess(project: String) = core.rememberChatChoice(project, "chats.mode", "")
 
     /** Runs an action and says so when it fails. A [quiet] one is nothing the user asked for, so nobody waits for an answer. */
+    /** For what the core says on a thread of its own. */
+    fun onMain(work: () -> Unit) {
+        main.launch { work() }
+    }
+
     fun act(quiet: Boolean = false, work: suspend () -> Unit) {
         main.launch {
             try {

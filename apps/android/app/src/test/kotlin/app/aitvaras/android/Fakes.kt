@@ -9,6 +9,7 @@ import uniffi.aitvaras_ffi.NoHandle
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_ffi.ScreenSubscription
 import uniffi.aitvaras_ffi.WindowScreenSubscription
+import uniffi.aitvaras_ffi.ActivityClearListener
 import uniffi.aitvaras_viewmodels.ActivityListener
 import uniffi.aitvaras_viewmodels.AgentCopy
 import uniffi.aitvaras_viewmodels.ApprovalsListener
@@ -152,6 +153,25 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     val remembered = mutableListOf<Pair<String, String>>()
 
     override fun deviceId(): String? = "this-phone"
+
+    /** The clearing asked for: its days, whom to ask, and what comes of it. */
+    var clearingDays: UInt? = null
+    lateinit var clearer: ActivityClearListener
+    var cleared = CompletableDeferred<ULong?>()
+    override suspend fun clearActivity(days: UInt, listener: ActivityClearListener): ULong? {
+        clearingDays = days
+        clearer = listener
+        return cleared.await()
+    }
+
+    /** Each card answered here, and how. */
+    val answers = mutableListOf<Pair<String, Boolean>>()
+    override suspend fun approve(cardId: String, forProject: Boolean) {
+        answers += cardId to true
+    }
+    override suspend fun deny(cardId: String, reason: String?) {
+        answers += cardId to false
+    }
 
     var projectProblem: Exception? = null
     var projectWait: CompletableDeferred<Unit>? = null
