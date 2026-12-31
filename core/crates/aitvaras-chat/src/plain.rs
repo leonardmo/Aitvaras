@@ -109,7 +109,7 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
             "Asking to work on a server",
             "Asked to work on a server",
         ],
-        &["server"],
+        &[],
     ),
     (
         &[aitvaras_model::SERVER_TOOL],
@@ -203,6 +203,14 @@ pub fn target(tool: &str, input: &Value) -> String {
         && let (Some(server), Some(command)) = (simple(&input["server"]), simple(&input["command"]))
     {
         return one_line(&format!("{server}: {command}"));
+    }
+    if server_tool(tool) == Some(aitvaras_model::ASK_SERVER_TOOL) {
+        let asked = input["servers"].as_array().map_or(&[][..], Vec::as_slice);
+        let names: Vec<_> = asked
+            .iter()
+            .filter_map(|ask| simple(&ask["server"]))
+            .collect();
+        return one_line(&names.join(", "));
     }
     const USUAL: &[&str] = &["command", "cmd", "file_path", "path", "url", "pattern"];
     let known = words(tool).map_or(&[][..], |(_, _, keys)| *keys);
@@ -310,7 +318,9 @@ mod tests {
         }
         let ask = "mcp__aitvaras__aitvaras_ask_server";
         assert_eq!(label(ask, Tense::Done), Some("Asked to work on a server"));
-        assert_eq!(target(ask, &input), "home");
+        let input = json!({"servers": [{"server": "home", "access": "look"},
+            {"server": "nas", "access": "change"}], "reason": "x"});
+        assert_eq!(target(ask, &input), "home, nas");
         assert_eq!(label("mcp__other__aitvaras_server", Tense::Done), None);
     }
 

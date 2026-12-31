@@ -51,6 +51,28 @@ pub struct Place {
     pub port: u16,
     /// The keys it may show, as `type base64`.
     pub keys: BTreeSet<String>,
+    /// How Aitvaras signs in there.
+    #[serde(default)]
+    pub sign_in: SignIn,
+}
+
+/// Whose key signs in on a server. Keys that belong to the agents alone would
+/// be another value; a yes to one of them is no yes to the other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SignIn {
+    /// Whatever the user's own `ssh` uses: their key files and key agent.
+    #[default]
+    Own,
+}
+
+impl SignIn {
+    /// Without a question nobody would see.
+    fn options(self) -> &'static [&'static str] {
+        match self {
+            SignIn::Own => &["BatchMode=yes"],
+        }
+    }
 }
 
 impl Place {
@@ -65,30 +87,22 @@ impl Place {
 
     /// As `ssh` shows them.
     pub fn fingerprints(&self) -> Vec<String> {
-        use sha2::{Digest, Sha256};
-        self.keys
-            .iter()
-            .filter_map(|key| {
-                let (kind, data) = key.split_once(' ')?;
-                let data = base64::engine::general_purpose::STANDARD
-                    .decode(data)
-                    .ok()?;
-                let hash =
-                    base64::engine::general_purpose::STANDARD_NO_PAD.encode(Sha256::digest(data));
-                Some(format!("{kind} SHA256:{hash}"))
-            })
-            .collect()
+        fingerprints(&self.keys)
     }
 
     /// The place as it is known `now`, if it is still this one: a key that
     /// came later isn't part of the user's yes.
     pub fn still(&self, now: &Place) -> Option<Place> {
-        let same = (&self.user, &self.address, self.port) == (&now.user, &now.address, now.port);
+        let same = self.same_machine(now) && (&self.user, self.sign_in) == (&now.user, now.sign_in);
         let keys: BTreeSet<_> = self.keys.intersection(&now.keys).cloned().collect();
         (same && !keys.is_empty()).then(|| Place {
             keys,
             ..now.clone()
         })
+    }
+
+    pub fn same_machine(&self, other: &Place) -> bool {
+        self.address.eq_ignore_ascii_case(&other.address) && self.port == other.port
     }
 
     /// Whether a connection made to `place` accepts nothing but this.
@@ -97,10 +111,34 @@ impl Place {
     }
 }
 
+/// Keys as `ssh` shows them.
+pub(super) fn fingerprints(keys: &BTreeSet<String>) -> Vec<String> {
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+    use sha2::{Digest, Sha256};
+    keys.iter()
+        .filter_map(|key| {
+            let (kind, data) = key.split_once(' ')?;
+            let hash = STANDARD_NO_PAD.encode(Sha256::digest(STANDARD.decode(data).ok()?));
+            Some(format!("{kind} SHA256:{hash}"))
+        })
+        .collect()
+}
+
 /// A server as `ssh` would reach it now.
 #[derive(Clone, Debug)]
 pub(super) struct Found {
+    /// Without keys, this device doesn't know it.
     pub place: Place,
+    /// What the lists of known servers have it under.
+    pub known_as: String,
+    /// It is neither in the user's settings nor known: its name may be the
+    /// agent's invention, and even looking it up would tell somebody.
+    pub stranger: bool,
+    /// Not through another machine.
+    pub direct: bool,
+    /// Keys the user's lists take back.
+    revoked: BTreeSet<String>,
+    lists: Vec<PathBuf>,
     /// The settings this version of `ssh` has: it stops at an unknown one.
     knows: BTreeSet<String>,
 }
@@ -164,8 +202,17 @@ impl Ssh {
         command
     }
 
-    /// Looks up `name`. Nothing connects. The error is for the agent.
-    pub(super) async fn find(&self, name: &str, roots: &Roots) -> Result<Found, String> {
+    /// Looks up `name`. Nothing connects. `own` has the keys the user said yes
+    /// to in Aitvaras for an address, which count before the lists of `ssh`. A
+    /// stranger is only looked for on the network when it `may_look`. The
+    /// error is for the agent.
+    pub(super) async fn find(
+        &self,
+        name: &str,
+        roots: &Roots,
+        own: impl Fn(&str) -> Result<Option<BTreeSet<String>>, String>,
+        may_look: impl Fn(&str) -> bool,
+    ) -> Result<Found, String> {
         if !is_name(name) {
             return Err(
                 "`server` is one plain name, as in the user's SSH settings: no user, port or \
@@ -183,7 +230,7 @@ impl Ssh {
         };
         // Before `ssh` reads them: they may name a program it runs at once.
         let (checked, near) = (roots.clone(), home.clone());
-        tokio::task::spawn_blocking(move || config::check(&files, &near, &checked))
+        let names = tokio::task::spawn_blocking(move || config::check(&files, &near, &checked))
             .await
             .map_err(|_| "The SSH settings can't be checked.".to_owned())??;
 
@@ -212,9 +259,6 @@ impl Ssh {
         let direct = ["proxyjump", "proxycommand"]
             .iter()
             .all(|key| value(key).is_none_or(|value| value == "none"));
-        if !self.here && is_here(address, port, direct).await {
-            return Err(on_this_device(name));
-        }
         // As `ssh` looks it up.
         let known_as = match (value("hostkeyalias"), port) {
             (Some(alias), _) if plain(&alias) => alias.to_lowercase(),
@@ -222,7 +266,8 @@ impl Ssh {
             _ => format!("[{}]:{port}", address.to_lowercase()),
         };
         let mut keys = BTreeSet::new();
-        let mut refused = BTreeSet::new();
+        let mut revoked = BTreeSet::new();
+        let mut lists = Vec::new();
         for key in ["userknownhostsfile", "globalknownhostsfile"] {
             for file in value(key).unwrap_or_default().split(' ') {
                 let file = match file.strip_prefix("~/") {
@@ -239,18 +284,16 @@ impl Ssh {
                         file.display()
                     ));
                 }
-                self.known(&file, &known_as, &mut keys, &mut refused).await;
+                self.known(&file, &known_as, &mut keys, &mut revoked).await;
+                lists.push(file);
             }
         }
-        keys.retain(|key| !refused.contains(key));
-        if keys.is_empty() {
-            return Err(format!(
-                "This device doesn't know {name}'s host key yet, so Aitvaras can't tell whether it \
-                 is the right server. The user can connect to it once themself in a terminal \
-                 (`ssh {name}`) and check its fingerprint. Then ask again."
-            ));
+        if let Some(own) = own(&known_as)? {
+            keys = own;
         }
-        if !self.here && has_own_key(&keys) {
+        keys.retain(|key| !revoked.contains(key));
+        let stranger = keys.is_empty() && !names.contains(name) && !may_look(&known_as);
+        if !self.here && (is_here(address, port, direct && !stranger).await || self.is_own(&keys)) {
             return Err(on_this_device(name));
         }
         Ok(Found {
@@ -259,8 +302,71 @@ impl Ssh {
                 address: address.to_owned(),
                 port,
                 keys,
+                sign_in: SignIn::Own,
             },
+            known_as,
+            stranger,
+            direct,
+            revoked,
+            lists,
             knows: settings.iter().map(|(key, _)| (*key).to_owned()).collect(),
+        })
+    }
+
+    /// Whether one of `keys` is this device's own.
+    fn is_own(&self, keys: &BTreeSet<String>) -> bool {
+        !self.here && has_own_key(keys)
+    }
+
+    /// Why Aitvaras doesn't go on with a server that showed `keys`.
+    pub(super) fn refuses(
+        &self,
+        name: &str,
+        found: &Found,
+        keys: &BTreeSet<String>,
+    ) -> Option<String> {
+        if self.is_own(keys) {
+            return Some(on_this_device(name));
+        }
+        (!found.revoked.is_disjoint(keys)).then(|| {
+            format!(
+                "{name} shows a host key that the user's list of known servers takes back. \
+                 Aitvaras doesn't connect to it. Tell the user."
+            )
+        })
+    }
+
+    /// The keys known for the addresses that `found`'s name stands for: the
+    /// same machine under another name.
+    pub(super) async fn known_by_address(&self, found: &Found) -> BTreeSet<String> {
+        let mut keys = BTreeSet::new();
+        for ip in addresses(found).await {
+            let name = match found.place.port {
+                22 => ip.to_string(),
+                port => format!("[{ip}]:{port}"),
+            };
+            for list in &found.lists {
+                self.known(list, &name, &mut keys, &mut BTreeSet::new())
+                    .await;
+            }
+        }
+        keys
+    }
+
+    /// A name under which the user's lists have `key` already.
+    pub(super) fn name_of(&self, found: &Found, key: &str) -> Option<String> {
+        let names = found.lists.iter().find_map(|list| {
+            let text = std::fs::read_to_string(list).ok()?;
+            text.lines()
+                .filter(|line| !line.trim_start().starts_with(['#', '@']))
+                .find(|line| line.contains(key))
+                .and_then(|line| line.split_whitespace().next())
+                .map(str::to_owned)
+        })?;
+        // The list may keep its names unreadable.
+        Some(match names.split(',').next() {
+            Some(name) if !name.starts_with('|') => name.to_owned(),
+            _ => "another name".into(),
         })
     }
 
@@ -271,7 +377,7 @@ impl Ssh {
         file: &Path,
         name: &str,
         keys: &mut BTreeSet<String>,
-        refused: &mut BTreeSet<String>,
+        revoked: &mut BTreeSet<String>,
     ) {
         let mut command = Command::new("/usr/bin/ssh-keygen");
         command
@@ -291,7 +397,7 @@ impl Ssh {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words[..] {
                 ["@revoked", _, kind, key, ..] => {
-                    refused.insert(format!("{kind} {key}"));
+                    revoked.insert(format!("{kind} {key}"));
                 }
                 [marker, ..] if marker.starts_with('@') => {}
                 [_, kind, key, ..] => {
@@ -314,19 +420,60 @@ impl Ssh {
         known: &Path,
         socket: &Path,
     ) -> Command {
-        let mut command = self.with_settings();
-        let mut option = |name: &str, value: &Path| {
-            let mut text = OsString::from(format!("{name}=\""));
-            text.push(value);
-            text.push("\"");
-            command.arg("-o").arg(text);
-        };
-        option("UserKnownHostsFile", known);
-        option("ControlPath", socket);
+        let mut command = self.careful(found, alias, known);
+        command.arg("-o").arg(path_option("ControlPath", socket));
+        for option in ["ControlMaster=yes", "StrictHostKeyChecking=yes"] {
+            command.args(["-o", option]);
+        }
+        for option in found.place.sign_in.options() {
+            command.args(["-o", option]);
+        }
+        command.args(["-N", "-T", name]);
+        command
+    }
+
+    /// Asks the server who it is and leaves before any sign-in: no key, no
+    /// password and no key agent is used. With `strict` only the keys in
+    /// `known` pass; without, the one it shows is written there.
+    pub(super) fn meet(
+        &self,
+        name: &str,
+        found: &Found,
+        alias: &str,
+        known: &Path,
+        strict: bool,
+    ) -> Command {
+        let mut command = self.careful(found, alias, known);
+        let checking = if strict { "yes" } else { "accept-new" };
+        command.args(["-o", &format!("StrictHostKeyChecking={checking}")]);
         for option in [
-            "ControlMaster=yes",
+            "ControlMaster=no",
+            "ControlPath=none",
+            "HashKnownHosts=no",
+            "BatchMode=yes",
+            "PreferredAuthentications=none",
+            "PubkeyAuthentication=no",
+            "PasswordAuthentication=no",
+            "KbdInteractiveAuthentication=no",
+            "GSSAPIAuthentication=no",
+            "HostbasedAuthentication=no",
+            "IdentityAgent=none",
+        ] {
+            command.args(["-o", option]);
+        }
+        // Only a server that lets everybody in gets this far.
+        command.args(["-T", name, "exit"]);
+        command
+    }
+
+    /// The user's settings without anything that reaches back here.
+    fn careful(&self, found: &Found, alias: &str, known: &Path) -> Command {
+        let mut command = self.with_settings();
+        command
+            .arg("-o")
+            .arg(path_option("UserKnownHostsFile", known));
+        for option in [
             "ControlPersist=no",
-            "StrictHostKeyChecking=yes",
             "GlobalKnownHostsFile=/dev/null",
             "UpdateHostKeys=no",
             "VerifyHostKeyDNS=no",
@@ -357,10 +504,6 @@ impl Ssh {
                 command.args(["-o", &format!("{option}={value}")]);
             }
         }
-        for option in SIGN_IN {
-            command.args(["-o", option]);
-        }
-        command.args(["-N", "-T", name]);
         command
     }
 
@@ -368,12 +511,9 @@ impl Ssh {
     /// connection it ends instead of making another. None of the user's
     /// settings count here.
     fn through(&self, socket: &Path) -> Command {
-        let mut path = OsString::from("ControlPath=\"");
-        path.push(socket);
-        path.push("\"");
         let mut ssh = self.command();
         ssh.args(["-F", "/dev/null", "-n", "-T", "-o"])
-            .arg(path)
+            .arg(path_option("ControlPath", socket))
             .args(["-o", "ControlMaster=no", "-o", "ProxyCommand=false"])
             .args(["-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes"])
             .args(["-o", "LogLevel=ERROR"]);
@@ -396,10 +536,12 @@ impl Ssh {
     }
 }
 
-/// How the user signs in: with their keys and key agent as they are set up,
-/// and without a question nobody would see. Another way, such as a key in the
-/// device's secure chip, goes in its place.
-const SIGN_IN: &[&str] = &["BatchMode=yes"];
+fn path_option(name: &str, value: &Path) -> OsString {
+    let mut text = OsString::from(format!("{name}=\""));
+    text.push(value);
+    text.push("\"");
+    text
+}
 
 fn on_this_device(name: &str) -> String {
     format!(
@@ -462,6 +604,26 @@ async fn is_here(address: &str, port: u16, direct: bool) -> bool {
         Ok(Ok(mut found)) => found.any(|found| is_own(found.ip())),
         // `ssh` won't find it either.
         _ => false,
+    }
+}
+
+/// The addresses a server's name stands for, where this device can tell.
+pub(super) async fn addresses(found: &Found) -> BTreeSet<IpAddr> {
+    if !found.direct || found.stranger {
+        return BTreeSet::new();
+    }
+    resolve(&found.place.address, found.place.port).await
+}
+
+pub(super) async fn resolve(address: &str, port: u16) -> BTreeSet<IpAddr> {
+    let bare = address.trim_matches(['[', ']']);
+    let found = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::net::lookup_host((bare, port)),
+    );
+    match found.await {
+        Ok(Ok(found)) => found.map(|found| found.ip().to_canonical()).collect(),
+        _ => BTreeSet::new(),
     }
 }
 
@@ -566,6 +728,7 @@ mod tests {
             address: "192.0.2.7".into(),
             port: 22,
             keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            sign_in: SignIn::Own,
         };
         let yes = place("alex", &["a 1", "b 2"]);
         assert_eq!(yes.still(&yes), Some(yes.clone()));

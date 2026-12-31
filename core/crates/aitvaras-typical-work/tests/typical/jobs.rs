@@ -379,7 +379,7 @@ fn server_maintenance() {
                 json!({ "server": server, "command": command }),
             )
         };
-        let ask = json!({ "server": server, "access": "change", "reason": "To find out why it is slow." });
+        let ask = json!({ "servers": [{ "server": server, "access": "change" }], "reason": "To find out why it is slow." });
         let turns = vec![
             (
                 "The web server is slow: ssh web.example.invalid. Its settings are in etc/web.conf \

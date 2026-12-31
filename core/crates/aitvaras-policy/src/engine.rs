@@ -1015,7 +1015,7 @@ impl Engine {
                     current.definition_hash == aitvaras_model::conversation::definition().hash();
                 if (scope == ApprovalScope::Once && conversation)
                     || (scope == ApprovalScope::Pair && !conversation)
-                    || (scope == ApprovalScope::Wide
+                    || (matches!(scope, ApprovalScope::Servers { .. })
                         && current.tool != aitvaras_model::ASK_SERVER_TOOL)
                 {
                     return Ok(Err(DecisionError::WrongScope));

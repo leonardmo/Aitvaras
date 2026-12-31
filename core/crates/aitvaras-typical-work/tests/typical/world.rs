@@ -384,6 +384,7 @@ impl World {
 for word; do case $word in ControlPath=*) socket=${{word#ControlPath=}}; socket=${{socket//\"/}};; esac; done
 case " $* " in
   *" -G "*) printf '%s\n' 'user alex' 'hostname {ADDRESS}' 'port 22' 'userknownhostsfile {root}/known_hosts'; exit;;
+  *PreferredAuthentications=none*) echo "Permission denied (publickey)." >&2; exit 255;;
   *" ControlMaster=no "*) [[ -e $socket ]] || exit 255;;
 esac
 case " $* " in *" -O exit "*) rm -f "$socket"; exit;; esac

@@ -2,8 +2,9 @@
 //! `docs/features/areas.md`).
 //!
 //! Two tools behind the gateway:
-//! - `aitvaras_ask_server` asks the user for one: only look, or look and
-//!   change.
+//! - `aitvaras_ask_server` asks the user for those the task needs, each with
+//!   its own answer: only look, or look and change. A server whose identity
+//!   nobody confirmed is a question of its own before that (`identity.rs`).
 //! - `aitvaras_server` runs a command there.
 //!
 //! Aitvaras holds the area, never the agent's word: it runs the user's own `ssh`
@@ -14,11 +15,13 @@
 mod card;
 mod config;
 mod connection;
+mod identity;
 mod ssh;
 
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use aitvaras_commands::{ServerRisk, on_server};
@@ -35,17 +38,20 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::github::{clean, hides};
-pub use card::{ServerCard, server_card};
+pub use card::{ServerAsk, ServerCard, ServerConfirm, answer_scope, server_card};
 use config::Roots;
 use connection::{Connection, Connections, Ended, Refused};
-pub use ssh::{Place, Ssh};
+use identity::Known;
+pub use ssh::{Place, SignIn, Ssh};
 
 const MOST_COMMAND: usize = 16 * 1024;
 const USUAL_TIME: u64 = 120;
 const MOST_TIME: u64 = 600;
-/// Why a change in such a chat always asks: the reviewer would take that
-/// task for the user's words.
-const BRIEF: &str = "An agent wrote this chat's task, not you";
+/// The most servers one question names. An answer has a bit for each.
+const MOST_SERVERS: usize = 8;
+/// After so many questions the user turned down, an agent asks no more until
+/// they write again.
+const MOST_NO: usize = 3;
 const NOTHING_RAN: &str = "Nothing ran there.";
 
 fn failed(why: impl Into<String>) -> ToolError {
@@ -60,6 +66,86 @@ struct Shared {
     store: Store,
     engine: Arc<Engine>,
     connections: Connections,
+    minds: Mutex<Minds>,
+}
+
+/// What Aitvaras keeps in mind while it runs. Losing it asks once more, never less.
+#[derive(Debug, Default)]
+struct Minds {
+    /// Names whose server showed another key than expected.
+    doubts: HashSet<String>,
+    /// Unknown addresses the user lets a chat contact.
+    may_look: HashSet<(ChatId, String)>,
+    /// What the user turned down in a chat since their last message there,
+    /// with how many they had written.
+    no: HashMap<ChatId, (usize, Vec<BTreeSet<String>>)>,
+}
+
+impl Shared {
+    fn minds(&self) -> MutexGuard<'_, Minds> {
+        self.minds.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn doubts(&self, server: &str) -> bool {
+        self.minds().doubts.contains(server)
+    }
+
+    fn doubt(&self, server: &str) {
+        self.minds().doubts.insert(server.to_owned());
+    }
+
+    fn trust(&self, server: &str) {
+        self.minds().doubts.remove(server);
+    }
+
+    fn may_look(&self, chat: ChatId, address: &str) {
+        self.minds().may_look.insert((chat, address.to_owned()));
+    }
+
+    /// How many messages the user wrote in `chat`. In a chat an agent started
+    /// they can be an agent's, so none counts there.
+    fn messages(&self, chat: ChatId) -> usize {
+        let count = self.store.read(|conn| {
+            let by_user = chats::get(conn, chat)?.is_some_and(|chat| chat.user_started);
+            Ok(if by_user {
+                chats::user_messages(conn, chat, 0)?.1
+            } else {
+                0
+            })
+        });
+        count.unwrap_or(0)
+    }
+
+    fn turned_down(&self, chat: ChatId, asked: BTreeSet<String>) {
+        let now = self.messages(chat);
+        let mut minds = self.minds();
+        let (then, no) = minds.no.entry(chat).or_default();
+        if *then != now {
+            (*then, *no) = (now, Vec::new());
+        }
+        if !no.contains(&asked) {
+            no.push(asked);
+        }
+    }
+
+    /// Refuses a question the user turned down already, or a wider one, until
+    /// they write something new. A smaller one is fine.
+    fn nagged(&self, chat: ChatId, asked: &BTreeSet<String>) -> Screening {
+        let now = self.messages(chat);
+        let minds = self.minds();
+        let no = match minds.no.get(&chat) {
+            Some((then, no)) if *then == now => no.as_slice(),
+            _ => &[],
+        };
+        if no.len() >= MOST_NO || no.iter().any(|no| no.is_subset(asked)) {
+            return Screening::Refused(
+                "The user turned this down. Don't ask for it again by yourself, and don't look \
+                 for a way around it: go on without it or tell them what you would need."
+                    .into(),
+            );
+        }
+        Screening::Usual
+    }
 }
 
 /// The tools, for [`aitvaras_tools::Gateway::add_tool`].
@@ -86,6 +172,7 @@ impl ServerTools {
             connections: Connections::new(store.clone(), dir),
             store,
             engine,
+            minds: Mutex::default(),
         }))
     }
 
@@ -105,11 +192,11 @@ impl ServerTools {
     /// stops, in Full access too.
     pub async fn end(&self, chat: ChatId, server: &str) -> Result<(), StoreError> {
         self.start().await;
-        let name = server.to_owned();
+        let (me, name) = (self.0.store.device_hex(), server.to_owned());
         let ended = self
             .0
             .store
-            .write(move |ctx| servers::end(ctx, chat, &name))
+            .write(move |ctx| servers::end(ctx, &me, chat, &name))
             .await;
         // Whether or not that could be written.
         self.0.connections.end(&(chat, server.to_owned()));
@@ -200,7 +287,7 @@ impl Call {
         let area = self
             .shared
             .store
-            .read(|conn| servers::get(conn, self.chat, server))
+            .read(|conn| servers::get(conn, &self.shared.store.device_hex(), self.chat, server))
             .map_err(store_failed)?;
         Ok(area.and_then(|area| {
             Some(Yes {
@@ -223,41 +310,79 @@ impl Call {
 
     async fn find(&self, server: &str) -> Result<ssh::Found, String> {
         let roots = self.roots().map_err(|error| error.to_string())?;
-        self.shared.connections.ssh().find(server, &roots).await
+        let store = &self.shared.store;
+        let own = |address: &str| {
+            store
+                .read(|conn| servers::known(conn, &store.device_hex(), address))
+                .map_err(|error| store_failed(error).to_string())
+        };
+        let may_look = |address: &str| {
+            let key = (self.chat, address.to_owned());
+            self.shared.minds().may_look.contains(&key)
+        };
+        let ssh = self.shared.connections.ssh();
+        ssh.find(server, &roots, own, may_look).await
     }
 
-    /// The card's facts, looked up.
+    /// The card's facts, looked up: whose server it is first, one at a time,
+    /// then all that the task needs on one card.
     async fn fix_ask(self: &Arc<Self>, input: &Value) -> Result<FixedCall, ToolError> {
-        let server = name(input)?;
-        let change = match input["access"].as_str() {
-            Some("look") => false,
-            Some("change") => true,
-            _ => {
-                return Err(ToolError::InvalidInput(
-                    "`access` is look or change.".into(),
-                ));
+        let invalid = |why: String| Err(ToolError::InvalidInput(why));
+        let asked = input["servers"].as_array().map_or(&[][..], Vec::as_slice);
+        if asked.is_empty() || asked.len() > MOST_SERVERS {
+            return invalid(format!("`servers` names 1 to {MOST_SERVERS} servers."));
+        }
+        let mut names = Vec::new();
+        for ask in asked {
+            let change = match ask["access"].as_str() {
+                Some("look") => false,
+                Some("change") => true,
+                _ => return invalid("`access` is look or change.".into()),
+            };
+            let server = name(ask)?;
+            if names.iter().any(|(name, _)| *name == server) {
+                return invalid(format!("{server} is in `servers` twice."));
             }
-        };
-        let place = self.find(&server).await.map_err(failed)?.place;
-        let now = self
-            .yes(&server)?
-            .filter(|yes| yes.place.still(&place).is_some());
+            names.push((server, change));
+        }
+        let mut wanted = Vec::new();
+        let mut shown = Vec::new();
+        for (server, change) in names {
+            let identity = self.identify(&server).await.map_err(failed)?;
+            let place = match self.ask_who(&server, identity) {
+                Known::Yes(found) => found.place,
+                Known::Ask(first) => return Ok(first),
+            };
+            let now = self
+                .yes(&server)?
+                .filter(|yes| yes.place.still(&place).is_some());
+            if now.as_ref().is_some_and(|now| now.changes || !change) && !self.full_access() {
+                continue;
+            }
+            shown.push(json!({
+                "server": server,
+                "access": if change { "change" } else { "look" },
+                "place": place.shown(),
+                "keys": place.fingerprints(),
+                "may_look": now.is_some(),
+            }));
+            wanted.push(Wanted {
+                server,
+                place,
+                change,
+            });
+        }
         let input = json!({
-            "server": server,
-            "access": if change { "change" } else { "look" },
-            "place": place.shown(),
-            "keys": place.fingerprints(),
-            "may_look": now.is_some(),
+            "servers": shown,
             "reason": input["reason"].as_str().and_then(|text| plain_name(text, 300)),
         });
         Ok(FixedCall {
             tool: Arc::new(FixedAsk {
                 call: Arc::clone(self),
                 definition: ask_definition(),
-                server,
-                place,
-                already: now.is_some_and(|now| now.changes || !change),
-                wide: AtomicBool::new(false),
+                wanted,
+                shown: AtomicBool::new(false),
+                answer: Mutex::default(),
             }),
             input,
         })
@@ -294,20 +419,13 @@ impl Call {
         let sorted = on_server(&command);
         let yes = self.yes(&server)?;
         self.covers(&server, yes.as_ref(), sorted.looks)?;
-        let by_user = self
-            .shared
-            .store
-            .read(|conn| chats::get(conn, self.chat))
-            .map_err(store_failed)?
-            .is_some_and(|chat| chat.user_started);
-        let brief = (!sorted.looks && !by_user).then_some(BRIEF);
         let mut definition = run_definition();
-        definition.risk = match (sorted.risks.is_empty(), sorted.looks) {
-            (false, _) => Risk::Confirmable,
-            (true, true) => Risk::Read,
-            (true, false) => Risk::ReversibleWrite,
+        definition.always_asks = sorted.risks.iter().any(|risk| risk.always_asks());
+        definition.risk = match (definition.always_asks, sorted.looks) {
+            (true, _) => Risk::Confirmable,
+            (false, true) => Risk::Read,
+            (false, false) => Risk::ReversibleWrite,
         };
-        definition.always_asks = !sorted.risks.is_empty() || brief.is_some();
         let does: Vec<_> = sorted.risks.iter().map(|risk| risk.words()).collect();
         let input = json!({
             "server": server,
@@ -316,7 +434,6 @@ impl Call {
             "place": yes.map(|yes| yes.place.shown()),
             "looks": sorted.looks,
             "does": does,
-            "asks_because": brief,
         });
         Ok(FixedCall {
             tool: Arc::new(FixedRun {
@@ -352,50 +469,97 @@ impl Call {
         }
     }
 
-    /// The user's yes, or Full access. The error is for the agent.
-    async fn allow(&self, server: &str, place: &Place, wide: bool) -> Result<String, ToolError> {
+    /// The user's answer, or Full access. The error is for the agent.
+    async fn allow(&self, wanted: &[Wanted], answer: ApprovalScope) -> Result<String, ToolError> {
         // Nobody read a card, so nothing stays allowed after it.
         if self.full_access() {
             return Ok(format!(
                 "Allowed while the chat has Full access. Use {SERVER_TOOL}."
             ));
         }
-        let (chat, area) = (
-            self.chat,
-            Area {
-                server: server.to_owned(),
-                place: serde_json::to_string(place).map_err(|error| failed(error.to_string()))?,
-                changes: wide,
-            },
-        );
-        let changes = self
-            .shared
+        // A plain yes, as from a notification, is the narrow one.
+        let (look, change, always) = match answer {
+            ApprovalScope::Servers {
+                look,
+                change,
+                always,
+            } => (look, change, always),
+            _ => (u16::MAX, 0, false),
+        };
+        let (mut areas, mut told) = (Vec::new(), String::new());
+        for (at, wanted) in wanted.iter().enumerate() {
+            let has = |mask: u16| mask & (1 << at) != 0;
+            let server = &wanted.server;
+            let changes = has(change);
+            told.push_str(&match (changes, has(look)) {
+                (true, _) => format!("{server}: look and change. "),
+                (_, true) => {
+                    // The user chose the narrower one on the card.
+                    if wanted.change && matches!(answer, ApprovalScope::Servers { .. }) {
+                        let no = BTreeSet::from([wanted.changing()]);
+                        self.shared.turned_down(self.chat, no);
+                    }
+                    format!("{server}: only look, with commands that only read. ")
+                }
+                _ => {
+                    let no = BTreeSet::from([wanted.looking()]);
+                    self.shared.turned_down(self.chat, no);
+                    format!("{server}: not allowed, so don't ask for it again. ")
+                }
+            });
+            if changes || has(look) {
+                let place = serde_json::to_string(&wanted.place)
+                    .map_err(|error| failed(error.to_string()))?;
+                areas.push((
+                    wanted.place.shown(),
+                    Area {
+                        server: server.clone(),
+                        place,
+                        changes,
+                    },
+                ));
+            }
+        }
+        let (chat, me) = (self.chat, self.shared.store.device_hex());
+        self.shared
             .store
             .write(move |ctx| {
-                servers::allow(ctx, chat, &area)?;
-                Ok(servers::get(ctx.conn(), chat, &area.server)?.is_some_and(|area| area.changes))
+                for (shown, area) in &areas {
+                    servers::allow(ctx, chat, area)?;
+                    if always {
+                        servers::allow_always(ctx, &me, chat, shown, area)?;
+                    }
+                }
+                Ok(())
             })
             .await
             .map_err(|_| failed("This chat can't get a server any more."))?;
-        Ok(if changes {
-            format!(
-                "The user lets this chat look at {server} and change it, until they end it. Use \
-                 {SERVER_TOOL}. Deleting, restarting and a few other things still ask them."
-            )
+        let until = if always {
+            "It counts for this project's chats until they take it back."
         } else {
-            format!(
-                "The user lets this chat only look at {server}, until they end it. Use \
-                 {SERVER_TOOL} with commands that only read."
-            )
-        })
+            "It counts for this chat until they end it."
+        };
+        Ok(format!(
+            "The user's answer: {told}{until} Use {SERVER_TOOL}. Deleting data, restarting a \
+             machine and a few other things still ask them."
+        ))
     }
 
     async fn connection(&self, server: &str) -> Result<Arc<Connection>, ToolError> {
         let free = self.full_access();
         let yes = self.yes(server)?;
         let place = yes.filter(|_| !free).map(|yes| yes.place);
-        if !free && place.is_none() {
-            self.covers(server, None, false)?;
+        if !free {
+            if place.is_none() {
+                self.covers(server, None, false)?;
+            }
+            // By the project's yes: the user sees it in this chat, too.
+            let (me, chat, name) = (self.shared.store.device_hex(), self.chat, server.to_owned());
+            let store = &self.shared.store;
+            store
+                .write(move |ctx| servers::join(ctx, &me, chat, &name))
+                .await
+                .map_err(store_failed)?;
         }
         let key = (self.chat, server.to_owned());
         let connections = &self.shared.connections;
@@ -404,24 +568,22 @@ impl Call {
             .await
         {
             Ok(connection) => Ok(connection),
-            Err(Refused::Changed) if free => Err(failed(format!(
-                "{NOTHING_RAN} {server} showed another host key than the one this device knows. \
-                 That can be an attack. Tell the user: only they can check and change it."
-            ))),
             Err(Refused::Changed) => {
-                let (chat, name) = key;
+                self.shared.doubt(server);
                 // Nothing goes there again without a new yes.
-                let _ = self
-                    .shared
-                    .store
-                    .write(move |ctx| servers::end(ctx, chat, &name))
-                    .await;
+                if let Some(place) = place {
+                    self.forget(vec![place]).await;
+                }
                 Err(failed(format!(
                     "{NOTHING_RAN} {server} isn't the server the user allowed any more: its host \
-                     key, address or user changed. That can be an attack. Tell the user: only \
-                     they can check it, and then allow it again."
+                     key, address or user changed. That can be an attack. Call {ASK_SERVER_TOOL}: \
+                     it shows them what changed, and only they can decide."
                 )))
             }
+            Err(Refused::Unknown) => Err(failed(format!(
+                "{NOTHING_RAN} The user hasn't confirmed yet that {server} is their server. Call \
+                 {ASK_SERVER_TOOL}: it asks them."
+            ))),
             Err(Refused::Closed) => Err(closed(server)),
             Err(Refused::Other(why)) => Err(failed(format!("{NOTHING_RAN} {why}"))),
         }
@@ -509,27 +671,40 @@ fn ask_definition() -> ToolDefinition {
         name: ASK_SERVER_TOOL.into(),
         title: "Work on a server".into(),
         description: format!(
-            "Asks the user to let this chat work on one of their servers over SSH. They choose \
-             between only looking, and looking and changing. After that, {SERVER_TOOL} runs \
-             commands there without asking each time, until they end it. Ask once, when the task \
-             needs it, and for change only if it needs one."
+            "Asks the user to let this chat work on their servers over SSH. For each one they \
+             choose between only looking, and looking and changing. After that, {SERVER_TOOL} runs \
+             commands there without asking each time, until they end it. Ask once, for all the \
+             servers the task needs and no others, and for change only where it needs one. For a \
+             server that is new to this device it first asks the user whether it is theirs; then \
+             call it again."
         ),
         risk: Risk::Confirmable,
         input_schema: json!({
             "type": "object",
             "properties": {
-                "server": {
-                    "type": "string",
-                    "description": "Its name in the user's SSH settings, or its host name. No \
-                                    user, port or option."
+                "servers": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": MOST_SERVERS,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "server": {
+                                "type": "string",
+                                "description": "Its name in the user's SSH settings, or its host \
+                                                name. No user, port or option."
+                            },
+                            "access": { "type": "string", "enum": ["look", "change"] }
+                        },
+                        "required": ["server", "access"]
+                    }
                 },
-                "access": { "type": "string", "enum": ["look", "change"] },
                 "reason": {
                     "type": "string",
-                    "description": "One short sentence for the user: what you need it for"
+                    "description": "One short sentence for the user: what you need them for"
                 }
             },
-            "required": ["server", "access", "reason"]
+            "required": ["servers", "reason"]
         }),
         annotations: None,
         always_asks: true,
@@ -545,8 +720,9 @@ fn run_definition() -> ToolDefinition {
              ({ASK_SERVER_TOOL}). Use it instead of the ssh command. Give only the command for \
              the server, not ssh. It runs in /bin/sh without a terminal or input, so nothing \
              that asks a question works; sudo only without a password. Simple commands that only \
-             read run at once. Deleting, restarting, security settings, passwords and sending \
-             data away ask the user each time, so do those in steps of their own."
+             read run at once. Deleting data, restarting the machine, security settings, \
+             passwords and sending data away ask the user each time, so do those in steps of \
+             their own. Write the rest so that it can be read: no encoded or downloaded scripts."
         ),
         risk: Risk::ReversibleWrite,
         input_schema: json!({
@@ -600,17 +776,51 @@ impl Tool for ServerTool {
     }
 }
 
-/// The question for one server, looked up.
+/// One server of a question.
+#[derive(Debug)]
+struct Wanted {
+    server: String,
+    place: Place,
+    change: bool,
+}
+
+impl Wanted {
+    /// What the user answers. Changing includes looking.
+    fn asked(&self) -> BTreeSet<String> {
+        let change = self.change.then(|| self.changing());
+        [self.looking()].into_iter().chain(change).collect()
+    }
+
+    /// What a no turns down: the card offers only looking, too.
+    fn looking(&self) -> String {
+        format!("look {}", self.server)
+    }
+
+    fn changing(&self) -> String {
+        format!("change {}", self.server)
+    }
+}
+
+/// The question for the servers of a task, looked up.
 #[derive(Debug)]
 struct FixedAsk {
     call: Arc<Call>,
     definition: ToolDefinition,
-    server: String,
-    place: Place,
-    /// The chat has what it asks for.
-    already: bool,
-    /// The user chose the wider yes.
-    wide: AtomicBool,
+    /// Those the chat doesn't have yet.
+    wanted: Vec<Wanted>,
+    /// The user got to see it, so without an answer it was a no.
+    shown: AtomicBool,
+    answer: Mutex<Option<ApprovalScope>>,
+}
+
+impl FixedAsk {
+    fn answer(&self) -> MutexGuard<'_, Option<ApprovalScope>> {
+        self.answer.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn asked(&self) -> BTreeSet<String> {
+        self.wanted.iter().flat_map(Wanted::asked).collect()
+    }
 }
 
 #[async_trait]
@@ -620,16 +830,25 @@ impl Tool for FixedAsk {
     }
 
     fn describe(&self, _input: &Value) -> String {
-        format!("Work on {} ({})", self.server, self.place.shown())
+        let places: Vec<_> = (self.wanted.iter())
+            .map(|wanted| format!("{} ({})", wanted.server, wanted.place.shown()))
+            .collect();
+        format!("Work on {}", places.join(", "))
     }
 
     fn screen(&self, _input: &Value) -> Screening {
-        if self.already && !self.call.full_access() {
+        if self.call.full_access() {
+            return Screening::Usual;
+        }
+        if self.wanted.is_empty() {
             return Screening::Refused(format!(
                 "The user allowed this already. Use {SERVER_TOOL}."
             ));
         }
-        Screening::Usual
+        let screening = self.call.shared.nagged(self.call.chat, &self.asked());
+        let shown = matches!(screening, Screening::Usual);
+        self.shown.store(shown, Ordering::SeqCst);
+        screening
     }
 
     /// Full access runs everything there, so the question has no point.
@@ -637,19 +856,38 @@ impl Tool for FixedAsk {
         false
     }
 
+    /// The card has its own "Always", per server and bound to its key.
+    fn remembers(&self) -> bool {
+        false
+    }
+
     fn approved(&self, scope: ApprovalScope) {
-        self.wide
-            .store(scope == ApprovalScope::Wide, Ordering::SeqCst);
+        *self.answer() = Some(scope);
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
-        let wide = self.wide.load(Ordering::SeqCst);
-        let summary = self.call.allow(&self.server, &self.place, wide).await?;
-        let kind = if wide { "look and change" } else { "only look" };
+        let answer = *self.answer();
+        let summary = match answer {
+            Some(answer) => self.call.allow(&self.wanted, answer).await?,
+            // Full access, or it ended under the call.
+            None if self.call.full_access() => {
+                self.call.allow(&self.wanted, ApprovalScope::Once).await?
+            }
+            None => return Err(failed("The user has to answer this first. Ask again.")),
+        };
         Ok(ToolOutput {
+            detail: Some(summary.clone()),
             summary,
-            detail: Some(format!("{}: {kind}", self.place.shown())),
         })
+    }
+}
+
+impl Drop for FixedAsk {
+    fn drop(&mut self) {
+        if self.shown.load(Ordering::SeqCst) && self.answer().is_none() {
+            let no = self.wanted.iter().map(Wanted::looking).collect();
+            self.call.shared.turned_down(self.call.chat, no);
+        }
     }
 }
 

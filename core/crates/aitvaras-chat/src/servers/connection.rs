@@ -2,7 +2,7 @@
 //! goes through (D42). It ends with the user's yes, with the chat, and when it
 //! hasn't been needed for a while.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -20,6 +20,8 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::ssh::{Found, Place, Ssh};
 
+/// Longer than `ssh` itself waits, also through another machine.
+const MEET: Duration = Duration::from_secs(40);
 /// The user may have to unlock their key first.
 const SIGN_IN: Duration = Duration::from_secs(90);
 const IDLE: Duration = Duration::from_secs(30 * 60);
@@ -81,6 +83,8 @@ type Slots = Arc<Mutex<HashMap<Key, Arc<Slot>>>>;
 pub(super) enum Refused {
     /// The server isn't the one of the user's yes any more.
     Changed,
+    /// Nobody said yet that the server is the right one.
+    Unknown,
     /// The connection ended.
     Closed,
     Other(String),
@@ -134,6 +138,67 @@ impl Connections {
         lock(&self.ssh).clone()
     }
 
+    /// Whether the server shows one of `keys` now. Nothing signs in.
+    pub async fn is_still(
+        &self,
+        name: &str,
+        found: &Found,
+        keys: &BTreeSet<String>,
+    ) -> Result<bool, String> {
+        let (said, _) = self.meet(name, found, keys, true).await?;
+        // It got to the sign-in, which isn't tried.
+        if said.trim().is_empty() || said.contains("Permission denied") {
+            return Ok(true);
+        }
+        match why(&said) {
+            Refused::Changed => Ok(false),
+            Refused::Other(why) => Err(why),
+            _ => Err("The server doesn't answer.".into()),
+        }
+    }
+
+    /// The key the server shows now. Nothing signs in.
+    pub async fn shown_key(&self, name: &str, found: &Found) -> Result<String, String> {
+        let (said, file) = self.meet(name, found, &BTreeSet::new(), false).await?;
+        let key = file.lines().find_map(|line| {
+            let mut words = line.split_whitespace().skip(1);
+            Some(format!("{} {}", words.next()?, words.next()?))
+        });
+        key.ok_or_else(|| match why(&said) {
+            Refused::Other(why) => why,
+            _ => "The server doesn't show who it is.".into(),
+        })
+    }
+
+    /// What `ssh` said on its way to a server and left in the list of known
+    /// ones, which starts with `keys`.
+    async fn meet(
+        &self,
+        name: &str,
+        found: &Found,
+        keys: &BTreeSet<String>,
+        strict: bool,
+    ) -> Result<(String, String), String> {
+        let broken = |_| "Aitvaras can't prepare the connection.".to_owned();
+        make_private(&self.dir).map_err(broken)?;
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let known = self.dir.join(format!("{}.keys", &id[..8]));
+        let alias = format!("aitvaras-{}", &id[..8]);
+        let files = Files(vec![known.clone()]);
+        write_private(&known, &known_lines(&alias, keys)).map_err(broken)?;
+        let mut command = self.ssh().meet(name, found, &alias, &known, strict);
+        let out = tokio::select! {
+            () = self.all.cancelled() => return Err("Aitvaras quits.".into()),
+            out = tokio::time::timeout(MEET, command.output()) => out,
+        };
+        let out = out
+            .map_err(|_| "The server doesn't answer.".to_owned())?
+            .map_err(|_| "ssh doesn't start on this device.".to_owned())?;
+        let file = std::fs::read_to_string(&known).unwrap_or_default();
+        drop(files);
+        Ok((String::from_utf8_lossy(&out.stderr).into_owned(), file))
+    }
+
     pub fn set_ssh(&self, ssh: Ssh) {
         *lock(&self.ssh) = ssh;
     }
@@ -163,6 +228,9 @@ impl Connections {
             connection.close();
         }
         let mut found = find.await.map_err(Refused::Other)?;
+        if found.place.keys.is_empty() && yes.is_none() {
+            return Err(Refused::Unknown);
+        }
         if let Some(yes) = yes {
             found.place = yes.still(&found.place).ok_or(Refused::Changed)?;
         }
@@ -211,11 +279,8 @@ impl Connections {
         let socket = self.dir.join(id);
         let known = self.dir.join(format!("{id}.keys"));
         let alias = format!("aitvaras-{id}");
-        let lines: String = (found.place.keys.iter())
-            .map(|key| format!("{alias} {key}\n"))
-            .collect();
-        let files = Files([socket.clone(), known.clone()]);
-        write_private(&known, &lines).map_err(broken)?;
+        let files = Files(vec![socket.clone(), known.clone()]);
+        write_private(&known, &known_lines(&alias, &found.place.keys)).map_err(broken)?;
         let mut child = self
             .ssh()
             .connect(name, found, &alias, &known, &socket)
@@ -356,7 +421,7 @@ impl Connections {
                 tokio::select! {
                     () = all.cancelled() => return,
                     change = changes.recv() => match change {
-                        Ok(Change::Chats | Change::Chat(_)) | Err(RecvError::Lagged(_)) => {}
+                        Ok(Change::Chats | Change::Chat(_) | Change::Grants) | Err(RecvError::Lagged(_)) => {}
                         Ok(_) => continue,
                         Err(RecvError::Closed) => return,
                     },
@@ -369,6 +434,7 @@ impl Connections {
 }
 
 fn tidy(store: &Store, slots: &Slots) {
+    let me = store.device_hex();
     let open: Vec<_> = lock(slots)
         .iter()
         .filter_map(|(key, slot)| Some((key.clone(), slot.open()?)))
@@ -377,7 +443,7 @@ fn tidy(store: &Store, slots: &Slots) {
         let covered = store.read(|conn| {
             let here = chats::get(conn, chat)?
                 .is_some_and(|chat| !chat.archived && chat.status != ChatStatus::Moving);
-            let yes = servers::get(conn, chat, &server)?.is_some_and(|area| {
+            let yes = servers::get(conn, &me, chat, &server)?.is_some_and(|area| {
                 serde_json::from_str(&area.place)
                     .is_ok_and(|place: Place| place.covers(&connection.place))
             });
@@ -417,7 +483,12 @@ async fn hold(
 }
 
 /// Removed when dropped.
-struct Files([PathBuf; 2]);
+struct Files(Vec<PathBuf>);
+
+/// `keys` as `ssh` reads them, for the name `alias`.
+fn known_lines(alias: &str, keys: &BTreeSet<String>) -> String {
+    keys.iter().map(|key| format!("{alias} {key}\n")).collect()
+}
 
 impl Drop for Files {
     fn drop(&mut self) {
@@ -469,9 +540,19 @@ fn why(said: &str) -> Refused {
         return Refused::Changed;
     }
     Refused::Other(
-        if says(&["Permission denied", "Too many authentication"]) {
-            "The server didn't accept the user's sign-in. Aitvaras uses their SSH keys and key \
-             agent and never asks for a password, so a key may have to be unlocked first."
+        if says(&["Permission denied", "Too many authentication"]) && cfg!(target_os = "linux") {
+            "The server didn't accept the user's sign-in. Aitvaras uses their own SSH keys and key \
+             agent, and never asks for a passphrase or password. If their key has a passphrase, \
+             it has to be in a key agent that Aitvaras's service reaches: they run one on this \
+             device, unlock the key there with `ssh-add`, and name its socket as `IdentityAgent` \
+             in their SSH settings. Tell them so, and try again after that. Never ask them for \
+             the passphrase."
+        } else if says(&["Permission denied", "Too many authentication"]) {
+            "The server didn't accept the user's sign-in. Aitvaras uses their own SSH keys and key \
+             agent, and never asks for a passphrase or password. If their key has a passphrase, \
+             they unlock it once themself: they run `ssh-add` in a terminal on this device, then \
+             it works until they log out. Tell them so, and try again after that. Never ask them \
+             for the passphrase."
         } else if says(&["Could not resolve", "Name or service not known"]) {
             "This device doesn't find the server under its address."
         } else if says(&["refused", "timed out", "unreachable", "No route"]) {
@@ -541,6 +622,7 @@ mod tests {
                 address: "home.example.net".into(),
                 port: 22,
                 keys: Default::default(),
+                sign_in: Default::default(),
             },
             socket: dir.path().join("s"),
             gone: CancellationToken::new(),

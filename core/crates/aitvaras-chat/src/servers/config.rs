@@ -99,12 +99,13 @@ fn writable(path: &Path) -> String {
 }
 
 /// Checks the settings files `ssh` reads: `file` with the folder its relative
-/// includes start from.
+/// includes start from. The names of servers they spell out.
 pub(super) fn check(
     files: &[(PathBuf, PathBuf)],
     home: &Path,
     roots: &Roots,
-) -> Result<(), String> {
+) -> Result<HashSet<String>, String> {
+    let mut names = HashSet::new();
     let mut seen = HashSet::new();
     let mut open: Vec<_> = files.to_vec();
     while let Some((file, base)) = open.pop() {
@@ -132,6 +133,10 @@ pub(super) fn check(
             let Some((key, value)) = setting(line) else {
                 continue;
             };
+            if key == "host" {
+                let plain = |name: &String| !name.contains(['*', '?', '!']);
+                names.extend(words(value).into_iter().filter(plain));
+            }
             if key == "include" {
                 for pattern in words(value) {
                     let from = expand(&pattern, home).unwrap_or_else(|| base.join(&pattern));
@@ -146,7 +151,7 @@ pub(super) fn check(
             }
         }
     }
-    Ok(())
+    Ok(names)
 }
 
 /// A line's keyword in lower case, and the rest.
@@ -299,6 +304,10 @@ mod tests {
         }
 
         fn check(&self) -> Result<(), String> {
+            self.names().map(|_| ())
+        }
+
+        fn names(&self) -> Result<HashSet<String>, String> {
             let ssh = self.home.join(".ssh");
             let roots = Roots::new([self.project.clone()]);
             check(&[(ssh.join("config"), ssh)], &self.home, &roots)
@@ -317,6 +326,11 @@ mod tests {
         );
         w.write(".ssh/config.d/work", "Host w\n  User alex\n");
         assert_eq!(w.check(), Ok(()));
+        let names = HashSet::from(["home".to_owned(), "w".to_owned()]);
+        assert_eq!(w.names(), Ok(names));
+        // A pattern isn't a server the user wrote down.
+        w.write(".ssh/config", "Host * !x *.example.org nas\n");
+        assert_eq!(w.names(), Ok(HashSet::from(["nas".to_owned()])));
     }
 
     /// Attack: a settings file an agent can change, on every way there.

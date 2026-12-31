@@ -31,6 +31,7 @@ pub mod provenance;
 pub mod record;
 pub mod risk;
 pub mod search;
+pub mod server_grants;
 pub mod settings;
 mod text;
 pub mod tool;
@@ -53,6 +54,7 @@ pub use record::{
     TOO_LONG_TO_REVIEW,
 };
 pub use risk::Risk;
+pub use server_grants::ServerGrant;
 pub use text::hides;
 pub use tool::{
     ASK_REPOSITORY_TOOL, ASK_SERVER_TOOL, CONFIGURATION_PROPOSAL_TOOL, DefinitionHash, FixedCall,

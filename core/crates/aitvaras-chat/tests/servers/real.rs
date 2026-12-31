@@ -108,12 +108,11 @@ async fn the_real_ssh_runs_commands_and_nothing_the_settings_add() {
     let ssh = Ssh::at("/usr/bin/ssh".into(), w.root.join("config"), env);
     // This device is refused, whatever port it is.
     w.tools = w.tools.clone().with_ssh(ssh.clone());
-    let input = json!({ "server": NAME, "access": "look", "reason": "x" });
-    let result = w.call_as(w.chat, ASK_SERVER_TOOL, input, None).await;
-    assert!(matches!(result, CallResult::Failed(why) if why.contains("this device")));
+    let why = w.refused(w.chat, ask("look")).await;
+    assert!(why.contains("this device"), "{why}");
     w.tools = w.tools.clone().with_ssh(ssh.also_here());
 
-    w.allow(ApprovalScope::Wide).await;
+    w.allow(CHANGE).await;
     let answer = w.runs("echo \"it's \\\\ fine\"").await;
     assert!(answer.contains("it's \\ fine"), "{answer}");
     let (_, result) = w
@@ -151,5 +150,22 @@ async fn the_real_ssh_runs_commands_and_nothing_the_settings_add() {
     let why = w.fails("uptime").await;
     assert!(why.contains("isn't the server the user allowed"), "{why}");
     assert_eq!(w.area(), None);
+    // The next question is about that, with both keys.
+    let (card, _) = w.answers(w.chat, ask("look"), None).await;
+    assert!(card.confirm.is_some_and(|confirm| confirm.warns));
     drop(other);
+
+    // Without a list of known servers it is a new one, by the key it shows.
+    std::fs::remove_file(w.root.join("known_hosts")).unwrap();
+    let again = server(&w.root, port, &w.root.join("host")).unwrap();
+    w.writes("Try again").await;
+    let (card, result) = w
+        .answers(w.chat, ask("look"), Some(ApprovalScope::Once))
+        .await;
+    assert_eq!(card.title, "Is “home” your server?");
+    assert!(matches!(result, CallResult::Succeeded(_)), "{result:?}");
+    w.allow(ApprovalScope::Once).await;
+    w.runs("uptime").await;
+    assert!(!w.root.join("known_hosts").exists());
+    drop(again);
 }
