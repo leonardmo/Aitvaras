@@ -30,7 +30,9 @@ fn allow(store: &Store, chat: ChatId, place: &str, changes: bool) -> Result<(), 
 }
 
 fn now(store: &Store, chat: ChatId) -> Option<(String, bool)> {
-    let area = store.read(|conn| servers::get(conn, chat, "home")).unwrap();
+    let area = store
+        .read(|conn| servers::get(conn, &store.device_hex(), chat, "home"))
+        .unwrap();
     area.map(|area| (area.place, area.changes))
 }
 
@@ -76,4 +78,31 @@ fn it_ends_with_the_chat_and_an_archived_chat_gets_none() {
         .unwrap();
     assert_eq!(now(&store, chat), None);
     assert!(allow(&store, chat, "one", true).is_err());
+}
+
+/// Deleting the project it was confirmed in doesn't make a server a stranger,
+/// or a changed one, in the others.
+#[test]
+fn a_confirmed_server_outlives_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = common::open(dir.path(), 1).store;
+    let me = store.device_hex();
+    let keys = std::collections::BTreeSet::from(["ssh-ed25519 AAAA".to_owned()]);
+    let (device, shown) = (me.clone(), keys.clone());
+    store
+        .write_blocking(move |ctx| {
+            let project = ctx.create_project("Site")?.id;
+            servers::know(
+                ctx,
+                &device,
+                "home",
+                "alex@home",
+                "home.example.net",
+                &shown,
+            )?;
+            ctx.delete_project(project)
+        })
+        .unwrap();
+    let known = store.read(|conn| servers::known(conn, &me, "home.example.net"));
+    assert_eq!(known.unwrap(), Some(keys));
 }

@@ -58,6 +58,8 @@ pub(crate) struct OnServer {
     pub(crate) database: bool,
     /// It names a file that is run later: a script, or a schedule.
     pub(crate) script: bool,
+    /// Where a `cd` leads anywhere in it. Relative paths may start there.
+    pub(crate) folders: Vec<String>,
 }
 
 /// What a scan found in one command.
@@ -474,6 +476,8 @@ impl<'a> Scan<'a> {
             self.path(&file);
             if text(node, source).contains('>') {
                 self.server_writes(&file);
+            } else {
+                self.server_reads(&file);
             }
         }
     }

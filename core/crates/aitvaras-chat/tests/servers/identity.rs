@@ -296,6 +296,39 @@ async fn a_no_counts_until_the_user_writes_again() {
     w.refused(sub, ask("look")).await;
 }
 
+/// Switching to Full access with the card open is no no, and one card is one
+/// answer however many servers it has.
+#[tokio::test]
+async fn only_a_no_counts_as_one() {
+    let w = world().await;
+    let call = w.call_as(w.chat, ASK_SERVER_TOOL, ask("change"), None);
+    let switch = async {
+        w.card().await;
+        w.set_mode(Mode::FullAccess);
+    };
+    let (result, ()) = tokio::join!(call, switch);
+    assert!(matches!(result, CallResult::Succeeded(_)), "{result:?}");
+    w.set_mode(Mode::Ask);
+    let mut known = format!("{ADDRESS} {}\n", key(1));
+    for name in ["b", "c", "d"] {
+        known.push_str(&format!("{name}.example.net {}\n", key(1)));
+        w.also(name, &format!("{name}.example.net"));
+    }
+    std::fs::write(w.root.join("known_hosts"), known).unwrap();
+    let servers: Vec<_> = [NAME, "b", "c"]
+        .map(|name| json!({ "server": name, "access": "change" }))
+        .into();
+    let input = json!({ "servers": servers, "reason": "x" });
+    let only_look = ApprovalScope::Servers {
+        look: 0b111,
+        change: 0,
+        always: false,
+    };
+    w.answers(w.chat, input, Some(only_look)).await;
+    w.refused(w.chat, ask("change")).await;
+    w.answers(w.chat, named("d"), Some(one(false, false))).await;
+}
+
 #[tokio::test]
 async fn one_card_asks_for_several_servers_and_each_has_its_answer() {
     let w = world().await;

@@ -287,22 +287,22 @@ pub fn known(
 }
 
 /// The user said that the server at `address` is theirs and shows `keys`:
-/// these and no others from now on.
+/// these and no others from now on. That is about the device and not about a
+/// project, so it stands in General, which can't be deleted.
 pub fn know(
     ctx: &mut WriteCtx<'_>,
     me: &str,
-    chat: ChatId,
     server: &str,
     shown: &str,
     address: &str,
     keys: &BTreeSet<String>,
 ) -> Result<(), StoreError> {
-    let project = project(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
     for (at, grant) in grants(ctx.conn(), me)? {
         if matches!(&grant, ServerGrant::Known { address: known, .. } if known == address) {
             ctx.set_grant(&grant.grant(at), false)?;
         }
     }
+    ctx.ensure_general()?;
     let grant = ServerGrant::Known {
         device: me.to_owned(),
         server: server.to_owned(),
@@ -310,7 +310,7 @@ pub fn know(
         address: address.to_owned(),
         keys: keys.clone(),
     };
-    ctx.set_grant(&grant.grant(project), true)
+    ctx.set_grant(&grant.grant(ProjectId::GENERAL), true)
 }
 
 /// Ends all of a chat's.

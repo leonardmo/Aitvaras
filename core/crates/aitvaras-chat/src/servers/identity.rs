@@ -298,7 +298,7 @@ impl Tool for FixedIdentity {
         let (shown, known_as) = (self.found.place.shown(), self.found.known_as.clone());
         shared
             .store
-            .write(move |ctx| servers::know(ctx, &me, chat, &server, &shown, &known_as, &keys))
+            .write(move |ctx| servers::know(ctx, &me, &server, &shown, &known_as, &keys))
             .await
             .map_err(store_failed)?;
         shared.trust(&self.server);
@@ -320,7 +320,9 @@ impl Tool for FixedIdentity {
 impl Drop for FixedIdentity {
     fn drop(&mut self) {
         if self.shown_to_user.load(Ordering::SeqCst) && !self.yes.load(Ordering::SeqCst) {
-            self.call.shared.turned_down(self.call.chat, self.asked());
+            self.call
+                .shared
+                .turned_down(self.call.chat, vec![self.asked()], true);
         }
     }
 }

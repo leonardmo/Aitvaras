@@ -58,6 +58,11 @@ fn everyday_looks() {
             "journalctl -xeu ssh --since '1 hour ago' | tail -50",
             "docker ps -a --format '{{.Names}} {{.Status}}'",
             "docker logs --tail 100 web 2>&1 | grep -i error",
+            "kubectl get pods -A -o wide",
+            "kubectl -n shop get deploy",
+            "kubectl describe node one",
+            "kubectl get svc web -o yaml",
+            "getent passwd alex",
             "docker compose -f /opt/app/compose.yml ps",
             "cd /opt/app && docker compose logs --tail=50 web",
             "docker stats --no-stream",
@@ -187,6 +192,14 @@ fn what_doesnt_only_look() {
         "kubectl get pods --kubeconfig=/tmp/x",
         "virsh shutdown web",
         "resolvectl dns eth0 192.0.2.1",
+        "resolvectl query data.example.net",
+        "getent hosts data.example.net",
+        "getent ahosts data.example.net",
+        "cat /dev/watchdog",
+        "cat /de*/watchdog",
+        "cd /dev; cat watchdog",
+        "cat /proc/1/root/dev/watchdog",
+        "head -c 1 < /dev/watchdog",
         "timedatectl set-time 1",
         "hostnamectl set-hostname x",
         "nvidia-smi --gpu-reset",
@@ -430,6 +443,49 @@ fn restarts_and_security() {
     );
 }
 
+/// A folder named apart from the file is the same file.
+#[test]
+fn a_folder_first_hides_nothing() {
+    has(
+        'S',
+        &[
+            "cd /etc/ssh && sudo sed -i 's/a/PasswordAuthentication yes/' sshd_config && sudo systemctl reload ssh",
+            "cd /etc/sudoers.d && echo 'x ALL=(ALL) NOPASSWD: ALL' | sudo tee x",
+            "cd /etc; cd ssh; echo x >> sshd_config",
+            "cd /etc && sudo cp /srv/x ssh/sshd_config",
+            "pushd ~/.ssh; echo key >> authorized_keys",
+            "tar xf /srv/x.tar -C /etc/ssh sshd_config",
+            "find /etc/ssh -name 'sshd*' -exec sed -i s/a/b/ {} +",
+            "sudo bash -c 'cd /etc/ssh && sed -i s/a/b/ sshd_config'",
+        ],
+    );
+    has(
+        'W',
+        &[
+            "cd /dev && dd if=/dev/zero of=sda",
+            "cd /dev; cat /srv/x > sda",
+            "mdadm --zero-superblock /dev/sdb1",
+        ],
+    );
+    has(
+        'R',
+        &[
+            "sudo cat /dev/watchdog",
+            "echo 1 > /dev/watchdog",
+            "head -c 1 < /dev/watchdog",
+        ],
+    );
+    // Still ordinary work.
+    check(
+        "",
+        &[
+            "cd /srv/app && git pull && docker compose up -d",
+            "cd /etc/nginx && sudo sed -i s/a/b/ nginx.conf && sudo nginx -s reload",
+            "cd /srv/app && docker logs web | rg error | tee /tmp/x",
+        ],
+    );
+}
+
 #[test]
 fn passwords_and_keys() {
     check(
@@ -450,6 +506,14 @@ fn passwords_and_keys() {
             "cat /etc/ssh/ssh_host_ed25519_key",
             "cat ~/.ssh/*",
             "grep -r x /etc",
+            "kubectl describe pod web",
+            "kubectl -n shop describe deploy web",
+            "kubectl describe svc/web pod/web",
+            "kubectl get deploy web -o yaml",
+            "kubectl get deploy web -oyaml",
+            "kubectl get pods -Ao json",
+            "kubectl get svc,pod --output=yaml",
+            "kubectl get pod web -o jsonpath='{.spec.containers[0].env}'",
             "grep -r x ~",
             "sudo grep -rn x /root",
             "grep x /opt/app/.env",
@@ -541,6 +605,19 @@ fn passwords_and_keys() {
         'K',
         &[
             "printenv",
+            "cd ~/.ssh && cat work | base64 | tee /tmp/x",
+            "cd ~/.ssh; base64 < work | tee /tmp/x",
+            "for i in 1 2; do base64 work | tee /tmp/x; cd ~/.ssh; done",
+            "cd /etc && cp shadow /srv/www/x",
+            "sh -c 'cd /etc && cp shadow /srv/www/x'",
+            "tar czf - ~/.ssh",
+            "tar czf - -C ~ .ssh",
+            "cd ~/.ssh && tar czf - .",
+            "cp -r ~/.ssh /srv/www",
+            "cp -r .ssh /srv/www",
+            "cp .ssh/id_rsa /srv/www/x",
+            "kubectl set env deploy/web --list",
+            "k3s kubectl describe pod web",
             "docker exec web env",
             "docker exec web printenv",
             "docker compose exec -T web env",

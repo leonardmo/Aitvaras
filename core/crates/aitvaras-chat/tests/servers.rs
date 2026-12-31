@@ -888,6 +888,40 @@ async fn an_end_while_it_connects_counts() {
     w.closed().await;
 }
 
+/// Attack: the chat is archived, or Full access ends, while it signs in for a
+/// command that was fine before.
+#[tokio::test]
+async fn what_ends_while_it_signs_in_runs_nothing() {
+    for full in [false, true] {
+        let w = world().await;
+        if full {
+            w.set_mode(Mode::FullAccess);
+        } else {
+            w.allow(CHANGE).await;
+        }
+        w.fake("slow", "");
+        let ends = async {
+            while !w.noted("args").contains("ControlMaster=yes") {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            if full {
+                w.set_mode(Mode::Ask);
+            } else {
+                let chat = w.chat;
+                w.store
+                    .write(move |ctx| chats::set_archived(ctx, chat, true))
+                    .await
+                    .unwrap();
+            }
+            w.unfake("slow");
+        };
+        let (result, ()) = tokio::join!(w.run("uptime"), ends);
+        assert!(matches!(result, CallResult::Failed(_)), "{result:?}");
+        assert!(w.ran().is_empty(), "full access: {full}");
+        w.closed().await;
+    }
+}
+
 /// Attack: Full access needs no yes, so taking it back must close it anyway.
 #[tokio::test]
 async fn an_end_counts_in_full_access_too() {
@@ -1211,4 +1245,28 @@ async fn a_launch_that_stays_in_its_sandbox_gets_no_server() {
             .iter()
             .all(|tool| tool.for_launch(&launch).is_some())
     );
+}
+
+/// A chat that knows something sensitive sends nothing out without the
+/// user's yes to the web (D20).
+#[tokio::test]
+async fn a_restricted_chat_gets_no_server() {
+    let w = world().await;
+    let chat = w.chat;
+    let offered = || {
+        let launch = w.launch(chat, true);
+        let tools = w.tools.all();
+        tools.iter().filter_map(|t| t.for_launch(&launch)).count()
+    };
+    assert_eq!(offered(), 2);
+    w.store
+        .write(move |ctx| aitvaras_store::restricted::restrict(ctx, chat))
+        .await
+        .unwrap();
+    assert_eq!(offered(), 0);
+    w.store
+        .write(move |ctx| aitvaras_store::restricted::answer(ctx, chat, true))
+        .await
+        .unwrap();
+    assert_eq!(offered(), 2);
 }

@@ -78,7 +78,16 @@ struct Minds {
     may_look: HashSet<(ChatId, String)>,
     /// What the user turned down in a chat since their last message there,
     /// with how many they had written.
-    no: HashMap<ChatId, (usize, Vec<BTreeSet<String>>)>,
+    no: HashMap<ChatId, TurnedDown>,
+}
+
+#[derive(Debug, Default)]
+struct TurnedDown {
+    /// The user's messages by then.
+    messages: usize,
+    /// Cards on which they allowed nothing.
+    cards: usize,
+    asked: Vec<BTreeSet<String>>,
 }
 
 impl Shared {
@@ -116,16 +125,22 @@ impl Shared {
         count.unwrap_or(0)
     }
 
-    fn turned_down(&self, chat: ChatId, asked: BTreeSet<String>) {
-        let now = self.messages(chat);
+    /// One card's noes. `all`: nothing on it was allowed.
+    fn turned_down(&self, chat: ChatId, asked: Vec<BTreeSet<String>>, all: bool) {
+        if asked.is_empty() {
+            return;
+        }
+        let messages = self.messages(chat);
         let mut minds = self.minds();
-        let (then, no) = minds.no.entry(chat).or_default();
-        if *then != now {
-            (*then, *no) = (now, Vec::new());
+        let no = minds.no.entry(chat).or_default();
+        if no.messages != messages {
+            *no = TurnedDown {
+                messages,
+                ..TurnedDown::default()
+            };
         }
-        if !no.contains(&asked) {
-            no.push(asked);
-        }
+        no.cards += usize::from(all);
+        no.asked.extend(asked);
     }
 
     /// Refuses a question the user turned down already, or a wider one, until
@@ -133,11 +148,9 @@ impl Shared {
     fn nagged(&self, chat: ChatId, asked: &BTreeSet<String>) -> Screening {
         let now = self.messages(chat);
         let minds = self.minds();
-        let no = match minds.no.get(&chat) {
-            Some((then, no)) if *then == now => no.as_slice(),
-            _ => &[],
-        };
-        if no.len() >= MOST_NO || no.iter().any(|no| no.is_subset(asked)) {
+        let no = minds.no.get(&chat).filter(|no| no.messages == now);
+        if no.is_some_and(|no| no.cards >= MOST_NO || no.asked.iter().any(|no| no.is_subset(asked)))
+        {
             return Screening::Refused(
                 "The user turned this down. Don't ask for it again by yourself, and don't look \
                  for a way around it: go on without it or tell them what you would need."
@@ -486,7 +499,7 @@ impl Call {
             } => (look, change, always),
             _ => (u16::MAX, 0, false),
         };
-        let (mut areas, mut told) = (Vec::new(), String::new());
+        let (mut areas, mut told, mut no) = (Vec::new(), String::new(), Vec::new());
         for (at, wanted) in wanted.iter().enumerate() {
             let has = |mask: u16| mask & (1 << at) != 0;
             let server = &wanted.server;
@@ -496,14 +509,12 @@ impl Call {
                 (_, true) => {
                     // The user chose the narrower one on the card.
                     if wanted.change && matches!(answer, ApprovalScope::Servers { .. }) {
-                        let no = BTreeSet::from([wanted.changing()]);
-                        self.shared.turned_down(self.chat, no);
+                        no.push(BTreeSet::from([wanted.changing()]));
                     }
                     format!("{server}: only look, with commands that only read. ")
                 }
                 _ => {
-                    let no = BTreeSet::from([wanted.looking()]);
-                    self.shared.turned_down(self.chat, no);
+                    no.push(BTreeSet::from([wanted.looking()]));
                     format!("{server}: not allowed, so don't ask for it again. ")
                 }
             });
@@ -520,6 +531,7 @@ impl Call {
                 ));
             }
         }
+        self.shared.turned_down(self.chat, no, areas.is_empty());
         let (chat, me) = (self.chat, self.shared.store.device_hex());
         self.shared
             .store
@@ -548,7 +560,8 @@ impl Call {
     async fn connection(&self, server: &str) -> Result<Arc<Connection>, ToolError> {
         let free = self.full_access();
         let yes = self.yes(server)?;
-        let place = yes.filter(|_| !free).map(|yes| yes.place);
+        let allowed = yes.map(|yes| yes.place);
+        let place = allowed.clone().filter(|_| !free);
         if !free {
             if place.is_none() {
                 self.covers(server, None, false)?;
@@ -571,7 +584,7 @@ impl Call {
             Err(Refused::Changed) => {
                 self.shared.doubt(server);
                 // Nothing goes there again without a new yes.
-                if let Some(place) = place {
+                if let Some(place) = allowed {
                     self.forget(vec![place]).await;
                 }
                 Err(failed(format!(
@@ -871,6 +884,8 @@ impl Tool for FixedAsk {
             Some(answer) => self.call.allow(&self.wanted, answer).await?,
             // Full access, or it ended under the call.
             None if self.call.full_access() => {
+                // Nobody said no to the card that was still open.
+                self.shown.store(false, Ordering::SeqCst);
                 self.call.allow(&self.wanted, ApprovalScope::Once).await?
             }
             None => return Err(failed("The user has to answer this first. Ask again.")),
@@ -886,7 +901,7 @@ impl Drop for FixedAsk {
     fn drop(&mut self) {
         if self.shown.load(Ordering::SeqCst) && self.answer().is_none() {
             let no = self.wanted.iter().map(Wanted::looking).collect();
-            self.call.shared.turned_down(self.call.chat, no);
+            self.call.shared.turned_down(self.call.chat, vec![no], true);
         }
     }
 }
