@@ -139,7 +139,7 @@ const answer = `<p>The test waits a fixed 200 ms before it checks the merged log
   <pre>await sync.until(.merged,
   timeout: .seconds(5))</pre>`;
 
-const askRun = card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), `<button class="btn plain lead" data-ph="answer:Always allowed in Website">Always allow in Website</button>${btn('Deny', 'secondary', 'answer:Denied: npm run build && npm test')}${btn('Allow once', 'primary', 'answer:Allowed: npm run build && npm test')}`, { says: 'Build the site and run its tests', cls: 'ask-notes' });
+const askRun = card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), `<button class="btn plain lead" data-ph="answer:Always allowed in Website">Always allow in Website</button>${btn('Deny', 'secondary', 'answer:Denied: npm run build && npm test')}${btn('Allow once', 'primary', 'answer:Allowed: npm run build && npm test')}`, { explained: 'Builds the website, then runs its tests.', says: 'Build the site and run its tests', cls: 'ask-notes' });
 
 const bodies = {
   sync: () => `${user('Can you find out why the sync test fails on CI only?')}${finished('Read 6 files, edited 2', '1:12')}${answer}${user('Run it 20 times to be sure.')}${working('Running the sync test 20 times', 38)}`,

@@ -614,10 +614,21 @@ command comes with something they can judge.
   default (warnings only), so no extra model is loaded. Per provider, the user
   can turn it off or pick the model; the local-only switch turns the cloud
   helpers off (D4).
+  By default the helper is the small model in the CLI's own list, at its lowest
+  effort. A local chat's command is never explained by a cloud model.
+- **What the helper may do:** nothing. It runs like the reviewer (D33): one
+  answer, no tools, no project settings, an empty folder. The device that has
+  the command looks it up itself, so no other device can send it a text.
 - **When:** it's generated on its own only when the user has to decide (a
   card the chat waits on). The card never waits for it: it shows at once,
   and the explanation animates in when ready. Everywhere else (Full access,
   grants, past commands) an Explain button generates it on request.
+- **It can be wrong.** The command itself may try to talk the helper into a
+  harmless description. It reaches the model fenced as data, and an answer that
+  judges ("safe", "harmless") or breaks the format is dropped, but a small model
+  can still leave out the dangerous part. So the card says that a small model
+  wrote it, the command and the fixed warnings always show with it, and nothing
+  decides by it.
 - Explanations only inform. Warnings decide only through the fixed list and
   the fallback above; the policy itself decides by mode, risk level, grants
   and the reviewer's verdict (D14).
@@ -1680,8 +1691,8 @@ Every composer takes speech instead of typing, with any agent.
 ### D41: The device in use tells the user, the others wait ✅
 Someone who works on one device isn't disturbed by the others (#700).
 - **In use** means that Aitvaras is in front on that device and got input within
-  the last minute: a key, a click, a touch, scrolling or the pointer moving over
-  it. Another app in front, a dark or locked screen and sleep end it at once.
+  the last minute: a key, a click, a touch, scrolling, the pointer moving over it
+  or a dictation that goes on. Another app in front, a dark or locked screen and sleep end it at once.
 - **Asked at that moment, never announced.** A device that is about to notify
   about a chat asks the device that runs the chat, and that one asks the devices
   that may use it (D35): is the user there now? The answer is yes or no. No device

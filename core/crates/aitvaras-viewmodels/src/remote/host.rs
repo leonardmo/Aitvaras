@@ -857,6 +857,9 @@ impl ScreenHost {
                 core.mark_chat_seen(&chat).await?;
                 Reply::Done
             }
+            Action::Explain { target } => Reply::Explained {
+                text: core.explain(&target).await?,
+            },
             Action::ApprovePair { card } => {
                 core.approve_pair(&card).await?;
                 Reply::Done

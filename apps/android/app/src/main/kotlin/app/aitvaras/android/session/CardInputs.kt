@@ -9,7 +9,10 @@ import uniffi.aitvaras_viewmodels.QuestionView
 import uniffi.aitvaras_viewmodels.ToolMarkKind
 
 /** What the user put into a card, kept while its row scrolls away and back. */
-class CardInputs {
+class CardInputs(explained: Explained = Explained.None) {
+    /** What its command does, once asked. */
+    val explaining = Explaining(explained)
+
     private val picks = mutableStateMapOf<String, Set<String>>()
     private val typed = mutableStateMapOf<String, String>()
 

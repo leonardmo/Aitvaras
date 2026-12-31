@@ -157,7 +157,7 @@ class Session(
 
     private val cardInputs = mutableMapOf<Pair<String, String>, CardInputs>()
 
-    /** What the user put into a card of [chat], by the request that asked. */
+    /** What the user put into a card of [chat], by the card, or by the request that asked where it has none. */
     fun cardInputs(chat: String, request: String): CardInputs = cardInputs.getOrPut(chat to request) { CardInputs() }
 
     private val panelMemories = mutableMapOf<String, PanelMemory>()

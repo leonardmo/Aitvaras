@@ -64,6 +64,28 @@ final class WaitingTests: XCTestCase {
         XCTAssertFalse(model.rests)
     }
 
+    /// Esc closes an open card, never both it and the recording under it.
+    func testEscapePutsTheCardAwayBeforeItDiscardsARecording() throws {
+        let model = WaitingModel()
+        model.update(source("a"))
+        model.open()
+        var discarded = 0
+        let strip = DictationStrip(since: .now, discard: { discarded += 1 }, escape: { model.escape() })
+        let escape = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        strip.discard(by: escape)
+        XCTAssertNil(model.view.shown)
+        XCTAssertEqual(discarded, 0)
+        strip.discard(by: escape)
+        XCTAssertEqual(discarded, 1)
+        // The ✕ itself discards, whatever is open.
+        model.open()
+        strip.discard(by: nil)
+        XCTAssertNotNil(model.view.shown)
+        XCTAssertEqual(discarded, 2)
+    }
+
     /// The number on the icon is the core's, also for what no bar shows.
     func testTheNumberCountsTheOpenChatOtherApprovalsAndDevices() {
         let model = WaitingModel()
@@ -198,5 +220,12 @@ final class WaitingTests: XCTestCase {
         presence.leave()
         presence.input(at: 15.5)
         XCTAssertEqual(told, ["here", "here", "left", "here"])
+        // A long dictation counts, but not once the user left.
+        presence.speaks(at: 17)
+        presence.speaks(at: 21)
+        XCTAssertEqual(told.count, 5)
+        presence.leave()
+        presence.speaks(at: 30)
+        XCTAssertEqual(told.last, "left")
     }
 }

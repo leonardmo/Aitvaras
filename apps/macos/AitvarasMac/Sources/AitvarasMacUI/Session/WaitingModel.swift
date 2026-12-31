@@ -52,6 +52,13 @@ final class WaitingModel {
     func close() { show(desk.putAway()) }
     func next() { show(desk.next()) }
 
+    /// Puts an open card away. False: there was none.
+    func escape() -> Bool {
+        guard view.shown != nil else { return false }
+        close()
+        return true
+    }
+
     /// Whether an answer to the card that appeared as `turn` counts.
     func takesAnswer(_ turn: UInt64) -> Bool {
         defer { show(desk.view()) }

@@ -363,7 +363,8 @@ speech engine has none.
 - **One recording at a time.** Leaving the chat, or the app on the phone, while
   it records is like pressing the mic: nobody is recorded where they don't see
   it. After 30 minutes a recording ends the same way.
-- **Mac:** ⇧⌘D is the mic, and Esc the ✕ while it records.
+- **Mac:** ⇧⌘D is the mic, and Esc the ✕ while it records. Over an open card from
+  another chat, Esc first closes that one.
 
 ## On top of the editor
 

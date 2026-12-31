@@ -212,7 +212,8 @@ public final class TranscriptListController: NSObject {
             heights.removeAll()
             // A distant Find jump replaces the window, not the chat.
             // Row numbers stay stable, including a question still being answered.
-            inputs = inputs.filter { !$0.value.typed.isEmpty || !$0.value.picks.isEmpty || $0.value.sent }
+            inputs = inputs.filter { !$0.value.typed.isEmpty || !$0.value.picks.isEmpty || $0.value.sent
+                || $0.value.explaining.state != .none }
             panels.removeAll()
             panelViews.removeAll()
         }
@@ -239,7 +240,13 @@ public final class TranscriptListController: NSObject {
         for seq in change.updated {
             heights[seq] = nil
         }
-        for seq in redraw { inputs[seq] = nil }
+        for seq in redraw {
+            let old = rowsBefore.first { $0.seq == seq }?.item
+            let new = window.index(of: seq).map { window.rows[$0].item }
+            let same = if let old, let new { Self.sameCommand(old, new) } else { false }
+            // A running command's next output changes nothing about what it does.
+            inputs[seq] = same ? inputs[seq].map { CardInputs(keeping: $0.explaining) } : nil
+        }
         // Where the panel and the details are now. A row that only gets or
         // loses the panel keeps what the user typed into it.
         var moved: (redraw: Set<UInt64>, resize: Set<UInt64>) = ([], [])
@@ -462,6 +469,16 @@ public final class TranscriptListController: NSObject {
         }
     }
 
+    /// A command's explanation came, or is on its way. A card redraws itself;
+    /// a plain row doesn't.
+    private func explained(_ seq: UInt64) {
+        guard let index = window.index(of: seq) else { return }
+        rowResized(index)
+        if !TranscriptLayouts.waits(window.rows[index].item) {
+            tableView.reloadData(forRowIndexes: [index], columnIndexes: [0])
+        }
+    }
+
     /// Shows or hides a turn's rows above its panel. The panel stays where
     /// it is on screen, so the button does too.
     func toggleDetails(_ key: UInt64) {
@@ -589,13 +606,14 @@ public final class TranscriptListController: NSObject {
                 ? RowLayout(parts: [])
                 : TranscriptLayouts.layout(
                     entry.item, actions: actions, inputs: inputs(for: entry.seq), seq: entry.seq,
-                    expanded: selected || expandedMessages.contains(entry.seq)
-                ) { [weak self] in
-                    guard let self, let index = window.index(of: entry.seq) else { return }
-                    expandedMessages.formSymmetricDifference([entry.seq])
-                    rowResized(index)
-                    tableView.reloadData(forRowIndexes: [index], columnIndexes: [0])
-                }
+                    expanded: selected || expandedMessages.contains(entry.seq),
+                    toggle: { [weak self] in
+                        guard let self, let index = window.index(of: entry.seq) else { return }
+                        expandedMessages.formSymmetricDifference([entry.seq])
+                        rowResized(index)
+                        tableView.reloadData(forRowIndexes: [index], columnIndexes: [0])
+                    },
+                    resized: { [weak self] in self?.explained(entry.seq) })
             if selected, !findPreview.isEmpty {
                 // Some hits are in a long argument, a panel lead or a
                 // reasoning summary that the ordinary row abbreviates.
@@ -609,7 +627,18 @@ public final class TranscriptListController: NSObject {
         return RowLayout(parts: [])
     }
 
-    private func inputs(for seq: UInt64) -> CardInputs {
+    private static func sameCommand(_ old: TranscriptItem, _ new: TranscriptItem) -> Bool {
+        switch (old, new) {
+        case (.tool(let name, let summary, _, _, _, _, _, _, _, _, _, _),
+              .tool(let newName, let newSummary, _, _, _, _, _, _, _, _, _, _)):
+            name == newName && summary == newSummary
+        case (.approval(_, let card?, _, _, _, _, _, _, _, _, _, _, _, _), .approval(_, let newCard, _, _, _, _, _, _, _, _, _, _, _, _)):
+            card == newCard
+        default: false
+        }
+    }
+
+    func inputs(for seq: UInt64) -> CardInputs {
         if let existing = inputs[seq] { return existing }
         let created = CardInputs()
         inputs[seq] = created

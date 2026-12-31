@@ -24,6 +24,9 @@ never depends on a higher one.
   as `TurnInput::literal` with every `@` made inert, and its run works in
   an empty folder: a review must never bring in a project file. Check
   changes to it with the live `aitvaras-chat` test `live_review`.
+  Its `explain` says what a command does (D30), under the same rules, from
+  the command and its folder alone. Nothing may decide by its answer. Check
+  changes to it with the live test `live_explain`.
 - **commands:** fixed warnings about the shell commands agents run (D30).
   Information only: the policy records them but never decides by them. Add
   a command to `tests/table.rs` with every rule you change. `is_read` is

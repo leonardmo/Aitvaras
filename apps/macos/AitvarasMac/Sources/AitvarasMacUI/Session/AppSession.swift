@@ -178,9 +178,12 @@ public final class AppSession {
             updates.apply(checkAutomatically: check, keepVersion: keep, automatic: automatic)
         }
 
+        activity.explain = { [weak self] in self?.explanation(of: $0) }
+        settings.explainModels = { [weak self] in self?.explainModels($0) ?? [] }
         report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
+        dictation.speaks = { [presence] in presence.speaks(at: ProcessInfo.processInfo.systemUptime) }
         dictation.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.kept = { [weak self] draft in
@@ -1384,6 +1387,14 @@ public final class AppSession {
                 self?.run(target) { try await $0.allowProposalAgain(id: id, revision: revision) }
             },
             openChat: { [weak self] in self?.openChat(id: $0) },
+            explain: { [weak self] what in
+                guard let self, let id = chat ?? openChat?.id, explains(find(chat: id)?.chat.agent) else { return nil }
+                let named: ExplainTarget = switch what {
+                case .card(let card): .card(card: card)
+                case .row(let seq): .row(chat: id, seq: seq)
+                }
+                return { try await target.explain(named) }
+            },
             offer: target.isMac ? { [weak self] seq, command in
                 guard let self, let chat else { return nil }
                 return RunOffer(commands: commands, command: SuggestedCommand(chat: chat, seq: seq, command: command))

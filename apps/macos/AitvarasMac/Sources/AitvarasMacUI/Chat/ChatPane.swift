@@ -908,7 +908,7 @@ struct Composer: View {
             case .recording(let since):
                 DictationStrip(
                     since: since, levels: dictation.levels, discard: { dictation.discard(in: draft.place) },
-                    send: { send() })
+                    escape: { session.waiting.escape() }, send: { send() })
                     .frame(height: editorHeight)
                     .onAppear { dictatedIn = draft.place }
             case .transcribing:

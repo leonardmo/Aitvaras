@@ -27,6 +27,8 @@ struct DictationStrip: View {
     let since: Date?
     var levels: [Float] = []
     let discard: () -> Void
+    /// Esc first puts away what lies over the chat. False: nothing did.
+    var escape: () -> Bool = { false }
     /// Return, as in the editor.
     var send: () -> Void = {}
 
@@ -37,9 +39,15 @@ struct DictationStrip: View {
         if !typed { action() }
     }
 
+    /// What was said is gone for good, so Esc never means both.
+    func discard(by event: NSEvent?) {
+        if event?.type == .keyDown, event?.keyCode == 53, escape() { return }
+        discard()
+    }
+
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
-            Button { unlessTypedElsewhere(discard) } label: {
+            Button { unlessTypedElsewhere { discard(by: NSApp.currentEvent) } } label: {
                 Image(systemName: "xmark").font(.system(size: AitvarasTokens.Text.body))
             }
             .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))

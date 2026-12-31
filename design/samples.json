@@ -15,7 +15,9 @@
   "cards": {
     "title": "Cards", "catalog": ["cards", "phone-asks"], "spec": "transcript-and-cards.md",
     "states": {
-      "command": "A command",
+      "command": "A command, explained",
+      "explaining": "A command, its explanation on its way",
+      "unexplained": "A command, its explanation failed",
       "risky": "A risky command",
       "long": "A long command, cut",
       "outside-sandbox": "A command outside the sandbox",

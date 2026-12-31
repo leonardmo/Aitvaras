@@ -50,6 +50,12 @@ final class UserPresence {
         here()
     }
 
+    /// A dictation goes on without a key or the pointer. It doesn't bring a
+    /// user back who left or locked the Mac.
+    func speaks(at time: TimeInterval) {
+        if told != nil { input(at: time) }
+    }
+
     func leave() {
         told = nil
         left()

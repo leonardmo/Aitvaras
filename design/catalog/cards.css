@@ -12,6 +12,14 @@
 .ask-title span, .ask-title code { font-size: var(--text-footnote); line-height: 16px; color: var(--color-text-secondary); }
 .ask-title code { font-family: var(--font-mono); background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask-title .ask-wants { font-weight: var(--font-weight-medium); }
+.ask-title .ask-says { margin-top: 6px; font-size: var(--text-body); line-height: 18px; }
+.ask-soon { display: grid; gap: 6px; padding: 4px 0; animation: ask-soon calc(var(--duration-needs-you-breath) / 2) var(--easing-in-out) infinite; }
+.ask-soon i { height: 12px; width: min(100%, var(--layout-explanation-width)); border-radius: var(--radius-sm); background: var(--color-fill-secondary); }
+.ask-soon i + i { width: min(60%, var(--layout-explanation-width-short)); }
+.ask-explained { animation: ask-explained var(--duration-standard) var(--easing-out); }
+@keyframes ask-soon { 50% { opacity: var(--count-placeholder-faint); } }
+@keyframes ask-explained { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ask-soon { animation: none; } }
 .card.ask.risky .ask-wants { color: var(--color-risk-text); }
 .ask-body { padding: 0 16px 14px; display: grid; gap: 10px; }
 .ask-body > p { margin: 0; }
@@ -25,6 +33,7 @@
 .ask-risk { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: var(--text-footnote); line-height: 16px; font-weight: var(--font-weight-medium); color: var(--color-risk-text); background: var(--color-risk-fill); }
 .ask-note { display: flex; gap: 8px; padding: 8px 12px; margin-top: 6px; border-radius: var(--radius-sm); font-size: var(--text-footnote); line-height: 16px; color: var(--color-text-secondary); background: var(--color-surface-card-well); }
 .ask-cmd .ask-risk { border-radius: 0; }
+.ask-more > span { padding: 0 8px; font-size: var(--text-footnote); color: var(--color-text-secondary); }
 .ask-more { padding: 2px 4px; background: var(--color-surface-card-well); }
 
 .ask-changes { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -14,6 +14,9 @@ final class ActivityRowView: NSTableCellView {
     private let subtitle = NSTextField(labelWithString: "")
     private let detailsButton = NSButton()
     private var details: String?
+    /// Set before `show`.
+    var explain: AskExplanation?
+    private var entry: UInt64?
     private var detailsPopover: NSPopover?
     private var isHighlighted = false
 
@@ -49,8 +52,9 @@ final class ActivityRowView: NSTableCellView {
     private var info = ""
 
     func show(_ row: ActivityRow, highlighted: Bool) {
-        if details != row.detail { detailsPopover?.close() }
-        details = row.detail
+        let shown = row.detail ?? (explain == nil ? nil : row.summary)
+        if details != shown || entry != row.seq { detailsPopover?.close() }
+        (details, entry) = (shown, row.seq)
         detailsButton.isHidden = details == nil
         needsLayout = true
         title.stringValue = row.summary
@@ -97,10 +101,13 @@ final class ActivityRowView: NSTableCellView {
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(rootView:
             ScrollView {
-                Text(details)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(AitvarasTokens.Space.md)
+                VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                    Text(details)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let explain { ExplainBlock(explaining: Explaining(), ask: explain) }
+                }
+                .padding(AitvarasTokens.Space.md)
             }
             .frame(width: 350)
             .frame(maxHeight: 240)

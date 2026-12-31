@@ -23,11 +23,11 @@ use aitvaras_viewmodels::{
     AppDatabase, AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent,
     ChatDraft, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core,
     CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets,
-    DevicesListener, DraftPick, DraftPlace, FolderListing, GatewayHelper, GroupListener,
-    HandoverChoice, LoginRequest, McpServerInput, McpServersListener, McpSignInsListener,
-    MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription,
-    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NetworkView,
-    NewChatsRunOn, NewMemoryInput, NewProject, OpenError, OutdatedAgent, PairingOffer,
+    DevicesListener, DraftPick, DraftPlace, ExplainTarget, FolderListing, GatewayHelper,
+    GroupListener, HandoverChoice, LoginRequest, McpServerInput, McpServersListener,
+    McpSignInsListener, MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener,
+    MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
+    NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, OutdatedAgent, PairingOffer,
     ProjectFiles, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft,
     QuestionAnswer, RemoteDevice, ReturnedMessage, SendTiming, SignInCli, Subscription,
     TranscriptListener, TurnAction, UpdateTo, UsageListener, WindowRequest, WindowSubscription,
@@ -1855,6 +1855,14 @@ impl AitvarasCore {
             .await
     }
 
+    /// What a command on this device does, in one sentence from a small model of
+    /// its chat's agent (D30). `None`: the user has that off. Information
+    /// only; an error just leaves the command without one.
+    pub async fn explain(&self, target: ExplainTarget) -> Result<Option<String>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.explain(&target).await }).await
+    }
+
     pub async fn deny(&self, card_id: String, reason: Option<String>) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.deny(&card_id, reason).await })
@@ -2582,6 +2590,14 @@ impl RemoteCore {
         let r = self.remote.clone();
         self.run(async move { r.approve(&card_id, for_project).await })
             .await
+    }
+
+    /// What a command there does, in one sentence from a small model of
+    /// its chat's agent (D30). `None`: the user has that off. Information
+    /// only; an error just leaves the command without one.
+    pub async fn explain(&self, target: ExplainTarget) -> Result<Option<String>, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.explain(&target).await }).await
     }
 
     pub async fn deny(&self, card_id: String, reason: Option<String>) -> Result<(), CoreError> {

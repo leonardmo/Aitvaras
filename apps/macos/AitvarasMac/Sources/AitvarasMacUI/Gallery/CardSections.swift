@@ -84,11 +84,23 @@ extension GallerySample {
         var first = request(
             "Bash", #"{"command":"npm run build && npm test","description":"Build the site and run its tests"}"#)
         first.0.count = { "1 of 12" }
+        // What a small model says it does: there, on its way, and failed.
+        func explained(_ card: (CardContent, CardInputs), _ state: Explaining.State) -> (CardContent, CardInputs) {
+            var content = card.0
+            content.explain = CardExplanation { nil }
+            return (content, CardInputs(explaining: state))
+        }
+        let build = request(
+            "Bash", #"{"command":"npm run build","description":"Build the site"}"#)
         return [
-            first,
-            request(
-                "Bash", #"{"command":"rm -rf target && git push --force","description":"Clean up and publish the branch"}"#,
-                ["Deletes files", "Rewrites git history"]),
+            explained(first, .done("Builds the website, then runs its tests.")),
+            explained(build, .running),
+            explained(build, .failed("")),
+            explained(
+                request(
+                    "Bash", #"{"command":"rm -rf target && git push --force","description":"Clean up and publish the branch"}"#,
+                    ["Deletes files", "Rewrites git history"]),
+                .done("Deletes the folder “target”, then replaces the branch on the server with this one, including its history.")),
             // Cut after three lines; the warnings are about all of it.
             request(
                 "Bash",

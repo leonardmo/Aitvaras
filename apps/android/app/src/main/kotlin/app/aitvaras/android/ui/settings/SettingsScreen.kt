@@ -57,6 +57,7 @@ import app.aitvaras.android.device.StayConnected
 import app.aitvaras.android.device.Trust
 import app.aitvaras.android.session.AgentChoice
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.Explainers
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.chatAgent
 import app.aitvaras.android.session.Session
@@ -95,6 +96,7 @@ import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.pairing.AddDevicePage
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.AccessRow
+import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
@@ -233,16 +235,18 @@ private fun RegistryPage(session: Session, title: String, pages: List<SettingsPa
     val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() } }.map { it.onPhone() }
     SubPage(title, back) {
         if (rows.isEmpty()) item(key = "empty") { EmptyState("Nothing to set here yet") }
-        registry(rows, thisPhone = true) { row, json -> session.set(row, json) }
+        registry(rows, explainers = session.devices.firstOrNull { it.takesChats }, thisPhone = true) { row, json -> session.set(row, json) }
         more()
     }
 }
 
-private fun LazyListScope.registry(rows: List<SettingRow>, enabled: Boolean = true, thisPhone: Boolean = false, change: (SettingRow, String) -> Unit) {
+private fun LazyListScope.registry(rows: List<SettingRow>, enabled: Boolean = true, explainers: PairedDevice? = null, thisPhone: Boolean = false, change: (SettingRow, String) -> Unit) {
     for ((group, inside) in rows.groupBy { it.group }) item(key = "group $group") {
         Group(title = group) { for (row in inside) key(row.id) {
             if (row.id == NOTIFICATIONS && thisPhone) NotificationsRefused()
-            SettingControlRow(row, enabled) { json -> change(row, json) }
+            val agent = Explainers.agent(row.id)
+            if (agent != null) Explainer(row, agent, Explainers.models(explainers, agent), enabled) { json -> change(row, json) }
+            else SettingControlRow(row, enabled) { json -> change(row, json) }
             if (row.id == Session.STAY_CONNECTED && SettingValues.bool(row.valueJson) == true) BatterySaving()
         } }
     }
@@ -275,6 +279,21 @@ private fun BatterySaving() {
     }
     if (!allowed) ListRow("Battery saving", "Some phones stop apps while they sleep. If news comes late, let Aitvaras go on.") {
         LineButton("Allow") { StayConnected.askUnrestricted(activity) }
+    }
+}
+
+/** Which model explains one agent's commands: off, on and the model in one list. */
+@Composable
+private fun Explainer(row: SettingRow, agent: ChatAgent, models: List<Pair<String, String>>, enabled: Boolean, change: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val value = SettingValues.string(row.valueJson).orEmpty()
+    val options = Explainers.options(agent, value, models)
+    ListRow(row.name, row.hint, onClick = if (enabled) ({ open = true }) else null) { Next(options.first { it.first == value }.second) }
+    if (open) Sheet(row.name, { open = false }) {
+        OptionList(options.map { (id, name) -> Option(id, name) }, value) {
+            open = false
+            if (it != value) change(SettingValues.quoted(it))
+        }
     }
 }
 

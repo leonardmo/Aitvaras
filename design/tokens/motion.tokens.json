@@ -43,6 +43,10 @@
     "$type": "number",
     "needsYouPulses": {
       "$value": 3
+    },
+    "placeholderFaint": {
+      "$value": 0.45,
+      "$description": "How faint a placeholder gets while it breathes."
     }
   },
   "easing": {

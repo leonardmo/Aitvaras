@@ -58,6 +58,8 @@ import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.Attachments
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.Explain
+import app.aitvaras.android.session.Explained
 import app.aitvaras.android.session.FileStage
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasTheme
@@ -299,7 +301,7 @@ class SharedSamplesTest {
 
     // The cards, drawn from the transcript rows they come in.
 
-    private object NoActions : RowActions {
+    internal object NoActions : RowActions {
         override val panels = PanelMemory()
         override fun approve(card: String, forProject: Boolean) = Unit
         override fun deny(card: String) = Unit
@@ -317,11 +319,18 @@ class SharedSamplesTest {
         override val filesStayOn: String? = null
     }
 
-    private fun card(item: TranscriptItem, inputs: CardInputs = CardInputs()): @Composable () -> Unit =
-        { TranscriptRowView(TranscriptRow(1u, item), { inputs }, NoActions) }
+    private fun card(item: TranscriptItem, inputs: CardInputs = CardInputs(), actions: RowActions = NoActions): @Composable () -> Unit =
+        { TranscriptRowView(TranscriptRow(1u, item), { inputs }, actions) }
 
-    private fun request(tool: String, detail: String, warnings: List<String> = emptyList(), always: Boolean = true, blocked: String? = null) =
-        card(TranscriptItem.Approval("r", "c", tool, "", detail, warnings, always, null, false, true, null, blocked))
+    private fun request(tool: String, detail: String, warnings: List<String> = emptyList(), always: Boolean = true, blocked: String? = null, explained: Explained? = null) =
+        card(
+            TranscriptItem.Approval("r", "c", tool, "", detail, warnings, always, null, false, true, null, blocked), CardInputs(explained ?: Explained.None),
+            if (explained == null) NoActions else Explains,
+        )
+
+    private object Explains : RowActions by NoActions {
+        override fun explainCard(card: String): Explain = {}
+    }
 
     private fun step(number: Int, vararg spans: MdSpan) = MdBlock(0u, 1u, ListMarker("$number.", null), MdBlockKind.Paragraph(spans.toList()))
 
@@ -350,10 +359,13 @@ class SharedSamplesTest {
         val core = SilentCore()
         val session = session(core)
         return mapOf(
-            "cards-command" to request("Bash", """{"command":"npm run build && npm test","description":"Build the site and run its tests"}"""),
+            "cards-command" to request("Bash", """{"command":"npm run build && npm test","description":"Build the site and run its tests"}""", explained = Explained.Done("Builds the website, then runs its tests.")),
+            "cards-explaining" to request("Bash", """{"command":"npm run build","description":"Build the site"}""", explained = Explained.Running),
+            "cards-unexplained" to request("Bash", """{"command":"npm run build","description":"Build the site"}""", explained = Explained.Failed("")),
             "cards-risky" to request(
                 "Bash", """{"command":"rm -rf target && git push --force","description":"Clean up and publish the branch"}""",
                 listOf("Deletes files", "Rewrites git history"),
+                explained = Explained.Done("Deletes the folder “target”, then replaces the branch on the server with this one, including its history."),
             ),
             "cards-long" to request(
                 "Bash", """{"command":"ssh build.example 'cd site\nnpm ci\nnpm run build\nnpm test\nrm -r old-site'","description":"Build the site where it will run"}""",

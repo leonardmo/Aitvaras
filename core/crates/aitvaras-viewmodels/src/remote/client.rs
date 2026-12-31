@@ -1245,6 +1245,10 @@ fn deadline(message: &AppMessage) -> Duration {
         AppMessage::Action {
             action: Action::SetWebSearch { .. },
         } => aitvaras_tools::search::SEARCH_WITHIN + CALL_DEADLINE,
+        // A small model answers there, maybe after others.
+        AppMessage::Action {
+            action: Action::Explain { .. },
+        } => aitvaras_chat::reviewer::explain::TIMEOUT + CALL_DEADLINE,
         // A Move answers once it's done or gave up: its check, packing
         // and offer, then up to its own timeout for the transfer. The
         // margin covers the steps before the timeout starts, so a Move
