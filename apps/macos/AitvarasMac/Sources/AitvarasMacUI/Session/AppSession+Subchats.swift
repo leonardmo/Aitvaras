@@ -3,12 +3,14 @@ import Foundation
 
 /// The open chat's subchats, and what the user does with them.
 extension AppSession {
-    /// Each device in reach has its own part of them.
+    /// Each device in reach has its own part of them, and of the chats that
+    /// wait for the user.
     func followSubchats() {
-        guard let subchats else { return }
         let places: [Place] = [.mac] + devices.map { .device($0.id) }
+        let targets = places.compactMap { place in target(place).map { (place, $0) } }
         do {
-            try subchats.follow(places.compactMap { place in target(place).map { (place, $0) } })
+            try waiting.chats.follow(targets)
+            try subchats?.follow(targets)
         } catch {
             lastError = Self.describe(error)
         }

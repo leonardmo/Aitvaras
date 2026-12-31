@@ -1,4 +1,4 @@
-//! What a command does on one of the user's servers (D39): whether it only
+//! What a command does on one of the user's servers (D42): whether it only
 //! looks, and which of the few things it does that always ask.
 //!
 //! Two different checks. **Looking** is an allow-list on the strict splitter

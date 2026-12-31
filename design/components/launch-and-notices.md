@@ -44,10 +44,41 @@ picks one.
 |---|---|
 | **Error bar:** glass, bottom center of the window, with Dismiss | an error that belongs to no chat; stays until dismissed |
 | **Sidebar notice:** one line above the icon row with one button | an update is ready, or a device needs one; at most one, the most important |
-| **System notification** | a chat needs the user, who isn't looking at it; disappears once answered |
+| **System notification** | a chat needs the user, who isn't looking at it; disappears once answered. Not while they are active in Aitvaras on another device (below) |
 | **Browser page** after a sign-in | the dragon, "Signed in", "You can close this tab." |
 
+**While the user is active on another device** (D41), a notification about a chat
+waits up to two minutes and comes sooner when they leave that device. It never comes
+if the chat was answered or went on by then; a phone also drops one about a chat
+that was looked at. That device shows it instead: in the
+sidebar, and in the bar "1 chat needs you" (`transcript-and-cards.md`, "From any
+chat"). Nothing on screen says that a notification waits. News about the devices
+themselves never waits.
+
+**The number on the icon** (Dock, launcher) is how many answers are waited for:
+every approval, plan, question and proposal of any chat, and every device that
+asks to join or to use another one, where the user can say yes. It is never about
+finished chats. The core counts, and the bar "1 chat needs you" comes from the same
+list, so every device shows the same number. It counts the open chat's cards too,
+and shows while the user is active on another device, because it disturbs nobody.
+It drops as soon as something is answered anywhere and goes away at zero. What
+waits on a device that can't be reached doesn't count: it can't be answered, and
+nobody knows whether it still waits. On the Mac it needs macOS's permission for
+notifications; Settings says "macOS shows no banners and no number" when both are off.
+
 A problem of one chat shows in that chat, never here.
+
+**When the system keeps notifications back,** Settings says so in the first row
+of the Notifications group on this device's own page, with a button to the
+system's page for the app. The row goes away once they are allowed.
+
+| | Row | Button |
+|---|---|---|
+| Mac, not allowed | "macOS doesn't allow notifications" | Open System Settings… |
+| Mac, no banners or no number on the icon | "macOS shows no banners", "macOS hides the number on the icon" | Open System Settings… |
+| Mac, the question never came | "macOS didn't ask about notifications", with macOS's reason | Open System Settings… |
+| Phone, not allowed | "Android doesn't allow notifications" | Open settings |
+| Phone, only the channel **Needs you** is off | "“Needs you” is off in Android" | Open settings |
 
 ## When something goes wrong inside Aitvaras
 

@@ -64,6 +64,7 @@ import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.keepsSwipes
 import app.aitvaras.android.ui.needsYouCard
 import app.aitvaras.android.ui.surface
+import app.aitvaras.android.ui.typing
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.QuestionOptionView
@@ -72,14 +73,27 @@ import uniffi.aitvaras_viewmodels.QuestionView
 /** "1 of 3" in the head of a card, where several wait in one chat. */
 val LocalCardCount = compositionLocalOf<String?> { null }
 
-/** Whose card it is, where a subchat's card shows in its parent (transcript-and-cards.md, "Subchats"). */
-class CardSource(@param:DrawableRes val glyph: Int, val title: String, val open: () -> Unit)
+/** Whose card it is, where a card shows outside its own chat (transcript-and-cards.md, "Subchats" and "From any chat"). */
+class CardSource(
+    @param:DrawableRes val glyph: Int, val title: String,
+    /** Over another chat, where the panel says the name itself. */
+    val overChat: Boolean = false,
+    val open: () -> Unit,
+)
+
+/**
+ * Whether a card's answer counts now: [takes] is asked right before it is sent. Set where a card can appear or change under the
+ * finger; its buttons look disabled until it is [armed].
+ */
+class CardGate(val armed: Boolean = true, val takes: () -> Boolean = { true })
+
+val LocalCardGate = compositionLocalOf { CardGate() }
 
 val LocalCardSource = compositionLocalOf<CardSource?> { null }
 
 /** "Needs you, from the subchat Check the migration: Run a command". */
 internal fun cardLabel(title: String, waits: Boolean, source: CardSource?) =
-    if (!waits) title else if (source == null) "Needs you: $title" else "Needs you, from the subchat ${source.title}: $title"
+    if (!waits) title else if (source == null) "Needs you: $title" else "Needs you, from the ${if (source.overChat) "chat" else "subchat"} ${source.title}: $title"
 
 enum class CardTone { NeedsYou, Risk, Quiet }
 
@@ -103,8 +117,8 @@ fun AskCard(
     ready: Boolean = true,
     /** Its head opens the chat it belongs to. */
     open: (() -> Unit)? = null,
-    /** The agent's reason: the largest text, always marked as the agent's (D19). */
-    said: String? = null,
+    /** A command's words: what it does or why the agent runs it, each marked as whose it is (D19). */
+    words: HeadWords? = null,
     body: (@Composable () -> Unit)? = null,
 ) {
     LaunchedEffect(inputs.sent) {
@@ -128,16 +142,17 @@ fun AskCard(
             CardTile(symbol, tone)
             val count = LocalCardCount.current
             Column(Modifier.weight(1f)) {
-                source?.let { SourceLink(it) }
-                if (said != null) {
+                source?.takeUnless { it.overChat }?.let { SourceLink(it) }
+                if (words?.titled == true) {
                     Text(
                         listOf(title, subtitle.orEmpty()).filter { it.isNotEmpty() }.joinToString(". "), Modifier.semantics { heading() },
                         color = if (tone == CardTone.Risk) T.Color.Risk.text() else T.Color.Text.secondary(), style = TypeRole.Footnote.style(T.FontWeight.medium),
                     )
-                    Text("“$said”", color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold))
-                    Text("In the agent's words, not checked", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                    Headline(words)
+                    words.note?.let { Text(it, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
+                    words.said?.let { Text(it, Modifier.padding(top = T.Space.s), color = T.Color.Text.secondary(), style = TypeRole.Body.style()) }
                 } else Text(title, Modifier.semantics { heading() }, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold))
-                if (said == null && !subtitle.isNullOrEmpty()) Text(subtitle, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                if (words?.titled != true && !subtitle.isNullOrEmpty()) Text(subtitle, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
             if (count != null) Text(count, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().steady())
         }
@@ -181,12 +196,13 @@ private fun CardTile(@DrawableRes symbol: Int, tone: CardTone) {
 private fun Answers(buttons: List<CardButton>, inputs: CardInputs, ready: Boolean) {
     val (quiet, main) = buttons.partition { it.kind == ButtonKind.Plain }
     val large = LocalDensity.current.fontScale > 1.3f
+    val gate = LocalCardGate.current
 
     @Composable
     fun Answer(button: CardButton, modifier: Modifier) =
-        AitvarasButton(button.title, modifier.fillMaxWidth(), button.kind, (ready || !button.needsReady) && !inputs.sent, height = if (large) 60.dp else T.Control.touch) {
+        AitvarasButton(button.title, modifier.fillMaxWidth(), button.kind, (ready || !button.needsReady) && !inputs.sent && gate.armed, height = if (large) 60.dp else T.Control.touch) {
             // Set before the action, so a second tap in the same frame does nothing.
-            if (!inputs.sent) {
+            if (!inputs.sent && gate.takes()) {
                 inputs.sent = true
                 button.action()
             }
@@ -216,7 +232,11 @@ private fun Answers(buttons: List<CardButton>, inputs: CardInputs, ready: Boolea
 
 /** The exact request: the command in a terminal, the rest in a well, what makes it risky at the edges. */
 @Composable
-fun RequestBody(request: RequestContent, showsAll: Boolean = false, toggleAll: () -> Unit = {}) {
+fun RequestBody(
+    request: RequestContent, showsAll: Boolean = false,
+    /** Set after a failed explanation. */
+    explainAgain: (() -> Unit)? = null, toggleAll: () -> Unit = {},
+) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.smTouch))) {
         request.stopped?.let { RiskLine(R.drawable.sym_back_hand, "The reviewer stopped this: $it", "The reviewer stopped this: $it") }
         request.unreviewed?.let { NoteLine(R.drawable.sym_visibility, it) }
@@ -246,6 +266,12 @@ fun RequestBody(request: RequestContent, showsAll: Boolean = false, toggleAll: (
             }
         }
         request.more?.let { LineButton(if (showsAll) "Show less" else it, Modifier.fillMaxWidth().background(T.Color.Surface.cardWell()), toggleAll) }
+        if (explainAgain != null) Row(
+            Modifier.fillMaxWidth().background(T.Color.Surface.cardWell()).padding(start = T.Space.md), Arrangement.spacedBy(T.Space.sm), Alignment.CenterVertically,
+        ) {
+            Text(HeadWords.FAILED, Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+            LineButton("Explain", onClick = explainAgain)
+        }
         if (request.warnings.isNotEmpty()) {
             val text = request.warnings.joinToString(", ")
             RiskLine(R.drawable.sym_gpp_maybe, text, "Careful: $text")
@@ -328,7 +354,7 @@ fun QuestionBody(question: QuestionView, showsPrompt: Boolean, inputs: CardInput
                 Symbol(R.drawable.sym_edit, tint = T.Color.Text.secondary(), size = T.Icon.frameSm)
                 BasicTextField(
                     // As high as the well, so a tap anywhere in it starts typing.
-                    typed, { inputs.type(it, question) }, Modifier.weight(1f).keepsSwipes().heightIn(min = T.Control.touch).semantics { contentDescription = "Your own answer" },
+                    typed, typing { inputs.type(it, question) }, Modifier.weight(1f).keepsSwipes().heightIn(min = T.Control.touch).semantics { contentDescription = "Your own answer" },
                     textStyle = TypeRole.Body.style().copy(color = T.Color.Text.primary()), cursorBrush = SolidColor(T.Color.Line.focus()),
                     decorationBox = { field ->
                         Box(contentAlignment = Alignment.CenterStart) {

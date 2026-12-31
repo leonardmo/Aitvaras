@@ -7,7 +7,7 @@
 // the dock at the bottom. On the start page and in a chat the same glass
 // becomes the composer and the Aitvaras button becomes Send. Every movement is a CSS transition on a token
 // spring, switched by the data- attributes of .ph-screen.
-import { card, command, allow } from './cards.js';
+import { card, command, allow, waitingBar, waitingCard } from './cards.js';
 import { panelHtml } from './activity.js';
 
 let d; // the catalog's helpers, set by addPhone
@@ -139,14 +139,14 @@ const answer = `<p>The test waits a fixed 200 ms before it checks the merged log
   <pre>await sync.until(.merged,
   timeout: .seconds(5))</pre>`;
 
-const askRun = card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), `<button class="btn plain lead" data-ph="answer:Always allowed in Website">Always allow in Website</button>${btn('Deny', 'secondary', 'answer:Denied: npm run build && npm test')}${btn('Allow once', 'primary', 'answer:Allowed: npm run build && npm test')}`, { says: 'Build the site and run its tests', cls: 'ask-notes' });
+const askRun = card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), `<button class="btn plain lead" data-ph="answer:Always allowed in Website">Always allow in Website</button>${btn('Deny', 'secondary', 'answer:Denied: npm run build && npm test')}${btn('Allow once', 'primary', 'answer:Allowed: npm run build && npm test')}`, { explained: 'Builds the website, then runs its tests.', says: 'Build the site and run its tests', cls: 'ask-notes' });
 
 const bodies = {
   sync: () => `${user('Can you find out why the sync test fails on CI only?')}${finished('Read 6 files, edited 2', '1:12')}${answer}${user('Run it 20 times to be sure.')}${working('Running the sync test 20 times', 38)}`,
   notes: () => `${user('Draft the release notes for 0.2 and check that the site still builds.')}${finished('Read 11 files', '0:41')}<p>The notes are in <code>CHANGELOG.md</code>. I’d like to build the site before I call it done.</p>${askRun}`,
   week: () => `${user('Plan my week around the garden work.')}${finished('Read the calendar', '0:09')}<p>The two dry days are Wednesday and Friday, so sowing goes there and the indoor work fills Monday.</p><table><tr><th>Day</th><th>Garden</th></tr><tr><td>Mon</td><td>Sort seeds, 30 min</td></tr><tr><td>Wed</td><td>Sow tomatoes, 1 h</td></tr><tr><td>Fri</td><td>Prepare beds, 2 h</td></tr></table>`,
 };
-const head = (c, { sub, risk = false } = {}) => `<header class="ph-head">${round('chevronLeft', 'Back', 'back', 'glass')}<button class="ph-name" data-ph="sheet:menu">${glyph(c.glyph, c.state)}<span class="ph-text"><b>${c.title}</b><span>${sub ?? `${c.project}, ${c.device}`}</span></span></button>${round('search', 'Find in chat', '', 'glass')}${risk ? `<div class="ph-risk"><span class="chip risk">${ic('shieldAlert', 14)}Outside the sandbox</span></div>` : ''}</header>`;
+const head = (c, { sub, risk = false } = {}) => `<header class="ph-head">${round('chevronLeft', 'Back', 'back', 'glass')}<div class="ph-name"><button data-ph="sheet:menu" aria-label="Open the chat’s menu">${glyph(c.glyph, c.state)}</button><button class="ph-text" data-ph="sheet:rename" aria-label="Rename chat"><b>${c.title}${ic('pencil', 13, 'dim')}</b><span>${sub ?? `${c.project}, ${c.device}`}</span></button></div>${round('search', 'Find in chat', '', 'glass')}${risk ? `<div class="ph-risk"><span class="chip risk">${ic('shieldAlert', 14)}Outside the sandbox</span></div>` : ''}</header>`;
 const chatLayer = (c, body, opts = {}) => `<div class="ph-chat">${head(c, opts)}<div class="ph-scroll"><div class="column">${body}</div></div>${opts.below ?? ''}</div>`;
 
 // ---------- the start page: ask Aitvaras, or start something ----------
@@ -235,6 +235,7 @@ const sheets = {
     <p class="ph-fine">Tell everyone that you’re recording.</p>${btn('Start Recording', 'primary', 'close')}`, 'Record a meeting'),
   talk: () => sheet(`<div class="ph-record"><span class="ph-ring"><span class="svc-icon">${ic('audioLines', 34)}</span></span><h2>Listening…</h2><p>Just talk. Aitvaras answers aloud.</p></div>${btn('Stop', 'secondary', 'close')}`, 'Talk'),
   attach: () => sheet(`<div class="ph-actions3">${[['image', 'Photos'], ['camera', 'Camera'], ['doc', 'Files']].map(([i, l]) => `<button data-ph="close"><span>${ic(i, 24)}</span>${l}</button>`).join('')}</div>`, 'Attach'),
+  rename: (id = 'notes') => sheet(`<div class="ph-menu-head"><span class="ph-text"><b>Rename chat</b></span></div><span class="s-field">${(samples[id] ?? samples.notes).title}</span>${btn('Rename', 'primary', 'close')}`, 'Rename chat'),
   menu: (id = 'notes') => sheet(`<div class="ph-menu-head">${glyph((samples[id] ?? samples.notes).glyph, (samples[id] ?? samples.notes).state)}<span class="ph-text"><b>${(samples[id] ?? samples.notes).title}</b><span>${(samples[id] ?? samples.notes).project}, ${(samples[id] ?? samples.notes).device}</span></span></div>
     <div class="ph-menu">${[['pencil', 'Rename'], ['sparkle', 'Choose glyph'], ['moveTo', 'Move to…'], ['archive', 'Archive'], ['trash', 'Delete…']].map(([i, l]) => `<button data-ph="close" class="${i === 'trash' ? 'danger' : ''}">${ic(i, 20)}${l}</button>`).join('')}</div>`, 'Chat'),
 };
@@ -285,7 +286,9 @@ export function addPhone(helpers) {
     () => chat(samples.notes, bodies.notes(), { caption: 'Approval' }),
     () => chat(samples.notes, `${user('Clean up and publish the branch.')}${card('terminal', 'Run a command', command('rm -rf target &amp;&amp; git push <span class="ph-nb">--force</span>', ['Deletes files', 'Rewrites git history']), allow(false), { tone: 'risk', says: 'Clean up and publish the branch' })}`, { caption: 'Risky approval', note: 'Says what makes it risky, on the command itself' }),
     () => chat(samples.sync, `${user('Make the test wait longer.')}${card('question', 'Which timeout should the test use?', `<div class="ask-options" role="radiogroup"><button class="ask-option on" data-ph="option"><i class="ask-radio"></i><span><b>5 seconds</b><span>Fails fast on CI</span></span></button><button class="ask-option" data-ph="option"><i class="ask-radio"></i><span><b>30 seconds</b><span>Tolerates slow runners</span></span></button><label class="ask-option own">${ic('pencil', 18)}<input placeholder="Something else…" aria-label="Your own answer"></label></div>`, btn('Answer', 'primary'))}`, { caption: 'Question' }),
-    () => chat(samples.sync, `${user('Plan it first.')}${card('plan', 'Plan', '<ul class="steps"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>', btn('Keep planning') + btn('Approve plan', 'primary'), { sub: '3 steps' })}${resolved('Allowed: npm test')}${resolved('Answered on Mac')}`, { caption: 'Plan, and decided cards', note: 'A decided card becomes one quiet line' })));
+    () => chat(samples.sync, `${user('Plan it first.')}${card('plan', 'Plan', '<ul class="steps"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>', btn('Keep planning') + btn('Approve plan', 'primary'), { sub: '3 steps' })}${resolved('Allowed: npm test')}${resolved('Answered on Mac')}`, { caption: 'Plan, and decided cards', note: 'A decided card becomes one quiet line' }),
+    () => chat(samples.sync, user('Make the test wait longer.'), { caption: 'Another chat needs you', note: 'A bar below the header, in any chat', below: `<div class="ph-any">${waitingBar(1)}</div>` }),
+    () => chat(samples.sync, user('Make the test wait longer.'), { caption: 'Its card, on top', note: 'The whole card. Back puts it away and answers nothing', below: `<div class="ph-any is-open">${waitingCard(card('terminal', 'Run a command', command('npm run build'), allow(false), { says: 'Build the site' }), { chat: 'Draft release notes', device: 'Mac' })}</div>` })));
 
   const fileChip = (name, sub, iconName) => `<span class="ph-file">${ic(iconName, 18)}<span><b>${name}</b><span>${sub}</span></span><button aria-label="Remove">${ic('x', 14)}</button></span>`;
   section('phone-composer', 'Composer', 'One line until you type. Then it grows upward with the model, and Send turns Dusk. In a running chat Send becomes Stop.', () => set(

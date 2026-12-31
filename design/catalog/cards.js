@@ -5,12 +5,18 @@ import { icon } from './icons.js';
 const ic = (name, size = 15, cls = '') => icon(name, { size, cls });
 const btn = (label, kind = 'secondary') => `<button class="btn ${kind}">${label}</button>`;
 
+// A command's head: what a small model says it does, or two bars while it is on
+// its way (`explained: 'soon'`), and apart from it the agent's own reason.
+const explainedHead = (wants, text, says) => `<span class="ask-wants">${wants}</span>${text === 'soon'
+  ? '<span class="ask-soon" role="status" aria-label="Explaining this command"><i></i><i></i></span>'
+  : `<b class="ask-explained">${text}</b><span>Explained by a small model, which can be wrong</span>`}${says ? `<span class="ask-says">The agent says, not checked: “${says}”</span>` : ''}`;
+
 // Every card: a tile and a headline, what it is about, then a foot with the
 // answer. `tone`: needs (waits for you), risk (and is dangerous), done, quiet.
-export const card = (iconName, title, body, actions = '', { tone = 'needs', sub = '', says = '', cls = '' } = {}) => {
+export const card = (iconName, title, body, actions = '', { tone = 'needs', sub = '', says = '', explained = '', cls = '' } = {}) => {
   const waits = tone === 'needs' || tone === 'risk';
   return `<div class="card ask ${waits ? 'needs needs-row' : ''} ${tone === 'risk' ? 'risky' : ''} ${cls}" ${waits ? 'aria-label="Needs you"' : ''}>
-    <div class="ask-head"><span class="ask-tile ${tone}">${ic(iconName, 17)}</span><div class="ask-title">${says ? `<span class="ask-wants">${sub ? `${title}. ${sub}` : title}</span><b>“${says}”</b><span>In the agent’s words, not checked</span>` : `<b>${title}</b>${sub ? `<span>${sub}</span>` : ''}`}</div></div>
+    <div class="ask-head"><span class="ask-tile ${tone}">${ic(iconName, 17)}</span><div class="ask-title">${explained ? explainedHead(sub ? `${title}. ${sub}` : title, explained, says) : says ? `<span class="ask-wants">${sub ? `${title}. ${sub}` : title}</span><b>“${says}”</b><span>In the agent’s words, not checked</span>` : `<b>${title}</b>${sub ? `<span>${sub}</span>` : ''}`}</div></div>
     ${body ? `<div class="ask-body">${body}</div>` : ''}
     ${actions ? `<div class="ask-foot">${actions}</div>` : ''}</div>`;
 };
@@ -20,6 +26,11 @@ export const allow = (always = true) => `${always ? btn('Always allow in this pr
 const allowCommand = (text) => `${btn(`Always allow <code>${text}</code>`, 'plain lead')}${btn('Deny')}${btn('Allow once', 'primary')}`;
 const listNote = (text) => `<div class="ask-note">${ic('list', 14)}<span>Always allow stores exactly this, for this project’s folder: <code>${text}</code><br>It can still do anything the sandbox allows: the agent can change the files it runs.</span></div>`;
 export const approve = () => btn('Reject') + btn('Approve', 'primary');
+
+// What other chats wait for, over the open one: the bar, and the card with
+// the chat and the device it is from.
+export const waitingBar = (chats) => `<button class="waiting-bar glass"><span class="needs-dot"></span>${chats === 1 ? '1 chat needs' : `${chats} chats need`} you</button>`;
+export const waitingCard = (html, { chat, device, glyph = '', count = '' }) => `<div class="waiting-card"><div class="waiting-from">${glyph}<a>${chat}</a><span>on ${device}</span><span class="grow"></span>${count ? `<span class="count">${count}</span>${btn('Skip', 'plain')}` : ''}<button class="btn plain icon-only" title="Close" aria-label="Close">${ic('x')}</button></div>${html}</div>`;
 
 // A command in its terminal; what makes it risky hangs on the bottom edge.
 export const command = (text, warnings = [], more = '') => `<div class="ask-cmd ${warnings.length ? 'warned' : ''}"><div class="terminal"><div class="cmd"><span class="prompt">$</span> ${text}</div></div>${more ? `<div class="ask-more">${more}</div>` : ''}${warnings.length ? caution(warnings.join(', ')) : ''}</div>`;
@@ -45,9 +56,11 @@ const picks = ['calendar', 'clock', 'mail', 'globe', 'server', 'doc'];
 export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
   const at = Number(ui.answer ?? 0);
   return `
-  ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), allow(), { says: 'Build the site and run its tests' })}
+  ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), allow(), { explained: 'soon', says: 'Build the site and run its tests' })}
+  ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), allow(), { explained: 'Builds the website, then runs its tests.', says: 'Build the site and run its tests' })}
+  ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test', [], `<span>Couldn’t explain this command</span><button class="btn plain sm">Explain</button>`), allow(), { says: 'Build the site and run its tests' })}
   ${card('terminal', 'Run a command', command('npm test 2&gt;&amp;1 | tail -5') + listNote('npm test'), allowCommand('npm test'))}
-  ${card('terminal', 'Run a command', command('rm -rf target &amp;&amp; git push --force', ['Deletes files', 'Rewrites git history']), allow(), { tone: 'risk', says: 'Clean up and publish the branch' })}
+  ${card('terminal', 'Run a command', command('rm -rf target &amp;&amp; git push --force', ['Deletes files', 'Rewrites git history']), allow(), { tone: 'risk', explained: 'Deletes the folder “target”, then replaces the branch on the server with this one, including its history.', says: 'Clean up and publish the branch' })}
   ${card('terminal', 'Run a command', longCommand(ui, ['ssh build.example \'cd site', 'npm ci', 'npm run build', 'npm test', 'rm -r old-site\''], ['Deletes files', 'Runs on another computer: build.example']), allow(), { tone: 'risk', says: 'Build the site where it will run' })}
   ${card('shieldAlert', 'Run a command outside the sandbox', command('npm install'), allow(false), { tone: 'risk', says: 'The tests need the network' })}
   ${card('lock', 'Use sensitive memories in this chat', '', `${btn('Deny')}${btn('Allow in this chat', 'primary')}`, { sub: 'This covers sensitive memories and chats that contain them. This chat can use the web, so something from them could end up in a search or an address. Your answer holds for this chat.' })}

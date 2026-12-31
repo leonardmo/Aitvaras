@@ -1,5 +1,5 @@
 //! One connection per chat and server, which Aitvaras holds and every command
-//! goes through (D39). It ends with the user's yes, with the chat, and when it
+//! goes through (D42). It ends with the user's yes, with the chat, and when it
 //! hasn't been needed for a while.
 
 use std::collections::HashMap;

@@ -110,8 +110,9 @@ impl From<ChatMode> for Mode {
 }
 
 /// Whose message field a draft is in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(tag = "in", rename_all = "camelCase")]
 pub enum DraftPlace {
     Chat {
         id: String,
@@ -307,7 +308,7 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub newer_model: Option<NewerModel>,
-    /// The user's servers the chat may work on until they end it (D39). An
+    /// The user's servers the chat may work on until they end it (D42). An
     /// older peer sends none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]

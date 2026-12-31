@@ -4,6 +4,10 @@ expression: replies
 ---
 [
   {
+    "type": "inUse",
+    "inUse": true
+  },
+  {
     "type": "done"
   },
   {

@@ -9,6 +9,7 @@ import uniffi.aitvaras_viewmodels.AccessLine
 import uniffi.aitvaras_viewmodels.AccessAskLine
 import uniffi.aitvaras_viewmodels.AccessAskCard
 import app.aitvaras.android.ui.LineButton
+import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -50,10 +52,12 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.aitvaras.android.BuildConfig
 import app.aitvaras.android.R
+import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.StayConnected
 import app.aitvaras.android.device.Trust
 import app.aitvaras.android.session.AgentChoice
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.Explainers
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.chatAgent
 import app.aitvaras.android.session.Session
@@ -92,6 +96,7 @@ import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.pairing.AddDevicePage
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.AccessRow
+import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
@@ -123,6 +128,7 @@ fun SettingsScreen(session: Session, page: String?) {
 
 private const val CHATS = "chats"
 private const val DEVICE_NAME = "device.name"
+private const val NOTIFICATIONS = "device.notifications"
 private const val PERMISSIONS = "permissions"
 private const val PHONE = "phone"
 private const val SERVERS = "servers"
@@ -229,18 +235,37 @@ private fun RegistryPage(session: Session, title: String, pages: List<SettingsPa
     val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() } }.map { it.onPhone() }
     SubPage(title, back) {
         if (rows.isEmpty()) item(key = "empty") { EmptyState("Nothing to set here yet") }
-        registry(rows) { row, json -> session.set(row, json) }
+        registry(rows, explainers = session.devices.firstOrNull { it.takesChats }, thisPhone = true) { row, json -> session.set(row, json) }
         more()
     }
 }
 
-private fun LazyListScope.registry(rows: List<SettingRow>, enabled: Boolean = true, change: (SettingRow, String) -> Unit) {
+private fun LazyListScope.registry(rows: List<SettingRow>, enabled: Boolean = true, explainers: PairedDevice? = null, thisPhone: Boolean = false, change: (SettingRow, String) -> Unit) {
     for ((group, inside) in rows.groupBy { it.group }) item(key = "group $group") {
         Group(title = group) { for (row in inside) key(row.id) {
-            SettingControlRow(row, enabled) { json -> change(row, json) }
+            if (row.id == NOTIFICATIONS && thisPhone) NotificationsRefused()
+            val agent = Explainers.agent(row.id)
+            if (agent != null) Explainer(row, agent, Explainers.models(explainers, agent), enabled) { json -> change(row, json) }
+            else SettingControlRow(row, enabled) { json -> change(row, json) }
             if (row.id == Session.STAY_CONNECTED && SettingValues.bool(row.valueJson) == true) BatterySaving()
         } }
     }
+}
+
+/** Above the switch: Android itself keeps notifications back. It asks once at most, and never says so again. */
+@Composable
+internal fun NotificationsRefused() {
+    val context = LocalContext.current
+    var kept by remember { mutableStateOf(PhoneNotifier.keptBack(context)) }
+    LifecycleResumeEffect(Unit) {
+        kept = PhoneNotifier.keptBack(context)
+        onPauseOrDispose {}
+    }
+    kept?.let { (label, hint) -> ListRow(label, hint) {
+        LineButton("Open settings") {
+            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }
+    } }
 }
 
 /** Below "Stay connected": what helps on a phone that stops apps while it sleeps. Gone once it's allowed. */
@@ -254,6 +279,21 @@ private fun BatterySaving() {
     }
     if (!allowed) ListRow("Battery saving", "Some phones stop apps while they sleep. If news comes late, let Aitvaras go on.") {
         LineButton("Allow") { StayConnected.askUnrestricted(activity) }
+    }
+}
+
+/** Which model explains one agent's commands: off, on and the model in one list. */
+@Composable
+private fun Explainer(row: SettingRow, agent: ChatAgent, models: List<Pair<String, String>>, enabled: Boolean, change: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val value = SettingValues.string(row.valueJson).orEmpty()
+    val options = Explainers.options(agent, value, models)
+    ListRow(row.name, row.hint, onClick = if (enabled) ({ open = true }) else null) { Next(options.first { it.first == value }.second) }
+    if (open) Sheet(row.name, { open = false }) {
+        OptionList(options.map { (id, name) -> Option(id, name) }, value) {
+            open = false
+            if (it != value) change(SettingValues.quoted(it))
+        }
     }
 }
 

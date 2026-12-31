@@ -151,4 +151,15 @@ class RequestContentTest {
         assertEquals("Always allow this command", long.always)
         assertEquals(command, long.alwaysCommand)
     }
+
+    /** D31: a command with ports is a command, as the core says; a title alone makes none. */
+    @Test
+    fun aCommandWithPortsShowsAsACommand() {
+        val title = "Start a server with port 3000"
+        fun content(command: Boolean) = RequestContent.of(title, "", """{"command":"npm run dev","ports":[3000]}""", emptyList(), title = title, command = command)
+        assertEquals("npm run dev", content(true).command)
+        assertEquals(title, content(true).title)
+        assertEquals(null, content(false).command)
+        assertTrue(RequestContent.runsCommand("mcp__aitvaras__run_with_ports"))
+    }
 }

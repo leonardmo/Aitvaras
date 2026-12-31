@@ -56,13 +56,17 @@ import uniffi.aitvaras_viewmodels.ChatSearch
 import uniffi.aitvaras_viewmodels.ChatSignal
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.CliRow
+import uniffi.aitvaras_viewmodels.CommandStart
+import uniffi.aitvaras_viewmodels.CommandsListener
 import uniffi.aitvaras_viewmodels.CoreException
 import uniffi.aitvaras_viewmodels.DemoAction
 import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceListener
 import uniffi.aitvaras_viewmodels.DevicesListener
+import uniffi.aitvaras_viewmodels.DictationListener
 import uniffi.aitvaras_viewmodels.DraftPick
 import uniffi.aitvaras_viewmodels.DraftPlace
+import uniffi.aitvaras_viewmodels.ExplainTarget
 import uniffi.aitvaras_viewmodels.FfiConverterTypeAccessRow
 import uniffi.aitvaras_viewmodels.FfiConverterTypeActivityListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeActivitySearch
@@ -81,13 +85,17 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeChatSearch
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatSignal
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeCliRow
+import uniffi.aitvaras_viewmodels.FfiConverterTypeCommandStart
+import uniffi.aitvaras_viewmodels.FfiConverterTypeCommandsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeCoreError
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDemoAction
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDeviceKeyStore
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDeviceListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDevicesListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeDictationListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDraftPick
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDraftPlace
+import uniffi.aitvaras_viewmodels.FfiConverterTypeExplainTarget
 import uniffi.aitvaras_viewmodels.FfiConverterTypeFolderListing
 import uniffi.aitvaras_viewmodels.FfiConverterTypeGroupListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeHandoverChoice
@@ -127,6 +135,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeProposalToolChoice
 import uniffi.aitvaras_viewmodels.FfiConverterTypePullRequestDraft
 import uniffi.aitvaras_viewmodels.FfiConverterTypeQuestionAnswer
 import uniffi.aitvaras_viewmodels.FfiConverterTypeReturnedMessage
+import uniffi.aitvaras_viewmodels.FfiConverterTypeRunCommand
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSendTiming
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSettingsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSettingsSearchHit
@@ -134,10 +143,14 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeSignInCli
 import uniffi.aitvaras_viewmodels.FfiConverterTypeStreamChange
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSubchatSignal
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSubchatsListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeTerminalInput
+import uniffi.aitvaras_viewmodels.FfiConverterTypeTerminalListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTranscriptListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTurnAction
 import uniffi.aitvaras_viewmodels.FfiConverterTypeUpdateTo
 import uniffi.aitvaras_viewmodels.FfiConverterTypeUsageListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeWaitingPlace
+import uniffi.aitvaras_viewmodels.FfiConverterTypeWaitingView
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchInput
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWindowRequest
@@ -182,6 +195,7 @@ import uniffi.aitvaras_viewmodels.ProposalToolChoice
 import uniffi.aitvaras_viewmodels.PullRequestDraft
 import uniffi.aitvaras_viewmodels.QuestionAnswer
 import uniffi.aitvaras_viewmodels.ReturnedMessage
+import uniffi.aitvaras_viewmodels.RunCommand
 import uniffi.aitvaras_viewmodels.SendTiming
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsSearchHit
@@ -189,10 +203,14 @@ import uniffi.aitvaras_viewmodels.SignInCli
 import uniffi.aitvaras_viewmodels.StreamChange
 import uniffi.aitvaras_viewmodels.SubchatSignal
 import uniffi.aitvaras_viewmodels.SubchatsListener
+import uniffi.aitvaras_viewmodels.TerminalInput
+import uniffi.aitvaras_viewmodels.TerminalListener
 import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.UpdateTo
 import uniffi.aitvaras_viewmodels.UsageListener
+import uniffi.aitvaras_viewmodels.WaitingPlace
+import uniffi.aitvaras_viewmodels.WaitingView
 import uniffi.aitvaras_viewmodels.WebSearchInput
 import uniffi.aitvaras_viewmodels.WebSearchListener
 import uniffi.aitvaras_viewmodels.WindowRequest
@@ -216,13 +234,17 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatSearch
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatSignal
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferCliRow
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferCommandStart
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferCommandsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferCoreError
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDemoAction
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDeviceKeyStore
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDeviceListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDevicesListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDictationListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDraftPick
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDraftPlace
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferExplainTarget
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferFolderListing
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferGroupListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferHandoverChoice
@@ -262,6 +284,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProposalToolChoice
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPullRequestDraft
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferQuestionAnswer
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferReturnedMessage
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferRunCommand
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSendTiming
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSettingsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSettingsSearchHit
@@ -269,10 +292,14 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSignInCli
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferStreamChange
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSubchatSignal
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSubchatsListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTerminalInput
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTerminalListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTranscriptListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTurnAction
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUpdateTo
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUsageListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWaitingPlace
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWaitingView
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchInput
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWindowRequest
@@ -1130,6 +1157,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_questions(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_append_dictation(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_changes(
@@ -1137,6 +1166,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_begin_dictation(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_login(
     ): Int
@@ -1196,6 +1227,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_dictation(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_download_speech_model(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_drafts(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory(
@@ -1208,7 +1243,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_explain(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_finish_dictation(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_forget_command(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_interrupt_dictation(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model(
     ): Int
@@ -1254,6 +1297,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_paste_login_code(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_pause_speech_model(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_preview_move(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_project_cache_size(
@@ -1278,6 +1323,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_model_server(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_speech_model(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_web_search(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_agent(
@@ -1286,11 +1333,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_project(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_resize_command(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_dictation(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_sign_in_check(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_command(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo(
     ): Int
@@ -1303,6 +1356,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_settings(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_seed_demo(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_command_output(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message(
     ): Int
@@ -1378,6 +1433,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_command(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_waiting(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_activity(
@@ -1388,7 +1445,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_chats(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_command_output(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_commands(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_devices(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_dictation(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_group(
     ): Int
@@ -1416,13 +1479,19 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_waiting(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_time_to_notify(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_trash_memory(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_turn_action(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_type_into_command(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_unconfirm_model_server(
     ): Int
@@ -1437,6 +1506,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app_on_its_own(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_is_here(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_left(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_appupdatelistener_confirm(
     ): Int
@@ -1501,6 +1574,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_end_server(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_explain(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_hide_outdated_agent(
     ): Int
@@ -1602,6 +1677,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_transcript(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_waiting(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_turn_action(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_unconfirm_model_server(
@@ -1614,9 +1691,23 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_windowscreensubscription_set_window(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_answer(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_next(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_open(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_put_away(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_update(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_carddesk_view(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_constructor_aitvarascore_open(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_constructor_markdownstream_new(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_constructor_carddesk_new(
     ): Int
     external fun ffi_aitvaras_ffi_uniffi_contract_version(
     ): Int
@@ -1689,6 +1780,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_questions(`ptr`: Long,`chatId`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,`answers`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_append_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,`sound`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve(`ptr`: Long,`cardId`: RustBuffer.ByValue,`forProject`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_changes(`ptr`: Long,`cardId`: RustBuffer.ByValue,
@@ -1696,6 +1789,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_device(`ptr`: Long,`device`: RustBuffer.ByValue,`hasScreen`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(`ptr`: Long,`cardId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_begin_dictation(`ptr`: Long,`place`: RustBufferDraftPlace.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_cancel_login(`ptr`: Long,`login`: RustBuffer.ByValue,
     ): Long
@@ -1755,6 +1850,10 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_changes(`ptr`: Long,`chatId`: RustBuffer.ByValue,`paths`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_download_speech_model(`ptr`: Long,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_drafts(`ptr`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`input`: RustBufferMemoryEditInput.ByValue,
@@ -1767,7 +1866,15 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`listener`: Long,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_explain(`ptr`: Long,`target`: RustBufferExplainTarget.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_finish_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,`send`: Byte,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_forget_command(`ptr`: Long,`runId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_hide_outdated_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,`version`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_interrupt_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_keep_chat_model(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
@@ -1813,6 +1920,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_paste_login_code(`ptr`: Long,`login`: RustBuffer.ByValue,`code`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_pause_speech_model(`ptr`: Long,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_preview_move(`ptr`: Long,`chatId`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_project_cache_size(`ptr`: Long,`projectId`: RustBuffer.ByValue,
@@ -1837,6 +1946,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_speech_model(`ptr`: Long,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_web_search(`ptr`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_rename_agent(`ptr`: Long,`account`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
@@ -1845,11 +1956,17 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_rename_project(`ptr`: Long,`projectId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_resize_command(`ptr`: Long,`runId`: RustBuffer.ByValue,`columns`: Short,`rows`: Short,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_restore_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_sign_in_check(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_review_proposal_server(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`picks`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_run_command(`ptr`: Long,`click`: RustBufferRunCommand.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_run_demo(`ptr`: Long,`action`: RustBufferDemoAction.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1862,6 +1979,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_search_settings(`ptr`: Long,`query`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_seed_demo(`ptr`: Long,`entries`: Int,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_send_command_output(`ptr`: Long,`runId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message(`ptr`: Long,`chatId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,
     ): Long
@@ -1937,6 +2056,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_command(`ptr`: Long,`runId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_waiting(`ptr`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_activity(`ptr`: Long,`window`: RustBufferWindowRequest.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
@@ -1947,7 +2068,13 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_chats(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_command_output(`ptr`: Long,`runId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_commands(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_devices(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_dictation(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_group(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -1975,14 +2102,20 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_usage(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_waiting(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_web_search(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_suggests_worktree(`ptr`: Long,`projectId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_time_to_notify(`ptr`: Long,`owner`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_trash_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_turn_action(`ptr`: Long,`chatId`: RustBuffer.ByValue,`action`: RustBufferTurnAction.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_type_into_command(`ptr`: Long,`runId`: RustBuffer.ByValue,`input`: RustBufferTerminalInput.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_unconfirm_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_undo_memory_change(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`changeId`: RustBuffer.ByValue,
@@ -1997,6 +2130,10 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app_on_its_own(`ptr`: Long,`app`: RustBuffer.ByValue,`running`: RustBuffer.ByValue,`offered`: RustBuffer.ByValue,`installer`: Long,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_user_is_here(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_user_left(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_aitvaras_ffi_fn_clone_appupdatelistener(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_free_appupdatelistener(`handle`: Long,uniffi_out_err: Pointer, 
@@ -2099,6 +2236,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_enter_server_key(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`keys`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_explain(`ptr`: Long,`target`: RustBufferExplainTarget.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_hide_outdated_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,`version`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_id(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -2199,6 +2338,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_transcript(`ptr`: Long,`chatId`: RustBuffer.ByValue,`window`: RustBufferWindowRequest.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_waiting(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_turn_action(`ptr`: Long,`chatId`: RustBuffer.ByValue,`action`: RustBufferTurnAction.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_unconfirm_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
@@ -2219,6 +2360,24 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_windowscreensubscription_set_window(`ptr`: Long,`window`: RustBufferWindowRequest.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_aitvaras_ffi_fn_clone_carddesk(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_free_carddesk(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_aitvaras_ffi_fn_constructor_carddesk_new(uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_answer(`ptr`: Long,`turn`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_next(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferWaitingView.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_open(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferWaitingView.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_put_away(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferWaitingView.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_update(`ptr`: Long,`places`: RustBuffer.ByValue,`openChat`: RustBuffer.ByValue,`devices`: Int,uniffi_out_err: Pointer, 
+    ): RustBufferWaitingView.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_view(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferWaitingView.ByValue
     external fun uniffi_aitvaras_ffi_fn_func_database_needs_update(`dbPath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_aitvaras_ffi_fn_func_folded_status(`parent`: RustBufferChatSignal.ByValue,`subchats`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -2406,6 +2565,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_questions() and 0xFFFF) != 52298) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_append_dictation() and 0xFFFF) != 35484) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() and 0xFFFF) != 38055) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2416,6 +2578,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair() and 0xFFFF) != 22162) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_begin_dictation() and 0xFFFF) != 33250) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_login() and 0xFFFF) != 7982) {
@@ -2505,6 +2670,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes() and 0xFFFF) != 12080) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_dictation() and 0xFFFF) != 34740) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_download_speech_model() and 0xFFFF) != 35211) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_drafts() and 0xFFFF) != 17094) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2523,7 +2694,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() and 0xFFFF) != 26714) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_explain() and 0xFFFF) != 16506) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_finish_dictation() and 0xFFFF) != 29595) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_forget_command() and 0xFFFF) != 5504) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent() and 0xFFFF) != 35833) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_interrupt_dictation() and 0xFFFF) != 34730) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model() and 0xFFFF) != 52695) {
@@ -2592,6 +2775,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_paste_login_code() and 0xFFFF) != 20991) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_pause_speech_model() and 0xFFFF) != 51080) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_preview_move() and 0xFFFF) != 16091) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2628,6 +2814,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_model_server() and 0xFFFF) != 39982) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_speech_model() and 0xFFFF) != 42393) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_web_search() and 0xFFFF) != 13486) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2640,13 +2829,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_project() and 0xFFFF) != 47280) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_resize_command() and 0xFFFF) != 56809) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory() and 0xFFFF) != 6260) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_dictation() and 0xFFFF) != 9698) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_sign_in_check() and 0xFFFF) != 60620) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server() and 0xFFFF) != 11933) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_command() and 0xFFFF) != 63622) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo() and 0xFFFF) != 60587) {
@@ -2665,6 +2863,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_seed_demo() and 0xFFFF) != 54520) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_command_output() and 0xFFFF) != 61778) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message() and 0xFFFF) != 5336) {
@@ -2778,6 +2979,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() and 0xFFFF) != 7808) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_command() and 0xFFFF) != 63884) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_waiting() and 0xFFFF) != 63774) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2793,7 +2997,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_chats() and 0xFFFF) != 28959) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_command_output() and 0xFFFF) != 4039) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_commands() and 0xFFFF) != 46594) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_devices() and 0xFFFF) != 46758) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_dictation() and 0xFFFF) != 52169) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_group() and 0xFFFF) != 9130) {
@@ -2802,7 +3015,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_servers() and 0xFFFF) != 3252) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_sign_ins() and 0xFFFF) != 38705) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_sign_ins() and 0xFFFF) != 33980) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_memories() and 0xFFFF) != 36026) {
@@ -2835,16 +3048,25 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage() and 0xFFFF) != 22686) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_waiting() and 0xFFFF) != 47483) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search() and 0xFFFF) != 41370) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree() and 0xFFFF) != 52355) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_time_to_notify() and 0xFFFF) != 53569) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_trash_memory() and 0xFFFF) != 44452) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_turn_action() and 0xFFFF) != 14843) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_type_into_command() and 0xFFFF) != 54654) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_unconfirm_model_server() and 0xFFFF) != 22586) {
@@ -2866,6 +3088,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app_on_its_own() and 0xFFFF) != 45636) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_is_here() and 0xFFFF) != 36334) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_left() and 0xFFFF) != 38692) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_appupdatelistener_confirm() and 0xFFFF) != 5295) {
@@ -2962,6 +3190,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() and 0xFFFF) != 26702) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_explain() and 0xFFFF) != 31571) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_hide_outdated_agent() and 0xFFFF) != 38285) {
@@ -3114,6 +3345,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_transcript() and 0xFFFF) != 48962) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_waiting() and 0xFFFF) != 23607) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_turn_action() and 0xFFFF) != 7099) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3132,10 +3366,31 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_windowscreensubscription_set_window() and 0xFFFF) != 30568) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_answer() and 0xFFFF) != 54329) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_next() and 0xFFFF) != 23056) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_open() and 0xFFFF) != 49176) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_put_away() and 0xFFFF) != 20352) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_update() and 0xFFFF) != 64916) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_view() and 0xFFFF) != 1704) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_constructor_aitvarascore_open() and 0xFFFF) != 19261) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_constructor_markdownstream_new() and 0xFFFF) != 1125) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_constructor_carddesk_new() and 0xFFFF) != 65039) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -4037,6 +4292,13 @@ public interface AitvarasCoreInterface {
     
     suspend fun `answerQuestions`(`chatId`: kotlin.String, `request`: kotlin.String, `answers`: List<QuestionAnswer>)
     
+    /**
+     * Adds sound: 16-bit little-endian samples, one channel, 16,000 a
+     * second. False once the longest recording is reached. Writes to a
+     * file; call it off the main thread.
+     */
+    fun `appendDictation`(`id`: kotlin.String, `sound`: kotlin.ByteArray): kotlin.Boolean
+    
     suspend fun `approve`(`cardId`: kotlin.String, `forProject`: kotlin.Boolean)
     
     /**
@@ -4055,6 +4317,11 @@ public interface AitvarasCoreInterface {
      * "Allow once" (`for_project` false) or "Always allow in this project".
      */
     suspend fun `approvePair`(`cardId`: kotlin.String)
+    
+    /**
+     * Starts a recording for the message at `place`; its ID.
+     */
+    suspend fun `beginDictation`(`place`: DraftPlace): kotlin.String
     
     suspend fun `cancelLogin`(`login`: kotlin.String)
     
@@ -4186,6 +4453,18 @@ public interface AitvarasCoreInterface {
     suspend fun `discardChanges`(`chatId`: kotlin.String, `paths`: List<kotlin.String>)
     
     /**
+     * Deletes a recording: the user doesn't want it, or its text is where
+     * it belongs.
+     */
+    suspend fun `discardDictation`(`id`: kotlin.String)
+    
+    /**
+     * Starts the speech model's download, or goes on with it. The user has
+     * seen its size and confirmed.
+     */
+    suspend fun `downloadSpeechModel`()
+    
+    /**
      * Every message not sent yet on this device: one per chat, wherever it
      * runs, and one per project for a new chat.
      */
@@ -4214,9 +4493,31 @@ public interface AitvarasCoreInterface {
     suspend fun `eraseMemory`(`memoryId`: kotlin.String, `listener`: MemoryEraseListener): kotlin.Boolean
     
     /**
+     * What a command on this device does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+    suspend fun `explain`(`target`: ExplainTarget): kotlin.String?
+    
+    /**
+     * The user stopped speaking; with `send` the text is to be sent.
+     */
+    suspend fun `finishDictation`(`id`: kotlin.String, `send`: kotlin.Boolean)
+    
+    /**
+     * Forgets a command that ended: its panel closed.
+     */
+    fun `forgetCommand`(`runId`: kotlin.String)
+    
+    /**
      * Hides that on this device for this version of the CLI.
      */
     suspend fun `hideOutdatedAgent`(`agent`: ChatAgent, `version`: kotlin.String)
+    
+    /**
+     * Something else took the microphone; what was said is kept.
+     */
+    suspend fun `interruptDictation`(`id`: kotlin.String)
     
     /**
      * Keeps the chat on its model's version: the newer one is no longer
@@ -4329,6 +4630,8 @@ public interface AitvarasCoreInterface {
     
     suspend fun `pasteLoginCode`(`login`: kotlin.String, `code`: kotlin.String)
     
+    suspend fun `pauseSpeechModel`()
+    
     /**
      * What moving a chat of this device to `device` would do.
      */
@@ -4380,6 +4683,8 @@ public interface AitvarasCoreInterface {
     
     suspend fun `removeModelServer`(`serverId`: kotlin.String)
     
+    suspend fun `removeSpeechModel`()
+    
     suspend fun `removeWebSearch`()
     
     suspend fun `renameAgent`(`account`: kotlin.String, `name`: kotlin.String)
@@ -4389,9 +4694,16 @@ public interface AitvarasCoreInterface {
     suspend fun `renameProject`(`projectId`: kotlin.String, `name`: kotlin.String)
     
     /**
+     * The terminal's new size in characters.
+     */
+    fun `resizeCommand`(`runId`: kotlin.String, `columns`: kotlin.UShort, `rows`: kotlin.UShort)
+    
+    /**
      * Brings a trashed or archived memory back into use.
      */
     suspend fun `restoreMemory`(`memoryId`: kotlin.String)
+    
+    suspend fun `retryDictation`(`id`: kotlin.String)
     
     /**
      * Asks the agents' CLIs again after a check that couldn't tell.
@@ -4399,6 +4711,12 @@ public interface AitvarasCoreInterface {
     fun `retrySignInCheck`()
     
     suspend fun `reviewProposalServer`(`proposal`: kotlin.String, `server`: kotlin.String, `picks`: List<ProposalToolChoice>?)
+    
+    /**
+     * Starts a command an agent suggested, after the user's click (D39).
+     * Only for chats on this device.
+     */
+    suspend fun `runCommand`(`click`: RunCommand): CommandStart
     
     /**
      * Starts a demo tool call; returns its invocation ID.
@@ -4424,6 +4742,11 @@ public interface AitvarasCoreInterface {
      * Adds `entries` logged demo calls, for trying long lists.
      */
     suspend fun `seedDemo`(`entries`: kotlin.UInt)
+    
+    /**
+     * Sends a command's output to its chat. Only the user's click does.
+     */
+    suspend fun `sendCommandOutput`(`runId`: kotlin.String)
     
     suspend fun `sendMessage`(`chatId`: kotlin.String, `text`: kotlin.String)
     
@@ -4608,6 +4931,8 @@ public interface AitvarasCoreInterface {
     
     suspend fun `stopChat`(`chatId`: kotlin.String)
     
+    suspend fun `stopCommand`(`runId`: kotlin.String)
+    
     /**
      * Stop Waiting: forgets the devices this one paired with, here only,
      * and stops waiting for the user's OK. Refused unless it waits.
@@ -4629,9 +4954,24 @@ public interface AitvarasCoreInterface {
     fun `subscribeChats`(`listener`: ChatsListener): ScreenSubscription
     
     /**
+     * One command's output.
+     */
+    fun `subscribeCommandOutput`(`runId`: kotlin.String, `listener`: TerminalListener): ScreenSubscription
+    
+    /**
+     * The commands the user runs on this device.
+     */
+    fun `subscribeCommands`(`listener`: CommandsListener): ScreenSubscription
+    
+    /**
      * The paired devices and how they're reached.
      */
     fun `subscribeDevices`(`listener`: DevicesListener): ScreenSubscription
+    
+    /**
+     * The browser sign-ins to MCP servers on this device.
+     */
+    fun `subscribeDictation`(`listener`: DictationListener): ScreenSubscription
     
     /**
      * Whether this device belongs to the user's others or waits, and which
@@ -4644,9 +4984,6 @@ public interface AitvarasCoreInterface {
      */
     fun `subscribeMcpServers`(`listener`: McpServersListener): ScreenSubscription
     
-    /**
-     * The browser sign-ins to MCP servers on this device.
-     */
     fun `subscribeMcpSignIns`(`listener`: McpSignInsListener): ScreenSubscription
     
     /**
@@ -4698,6 +5035,11 @@ public interface AitvarasCoreInterface {
     fun `subscribeUsage`(`listener`: UsageListener): ScreenSubscription
     
     /**
+     * This device's chats with a card for the user, for [`CardDesk`].
+     */
+    fun `subscribeWaiting`(`listener`: SubchatsListener): ScreenSubscription
+    
+    /**
      * The search service chats on local models use on this device.
      */
     fun `subscribeWebSearch`(`listener`: WebSearchListener): ScreenSubscription
@@ -4707,12 +5049,26 @@ public interface AitvarasCoreInterface {
      */
     suspend fun `suggestsWorktree`(`projectId`: kotlin.String): kotlin.Boolean
     
+    /**
+     * Returns once this device should notify about a chat on the device
+     * `owner` (D41): at once, or when the user leaves the device where they
+     * are active, or after two minutes. Cancel it once the matter is
+     * settled. False when the core closed.
+     */
+    suspend fun `timeToNotify`(`owner`: kotlin.String?): kotlin.Boolean
+    
     suspend fun `trashMemory`(`memoryId`: kotlin.String)
     
     /**
      * Queue, Continue, Retry and the usage-limit options (chat.md).
      */
     suspend fun `turnAction`(`chatId`: kotlin.String, `action`: TurnAction)
+    
+    /**
+     * Types into a running command, in the order of the calls. It goes
+     * nowhere else.
+     */
+    fun `typeIntoCommand`(`runId`: kotlin.String, `input`: TerminalInput)
     
     /**
      * Takes the user's word for a server back.
@@ -4751,6 +5107,17 @@ public interface AitvarasCoreInterface {
      * its own" on. Whether installing started.
      */
     suspend fun `updateAppOnItsOwn`(`app`: kotlin.String, `running`: kotlin.String, `offered`: kotlin.String, `installer`: AppInstaller): kotlin.Boolean
+    
+    /**
+     * The user did something in the app while it was in front (D41). Cheap;
+     * a call every few seconds is enough.
+     */
+    fun `userIsHere`()
+    
+    /**
+     * The app isn't in front any more, or the screen went dark.
+     */
+    fun `userLeft`()
     
     companion object
 }
@@ -5257,6 +5624,27 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     }
 
     
+    /**
+     * Adds sound: 16-bit little-endian samples, one channel, 16,000 a
+     * second. False once the longest recording is reached. Writes to a
+     * file; call it off the main thread.
+     */
+    @Throws(CoreException::class)override fun `appendDictation`(`id`: kotlin.String, `sound`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_append_dictation(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterByteArray.lower(`sound`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `approve`(`cardId`: kotlin.String, `forProject`: kotlin.Boolean) {
@@ -5355,6 +5743,31 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Starts a recording for the message at `place`; its ID.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `beginDictation`(`place`: DraftPlace) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_begin_dictation(
+                uniffiHandle,
+                
+        FfiConverterTypeDraftPlace.lower(`place`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -6066,6 +6479,59 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Deletes a recording: the user doesn't want it, or its text is where
+     * it belongs.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `discardDictation`(`id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_dictation(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Starts the speech model's download, or goes on with it. The user has
+     * seen its size and confirmed.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `downloadSpeechModel`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_download_speech_model(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Every message not sent yet on this device: one per chat, wherever it
      * runs, and one per project for a new chat.
      */
@@ -6222,6 +6688,77 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * What a command on this device does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `explain`(`target`: ExplainTarget) : kotlin.String? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_explain(
+                uniffiHandle,
+                
+        FfiConverterTypeExplainTarget.lower(`target`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The user stopped speaking; with `send` the text is to be sent.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `finishDictation`(`id`: kotlin.String, `send`: kotlin.Boolean) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_finish_dictation(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+        FfiConverterBoolean.lower(`send`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Forgets a command that ended: its panel closed.
+     */
+    @Throws(CoreException::class)override fun `forgetCommand`(`runId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_forget_command(
+        it,
+        
+        FfiConverterString.lower(`runId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Hides that on this device for this version of the CLI.
      */
     @Throws(CoreException::class)
@@ -6234,6 +6771,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 
         FfiConverterTypeChatAgent.lower(`agent`),
         FfiConverterString.lower(`version`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Something else took the microphone; what was said is kept.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `interruptDictation`(`id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_interrupt_dictation(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -6801,6 +7364,28 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     }
 
     
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `pauseSpeechModel`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_pause_speech_model(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     /**
      * What moving a chat of this device to `device` would do.
      */
@@ -7104,6 +7689,28 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `removeSpeechModel`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_speech_model(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `removeWebSearch`() {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -7197,6 +7804,25 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * The terminal's new size in characters.
+     */
+    @Throws(CoreException::class)override fun `resizeCommand`(`runId`: kotlin.String, `columns`: kotlin.UShort, `rows`: kotlin.UShort)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_resize_command(
+        it,
+        
+        FfiConverterString.lower(`runId`),
+        FfiConverterUShort.lower(`columns`),
+        FfiConverterUShort.lower(`rows`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Brings a trashed or archived memory back into use.
      */
     @Throws(CoreException::class)
@@ -7208,6 +7834,29 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 uniffiHandle,
                 
         FfiConverterString.lower(`memoryId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `retryDictation`(`id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_dictation(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -7256,6 +7905,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Starts a command an agent suggested, after the user's click (D39).
+     * Only for chats on this device.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `runCommand`(`click`: RunCommand) : CommandStart {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_run_command(
+                uniffiHandle,
+                
+        FfiConverterTypeRunCommand.lower(`click`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation).let { RustBufferCommandStart.create(it.capacity.toULong(), it.len.toULong(), it.data) } },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeCommandStart.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -7385,6 +8060,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 uniffiHandle,
                 
         FfiConverterUInt.lower(`entries`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Sends a command's output to its chat. Only the user's click does.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendCommandOutput`(`runId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_send_command_output(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`runId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -8391,6 +9092,29 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     }
 
     
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `stopCommand`(`runId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_command(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`runId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     /**
      * Stop Waiting: forgets the devices this one paired with, here only,
      * and stops waiting for the user's OK. Refused unless it waits.
@@ -8481,6 +9205,42 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * One command's output.
+     */
+    @Throws(CoreException::class)override fun `subscribeCommandOutput`(`runId`: kotlin.String, `listener`: TerminalListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_command_output(
+        it,
+        
+        FfiConverterString.lower(`runId`),
+        FfiConverterTypeTerminalListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The commands the user runs on this device.
+     */override fun `subscribeCommands`(`listener`: CommandsListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_commands(
+        it,
+        
+        FfiConverterTypeCommandsListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * The paired devices and how they're reached.
      */override fun `subscribeDevices`(`listener`: DevicesListener): ScreenSubscription {
             return FfiConverterTypeScreenSubscription.lift(
@@ -8490,6 +9250,23 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         it,
         
         FfiConverterTypeDevicesListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The browser sign-ins to MCP servers on this device.
+     */override fun `subscribeDictation`(`listener`: DictationListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_dictation(
+        it,
+        
+        FfiConverterTypeDictationListener.lower(`listener`),_status)
 }
     }
     )
@@ -8531,10 +9308,7 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     }
     
 
-    
-    /**
-     * The browser sign-ins to MCP servers on this device.
-     */override fun `subscribeMcpSignIns`(`listener`: McpSignInsListener): ScreenSubscription {
+    override fun `subscribeMcpSignIns`(`listener`: McpSignInsListener): ScreenSubscription {
             return FfiConverterTypeScreenSubscription.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -8729,6 +9503,23 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * This device's chats with a card for the user, for [`CardDesk`].
+     */override fun `subscribeWaiting`(`listener`: SubchatsListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_waiting(
+        it,
+        
+        FfiConverterTypeSubchatsListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * The search service chats on local models use on this device.
      */override fun `subscribeWebSearch`(`listener`: WebSearchListener): ScreenSubscription {
             return FfiConverterTypeScreenSubscription.lift(
@@ -8766,6 +9557,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         { FfiConverterBoolean.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Returns once this device should notify about a chat on the device
+     * `owner` (D41): at once, or when the user leaves the device where they
+     * are active, or after two minutes. Cancel it once the matter is
+     * settled. False when the core closed.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `timeToNotify`(`owner`: kotlin.String?) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_time_to_notify(
+                uniffiHandle,
+                
+        FfiConverterOptionalString.lower(`owner`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
     )
     }
 
@@ -8818,6 +9636,25 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         CoreExceptionExternalErrorHandler,
     )
     }
+
+    
+    /**
+     * Types into a running command, in the order of the calls. It goes
+     * nowhere else.
+     */
+    @Throws(CoreException::class)override fun `typeIntoCommand`(`runId`: kotlin.String, `input`: TerminalInput)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_type_into_command(
+        it,
+        
+        FfiConverterString.lower(`runId`),
+        FfiConverterTypeTerminalInput.lower(`input`),_status)
+}
+    }
+    
+    
 
     
     /**
@@ -9010,6 +9847,37 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         CoreExceptionExternalErrorHandler,
     )
     }
+
+    
+    /**
+     * The user did something in the app while it was in front (D41). Cheap;
+     * a call every few seconds is enough.
+     */override fun `userIsHere`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_user_is_here(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The app isn't in front any more, or the screen went dark.
+     */override fun `userLeft`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_user_left(
+        it,
+        _status)
+}
+    }
+    
+    
 
     
 
@@ -9385,6 +10253,385 @@ public object FfiConverterTypeAppUpdateListener: FfiConverter<AppUpdateListener,
     override fun allocationSize(value: AppUpdateListener) = 8UL
 
     override fun write(value: AppUpdateListener, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Which card is on top and which answers count. See
+ * `aitvaras_viewmodels::waiting`. Every call returns what to draw now.
+ */
+public interface CardDeskInterface {
+    
+    /**
+     * Whether an answer to the card shown as `turn` counts. Ask right
+     * before sending it, and send nothing on a no.
+     */
+    fun `answer`(`turn`: kotlin.ULong): kotlin.Boolean
+    
+    fun `next`(): WaitingView
+    
+    fun `open`(): WaitingView
+    
+    /**
+     * Puts the cards away. Nothing is answered.
+     */
+    fun `putAway`(): WaitingView
+    
+    /**
+     * What the devices have now, and the chat the user looks at (`None` in
+     * a new one). `devices`: how many devices wait to join or ask to use
+     * another one, where the user can say yes here.
+     */
+    fun `update`(`places`: List<WaitingPlace>, `openChat`: kotlin.String?, `devices`: kotlin.UInt): WaitingView
+    
+    fun `view`(): WaitingView
+    
+    companion object
+}
+
+/**
+ * Which card is on top and which answers count. See
+ * `aitvaras_viewmodels::waiting`. Every call returns what to draw now.
+ */
+open class CardDesk: Disposable, AutoCloseable, CardDeskInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+    constructor() :
+        this(UniffiWithHandle, 
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_constructor_carddesk_new(
+    
+        _status)
+}
+    )
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_aitvaras_ffi_fn_free_carddesk(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_clone_carddesk(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * Whether an answer to the card shown as `turn` counts. Ask right
+     * before sending it, and send nothing on a no.
+     */override fun `answer`(`turn`: kotlin.ULong): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_answer(
+        it,
+        
+        FfiConverterULong.lower(`turn`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `next`(): WaitingView {
+            return FfiConverterTypeWaitingView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_next(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `open`(): WaitingView {
+            return FfiConverterTypeWaitingView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_open(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Puts the cards away. Nothing is answered.
+     */override fun `putAway`(): WaitingView {
+            return FfiConverterTypeWaitingView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_put_away(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * What the devices have now, and the chat the user looks at (`None` in
+     * a new one). `devices`: how many devices wait to join or ask to use
+     * another one, where the user can say yes here.
+     */override fun `update`(`places`: List<WaitingPlace>, `openChat`: kotlin.String?, `devices`: kotlin.UInt): WaitingView {
+            return FfiConverterTypeWaitingView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_update(
+        it,
+        
+        FfiConverterSequenceTypeWaitingPlace.lower(`places`),
+        FfiConverterOptionalString.lower(`openChat`),
+        FfiConverterUInt.lower(`devices`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `view`(): WaitingView {
+            return FfiConverterTypeWaitingView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_carddesk_view(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCardDesk: FfiConverter<CardDesk, Long> {
+    override fun lower(value: CardDesk): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): CardDesk {
+        return CardDesk(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): CardDesk {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: CardDesk) = 8UL
+
+    override fun write(value: CardDesk, buf: ByteBuffer) {
         buf.putLong(lower(value))
     }
 }
@@ -11148,6 +12395,13 @@ public interface RemoteCoreInterface {
     suspend fun `enterServerKey`(`proposal`: kotlin.String, `server`: kotlin.String, `keys`: List<ProposalCredential>)
     
     /**
+     * What a command there does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+    suspend fun `explain`(`target`: ExplainTarget): kotlin.String?
+    
+    /**
      * Hides that on this device for this version of the CLI.
      */
     suspend fun `hideOutdatedAgent`(`agent`: ChatAgent, `version`: kotlin.String)
@@ -11341,6 +12595,11 @@ public interface RemoteCoreInterface {
     fun `subscribeSubchats`(`parentId`: kotlin.String, `listener`: SubchatsListener): ScreenSubscription
     
     fun `subscribeTranscript`(`chatId`: kotlin.String, `window`: WindowRequest, `listener`: TranscriptListener): WindowScreenSubscription
+    
+    /**
+     * The device's chats with a card for the user, for [`CardDesk`].
+     */
+    fun `subscribeWaiting`(`listener`: SubchatsListener): ScreenSubscription
     
     /**
      * Queue, Continue, Retry and the usage-limit options, on that device.
@@ -12097,6 +13356,33 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * What a command there does, in one sentence from a small model of
+     * its chat's agent (D30). `None`: the user has that off. Information
+     * only; an error just leaves the command without one.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `explain`(`target`: ExplainTarget) : kotlin.String? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_explain(
+                uniffiHandle,
+                
+        FfiConverterTypeExplainTarget.lower(`target`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalString.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -13321,6 +14607,23 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
 
     
     /**
+     * The device's chats with a card for the user, for [`CardDesk`].
+     */override fun `subscribeWaiting`(`listener`: SubchatsListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_waiting(
+        it,
+        
+        FfiConverterTypeSubchatsListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Queue, Continue, Retry and the usage-limit options, on that device.
      */
     @Throws(CoreException::class)
@@ -14045,6 +15348,12 @@ data class CoreOptions (
      * profiles and tests: chats then say that agents are turned off.
      */
     var `agentsEnabled`: kotlin.Boolean
+    , 
+    /**
+     * The speech engine's program, on Android with the app's native
+     * libraries. Next to the app's own executable when `None`.
+     */
+    var `speechEngine`: kotlin.String? = null 
     
 ){
     
@@ -14064,19 +15373,22 @@ public object FfiConverterTypeCoreOptions: FfiConverterRustBuffer<CoreOptions> {
             FfiConverterString.read(buf),
             FfiConverterOptionalUInt.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
     override fun allocationSize(value: CoreOptions) = (
             FfiConverterString.allocationSize(value.`dbPath`) +
             FfiConverterOptionalUInt.allocationSize(value.`frameMs`) +
-            FfiConverterBoolean.allocationSize(value.`agentsEnabled`)
+            FfiConverterBoolean.allocationSize(value.`agentsEnabled`) +
+            FfiConverterOptionalString.allocationSize(value.`speechEngine`)
     )
 
     override fun write(value: CoreOptions, buf: ByteBuffer) {
             FfiConverterString.write(value.`dbPath`, buf)
             FfiConverterOptionalUInt.write(value.`frameMs`, buf)
             FfiConverterBoolean.write(value.`agentsEnabled`, buf)
+            FfiConverterOptionalString.write(value.`speechEngine`, buf)
     }
 }
 
@@ -14897,6 +16209,48 @@ public object FfiConverterSequenceTypeSubchatSignal: FfiConverterRustBuffer<List
 
 
 
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeWaitingPlace: FfiConverterRustBuffer<List<WaitingPlace>> {
+    override fun read(buf: ByteBuffer): List<WaitingPlace> {
+        val len = buf.getInt()
+        return List<WaitingPlace>(len) {
+            FfiConverterTypeWaitingPlace.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<WaitingPlace>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeWaitingPlace.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<WaitingPlace>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeWaitingPlace.write(it, buf)
+        }
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -15047,6 +16401,8 @@ object CoreExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<Core
 
 
 
+
+
 object OpenExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<OpenException> {
     override fun lift(error_buf: RustBuffer.ByValue): OpenException =
         uniffi.aitvaras_viewmodels.OpenException.ErrorHandler.lift(
@@ -15057,6 +16413,8 @@ object OpenExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<Open
             }
         )
 }
+
+
 
 
 

@@ -23,6 +23,19 @@ expression: messages
     }
   },
   {
+    "type": "subscribe",
+    "sub": 3,
+    "screen": {
+      "type": "waiting"
+    }
+  },
+  {
+    "type": "someoneThere"
+  },
+  {
+    "type": "userThere"
+  },
+  {
     "type": "setWindow",
     "sub": 1,
     "window": {

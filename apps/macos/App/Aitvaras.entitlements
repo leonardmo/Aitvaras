@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Every build but the self-signed release (SelfSigned.entitlements, which has
+  this too). With the hardened runtime macOS gives no microphone without it,
+  so dictation needs it; macOS still asks the user first. It turns no
+  protection off, and nothing that does may be added here
+  (make rules, scripts/mac-sign-check.sh).
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+</dict>
+</plist>

@@ -425,6 +425,68 @@ async fn wait_on(rx: &mut mpsc::UnboundedReceiver<()>, mut done: impl FnMut() ->
     }
 }
 
+/// The server finds the picture, but the Mac can't open the server's files:
+/// it says where the picture is, and names no path of another device (#490).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_picture_of_a_chat_elsewhere_says_where_it_is() {
+    use aitvaras_viewmodels::TranscriptItem;
+    use aitvaras_viewmodels::markdown::{ImageSource, MdBlockKind};
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x03\0\0\0\x02".to_vec();
+    png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    std::fs::write(folder.path().join("a.png"), png).unwrap();
+    let path = folder.path().to_string_lossy().into_owned();
+    server
+        .core
+        .set_project_folder(&general(), Some(path))
+        .await
+        .unwrap();
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    let over_mesh = TranscriptMirror::new();
+    let _remote = remote.subscribe_transcript(&chat, TAIL, over_mesh.clone());
+    agent.emit(message("m1", "![a](a.png)\n\n![b](b.png)\n\n`a.png`"));
+    let answer = || {
+        over_mesh
+            .window()
+            .rows
+            .iter()
+            .find_map(|row| match &row.item {
+                TranscriptItem::Assistant { answer, .. } => Some(answer.clone()),
+                _ => None,
+            })
+    };
+    over_mesh.deliveries.until(|| answer().is_some()).await;
+    let answer = answer().unwrap();
+    let notes: Vec<_> = answer
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.kind {
+            MdBlockKind::Image {
+                source: ImageSource::Unavailable { note, .. },
+                ..
+            } => Some(note.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "is on the device that runs this chat",
+            "isn't in this chat's folder"
+        ]
+    );
+    assert!(matches!(
+        &answer.blocks[2].kind,
+        MdBlockKind::Paragraph { spans } if spans[0].file.is_none()
+    ));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_servers_chats_show_on_the_mac_like_local_ones() {
     let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
@@ -864,6 +926,36 @@ async fn approvals_on_the_server_are_answered_from_the_mac() {
         remote.approve(&card, false).await,
         Err(CoreError::AlreadyDecided { .. })
     ));
+}
+
+/// The other device says which command it means, never a text to explain
+/// (D30): what isn't a command there gets no explanation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_device_explains_only_the_commands_it_has() {
+    use aitvaras_viewmodels::ExplainTarget;
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let cards = ApprovalsMirror::new();
+    let _sub = remote.subscribe_approvals(cards.clone());
+    server
+        .core
+        .run_demo(aitvaras_viewmodels::DemoAction::WriteNote, None)
+        .unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    let card = cards.cards()[0].id.clone();
+    for target in [
+        ExplainTarget::Card { card },
+        ExplainTarget::Card { card: "x".into() },
+        ExplainTarget::Activity { seq: 1 },
+        ExplainTarget::Activity { seq: 999_999 },
+    ] {
+        let answer = remote.explain(&target).await;
+        assert!(
+            matches!(&answer, Err(e) if !matches!(e, CoreError::Unreachable { .. })),
+            "{target:?}: {answer:?}"
+        );
+    }
+    assert_eq!(cards.cards().len(), 1, "the card still waits");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -5181,11 +5273,12 @@ async fn looking_for_devices_brings_the_news_of_a_connection_that_died() {
     .await;
 }
 
-/// From another device a message goes into the running turn like one typed
-/// here; "Send after this turn" waits, also when it was kept offline.
+/// From another device a message waits for the turn's end like one typed
+/// here, and "Send in between" gives it to the agent. Also when it was kept
+/// offline.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_message_from_another_device_goes_into_the_running_turn() {
-    use aitvaras_viewmodels::{SendTiming, TranscriptItem};
+async fn a_message_from_another_device_waits_and_goes_in_between() {
+    use aitvaras_viewmodels::{TranscriptItem, TurnAction};
 
     let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
@@ -5200,16 +5293,18 @@ async fn a_message_from_another_device_goes_into_the_running_turn() {
     eventually("the first message", || agent.sent().len() == 1).await;
     let mirror = TranscriptMirror::new();
     let _sub = remote.subscribe_transcript(&chat, TAIL, mirror.clone());
+    remote.send_message(&chat, "later").await.unwrap();
+    remote.send_message(&chat, "now").await.unwrap();
+    let queue = || mirror.window().live.unwrap().queue;
     mirror
         .deliveries
-        .until(|| mirror.window().live.is_some_and(|l| l.takes_messages))
+        .until(|| mirror.window().live.is_some() && queue().len() == 2)
         .await;
-
-    remote
-        .send_message_at(&chat, "later", &[], SendTiming::AfterTurn)
-        .await
-        .unwrap();
-    remote.send_message(&chat, "now").await.unwrap();
+    assert!(queue().iter().all(|q| q.fits_turn && !q.into_turn));
+    assert!(agent.steered().is_empty(), "nobody has them");
+    let id = queue()[1].id.clone();
+    let action = TurnAction::SendQueuedIntoTurn { id };
+    remote.turn_action(&chat, action).await.unwrap();
     let texts = || {
         let live = mirror.window().live.unwrap();
         live.queue
@@ -5231,23 +5326,21 @@ async fn a_message_from_another_device_goes_into_the_running_turn() {
         .await;
     assert_eq!(texts(), waiting[1..]);
 
-    // Kept here while the server is away, the choice travels along.
+    // Kept here while the server is away, they wait there too.
     net.set_online(device(1), false);
     let contact = remote.list_folder(None, false).await;
     assert!(matches!(contact, Err(CoreError::Unreachable { .. })));
-    remote
-        .send_message_at(&chat, "kept later", &[], SendTiming::AfterTurn)
-        .await
-        .unwrap();
-    remote.send_message(&chat, "kept now").await.unwrap();
+    remote.send_message(&chat, "kept").await.unwrap();
     net.set_online(device(1), true);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while let Err(CoreError::Unreachable { .. }) = remote.list_folder(None, false).await {
         assert!(tokio::time::Instant::now() < deadline, "the server is back");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    eventually("the kept message", || agent.steered().len() == 1).await;
-    assert_eq!(agent.steered()[0].1, "kept now");
+    mirror
+        .deliveries
+        .until(|| texts().last() == Some(&("kept".to_owned(), false)) && queue()[1].fits_turn)
+        .await;
     let queue = server
         .core
         .store()
@@ -5257,10 +5350,8 @@ async fn a_message_from_another_device_goes_into_the_running_turn() {
         .iter()
         .map(|q| (q.text.as_str(), q.into_turn))
         .collect();
-    assert_eq!(
-        queue,
-        [("kept now", true), ("later", false), ("kept later", false)]
-    );
+    assert_eq!(queue, [("later", false), ("kept", false)]);
+    assert!(agent.steered().is_empty());
     assert_eq!(agent.sent(), ["Hello"], "no turn of its own");
 }
 

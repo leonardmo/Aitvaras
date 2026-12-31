@@ -15,7 +15,9 @@
   "cards": {
     "title": "Cards", "catalog": ["cards", "phone-asks"], "spec": "transcript-and-cards.md",
     "states": {
-      "command": "A command",
+      "command": "A command, explained",
+      "explaining": "A command, its explanation on its way",
+      "unexplained": "A command, its explanation failed",
       "risky": "A risky command",
       "long": "A long command, cut",
       "outside-sandbox": "A command outside the sandbox",
@@ -28,7 +30,8 @@
       "handover": "Catch-up over budget",
       "start-subchat": "A subchat to start",
       "start-states": "A subchat that waits for its device, started or couldn't",
-      "from-subchat": "A subchat's request in its parent"
+      "from-subchat": "A subchat's request in its parent",
+      "any-chat": "The bar over another chat, and the card it opens"
     }
   },
   "chats": {

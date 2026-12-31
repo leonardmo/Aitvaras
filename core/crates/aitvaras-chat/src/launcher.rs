@@ -191,6 +191,18 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
         None
     }
 
+    /// How to start a one-shot run that explains a command (D30) on `model`
+    /// and `effort` of the chat's agent and account: like
+    /// [`Launcher::reviewer`], and on Pi too, where it only informs.
+    fn helper(
+        &self,
+        backend: &Backend,
+        model: &str,
+        _effort: &str,
+    ) -> Option<aitvaras_review::agent::Launch> {
+        self.reviewer(backend, model)
+    }
+
     /// The models of chats on Pi. `None` where Pi has a list of its own, as
     /// the other CLIs do.
     fn local_models(&self) -> Option<Arc<dyn LocalModels>> {
@@ -755,6 +767,27 @@ impl Launcher for CliLauncher {
             })
         }))
     }
+
+    fn helper(
+        &self,
+        backend: &Backend,
+        model: &str,
+        effort: &str,
+    ) -> Option<aitvaras_review::agent::Launch> {
+        let kind = backend.kind;
+        let launcher = self.for_account(kind, backend.account()).ok()?;
+        let launcher = Arc::new(launcher.on_model(model));
+        let effort = Some(effort.to_owned()).filter(|e| aitvaras_agents::models::safe_value(e));
+        Some(Box::new(move || {
+            let (launcher, effort) = (Arc::clone(&launcher), effort.clone());
+            Box::pin(async move {
+                launcher
+                    .helper_agent(kind, effort)
+                    .await
+                    .map_err(|error| aitvaras_review::AskError(error.to_string()))
+            })
+        }))
+    }
 }
 
 impl CliLauncher {
@@ -891,7 +924,9 @@ impl CliLauncher {
                 "the reviewer's folder isn't empty".into(),
             ));
         }
-        Ok(dir.path().to_path_buf())
+        // As a CLI reports it: on a Mac the temp folder is behind a link, and
+        // Pi's launch ends where the two differ.
+        (dir.path().canonicalize()).map_err(|error| LaunchError::Failed(error.to_string()))
     }
 
     /// The launch of one review run: the chat's agent, account and model,
@@ -924,6 +959,55 @@ impl CliLauncher {
             None,
             &[],
             None,
+        )
+    }
+
+    /// The launch of one explanation: a review run's, with the lowest effort,
+    /// and on Pi with the model's address.
+    async fn helper_spec(
+        &self,
+        kind: AgentKind,
+        effort: Option<String>,
+    ) -> Result<(LaunchSpec, Option<LaunchModel>), LaunchError> {
+        let mut spec = self.review_spec()?;
+        spec.effort = effort;
+        if kind != AgentKind::Pi {
+            return Ok((spec, None));
+        }
+        let pi = (self.pi.as_ref()).ok_or(LaunchError::NotInstalled(AgentKind::Pi))?;
+        let home = (self.home.as_deref())
+            .ok_or_else(|| LaunchError::Failed("there is no home folder".into()))?;
+        // It keeps no session (`one_shot`), but Pi wants to know the folder.
+        let sessions = launch::pi_sessions(home, "helper", true)
+            .map_err(|error| LaunchError::Failed(error.to_string()))?;
+        spec.profile = Profile {
+            home: Some(sessions),
+            ..Profile::default_home("default")
+        };
+        let model = spec.model.as_deref().unwrap_or_default();
+        let (access, model) = (pi.models.access(model).await).map_err(LaunchError::Failed)?;
+        spec.model_access = Some(access);
+        Ok((spec, Some(model)))
+    }
+
+    async fn helper_agent(
+        &self,
+        kind: AgentKind,
+        effort: Option<String>,
+    ) -> Result<Arc<dyn Agent>, LaunchError> {
+        let program = self.program(kind)?;
+        self.ensure_home(kind, &SessionStart::New)?;
+        let (spec, model) = self.helper_spec(kind, effort).await?;
+        let host = self.host();
+        self.spawn(
+            kind,
+            program,
+            &spec,
+            &SessionStart::New,
+            &host,
+            None,
+            &[],
+            model,
         )
     }
 
@@ -1162,6 +1246,9 @@ impl CliLauncher {
                     .into_iter()
                     .flatten()
                 {
+                    if aitvaras_sandbox::ports::SUPPORTED {
+                        text.push_str(PORTS);
+                    }
                     text.push_str(HOSTS);
                     if !spec.web {
                         text.push_str(HOSTS_WITHOUT_WEB);
@@ -1325,7 +1412,7 @@ to update origin's branches. When the user asks for it, aitvaras_github_post com
 there in their name, and aitvaras_git_push pushes this chat's branch.";
 
 /// One yes per server instead of a card for every `ssh` that leaves the
-/// sandbox (D39). Like [`PAGES`] at every launch.
+/// sandbox (D42). Like [`PAGES`] at every launch.
 pub const SERVERS: &str = "\n\n\
 For the user's own servers, don't use ssh in your commands. Where the aitvaras MCP server has them, \
 ask once with aitvaras_ask_server and then run each command there with aitvaras_server.";
@@ -1344,6 +1431,12 @@ pub const HOSTS: &str = "\n\n\
 Your shell commands reach only GitHub and the package registries. If a command needs another \
 host (a download, an API), call the aitvaras MCP server's tool run_with_hosts with the command \
 and its hosts instead of running it yourself.";
+
+/// How a command gets a port of this device (D31), where the tool for it is.
+pub const PORTS: &str = "\n\n\
+Your shell commands can't open or reach a port of this computer. To start a dev server, run tests \
+that start one, or connect to it, call the aitvaras MCP server's tool run_with_ports with the \
+command. The server must listen on 127.0.0.1 only.";
 
 /// Adds [`SETUP`] or [`SETUP_WITHOUT_TOOLS`]. A resumed Codex thread may
 /// keep the instructions it started with, the other one of the two among
@@ -1469,6 +1562,38 @@ mod tests {
         assert_eq!(launcher.review_spec().unwrap().cwd, spec.cwd);
         std::fs::write(spec.cwd.join("left-behind"), "").unwrap();
         assert!(launcher.review_spec().is_err());
+    }
+
+    /// The run that explains a command (D30) reads an agent's text, so it is
+    /// started as locked down as a review: nothing to call, no search, no
+    /// project, no MCP server, inside the sandbox.
+    #[tokio::test]
+    async fn an_explanation_is_started_with_nothing_to_act_with() {
+        let launcher =
+            CliLauncher::from_environment().with_profile(Profile::default_home("default"), "tiny");
+        for kind in [AgentKind::Claude, AgentKind::Codex] {
+            let (spec, model) = launcher
+                .helper_spec(kind, Some("low".into()))
+                .await
+                .unwrap();
+            assert!(model.is_none());
+            assert_eq!(std::fs::read_dir(&spec.cwd).unwrap().count(), 0);
+            assert!(spec.one_shot && !spec.web && !spec.unsandboxed);
+            assert!(spec.gateway.is_none() && spec.extra_dirs.is_empty());
+            assert!(spec.instructions.is_none() && spec.first_turn_context.is_none());
+            assert_eq!(spec.model.as_deref(), Some("tiny"));
+            assert_eq!(spec.effort.as_deref(), Some("low"));
+            // Only the effort sets it apart from a review's.
+            let review = launcher.review_spec().unwrap();
+            assert_eq!(spec.policy, review.policy);
+            assert_eq!(spec.cwd, review.cwd);
+            assert_eq!(spec.mcp_reach(), review.mcp_reach());
+        }
+        // Without the Pi that came with the app there is nothing to run.
+        assert!(matches!(
+            launcher.helper_spec(AgentKind::Pi, None).await,
+            Err(LaunchError::NotInstalled(AgentKind::Pi))
+        ));
     }
 
     /// The reviewer and the naming run use the chat's model (D33), never one
@@ -1924,6 +2049,8 @@ done
             // How to reach another host, only with the tool for it.
             let hosts = args.contains(HOSTS.trim());
             assert_eq!(hosts, note == Some(SETUP), "{args}");
+            let ports = args.contains(PORTS.trim());
+            assert_eq!(ports, hosts && cfg!(target_os = "macos"), "{args}");
             assert!(!args.contains(HOSTS_WITHOUT_WEB.trim()), "{args}");
             let not_pages = args.contains(HOSTS_NOT_PAGES.trim());
             assert_eq!(not_pages, note == Some(SETUP), "{args}");
@@ -2414,12 +2541,40 @@ mod mode_tests {
         assert_eq!(spec.model, None, "empty: the CLI's own default");
     }
 
+    /// An explanation on Pi is as locked down as on the other CLIs, and in a
+    /// folder named as Pi reports it.
+    #[tokio::test]
+    async fn an_explanation_on_pi_has_no_tools_either() {
+        let home = tempfile::tempdir().unwrap();
+        let mut launcher = CliLauncher::from_environment();
+        launcher.home = Some(home.path().to_owned());
+        let launcher = launcher.with_pi(std::env::current_exe().unwrap(), Arc::new(Models));
+        let (spec, model) = launcher
+            .clone()
+            .on_model("small:1b")
+            .helper_spec(AgentKind::Pi, None)
+            .await
+            .unwrap();
+        assert!(model.is_some());
+        assert_eq!(spec.cwd, spec.cwd.canonicalize().unwrap());
+        let args = aitvaras_agents::pi::arguments(&spec, &SessionStart::New).unwrap();
+        for flag in [
+            "--no-tools",
+            "--no-context-files",
+            "--no-session",
+            "--no-extensions",
+            "--no-skills",
+        ] {
+            assert!(args.iter().any(|arg| arg == flag), "{flag}: {args:?}");
+        }
+        let gone = launcher.on_model("gone:1b");
+        assert!(gone.helper_spec(AgentKind::Pi, None).await.is_err());
+    }
+
     /// Where the tests' local models are.
-    #[cfg(target_os = "macos")]
     #[derive(Debug)]
     struct Models;
 
-    #[cfg(target_os = "macos")]
     #[async_trait]
     impl LocalModels for Models {
         async fn counts_as_local(&self, _model: &str) -> Option<bool> {
@@ -2450,7 +2605,6 @@ mod mode_tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     impl aitvaras_sandbox::proxy::Answers for Models {
         fn answer(
             &self,

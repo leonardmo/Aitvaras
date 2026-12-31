@@ -39,11 +39,13 @@ struct ChatPane: View {
                         .buttonStyle(.aitvaras(.primary))
                 }
             }
-            if displaysChanges, let changes {
-                ChangesPane(model: changes, session: session)
-                    .task(id: summary?.state) { await changes.refresh() }
-            } else {
-                chatArea
+            WithTerminal(commands: session.commands, chat: terminalChat) {
+                if displaysChanges, let changes {
+                    ChangesPane(model: changes, session: session)
+                        .task(id: summary?.state) { await changes.refresh() }
+                } else {
+                    chatArea
+                }
             }
         }
         .background(AitvarasTokens.Color.Surface.content)
@@ -58,6 +60,12 @@ struct ChatPane: View {
         .onChange(of: hasChanges) { _, available in
             if !available { clearChanges() }
         }
+    }
+
+    /// Commands run only from this Mac's own chats.
+    private var terminalChat: String? {
+        guard openMirror == nil, let chat = session.openChat, chat.place == .mac else { return nil }
+        return chat.id
     }
 
     private var displaysChanges: Bool { hasChanges && showingChanges }
@@ -88,9 +96,12 @@ struct ChatPane: View {
                     TranscriptArea(session: session, chat: chat, bottomInset: barHeight, showsCards: !projectUnavailable,
                         project: summary?.projectId)
                         .id(ObjectIdentifier(chat))
+                        .opacity(session.waiting.view.shown == nil ? 1 : WaitingOverlay.behind)
                 } else {
                     emptyTranscript.padding(.bottom, barHeight)
+                        .opacity(session.waiting.view.shown == nil ? 1 : WaitingOverlay.behind)
                 }
+                WaitingOverlay(session: session).padding(.bottom, barHeight)
                 bottomBar
                     // No half lines of text in the gap below it.
                     .background(alignment: .bottom) {
@@ -227,11 +238,19 @@ struct ChatPane: View {
         return ", on \(session.name(of: place))"
     }
 
+    /// Not in a copy, and not while the chat moves.
+    private var renameOpenChat: ((String) -> Void)? {
+        guard openMirror == nil, let chat = session.openChat, let summary, summary.state != .moving else { return nil }
+        return { session.rename(chat.id, on: chat.place, title: $0) }
+    }
+
     private var header: some View {
         PaneHeader {
             if let summary {
                 GlyphIcon(name: summary.glyph, state: summary.dot)
-                PaneTitle(title: summary.title, detail: "\(projectName)\(whereSuffix)")
+                ChatTitle(title: summary.title, detail: "\(projectName)\(whereSuffix)", rename: renameOpenChat)
+                    // A name being typed belongs to one chat.
+                    .id(session.openChat.map(ObjectIdentifier.init))
                 if let worktree = summary.worktree, !worktree.gone {
                     Chip(text: worktree.branch, symbol: "arrow.triangle.branch", small: true)
                         .help("Own worktree: \(worktree.path)")
@@ -276,7 +295,7 @@ struct ChatPane: View {
                 Spacer()
                 if let project = newChatProject {
                     Button { session.select(.project(project)) } label: {
-                        Image(systemName: "slider.horizontal.3").font(.aitvaras(.body))
+                        Image(systemName: AitvarasGlyph.gear.sfSymbol).font(.aitvaras(.body))
                     }
                     .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
                     .help("Settings of \(projectName)")
@@ -629,6 +648,8 @@ struct Composer: View {
     @State private var chromeHeight: CGFloat = 0
     /// Raised to put the caret in the message field.
     @State private var focusRequest = 0
+    /// Where a dictation last took the message field's place.
+    @State private var dictatedIn: DraftPlace?
     /// The edit of a queued message. Here, because the queue strip goes
     /// away with the last queued message.
     @State private var queueEdit = QueueEdit()
@@ -676,12 +697,9 @@ struct Composer: View {
         session.isAway(runOn) ? "\(session.name(of: runOn)) can't be reached now. The message waits." : nil
     }
 
-    /// A turn is in progress: Stop is offered, and Send gives the message to
-    /// the agent or queues it ([`TurnSend`]).
+    /// A turn is in progress: Stop is offered, and what is sent waits for its
+    /// end (`composer.md`, "Sending during a turn").
     private var isWorking: Bool { openSummary?.state == .running || openSummary?.state == .needsYou }
-
-    /// What Send does now; nil without a running turn.
-    private var turnSend: TurnSend? { isWorking ? TurnSend(takesMessages: live?.takesMessages == true) : nil }
 
     /// The chat is on its way to another device: it takes no messages.
     private var isMoving: Bool { openSummary?.state == .moving }
@@ -770,13 +788,22 @@ struct Composer: View {
         }
     }
 
+    private var dictation: Dictation { session.dictation }
+
     private var canSend: Bool {
+        switch dictation.field(in: draft.place) {
+        case .recording: canSendMessage
+        case .transcribing: false
+        case .text: canSendMessage && (draft.hasText || draft.staged.contains { $0.core != nil })
+        }
+    }
+
+    /// Everything but the message itself is there.
+    private var canSendMessage: Bool {
         let staged = draft.staged
-        let ready = staged.contains { $0.core != nil }
         let adding = staged.contains { $0.state == .staging }
         return !draft.sending && !settingMode && !isMoving && !adding && !modelRetired
             && (session.openChat != nil || canStart)
-            && (draft.hasText || ready)
     }
 
     private var canStart: Bool {
@@ -813,8 +840,14 @@ struct Composer: View {
             if let reviews = live?.reviewing, !reviews.isEmpty {
                 ReviewStrip(reviews: reviews)
             }
+            if let servers = live?.servers, !servers.isEmpty {
+                ServerStrip(servers: servers) { id in
+                    Task { await session.turn(.stopServer(id: id)) }
+                }
+            }
             if let queue = live?.queue, !queue.isEmpty {
-                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false, working: isWorking,
+                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false,
+                    card: live?.handover?.card, working: isWorking,
                     edit: queueEdit)
             }
             if let chat = session.openChat {
@@ -871,31 +904,20 @@ struct Composer: View {
                     .padding(.top, AitvarasTokens.Space.xs)
                     .padding(.trailing, AitvarasTokens.Space.sm)
             }
-            ComposerEditor(
-                text: Bindable(draft).text, focusRequest: focusRequest, submit: { send() },
-                submitAfterTurn: turnSend?.offersAfterTurn == true ? { send(.afterTurn) } : nil,
-                pasteFiles: { urls in
-                    session.attach(files: urls, to: draft)
-                    return true
-                },
-                pastePicture: { png in
-                    session.attach(picture: png, to: draft)
-                    return true
-                },
-                fontSize: Appearance.shared.chatSize)
-                // A field per chat, so Undo never brings another chat's text.
-                .id(draft.place)
-                .frame(height: editorHeight)
-                .background(alignment: .top) { textMeasure }
-                .overlay(alignment: .topLeading) {
-                    if draft.text.isEmpty {
-                        Text(isMoving ? "Moving to another device…" : turnSend?.placeholder ?? "Message")
-                            .font(.system(size: Appearance.shared.chatSize))
-                            .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-                            .padding(.leading, 5)
-                            .allowsHitTesting(false)
-                    }
-                }
+            DictationLines(dictation: dictation, place: draft.place)
+            switch dictation.field(in: draft.place) {
+            case .text: editor
+            case .recording(let since):
+                DictationStrip(
+                    since: since, levels: dictation.levels, discard: { dictation.discard(in: draft.place) },
+                    escape: { session.waiting.escape() }, send: { send() })
+                    .frame(height: editorHeight)
+                    .onAppear { dictatedIn = draft.place }
+            case .transcribing:
+                DictationStrip(since: nil, discard: { dictation.discard(in: draft.place) })
+                    .frame(height: editorHeight)
+                    .onAppear { dictatedIn = draft.place }
+            }
             HStack(spacing: AitvarasTokens.Space.s) {
                 ComposerControls {
                     Button(action: pickFiles) {
@@ -921,14 +943,15 @@ struct Composer: View {
                         meters(fold, now: time.date)
                     }
                 }
+                if dictation.isThere {
+                    MicButton(recording: isRecording) { dictation.press(in: draft) }
+                        .disabled(isMoving || draft.sending || isTranscribing)
+                }
                 if isWorking {
                     // Send's place until there is text, so typing takes no
                     // room from the row.
                     if !canSend {
-                        Color.clear.frame(
-                            width: AitvarasTokens.Composer.sendSize + AitvarasTokens.Space.s
-                                + AitvarasTokens.Control.heightSm
-                        ).accessibilityHidden(true)
+                        Color.clear.frame(width: AitvarasTokens.Composer.sendSize).accessibilityHidden(true)
                     }
                     Button {
                         session.stopOpenChat()
@@ -956,21 +979,8 @@ struct Composer: View {
                     }
                     .buttonStyle(.aitvaras(.primary, shape: .send))
                     .disabled(!canSend)
-                    .help(turnSend?.help ?? "Send (Return)")
-                    .accessibilityLabel(turnSend?.label ?? "Send")
-                    .contextMenu { turnSend.map { $0.menu(send: send) } }
-                    if let turnSend {
-                        Menu { turnSend.menu(send: send) } label: {
-                            Image(systemName: "chevron.down").font(.system(size: AitvarasTokens.Text.caption))
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .disabled(!canSend)
-                        .help("Other ways to send")
-                        .accessibilityLabel("Other ways to send")
-                    }
+                    .help(isWorking ? "Send: it goes out when this turn is done (Return)" : "Send (Return)")
+                    .accessibilityLabel("Send")
                 }
             }
             // Send comes and goes while a turn runs; the row stays as high.
@@ -988,6 +998,15 @@ struct Composer: View {
             focusRequest += 1
         }
         .task { await session.loadLocalModelWarning() }
+        .onChange(of: draft.place, initial: true) { dictation.shows(draft.place) }
+        .onDisappear { dictation.shows(nil) }
+        .confirmationDialog(DictationWords.question, isPresented: Binding(
+            get: { dictation.asksToDownload == draft.place }, set: { if !$0 { dictation.asksToDownload = nil } })
+        ) {
+            Button("Download", action: dictation.download)
+        } message: {
+            if let model = dictation.view?.model { Text(verbatim: DictationWords.explanation(model)) }
+        }
         .onChange(of: session.openChat?.transcript.state.live.context?.windowTokens, initial: true) {
             noteContextSize()
         }
@@ -1028,6 +1047,43 @@ struct Composer: View {
                 MoveSheet(session: session, chat: chat, to: request.place) { moving = nil }
             }
         }
+    }
+
+    private var isRecording: Bool {
+        if case .recording = dictation.field(in: draft.place) { true } else { false }
+    }
+
+    private var isTranscribing: Bool {
+        if case .transcribing = dictation.field(in: draft.place) { true } else { false }
+    }
+
+    private var editor: some View {
+        ComposerEditor(
+            text: Bindable(draft).text, focusRequest: focusRequest,
+            comesBack: dictatedIn == draft.place, submit: { send() },
+            pasteFiles: { urls in
+                session.attach(files: urls, to: draft)
+                return true
+            },
+            pastePicture: { png in
+                session.attach(picture: png, to: draft)
+                return true
+            },
+            selected: { [draft] in draft.selected = $0 }, takeCaret: { [draft] in draft.takeCaret() },
+            fontSize: Appearance.shared.chatSize)
+            // A field per chat, so Undo never brings another chat's text.
+            .id(draft.place)
+            .frame(height: editorHeight)
+            .background(alignment: .top) { textMeasure }
+            .overlay(alignment: .topLeading) {
+                if draft.text.isEmpty {
+                    Text(isMoving ? "Moving to another device…" : isWorking ? "Message for after this turn" : "Message")
+                        .font(.system(size: Appearance.shared.chatSize))
+                        .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 
     private var editorHeight: CGFloat {
@@ -1475,7 +1531,7 @@ struct Composer: View {
         .help("Runs on \(session.name(of: chat.place))" + (targets.isEmpty ? "" : ". Move to another device"))
     }
 
-    private func send(_ timing: SendTiming = .intoTurn) {
+    private func send() {
         guard canSend else { return }
         // Everything the send needs is read now: another chat may be open
         // by the time it is through.
@@ -1486,14 +1542,15 @@ struct Composer: View {
         let inWorktree = offersWorktree && worktree == true
         let session = session
         let parent = parent?.id
-        draft.send { message, attachments in
-            if let chat { return await session.send(message, attachments: attachments, to: chat, timing: timing) }
+        let shown = session.selection
+        let work: Dictation.Send = { message, attachments in
+            if let chat { return await session.send(message, attachments: attachments, to: chat) }
             // With no model named, another device applies its own
             // project default, which an older one also understands.
             let started = await session.startChat(
                 from: draft, in: project, on: place, agent: choice.agent, text: message, mode: mode,
                 openFullAccess: openFullAccess, worktree: inWorktree, attachments: attachments,
-                model: choice.sentModel, effort: choice.sentEffort, account: choice.account, parent: parent)
+                model: choice.sentModel, effort: choice.sentEffort, account: choice.account, parent: parent, shown: shown)
             // The project remembers the choice now.
             if started {
                 draft.pick = NewChatPick()
@@ -1501,35 +1558,8 @@ struct Composer: View {
             }
             return started
         }
-    }
-}
-
-/// What Send does while a turn runs (`composer.md`, "Sending during a turn").
-struct TurnSend: Equatable {
-    /// The agent takes a message without stopping.
-    let takesMessages: Bool
-
-    var placeholder: String {
-        takesMessages ? "Message the agent while it works" : "Queue a message for after this turn"
-    }
-
-    var label: String { takesMessages ? "Send" : "Queue" }
-
-    var help: String {
-        takesMessages
-            ? "Send: the agent gets it at its next step, without stopping (Return)"
-            : "Queue: it goes out when this turn ends (Return)"
-    }
-
-    /// Without it, Send itself waits for the turn's end.
-    var offersAfterTurn: Bool { takesMessages }
-
-    @MainActor @ViewBuilder
-    func menu(send: @escaping @MainActor (SendTiming) -> Void) -> some View {
-        if offersAfterTurn {
-            Button("Send after this turn (⌥Return)") { send(.afterTurn) }
-        }
-        Button("Stop and send") { send(.stopTurn) }
+        // The message is complete once what was said is text.
+        if isRecording { dictation.stop(send: work) } else { draft.send(work) }
     }
 }
 

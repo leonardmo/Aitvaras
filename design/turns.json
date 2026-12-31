@@ -235,6 +235,17 @@
       "more": "Show all"
     }
   ],
+  "explains": [
+    { "name": "On its way: the reason stands apart, under the bars", "tool": "Bash", "input": { "command": "npm test", "description": "Run the tests" }, "state": "running", "headline": null, "note": null, "said": "The agent says, not checked: “Run the tests”", "button": false },
+    { "name": "Explained: the sentence is the main text, the reason stays the agent's", "tool": "Bash", "input": { "command": "npm test", "description": "Run the tests" }, "state": "done", "text": "Runs the project's tests.", "headline": "Runs the project's tests.", "note": "Explained by a small model, which can be wrong", "said": "The agent says, not checked: “Run the tests”", "button": false },
+    { "name": "Explained, and the agent gave no reason", "tool": "Bash", "input": { "command": "npm test" }, "state": "done", "text": "Runs the project's tests.", "headline": "Runs the project's tests.", "note": "Explained by a small model, which can be wrong", "said": null, "button": false },
+    { "name": "Failed: as without one, and Explain tries again", "tool": "Bash", "input": { "command": "npm test", "description": "Run the tests" }, "state": "failed", "headline": "“Run the tests”", "note": "In the agent's words, not checked", "said": null, "button": true },
+    { "name": "Turned off: as without one, and no button", "tool": "Bash", "input": { "command": "npm test", "description": "Run the tests" }, "state": "off", "headline": "“Run the tests”", "note": "In the agent's words, not checked", "said": null, "button": false },
+    { "name": "Neither: the title says what it wants", "tool": "Bash", "input": { "command": "npm test" }, "state": "off", "headline": "Run a command", "note": null, "said": null, "button": false },
+    { "name": "A warning stays, whatever the sentence says", "tool": "Bash", "input": { "command": "rm -rf ~" }, "warnings": ["Deletes files"], "state": "done", "text": "Lists the files.", "headline": "Lists the files.", "note": "Explained by a small model, which can be wrong", "said": null, "button": false, "risky": true },
+    { "name": "A command that keeps running and reports back", "tool": "Monitor", "input": { "command": "tail -f app.log", "description": "Watch the log" }, "state": "done", "text": "Shows new lines of app.log as they come.", "headline": "Shows new lines of app.log as they come.", "note": "Explained by a small model, which can be wrong", "said": "The agent says, not checked: “Watch the log”", "button": false },
+    { "name": "Only a command is explained", "tool": "Write", "input": { "file_path": "a.txt", "content": "npm test" }, "state": "none", "headline": "Write a file", "note": null, "said": null, "button": false }
+  ],
   "publishes": [
     {"name": "A comment says where it goes, and shows whole", "tool": "aitvaras_github_post", "input": {"what": "comment", "repository": "github.com/alex/site", "number": 12, "pull_request": true, "commit": "5f2c", "text": "Fixed in the last commit.\n\nThe test waits for the merged event now.\nIt ran 20 times.\nAll green."}, "title": "Comment on pull request 12", "place": "github.com/alex/site, in your name", "texts": [["", "Fixed in the last commit.\n\nThe test waits for the merged event now.\nIt ran 20 times.\nAll green."]]},
     {"name": "A review has each line comment under its place", "tool": "aitvaras_github_post", "input": {"what": "review", "repository": "github.com/alex/site", "number": 12, "pull_request": true, "commit": "5f2c", "text": "Two things.", "lines": [{"path": "src/sync.rs", "line": 40, "side": "new", "text": "Is 5 seconds enough?"}, {"path": "src/wait.rs", "line": 7, "side": "old", "text": "Keep this one."}]}, "title": "Review pull request 12", "place": "github.com/alex/site, in your name", "texts": [["", "Two things."], ["src/sync.rs, line 40", "Is 5 seconds enough?"], ["src/wait.rs, line 7, before the change", "Keep this one."]]},
@@ -288,5 +299,18 @@
     {"name": "Started, with its title", "state": "started", "subchat": "Check the migration", "title": "Started: Check the migration", "button": "Open", "waits": false},
     {"name": "Started, and not in the list yet", "state": "started", "title": "Started a subchat", "button": "Open", "waits": false},
     {"name": "It couldn't start", "state": "failed", "title": "Couldn't start. Its device, agent or model may no longer be available", "button": "Dismiss", "waits": false}
+  ],
+  "waiting": [
+    {"name": "Sent while the agent works", "working": true, "message": {"fitsTurn": true}, "note": "Sends when the turn is done", "buttons": ["Send in between", "Interrupt now"]},
+    {"name": "One the running turn can't take", "working": true, "message": {}, "note": "Sends when the turn is done", "buttons": ["Interrupt now"]},
+    {"name": "Left from a stopped turn, while Continue's or the agent's own runs", "working": true, "paused": true, "message": {"fitsTurn": true}, "note": "Paused until you send it", "buttons": ["Send in between", "Interrupt now"]},
+    {"name": "Behind the card about a catch-up that is over budget", "working": true, "card": "open", "message": {}, "note": "Waits for your answer", "buttons": []},
+    {"name": "Behind that card, while the summary is written", "working": true, "paused": true, "card": "summarizing", "message": {}, "note": "Sends when the summary is written", "buttons": []},
+    {"name": "Behind that card in a stopped chat", "working": false, "paused": true, "card": "open", "message": {}, "note": null, "buttons": ["Send now"]},
+    {"name": "Sent in between, and not read yet", "working": true, "message": {"intoTurn": true}, "note": "Waiting for the agent's next step", "buttons": ["Interrupt now"]},
+    {"name": "After a stopped or failed turn", "working": false, "message": {}, "note": null, "buttons": ["Send now"]},
+    {"name": "While it is edited", "working": true, "message": {"held": true, "fitsTurn": true}, "note": "Editing", "buttons": []},
+    {"name": "Kept while its device is offline", "working": true, "message": {"waitingOn": "Home server"}, "note": "Queued, delivers when Home server is online", "buttons": []},
+    {"name": "Its project was deleted", "working": false, "message": {"waitingOn": "Home server", "undelivered": true}, "note": "Not delivered: the project was deleted", "buttons": []}
   ]
 }

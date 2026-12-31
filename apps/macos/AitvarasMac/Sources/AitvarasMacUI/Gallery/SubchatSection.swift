@@ -9,6 +9,7 @@ struct SubchatSection: View {
         sample("A subchat to start") { GallerySample.startCard }
         sample("Waiting for its device, starting, started, couldn't start") { GallerySample.startStates }
         sample("A subchat's request in its parent") { GallerySample.cardFromSubchat }
+        sample("Over another chat: the bar, and the card it opens") { GallerySample.anyChat }
         sample("Above the composer, open and folded") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
                 GallerySample.strip(folded: false)
@@ -100,7 +101,7 @@ extension GallerySample {
         NewerModelNotice(newer: "Opus 6", current: "Opus 5.6", switchTo: {}, keep: {})
     }
 
-    /// The servers a chat may work on (D39).
+    /// The servers a chat may work on (D42).
     static var servers: some View {
         ServerLines(servers: [ChatServer(name: "home", changes: true), ChatServer(name: "nas", changes: false)]) { _ in }
     }
@@ -113,6 +114,27 @@ extension GallerySample {
             WorkerStartCard(card: start(.starting)) { _ in }
             WorkerStartCard(card: start(.started), subchat: "Check the migration") { _ in }
             WorkerStartCard(card: start(.failed)) { _ in }
+        }
+    }
+
+    static var anyChat: some View {
+        let shown = WaitingShown(
+            turn: 1, device: "server", deviceName: "Home server", chat: chat("w1", "Check the migration", "database", .needsYou).chat,
+            card: .row(row: TranscriptRow(
+                seq: 1, item: .plan(request: "r", plan: parseMarkdown(text: ""), answered: false, actionable: true), grouped: false, activity: nil,
+                details: false)),
+            count: "1 of 2", armed: true, lookInMs: nil)
+        var card = cards[0].0
+        card.count = nil
+        return VStack(spacing: AitvarasTokens.Space.md) {
+            WaitingBar(text: "2 chats need you") {}
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                WaitingFrom(shown: shown, open: {}, skip: {}, close: {})
+                AskCard(content: card, inputs: cards[0].1)
+                    .environment(\.cardSource, CardSource(glyph: "database", title: "Check the migration", overChat: true))
+            }
+            .padding(AitvarasTokens.Space.md)
+            .modifier(WaitingPanelGround())
         }
     }
 

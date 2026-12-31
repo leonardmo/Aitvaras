@@ -1,4 +1,4 @@
-//! Agents' work on the user's servers (D39) against a stand-in `ssh` and, in
+//! Agents' work on the user's servers (D42) against a stand-in `ssh` and, in
 //! `servers/real.rs`, a throwaway `sshd` on this device: what one yes covers,
 //! and every way around it that was tried.
 

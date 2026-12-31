@@ -1,4 +1,4 @@
--- The servers a chat may work on after the user's yes (D39). This device
+-- The servers a chat may work on after the user's yes (D42). This device
 -- only, never synced.
 CREATE TABLE chat_servers (
     chat    BLOB NOT NULL REFERENCES chats(id) ON DELETE CASCADE,

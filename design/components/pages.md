@@ -12,7 +12,8 @@ settings page, with the title and search in the header.
 - Then one line per action, by day: outcome tile (done, denied, failed), what,
   then which chat, project and **why it was allowed** ("without asking (Full
   access)", "after you allowed it once"), and the time. Similar commands are one
-  line. Pressing a line opens the details.
+  line. Pressing a line opens the details; a command's have **Explain**
+  (transcript-and-cards.md, "A command's explanation is its main text").
 
 ## Memory
 

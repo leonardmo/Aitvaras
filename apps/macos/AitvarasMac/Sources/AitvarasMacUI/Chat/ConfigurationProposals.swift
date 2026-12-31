@@ -59,6 +59,7 @@ struct ConnectProposal: View {
     let settings: SettingsModel
     let device: String
     let count: @MainActor () -> String?
+    @Environment(\.cardTakesAnswer) private var takesAnswer
     @State private var busy = false
     @State private var error: String?
     /// A server that was connected before the chat was opened takes one line.
@@ -122,6 +123,7 @@ struct ConnectProposal: View {
     }
 
     private func run(_ work: @escaping () async throws -> Void) {
+        guard takesAnswer() else { return }
         busy = true
         error = nil
         Task {
@@ -156,10 +158,14 @@ struct ConfigurationProposalCard: View {
     let proposal: ProposalView
     /// Neither is there in the gallery.
     let target: ChatTarget?
+    /// Holds the marks of a server's tools where they outlive this view.
+    /// Without a default, so nobody forgets to pass it on.
+    let kept: CardInputs?
     var settings: SettingsModel?
     var device = "the other device"
     var count: @MainActor () -> String? = { nil }
     @Environment(\.cardSource) private var source
+    @Environment(\.cardTakesAnswer) private var takesAnswer
     @State private var credentials: [ProposalFieldView: String] = [:]
     @State private var submitting = false
     @State private var error: String?
@@ -180,7 +186,8 @@ struct ConfigurationProposalCard: View {
                 }
                 ForEach(proposal.servers, id: \.id) { server in
                     ConfigurationServerReview(
-                        proposal: proposal.id, server: server, target: target, settings: settings, device: device)
+                        proposal: proposal.id, server: server, target: target, kept: kept, settings: settings,
+                        device: device)
                 }
                 if pending {
                     ForEach(proposal.fields, id: \.self) { field in
@@ -235,6 +242,7 @@ struct ConfigurationProposalCard: View {
     }
 
     private func decide(approve: Bool) {
+        guard takesAnswer() else { return }
         submitting = true
         error = nil
         let fields = approve ? credentials.map {
@@ -252,14 +260,16 @@ struct ConfigurationProposalCard: View {
     }
 }
 
-private struct ConfigurationServerReview: View {
+struct ConfigurationServerReview: View {
     let proposal: String
     let server: ProposalServerView
     /// Neither is there in the gallery.
     let target: ChatTarget?
+    let kept: CardInputs?
     let settings: SettingsModel?
     let device: String
-    @State private var choices: [String: ToolMarkKind] = [:]
+    @Environment(\.cardTakesAnswer) private var takesAnswer
+    @State private var own = CardInputs()
     @State private var showsAll = false
     @State private var error: String?
     @State private var working = false
@@ -274,9 +284,19 @@ private struct ConfigurationServerReview: View {
             }
         }
         .onChange(of: server.status) {
-            choices.removeAll()
+            choices = [:]
             error = nil
         }
+    }
+
+    /// Marks for these tools as they are now: others never take them over.
+    private var choices: [String: ToolMarkKind] {
+        get { (kept ?? own).marks[Self.key(server)] ?? [:] }
+        nonmutating set { (kept ?? own).marks[Self.key(server)] = newValue }
+    }
+
+    static func key(_ server: ProposalServerView) -> String {
+        "\(server.id) \(server.tools.map { "\($0.tool) \($0.mark)" })"
     }
 
     private var step: ConnectStep {
@@ -373,6 +393,7 @@ private struct ConfigurationServerReview: View {
     }
 
     private func run(_ work: @escaping () async throws -> Void) {
+        guard takesAnswer() else { return }
         working = true
         error = nil
         Task {

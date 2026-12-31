@@ -143,6 +143,23 @@ Every agent process starts through one place (`ProcessSpec` in
   from its launch spec (`sandbox::may_leave_sandbox`: the Workspace preset
   inside the sandbox), which the gateway's launch context is built from.
   In Lockdown both adapters also decline the tool by name, before a card.
+- **One command with ports (macOS):** the gateway tool `run_with_ports` (D31,
+  `aitvaras-tools/src/ports.rs`) runs one command in the project folder in the
+  launch's sandbox plus the ports it named or free ones Aitvaras picked, which
+  it finds in `PORT`, `PORT_2` and so on. With `server` set the call returns
+  once a port listens, and the command goes on. `running_servers` lists those,
+  shows the last output and stops one; the user stops one above the composer
+  (`TurnAction::StopServer`, `chat.stop_server` in the activity log). A command
+  that names the port of a running command of the same launch gets it only to
+  connect. Aitvaras looks with `lsof` who listens there while it runs (every
+  0.3 seconds at first, later every 5), as `netstat` answers an app nothing,
+  and whether the port answers at the Mac's own network addresses, which a
+  server that keeps changing its process can't dodge.
+  Each command's sandbox has a mark of its own (`Policy::mark`), which
+  nothing started in it can lose: by that Aitvaras knows the command's
+  listeners and ends all of its processes, detached ones too. The shell that
+  watches the command is outside the sandbox, so the command can't end it. Servers end when the agent's process
+  does: with the chat, a change that starts the agent anew, or Aitvaras.
 - **One command with another host:** the gateway tool `run_with_hosts` (D31,
   `aitvaras-tools/src/network.rs`) runs one `/bin/sh -c` command in the
   project folder, in a sandbox of its own (`sandbox::for_command`) whose
@@ -337,6 +354,33 @@ title generation, routine review, drafting a proposal, and the like.
   job at a time, paced decoding, backing off when the device runs hot. It
   yields immediately when the user is waiting.
 
+## Explaining commands
+
+A small model says in one sentence what a command does (D30). How it looks is in
+`design/components/transcript-and-cards.md`, "Cards"; here is how it runs.
+
+- **What it gets:** the command as the agent asked for it, and the folder it runs
+  in. Only Codex says where a command runs; a folder any other call names is
+  ignored. Claude Code's shell keeps its folder, so once an earlier command may have
+  moved it, the folder is "unknown". Not the chat, the agent's reason, the warnings
+  or any file. A command over 16 KB isn't explained at all, since a cut one could
+  hide its end.
+- **Which model:** Settings, Chats, "Explain commands", per agent. "Small model"
+  is the first one in the CLI's list with a small model's name (such as Haiku),
+  else the chat's own; always at the lowest effort. For local models it's off; turned
+  on, it's the chat's own model unless the user picks another local one.
+- **How it runs:** a one-shot run through the agent's CLI and the chat's account,
+  like the Auto reviewer: no tools, no project settings, an empty folder, 45 seconds
+  at most, two at once. If it asks for a tool, it ends without an explanation.
+- **What counts as an answer:** exactly one line with the run's own mark, at most
+  280 characters, without hidden characters and without the usual words of a verdict such as "safe".
+  Anything else is no explanation.
+- **What is kept:** the last 64 in memory, so two screens share a run. Nothing is
+  stored, synced or given to an agent, the reviewer or the policy.
+- **Another device** names the card, row or entry; the device that has the command
+  looks it up. The activity log keeps only the start of a command, in one line. Its
+  chat has the whole one; where that isn't clear, there is no explanation.
+
 ## Model router
 
 - Per task (chat, voice, triage, titles, extraction, consolidation, planning,
@@ -498,7 +542,7 @@ title generation, routine review, drafting a proposal, and the like.
     step is refused whole, and the last one stays.
   - A subagent's list isn't shown. The Aitvaras chat and background jobs don't
     have the tool.
-- **The user's servers (D39).** `aitvaras_ask_server` asks once for a server, and
+- **The user's servers (D42).** `aitvaras_ask_server` asks once for a server, and
   `aitvaras_server` then runs one command there. Aitvaras makes the connection, sorts
   each command and decides what still asks. See [areas.md](areas.md#servers).
 - **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is

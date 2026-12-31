@@ -34,10 +34,12 @@ if-addrs = "0.16"
 serde.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["net", "process", "rt-multi-thread", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# The user's terminal (`terminal`).
+rustix = { version = "1", features = ["event", "fs", "pty", "termios"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"

@@ -26,7 +26,7 @@ struct SidebarRail: View {
             icon("book", "Memory", on: selection == .memory) { actions.select(.memory) }
             icon("waveform.path.ecg", waiting > 0 ? "Activity: \(waiting) waiting" : "Activity",
                  count: waiting, on: selection == .activity) { actions.select(.activity) }
-            icon("slider.horizontal.3", "Settings (⌘,)", count: hasNotice ? 1 : 0, dot: true,
+            icon(AitvarasGlyph.gear.sfSymbol, "Settings (⌘,)", count: hasNotice ? 1 : 0, dot: true,
                  on: selection.isSettings) { actions.select(.settings) }
         }
         .padding(.vertical, AitvarasTokens.Space.sm)

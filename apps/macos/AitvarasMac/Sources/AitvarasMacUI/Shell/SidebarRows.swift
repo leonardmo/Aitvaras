@@ -102,8 +102,14 @@ struct RowMarks: Equatable {
     var notAllowed = false
     /// Something written here waits to be sent.
     var draft = false
+    /// A command the user started there still runs.
+    var command: String?
 
-    init(device: String? = nil, copy: Bool = false, reach: DeviceReach = .current, draft: Bool = false) {
+    init(
+        device: String? = nil, copy: Bool = false, reach: DeviceReach = .current, draft: Bool = false,
+        command: String? = nil
+    ) {
+        self.command = command
         self.device = device
         self.copy = copy
         self.draft = draft
@@ -122,12 +128,39 @@ struct RowMarks: Equatable {
     }
 }
 
+/// Opens the terminal of the command that runs. It lies over the row: a
+/// button inside the row's own button never gets a click.
+struct CommandMark: View {
+    static let symbol = "terminal"
+    static let width = AitvarasTokens.Icon.frameSm + AitvarasTokens.Space.xs
+
+    let command: String
+    let open: () -> Void
+
+    static func help(_ command: String) -> String { "Command running: \(command)" }
+
+    var body: some View {
+        Button(action: open) {
+            Image(systemName: Self.symbol)
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .frame(width: Self.width, height: AitvarasTokens.Layout.rowHeight, alignment: .trailing)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(Self.help(command))
+        .accessibilityLabel(Self.help(command))
+    }
+}
+
 struct ChatRowLabel: View {
     let placed: PlacedChat
     let marks: RowMarks
     let now: Date
     /// What a folded parent shows for its subchats, instead of its own.
     var status: ProjectStatus?
+    /// The sidebar's row has a `CommandMark` over it instead.
+    var showsCommand = true
 
     private var chat: ChatSummary { placed.chat }
 
@@ -144,6 +177,9 @@ struct ChatRowLabel: View {
                     value: chat.title)
             Spacer(minLength: 0)
             Group {
+                if showsCommand, let command = marks.command {
+                    mark(CommandMark.symbol, CommandMark.help(command))
+                }
                 if marks.draft {
                     mark("pencil.line", "Has an unsent draft")
                 }
@@ -201,14 +237,20 @@ struct ChatRowLabel: View {
 /// Turns a row into a text field: Return keeps the text, Escape drops it.
 struct InlineName: View {
     let prompt: String
+    /// A click elsewhere is Escape.
+    let dropsOnBlur: Bool
     let commit: (String) -> Void
     let cancel: () -> Void
     @State private var text: String
     @FocusState private var focused: Bool
     @Environment(\.nestedRadius) private var radius
 
-    init(_ prompt: String, text: String = "", commit: @escaping (String) -> Void, cancel: @escaping () -> Void) {
+    init(
+        _ prompt: String, text: String = "", dropsOnBlur: Bool = false, commit: @escaping (String) -> Void,
+        cancel: @escaping () -> Void
+    ) {
         self.prompt = prompt
+        self.dropsOnBlur = dropsOnBlur
         self.commit = commit
         self.cancel = cancel
         _text = State(initialValue: text)
@@ -226,13 +268,71 @@ struct InlineName: View {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(AitvarasTokens.Color.Line.focus)
             }
+            .background { if dropsOnBlur { ClickElsewhere(action: cancel) } }
             .focused($focused)
             .onAppear { focused = true }
+            .onChange(of: focused) { was, now in
+                if dropsOnBlur, was, !now { cancel() }
+            }
             .onSubmit {
                 let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if name.isEmpty { cancel() } else { commit(name) }
             }
             .onExitCommand(perform: cancel)
+    }
+}
+
+/// Calls `action` on a click outside its bounds. A text field keeps the
+/// focus when the click lands on something that doesn't take it.
+struct ClickElsewhere: NSViewRepresentable {
+    /// Tests hold a button that no mouse holds.
+    @MainActor static var buttonIsDown = { NSEvent.pressedMouseButtons != 0 }
+
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> Watcher { Watcher() }
+    func updateNSView(_ view: Watcher, context: Context) { view.action = action }
+    static func dismantleNSView(_ view: Watcher, coordinator: ()) { view.stop() }
+
+    final class Watcher: NSView {
+        var action: () -> Void = {}
+        private var monitor: Any?
+        private var elsewhere = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp]) { [weak self] event in
+                self?.saw(event)
+                return event
+            }
+        }
+
+        /// The click arrives first: closing the field moves what is beside it
+        /// away from the pointer.
+        private func saw(_ event: NSEvent) {
+            let down = event.type == .leftMouseDown || event.type == .rightMouseDown
+            if down {
+                elsewhere = event.window === window && !bounds.contains(convert(event.locationInWindow, from: nil))
+            }
+            guard elsewhere else { return }
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                MainActor.assumeIsolated {
+                    // A window drag or an AppKit control keeps the release to
+                    // itself, and gets here only once it is over.
+                    guard let self, self.elsewhere, !down || !ClickElsewhere.buttonIsDown() else { return }
+                    self.elsewhere = false
+                    self.action()
+                }
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
     }
 }
 

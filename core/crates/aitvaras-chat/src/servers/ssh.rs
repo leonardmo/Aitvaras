@@ -1,4 +1,4 @@
-//! The user's own `ssh` (D39): which server a name means, by which keys it is
+//! The user's own `ssh` (D42): which server a name means, by which keys it is
 //! known, and the one way Aitvaras starts it. Aitvaras never reads a key and never
 //! asks for a password (D13).
 

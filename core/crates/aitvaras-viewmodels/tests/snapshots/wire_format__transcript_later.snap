@@ -214,7 +214,8 @@ expression: later
           "held": false,
           "waitingOn": "server",
           "undelivered": true,
-          "intoTurn": true
+          "intoTurn": true,
+          "fitsTurn": true
         }
       ],
       "proposals": [
@@ -260,7 +261,6 @@ expression: later
         }
       ],
       "queuePaused": false,
-      "takesMessages": true,
       "stop": null,
       "nextWakeupMs": null,
       "reviewing": [
@@ -270,6 +270,14 @@ expression: later
             "stage": "reasoned",
             "startedMs": 1796086800000
           }
+        }
+      ],
+      "servers": [
+        {
+          "id": 1,
+          "title": "Server on port 3000",
+          "command": "npm run dev",
+          "startedMs": 1796086800000
         }
       ],
       "handover": {

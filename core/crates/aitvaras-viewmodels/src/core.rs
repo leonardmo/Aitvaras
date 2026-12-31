@@ -1,6 +1,9 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
+pub(crate) mod attention;
+pub mod commands;
 pub mod conversation;
+pub mod dictation;
 pub mod find;
 pub mod history;
 #[cfg(test)]
@@ -145,6 +148,9 @@ pub const MAX_SEARCH_HITS: u32 = 500;
 pub struct CoreConfig {
     #[cfg(test)]
     recording_profile: Option<(aitvaras_agents::AgentKind, PathBuf)>,
+    /// The shell that runs the user's commands, in place of their own.
+    #[cfg(test)]
+    pub(crate) shell: Option<PathBuf>,
     /// The database file. Its directory must exist.
     pub db_path: PathBuf,
     /// The shortest gap between two batches to one screen. One display
@@ -196,6 +202,10 @@ pub struct CoreConfig {
     pub copies: Option<Arc<aitvaras_models::copies::Copies>>,
     /// How a new copy is tested; by running it when `None`.
     pub copy_trial: Option<Arc<dyn aitvaras_models::copies::Trial>>,
+    /// The speech engine's program. Dictation isn't there without it.
+    pub speech_engine: Option<PathBuf>,
+    /// Tests: a stand-in for the `ssh` that reaches the user's servers (D42).
+    pub ssh: Option<aitvaras_chat::servers::Ssh>,
 }
 
 /// How long a Move may take by default: enough for a large branch.
@@ -241,6 +251,8 @@ impl CoreConfig {
         CoreConfig {
             #[cfg(test)]
             recording_profile: None,
+            #[cfg(test)]
+            shell: None,
             db_path: db_path.into(),
             frame: Duration::from_millis(8),
             clock: None,
@@ -261,6 +273,8 @@ impl CoreConfig {
             ollama: None,
             copies: None,
             copy_trial: None,
+            speech_engine: None,
+            ssh: None,
         }
     }
 }
@@ -285,6 +299,8 @@ pub struct Core {
     mail_ready: Arc<tokio::sync::Notify>,
     offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer, bool)>>,
     chats: Arc<ChatService>,
+    /// The commands the user runs in a terminal (D39).
+    commands: Arc<crate::commands::runs::Runs>,
     /// The MCP gateway every chat launch gets its tools through.
     pub(crate) mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
     device_secrets: Option<Arc<crate::DeviceSecrets>>,
@@ -299,6 +315,7 @@ pub struct Core {
     updates: Option<Arc<crate::updates::Updates>>,
     model_servers: Arc<aitvaras_models::ModelServers>,
     search_service: Arc<crate::web_search::SearchServiceTool>,
+    dictation: Option<Arc<aitvaras_dictation::Dictation>>,
     /// The devices that asked for a sign-in here: whose sign-ins
     /// [`Core::idle`] looks at.
     sign_in_owners: std::sync::Mutex<BTreeSet<String>>,
@@ -307,7 +324,7 @@ pub struct Core {
     caches_dir: PathBuf,
     /// Other devices, once the app attached the mesh.
     link: OnceLock<MeshLink>,
-    /// The connections to the user's servers (D39).
+    /// The connections to the user's servers (D42).
     servers: OnceLock<aitvaras_chat::servers::ServerTools>,
     /// Why the port the user set isn't used.
     network_problem: std::sync::Mutex<Option<String>>,
@@ -329,6 +346,7 @@ pub struct Core {
     /// Files of projects that other devices open now.
     pub(crate) file_leases:
         Arc<std::sync::Mutex<std::collections::HashMap<uuid::Uuid, crate::files::FileLease>>>,
+    attention: attention::Attention,
 }
 
 /// What the user set for a device's updates (D32).
@@ -685,6 +703,8 @@ impl Core {
             model_servers.clone(),
         ));
         tools.register(search_service.clone());
+        let dictation = dictation::open(config.speech_engine, state_dir.as_ref(), &home);
+        tools.register(dictation::SpeechModelTool::new(dictation.clone()));
         tools.register(crate::links::LinkTool::new(store.clone()));
         tools.register(crate::moves::MoveTool::sending());
         tools.register(crate::moves::MoveTool::receiving());
@@ -692,8 +712,9 @@ impl Core {
         let notifier = Arc::new(crate::notify::ChosenNotifier {
             store: store.clone(),
             app: notifier,
+            core: OnceLock::new(),
         });
-        let engine = Engine::new(store.clone(), tools, notifier);
+        let engine = Engine::new(store.clone(), tools, notifier.clone());
         engine.recover().await?;
         let mut gateway = None;
         let installed_agents = matches!(&config.agents, AgentSource::Installed);
@@ -868,9 +889,16 @@ impl Core {
                 }
             }));
         }
+        let shell = crate::commands::shell::Shell::of_the_user(&home);
+        #[cfg(test)]
+        let shell = match config.shell.clone() {
+            Some(own) => crate::commands::shell::Shell::with(Some(own), &home),
+            None => shell,
+        };
         let core = Arc::new_cyclic(|weak| Core {
             caches_dir,
             keeper: crate::code::Keeper::new(weak.clone()),
+            commands: crate::commands::runs::Runs::new(store.clone(), engine.clone(), shell),
             store,
             engine,
             chats,
@@ -885,6 +913,7 @@ impl Core {
             updates,
             model_servers,
             search_service,
+            dictation,
             sign_in_owners: std::sync::Mutex::default(),
             installed_agents,
             worker_ready: Default::default(),
@@ -905,7 +934,9 @@ impl Core {
             attachment_reads: Default::default(),
             attachment_receives: tokio::sync::Semaphore::new(4),
             file_leases: Arc::default(),
+            attention: Default::default(),
         });
+        let _ = notifier.core.set(Arc::downgrade(&core));
         core.chats
             .set_context(Arc::new(DeviceFacts(Arc::downgrade(&core))));
         core.keeper.start(&core);
@@ -923,11 +954,14 @@ impl Core {
                 gateway.add_tool(tool);
             }
             if let Some(state_dir) = &state_dir {
-                let servers = aitvaras_chat::servers::ServerTools::new(
+                let mut servers = aitvaras_chat::servers::ServerTools::new(
                     core.store.clone(),
                     core.engine.clone(),
                     state_dir.join("ssh"),
                 );
+                if let Some(ssh) = config.ssh {
+                    servers = servers.with_ssh(ssh);
+                }
                 for tool in servers.all() {
                     gateway.add_tool(tool);
                 }
@@ -1409,9 +1443,10 @@ async move {
 
     /// Whether nothing works here now, so a restart interrupts nothing. A
     /// turn that waits for the user counts as working, and so does an open
-    /// sign-in, which a restart would end without a result.
+    /// sign-in, which a restart would end without a result, and a command
+    /// the user runs (D39).
     pub fn idle(&self) -> Result<bool, CoreError> {
-        if self.sign_in_open() {
+        if self.sign_in_open() || self.commands.any_running() {
             return Ok(false);
         }
         Ok(self.store.read(|conn| {
@@ -3742,6 +3777,20 @@ async move {
         ))
     }
 
+    /// This device's chats with a card the user can answer, for the bar that
+    /// shows them in any chat (D41).
+    pub fn subscribe_waiting(&self, listener: Arc<dyn crate::SubchatsListener>) -> Subscription {
+        let (_keep, request) = watch::channel(());
+        spawn(
+            &self.runtime,
+            crate::subchats::SubchatsScreen::waiting(self.chats.clone(), listener),
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
     /// This device's usage limits. Another device's come with its
     /// [`DeviceDetails`](crate::DeviceDetails).
     pub fn subscribe_usage(&self, listener: Arc<dyn UsageListener>) -> Subscription {
@@ -4156,11 +4205,9 @@ async move {
         chat: &str,
         confirmed: bool,
     ) -> Result<WorktreeRemovalResult, CoreError> {
-        Ok(self
-            .chats
-            .remove_worktree(chat_id(chat)?, confirmed)
-            .await?
-            .into())
+        let chat = chat_id(chat)?;
+        let _kept = self.no_command_runs(chat)?;
+        Ok(self.chats.remove_worktree(chat, confirmed).await?.into())
     }
 
     /// Aitvaras worktrees of the project's repository that no chat owns,
@@ -4220,14 +4267,18 @@ async move {
     }
 
     pub async fn set_chat_archived(&self, chat: &str, archived: bool) -> Result<(), CoreError> {
-        Ok(self.chats.set_archived(chat_id(chat)?, archived).await?)
+        let chat = chat_id(chat)?;
+        let _kept = match archived {
+            true => Some(self.no_command_runs(chat)?),
+            false => None,
+        };
+        Ok(self.chats.set_archived(chat, archived).await?)
     }
 
-    /// Sends a message. A running turn takes it without stopping, if its
-    /// agent can; otherwise it joins the chat's queue.
+    /// Sends a message. While a turn runs, it waits in the chat's queue for
+    /// the turn's end.
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
-        self.chats.send(chat_id(chat)?, text).await?;
-        Ok(())
+        self.send_message_with(chat, text, &[]).await
     }
 
     /// A message another device kept while this one was offline; a resend
@@ -4255,7 +4306,7 @@ async move {
         text: &str,
         attachments: &[String],
     ) -> Result<(), CoreError> {
-        self.send_message_at(chat, text, attachments, SendTiming::default())
+        self.send_message_at(chat, text, attachments, SendTiming::AfterTurn)
             .await
     }
 
@@ -4730,10 +4781,10 @@ async move {
         self.keeper.set_up(project, None).await
     }
 
-    /// Ends every agent process. Call it when the app quits; turns that
+    /// Ends every agent process and every command of the user's. Call it when the app quits; turns that
     /// were running show as stopped at the next start.
     pub async fn shutdown(&self) {
-        self.chats.shutdown().await;
+        tokio::join!(self.chats.shutdown(), self.commands.shutdown());
         if let Some(servers) = self.servers.get() {
             servers.shutdown().await;
         }
@@ -5028,7 +5079,7 @@ async move {
             .await?)
     }
 
-    /// "Look and change" on the card for a server (D39). `approve` is "Only
+    /// "Look and change" on the card for a server (D42). `approve` is "Only
     /// look" there.
     pub async fn approve_changes(&self, card: &str) -> Result<(), CoreError> {
         Ok(self
@@ -5066,6 +5117,25 @@ async move {
             .map(|r| r.trim().to_owned())
             .filter(|r| !r.is_empty());
         Ok(self.engine.deny(card_id(card)?, reason).await?)
+    }
+
+    /// What a command does, in one sentence of the agent's small model
+    /// (D30); `None` where explanations are off for that agent. It only
+    /// informs: nothing here decides by it.
+    pub async fn explain(
+        &self,
+        target: &crate::ExplainTarget,
+    ) -> Result<Option<String>, CoreError> {
+        use aitvaras_chat::Explains;
+        let what = match target {
+            crate::ExplainTarget::Card { card } => Explains::Card(card_id(card)?),
+            crate::ExplainTarget::Row { chat, seq } => Explains::Row {
+                chat: chat_id(chat)?,
+                seq: *seq,
+            },
+            crate::ExplainTarget::Activity { seq } => Explains::Activity(*seq),
+        };
+        Ok(self.chats.explain(what, LOCAL_ONLY).await?)
     }
 
     /// Asks for the user's OK to update this device's app from `running`
@@ -5225,6 +5295,10 @@ fn demo_call(action: DemoAction, project: Option<ProjectId>, n: u64) -> ToolCall
         mode: Mode::Auto,
     }
 }
+
+/// The local-only switch (D4). There is none yet: whoever builds it puts its
+/// value here, and nothing that asks for it needs another change.
+const LOCAL_ONLY: bool = false;
 
 fn card_id(id: &str) -> Result<CardId, CoreError> {
     id.parse()
@@ -5413,10 +5487,9 @@ impl aitvaras_tools::devices::DeviceDirectory for DeviceFacts {
         devices
     }
 
-    /// There is no local-only switch yet; the agent CLIs are all cloud
-    /// agents, so the gateway lists them.
+    /// The agent CLIs are all cloud agents, so the gateway lists them.
     fn local_only(&self) -> bool {
-        false
+        LOCAL_ONLY
     }
 }
 
@@ -5528,6 +5601,11 @@ impl RemoteDevice {
         self.plain::<crate::SubchatsPatch, _>(ScreenSpec::Subchats { parent }, listener, |l, p| {
             l.on_patches(p)
         })
+    }
+
+    /// The device's chats with a card the user can answer.
+    pub fn subscribe_waiting(&self, listener: Arc<dyn crate::SubchatsListener>) -> Subscription {
+        self.plain::<crate::SubchatsPatch, _>(ScreenSpec::Waiting, listener, |l, p| l.on_patches(p))
     }
 
     pub fn subscribe_approvals(&self, listener: Arc<dyn ApprovalsListener>) -> Subscription {
@@ -6006,7 +6084,7 @@ impl RemoteDevice {
     /// Sends a message, or keeps it here while the device is offline
     /// ("Queued, delivers when ‹device› is online").
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
-        self.send_message_at(chat, text, &[], SendTiming::default())
+        self.send_message_at(chat, text, &[], SendTiming::AfterTurn)
             .await
     }
 
@@ -6027,7 +6105,7 @@ impl RemoteDevice {
         text: &str,
         attachments: &[String],
     ) -> Result<(), CoreError> {
-        self.send_message_at(chat, text, attachments, SendTiming::default())
+        self.send_message_at(chat, text, attachments, SendTiming::AfterTurn)
             .await
     }
 
@@ -6330,6 +6408,18 @@ impl RemoteDevice {
         // Trying again means that it's to be there: a word that arrived too
         // late to count is said anew.
         self.put_on(project, true).await
+    }
+
+    /// Has that device explain a command of its own ([`Core::explain`]).
+    pub async fn explain(
+        &self,
+        target: &crate::ExplainTarget,
+    ) -> Result<Option<String>, CoreError> {
+        let target = target.clone();
+        match self.act(Action::Explain { target }).await? {
+            Reply::Explained { text } => Ok(text),
+            _ => Err(unexpected()),
+        }
     }
 
     pub async fn list_folder(
@@ -6669,7 +6759,7 @@ mod tests {
     use super::*;
 
     /// Attack: a signed-in connection to a server outlives Aitvaras, or stays
-    /// after a crash (D39).
+    /// after a crash (D42).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn connections_to_servers_end_with_the_core() {
         let dir = tempfile::tempdir().expect("dir");

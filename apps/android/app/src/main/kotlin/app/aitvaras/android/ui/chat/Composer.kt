@@ -1,9 +1,5 @@
 package app.aitvaras.android.ui.chat
 
-import app.aitvaras.android.ui.chats.rememberChatSet
-import app.aitvaras.android.session.ChatSet
-import androidx.compose.ui.util.lerp
-import app.aitvaras.android.ui.LineButton
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,34 +47,47 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.Attachments
+import app.aitvaras.android.session.ChatSet
 import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Usage
+import app.aitvaras.android.session.WaitingWay
+import app.aitvaras.android.session.clock
+import app.aitvaras.android.session.note
+import app.aitvaras.android.session.ways
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.Dock
 import app.aitvaras.android.ui.IconAction
+import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.Motion
+import app.aitvaras.android.ui.SendThenStop
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.WellField
 import app.aitvaras.android.ui.chats.Reach
+import app.aitvaras.android.ui.chats.rememberChatSet
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.rememberField
+import app.aitvaras.android.ui.typing
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.HandoverCardView
 import uniffi.aitvaras_viewmodels.QueuedMessage
+import uniffi.aitvaras_viewmodels.ServerView
 import uniffi.aitvaras_viewmodels.StopActions
+import uniffi.aitvaras_viewmodels.TranscriptLive
 import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.UsageLimitOptions
 
@@ -118,7 +127,7 @@ fun Composer(session: Session, chat: OpenChat) {
             { it.device?.let { on -> session.act { on.core.markChatSeen(it.id) } } },
         ) { session.stopAll(device, chat.id) }
         Writer(
-            chat.draft, { chat.draft = it }, chat.turnSend?.hint ?: "Message", chat.attachments, { AttachButton(session, chat.attachments) },
+            chat.draft, { chat.draft = it }, if (chat.working) "Message for after this turn" else "Message", chat.attachments, { AttachButton(session, chat.attachments) },
             { settings?.let { ModelChip(it) { choosing = true } } },
         ) {
             UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context)
@@ -209,7 +218,7 @@ private fun Field(text: String, hint: String, change: (String) -> Unit, focus: (
     val most = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 0.3f).toDp() }.coerceIn(94.dp, 320.dp)
     BasicTextField(
         field,
-        {
+        typing {
             field = it
             if (it.text != text) change(it.text)
         },
@@ -237,17 +246,22 @@ private fun LeavesWithKeyboard(focused: Boolean) {
     }
 }
 
+/** A server the agent started that runs now, with the time so far. */
+@Composable
+internal fun ServerLine(server: ServerView, stop: () -> Unit) {
+    val time = clock(secondsNow(true) - server.startedMs.toLong())
+    QuietLine(R.drawable.sym_dns, "${server.title}  $time  ${server.command}") {
+        LineButton("Stop", Modifier.semantics { contentDescription = "Stop ${server.title}" }, stop)
+    }
+}
+
 /** What waits or stands still in this chat, above the field. */
 @Composable
 private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
-    val live = chat.transcript.live ?: return
     fun turn(action: TurnAction) = session.act { device.core.turnAction(chat.id, action) }
-    val handover = live.handover?.takeIf { it.card == null }
-    if (live.reviewing.isEmpty() && live.queue.isEmpty() && live.stop == null && !live.automationPaused && handover == null) return
-    Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
-        for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
-        if (live.queue.isNotEmpty()) Queue(
-            live.queue, live.queuePaused, ::turn, working = chat.turnSend != null,
+    NoteLines(chat.transcript.live ?: return, ::turn) { live ->
+        Queue(
+            live.queue, live.queuePaused, ::turn, working = chat.working, card = live.handover?.card,
             // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.
             quietly = { action -> session.act(quiet = true) { device.core.turnAction(chat.id, action) } },
             // The editor opens once the message is held: the agent may have it already, and then the error says so.
@@ -269,7 +283,19 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
                 }
             }
         }
-        live.stop?.let { StopRow(it, ::turn) }
+    }
+}
+
+/** Everything that stands there at once, in its order. */
+@Composable
+internal fun NoteLines(live: TranscriptLive, turn: (TurnAction) -> Unit, queue: @Composable (TranscriptLive) -> Unit) {
+    val handover = live.handover?.takeIf { it.card == null }
+    if (live.reviewing.isEmpty() && live.servers.isEmpty() && live.queue.isEmpty() && live.stop == null && !live.automationPaused && handover == null) return
+    Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
+        for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
+        for (one in live.servers) ServerLine(one) { turn(TurnAction.StopServer(one.id)) }
+        if (live.queue.isNotEmpty()) queue(live)
+        live.stop?.let { StopRow(it, turn) }
         if (live.automationPaused) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Automation paused until you resume or send a message.", Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             LineButton("Resume") { turn(TurnAction.Resume) }
@@ -334,23 +360,22 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
 @Composable
 internal fun Queue(
     queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, quietly: (TurnAction) -> Unit, hold: (String, () -> Unit) -> Unit, keep: (String) -> Unit,
-    archived: Boolean = false, working: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
+    archived: Boolean = false, working: Boolean = false, card: HandoverCardView? = null, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
     val left = remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { left.value = true } }
-    if (paused) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
+    val presses = remember { SendThenStop() }
+    if (paused && !working) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
     for (message in queue) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Symbol(if (message.intoTurn) R.drawable.sym_subdirectory_arrow_right else R.drawable.sym_schedule, tint = T.Color.Text.tertiary(), size = T.Icon.frameMd)
             Column(Modifier.weight(1f).padding(horizontal = T.Space.sm)) {
                 Text(message.text.lineSequence().firstOrNull().orEmpty(), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
-                val note = if (message.undelivered) "Not delivered: the project was deleted"
-                else message.waitingOn?.let { if (archived) "Queued until you unarchive this chat" else "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else if (message.intoTurn) "Waiting for the agent's next step" else null
+                val note = message.note(working, paused, card, archived)
                 if (note != null) Text(note, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
             }
             if (message.waitingOn == null) {
-                if (!message.held) IconAction(R.drawable.sym_bolt, if (working) "Stop and send" else "Send now") { turn(TurnAction.SendQueuedNow(message.id)) }
                 IconAction(R.drawable.sym_edit, "Edit") {
                     hold(message.id) {
                         // Nobody edits it any more, and it would stop the ones behind it.
@@ -359,6 +384,13 @@ internal fun Queue(
                 }
             }
             IconAction(R.drawable.sym_close, "Delete") { turn(TurnAction.DeleteQueued(message.id)) }
+        }
+        val ways = message.ways(working, card)
+        if (ways.isNotEmpty()) FlowRow(Modifier.padding(start = T.Icon.frameMd + T.Space.sm), horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+            for (way in ways) AitvarasButton(way.title, small = true) {
+                if (way == WaitingWay.InBetween) presses.sent()
+                if (way != WaitingWay.Interrupt || presses.mayStop()) turn(way.action(message.id))
+            }
         }
     }
     editing?.let { message ->

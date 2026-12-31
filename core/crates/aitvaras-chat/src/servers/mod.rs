@@ -1,4 +1,4 @@
-//! The user's servers for agents, after one yes per server and chat (D39,
+//! The user's servers for agents, after one yes per server and chat (D42,
 //! `docs/features/areas.md`).
 //!
 //! Two tools behind the gateway:

@@ -12,6 +12,14 @@
 .ask-title span, .ask-title code { font-size: var(--text-footnote); line-height: 16px; color: var(--color-text-secondary); }
 .ask-title code { font-family: var(--font-mono); background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask-title .ask-wants { font-weight: var(--font-weight-medium); }
+.ask-title .ask-says { margin-top: 6px; font-size: var(--text-body); line-height: 18px; }
+.ask-soon { display: grid; gap: 6px; padding: 4px 0; animation: ask-soon calc(var(--duration-needs-you-breath) / 2) var(--easing-in-out) infinite; }
+.ask-soon i { height: 12px; width: min(100%, var(--layout-explanation-width)); border-radius: var(--radius-sm); background: var(--color-fill-secondary); }
+.ask-soon i + i { width: min(60%, var(--layout-explanation-width-short)); }
+.ask-explained { animation: ask-explained var(--duration-standard) var(--easing-out); }
+@keyframes ask-soon { 50% { opacity: var(--count-placeholder-faint); } }
+@keyframes ask-explained { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ask-soon { animation: none; } }
 .card.ask.risky .ask-wants { color: var(--color-risk-text); }
 .ask-body { padding: 0 16px 14px; display: grid; gap: 10px; }
 .ask-body > p { margin: 0; }
@@ -25,6 +33,7 @@
 .ask-risk { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: var(--text-footnote); line-height: 16px; font-weight: var(--font-weight-medium); color: var(--color-risk-text); background: var(--color-risk-fill); }
 .ask-note { display: flex; gap: 8px; padding: 8px 12px; margin-top: 6px; border-radius: var(--radius-sm); font-size: var(--text-footnote); line-height: 16px; color: var(--color-text-secondary); background: var(--color-surface-card-well); }
 .ask-cmd .ask-risk { border-radius: 0; }
+.ask-more > span { padding: 0 8px; font-size: var(--text-footnote); color: var(--color-text-secondary); }
 .ask-more { padding: 2px 4px; background: var(--color-surface-card-well); }
 
 .ask-changes { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -64,3 +73,20 @@
 .ask-after { display: grid; gap: 2px; }
 .ask-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .delegation .brief { background: var(--color-surface-card-well); }
+
+/* From any chat: the bar and the card over the open chat. */
+.waiting-bar { display: inline-flex; align-items: center; gap: 7px; height: var(--control-height-md); padding: 0 var(--control-padding-md); border: 0; border-radius: var(--radius-full); font: inherit; font-size: var(--text-footnote); font-weight: var(--font-weight-medium); color: var(--color-text-primary); background: linear-gradient(100deg in oklab, var(--color-state-needs-you-card), var(--color-state-needs-you-card-end)), var(--color-surface-content); }
+.waiting-bar .needs-dot { width: var(--icon-badge); height: var(--icon-badge); border-radius: var(--radius-full); background: linear-gradient(135deg, var(--gradient-needs-you)); }
+.waiting-from { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: var(--text-footnote); color: var(--color-text-secondary); }
+.waiting-from a { color: var(--color-text-link); font-weight: var(--font-weight-medium); }
+.waiting-from > .grow { flex: 1; }
+.waiting-card { padding: 10px; border-radius: var(--radius-lg); background: var(--color-surface-content); box-shadow: 0 0 0 1px var(--color-line-separator), var(--shadow-floating); }
+.waiting-card > .card { margin: 0; }
+.any-chat { position: relative; }
+.any-chat > .waiting-bar { position: absolute; z-index: 2; top: 10px; left: 50%; translate: -50%; }
+.any-chat > .waiting-card { position: absolute; z-index: 2; inset: 0 0 auto; max-width: 560px; margin: 14px auto; }
+.any-chat.is-open .scroller { opacity: .4; }
+.ph-any { position: absolute; z-index: 2; inset: 104px 0 auto; display: grid; justify-items: center; padding: 0 var(--edge); }
+.ph-any .waiting-bar { height: var(--control-touch); padding: 0 var(--control-padding-lg); font-size: inherit; }
+.ph-any .waiting-card { width: 100%; }
+.ph-any.is-open { inset: 0; padding-top: 104px; align-content: start; background: color-mix(in srgb, var(--color-surface-content) 60%, transparent); }

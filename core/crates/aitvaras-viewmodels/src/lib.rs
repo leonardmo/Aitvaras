@@ -29,6 +29,7 @@ mod caches;
 pub mod changes;
 pub mod chats;
 pub mod code;
+pub mod commands;
 mod core;
 pub mod demo;
 mod diff;
@@ -65,10 +66,18 @@ mod turn_facts;
 pub mod turn_flow;
 pub mod updates;
 pub mod usage;
+pub mod waiting;
 pub mod web_search;
 mod window;
 
+#[doc(hidden)]
+pub use crate::core::attention::Pace as AttentionPace;
+pub use crate::core::commands::{CommandStart, RunCommand};
 pub use crate::core::conversation::MessageTool;
+pub use crate::core::dictation::{
+    DictationListener, DictationProblem, DictationRecording, DictationStage, DictationView,
+    SPEECH_MODEL_TOOL, SpeechModel, SpeechModelState, dictation_notices,
+};
 pub use crate::core::find::{ChatMatches, ChatSearch};
 pub use crate::core::history::HistoryTool;
 pub use crate::core::presence::{ActiveChat, DeviceActivity, ProjectChats};
@@ -95,7 +104,9 @@ pub use aitvaras_chat::Helper as GatewayHelper;
 pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
 pub use app_update::AppInstaller;
-pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
+pub use approvals::{
+    ApprovalCardView, ApprovalsListener, ApprovalsPatch, ExplainTarget, ServerAskView,
+};
 pub use changes::{
     ChangedFileRow, ChangesView, FileChangeKind, ForgeName, PullRequestDraft, WorktreeRemovalResult,
 };
@@ -105,6 +116,10 @@ pub use chats::{
     MirrorsPatch, NewerModel,
 };
 pub use code::{ProjectSetup, SetupState};
+pub use commands::{
+    CommandRow, CommandState, CommandsListener, TerminalColor, TerminalCursor, TerminalInput,
+    TerminalKey, TerminalLine, TerminalListener, TerminalPatch, TerminalSpan, TerminalStyle,
+};
 pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;
 pub use error::CoreError;
@@ -152,8 +167,8 @@ pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
     AttachmentKind, AttachmentView, BackendSessionView, ContextGauge, HandoverCardView,
     HandoverView, MarkerTone, QuestionOptionView, QuestionView, ReviewStage, ReviewingView,
-    StreamChange, Streaming, ToolReviewView, ToolRowState, TranscriptItem, TranscriptListener,
-    TranscriptLive, TranscriptPatch, TranscriptRow,
+    ServerView, StreamChange, Streaming, ToolReviewView, ToolRowState, TranscriptItem,
+    TranscriptListener, TranscriptLive, TranscriptPatch, TranscriptRow,
 };
 pub use turn_activity::{
     ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, StuckKind, TurnActivity,
@@ -166,6 +181,7 @@ pub use turn_flow::{
 };
 pub use updates::{AgentCopy, UPDATE_TOOL, UpdateStep, UpdateTo};
 pub use usage::{AgentUsage, UsageLimitView, UsageListener, UsagePatch, capsule_limits};
+pub use waiting::{WaitingCard, WaitingDesk, WaitingPlace, WaitingShown, WaitingView};
 pub use web_search::{
     SearchServiceChoice, SearchServiceKind, WEB_SEARCH_SERVICE_TOOL, WebSearchInput,
     WebSearchListener, WebSearchService, WebSearchView, search_service_choices,

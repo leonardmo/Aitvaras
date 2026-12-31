@@ -1,6 +1,6 @@
 # Areas: one yes for a place, not for every command
 
-Decision: D39. Related: D13 (keys), D14 (policy), D19 (outside text), D30 (fixed
+Decision: D42. Related: D13 (keys), D14 (policy), D19 (outside text), D30 (fixed
 list), D31 (sandbox), D33 (reviewer), D34 (subchats).
 
 An **area** is a place outside the sandbox where a chat may work after one yes,
@@ -140,3 +140,4 @@ connects again. It is kept on the device that runs the chat and never synced.
 - Copying files. Small text can be written by a command.
 - The Aitvaras chat, background jobs and restricted chats without web access don't have the tools.
 - `run_outside_sandbox` stays as it is: a card each time.
+- A small model's explanation of a command (D30): a command on a server has none yet.

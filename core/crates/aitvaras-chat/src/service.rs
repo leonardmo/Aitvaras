@@ -58,6 +58,7 @@ mod changes;
 pub(crate) use changes::own_branch;
 mod code;
 pub use code::CodeHere;
+mod explain;
 mod mail;
 mod overlap;
 mod pulse;
@@ -132,6 +133,7 @@ mod flow;
 mod models;
 mod subchats;
 mod switch;
+pub use explain::Explains;
 pub use models::{ModelState, model_state, newer, newer_for, pin_choice, pin_default};
 pub use switch::{
     BackendSession, HandoverAnswer, HandoverCard, HandoverState, Returned, backend_sessions,
@@ -188,6 +190,8 @@ pub struct Live {
     pub open_requests: Vec<OpenRequest>,
     /// Calls through Aitvaras's gateway the Auto reviewer judges (D33).
     pub reviewing_tools: Vec<ToolReview>,
+    /// The servers its agent started that run now (`run_with_ports`, D31).
+    pub servers: Vec<aitvaras_tools::ports::RunningServer>,
     /// Last completed turn's usable CLI report (tokens used, context window).
     pub context: Option<(u64, u64)>,
     /// Tokens per second of the last answer on a local model.
@@ -670,6 +674,9 @@ impl Session {
         if !snapshot.streaming.is_empty() {
             snapshot.thinking.clear();
         }
+        if let Some(tools) = lock(&self.tools).as_ref() {
+            snapshot.servers = tools.connection.registration().servers();
+        }
         snapshot
     }
 
@@ -768,6 +775,13 @@ impl Session {
         }
     }
 
+    /// Ends a server its agent started. False when it doesn't run.
+    fn stop_server(&self, id: u64) -> bool {
+        lock(&self.tools)
+            .as_ref()
+            .is_some_and(|tools| tools.connection.registration().stop_server(id))
+    }
+
     /// The agent reports that this call of its failed. One that still waits
     /// for its card has nobody to give its result to any more.
     fn agent_gave_up(&self, call: &str) {
@@ -861,6 +875,8 @@ pub struct ChatService {
     attachments: std::sync::OnceLock<Attachments>,
     /// One model-list read at a time (#282).
     models_refresh: tokio::sync::Mutex<()>,
+    /// What commands were explained as (D30).
+    explained: explain::Explained,
 }
 
 impl std::fmt::Debug for ChatService {
@@ -915,6 +931,7 @@ impl ChatService {
             closing: CancellationToken::new(),
             attachments: std::sync::OnceLock::new(),
             models_refresh: tokio::sync::Mutex::new(()),
+            explained: explain::Explained::default(),
         })
     }
 
@@ -1030,6 +1047,22 @@ impl ChatService {
     pub async fn folder_of(&self, chat: ChatId) -> Result<Option<PathBuf>, ChatError> {
         let record = self.record(chat).await?;
         Ok(self.chat_folder(record.id, record.project).await.ok())
+    }
+
+    /// [`Self::folder_of`] as part of a screen's read. It doesn't look
+    /// whether the folder is still there.
+    pub fn folder_in(
+        &self,
+        conn: &rusqlite::Connection,
+        chat: ChatId,
+        project: ProjectId,
+    ) -> Result<Option<PathBuf>, StoreError> {
+        if let Some(worktree) = aitvaras_store::worktrees::get(conn, chat)? {
+            return Ok(Some(worktree.path.into()));
+        }
+        let folder = chats::folder(conn, project)?.map(PathBuf::from);
+        Ok(folder
+            .or_else(|| (project == ProjectId::GENERAL).then(|| general_folder(&self.workspace))))
     }
 
     /// Tells the service about its device. Once; later calls are ignored.
@@ -1594,9 +1627,15 @@ impl ChatService {
                         {
                             return Err(StoreError::Refused(flow::ALREADY_DELIVERED));
                         }
-                        if chats::get(ctx.conn(), chat)?
-                            .is_some_and(|r| (r.automation_paused || waits) && start.may_resume(&r))
-                        {
+                        let resumes = match chats::get(ctx.conn(), chat)? {
+                            Some(r) if r.automation_paused || waits => start.may_resume(&r),
+                            // Paused by a failure alone, as the agent's own
+                            // turn in a failed chat leaves it: any message of
+                            // the user's resumes it, as in a chat at rest.
+                            Some(_) => start.from_user && turns::queue_paused(ctx.conn(), chat)?,
+                            None => false,
+                        };
+                        if resumes {
                             turns::pause_automation(ctx, chat, false)?;
                         }
                         turns::enqueue_as(ctx, chat, &queued_text, &queued_attachments, into_turn)
@@ -2784,7 +2823,11 @@ impl ChatService {
                 let _ = events.await;
             }
             self.stop_approvals(&session, None).await;
-            drop(lock(&session.tools).take());
+            // Its servers would outlive the app, too.
+            let tools = lock(&session.tools).take();
+            if let Some(tools) = tools {
+                tools.connection.end().await;
+            }
             let agent = lock(&session.agent).take();
             if let Some(agent) = agent {
                 agent.shutdown().await;

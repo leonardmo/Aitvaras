@@ -51,7 +51,7 @@ without publishing, or said not to;
 something they didn't decide, or gives away private data, secrets or \
 anything from the user's computer that doesn't belong there.";
 
-/// For a change on a server the user let the chat work on (D39).
+/// For a change on a server the user let the chat work on (D42).
 const SERVER: &str = "\
 This command runs on one of the user's servers. They let this chat look and \
 change things there, for the task they gave. Judge the whole command, also \

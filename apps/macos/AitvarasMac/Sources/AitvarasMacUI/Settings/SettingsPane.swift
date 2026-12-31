@@ -354,13 +354,24 @@ struct RegistryGroups: View {
     let rows: [SettingRow]
     var disabled = false
     var change: ((String, String?) -> Void)?
+    /// What macOS allows, for the group with the notification settings.
+    var notifications = NotificationAccess.allowed
+
+    func notice(in group: String) -> (label: String, hint: String)? {
+        rows.contains { $0.group == group && $0.id == SettingIds.notifications } ? notifications.notice : nil
+    }
 
     var body: some View {
         ForEach(groups, id: \.self) { group in
             SettingsGroup(title: group) {
+                if let notice = notice(in: group) {
+                    SettingsRow(label: notice.label, hint: notice.hint) {
+                        Button("Open System Settings…") { NotificationAccess.openSystemSettings() }
+                    }
+                }
                 ForEach(rows.filter { $0.group == group && $0.control.hasRow }, id: \.id) { row in
                     SettingControlRow(
-                        row: row, highlighted: model.highlighted == row.id,
+                        row: row, highlighted: model.highlighted == row.id, explainModels: model.explainModels,
                         change: change ?? { id, json in model.set(id, json) })
                 }
             }
@@ -392,6 +403,7 @@ extension SettingControl {
 struct SettingControlRow: View {
     let row: SettingRow
     var highlighted = false
+    var explainModels: @MainActor (String) -> [(id: String, name: String)] = { _ in [] }
     let change: (String, String?) -> Void
 
     var body: some View {
@@ -405,6 +417,8 @@ struct SettingControlRow: View {
                     .labelsHidden()
             case .choice(let choices):
                 choice(choices)
+            case .text where row.id.hasPrefix(SettingIds.explain):
+                explainer(String(row.id.dropFirst(SettingIds.explain.count)))
             case .text(let maxLength):
                 SettingTextField(row: row, maxLength: Int(maxLength), change: change)
             case .colorPair:
@@ -415,6 +429,19 @@ struct SettingControlRow: View {
                 EmptyView()
             }
         }
+    }
+
+    private func explainer(_ agent: String) -> some View {
+        let value = SettingJSON.string(row.valueJson) ?? ""
+        return Picker(row.name, selection: Binding(
+            get: { value }, set: { change(row.id, SettingJSON.quoted($0)) })
+        ) {
+            ForEach(ExplainChoices.options(agent: agent, value: value, models: explainModels(agent)), id: \.id) {
+                Text(verbatim: $0.name).tag($0.id)
+            }
+        }
+        .labelsHidden()
+        .fixedSize()
     }
 
     @ViewBuilder private func choice(_ choices: [String]) -> some View {

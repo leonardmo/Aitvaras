@@ -83,7 +83,8 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.row("chats.mode")?.valueJson, "\"auto\"")
         XCTAssertEqual(settings.rows(on: .chats).map(\.id), [
             "chats.agent", "chats.model", "chats.effort", "chats.mode", "chats.generalHistory",
-            "chats.webAccess", "chats.fullAccessMinutes",
+            "chats.webAccess", "chats.fullAccessMinutes", "chats.explain.claude", "chats.explain.codex",
+            "chats.explain.pi",
         ])
         XCTAssertEqual(settings.row("chats.generalHistory")?.valueJson, "false")
         settings.set("chats.generalHistory", "true")
@@ -100,6 +101,30 @@ final class SettingsTests: XCTestCase {
         settings.set("chats.mode", SettingJSON.quoted("turbo"))
         try await until("the refusal") { session.lastError != nil }
         XCTAssertEqual(settings.row("chats.mode")?.valueJson, "\"auto\"")
+    }
+
+    func testExplanationsAreOnForCloudAgentsAndOffForLocalModels() async throws {
+        let settings = session.settings
+        XCTAssertTrue(session.explains(.claudeCode))
+        XCTAssertTrue(session.explains(.codex))
+        XCTAssertFalse(session.explains(.pi))
+        XCTAssertFalse(session.explains(nil))
+        settings.set("chats.explain.claude", SettingJSON.quoted("off"))
+        try await until("off") { !session.explains(.claudeCode) }
+        XCTAssertTrue(session.explains(.codex))
+    }
+
+    func testTheExplainMenuHoldsOffOnAndTheModels() {
+        let models = [(id: "tiny-1", name: "Tiny")]
+        XCTAssertEqual(
+            ExplainChoices.options(agent: "claude", value: "default", models: models).map(\.name),
+            ["Off", "Small model", "Tiny"])
+        XCTAssertEqual(
+            ExplainChoices.options(agent: "pi", value: "off", models: []).map(\.name), ["Off", "The chat's own model"])
+        // Picked on another device, whose list this one doesn't have.
+        XCTAssertEqual(
+            ExplainChoices.options(agent: "codex", value: "other-2", models: models).map(\.id),
+            ["off", "default", "tiny-1", "other-2"])
     }
 
     func testSearchOpensTheSettingsPage() {
@@ -167,6 +192,17 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(appearance.mode, .dark)
         XCTAssertEqual(appearance.backdrop, .moss)
         XCTAssertTrue(Motion.alwaysAnimate)
+    }
+
+    /// Only this Mac's own page passes on what macOS allows; the row goes to
+    /// the group of the setting it belongs to.
+    func testARefusalStandsWithTheNotificationSettings() throws {
+        let rows = session.settings.rows(on: .device)
+        let group = try XCTUnwrap(rows.first { $0.id == SettingIds.notifications }).group
+        let mine = RegistryGroups(model: session.settings, rows: rows, notifications: .refused)
+        XCTAssertEqual(mine.notice(in: group)?.label, "macOS doesn't allow notifications")
+        for other in Set(rows.map(\.group)) where other != group { XCTAssertNil(mine.notice(in: other)) }
+        XCTAssertNil(RegistryGroups(model: session.settings, rows: rows).notice(in: group), "another device's page")
     }
 
     /// A chat shows the sign-in card whenever its project's server lacks one

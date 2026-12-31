@@ -149,7 +149,7 @@ internal fun Member(session: Session) {
     val scope = rememberCoroutineScope()
     val drag = remember(session) { ChatDrag(session, dock, away, scope) { Behind.of(session) is Behind.Of } }
     val starts = remember { SwipeStarts() }
-    CompositionLocalProvider(LocalDock provides dock, LocalSwipeStarts provides starts) {
+    CompositionLocalProvider(LocalDock provides dock, LocalSwipeStarts provides starts, LocalUserIsHere provides session::userIsHereNow) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val width = with(LocalDensity.current) { maxWidth.toPx() }
             // A cutout at the side of a phone held sideways stays free.

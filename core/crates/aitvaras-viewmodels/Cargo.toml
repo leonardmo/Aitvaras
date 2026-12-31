@@ -20,6 +20,7 @@ aitvaras-contain.workspace = true
 aitvaras-agents.workspace = true
 aitvaras-chat.workspace = true
 aitvaras-commands.workspace = true
+aitvaras-dictation.workspace = true
 aitvaras-mesh.workspace = true
 aitvaras-model.workspace = true
 aitvaras-models.workspace = true
@@ -45,6 +46,9 @@ zeroize = "1"
 uniffi = { workspace = true, optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }
 imagesize = "0.15"
+# Reads what a command of the user's prints (D39). Without `std`, a title or
+# clipboard sequence that never ends takes 1 KB at most, not all memory.
+vt100 = { version = "0.18.1", default-features = false }
 
 [dev-dependencies]
 aitvaras-models = { workspace = true, features = ["testing"] }

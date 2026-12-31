@@ -62,7 +62,7 @@ struct AgentsGroup: View {
                 }
             }
         }
-        .sheet(isPresented: $showsLicenses) { PiLicensesSheet() }
+        .sheet(isPresented: $showsLicenses) { LicensesSheet(title: "Licenses of Pi", text: piNotices()) }
         .sheet(item: $renaming) { account in
             NameSheet(title: "Rename \(account.title)", placeholder: "Name, such as Work", text: account.name) {
                 session.renameAgent(account, to: $0, on: place)
@@ -114,6 +114,7 @@ struct AgentsGroup: View {
         } approval: {
             if let device, let card {
                 ApprovalCardBox(card: PlacedCard(place: place, card: card, deviceName: device.name), session: session)
+                    .id(card.id)
             } else {
                 Text("Waiting for approval on \(session.name(of: place)).")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
@@ -122,15 +123,21 @@ struct AgentsGroup: View {
     }
 }
 
-/// The licenses of Pi and of everything compiled into it.
-struct PiLicensesSheet: View {
+/// The licenses of something Aitvaras ships or downloads.
+struct LicensesSheet: View {
     @Environment(\.dismiss) private var dismiss
+    let title: String
     /// In parts, so only the visible ones are laid out.
-    private let parts = piNotices().components(separatedBy: "\n\n")
+    private let parts: [String]
+
+    init(title: String, text: String) {
+        self.title = title
+        parts = text.components(separatedBy: "\n\n")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
-            Text("Licenses of Pi").font(.aitvaras(.title3, weight: .semibold))
+            Text(title).font(.aitvaras(.title3, weight: .semibold))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
                     ForEach(parts.indices, id: \.self) { part in

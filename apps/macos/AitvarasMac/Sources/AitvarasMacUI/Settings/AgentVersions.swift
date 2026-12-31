@@ -88,6 +88,7 @@ struct VersionCard: View {
             let card = session.allApprovals.first(where: { $0.place == place && $0.card.id == id })
         {
             ApprovalCardBox(card: card, session: session)
+                .id(card.id)
         }
     }
 }

@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import app.aitvaras.android.MainActivity
 import app.aitvaras.android.R
 import uniffi.aitvaras_ffi.NotificationRequest
@@ -27,10 +28,13 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     init {
         manager.createNotificationChannels(
             listOf(
-                NotificationChannel(NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_HIGH),
-                NotificationChannel(CHATS, "Chats", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_HIGH).apply { setShowBadge(false) },
+                NotificationChannel(CHATS, "Chats", NotificationManager.IMPORTANCE_DEFAULT).apply { setShowBadge(false) },
+                NotificationChannel(NUMBER, "Number on the icon", NotificationManager.IMPORTANCE_LOW),
             ),
         )
+        // Whether a channel counts on the icon can't be changed once it exists.
+        for (old in listOf("needs-you", "chats")) manager.deleteNotificationChannel(old)
     }
 
     /** What this phone's own core says, such as a device that waits to join. */
@@ -64,10 +68,34 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
         show(id(device, chat.id), if (chat.state == ChatState.NEEDS_YOU) NEEDS_YOU else CHATS, chat.title, text, open, if (chat.state == ChatState.NEEDS_YOU) "A chat needs you" else "News from a chat", quietIfShown)
     }
 
+    /** Until the returned function is called: a sleeping phone's timers stand still, so a notification that waits would wait on. */
+    fun stayAwake(): () -> Unit {
+        val awake = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aitvaras:notify")
+        awake.acquire(AWAKE_MS)
+        return { if (awake.isHeld) awake.release() }
+    }
+
+    /**
+     * How many answers are waited for, on the icon where the launcher shows it. Launchers take it from a notification, so a
+     * silent one carries it. The others stay out of the count: they come late, and some are about chats that finished.
+     */
+    fun number(waiting: Int) {
+        if (waiting == 0) return manager.cancel(NUMBER, 0)
+        if (!mayPost) return
+        val tap = PendingIntent.getActivity(context, NUMBER.hashCode(), Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        manager.notify(
+            NUMBER, 0,
+            builder(NUMBER).setContentTitle(if (waiting == 1) "1 answer needed" else "$waiting answers needed").setNumber(waiting).setContentIntent(tap)
+                .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).build(),
+        )
+    }
+
+    private val mayPost get() = Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
     fun withdraw(device: String, chat: String) = manager.cancel(id(device, chat), 0)
 
     private fun show(id: String, channel: String, title: String, text: String, open: Intent?, locked: String, quietIfShown: Boolean = false) {
-        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && Build.VERSION.SDK_INT >= 33) return
+        if (!mayPost) return
         // One request code per subject, or Android would open the last chat from every notification.
         val tap = PendingIntent.getActivity(
             context, id.hashCode(), open ?: Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -85,8 +113,23 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     companion object {
         const val DEVICE = "device"
         const val CHAT = "chat"
-        private const val NEEDS_YOU = "needs-you"
-        private const val CHATS = "chats"
+        private const val NEEDS_YOU = "needs-you-2"
+        private const val CHATS = "chats-2"
+        private const val NUMBER = "number"
+
+        /** A bit longer than the core lets a notification wait. */
+        private const val AWAKE_MS = 130_000L
+
+        /** What Settings says while Android keeps notifications back: all of them, or those of a chat that waits. */
+        fun keptBack(context: Context): Pair<String, String>? {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            return when {
+                !manager.areNotificationsEnabled() -> "Android doesn't allow notifications" to "You don't hear when a chat needs you. Allow them in Android's settings."
+                manager.getNotificationChannel(NEEDS_YOU)?.importance == NotificationManager.IMPORTANCE_NONE ->
+                    "“Needs you” is off in Android" to "You don't hear when a chat needs you. Turn it on in Android's settings."
+                else -> null
+            }
+        }
 
         private fun id(device: String, chat: String) = "chat-$device-$chat"
     }

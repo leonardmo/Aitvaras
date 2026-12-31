@@ -8,6 +8,7 @@ import uniffi.aitvaras_viewmodels.AccessAskCard
 import app.aitvaras.android.ui.chat.CardSource
 import app.aitvaras.android.ui.chat.LocalCardSource
 import app.aitvaras.android.ui.chat.WorkerStart
+import app.aitvaras.android.ui.chat.ServerLine
 import app.aitvaras.android.ui.chat.Subchats
 import app.aitvaras.android.ui.chats.SubchatFold
 import app.aitvaras.android.session.PlacedSubchat
@@ -17,6 +18,7 @@ import uniffi.aitvaras_viewmodels.WorkerState
 import uniffi.aitvaras_viewmodels.WorkerEdit
 import uniffi.aitvaras_viewmodels.WorkerChoice
 import uniffi.aitvaras_viewmodels.WorkerCard
+import uniffi.aitvaras_viewmodels.ServerView
 import uniffi.aitvaras_viewmodels.SubchatRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
@@ -50,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.Explained
+import app.aitvaras.android.session.Explaining
 import app.aitvaras.android.session.StartProblem
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.ButtonKind
@@ -81,6 +85,7 @@ import uniffi.aitvaras_viewmodels.SwitchNote
 import uniffi.aitvaras_viewmodels.UsageLimitOptions
 import app.aitvaras.android.ui.chat.ModelChip
 import app.aitvaras.android.ui.chat.QuestionBody
+import app.aitvaras.android.ui.chat.ExplainBlock
 import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.RunSettings
@@ -166,6 +171,10 @@ class LayoutTest {
     @Composable
     private fun Everything() {
         RequestCard(request, "Notes on Server", true, CardInputs(), deny = {}, approve = {})
+        // Explained, on its way, and failed (D30).
+        for (state in listOf(Explained.Done("Runs all tests of the project at the versions it has fixed, and stops at none that fail."), Explained.Running, Explained.Failed("No model")))
+            RequestCard(request, "Notes on Server", true, CardInputs(state), explain = {}, deny = {}, approve = {})
+        for (state in listOf(Explained.None, Explained.Done("Runs the tests."), Explained.Failed("The model gave no answer."))) ExplainBlock(Explaining(state)) {}
         QuestionBody(
             QuestionView("q", "Which color should the button have?", listOf(QuestionOptionView("Blue", "Like the other ones"), QuestionOptionView("Red", "")), false, true),
             true, CardInputs(),
@@ -308,6 +317,17 @@ class LayoutTest {
         compose.runOnIdle { draft.value = "Plant" }
         compose.onNode(hasSetTextAction()).performTextInput(" it")
         assertEquals("Plant it", draft.value)
+    }
+
+    /** D31: a long command never pushes the time or Stop off the line. */
+    @Test
+    fun aRunningServerSaysItsPortAndStops() {
+        var stopped = 0
+        val server = ServerView(1u, "Server on port 3000", "npm run dev -- " + "--host 127.0.0.1 ".repeat(20), (System.currentTimeMillis() - 65_000).toULong())
+        show(1.3f) { ServerLine(server) { stopped++ } }
+        compose.onNodeWithText("Server on port 3000  1:0", substring = true).assertExists()
+        compose.onNodeWithContentDescription("Stop Server on port 3000").performClick()
+        assertEquals(1, stopped)
     }
 
     @Test

@@ -91,6 +91,19 @@ final class SessionTests: XCTestCase {
         }
     }
 
+    /// A dictated first message starts its chat only once it is text. Who
+    /// opened another chat since they pressed Send stays there.
+    func testAChatThatStartsLaterDoesNotPullTheUserAway() async throws {
+        try await until("General") { session.generalProjectId != nil }
+        _ = await session.startChat(in: nil, agent: .codex, text: "The one being read")
+        let read = try XCTUnwrap(session.openChat)
+        let started = await session.startChat(
+            from: session.drafts[.newChat(project: nil)], in: nil, on: .mac, agent: .codex, text: "Dictated", mode: nil,
+            worktree: false, attachments: [], model: nil, effort: nil, account: nil, shown: .newChat(project: nil))
+        XCTAssertTrue(started)
+        XCTAssertEqual(session.openChat?.id, read.id)
+    }
+
     func testFindAndSidebarUseStoredRowsAndOnlyJumpOnRequest() async throws {
         try await until("General") { session.generalProjectId != nil }
         let project = try XCTUnwrap(session.generalProjectId)
@@ -229,6 +242,120 @@ final class SessionTests: XCTestCase {
         session.setArchived(true, for: chat.id, on: .mac)
         try await until("archived") { session.chats.rows.first?.archived == true }
         try await showsKept("archived")
+        window.contentView = nil
+    }
+
+    /// The text of a dictation comes while the user types elsewhere, such as
+    /// a password in the terminal: the keyboard stays there. Otherwise the
+    /// message field has it.
+    func testTheTextOfADictationTakesNoKeyboard() async throws {
+        try await session.core.addAgent(agent: .claudeCode, name: "")
+        try await until("the agent") { session.accounts(on: .mac)?.count == 1 }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let terminal = TerminalTextView.make()
+        terminal.frame = NSRect(x: 0, y: 500, width: 700, height: 100)
+        let host = NSHostingView(rootView: ChatPane(session: session).frame(width: 700, height: 500))
+        host.frame = NSRect(x: 0, y: 0, width: 700, height: 500)
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 600))
+        content.addSubview(host)
+        content.addSubview(terminal)
+        window.contentView = content
+        window.orderBack(nil)
+        defer { window.close() }
+        try await until("the message field has the keyboard") {
+            host.layoutSubtreeIfNeeded()
+            return window.firstResponder is PastingTextView
+        }
+
+        let place = session.draft.place
+        func show(_ stage: DictationStage) {
+            session.dictation.apply(DictationView(
+                model: SpeechModel(name: "M", size: 1, state: .ready),
+                recordings: [DictationRecording(id: "r1", place: place, seconds: 3, stage: stage)]))
+        }
+        func field() -> PastingTextView? {
+            func find(in view: NSView) -> PastingTextView? {
+                view as? PastingTextView ?? view.subviews.lazy.compactMap(find).first
+            }
+            host.layoutSubtreeIfNeeded()
+            return find(in: host)
+        }
+        for typesElsewhere in [true, false] {
+            show(.transcribing(send: false))
+            try await until("the field is gone") { field() == nil }
+            window.makeFirstResponder(typesElsewhere ? terminal : nil)
+            show(.text(text: "said", send: false))
+            try await until("the field is back") { field() != nil }
+            if typesElsewhere {
+                try await Task.sleep(for: .milliseconds(300))
+                XCTAssertTrue(window.firstResponder === terminal, "the keyboard left the terminal")
+            } else {
+                try await until("the message field has the keyboard") { window.firstResponder === field() }
+            }
+        }
+    }
+
+    /// A chat with something waiting opens at its end, the card fully in view
+    /// above the message field: whether the card is there before the text,
+    /// comes after it, or is a row of the transcript.
+    func testAChatWithAWaitingCardOpensAtItsEnd() async throws {
+        try await session.core.addAgent(agent: .claudeCode, name: "")
+        try await until("the agent") { session.accounts(on: .mac)?.count == 1 }
+        try await until("General") { session.generalProjectId != nil }
+        _ = await session.startChat(in: nil, agent: .claudeCode, text: "Waiting")
+        let id = try XCTUnwrap(session.openChat).id
+        try await until("the end of the turn") { session.chats.rows.first?.state == .failed }
+        window.contentView = NSHostingView(rootView: ChatPane(session: session).frame(width: 700, height: 500))
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        let card = ApprovalCardView(
+            id: "card", title: "Run a command", summary: "make test", detail: (1...6).map { "line \($0)" }.joined(separator: "\n"),
+            warnings: ["It can change files"], projectName: "Garden", canAllowForProject: true, conversation: false, blocked: nil,
+            createdMs: 1, chat: id)
+        let question = TranscriptRow(seq: 41, item: .questions(
+            request: "q", questions: [QuestionView(
+                id: "q", prompt: "Which one?", options: [], multiple: false, freeText: true)],
+            answered: false, actionable: true))
+        var turn = GallerySample.activity(.waiting, entries: [], narration: "Looks at the notes")
+        turn.first = 40
+        turn.below = 40
+        var asked = message(40)
+        asked.item = .user(text: "Go", accepted: true, attachments: [])
+        asked.activity = turn
+        let rows = messages(1...39) + [asked]
+
+        enum Order: CaseIterable { case cardFirst, cardLater, question, both }
+        for order in Order.allCases {
+            session.select(.activity)
+            session.approvals.apply([.reset(cards: order == .cardFirst || order == .both ? [card] : [])])
+            try await Task.sleep(for: .milliseconds(100))
+            session.select(.chat(id))
+            let chat = try XCTUnwrap(session.openChat)
+            let shown = order == .question || order == .both ? rows + [question] : rows
+            // In place of the chat's own few rows.
+            try await until("its rows") { chat.transcript.state.hasLoaded }
+            chat.transcript.apply([.reset(
+                rows: shown, total: UInt64(shown.count), newer: 0, live: TranscriptLive(state: .needsYou), streaming: nil)])
+            if order == .cardLater {
+                try await Task.sleep(for: .milliseconds(150))
+                session.approvals.apply([.reset(cards: [card])])
+            }
+            try await Task.sleep(for: .milliseconds(800))
+            let table = chat.transcript.tableView
+            let view = chat.transcript.scrollView.contentView.bounds
+            XCTAssertEqual(table.numberOfRows, shown.count + (order == .question ? 0 : 1), "\(order)")
+            let last = table.rect(ofRow: table.numberOfRows - 1)
+            XCTAssertGreaterThan(chat.transcript.bottomInset, 50, "\(order)")
+            XCTAssertTrue(chat.transcript.state.isFollowing, "\(order)")
+            XCTAssertEqual(last.maxY, view.maxY - chat.transcript.bottomInset, accuracy: 1, "\(order)")
+            // What is drawn, too: a row can still be where it was.
+            let drawn = try XCTUnwrap(table.rowView(atRow: table.numberOfRows - 1, makeIfNecessary: false), "\(order)")
+            XCTAssertEqual(drawn.frame.maxY, last.maxY, accuracy: 1, "\(order)")
+            XCTAssertGreaterThan(last.height, 60, "\(order)")
+        }
         window.contentView = nil
     }
 
@@ -384,7 +511,9 @@ final class SessionTests: XCTestCase {
 
         // General comes first.
         session.runDemo(.writeNote, project: session.projects.rows[1])
+        _ = NSApplication.shared
         try await until("the card") { session.approvals.rows.count == 1 }
+        try await until("the number on the icon") { NSApplication.shared.dockTile.badgeLabel == "1" }
         let card = session.allApprovals[0]
         XCTAssertEqual(card.card.projectName, "Garden")
         XCTAssertEqual(card.place, .mac)
@@ -392,6 +521,7 @@ final class SessionTests: XCTestCase {
 
         session.approve(card, forProject: false)
         try await until("the card to leave") { session.approvals.rows.isEmpty }
+        try await until("the number to leave the icon") { NSApplication.shared.dockTile.badgeLabel == nil }
         try await until("the entry") { session.activity.state.total == 1 }
         let entry = session.activity.window.rows[0]
         XCTAssertEqual(entry.outcome, .succeeded)

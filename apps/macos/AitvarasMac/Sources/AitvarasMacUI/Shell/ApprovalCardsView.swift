@@ -34,15 +34,15 @@ struct ApprovalCardBox: View {
         let view = card.card
         let request = RequestContent(
             tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
-            warnings: view.warnings, hosts: view.hosts).stopped(view.blocked, unreviewed: view.unreviewed)
+            warnings: view.warnings, hosts: view.hosts, command: view.command).stopped(view.blocked, unreviewed: view.unreviewed)
             .allowing(view.alwaysCommand).forChat(view.forChat).publishing(view.publish, title: view.title)
             .onServer(view.server, title: view.title)
-        AskCard(
-            content: CardContent(
-                request: request,
-                place: Self.place(project: view.projectName, device: card.deviceName),
-                buttons: buttons(always: request.always), count: count),
-            inputs: inputs)
+        var content = CardContent(
+            request: request, place: Self.place(project: view.projectName, device: card.deviceName),
+            buttons: buttons(always: request.always), count: count)
+        // The core doesn't explain commands on a server.
+        content.explain = request.command == nil || view.server != nil ? nil : session.explanation(of: card)
+        return AskCard(content: content, inputs: inputs)
     }
 
     /// What follows "On": the project, the device, or one on the other.

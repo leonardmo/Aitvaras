@@ -47,13 +47,13 @@ final class SharedSamplesTests: XCTestCase {
         }
         let cards = GallerySample.cards
         for (name, index) in [
-            "command": 0, "risky": 1, "long": 2, "outside-sandbox": 3, "stopped-by-reviewer": 5, "server": 8, "server-command": 9,
-            "question": 11, "plan": 12,
+            "command": 0, "explaining": 1, "unexplained": 2, "risky": 3, "long": 4, "outside-sandbox": 5,
+            "stopped-by-reviewer": 7, "server": 10, "server-command": 11, "question": 13, "plan": 14,
         ] {
             all["cards-\(name)"] = (AnyView(AskCard(content: cards[index].0, inputs: cards[index].1)), 760)
         }
         all["cards-proposal"] = (
-            AnyView(ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil) { nil }), 760)
+            AnyView(ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil, kept: nil) { nil }), 760)
         all["cards-handover"] = (AnyView(ComposerSection.card(blocked: nil, summarizing: false)), 760)
         for (name, model) in ["list": GallerySample.sidebar, "subchats": GallerySample.subchatSidebar] {
             all["chats-\(name)"] = (
@@ -69,6 +69,7 @@ final class SharedSamplesTests: XCTestCase {
         all["cards-start-subchat"] = (AnyView(GallerySample.startCard), 760)
         all["cards-start-states"] = (AnyView(GallerySample.startStates), 760)
         all["cards-from-subchat"] = (AnyView(GallerySample.cardFromSubchat), 760)
+        all["cards-any-chat"] = (AnyView(GallerySample.anyChat), 760)
         all["composer-subchats"] = (AnyView(GallerySample.strip(folded: false)), 700)
         all["composer-subchats-folded"] = (AnyView(GallerySample.strip(folded: true)), 700)
         all["composer-accounts"] = (

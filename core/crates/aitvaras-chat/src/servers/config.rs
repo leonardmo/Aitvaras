@@ -1,4 +1,4 @@
-//! Whether an agent could change what `ssh` does (D39). `ssh` runs programs
+//! Whether an agent could change what `ssh` does (D42). `ssh` runs programs
 //! its settings name, so before Aitvaras starts it for a chat, no settings
 //! file, no folder on the way to one and no path in one may lie where agents
 //! write: a project's folder or a worktree.

@@ -66,6 +66,11 @@ pub enum AppMessage {
     ProjectPresence {
         project: aitvaras_model::ProjectId,
     },
+    /// The sender is about to notify about a chat of this device: is the
+    /// user active on another one that shows it (D41)?
+    SomeoneThere,
+    /// A device whose chats this one shows: is the user active here?
+    UserThere,
     // Subscriber → host.
     Subscribe {
         sub: u64,
@@ -526,6 +531,8 @@ pub enum ScreenSpec {
     Subchats {
         parent: String,
     },
+    /// The device's chats with a card the user can answer (#700).
+    Waiting,
     /// The device's own settings (#232); the others reach it by sync.
     Settings,
 }
@@ -729,6 +736,11 @@ pub enum Action {
     EndServer {
         chat: String,
         server: String,
+    },
+    /// Says what a command there does (D30). It names the command; its text
+    /// is the owner's.
+    Explain {
+        target: crate::ExplainTarget,
     },
     Approve {
         card: String,
@@ -966,6 +978,14 @@ pub enum Reply {
         project: aitvaras_model::ProjectId,
         rows: Vec<crate::ActiveChat>,
         truncated: bool,
+    },
+    /// A yes or no, never since when.
+    InUse {
+        in_use: bool,
+    },
+    /// `None`: explanations are off for that agent.
+    Explained {
+        text: Option<String>,
     },
     Done,
     /// [`Action::StopAll`]: the devices it couldn't reach.

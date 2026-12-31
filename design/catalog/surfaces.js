@@ -3,14 +3,14 @@
 // Sample content is fictional. Specs: design/components/*.md; the list of
 // every screen with its spec is the "Every screen" section.
 
-import { allow, card, cardsView } from './cards.js';
+import { allow, card, cardsView, command, waitingBar, waitingCard } from './cards.js';
 
 // The catalog's navigation, in reading order.
 export const navGroups = [
   ['Start here', ['inventory']],
   ['Starting up', ['launch', 'empty']],
   ['Window', ['shell', 'rows', 'subchats', 'header', 'notices']],
-  ['Chat', ['transcript', 'messages', 'composer', 'composer-states', 'attachments', 'cards', 'activity']],
+  ['Chat', ['transcript', 'messages', 'composer', 'composer-states', 'attachments', 'cards', 'any-chat', 'activity', 'terminal-panel']],
   ['Work', ['changes', 'moving', 'folders']],
   ['Pages', ['activity-page', 'memory', 'project']],
   ['Settings', ['settings', 'signin']],
@@ -18,7 +18,7 @@ export const navGroups = [
   ['After the first build', ['aitvaras']],
 ];
 
-const ui = { page: 'mac', changes: 'diff', launch: 'update', move: 'sheet' };
+const ui = { page: 'mac', changes: 'diff', launch: 'update', move: 'sheet', terminal: 'runs' };
 let d; // the catalog's helpers, set by addSurfaces
 
 // A press on something marked data-ui="key:value" switches that sample.
@@ -173,6 +173,22 @@ const settingsWindow = (page = ui.page) => {
   return out;
 };
 
+// ---------- terminal panel ----------
+
+const termPanel = () => {
+  const states = {
+    asks: { head: [ic('shieldAlert', 15), 'Run this command?'], cmd: 'sudo rm -rf /opt/website-cache', risk: 'Admin rights, Deletes files, Works outside the project folder', out: '', foot: btn('Cancel') + btn('Run', 'primary'), cls: 'bad' },
+    runs: { head: ['<span class="spin-dot"></span>', 'Running'], time: '0:08', cmd: 'npm create website', out: '<div>Need to install the following packages:</div><div>create-website@2.1.0</div><div>Ok to proceed? (y) <span class="s-caret"></span></div>', foot: btn('Send to Chat', 'plain') + btn('Stop') },
+    ended: { head: [ic('exclamation', 15), 'Ended with code 1'], cmd: 'npm test', out: '<div class="ok">✓ renders the start page</div><div class="bad">✗ saves the form</div><div class="dim">1 passed, 1 failed</div>', foot: btn('Run Again') + btn('Send to Chat', 'primary') },
+  };
+  const s = states[ui.terminal];
+  return `<aside class="s-term ${s.cls ?? ''}"><div class="s-term-head">${s.head[0]}<b>${s.head[1]}</b><span class="dim">${s.time ?? ''}</span><span class="grow"></span><button class="btn plain icon-only sm" title="Close">${ic('x', 13)}</button></div>
+    <div class="terminal"><div class="cmd"><span class="prompt">$</span> ${s.cmd}</div></div><div class="s-term-place">On this Mac, in the folder website. As you, outside the sandbox.</div>${s.risk ? warn(s.risk) : ''}
+    ${s.out ? `<div class="terminal s-term-out">${s.out}</div>` : '<span class="grow"></span>'}<div class="s-term-foot">${s.foot}</div></aside>`;
+};
+const runBlock = (cmd, label = 'Run on this Mac') => `<div class="s-code-block"><div class="s-code-head">bash<span class="grow"></span>${btn(`${ic('play', 12)}${label}`, 'plain')}<button class="btn plain icon-only sm" title="Copy">${ic('copy', 13)}</button></div><pre>${cmd}</pre></div>`;
+const terminalView = () => mainWindow(`${header(`${d.glyph('globe')}Set up the website<span class="grow"></span>`)}<div class="s-beside"><div class="column"><p>The project isn’t created yet. It asks a question on the way, so run it yourself:</p>${runBlock({ asks: 'sudo rm -rf /opt/website-cache', runs: 'npm create website', ended: 'npm test' }[ui.terminal], ui.terminal === 'runs' ? 'Show' : ui.terminal === 'ended' ? 'Run again' : 'Run on this Mac')}</div>${termPanel()}</div>`, { height: 460 });
+
 // ---------- changes ----------
 
 const fileRow = (path, change, { on = false, dir = '', cls = '' } = {}) => `<div class="s-file ${on ? 'on' : ''}"><span class="s-change ${cls}" title="${change}">${{ Modified: 'M', Added: 'A', New: 'N', Deleted: 'D', Conflict: '!', Renamed: 'R' }[change]}</span><span class="title">${path}<span class="dim"> ${dir}</span></span></div>`;
@@ -242,8 +258,10 @@ const inventory = [
     ['Queue, stopped turn, copy of a chat, archived chat, context', N, 'composer-states', 'in the app'],
     ['Attachments', N, 'attachments', '#245'],
     ['Approval, plan and question cards', C, 'cards', 'in the app'],
+    ['“1 chat needs you” over the open chat, and its card', N, 'any-chat', '#700'],
     ['Outside the sandbox, network, Auto reviewer, push, proposals, memory, sensitive memories', N, 'cards', 'partly in the app; #233, #224'],
     ['Activity panel', C, 'activity', '#176'],
+    ['Terminal panel and Run on a suggested command', N, 'terminal-panel', '#692'],
   ]],
   ['Work', [
     ['Changes: files, diff, commit, push, pull request', N, 'changes', '#235'],
@@ -322,7 +340,8 @@ export function addSurfaces(helpers) {
       [`${d.glyph('server', 'running')}Nightly import<span class="sub">Codex, Website, on Home server</span>`, 'On another device'],
       [`${d.glyph('doc')}Draft release notes<span class="chip s-branch">${ic('branch', 12, 'dim')}aitvaras/chat-21bc</span><span class="grow"></span><span class="chip risk s-branch">${ic('shieldAlert', 12)}Outside the sandbox</span>`, 'Its own worktree, and Full access'],
       [`${d.glyph('doc')}Ask about the lab results<span class="sub">General</span><span class="grow"></span><span class="chip s-branch">${ic('lock', 12, 'dim')}Local models only</span>`, 'Restricted: it contains something from a sensitive memory'],
-      [`${d.glyph('calendar')}Plan the week<span class="sub">Garden planner, continued from <a>Plan the garden</a></span>`, 'Continued from another chat']].map(([html, l]) => h`${lbl(l)}<div class="content s-head">${header(html)}</div>`)}
+      [`${d.glyph('calendar')}Plan the week<span class="sub">Garden planner, continued from <a>Plan the garden</a></span>`, 'Continued from another chat'],
+      [`${d.glyph('doc')}<span class="s-field">Draft release notes</span><span class="sub">Website</span>`, 'After a click on the title: Return keeps the name, Escape doesn’t']].map(([html, l]) => h`${lbl(l)}<div class="content s-head">${header(html)}</div>`)}
   </div>`));
 
   section('notices', 'Errors, notifications and updates', 'An error Aitvaras can’t tie to one chat shows as a bar at the bottom until you dismiss it. A waiting update is one quiet line above the sidebar icons, never a pop-up.', () => two(() => h`<div class="stack">
@@ -331,6 +350,13 @@ export function addSurfaces(helpers) {
     ${lbl('System notification: only when a chat needs you and you aren’t looking at it. It disappears once answered.')}<div class="s-note"><span class="s-app">${d.dragon('head', 26, { fill: 'ember' })}</span><div class="text"><b>Approval needed</b><div>Fix flaky sync test: Run a command</div></div><span class="label">now</span></div>
     ${lbl('In the browser after signing in an agent')}<div class="s-browser">${mark(40)}<h3>Signed in</h3><p>You can close this tab.</p></div>
     ${lbl('Before something can’t be undone')}<div class="s-duo even"><div>${card('trash', 'Delete “Draft release notes”', '', allow(false), { tone: 'risk', sub: 'On all devices' })}</div><div>${dialog('Unpair Home server?', 'It can’t reach this Mac or your chats until you pair it again.', btn('Cancel', 'secondary', { size: '' }) + btn('Unpair', 'destructive confirm', { size: '' }))}</div><div>${dialog('Let cloud models read this chat?', 'It contains something from a sensitive memory. Cloud models may then get its text. If web access was off only because of this, it comes back. The next sensitive memory restricts the chat again.', btn('Cancel', 'secondary', { size: '' }) + btn('Allow Cloud Models', 'destructive confirm', { size: '' }))}</div></div>
+  </div>`));
+
+  // Over the open chat: the bar, then the card it opens.
+  const over = (html, open) => `<div class="content s-head">${header(`${d.glyph('doc')}Draft release notes<span class="sub">Website</span>`)}<div class="any-chat ${open ? 'is-open' : ''}">${html}${strip('The notes cover the new sync and the faster start. I left out the internal changes.', { height: open ? 380 : 190 })}</div></div>`;
+  section('any-chat', 'From any chat', 'When another chat needs you, a small bar says so in the one you have open. It opens the whole card on top, with the chat and the device it is from. Nothing takes the keyboard, and a card that just appeared can’t be answered for a moment, so a click meant for something else never counts.', () => two(() => h`<div class="stack">
+    ${lbl('The bar, below the header')}${over(waitingBar(3))}
+    ${lbl('Opened: one card after the other')}${over(waitingCard(card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), allow(), { says: 'Build the site and run its tests' }), { chat: 'Fix flaky sync test', glyph: d.glyph('bug', 'needs'), device: 'Home server', count: '1 of 3' }), true)}
   </div>`));
 
   const tool = (name, title, detail, state = '', body = '') => `<div class="s-tool"><div class="line">${state === 'run' ? '<span class="spin-dot"></span>' : ic(name, 13)}<span class="t1">${title}</span><span class="t2">${detail}</span>${state === 'bad' ? '<span class="s-bad">Failed</span>' : state === 'denied' ? '<span class="label">You denied it</span>' : state === 'wait' ? '<span class="label">Waiting for you</span>' : ''}</div>${body}</div>`;
@@ -358,12 +384,12 @@ export function addSurfaces(helpers) {
       <div>${lbl('Mode: on a local model, in Full access')}${menu([{ label: 'Ask', icon: 'shield' }, { label: 'Auto', icon: 'sparkle', hint: 'Asks more here, such as before commands you haven’t allowed. Text it reads can mislead it.' }, { label: 'Full access', icon: 'shieldAlert', danger: true, on: true, hint: 'Only the sandbox limits it. Text it reads can mislead it.' }, { label: 'Leave the sandbox…', icon: 'shieldAlert', danger: true }], { width: 260 })}</div>
       <div>${lbl('Usage')}<div class="s-menu glass s-ctx" style="width:230px"><b>Claude usage</b>${[['5 hours', 64, 'g-elevated', 'Resets at 16:00', 40, 'Ahead of pace: at this rate the limit is reached at about 14:05'], ['Week', 13, 'g-low', 'Resets on Monday at 9:00', 43], ['Opus, week', 88, 'g-high', 'Resets on Monday at 9:00', 90]].map(([what, pct, g, when, passed, pace]) => `<div class="s-limit"><div><span>${what}</span><b>${pct}%</b></div><div class="s-pace"><div class="s-meter"><i class="${g}" style="width:${pct}%"></i></div><i class="tick" style="left:calc((100% - 2px) * ${passed / 100})"></i></div>${pace ? `<span class="ahead">${pace}</span>` : ''}<span class="label">${when}</span></div>`).join('')}</div></div>
       <div>${lbl('Context')}${`<div class="s-menu glass s-ctx" style="width:230px"><b>72% of the context used</b><div class="s-meter"><i style="width:72%"></i></div><p>Aitvaras added 4 KB since the last compaction.</p><p class="label">Breakdown not available for Claude Code.</p>${btn('Compact Now')}</div>`}</div></div>
-    ${lbl('While a turn runs: Send goes into it; “Send after this turn” waits in the queue')}${strip('The merge sometimes takes longer than the fixed wait.', { running: true, height: 250, strip: `<div class="s-queue"><div class="q"><span class="text">Also check the other timing tests <span class="label">Waiting for the agent’s next step</span></span>${btn('Stop and send', 'plain')}<button class="btn plain icon-only sm" title="Edit">${ic('pencil', 13)}</button><button class="btn plain icon-only sm" title="Delete">${ic('x', 13)}</button></div><div class="q"><span class="text">And update the docs</span>${btn('Stop and send', 'plain')}<button class="btn plain icon-only sm" title="Edit">${ic('pencil', 13)}</button><button class="btn plain icon-only sm" title="Delete">${ic('x', 13)}</button></div></div>` })}
-    ${lbl('Send, and the arrow beside it, while a turn runs')}<div style="width:220px">${menu([{ label: 'Send', icon: 'arrowUp', hint: 'At the agent’s next step' }, { label: 'Send after this turn', icon: 'clock' }, { label: 'Stop and send', icon: 'stop' }], { width: 220 })}</div>
+    ${lbl('While a turn runs: messages wait for its end; one was sent in between')}${strip('The merge sometimes takes longer than the fixed wait.', { running: true, height: 250, strip: `<div class="s-queue"><div class="q"><span class="text">Also check the other timing tests <span class="label">Waiting for the agent’s next step</span></span>${btn('Interrupt now', 'plain')}<button class="btn plain icon-only sm" title="Edit">${ic('pencil', 13)}</button><button class="btn plain icon-only sm" title="Delete">${ic('x', 13)}</button></div><div class="q"><span class="text">And update the docs <span class="label">Sends when the turn is done</span></span>${btn('Send in between', 'plain')}${btn('Interrupt now', 'plain')}<button class="btn plain icon-only sm" title="Edit">${ic('pencil', 13)}</button><button class="btn plain icon-only sm" title="Delete">${ic('x', 13)}</button></div></div>` })}
     ${lbl('Queue after a stopped turn')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 260, strip: `<div class="s-queue"><div class="label">Paused. Send one now, or send a message to go on.</div><div class="q"><span class="text">Also check the other timing tests</span>${btn('Send Now', 'plain')}<button class="btn plain icon-only sm" title="Edit">${ic('pencil', 13)}</button><button class="btn plain icon-only sm" title="Delete">${ic('x', 13)}</button></div></div>` })}
     ${lbl('Catch-up: a switch to another agent waits for the next message')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 220, strip: `<div class="s-queue"><div class="label">Codex catches up on 212 messages (about 80k tokens) with your next message, more than it takes at once</div></div>` })}
     ${lbl('Catch-up over budget: the message waits for a choice')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 300, strip: `<div class="s-queue"><div class="q"><span class="text">Now add the tests</span></div><div class="q"><b class="text">Codex hasn’t seen 212 messages (about 80k tokens), more than the 50k it takes at once.</b></div><div class="q"><span class="text"></span>${btn('Cancel', 'plain')}${btn('Shorten')}${btn('Send everything')}${btn('Summarize with Claude Code', 'primary')}</div></div>` })}
     ${lbl('Local models: before Full access, and before leaving the sandbox')}<div class="s-duo even"><div>${dialog('Use Full access?', 'The chat stops asking before it runs commands, edits files or uses tools. Models can follow instructions hidden in web pages, mails and files, and weaker ones do it more often. The sandbox stays on.', `<div class="stack">${btn('For an Hour', 'primary', { size: '' })}${btn('Until I Turn It Off', 'secondary', { size: '' })}${btn('Cancel', 'secondary', { size: '' })}</div>`)}</div><div>${dialog('Let this chat leave the sandbox?', 'It can then read, change and delete everything your account can on this Mac, other projects and saved logins included, and send it anywhere, without asking. This ends with Full access.', btn('Cancel', 'secondary', { size: '' }) + btn('Leave the Sandbox', 'destructive confirm', { size: '' }))}</div></div>
+    ${lbl('A server the agent started runs')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 220, strip: `<div class="s-queue"><div class="q"><span class="label" style="flex:1">Server on port 3000 · 4:12 · npm run dev</span>${btn('Stop', 'plain')}</div></div>` })}
     ${lbl('First local model: once per device, until Got It')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 230, strip: `<div class="s-queue"><div class="q"><span class="label" style="flex:1">Models can follow instructions hidden in web pages, mails and files, and weaker ones do it more often.</span>${btn('Got It', 'plain')}</div></div>` })}
     ${lbl('Newer model: the chat keeps its own until you switch')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 230, strip: `<div class="s-queue"><div class="q"><span class="label" style="flex:1">Opus 6 is available.</span>${btn('Keep Opus 5.6', 'plain')}${btn('Switch to Opus 6')}</div></div>` })}
     ${lbl('Servers the chat may work on, until End')}${strip('Why did the backup stop?', { height: 230, strip: `<div class="s-queue"><div class="q">${ic('server', 14)}<span class="label" style="flex:1">home: look and change</span>${btn('End', 'plain')}</div></div>` })}
@@ -385,6 +411,10 @@ export function addSurfaces(helpers) {
     ${lbl('In a copy of a chat the files stay on their device')}<div class="column"><div class="user-msg"><div>${fileChip('Screenshot.png', 'On Home server', false)}</div></div></div>
   </div>`));
 
+  section('terminal-panel', 'Terminal panel', 'A shell command the agent suggests has a Run button. It opens a terminal beside the chat, where the user can type. Only the user’s click starts it, and the agent sees the output only when the user sends it. A command with a warning, or a long one, needs a second click in the panel.', () => h`
+    <div class="row" style="margin-bottom:10px">${uiSeg('terminal', [['asks', 'With a warning'], ['runs', 'Running'], ['ended', 'Ended']])}</div>
+    ${one(() => terminalView())}
+    ${two(() => h`${lbl('On another device')}${runBlock('systemctl status website', 'Run on Home server')}${lbl('Any other code')}<div class="s-code-block"><div class="s-code-head">rust<span class="grow"></span><button class="btn plain icon-only sm" title="Copy">${ic('copy', 13)}</button></div><pre>sync.until(Event::Merged).await?;</pre></div>`)}`);
   section('changes', 'Changes and worktrees', 'A chat’s files, next to the chat. Pick a file to see its diff; commit at the bottom. Commit is the one main button until everything is committed, then Create Pull Request is. Push and pull request each show a card before anything leaves the Mac.', () => h`
     <div class="row" style="margin-bottom:10px">${uiSeg('changes', [['diff', 'Files'], ['conflict', 'Conflicts'], ['push', 'Committed'], ['refused', 'Can’t push'], ['clean', 'No changes']])}</div>
     ${one(() => changesView())}

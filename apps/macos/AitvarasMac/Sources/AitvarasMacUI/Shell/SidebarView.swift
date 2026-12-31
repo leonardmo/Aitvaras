@@ -88,6 +88,11 @@ struct SidebarView: View {
             newSubchat: { appearance.endPeek(); session.newSubchat(of: $0) },
             stopAll: { session.stopAll($0.chat.id, on: $0.place) },
             continueHere: { mirror in Task { await session.continueHere(mirror) } },
+            openCommand: { chat in
+                appearance.endPeek()
+                session.select(chat.selection)
+                session.commands.running(in: chat.chat.id).map(session.commands.open)
+            },
             search: { appearance.endPeek(); session.search.presented = true },
             openNotice: { appearance.endPeek(); openNotice($0) })
     }
@@ -148,7 +153,8 @@ struct SidebarView: View {
                 draft: draft)
         }
         guard let device = placed.place.deviceId.flatMap({ session.device($0) }) else {
-            return RowMarks(draft: draft)
+            return RowMarks(
+                draft: draft, command: session.commands.running(in: placed.chat.id).map { CommandPanel<EmptyView>.oneLine($0.command) })
         }
         return RowMarks(device: device.name, reach: device.reach, draft: draft)
     }
@@ -286,6 +292,8 @@ struct SidebarActions {
     /// Stops the chat and all of its subchats.
     var stopAll: (PlacedChat) -> Void = { _ in }
     var continueHere: (MirroredChat) -> Void = { _ in }
+    /// Opens the terminal of a command that runs in the chat.
+    var openCommand: (PlacedChat) -> Void = { _ in }
     var search: () -> Void = {}
     var openNotice: (SidebarNotice) -> Void = { _ in }
 }
@@ -554,12 +562,21 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 ? node?.status(away: Set((node?.subchats ?? []).filter { model.marks($0).away }.map(\.id))) : nil
             let dot = status.map { DotState($0.kind) } ?? placed.chat.dot
             Button { actions.select(placed.selection) } label: {
-                ChatRowLabel(placed: placed, marks: marks, now: model.now, status: status)
+                ChatRowLabel(placed: placed, marks: marks, now: model.now, status: status, showsCommand: false)
             }
             .buttonStyle(SidebarRowStyle(
                 selected: selected, needsYou: dot == .needsYou, leading: indent,
-                trailing: AitvarasTokens.Space.sm + (hasSubchats ? ProjectBox.foldWidth : 0)))
-            .overlay(alignment: .trailing) { if hasSubchats, let node { subchatFold(node) } }
+                trailing: AitvarasTokens.Space.sm + (hasSubchats ? ProjectBox.foldWidth : 0)
+                    + (marks.command == nil ? 0 : CommandMark.width)))
+            .overlay(alignment: .trailing) {
+                HStack(spacing: 0) {
+                    if let command = marks.command {
+                        CommandMark(command: command) { actions.openCommand(placed) }
+                            .padding(.trailing, hasSubchats ? 0 : AitvarasTokens.Space.sm)
+                    }
+                    if hasSubchats, let node { subchatFold(node) }
+                }
+            }
             .help(status?.text ?? help(placed, marks))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .contextMenu { chatMenu(placed, node: node) }
@@ -657,7 +674,7 @@ struct SidebarBottomRow: View {
                     appearance.switchMode(from: scheme == .dark)
                 }
                 icon("folder.badge.plus", "New project", on: model.selection == .newProject, action: actions.newProject)
-                icon("slider.horizontal.3", "Settings (⌘,)", on: model.selection.isSettings) {
+                icon(AitvarasGlyph.gear.sfSymbol, "Settings (⌘,)", on: model.selection.isSettings) {
                     actions.select(.settings)
                 }
             }
@@ -715,7 +732,7 @@ private struct ProjectMenu: View {
         Group {
             Button("New Chat", systemImage: "square.and.pencil") { session.select(.newChat(project: project.id)) }
             Button("Choose Icon…", systemImage: project.icon.sfSymbol, action: chooseIcon)
-            Button("Project Settings…", systemImage: "slider.horizontal.3") { session.select(.project(project.id)) }
+            Button("Project Settings…", systemImage: AitvarasGlyph.gear.sfSymbol) { session.select(.project(project.id)) }
             if let folder = project.folder {
                 Button("Show in Finder", systemImage: "magnifyingglass") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])

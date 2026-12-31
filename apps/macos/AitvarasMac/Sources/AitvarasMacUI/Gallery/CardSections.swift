@@ -31,7 +31,7 @@ struct CardsSection: View {
                 let (content, inputs) = GallerySample.cards[index]
                 AskCard(content: content, inputs: inputs)
             }
-            ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil) { "11 of 11" }
+            ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil, kept: nil) { "11 of 11" }
             ForEach(GallerySample.outdated, id: \.version) { OutdatedAgentCard(card: $0) { _ in } }
         }
     }
@@ -84,11 +84,23 @@ extension GallerySample {
         var first = request(
             "Bash", #"{"command":"npm run build && npm test","description":"Build the site and run its tests"}"#)
         first.0.count = { "1 of 12" }
+        // What a small model says it does: there, on its way, and failed.
+        func explained(_ card: (CardContent, CardInputs), _ state: Explaining.State) -> (CardContent, CardInputs) {
+            var content = card.0
+            content.explain = CardExplanation { nil }
+            return (content, CardInputs(explaining: state))
+        }
+        let build = request(
+            "Bash", #"{"command":"npm run build","description":"Build the site"}"#)
         return [
-            first,
-            request(
-                "Bash", #"{"command":"rm -rf target && git push --force","description":"Clean up and publish the branch"}"#,
-                ["Deletes files", "Rewrites git history"]),
+            explained(first, .done("Builds the website, then runs its tests.")),
+            explained(build, .running),
+            explained(build, .failed("")),
+            explained(
+                request(
+                    "Bash", #"{"command":"rm -rf target && git push --force","description":"Clean up and publish the branch"}"#,
+                    ["Deletes files", "Rewrites git history"]),
+                .done("Deletes the folder “target”, then replaces the branch on the server with this one, including its history.")),
             // Cut after three lines; the warnings are about all of it.
             request(
                 "Bash",
@@ -126,7 +138,7 @@ extension GallerySample {
                                 PublishText(label: "src/sync.rs, line 40", text: "Is 5 seconds enough?"),
                             ]), title: "Review pull request 12"),
                 buttons: allow(always: false)), CardInputs()),
-            // One of the user's servers, and a command there that always asks (D39).
+            // One of the user's servers, and a command there that always asks (D42).
             (CardContent(
                 request: RequestContent(tool: "", summary: "", detail: "", warnings: [])
                     .onServer(server, title: "Work on your server “home”?"),
@@ -134,7 +146,7 @@ extension GallerySample {
             (CardContent(
                 request: RequestContent(tool: "", summary: "", detail: "", warnings: ["Restarts or shuts down"])
                     .onServer(
-                        ServerView(
+                        ServerAskView(
                             place: "alex@home.example.net", lines: [], reason: nil, command: "sudo reboot", keys: [],
                             chooses: false), title: "Run this on “home”?"),
                 buttons: allow(always: false)), CardInputs()),
@@ -151,7 +163,7 @@ extension GallerySample {
         ]
     }
 
-    static let server = ServerView(
+    static let server = ServerAskView(
         place: "alex@home.example.net",
         lines: [
             PublishText(

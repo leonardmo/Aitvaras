@@ -109,9 +109,9 @@ struct RequestContent: Equatable {
         return content
     }
 
-    /// One of the user's servers, or one command there (D39), in the core's
+    /// One of the user's servers, or one command there (D42), in the core's
     /// words instead of the input's.
-    func onServer(_ server: ServerView?, title: String) -> RequestContent {
+    func onServer(_ server: ServerAskView?, title: String) -> RequestContent {
         guard let server else { return self }
         var content = self
         content.symbol = "server.rack"
@@ -146,9 +146,11 @@ struct RequestContent: Equatable {
 
     /// `title` names the tool when nothing better is known; `detail` is its
     /// input as JSON, which can be cut off at the end. `hosts`: what this one
-    /// command would reach, as the core says.
+    /// command would reach, and `command`: that it is a shell command, as the
+    /// core says.
     init(
-        tool: String, title: String? = nil, summary: String, detail: String, warnings: [String], hosts: [String] = []
+        tool: String, title: String? = nil, summary: String, detail: String, warnings: [String], hosts: [String] = [],
+        command isCommand: Bool = false
     ) {
         self.warnings = warnings
         let tool = Self.withoutAgent(tool)
@@ -161,10 +163,11 @@ struct RequestContent: Equatable {
         let withHosts = !hosts.isEmpty
         if withHosts { always = hosts.count > 1 ? "Always allow these hosts" : "Always allow this host" }
 
-        if outside || withHosts || Self.shells.contains(tool.lowercased()),
+        let shell = Self.shells.contains(tool.lowercased())
+        if outside || withHosts || shell || isCommand,
            var input, let line = Self.commandLine(input["command"] ?? input["cmd"]) {
             symbol = outside ? "exclamationmark.shield" : withHosts ? "globe" : "terminal"
-            self.title = outside ? "Run a command outside the sandbox" : withHosts ? tool : "Run a command"
+            self.title = outside ? "Run a command outside the sandbox" : withHosts || !shell ? tool : "Run a command"
             alwaysRisky = outside
             command = Self.visible(line)
             input["command"] = nil
@@ -206,10 +209,10 @@ struct RequestContent: Equatable {
     }
 
     /// Tools whose `command` is a shell line.
-    private static let shells: Set = ["bash", "shell", "commandexecution"]
+    static let shells: Set = ["bash", "monitor", "shell", "commandexecution"]
     /// The tool that leaves the sandbox: by its name, as the agents call
     /// it, and by its title, which is all the Activity pane knows.
-    private static let outside: Set = [
+    static let outside: Set = [
         "run_outside_sandbox", "mcp__aitvaras__run_outside_sandbox", "Run a command outside the sandbox",
     ]
 

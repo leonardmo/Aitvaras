@@ -191,7 +191,7 @@ fun PageSearch(query: String, hint: String, close: () -> Unit, change: (String) 
     Box(Modifier.padding(bottom = T.Space.lg)) {
         BasicTextField(
             field,
-            {
+            typing {
                 field = it
                 if (it.text != query) change(it.text)
             },

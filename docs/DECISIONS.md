@@ -471,8 +471,8 @@ format (UUIDv7) and ownership and version fields from the start.
     lets through runs, what it blocks becomes a card with its reason.
     Critical calls (`confirmable`), D30's fixed list and leaving the
     sandbox always ask. It should ask only every few prompts, so people
-    don't jump to Full access; a test over recorded sessions keeps the
-    cards under a budget.
+    don't jump to Full access; a test over typical jobs keeps the
+    cards under a budget (`docs/TESTING.md`, "Typical work").
   - **Full access:** nothing asks or waits, and every call is still logged.
     The reviewer keeps watching and warns about what it would have blocked
     (D33), so someone who never reads a card still has a chance to notice
@@ -614,10 +614,21 @@ command comes with something they can judge.
   default (warnings only), so no extra model is loaded. Per provider, the user
   can turn it off or pick the model; the local-only switch turns the cloud
   helpers off (D4).
+  By default the helper is the small model in the CLI's own list, at its lowest
+  effort. A local chat's command is never explained by a cloud model.
+- **What the helper may do:** nothing. It runs like the reviewer (D33): one
+  answer, no tools, no project settings, an empty folder. The device that has
+  the command looks it up itself, so no other device can send it a text.
 - **When:** it's generated on its own only when the user has to decide (a
   card the chat waits on). The card never waits for it: it shows at once,
   and the explanation animates in when ready. Everywhere else (Full access,
   grants, past commands) an Explain button generates it on request.
+- **It can be wrong.** The command itself may try to talk the helper into a
+  harmless description. It reaches the model fenced as data, and an answer that
+  judges ("safe", "harmless") or breaks the format is dropped, but a small model
+  can still leave out the dangerous part. So the card says that a small model
+  wrote it, the command and the fixed warnings always show with it, and nothing
+  decides by it.
 - Explanations only inform. Warnings decide only through the fixed list and
   the fallback above; the policy itself decides by mode, risk level, grants
   and the reviewer's verdict (D14).
@@ -649,7 +660,7 @@ command comes with something they can judge.
 
   | Launch | Writes | Network besides the provider |
   |---|---|---|
-  | Ask, Auto, Plan; Full access in a chat Aitvaras started, in a subchat (D34) or with Pi | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
+  | Ask, Auto, Plan; Full access in a chat Aitvaras started, in a subchat (D34) or with Pi | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project; single ports of this device for one command (below) |
   | The Aitvaras chat (Lockdown), background jobs | the CLI's own home, the temp folder | none |
   | Full access in a chat the user started, not in a subchat; with Pi only after a separate choice | no sandbox | everything |
 
@@ -737,9 +748,33 @@ command comes with something they can judge.
       macOS such a command's `curl` gets the system's certificate
       authorities as a file, because the service it would ask isn't
       reachable from the sandbox.
-  - **Localhost:** the machine's own TCP ports, for dev servers, local
-    databases and tests that start them; Aitvaras's own sockets and the
-    model servers it knows stay closed.
+  - **Localhost:** closed, also for the agent's own commands. A command that
+    needs ports gets them from a tool of Aitvaras's (`run_with_ports`): the
+    agent names the command and its ports, or asks for free ones, and
+    Aitvaras runs it in the launch's sandbox plus exactly those, to listen
+    and to connect. Nothing is reserved ahead.
+    - A port belongs to the command until it ends. Other commands of the
+      same chat may connect to it, other chats never.
+    - Never given: a port something else uses, ports below 1024, and the
+      usual ports of databases and model servers, the user's configured ones
+      included. If another program takes the port after the look, the
+      command is stopped.
+    - The port alone never asks: in Auto the reviewer judges the command, in
+      Ask it is a card.
+    - Servers stay visible in the chat, the user can stop each, and they end
+      with the agent's process. Not in Lockdown or background jobs.
+    - **Limit on macOS:** the system can't keep such a server off the local
+      network; a rule for `localhost` also covers the Mac's own address. The
+      agent is told to use 127.0.0.1, and Aitvaras stops a server that
+      listens on more as soon as it sees it, so for up to some seconds it
+      can be reached from there. Aitvaras sees only the user's own programs
+      once the command runs, so another user's program that takes the port in
+      between isn't noticed. If Aitvaras itself crashes, a server that
+      detached itself from its command goes on.
+    - Postgres doesn't run in the sandbox on macOS: its shared memory could
+      only be opened for all of the user's programs at once.
+    - The tool is on macOS only; Linux follows.
+
     On Linux each launch gets its own network namespace with only
     loopback (Landlock filters ports, not addresses), and the proxy is
     bridged in over an inherited socket pair, as Codex's Linux sandbox does
@@ -1004,7 +1039,7 @@ command comes with something they can judge.
   that needs those uses Aitvaras's tools through the gateway, with their
   approvals.
 - **Leaving it is visible.** On a server the user approved for the chat, Aitvaras
-  runs an agent's commands itself (D39). For anything else an agent can ask to run one command outside
+  runs an agent's commands itself (D42). For anything else an agent can ask to run one command outside
   the sandbox (`run_outside_sandbox`): that always shows a card with its
   warnings (D30), in every mode, Full access included, can't be granted
   for later, and is logged. Full access turns the sandbox off for a whole
@@ -1055,7 +1090,7 @@ reviewer judges intent, and a short fixed list (D30) always asks.
 - **What it reviews in Auto:** shell commands that aren't known reads (the
   parser in `aitvaras-commands` knows `ls`, `grep`, `git status` and the
   like, and Aitvaras answers those itself, D14), the gateway's git tools (D31), changes on
-  a server the user approved for the chat (D39), and other changes through the
+  a server the user approved for the chat (D42), and other changes through the
   gateway and MCP tools. Reads and edits in the project don't wait for
   it.
 - **Web research runs without it.** Searches and visits to ordinary web
@@ -1391,7 +1426,8 @@ background process, or a job that runs on a schedule or a trigger.
     off library validation and nothing else, through one entitlements file,
     because a certificate without an Apple team can't pass it for the app's
     own Sparkle framework (so a library planted inside the installed app
-    would load); Developer ID builds keep it on. The release
+    would load); Developer ID builds keep it on. Every build may ask for the
+    microphone, for dictation (D40); that turns no protection off. The release
     workflow checks that every nested piece is signed with the one identity
     and carries no other entitlement that weakens the runtime. Switching to
     the Developer ID changes the signing identity once, so permissions and
@@ -1610,7 +1646,83 @@ the project's remote (D31, "Git that needs more than the sandbox").
 - Changing it is security-relevant (AGENTS.md).
   → [features/agents.md](features/agents.md), "GitHub and the remote"
 
-### D39: One yes for an area, not for every command 🔍
+### D39: The user runs suggested commands from the chat ✅
+Some commands only the user can run: they need admin rights, a password or the
+user's own login. A command an agent suggests in its answer therefore has a Run
+button, which runs it in a terminal panel beside the chat.
+- **It runs as the user,** with their normal rights and outside the sandbox
+  (D31), in the chat's folder. The click is the user's yes, for this one
+  command, once. On the Mac it doesn't get the privacy permissions given to
+  Aitvaras.
+- **Only the user's click starts it.** No tool, message, card, mode or grant
+  does, Full access included. The app sends the command it shows; the core runs
+  it only if a stored answer of that chat has exactly that command.
+- **The whole command shows first.** A long one, and one with a warning (D30),
+  opens in the panel and needs a second click. One with hidden characters has no
+  button.
+- **The output is the user's.** It is kept in memory only, and no agent sees it
+  until the user presses Send to chat, which sends it as information, never as
+  instructions (D19). What the user types is never stored or logged.
+- **The output is text to the app.** The core reads the terminal's control
+  codes. Titles, clipboard writes and links in them do nothing.
+- **Logged (D14):** which command the user started, in which chat, on which
+  device. Never its output.
+- **Nothing runs on unnoticed.** A command that still runs shows in the chat list,
+  has a Stop button, and ends when Aitvaras quits.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/chat.md](features/chat.md), "Running a suggested command"
+
+### D40: Dictation runs on the device you speak into ✅
+Every composer takes speech instead of typing, with any agent.
+- **The sound never leaves the device,** also when the chat runs on another
+  one. Only the text goes to the chat. Sound is in no log, sync or backup, and
+  it is deleted once its text is there. "Local only" changes nothing about it.
+- **One model in the shared core, the same on the Mac and Android (D3),** and
+  not each system's own speech recognition: the quality is the same everywhere,
+  and it works without internet and without Google's services. It is NVIDIA's
+  Parakeet v3, 25 languages, 669 MB, downloaded once after the user's yes and
+  checked by its hash whenever it is loaded.
+- **The engine is a program of its own,** whisper.cpp built from its source at a
+  pinned commit. It is native code that reads outside data, so a crash or a
+  hole in it stays outside the app (D31), and it can be replaced without
+  changing the app.
+- **Dictation never sends what failed.** A recording that was interrupted waits
+  for the user; trying again puts the text into the message, not into the chat.
+  → [features/voice-and-meetings.md](features/voice-and-meetings.md), "Dictation"
+
+### D41: The device in use tells the user, the others wait ✅
+Someone who works on one device isn't disturbed by the others (#700).
+- **In use** means that Aitvaras is in front on that device and got input within
+  the last minute: a key, a click, a touch, scrolling, the pointer moving over it
+  or a dictation that goes on. Another app in front, a dark or locked screen and sleep end it at once.
+- **Asked at that moment, never announced.** A device that is about to notify
+  about a chat asks the device that runs the chat, and that one asks the devices
+  that may use it (D35): is the user there now? The answer is yes or no. No device
+  tells others by itself when the user is active. Nothing is stored, in the
+  database, the synced log or the activity log; a device keeps the time of the last
+  input in memory only.
+- **Only who can show the chat counts,** and only the device that runs the chat
+  decides that, by its own list. A device answers only those whose chats it shows.
+- **When in doubt it notifies.** No answer within 2 seconds, offline, asleep,
+  resting (D9), not allowed, too old to know the question: all count as "not in
+  use". The device in use itself notifies as before.
+- **Two minutes at most.** The device that waits asks again every 10 seconds and
+  notifies as soon as the user has left the other one, and after two minutes in any
+  case. It counts the time itself, so a hacked device that always claims to be in
+  use delays a notification by two minutes and can't suppress it.
+- **News about the devices** (one waits for the OK, asks for access, is new or
+  was removed) comes at once on every device: it can be about the very one that
+  claims to be in use.
+- Settled meanwhile, a notification never comes; answered elsewhere, one that
+  shows disappears.
+- **The number on the icon** never waits: it disturbs nobody. It counts every answer
+  that is waited for, on all devices, and is the same everywhere.
+- **Left out:** counting any input on a Mac, also in other apps. Then a
+  notification would have to be seen there instead, and Aitvaras can't tell whether
+  macOS showed it (Focus, permissions).
+→ [features/settings-and-proposals.md](features/settings-and-proposals.md), "Home and attention"
+
+### D42: One yes for an area, not for every command 🔍
 A card for every command is easy to allow without reading, and drives people to Full
 access. A card should be rare, worth denying and understandable. So the user approves a place once per chat instead.
 - **An area is a place Aitvaras can hold a chat to by itself.** The agent says what to do

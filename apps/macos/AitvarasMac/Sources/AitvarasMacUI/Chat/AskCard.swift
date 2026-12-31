@@ -11,15 +11,25 @@ final class CardInputs {
     var picks: [String: Set<String>] = [:]
     /// Typed answers by question.
     var typed: [String: String] = [:]
+    /// What a server's tools may do, where the user changed it, by the server
+    /// and the tools it showed.
+    var marks: [String: [String: ToolMarkKind]] = [:]
     /// The user answered; the core hasn't said so yet.
     private(set) var sent = false
     /// A long command and its reason show whole.
     var showsAll = false
+    /// What the command does, once asked.
+    let explaining: Explaining
+
+    init(explaining: Explaining.State = .none) { self.explaining = Explaining(explaining) }
+
+    /// Starts over, except for what explains the command.
+    init(keeping explaining: Explaining) { self.explaining = explaining }
 
     /// One answer per card. It can be given again when nothing came of it
     /// (the other device was unreachable).
-    func send(_ action: () -> Void) {
-        guard !sent else { return }
+    func send(if takesAnswer: () -> Bool = { true }, _ action: () -> Void) {
+        guard !sent, takesAnswer() else { return }
         sent = true
         action()
         Task { [weak self] in
@@ -81,6 +91,8 @@ struct CardContent {
     var buttons: [RowButton] = []
     /// Its place among the cards that wait: "1 of 3".
     var count: (@MainActor () -> String?)?
+    /// Explains its command; nil where nothing does.
+    var explain: CardExplanation?
     /// Set by a row, which has to change its height too; without `toggleAll`
     /// the card keeps it itself.
     var showsAll = false
@@ -93,6 +105,7 @@ struct AskCard: View {
     let content: CardContent
     let inputs: CardInputs
     @Environment(\.cardSource) private var source
+    @Environment(\.cardTakesAnswer) private var takesAnswer
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -109,22 +122,35 @@ struct AskCard: View {
             }
         }
         .background { CardSurface(tone: content.tone) }
+        .animation(.easeOut(duration: AitvarasTokens.Duration.standard), value: inputs.explaining.state)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(CardSource.label(waits: waits, from: source, content.title))
+        // What explains it can come after the card, such as with a paired
+        // device's chats, or when the user turns explanations on. And the
+        // view can go on with another card's inputs.
+        .onChange(of: content.explain.map { _ in ObjectIdentifier(inputs.explaining) }, initial: true) { explain() }
+    }
+
+    /// The card is there already: it never waits for this. A failed one is
+    /// tried again on Explain only, not each time the card comes into view.
+    private func explain() {
+        guard inputs.explaining.state == .none, let explain = content.explain else { return }
+        inputs.explaining.start(explain.ask, changed: explain.resized)
     }
 
     private var waits: Bool { content.tone != .quiet }
 
     private var head: some View {
         CardHead(
-            symbol: content.symbol, title: content.title, subtitle: content.subtitle, said: said, tone: content.tone,
+            symbol: content.symbol, title: content.title, subtitle: content.subtitle, words: words, tone: content.tone,
             count: content.count?())
     }
 
     private var showsAll: Bool { content.toggleAll == nil ? inputs.showsAll : content.showsAll }
 
-    private var said: String? {
-        if case .request(let request) = content.body { request.shown(all: showsAll).said } else { nil }
+    private var words: HeadWords? {
+        guard case .request(let request) = content.body else { return nil }
+        return request.head(content.explain == nil ? nil : inputs.explaining.state, all: showsAll)
     }
 
     private var hasBody: Bool {
@@ -137,7 +163,7 @@ struct AskCard: View {
     @ViewBuilder private var details: some View {
         switch content.body {
         case .request(let request):
-            RequestBody(content: request, showsAll: showsAll) {
+            RequestBody(content: request, showsAll: showsAll, explainAgain: explainAgain) {
                 if let toggle = content.toggleAll { toggle() } else { inputs.showsAll.toggle() }
             }
         case .plan(let plan): MarkdownBlocks(markdown: plan)
@@ -156,6 +182,11 @@ struct AskCard: View {
                 }
             }
         }
+    }
+
+    private var explainAgain: (@MainActor () -> Void)? {
+        guard words?.retries == true, let explain = content.explain else { return nil }
+        return { inputs.explaining.start(explain.ask, changed: explain.resized) }
     }
 
     private var foot: some View {
@@ -177,7 +208,7 @@ struct AskCard: View {
         } else {
             false
         }
-        return Button(button.title) { inputs.send(button.action) }
+        return Button(button.title) { inputs.send(if: takesAnswer.takesAnswer, button.action) }
             .buttonStyle(.aitvaras(button.style))
             .disabled(incomplete)
     }
@@ -188,11 +219,13 @@ struct CardHead: View {
     let symbol: String
     let title: String
     var subtitle: String?
-    /// The agent's reason: the largest text, always marked as the agent's.
-    var said: String?
+    /// A command's words: what it does or why the agent runs it, each marked
+    /// as whose it is.
+    var words: HeadWords?
     let tone: CardContent.Tone
     var count: String?
-    @Environment(\.cardSource) private var source
+    @Environment(\.cardSource) private var from
+    private var source: CardSource? { from?.overChat == true ? nil : from }
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.md) {
@@ -203,24 +236,38 @@ struct CardHead: View {
                 .background(tile, in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                if let said {
+                if let words, words.titled {
                     fromSubchat {
                         Text([title, subtitle].compactMap(\.self).joined(separator: ". "))
                             .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
                             .foregroundStyle(tone == .risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.secondary)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    Text(verbatim: "“\(said)”")
-                        .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
-                    Text(Self.unchecked)
-                        .font(.system(size: AitvarasTokens.Text.footnote))
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    if let headline = words.headline {
+                        Text(verbatim: headline)
+                            .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
+                            .id(headline)
+                            .transition(.opacity)
+                    } else {
+                        ExplanationBars().transition(.opacity)
+                    }
+                    if let note = words.note {
+                        Text(note)
+                            .font(.system(size: AitvarasTokens.Text.footnote))
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    }
+                    if let said = words.said {
+                        Text(verbatim: said)
+                            .font(.system(size: AitvarasTokens.Text.body))
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                            .padding(.top, AitvarasTokens.Space.s)
+                    }
                 } else {
                     Text(title)
                         .font(.system(size: AitvarasTokens.Text.title3, weight: AitvarasTokens.FontWeight.semibold))
                         .accessibilityAddTraits(.isHeader)
                 }
-                if said == nil, subtitle != nil || source != nil {
+                if words?.titled != true, subtitle != nil || source != nil {
                     fromSubchat {
                         if let subtitle {
                             Text(subtitle)
@@ -250,9 +297,6 @@ struct CardHead: View {
             line()
         }
     }
-
-    /// Under the agent's reason: nobody has checked it (D19).
-    static let unchecked = "In the agent's words, not checked"
 
     private var tile: AnyShapeStyle {
         func diagonal(_ gradient: Gradient) -> AnyShapeStyle {
@@ -311,6 +355,8 @@ struct CardSurface: View {
 struct RequestBody: View {
     let content: RequestContent
     var showsAll = false
+    /// Set after a failed explanation.
+    var explainAgain: (@MainActor () -> Void)?
     var toggleAll: @MainActor () -> Void = {}
 
     var body: some View {
@@ -386,21 +432,19 @@ struct RequestBody: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(AitvarasTokens.Color.Surface.cardWell)
             }
-            if !content.warnings.isEmpty {
+            if let explainAgain {
                 HStack(spacing: AitvarasTokens.Space.sm) {
-                    Image(systemName: "exclamationmark.shield").accessibilityHidden(true)
-                    Text(content.warnings.joined(separator: ", "))
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(HeadWords.failed)
+                        .font(.system(size: AitvarasTokens.Text.footnote))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    Button("Explain", action: explainAgain).buttonStyle(.aitvaras(.plain, size: .sm))
                 }
-                .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
-                .foregroundStyle(AitvarasTokens.Color.Risk.text)
-                .padding(.horizontal, AitvarasTokens.Space.md)
-                .padding(.vertical, AitvarasTokens.Space.sm)
+                .padding(.leading, AitvarasTokens.Space.md)
+                .padding(.vertical, AitvarasTokens.Space.xxs)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AitvarasTokens.Color.Risk.fill)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Careful: \(content.warnings.joined(separator: ", "))")
+                .background(AitvarasTokens.Color.Surface.cardWell)
             }
+            if !content.warnings.isEmpty { WarningStrip(warnings: content.warnings) }
             if let entry = content.alwaysCommand {
                 HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
                     Image(systemName: "checklist").accessibilityHidden(true)

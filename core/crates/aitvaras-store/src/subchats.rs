@@ -188,6 +188,26 @@ pub fn here(conn: &Connection, parent: ChatId) -> Result<Vec<ChatId>, StoreError
     Ok(out)
 }
 
+/// Every chat here that may have a card for the user: it waits for them, or an
+/// approval or a proposal of it does. In the order they were started.
+pub fn needing_user(conn: &Connection) -> Result<Vec<ChatId>, StoreError> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut statement = conn.prepare_cached(
+        "SELECT id FROM chats WHERE status = 'needs_you' AND NOT archived AND arriving IS NULL",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        out.insert(chat_id(&row.get::<_, Vec<u8>>(0)?)?);
+    }
+    out.extend(
+        crate::approvals::pending(conn)?
+            .iter()
+            .filter_map(|card| card.provenance.chat),
+    );
+    out.extend(crate::proposals::chats_needing_user(conn)?);
+    Ok(out.into_iter().collect())
+}
+
 /// Whether `parent` here started a subchat on `device`: `child`, or any.
 /// One a Move of the parent brought along doesn't count (D35).
 pub fn runs_on(

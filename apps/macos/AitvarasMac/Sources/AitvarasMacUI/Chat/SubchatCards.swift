@@ -2,24 +2,36 @@ import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
-/// Whose card it is, where a subchat's card shows in its parent
-/// (transcript-and-cards.md, "Subchats").
+/// Whose card it is, where a card shows outside its own chat: a subchat's in
+/// its parent, or any chat's over the open one (transcript-and-cards.md,
+/// "Subchats" and "From any chat").
 struct CardSource {
     let glyph: String
     let title: String
+    /// Over another chat, where the panel says the name itself.
+    var overChat = false
     var open: @MainActor () -> Void = {}
 }
 
 extension EnvironmentValues {
     /// Set around a subchat's card: every card's head names the subchat.
     @Entry var cardSource: CardSource?
+    @Entry var cardTakesAnswer = CardGate()
+}
+
+/// Asked right before a card sends an answer; it sends nothing on a no. Set
+/// where a card can appear or change under the pointer.
+struct CardGate {
+    var takesAnswer: @MainActor () -> Bool = { true }
+
+    @MainActor func callAsFunction() -> Bool { takesAnswer() }
 }
 
 extension CardSource {
     /// "Needs you, from the subchat Check the migration: Run a command?"
     static func label(waits: Bool, from source: CardSource?, _ title: String) -> String {
         guard waits else { return title }
-        return source.map { "Needs you, from the subchat \($0.title): \(title)" } ?? "Needs you: \(title)"
+        return source.map { "Needs you, from the \($0.overChat ? "chat" : "subchat") \($0.title): \(title)" } ?? "Needs you: \(title)"
     }
 }
 
@@ -83,9 +95,13 @@ struct SubchatCardBox: View {
     let card: SubchatCard
     let session: AppSession
     let count: @MainActor () -> String?
-    @State private var inputs = CardInputs()
+    var overChat = false
+    /// What the user entered, when it outlives this view.
+    var kept: CardInputs?
+    @State private var own = CardInputs()
 
     var body: some View {
+        let inputs = kept ?? own
         let subchat = card.subchat
         let device = session.name(of: subchat.place)
         if let target = session.target(subchat.place) {
@@ -110,11 +126,14 @@ struct SubchatCardBox: View {
                             device: device, count: count)
                     } else {
                         ConfigurationProposalCard(
-                            proposal: proposal, target: target, settings: session.settings, device: device, count: count)
+                            proposal: proposal, target: target, kept: inputs, settings: session.settings, device: device,
+                            count: count)
                     }
                 }
             }
-            .environment(\.cardSource, CardSource(glyph: subchat.row.chat.glyph, title: subchat.row.chat.title) {
+            .environment(\.cardSource, CardSource(
+                glyph: subchat.row.chat.glyph, title: subchat.row.chat.title, overChat: overChat
+            ) {
                 session.select(subchat.placed.selection)
             })
         }

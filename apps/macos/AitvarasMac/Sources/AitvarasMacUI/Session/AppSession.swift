@@ -44,8 +44,13 @@ public final class AppSession {
     public private(set) var openChat: OpenChat? {
         didSet { tellNotifier() }
     }
+    /// The commands the user runs from chats on this Mac (D39).
+    let commands: Commands
     /// The open chat's subchats; `nil` in a copy and in a subchat.
     private(set) var subchats: Subchats?
+    /// Cards of other chats over the open one.
+    let waiting = WaitingModel()
+    @ObservationIgnored private let presence: UserPresence
     let foldedChats = FoldedChats(FoldedChats.list)
     let foldedStrips = FoldedChats(FoldedChats.strip)
     /// How each chat's running turn shows its panel (activity-panel.md).
@@ -83,6 +88,8 @@ public final class AppSession {
     /// This Mac's search service, from when its page is first shown.
     var macWebSearch: WebSearchView?
     @ObservationIgnored var webSearchSubscription: ScreenSubscription?
+    /// Speaking a message instead of typing it.
+    let dictation: Dictation
     /// Read once per run; the core reads a CLI's list again at its start
     /// when the CLI changed.
     @ObservationIgnored private var modelsLoaded = false
@@ -113,7 +120,7 @@ public final class AppSession {
     @ObservationIgnored private var groupSubscription: ScreenSubscription?
     @ObservationIgnored private let userCheck: UserCheck
     @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity, .drafts])
-    @ObservationIgnored private let notifier: MacNotifier
+    @ObservationIgnored let notifier: MacNotifier
     @ObservationIgnored private let keepAwake = KeepAwake()
 
     private enum Screen { case projects, approvals, chats, activity, drafts }
@@ -132,7 +139,8 @@ public final class AppSession {
     ) async throws -> AppSession {
         let path = database.path
         let core = try await Task.detached(priority: .userInitiated) {
-            try AitvarasCore.open(
+            Dictation.keepOutOfBackups(database.deletingLastPathComponent())
+            return try AitvarasCore.open(
                 options: CoreOptions(dbPath: path, frameMs: nil, agentsEnabled: agentsEnabled),
                 notifications: notifier)
         }.value
@@ -145,12 +153,18 @@ public final class AppSession {
     /// Model context sizes learned from turns, for the model picker.
     let contextSizes = ContextSizes()
 
-    init(core: AitvarasCore, notifier: MacNotifier, userCheck: UserCheck = SystemUserCheck()) {
+    init(
+        core: AitvarasCore, notifier: MacNotifier, userCheck: UserCheck = SystemUserCheck(),
+        microphone: any Microphone = SystemMicrophone()
+    ) {
         self.core = core
         find = ChatFinder(core: core)
         search = ChatFinder(core: core)
+        var report: @MainActor (Error) -> Void = { _ in }
+        commands = Commands(core: core) { report($0) }
         self.notifier = notifier
         self.userCheck = userCheck
+        presence = UserPresence(core: core)
         var requestWindow: (WindowRequest) -> Void = { _ in }
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
@@ -158,13 +172,19 @@ public final class AppSession {
         drafts = Drafts { [core] place, text, attachments, pick in
             try await core.saveDraft(place: place, text: text, attachments: attachments, pick: pick)
         }
+        dictation = Dictation(core: core, microphone: microphone, drafts: drafts)
         updates = UpdatesModel(core: core, enabled: Self.agentsAllowed)
         settings.applyUpdates = { [updates] check, keep, automatic in
             updates.apply(checkAutomatically: check, keepVersion: keep, automatic: automatic)
         }
 
+        activity.explain = { [weak self] in self?.explanation(of: $0) }
+        settings.explainModels = { [weak self] in self?.explainModels($0) ?? [] }
+        report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
+        dictation.speaks = { [presence] in presence.speaks(at: ProcessInfo.processInfo.systemUptime) }
+        dictation.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.kept = { [weak self] draft in
             guard let self else { return draft.pick }
@@ -172,7 +192,11 @@ public final class AppSession {
             if case .newSubchat = draft.place { draft.pick = keptPick(draft) }
             return keptPick(draft)
         }
-        drafts.load { try await core.drafts() } then: { [weak self] in self?.markLoaded(.drafts) }
+        drafts.load { try await core.drafts() } then: { [weak self] in
+            self?.markLoaded(.drafts)
+            // After the drafts, so a text goes in where the cursor was.
+            self?.followDictation()
+        }
         FilePreview.open = { [weak self] path in self?.preview(file: path) }
         FilePreview.watchSpace()
         for change in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
@@ -192,7 +216,6 @@ public final class AppSession {
             let now = Set(approvals.rows.map(\.id))
             // An answered card's notification is stale.
             notifier.withdraw(Array(before.subtracting(now)))
-            refreshBadge()
             markLoaded(.approvals)
         }))
         subscriptions.append(core.subscribeChats(listener: PatchFeed<ChatsPatch> { [weak self] in
@@ -213,6 +236,9 @@ public final class AppSession {
             search.refresh()
             followSelection()
         }))
+        subscriptions.append(core.subscribeCommands(listener: PatchFeed<CommandRow> { [weak self] in
+            self?.commands.show($0)
+        }))
         subscriptions.append(core.subscribeAgents(listener: AgentsFeed { [weak self] in self?.agents = $0 }))
         subscriptions.append(core.subscribeUsage(listener: PatchFeed<UsagePatch> { [weak self] patches in
             for case .reset(let agents) in patches { self?.usage = agents }
@@ -224,8 +250,16 @@ public final class AppSession {
                 activity.apply($0)
                 markLoaded(.activity)
             })
+        followSubchats()
+        followWaiting()
         activitySubscription = subscription
         requestWindow = { [weak subscription] in subscription?.setWindow(window: $0) }
+    }
+
+    private func followDictation() {
+        subscriptions.append(core.subscribeDictation(listener: DictationFeed { [weak self] in
+            self?.dictation.apply($0)
+        }))
     }
 
     /// Returns once every screen has its first content, so the window
@@ -250,23 +284,19 @@ public final class AppSession {
         let ended = shownAsks.filter { id in !waits.contains(id) && !offline.contains { id.hasPrefix($0) } }
         notifier.withdraw(Array(ended))
         shownAsks = shownAsks.subtracting(ended).union(waits)
-        refreshBadge()
-    }
-
-    /// The Dock shows how many cards wait, on this Mac and paired devices,
-    /// the ones of new devices too.
-    private func refreshBadge() {
-        let count = allApprovals.count + devicesToLetIn.count + accessAsks.count
-        NSApp?.dockTile.badgeLabel = count == 0 ? nil : "\(count)"
     }
 
     private func markLoaded(_ screen: Screen) {
         firstContentGate.markLoaded(screen)
     }
 
+    @ObservationIgnored private(set) var isClosed = false
+
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {
+        isClosed = true
         await closeProjectDeletion()
+        await dictation.close()
         await drafts.close()
         find.close()
         search.close()
@@ -277,6 +307,8 @@ public final class AppSession {
         openChat = nil
         await subchats?.close()
         subchats = nil
+        await waiting.chats.close()
+        presence.stop()
         // Ends the agent CLIs; running turns show as stopped next time.
         await core.shutdown()
         for device in devices { await device.close() }
@@ -606,7 +638,7 @@ public final class AppSession {
         do {
             guard let target = target(place) else { throw CoreError.NotFound(message: "That device isn't paired anymore.") }
             openChat = try OpenChat(
-                id: id, place: place, target: target, actions: transcriptActions(target), panels: panelMemory(selection))
+                id: id, place: place, target: target, actions: transcriptActions(target, chat: id), panels: panelMemory(selection))
             subchats = Subchats(parent: id)
             followSubchats()
         } catch {
@@ -661,10 +693,12 @@ public final class AppSession {
     func startChat(
         from draft: Draft?, in project: String?, on place: Place, agent: ChatAgent, text: String, mode: ChatMode?,
         openFullAccess: Bool = false, worktree: Bool, attachments: [String], model: String?, effort: String?, account: String?,
-        parent: String? = nil
+        parent: String? = nil, shown: SidebarSelection? = nil
     ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
-        let from = selection
+        // What the user looked at when they pressed Send, which with a
+        // recording is earlier than this.
+        let from = shown ?? selection
         do {
             let id = try await target.startChat(
                 project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
@@ -1119,14 +1153,11 @@ public final class AppSession {
     }
 
     /// Sends a message to `chat`, also when another one is open by now.
-    /// `timing` says what it does while a turn runs there.
-    func send(
-        _ text: String, attachments: [String], to chat: OpenChat, timing: SendTiming = .intoTurn
-    ) async -> Bool {
+    func send(_ text: String, attachments: [String], to chat: OpenChat) async -> Bool {
         // The reply streams into view: back to the bottom, following (T2).
         chat.transcript.jumpToLatest()
         do {
-            try await chat.target.send(chat: chat.id, text: text, attachments: attachments, timing: timing)
+            try await chat.target.send(chat: chat.id, text: text, attachments: attachments)
             return true
         } catch {
             lastError = Self.describe(error)
@@ -1361,7 +1392,19 @@ public final class AppSession {
             allowProposalAgain: { [weak self] id, revision in
                 self?.run(target) { try await $0.allowProposalAgain(id: id, revision: revision) }
             },
-            openChat: { [weak self] in self?.openChat(id: $0) })
+            openChat: { [weak self] in self?.openChat(id: $0) },
+            explain: { [weak self] what in
+                guard let self, let id = chat ?? openChat?.id, explains(find(chat: id)?.chat.agent) else { return nil }
+                let named: ExplainTarget = switch what {
+                case .card(let card): .card(card: card)
+                case .row(let seq): .row(chat: id, seq: seq)
+                }
+                return { try await target.explain(named) }
+            },
+            offer: target.isMac ? { [weak self] seq, command in
+                guard let self, let chat else { return nil }
+                return RunOffer(commands: commands, command: SuggestedCommand(chat: chat, seq: seq, command: command))
+            } : nil)
     }
 
     // MARK: Other devices (#146)

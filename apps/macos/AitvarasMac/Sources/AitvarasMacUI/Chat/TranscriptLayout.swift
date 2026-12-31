@@ -308,6 +308,11 @@ struct TranscriptActions {
     var allowProposalAgain: ((_ id: String, _ revision: UInt32) -> Void)?
     /// Opens another chat, such as the subchat a note is about.
     var openChat: ((String) -> Void)?
+    /// What explains a command of the chat (D30); nil where the user has it
+    /// off, and in a copy.
+    var explain: @MainActor (Explainable) -> AskExplanation? = { _ in nil }
+    /// The Run button of a command in an answer; `nil` where nothing can run.
+    var offer: ((_ seq: UInt64, _ command: String) -> RunOffer?)?
 }
 
 @MainActor
@@ -326,7 +331,7 @@ enum TranscriptLayouts {
 
     static func layout(
         _ item: TranscriptItem, actions: TranscriptActions, inputs: CardInputs = CardInputs(), seq: UInt64 = 0,
-        expanded: Bool = false, toggle: @escaping @MainActor () -> Void = {}
+        expanded: Bool = false, toggle: @escaping @MainActor () -> Void = {}, resized: @escaping @MainActor () -> Void = {}
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
         switch item {
@@ -349,16 +354,20 @@ enum TranscriptLayouts {
                 style: .bubble,
                 parts: parts)
         case .assistant(let answer, let commentary):
-            return RowLayout(parts: MarkdownLayouts.parts(answer, color: commentary ? text.secondary : text.primary))
+            return RowLayout(parts: MarkdownLayouts.parts(
+                answer, color: commentary ? text.secondary : text.primary, offer: { actions.offer?(seq, $0) }))
         case .tool(
             let name, let summary, let state, let reason, let output, let outputCut, let warnings, let flagged,
             let memory, let files, let label, let proposal
         ):
             if let proposal { return proposalLine(proposal, actions: actions, expanded: expanded, toggle: toggle) }
             if let memory { return memoryLine(memory, actions: actions) }
-            return tool(
+            let ask = RequestContent.runsCommand(name) ? actions.explain(.row(seq)) : nil
+            var layout = tool(
                 name, label, summary, state, reason, output, outputCut, warnings, flagged: flagged, files: files,
-                expanded: expanded, toggle: toggle)
+                explains: ask != nil, expanded: expanded, toggle: toggle)
+            if expanded, let ask { layout.parts += explanation(inputs.explaining, ask, resized) }
+            return layout
         case .conversation(let id, let summary, let detail, let cancellable, let subchat):
             var layout = line(QuietLine(
                 mark: .symbol("bubble.left.and.bubble.right", text.secondary),
@@ -406,6 +415,9 @@ enum TranscriptLayouts {
             }
             var content = CardContent(request: request, buttons: buttons)
             (content.showsAll, content.toggleAll) = (expanded, toggle)
+            if request.command != nil, let ask = actions.explain(.card(cardId)) {
+                content.explain = CardExplanation(ask: ask, resized: resized)
+            }
             return card(content, inputs)
         case .plan(let request, let plan, let answered, let actionable):
             return card(CardContent(
@@ -481,7 +493,7 @@ enum TranscriptLayouts {
     /// stopped stands under it; Show opens the reason and the output.
     private static func tool(
         _ name: String, _ label: String?, _ summary: String, _ state: ToolRowState, _ reason: String?, _ output: String,
-        _ outputCut: Bool, _ warnings: [String], flagged: String? = nil, files: [String] = [], expanded: Bool,
+        _ outputCut: Bool, _ warnings: [String], flagged: String? = nil, files: [String] = [], explains: Bool = false, expanded: Bool,
         toggle: @escaping @MainActor () -> Void = {}
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
@@ -500,7 +512,7 @@ enum TranscriptLayouts {
         }
         let shown = expanded ? output : lastLines(output, cut: outputCut)
         let reason = reason.flatMap { $0.isEmpty ? nil : $0 }
-        let opens = !shown.isEmpty || reason != nil
+        let opens = !shown.isEmpty || reason != nil || explains
         var layout = RowLayout(
             style: .tool,
             indent: RowLayout.toolIndent,
@@ -517,6 +529,24 @@ enum TranscriptLayouts {
         if let reason { layout.parts.append(.text(RowStyle.caption(reason, color: text.secondary))) }
         if !shown.isEmpty { layout.parts.append(.text(RowStyle.mono(shown, color: text.secondary))) }
         return layout
+    }
+
+    /// Explain in a command's opened row, or what came of it.
+    private static func explanation(
+        _ explaining: Explaining, _ ask: @escaping AskExplanation, _ changed: @escaping @MainActor () -> Void
+    ) -> [RowLayout.Part] {
+        let text = AitvarasTokens.Color.Text.self
+        let button = RowLayout.Part.buttons([
+            RowButton(title: "Explain", kind: .plain) { explaining.start(ask, changed: changed) }
+        ])
+        func note(_ words: String) -> RowLayout.Part { .text(RowStyle.caption(words, color: text.secondary)) }
+        return switch explaining.state {
+        case .none: [button]
+        case .running: [note("Explaining…")]
+        case .off: [note(HeadWords.off)]
+        case .done(let words): [.text(RowStyle.body(words, color: text.primary)), note(HeadWords.byModel)]
+        case .failed(let why): [note(why), button]
+        }
     }
 
     /// A configuration proposal in the details: what became of it, and

@@ -1402,6 +1402,23 @@ pub fn needs_user(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
     )?)
 }
 
+/// The chats of this device for which [`needs_user`] is true.
+pub fn chats_needing_user(conn: &Connection) -> Result<Vec<ChatId>, StoreError> {
+    let mut chats = Vec::new();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT DISTINCT p.chat FROM proposals p WHERE ({UNRESOLVED}) \
+         AND p.chat IN (SELECT id FROM chats WHERE NOT archived)"
+    ))?;
+    let ids = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+    for id in ids {
+        let id = ChatId::from_slice(&id?).ok_or_else(|| StoreError::Corrupt("chat id".into()))?;
+        if needs_user(conn, id)? {
+            chats.push(id);
+        }
+    }
+    Ok(chats)
+}
+
 pub fn get(conn: &Connection, id: Uuid) -> Result<Option<Proposal>, StoreError> {
     let text: Option<String> = conn
         .query_row(

@@ -285,6 +285,27 @@ typedef void (*UniffiCallbackInterfaceMirrorsListenerMethod0)(uint64_t, RustBuff
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_COMMANDS_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_COMMANDS_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceCommandsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_TERMINAL_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_TERMINAL_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceTerminalListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_DICTATION_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_DICTATION_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceDictationListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_MCP_SERVERS_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_MCP_SERVERS_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfaceMcpServersListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -449,6 +470,33 @@ typedef struct UniffiVTableCallbackInterfaceMirrorsListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceMirrorsListenerMethod0 _Nonnull onPatches;
 } UniffiVTableCallbackInterfaceMirrorsListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_COMMANDS_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_COMMANDS_LISTENER
+typedef struct UniffiVTableCallbackInterfaceCommandsListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceCommandsListenerMethod0 _Nonnull onCommands;
+} UniffiVTableCallbackInterfaceCommandsListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_TERMINAL_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_TERMINAL_LISTENER
+typedef struct UniffiVTableCallbackInterfaceTerminalListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceTerminalListenerMethod0 _Nonnull onPatches;
+} UniffiVTableCallbackInterfaceTerminalListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_DICTATION_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_DICTATION_LISTENER
+typedef struct UniffiVTableCallbackInterfaceDictationListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceDictationListenerMethod0 _Nonnull onDictation;
+} UniffiVTableCallbackInterfaceDictationListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_MCP_SERVERS_LISTENER
@@ -705,6 +753,66 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_mirrorslistener(const Un
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_MIRRORSLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_MIRRORSLISTENER_ON_PATCHES
 void uniffi_aitvaras_viewmodels_fn_method_mirrorslistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_COMMANDSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_COMMANDSLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_commandslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_COMMANDSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_COMMANDSLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_commandslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_COMMANDSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_COMMANDSLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_commandslistener(const UniffiVTableCallbackInterfaceCommandsListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_COMMANDSLISTENER_ON_COMMANDS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_COMMANDSLISTENER_ON_COMMANDS
+void uniffi_aitvaras_viewmodels_fn_method_commandslistener_on_commands(uint64_t ptr, RustBuffer commands, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_TERMINALLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_TERMINALLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_terminallistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_TERMINALLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_TERMINALLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_terminallistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_TERMINALLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_TERMINALLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_terminallistener(const UniffiVTableCallbackInterfaceTerminalListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_TERMINALLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_TERMINALLISTENER_ON_PATCHES
+void uniffi_aitvaras_viewmodels_fn_method_terminallistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_DICTATIONLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_DICTATIONLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_dictationlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_DICTATIONLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_DICTATIONLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_dictationlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_DICTATIONLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_DICTATIONLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_dictationlistener(const UniffiVTableCallbackInterfaceDictationListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_DICTATIONLISTENER_ON_DICTATION
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_DICTATIONLISTENER_ON_DICTATION
+void uniffi_aitvaras_viewmodels_fn_method_dictationlistener_on_dictation(uint64_t ptr, RustBuffer view, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_MCPSERVERSLISTENER
@@ -1038,6 +1146,12 @@ RustBuffer uniffi_aitvaras_viewmodels_fn_func_account_label(RustBuffer accounts,
 RustBuffer uniffi_aitvaras_viewmodels_fn_func_switch_notes(RustBuffer rows, RustBuffer current, RustBuffer sessions, RustBuffer handover, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_DICTATION_NOTICES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_DICTATION_NOTICES
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_dictation_notices(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_LOCAL_MODEL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_LOCAL_MODEL
 RustBuffer uniffi_aitvaras_viewmodels_fn_func_local_model(RustBuffer choice, RustBuffer servers, RustCallStatus *_Nonnull out_status
@@ -1344,6 +1458,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_func_switch_notes(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_DICTATION_NOTICES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_DICTATION_NOTICES
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_dictation_notices(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_LOCAL_MODEL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_LOCAL_MODEL
 uint16_t uniffi_aitvaras_viewmodels_checksum_func_local_model(void
@@ -1395,6 +1515,24 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_chatslistener_on_patches(voi
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MIRRORSLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MIRRORSLISTENER_ON_PATCHES
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_mirrorslistener_on_patches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_COMMANDSLISTENER_ON_COMMANDS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_COMMANDSLISTENER_ON_COMMANDS
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_commandslistener_on_commands(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_TERMINALLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_TERMINALLISTENER_ON_PATCHES
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_terminallistener_on_patches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_DICTATIONLISTENER_ON_DICTATION
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_DICTATIONLISTENER_ON_DICTATION
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_dictationlistener_on_dictation(void
     
 );
 #endif

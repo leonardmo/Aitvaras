@@ -30,7 +30,6 @@ and then it has an issue.
 | Button labels | `fontWeight.medium` | `fontWeight.semibold` | At arm's length and in sunlight, and a plain button has nothing but its label. |
 | State dots | `icon.badge` (9), chat glyphs `icon.badgeSm` (7) | `icon.badgeTouch` (11), chat glyphs too | A phone is glanced at. One size, because its rows have the room. |
 | Marks in the step list | `icon.stepMark` (12) | `icon.stepMarkTouch` (16) | The rows' text is larger, and the check has to stay readable. |
-| The other ways to send while a turn runs | an arrow beside Send, a right-click, ⌥Return | holding Send | The dock's one round button has no room beside it. |
 | Text | `text.*`, `chat.size` | `textTouch.*`, `chat.sizeTouch`, in sp | Read from the hand, and it grows with the system's font size. |
 | Rows and controls | `layout.rowHeight`, `control.height.*` | `layout.rowHeightTouch`, `control.touch` | A finger needs 48 dp. |
 | A failed start | a small window with Quit and Try Again | a page with Try Again | An app is left with Home or Back on a phone; no app there has a Quit button. |
@@ -53,7 +52,7 @@ and then it has an issue.
   ("Gestures").
 - **The dock** floats at the bottom, as the Mac's folded sidebar does: a glass
   capsule, 60 dp high, 12 dp from the edges, with four places (**Chats**,
-  **Memory**, **Activity**, **Settings**) as icons without labels. A long press
+  **Memory**, **Activity**, **Settings**, a cogwheel) as icons without labels. A long press
   shows the name, TalkBack reads it, and each place says it in its title. The
   waiting count sits on Activity. There is no line or bar behind the dock;
   content fades out beneath.
@@ -107,7 +106,6 @@ answers or sends anything.
 | Long press | a chat, a project | opens its menu | a chat's: a tap on the name in its header; a project's: TalkBack's action |
 | Long press, then drag | a project's name | puts the project in another place | the entries for it in the project's menu |
 | Long press | text | selects it, as everywhere on Android | |
-| Long press | Send during a turn | the other ways to send | TalkBack's action |
 | Long press | a place in the dock | shows its name | the title of the place |
 
 **Swiping right in a chat** drives `phone.openChat` with the finger, exactly as
@@ -236,7 +234,12 @@ The one entry for everything the user wants done.
 ## Chat
 
 - **Header:** a round glass back button, glyph, title, and below it the project
-  and the device; then find in chat. No line or bar: the transcript fades out
+  and the device; then find in chat. **A tap on the title renames the chat:** a
+  small pencil after it says so, and TalkBack reads "Rename chat". It opens the
+  dialog of the menu's Rename instead of a field in the header, which has no room
+  for one beside its buttons. The keyboard's Done saves, Back cancels, and Rename
+  stays greyed without a name. **A tap on the glyph** opens the chat's menu, and
+  so does a long press on the title, as on a row of the list. A copy has neither. No line or bar: the transcript fades out
   beneath it. The chats it continues or that continue it are links under it.
   **Outside the sandbox** is a chip under the title, as long as it applies, and
   so is **Local models only** (`shell-and-sidebar.md`, "Chat header"). A tap on
@@ -261,6 +264,8 @@ The one entry for everything the user wants done.
   all** is a row 48 dp high below the terminal.
   When several wait, each says "1 of 3", also those below the transcript.
   A decided card becomes one quiet line; a plan's has **Show** for its text.
+- **Activity** has no **Explain**: the phone's own log has no commands of
+  agents, which run on other devices.
 - **Activity panel, details and summary** are those of `activity-panel.md`, with
   the same rows, words and order as on the Mac. Two things differ:
   - The panel starts as the working pill and opens in place, because open it
@@ -272,6 +277,10 @@ The one entry for everything the user wants done.
   cards in its parent) sit between transcript
   and composer and scroll within half the screen, so the composer stays
   reachable.
+- **From any chat** (`transcript-and-cards.md`): the bar is `control.touch` high
+  below the header. The card stands between header and composer, as wide as the
+  transcript's cards, with Skip and × 48 dp high. It isn't a sheet, because a sheet closes the keyboard and
+  can be swiped. Back closes it and answers nothing.
 - **Subchats** stand in the strip of `composer.md`, "Subchats above the composer",
   with two differences for the small screen: it starts folded to its one line, and
   its rows are `layout.rowHeightTouch` high with the step below the title. **Stop
@@ -290,8 +299,8 @@ The one entry for everything the user wants done.
 
 - **One line until the user types:** attach, the text, the mini usage capsule,
   the mode as an icon, Send. In a running chat Send is Stop until there is text.
-  Holding Send then offers "Send after this turn" and "Stop and send"
-  (`composer.md`, "Sending during a turn").
+  A message sent then waits above the field (`composer.md`, "Sending during a
+  turn").
 - **While typing** it grows upward: the text on top, and the model joins the row
   below. Send turns Dusk once there is something to send.
 - **The model or the mode opens one sheet** with everything the chat is set to:
@@ -327,6 +336,10 @@ The one entry for everything the user wants done.
   that doesn't answer has one line that says so. **Add server** opens the
   device's page (`composer.md`, "Pickers").
 - Return makes a new line; Send is the button.
+- **The mic** stands right before Send, in every composer (`composer.md`,
+  "Dictation"). While it records, the ✕, the sound wave and the time take the
+  field's place, the model and the usage make room, and Send is Send also in a
+  running chat. The screen stays on meanwhile. A tap is all there is, no holding.
 - **Attach** offers Photos, Camera and Files. Every file in the composer is a
   chip with its name, kind and size, pictures too. HEIC pictures become JPEG,
   because agents don't read HEIC. A file opens in the app the user has for it.
@@ -441,12 +454,20 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
 
 - Two channels: **Needs you** (approvals, questions, plans, waiting devices)
   and **Chats** (finished, failed, stopped).
+- **The number on the icon** (`launch-and-notices.md`) shows where the launcher
+  supports it; others show a dot. Launchers take it from a notification, so while
+  anything waits a silent one, "2 answers needed", is in the list, in a channel of its
+  own (**Number on the icon**). The other notifications don't count on the icon.
+  With notifications switched off there is no number either.
 - A notification opens the chat. It never carries an Approve button: the user
   answers on the card, where everything the approval covers is visible.
 - When Android started the app by itself (a restart of the phone), a chat that
   still waits for the user says so again.
 - It goes away once the chat no longer waits or the device was answered, and
   none comes for the chat that is open on the screen.
+- While the user is active in Aitvaras on another device, a notification waits up
+  to two minutes (D41). The phone stays awake for that time, because a sleeping
+  phone's timers stand still.
 - **Stay connected in the background** (This phone, Notifications; on by
   default) keeps the app running once a device is paired, also after a
   restart of the phone or an update of the app. Android shows a silent
@@ -454,7 +475,8 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
   (**Connection**). Switched off, notifications stop soon after the user
   leaves the app.
 - Off the screen for 10 seconds, or with the screen dark, the phone rests
-  (D9): only changes of a chat's state and requests to use a device reach it. The open screens keep what
+  (D9): only changes of a chat's state, how many answers are waited for, and requests
+  to use a device reach it. The open screens keep what
   they show and catch up when the app is back. It looks for its devices
   after a change of network and about every 15 minutes.
 - Android lets the network through to a sleeping phone for a service like

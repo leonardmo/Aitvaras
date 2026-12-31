@@ -427,7 +427,8 @@ fn claude_lockdown_denies_leaving_the_sandbox_in_its_settings() {
         lockdown["permissions"]["deny"],
         json!([
             "mcp__aitvaras__run_outside_sandbox",
-            "mcp__aitvaras__run_with_hosts"
+            "mcp__aitvaras__run_with_hosts",
+            "mcp__aitvaras__run_with_ports"
         ])
     );
     assert!(lockdown["permissions"]["allow"].is_null());

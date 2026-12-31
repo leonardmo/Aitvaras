@@ -9,6 +9,110 @@ final class CardTests: XCTestCase {
         RequestContent(tool: tool, summary: summary, detail: detail, warnings: warnings)
     }
 
+    // MARK: Explanations (D30)
+
+    private struct Refused: Error {}
+
+    private func until(_ what: String, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return XCTFail("\(what) never came") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func testAnExplanationIsAskedForOnceAndAgainOnlyAfterAFailure() async throws {
+        let explaining = Explaining()
+        var asked = 0
+        var changes = 0
+        explaining.start({ asked += 1; throw Refused() }, changed: { changes += 1 })
+        explaining.start({ asked += 10; return "no" })
+        try await until("the failure") { if case .failed = explaining.state { true } else { false } }
+        explaining.start({ asked += 1; return "Lists\u{202E} files." }, changed: { changes += 1 })
+        try await until("the explanation") { explaining.state == .done("Lists⟨U+202E⟩ files.") }
+        explaining.start({ asked += 10; return "again" })
+        XCTAssertEqual(asked, 2)
+        XCTAssertEqual(changes, 4)
+    }
+
+    private func command(_ name: String = "Bash") -> TranscriptItem {
+        .tool(
+            name: name, summary: "npm test", state: .succeeded, reason: nil, output: "", outputCut: false, warnings: [],
+            flagged: nil, memory: nil, files: [], label: nil, proposal: nil)
+    }
+
+    private func buttons(_ layout: RowLayout) -> [String] {
+        layout.parts.flatMap { part -> [String] in
+            if case .buttons(let buttons) = part { buttons.map(\.title) } else { [] }
+        }
+    }
+
+    func testACommandsOpenedRowHasExplainAndOnlyThere() async throws {
+        var actions = TranscriptActions()
+        var asked: [Explainable] = []
+        actions.explain = { what in { asked.append(what); return "Runs the tests." } }
+        let inputs = CardInputs()
+        func row(_ item: TranscriptItem, open: Bool) -> RowLayout {
+            TranscriptLayouts.layout(item, actions: actions, inputs: inputs, seq: 7, expanded: open)
+        }
+        XCTAssertEqual(buttons(row(command(), open: false)), [])
+        XCTAssertEqual(buttons(row(command("Read"), open: true)), [])
+        // Turned off, or a copy.
+        XCTAssertEqual(buttons(TranscriptLayouts.layout(command(), actions: TranscriptActions(), expanded: true)), [])
+        let layout = row(command(), open: true)
+        XCTAssertEqual(buttons(layout), ["Explain"])
+        XCTAssertEqual(asked, [], "nothing runs before it is pressed")
+        if case .buttons(let buttons)? = layout.parts.last { buttons[0].action() }
+        try await until("the explanation") { inputs.explaining.state == .done("Runs the tests.") }
+        XCTAssertEqual(asked, [.row(7)])
+        let texts = row(command(), open: true).fields.map(\.text.string)
+        XCTAssertTrue(texts.contains("Runs the tests."))
+        XCTAssertTrue(texts.contains(HeadWords.byModel))
+    }
+
+    func testAWaitingCommandsCardIsExplainedAndAnotherToolsIsNot() {
+        var actions = TranscriptActions()
+        actions.explain = { _ in { "Runs the tests." } }
+        func content(_ tool: String, _ detail: String) -> CardContent? {
+            let item = TranscriptItem.approval(
+                request: "r", cardId: "c", tool: tool, summary: "", detail: detail, warnings: [], canAllowForProject: false,
+                alwaysCommand: nil, answered: false, actionable: true, reviewing: nil, blocked: nil, unreviewed: nil,
+                label: nil)
+            return TranscriptLayouts.card(item, actions: actions, inputs: CardInputs()) { nil }
+        }
+        XCTAssertNotNil(content("Bash", #"{"command":"npm test"}"#)?.explain)
+        XCTAssertNil(content("Write", #"{"file_path":"a","content":"npm test"}"#)?.explain)
+    }
+
+    /// A card's view can go on with the inputs of another card, which nobody
+    /// has explained yet.
+    func testACardThatGetsOtherInputsAsksAgain() async throws {
+        var asked = 0
+        var actions = TranscriptActions()
+        actions.explain = { _ in { asked += 1; return "Runs the tests." } }
+        let item = TranscriptItem.approval(
+            request: "r", cardId: "c", tool: "Bash", summary: "", detail: #"{"command":"npm test"}"#, warnings: [],
+            canAllowForProject: false, answered: false, actionable: true, reviewing: nil, blocked: nil, unreviewed: nil)
+        func view(_ inputs: CardInputs) throws -> AskCard {
+            AskCard(
+                content: try XCTUnwrap(TranscriptLayouts.card(item, actions: actions, inputs: inputs) { nil }),
+                inputs: inputs)
+        }
+        let first = CardInputs()
+        let second = CardInputs()
+        let host = NSHostingView(rootView: try view(first))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await until("the first explanation") { first.explaining.state == .done("Runs the tests.") }
+        host.rootView = try view(second)
+        host.layoutSubtreeIfNeeded()
+        try await until("the second explanation") { second.explaining.state == .done("Runs the tests.") }
+        XCTAssertEqual(asked, 2)
+    }
+
     // MARK: What a request says
 
     func testACommandShowsInFullWithEverythingElseBelow() {
@@ -208,6 +312,27 @@ final class CardTests: XCTestCase {
             XCTAssertEqual(
                 ticking.text(at: started.addingTimeInterval(64)), "Reviewing Save a memory, \(words)  1:04")
         }
+    }
+
+    /// D31: a command with ports is a command, as the core says; a title alone
+    /// makes none.
+    func testACommandWithPortsShowsAsACommand() {
+        let title = "Start a server with port 3000"
+        func content(_ command: Bool) -> RequestContent {
+            RequestContent(
+                tool: title, title: title, summary: "", detail: #"{"command":"npm run dev","ports":[3000]}"#,
+                warnings: [], command: command)
+        }
+        XCTAssertEqual(content(true).command, "npm run dev")
+        XCTAssertEqual(content(true).title, title)
+        XCTAssertNil(content(false).command)
+        XCTAssertTrue(RequestContent.runsCommand("mcp__aitvaras__run_with_ports"))
+    }
+
+    /// D31: a server the agent started shows how long it runs.
+    func testARunningServerCountsUp() {
+        let server = ServerView(id: 1, title: "Server on port 3000", command: "npm run dev", startedMs: 1_000_000)
+        XCTAssertEqual(ServerStrip.time(server, at: Date(timeIntervalSince1970: 1_064)), "1:04")
     }
 
     /// D33: while the reviewer judges a call its row names the wait, with

@@ -1,4 +1,4 @@
-//! Commands on the user's servers (D39): what only looks, and what always
+//! Commands on the user's servers (D42): what only looks, and what always
 //! asks. Letters: W wipes a disk, D deletes data, R restarts, S security,
 //! K passwords and keys, O sends data out, C another computer, ? can't be
 //! read. A leading `l` says that it only looks.

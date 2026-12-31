@@ -229,7 +229,7 @@ class SwipeTest {
         val cell = "a name that takes much more than one line of a phone has room for, all of it in one cell"
         fun span(text: String) = listOf(MdSpan(text, SpanKind.TEXT, false, false, false, null, null))
         val table = MdBlockKind.Table(List(6) { ColumnAlignment.LEFT }, List(6) { span("Head $it") }, listOf(List(6) { span("$cell $it") }))
-        open(answer(MdBlockKind.Code(null, long, false), table))
+        open(answer(MdBlockKind.Code(null, long, false, false), table))
         for (wide in listOf(long, "Head 0")) {
             fun start() = compose.onNodeWithText(wide).getUnclippedBoundsInRoot().left
             val rest = start()
@@ -250,7 +250,7 @@ class SwipeTest {
 
     @Test
     fun codeThatFitsHasNothingToScroll() {
-        open(answer(MdBlockKind.Code(null, "make check", false)))
+        open(answer(MdBlockKind.Code(null, "make check", false, false)))
         compose.onNodeWithText("make check").swipe()
         left("on short code")
     }

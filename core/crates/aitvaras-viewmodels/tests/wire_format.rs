@@ -9,9 +9,9 @@ use aitvaras_agents::{AgentEvent, RequestId, RequestKind, ToolStatus};
 use aitvaras_model::ProjectId;
 use aitvaras_viewmodels::markdown::Markdown;
 use aitvaras_viewmodels::{
-    ChatAgent, ChatState, DemoAction, QueuedMessage, ReviewStage, ReviewingView, StopActions,
-    StreamChange, Streaming, ToolReviewView, TranscriptItem, TranscriptLive, TranscriptPatch,
-    TurnAction, UsageLimitOptions, WindowRequest,
+    ChatAgent, ChatState, DemoAction, QueuedMessage, ReviewStage, ReviewingView, ServerView,
+    StopActions, StreamChange, Streaming, ToolReviewView, TranscriptItem, TranscriptLive,
+    TranscriptPatch, TurnAction, UsageLimitOptions, WindowRequest,
 };
 use common::chat::{ChatsMirror, TranscriptMirror, open_chats};
 use common::{ActivityMirror, ApprovalsMirror, ProjectsMirror, open};
@@ -203,7 +203,6 @@ async fn chat_patches_as_json() {
         TranscriptPatch::Live {
             live: TranscriptLive {
                 quiet_since_ms: None,
-                takes_messages: true,
                 state: ChatState::Running,
                 context: Some(aitvaras_viewmodels::ContextGauge {
                     used_tokens: Some(71_000),
@@ -220,6 +219,7 @@ async fn chat_patches_as_json() {
                     waiting_on: Some("server".into()),
                     undelivered: true,
                     into_turn: true,
+                    fits_turn: true,
                 }],
                 workers: Vec::new(),
                 proposals: vec![aitvaras_viewmodels::proposals::ProposalView {
@@ -265,6 +265,12 @@ async fn chat_patches_as_json() {
                         started_ms: 1_796_086_800_000,
                     },
                 }],
+                servers: vec![ServerView {
+                    id: 1,
+                    title: "Server on port 3000".into(),
+                    command: "npm run dev".into(),
+                    started_ms: 1_796_086_800_000,
+                }],
                 handover: Some(aitvaras_viewmodels::HandoverView {
                     from: ChatAgent::ClaudeCode,
                     to: ChatAgent::Codex,
@@ -292,7 +298,6 @@ async fn chat_patches_as_json() {
         TranscriptPatch::Live {
             live: TranscriptLive {
                 quiet_since_ms: None,
-                takes_messages: false,
                 state: ChatState::Stopped,
                 context: None,
                 queue: Vec::new(),
@@ -314,6 +319,7 @@ async fn chat_patches_as_json() {
                     }),
                 }),
                 next_wakeup_ms: Some(1_796_087_000_000),
+                servers: Vec::new(),
                 reviewing: Vec::new(),
             },
         },
@@ -350,6 +356,12 @@ fn remote_messages_as_json() {
             sub: 2,
             screen: ScreenSpec::Device,
         },
+        AppMessage::Subscribe {
+            sub: 3,
+            screen: ScreenSpec::Waiting,
+        },
+        AppMessage::SomeoneThere,
+        AppMessage::UserThere,
         AppMessage::SetWindow {
             sub: 1,
             window: WindowRequest::Around {
@@ -644,6 +656,7 @@ fn remote_messages_as_json() {
         }],
     };
     let replies = vec![
+        Reply::InUse { in_use: true },
         Reply::Done,
         Reply::LoginRequested {
             login: "l".into(),

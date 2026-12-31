@@ -37,7 +37,7 @@ struct ConnectSection: View {
                     name: "Tracker", address: "https://mcp.example.com/mcp", place: "Website, on all your devices",
                     headers: index == 0 ? ["X-Region: eu"] : [], step: Self.steps[index], device: "Home server", actions: ConnectActions(decline: .init(title: "Not Now") {}))
             }
-            ConfigurationProposalCard(proposal: Self.unfinished, target: nil)
+            ConfigurationProposalCard(proposal: Self.unfinished, target: nil, kept: nil)
         }
     }
 }

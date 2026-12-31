@@ -391,14 +391,13 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
-    func send(
-        chat: String, text: String, attachments: [String] = [], timing: SendTiming = .intoTurn
-    ) async throws {
+    /// While a turn runs, the message waits for its end.
+    func send(chat: String, text: String, attachments: [String] = []) async throws {
         switch self {
         case .mac(let c):
-            try await c.sendMessageWith(chatId: chat, text: text, attachments: attachments, timing: timing)
+            try await c.sendMessageWith(chatId: chat, text: text, attachments: attachments, timing: .afterTurn)
         case .device(let r):
-            try await r.sendMessageWith(chatId: chat, text: text, attachments: attachments, timing: timing)
+            try await r.sendMessageWith(chatId: chat, text: text, attachments: attachments, timing: .afterTurn)
         }
     }
 
@@ -486,6 +485,13 @@ enum ChatTarget: @unchecked Sendable {
         switch self {
         case .mac(let c): try await c.approve(cardId: card, forProject: forProject)
         case .device(let r): try await r.approve(cardId: card, forProject: forProject)
+        }
+    }
+
+    func explain(_ what: ExplainTarget) async throws -> String? {
+        switch self {
+        case .mac(let c): try await c.explain(target: what)
+        case .device(let r): try await r.explain(target: what)
         }
     }
 

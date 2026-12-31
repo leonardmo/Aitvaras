@@ -1,4 +1,4 @@
-//! The servers a chat may work on (D39): whose yes counts, and when it ends.
+//! The servers a chat may work on (D42): whose yes counts, and when it ends.
 #![allow(clippy::unwrap_used)]
 mod common;
 

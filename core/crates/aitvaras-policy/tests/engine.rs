@@ -12,7 +12,7 @@ use std::time::Duration;
 use aitvaras_model::{
     ApprovalCard, ApprovalScope, CardState, CommandWarning, DecidedBy, Grant, IdSource,
     InvocationId, Mode, NotificationKind, Outcome, ProjectId, Provenance, Risk, Tool,
-    ToolDefinition, ToolError, ToolOutput,
+    ToolDefinition, ToolError, ToolOutput, Trigger,
 };
 use aitvaras_policy::{
     CallResult, DecisionError, Engine, FullAccess, PolicyError, StopReason, ToolCall, ToolRegistry,
@@ -2005,4 +2005,86 @@ async fn a_subchats_calls_keep_to_the_end_of_its_parents_full_access() {
             CallResult::Denied { .. }
         ));
     }
+}
+
+/// Run on a suggested command (D39): the click is the yes, and the entry
+/// says whose it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_runs_one_critical_call_and_is_logged_as_the_users() {
+    let run = FakeTool::new("terminal.run", Risk::Confirmable);
+    let s = setup(&[]).await;
+    let id = s.invocation();
+    let r = s
+        .engine
+        .invoke_clicked(id, run.clone(), s.call("terminal.run"))
+        .await
+        .unwrap();
+    assert!(matches!(r, CallResult::Succeeded(_)));
+    assert_eq!(run.runs(), 1);
+    let entries = s.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::User {
+                scope: ApprovalScope::Once
+            }
+        }
+    );
+    // The same click again, also after a restart.
+    let again = Engine::new(s.store.clone(), ToolRegistry::new(), s.notifier.clone());
+    for engine in [&s.engine, &again] {
+        let r = engine
+            .invoke_clicked(id, run.clone(), s.call("terminal.run"))
+            .await
+            .unwrap();
+        assert!(matches!(r, CallResult::Denied { .. }));
+    }
+    assert_eq!(run.runs(), 1);
+    assert_eq!(s.entries().len(), 1);
+    // No permission for the next one, and no tool anyone can call.
+    let r = s
+        .engine
+        .invoke(s.invocation(), s.call("terminal.run"))
+        .await;
+    assert!(matches!(r, Err(PolicyError::UnknownTool(_))));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_agent_can_click() {
+    let run = FakeTool::new("terminal.run", Risk::Confirmable);
+    let s = setup(&[]).await;
+    let calls: [fn(&mut ToolCall); 6] = [
+        |call| call.provenance.trigger = Trigger::Agent,
+        |call| call.provenance.trigger = Trigger::Schedule,
+        |call| call.provenance.trigger = Trigger::Event,
+        |call| call.provenance.agent = Some("claude".into()),
+        |call| call.chat_mode = true,
+        |call| {
+            call.mode = Mode::FullAccess;
+            call.chat_mode = true;
+        },
+    ];
+    for change in calls {
+        let mut call = s.call("terminal.run");
+        change(&mut call);
+        let r = s
+            .engine
+            .invoke_clicked(s.invocation(), run.clone(), call)
+            .await
+            .unwrap();
+        assert!(matches!(r, CallResult::Denied { .. }));
+    }
+    assert_eq!(run.runs(), 0);
+    // What always asks is decided on its card, never by a click.
+    let mut definition = run.definition().clone();
+    definition.always_asks = true;
+    let asks = FakeTool::with_definition(definition);
+    let r = s
+        .engine
+        .invoke_clicked(s.invocation(), asks.clone(), s.call("terminal.run"))
+        .await
+        .unwrap();
+    assert!(matches!(r, CallResult::Denied { .. }));
+    assert_eq!(asks.runs(), 0);
 }

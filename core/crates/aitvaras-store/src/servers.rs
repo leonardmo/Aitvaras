@@ -1,4 +1,4 @@
-//! The servers a chat may work on after the user's yes (D39). Per device,
+//! The servers a chat may work on after the user's yes (D42). Per device,
 //! never replicated. No other chat gets them: a fork, a subchat and a moved
 //! chat start with none.
 

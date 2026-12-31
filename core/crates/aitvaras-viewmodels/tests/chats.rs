@@ -1112,6 +1112,107 @@ async fn chat_files_come_only_from_the_chats_folder() {
     core.shutdown().await;
 }
 
+/// The sources of every picture in the chat's answers, in order.
+fn pictures(window: &common::chat::Transcript) -> Vec<ImageSource> {
+    let answers = window.rows.iter().filter_map(|row| match &row.item {
+        TranscriptItem::Assistant { answer, .. } => Some(answer),
+        _ => None,
+    });
+    answers
+        .flat_map(|answer| &answer.blocks)
+        .filter_map(|block| match &block.kind {
+            MdBlockKind::Image { source, .. } => Some(source.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An agent names a picture from the folder its command ran in. That folder
+/// counts after the chat's own, and never leads out of it (#490).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pictures_are_also_looked_for_where_the_agent_worked() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("project");
+    for dir in ["project/site/out", "project/out", "other"] {
+        std::fs::create_dir_all(root.path().join(dir)).unwrap();
+    }
+    std::fs::write(folder.join("site/out/page.png"), png(640, 480)).unwrap();
+    std::fs::write(folder.join("site/out/both.png"), png(1, 1)).unwrap();
+    std::fs::write(folder.join("out/both.png"), png(2, 2)).unwrap();
+    std::fs::write(root.path().join("other/secret.png"), png(10, 10)).unwrap();
+    std::os::unix::fs::symlink(root.path().join("other"), folder.join("site/link")).unwrap();
+    core.set_project_folder(&general(), Some(folder.to_string_lossy().into_owned()))
+        .await
+        .unwrap();
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Show it")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let other = root.path().join("other");
+    for (call, command) in [
+        ("1", "cd site && make shots && cd ..".to_owned()),
+        ("2", format!("cd {}", other.display())),
+    ] {
+        agent.emit(AgentEvent::ToolStarted {
+            call: call.into(),
+            name: "Bash".into(),
+            input: serde_json::json!({ "command": command }),
+        });
+        agent.emit(AgentEvent::ToolFinished {
+            call: call.into(),
+            status: ToolStatus::Succeeded,
+            output: serde_json::json!("done"),
+        });
+    }
+    agent.emit(message(
+        "m1",
+        "![a](out/page.png)\n\n![b](out/both.png)\n\n![c](secret.png)\n\n![d](link/secret.png)\n\n![e](none.png)",
+    ));
+    mirror
+        .deliveries
+        .until(|| pictures(&mirror.window()).len() == 5)
+        .await;
+    let found = pictures(&mirror.window());
+    assert!(
+        matches!(&found[0], ImageSource::File { width: 640, .. }),
+        "{found:?}"
+    );
+    assert!(
+        matches!(&found[1], ImageSource::File { width: 2, .. }),
+        "the chat's own folder comes first: {found:?}"
+    );
+    for (index, why) in [
+        (2, "is outside"),
+        (3, "is outside"),
+        (4, "isn't in this chat's"),
+    ] {
+        assert!(
+            matches!(&found[index], ImageSource::Unavailable { note, .. } if note.starts_with(why)),
+            "{index}: {found:?}"
+        );
+    }
+
+    // The folders are those of the same turn: a window that starts later
+    // shows the same.
+    agent.end_turn();
+    let fresh = TranscriptMirror::new();
+    let _fresh = core
+        .subscribe_transcript(&chat, WindowRequest::Tail { rows: 1 }, fresh.clone())
+        .unwrap();
+    fresh
+        .deliveries
+        .until(|| !pictures(&fresh.window()).is_empty())
+        .await;
+    assert_eq!(pictures(&fresh.window()), found);
+}
+
 /// A picture the agent creates after its answer was stored shows once the
 /// chat changes again, without reloading the window.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1455,6 +1556,17 @@ async fn a_paused_queue_shows_as_paused_until_the_user_resumes_it() {
         .until(|| mirror.window().live.is_some_and(|l| l.queue.len() == 1))
         .await;
     assert!(!live().queue_paused, "waits for the running turn");
+    assert!(live().queue[0].fits_turn);
+    // A command needs a turn of its own: no "Send in between".
+    core.send_message(&chat, "/review").await.unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.queue.len() == 2))
+        .await;
+    let command = live().queue[1].clone();
+    assert!(!command.fits_turn);
+    let action = aitvaras_viewmodels::TurnAction::DeleteQueued { id: command.id };
+    core.turn_action(&chat, action).await.unwrap();
 
     agent.emit(turn_ended(TurnOutcome::Interrupted));
     mirror
@@ -1467,6 +1579,14 @@ async fn a_paused_queue_shows_as_paused_until_the_user_resumes_it() {
     agent.emit(AgentEvent::TurnStarted {
         origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
     });
+    mirror
+        .deliveries
+        .until(|| {
+            mirror.window().live.is_some_and(|l| {
+                l.state == aitvaras_viewmodels::ChatState::Running && l.queue_paused
+            })
+        })
+        .await;
     agent.emit(turn_ended(TurnOutcome::Completed));
     mirror
         .deliveries
@@ -2007,7 +2127,7 @@ async fn cancel_on_the_card_restages_the_attachments() {
     assert_eq!(again.attachments.len(), 1);
 }
 
-/// The user's servers stand on the chat until the user ends them (D39).
+/// The user's servers stand on the chat until the user ends them (D42).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_chats_servers_show_and_end() {
     let c = open_chats().await;

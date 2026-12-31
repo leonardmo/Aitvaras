@@ -26,12 +26,12 @@ pub struct PublishView {
     pub texts: Vec<PublishText>,
 }
 
-/// A card for one of the user's servers, or for one command there (D39), to
+/// A card for one of the user's servers, or for one command there (D42), to
 /// be shown whole in place of `detail`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
-pub struct ServerView {
+pub struct ServerAskView {
     /// Which machine, and as whom.
     pub place: String,
     /// What each answer means.
@@ -105,6 +105,11 @@ pub struct ApprovalCardView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub hosts: Vec<String>,
+    /// It asks for one shell command, whatever its title says, so the card
+    /// shows and explains it as one (D30). From the policy's name, too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub command: bool,
     /// For a post on GitHub or a push: shown in place of `detail`, with
     /// `title` saying what happens ("Comment on pull request 12").
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,7 +118,7 @@ pub struct ApprovalCardView {
     /// For one of the user's servers: shown in place of `detail`, too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
-    pub server: Option<ServerView>,
+    pub server: Option<ServerAskView>,
     pub created_ms: u64,
     /// The chat that has to show this card itself: one of its agent's calls
     /// to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -121,6 +126,25 @@ pub struct ApprovalCardView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub chat: Option<String>,
+}
+
+/// The command to explain in one sentence (D30). Its device looks the text up
+/// itself, so no screen can send one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ExplainTarget {
+    /// A card that waits, by its `card_id`: the only one an app explains by
+    /// itself. An answered card isn't explained any more.
+    Card { card: String },
+    /// A transcript row, when the user presses Explain.
+    Row { chat: String, seq: u64 },
+    /// An entry of the activity log, the same.
+    Activity { seq: u64 },
 }
 
 /// Warnings as the user reads them.
@@ -236,7 +260,7 @@ impl ApprovalCardView {
         if let Some(card) = &server {
             warnings.extend(card.warnings.iter().cloned());
         }
-        let server = server.map(|card| ServerView {
+        let server = server.map(|card| ServerAskView {
             place: card.place,
             lines: (card.lines.into_iter())
                 .map(|(label, text)| PublishText { label, text })
@@ -263,6 +287,7 @@ impl ApprovalCardView {
             blocked: blocked(card),
             unreviewed: unreviewed(card),
             hosts: aitvaras_tools::network::hosts_in(&card.tool),
+            command: aitvaras_chat::runs_command(&card.tool),
             created_ms: card.created_ms,
             chat: card
                 .provenance
@@ -425,5 +450,24 @@ mod tests {
         assert_eq!(hosts("network.host.a.example.org"), ["a.example.org"]);
         assert!(hosts("fake__run").is_empty());
         assert!(hosts("network.host.a__run").is_empty());
+    }
+
+    #[test]
+    fn a_card_is_a_commands_by_the_policys_name_not_the_title() {
+        let command = |tool: &str| ApprovalCardView::new(&card(tool), &HashMap::new()).command;
+        for tool in [
+            "network.port",
+            "network.host.a.example.org",
+            "sandbox.run_outside",
+        ] {
+            assert!(command(tool), "{tool}");
+        }
+        for tool in [
+            "network.stop_server",
+            "mcp.fake.run_with_ports",
+            "fake__run",
+        ] {
+            assert!(!command(tool), "{tool}");
+        }
     }
 }

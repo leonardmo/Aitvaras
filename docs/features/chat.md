@@ -1,6 +1,6 @@
 # Chat
 
-Decisions: D2, D6, D11, D12, D14, D24, D34. This doc carries over the chat
+Decisions: D2, D6, D11, D12, D14, D24, D34, D39. This doc carries over the chat
 behavior the Swift app settled on, adapted to the rewrite, plus the open
 issues from that app that are still wanted.
 
@@ -347,6 +347,10 @@ issues from that app that are still wanted.
     of what such a call does. Reads run, and a tool marked destructive or
     always asking gets its card without a review. The agents' other native
     tools ask as before.
+  - A command that needs a port comes through the gateway's `run_with_ports`
+    (D31). In Auto the reviewer judges it like any other; D30's fixed list is
+    a card. In Ask each is a card, without "Always allow". Servers that run
+    stand above the composer with **Stop**.
   - A command that needs a host the sandbox keeps closed comes through the
     gateway's `run_with_hosts` (D31). In Auto the reviewer judges command and
     hosts together; sending data, running a download and D30's fixed list are
@@ -427,9 +431,11 @@ issues from that app that are still wanted.
     In chats Aitvaras started and in subchats it stays inside, and with Pi too, unless
     the user makes that separate choice (never in a subchat)
     ([local-models.md](local-models.md), "Full access").
-- **A message into the running turn.** While a turn runs, Send (Return)
-  gives the message to the agent without stopping it. The agent reads it at
-  its next step, usually after the tool call that runs.
+- **A message into the running turn.** While a turn runs, Send (Return) queues
+  the message (the queue below): it reaches nobody until the turn is done.
+  "Send in between" on the waiting message gives it to the agent without
+  stopping it. The agent reads it at its next step, usually after the tool call
+  that runs.
   - It waits above the composer as "Waiting for the agent's next step". Once
     the agent has it, it moves into the transcript, marked "Delivered", and
     the turn's work goes on below it.
@@ -438,10 +444,11 @@ issues from that app that are still wanted.
     leaves the queue in the same write that puts it into the transcript, so
     it is never lost and never sent twice. After a stop, a failure or a
     restart it waits in the paused queue like the others.
-  - "Send after this turn" is the second choice (the queue below). "Stop and
-    send" stops the turn first, for when the agent goes the wrong way.
-  - It never answers an open approval card, question or plan. The card stays,
-    and the agent reads the message after the answer.
+  - A click that comes as the turn ends or is being stopped changes nothing: the
+    message goes out next, or waits in the paused queue.
+  - It never answers an open approval card, question or plan, and neither does a
+    message that waits for the turn's end. The card stays, and the agent reads
+    the message after the answer.
   - Edit, Save and Delete take it back from the agent first. Claude Code gives it
     back until it reads it. Codex and Pi don't: there the app says that the
     agent already has the message.
@@ -454,10 +461,9 @@ issues from that app that are still wanted.
     without the user's yes to that
     ([local-models.md](local-models.md), "Restricted chats"), and
     messages for an agent that takes none during a turn. A message sent into
-    the turn before the chat became restricted goes in after a yes; one sent
-    between that and the yes stays after the turn. The old model or the
-    process outside the sandbox never gets what was sent for the next one. In
-    all but the first case the composer says that it queues.
+    the turn before the chat became restricted goes in after a yes. The old
+    model or the process outside the sandbox never gets what was sent for the
+    next one. Such a message has no "Send in between".
   - What the agents do (tested live with Claude Code 2.1.358, Codex 0.172.0,
     and Pi 1.11.0 with a scripted model): Claude Code reads it after the running tool call. While it only
     writes text, it finishes that answer and reads the message right after,
@@ -465,15 +471,17 @@ issues from that app that are still wanted.
     writing and starts it again. Pi reads it after the running tool call or
     before it would end the turn. What Codex hasn't read when its turn ends
     it drops, so sending it again doesn't repeat it.
-- **Queue.** "Send after this turn" queues the message, pinned above the
-  composer with "Stop and send".
-  - "Stop and send" stops the running turn and sends that message as the next
+- **Queue.** A message sent during a turn waits, pinned above the composer:
+  "Sends when the turn is done".
+  - "Interrupt now" stops the running turn and sends that message as the next
     one. Without a running turn the button is "Send now".
   - Queued messages go out in order as separate turns, also in the
     background.
   - Queued messages can be edited or deleted while they wait. Editing holds
     that message and everything behind it, so a half-edited message never
-    goes out, even when the edit starts the moment a turn ends.
+    goes out, even when the edit starts the moment a turn ends. A command's
+    output (D39) can only be sent or deleted, so it stays apart from what the
+    user wrote.
     The hold lasts while the editor is open: the app renews it every 20
     seconds, and an edit without a renewal for a minute ends like Cancel
     (the app was closed or killed, its device is out of reach or asleep,
@@ -491,8 +499,8 @@ issues from that app that are still wanted.
     can run that one turn while automation remains paused.
   - For a chat that runs on another device, messages queue there. While that
     device is offline they wait here as "Queued, delivers when ‹device› is
-    online" and go out in order once it's back, into a running turn or after
-    it, as the user chose. Each carries its ID, so a
+    online" and go out in order once it's back, after a turn that runs there.
+    Each carries its ID, so a
     resend after a lost answer never sends twice. Only Delete works on a
     message waiting here. A message the other device would refuse (over
     the size limit) isn't kept, so it can't hold up the ones behind it. If
@@ -672,7 +680,7 @@ that of the project used last.
   - They only inform. In Auto they go to the reviewer (D33); alone they ask
     only for D30's fixed list, or when the reviewer is turned off. On Pi a
     command with a warning can only be allowed once. The
-    one-sentence explanation isn't built yet (#126).
+    one-sentence explanation of a command is in agents.md, "Explaining commands".
 - **Memory and knowledge cards:** "Recalled 3 memories", "Saved: …",
   "Changed: …", "Moved to trash: …", "Searched knowledge (5 passages)". They
   expand to show details. Every memory operation has one, and changes offer
@@ -695,13 +703,23 @@ that of the project used last.
   - Links open on click only for `http`, `https` and `mailto`. A link to
     a local path, or a code span that is a path (`src/main.rs`, also with
     `:line`), becomes a file link when the core finds an existing file
-    inside the chat's folder (after symlinks); it opens in Quick Look,
+    inside the chat's folder (after symlinks, "Where files are looked for"); it opens in Quick Look,
     never in its app. Any other target keeps its text without the link.
   - Pictures (PNG, JPEG) show only from inside the chat's folder, at a
     size the core reads first, so the row never jumps when the picture
     loads. A picture over 64 million pixels doesn't show, and the app
     decodes pictures at display size, never at full size. Pictures on
     the web are never fetched by themselves: they show as a link.
+  - **Where files are looked for.** The chat's folder is its worktree, or its
+    project's folder, or General's own. A name in an answer counts from there
+    first, then from the folders the agent's commands ran in during the same
+    turn, the newest first (`cd site && make shots`, then
+    `![](shots/a.png)`). A new turn starts at the chat's folder again, as in
+    the activity panel. Wherever it counts from, the file must really be inside
+    the chat's folder. A picture that isn't shown says why
+    (`design/components/transcript-and-cards.md`, "Code and pictures").
+    A chat on another device, and a copy, say that the picture is there:
+    fetching it is #698.
   - A code block has a Copy button and shows at most 64 KB.
 - **Streaming answers** flow in instead of jumping in bursts:
   - **Checkpoints.** The core cuts the streaming text at the start of each
@@ -868,6 +886,65 @@ that of the project used last.
     tries again.
   - A wake-up's delay is clamped to between 1 minute and 1 hour, as the CLIs
     do.
+
+## Running a suggested command
+
+An agent often ends with a command the user should run: with `sudo`, with a
+password, or with their own login. Run does that without opening a terminal
+(D39, #692). How it looks: [terminal-panel.md](../../design/components/terminal-panel.md).
+
+**Which commands have the button.** A code block marked `bash`, `sh`, `zsh`,
+`shell` or `fish` in a finished answer of the chat's agent. Not:
+
+- one that starts with `#!` or has only comments: a script or a note;
+- one with `$ ` before its lines: a transcript of a terminal, output included;
+- one with a placeholder such as `<your-host>`;
+- one with control characters, invisible or direction-changing characters, or
+  unusual spaces: what shows isn't what would run;
+- one that was cut because it is longer than 64 KB;
+- in text that is still arriving, in the user's own messages, in tool output, in
+  messages of other chats and in copies of another device's chat.
+
+**The click.** The app sends the chat, the row, the command as shown and an ID
+for this click. The core reads the stored row again and runs its command only if
+it is the same, character for character. The same ID never runs twice, and while
+a command runs, another click on it opens its panel instead of starting it again.
+A command with a warning (D30), or longer than three lines or 200 characters,
+isn't started by the first click: the panel shows it in full with its warnings,
+and Run there starts it. So does every command for fish, which the warnings
+can't read.
+
+**How it runs.** In a terminal of its own, with the user's login shell and its
+files, so aliases and `PATH` are the ones they know. It starts in the chat's
+worktree, or the project's folder. It gets a short list of environment
+variables, none of Aitvaras's own. On a server it runs as the service's user.
+
+**In the panel.** The output is live. What the user types goes straight to the
+command, never into the database, the log, sync or the agent. The panel keeps the
+last 5,000 lines in memory until it is closed or Aitvaras quits. The core turns
+control codes into plain text with colors; an app gets nothing it could follow,
+open or copy by itself.
+
+**Ending.** Stop asks the command to end, and after two seconds ends it and
+everything it started in its terminal. What a finished command leaves in the
+background still counts as running. A program that starts a service of its own
+(Docker, a login item) leaves the terminal, as it does everywhere. A command with
+admin rights can't always be ended by the user: then the panel says that it still
+runs. If the core can't read a command's output, it ends that command and the
+panel says so. At most eight run at once on a device.
+
+**A chat with a running command stays as it is.** It can't be archived or moved,
+and its worktree can't be removed, until the command ends. An archived or moving
+chat starts none.
+
+**Send to chat** sends the command, how it ended and its last output, up to
+16 KB, as a message of the user. The output is marked as information (D19),
+without control codes, and an `@` in it brings no file. In a restricted chat it stays with
+local models like everything else there. The Auto reviewer (D33) doesn't get
+it as the user's words: it only learns that output was sent.
+
+**Built for** chats on the Mac in the Mac app. Android, and chats on another
+device, follow in #692.
 
 ## Compaction and context
 
@@ -1292,7 +1369,7 @@ are deferred.
   [agents.md](agents.md#mcp-gateway), "GitHub and the remote"). They comment, review
   and push the chat's branch there, too, when the user asked for it.
 - **Agents work on the user's servers** through Aitvaras, after one card for the server
-  (D39; [areas.md](areas.md#servers)). The chat says so above its composer, with End.
+  (D42; [areas.md](areas.md#servers)). The chat says so above its composer, with End.
 - **Pull/merge requests** go through the installed, signed-in `gh` or `glab`.
   Aitvaras stores no forge tokens. Creating one previews title, description,
   base and draft, and needs confirmation.

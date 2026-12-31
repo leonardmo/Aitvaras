@@ -242,7 +242,10 @@ async fn into_turn(agent: ChatAgent) {
     // During a command: the same turn answers it.
     const ADDED: &str = "One more thing: that line must have STEERED-OK in it too.";
     let chat = at_a_command(&mac, &project, agent).await;
-    mac.core.send_message(&chat, ADDED).await.unwrap();
+    mac.core
+        .send_message_at(&chat, ADDED, &[], SendTiming::IntoTurn)
+        .await
+        .unwrap();
     until("the turn ended", TURN * 2, || ended(&chat)).await;
     let answer = last_answer(&mac, &chat);
     println!("{agent:?} answered during the command: {answer}");
@@ -252,7 +255,10 @@ async fn into_turn(agent: ChatAgent) {
     // While it writes: read in this turn or the next one, once.
     mac.core.send_message(&chat, LONG).await.unwrap();
     running_a_while(&mac, &chat).await;
-    mac.core.send_message(&chat, QUEUED).await.unwrap();
+    mac.core
+        .send_message_at(&chat, QUEUED, &[], SendTiming::IntoTurn)
+        .await
+        .unwrap();
     until("both were answered", TURN * 2, || {
         ended(&chat) && last_answer(&mac, &chat).contains("QUEUED-OK")
     })
@@ -267,7 +273,10 @@ async fn into_turn(agent: ChatAgent) {
     const LAST: &str = "Reply with exactly: AFTER-STOP";
     mac.core.send_message(&chat, LONG).await.unwrap();
     running_a_while(&mac, &chat).await;
-    mac.core.send_message(&chat, LAST).await.unwrap();
+    mac.core
+        .send_message_at(&chat, LAST, &[], SendTiming::IntoTurn)
+        .await
+        .unwrap();
     stop(&mac, &chat).await;
     let rows = last_seq(&mac, &chat);
     tokio::time::sleep(Duration::from_secs(5)).await;

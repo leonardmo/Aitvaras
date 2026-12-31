@@ -48,15 +48,48 @@ breathing, no entry flashes; a risky one uses `state.riskCard` to
 `state.riskCardEnd` instead, so red never sits on amber. Its text is in the contrast check at the
 breathing's brightest moment. VoiceOver reads "Needs you".
 
-**A command's reason is its main text.** When the agent says why it wants to run
-a command, its words are the headline, in quotation marks. Above them, in
-`text.footnote` medium, is what Aitvaras knows: "Run a command" or "Run a command
-outside the sandbox" (in the risk color), and the place. Below them, in secondary
-text: "In the agent's words, not checked". So the claim is easy to read and never
-looks like Aitvaras's own (D19): the glyph, the tone, the line above and the
-warnings come from the command alone. Line breaks in a reason become spaces.
-Without a reason the headline is "Run a command", as on any other card.
-VoiceOver names the card by Aitvaras's words, then reads the reason.
+**A command's explanation is its main text** (D30). A small model of the chat's
+agent says in one sentence what the command does, for people who don't read shell.
+From top to bottom, the head has:
+
+1. in `text.footnote` medium, what Aitvaras knows: "Run a command" or "Run a
+   command outside the sandbox" (in the risk color), and the place;
+2. the explanation as the headline, without quotation marks, and below it in
+   secondary text "Explained by a small model, which can be wrong";
+3. the agent's own reason in `text.body`, in quotation marks, after "The agent
+   says, not checked:".
+
+The model sees only the command and its folder, never the chat, and its words
+decide nothing (D14): the glyph, the tone, the line above and the warnings come from
+fixed rules on the command, whatever the model says. A sentence with a word that
+judges the command ("safe", "harmless") is thrown away, and the card reads as without
+one. No list of words catches every judgment, which is why the line below it says who
+wrote it.
+
+- **The card never waits for it.** It shows at once, with its buttons. While the
+  explanation is on its way, two quiet bars (`fill.secondary`, `radius.sm`) breathe in
+  the headline's place. VoiceOver reads "Explaining this command". The sentence fades
+  in and the card's height follows (`duration.standard`); under Reduce Motion the bars
+  are still and the height changes at once.
+- **It runs by itself** only for a card that waits, on the device that shows it.
+- **When it fails,** the card reads as without one, and below the terminal stands
+  "Couldn't explain this command" with **Explain** (plain, small) to try again.
+- **Turned off** for the agent (Settings, Chats; for local models it starts off), the
+  card reads as without one, and no Explain button shows anywhere for its commands.
+
+**Without an explanation the agent's reason is the headline,** in quotation marks,
+with "In the agent's words, not checked" below it in secondary text. So the claim is
+easy to read and never looks like Aitvaras's own (D19). Line breaks in a reason become
+spaces. Without a reason either, the headline is "Run a command", as on any other
+card. VoiceOver names the card by Aitvaras's words, then reads the rest.
+
+**Everywhere else a command has an Explain button** (plain, small), and nothing runs
+before it is pressed: in a command's row in a turn's details, once it is opened (so a
+turn with forty commands doesn't show forty buttons), and in an entry's details in
+Activity. The answer takes the button's place, with "Explained by a small model,
+which can be wrong" below it. While it runs: "Explaining…"; when it fails, why, and
+Explain again. A copy of a chat has none: its commands are on the device that ran
+them.
 
 **A long command is cut** after three lines or 200 characters, whichever comes
 first, and ends in "…"; a reason after 160 characters. **Show all** below the
@@ -155,7 +188,8 @@ from what it looked up. The glyph is a server. The agent's reason is a well unde
 comes first. When the chat may look already, the headline is "Change things on your
 server “home”?". A single command that still asks is "Run this on “home”?" with the
 command in its terminal, cut like any other, and what it does as the risk strip:
-Deny, Allow once. The cases are in `design/turns.json`, "servers".
+Deny, Allow once. Neither has an explanation by a small model yet.
+The cases are in `design/turns.json`, "servers".
 
 **Ask every time** (no Always allow): outside the sandbox, a comment or review, push, opening a pull
 request, deleting a chat, anything the Auto reviewer stopped, sensitive memories
@@ -190,6 +224,49 @@ same note says "No reviewer could check this, so it's yours to decide." on a com
 review or push in Auto where no reviewer runs, as on Pi.
 A command longer than the fixed warnings read (64 KB) shows the same note in every
 mode, since a warning could be missing.
+
+## From any chat
+
+A chat that needs the user can be answered without leaving the open one (#700).
+
+- **The bar:** "1 chat needs you", or "3 chats need you". A glass capsule
+  (`control.heightMd`, `radius.full`), centered at the top of the open chat, below
+  its header, with the needs-you dot and the needs-you tint (`state.needsYouCard` to
+  `state.needsYouCardEnd`, no flashes). It floats over the transcript, so nothing
+  moves when it comes or goes. It shows in a chat, a new chat and a copy; other
+  pages have the sidebar's count.
+- **It counts chats** on every device this one may use, with an approval, a plan, a
+  question or a proposal. Not the open chat and its subchats: they show their
+  own cards. A card that only its chat can show (a subchat to start, a handover over
+  budget) doesn't count.
+- **A press opens the card** at the same place: a panel (`surface.content`,
+  `radius.lg`, floating shadow) as wide as the cards of the transcript, with the
+  same card as in its chat, whole, and the same choices. The transcript behind it
+  fades to 40%. The panel scrolls when it is taller than the room above the
+  composer. The composer stays in view and usable.
+- **The panel's first line:** the chat's glyph and name as a link that opens the
+  chat, the device that runs it ("on Home server"; on "this Mac" or "this phone"
+  too), "1 of 3" and **Skip** when others wait, and **Close** (an ×).
+- **One after the other.** Once a card is answered, the next one takes its place.
+  The card on top never changes for another one while it still waits; new ones go
+  behind it. When the last one is gone, so is the overlay.
+- **Answered elsewhere, ended, or its device can't be used any more:** the card
+  goes the same way.
+- **Nothing is answered by accident.** A card that appears, or whose content
+  changes, takes no answer for 0.8 seconds: its buttons look and act disabled.
+  For as long after the last card went, the chat behind takes no click, so the second
+  half of a double one starts nothing there.
+  Each card takes one answer. Only an accepted configuration change whose servers
+  need more steps takes one per step. What the user entered in it stays, as in its chat, also
+  when it is skipped or closed. Only keys typed into it are not kept then.
+- **Nothing takes the keyboard.** The bar and the card never get the focus by
+  themselves, and no button is the default one, so Return and Space in the composer
+  stay there. Escape closes the card only while the focus is in it, or
+  instead of discarding a dictation that records.
+- **Closing answers nothing**: ×, Escape, a click beside the card, or going to
+  another chat. The bar is there again.
+- VoiceOver reads the bar as a button when it appears, without moving to it: "1
+  chat needs you", and the card as "Needs you, from the chat Check the migration".
 
 ## Stopped row
 
@@ -248,10 +325,28 @@ Copy takes the selected text in reading order, also from rows that scrolled
 out of view. Links, double and triple clicks and clicks with a modifier work
 as in any text.
 
+**A chat opens at its end,** and what waits for the user there is in full view: a
+card in the transcript as well as one below it, above the composer. A card higher
+than the room shows its end, where its buttons are. Panels, cards and a composer
+that get their height only after the chat has opened don't change that.
+
 ## Code and pictures
 
-A code block shows its language and a Copy button. A missing picture keeps a
-placeholder with its name. A picture, a file link in an answer and the path of a
+A code block shows its language and a Copy button. A shell command the agent
+suggests also has **Run on this Mac** left of Copy (`terminal-panel.md`).
+A picture that can't be shown keeps a placeholder: its description, then the
+name the agent gave and why, in the core's words, the same on every device:
+
+| Why | Words after the name |
+|---|---|
+| No such file | isn't in this chat's folder |
+| Its real place is outside, also through a link or `..` | is outside this chat's folder, so it isn't shown |
+| Another kind of file, or a damaged one | isn't a picture that can be shown |
+| Over the limits of `docs/features/chat.md` | is too large to show |
+| The folder or worktree is gone | can't be shown, since this chat's folder isn't there |
+| The chat runs on another device, or this is a copy | is on the device that runs this chat |
+
+A picture, a file link in an answer and the path of a
 Read, Edit or Write call open in Quick Look on click or Space; file links use
 the link color. While new text arrives above the fold: the **Jump to
 latest** glass capsule.

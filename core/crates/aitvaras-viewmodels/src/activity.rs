@@ -113,6 +113,11 @@ pub struct ActivityRow {
     pub outcome_text: String,
     pub project_name: Option<String>,
     pub created_ms: u64,
+    /// An agent's command, which can be explained
+    /// ([`crate::ExplainTarget::Activity`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub command: bool,
 }
 
 impl ActivityRow {
@@ -134,6 +139,7 @@ impl ActivityRow {
             outcome_text,
             project_name: entry.project.and_then(|p| names.get(&p).cloned()),
             created_ms: entry.created_ms,
+            command: entry.provenance.chat.is_some() && aitvaras_chat::runs_command(&entry.tool),
         }
     }
 }

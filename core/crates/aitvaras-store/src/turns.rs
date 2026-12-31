@@ -100,6 +100,22 @@ pub fn enqueue_as(
     Ok(id)
 }
 
+/// The user gives a waiting message to the running turn: it goes behind
+/// others like it, before those that wait for the turn's end. False when
+/// it isn't in the queue any more.
+pub fn join_turn(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, StoreError> {
+    let changed = ctx.conn().execute(
+        "UPDATE chat_queue SET into_turn = 1, \
+         pos = (SELECT max(pos) + 1 FROM chat_queue WHERE chat = ?2) \
+         WHERE id = ?1 AND chat = ?2 AND into_turn = 0",
+        params![id.as_bytes().as_slice(), chat.as_bytes().as_slice()],
+    )?;
+    if changed > 0 {
+        ctx.changed(Change::Chat(chat));
+    }
+    Ok(changed > 0)
+}
+
 /// The turn stopped or failed: messages meant for it wait like the others,
 /// still ahead of them. None goes into a later turn by itself.
 pub fn leave_turn(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
@@ -164,6 +180,19 @@ pub fn dequeue_unheld(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<
     Ok(removed > 0)
 }
 
+/// Edited, a command's output would pass for the user's words (D39).
+fn may_be_edited(conn: &Connection, chat: ChatId, id: Uuid) -> Result<(), StoreError> {
+    let output = queue(conn, chat)?
+        .iter()
+        .any(|q| q.id == id && crate::chats::is_command_output(&q.text));
+    if output {
+        return Err(StoreError::Invalid(
+            "A command's output can't be edited. Delete it, or send it as it is.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Holds a message while the user edits it (`true`), or lets it go again.
 pub fn set_held(
     ctx: &mut WriteCtx<'_>,
@@ -171,6 +200,9 @@ pub fn set_held(
     id: Uuid,
     held: bool,
 ) -> Result<(), StoreError> {
+    if held {
+        may_be_edited(ctx.conn(), chat, id)?;
+    }
     let changed = ctx.conn().execute(
         "UPDATE chat_queue SET held = ?3 WHERE id = ?1 AND chat = ?2",
         params![
@@ -214,6 +246,7 @@ pub fn release_all_held(ctx: &mut WriteCtx<'_>) -> Result<Vec<ChatId>, StoreErro
 
 /// Saves an edited message and lets it go.
 pub fn edit(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid, text: &str) -> Result<(), StoreError> {
+    may_be_edited(ctx.conn(), chat, id)?;
     let changed = ctx.conn().execute(
         "UPDATE chat_queue SET text = ?3, held = 0 WHERE id = ?1 AND chat = ?2",
         params![id.as_bytes().as_slice(), chat.as_bytes().as_slice(), text],

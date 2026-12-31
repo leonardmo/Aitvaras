@@ -31,6 +31,16 @@ jumps to its setting.
   with the project and the command. A refused one says why there. The phone
   shows and removes them but adds none: an entry belongs to a folder on the
   device that runs the chat.
+  Chats ends with **Explain commands** (transcript-and-cards.md, "Cards"): one menu
+  per agent, which holds on, off and the model, so there is no switch beside it: "Off",
+  then "Small model" (for local models "The chat's own model", so none is loaded for
+  it), then the models the agent has here. A model picked on another device that this
+  one doesn't list shows by its id. Local models start off.
+- **This device** has the group **Dictation** with one row, the speech model:
+  "Parakeet v3" with "669 MB, by NVIDIA (CC BY 4.0). Speech becomes text on this
+  device only." as the hint, and at its end **Licenses…** (the model's and the
+  engine's, as Pi's) and Download, Pause, Resume or **Remove**; while it loads, the hint is how far it is. Remove asks nothing: it can be
+  downloaded again. Another device's page has no such group.
 - **Devices:** This Mac with Appearance as its own line below it, one page per
   paired device, Add device (`devices-and-sign-in.md`).
 

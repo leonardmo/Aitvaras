@@ -137,6 +137,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "aitvaras-dictation"
+version = "0.1.0"
+dependencies = [
+ "aitvaras-dictation",
+ "aitvaras-models",
+ "aitvaras-sandbox",
+ "aitvaras-testkit",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.25",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "aitvaras-ffi"
 version = "0.1.0"
 dependencies = [
@@ -366,6 +383,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "aitvaras-typical-work"
+version = "0.1.0"
+dependencies = [
+ "aitvaras-agents",
+ "aitvaras-chat",
+ "aitvaras-model",
+ "aitvaras-sandbox",
+ "aitvaras-store",
+ "aitvaras-tools",
+ "aitvaras-viewmodels",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "aitvaras-viewmodels"
 version = "0.1.0"
 dependencies = [
@@ -373,6 +407,7 @@ dependencies = [
  "aitvaras-chat",
  "aitvaras-commands",
  "aitvaras-contain",
+ "aitvaras-dictation",
  "aitvaras-mesh",
  "aitvaras-model",
  "aitvaras-models",
@@ -401,6 +436,7 @@ dependencies = [
  "uniffi",
  "url",
  "uuid",
+ "vt100",
  "zeroize",
 ]
 
@@ -518,6 +554,12 @@ dependencies = [
  "password-hash",
  "zeroize",
 ]
+
+[[package]]
+name = "arrayvec"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "askama"
@@ -5284,6 +5326,27 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vt100"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb05cdd19ae8707bf6a0a269972c07e6358103a7079faec749dec318a5b3dc23"
+dependencies = [
+ "itoa",
+ "unicode-width",
+ "vte",
+]
+
+[[package]]
+name = "vte"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5924018406ce0063cd67f8e008104968b74b563ee1b85dde3ed1f7cb87d3dbd"
+dependencies = [
+ "arrayvec",
+ "memchr",
+]
 
 [[package]]
 name = "wait-timeout"

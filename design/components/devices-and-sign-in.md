@@ -187,7 +187,8 @@ needs the user, `transcript-and-cards.md`):
 The waiting device shows "Waiting for your OK on Mac or Phone" with the same
 code on its own page and on Add device; a removed one names the device that
 removed it.
-A waiting device counts in the Dock badge only where the user can say yes.
+A waiting device counts in the number on the app's icon only where the user can
+say yes.
 
 ## Signing in an agent
 

@@ -310,6 +310,7 @@ private struct ChangesBar: View {
             // The card waits here, where it was asked for, and in Activity.
             if let card = session.allApprovals.first(where: { $0.place == .mac && !before.contains($0.id) }) {
                 ApprovalCardBox(card: card, session: session)
+                    .id(card.id)
                     .onDisappear { answered = true }
             } else {
                 HStack(spacing: AitvarasTokens.Space.sm) {

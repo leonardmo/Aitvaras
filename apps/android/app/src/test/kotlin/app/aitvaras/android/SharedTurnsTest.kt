@@ -23,11 +23,15 @@ import app.aitvaras.android.session.Placed
 import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.session.TurnFacts
 import app.aitvaras.android.ui.chat.RequestContent
+import app.aitvaras.android.ui.chat.head
+import app.aitvaras.android.session.Explained
 import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.session.cardCount
 import app.aitvaras.android.session.offersStop
 import app.aitvaras.android.session.place
+import app.aitvaras.android.session.note
 import app.aitvaras.android.session.waits
+import app.aitvaras.android.session.ways
 import app.aitvaras.android.ui.chat.countedBelow
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -50,6 +54,8 @@ import uniffi.aitvaras_viewmodels.Markdown
 import uniffi.aitvaras_viewmodels.MarkerTone
 import uniffi.aitvaras_viewmodels.ProposalServerView
 import uniffi.aitvaras_viewmodels.ProposalView
+import uniffi.aitvaras_viewmodels.HandoverCardView
+import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.StuckKind
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TranscriptItem
@@ -62,7 +68,7 @@ import uniffi.aitvaras_viewmodels.TurnStuck
 import app.aitvaras.android.ui.chat.serverAnswers
 import app.aitvaras.android.ui.chat.serverWords
 import uniffi.aitvaras_viewmodels.ChatServer
-import uniffi.aitvaras_viewmodels.ServerView
+import uniffi.aitvaras_viewmodels.ServerAskView
 
 /** design/turns.json: the Mac app tests the same cases (`SharedTurnsTests.swift`), so a chat reads the same on both. */
 @RunWith(RobolectricTestRunner::class)
@@ -165,6 +171,30 @@ class SharedTurnsTest {
         }
     }
 
+    @Test
+    fun anExplanationReadsTheSame() {
+        val explains = cases.getJSONArray("explains").map { it as JSONObject }
+        assertTrue(explains.isNotEmpty())
+        for (case in explains) {
+            val name = case.getString("name")
+            val warnings = case.optJSONArray("warnings").map { it as String }
+            val content = RequestContent.of(case.getString("tool"), "", case.getJSONObject("input").toString(), warnings)
+            val state = when (case.getString("state")) {
+                "running" -> Explained.Running
+                "done" -> Explained.Done(case.getString("text"))
+                "failed" -> Explained.Failed("why")
+                "off" -> Explained.Off
+                else -> null
+            }
+            val words = content.head(state)
+            fun text(key: String) = if (case.isNull(key)) null else case.getString(key)
+            assertEquals(name, Triple(text("headline"), text("note"), text("said")), Triple(words.headline, words.note, words.said))
+            assertEquals(name, case.getBoolean("button"), words.retries)
+            assertEquals(name, warnings, content.warnings)
+            assertEquals(name, case.optBoolean("risky"), content.risky)
+        }
+    }
+
     /** The core's test reads the same cases up to the card's data; here all of it shows, whole. */
     @Test
     fun whatIsSentShowsWhole() {
@@ -201,7 +231,7 @@ class SharedTurnsTest {
             val buttons = case.getJSONArray("buttons").map { it as String }
             val command = if (case.has("command")) case.getString("command") else null
             val reason = if (case.has("reason")) case.getString("reason") else null
-            val view = ServerView(case.getString("place"), lines.map { PublishText(it.first, it.second) }, reason, command, keys, buttons.size == 3)
+            val view = ServerAskView(case.getString("place"), lines.map { PublishText(it.first, it.second) }, reason, command, keys, buttons.size == 3)
             val content = RequestContent.of(title, "s", "{\"command\":\"x\"}", warnings, title = title).onServer(view, title)
             assertEquals(name, title to case.getString("place"), content.title to content.reason)
             assertEquals(name, command, content.command)
@@ -309,6 +339,23 @@ class SharedTurnsTest {
             assertEquals(name, case.getString("title"), start.title)
             assertEquals(name, case.text("button"), start.action?.title)
             assertEquals(name, case.getBoolean("waits"), start.waits)
+        }
+    }
+
+    @Test
+    fun aWaitingMessageSaysTheSame() {
+        val waiting = cases.getJSONArray("waiting").map { it as JSONObject }
+        assertTrue(waiting.isNotEmpty())
+        for (case in waiting) {
+            val name = case.getString("name")
+            val said = case.getJSONObject("message")
+            val message = QueuedMessage(
+                "a", "Hi", said.optBoolean("held"), said.text("waitingOn"), said.optBoolean("undelivered"), said.optBoolean("intoTurn"), said.optBoolean("fitsTurn"),
+            )
+            val working = case.getBoolean("working")
+            val card = case.text("card")?.let { HandoverCardView("a", null, it == "summarizing", null) }
+            assertEquals(name, case.text("note"), message.note(working, case.optBoolean("paused"), card))
+            assertEquals(name, case.getJSONArray("buttons").map { it as String }, message.ways(working, card).map { it.title })
         }
     }
 
