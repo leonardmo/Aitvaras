@@ -24,6 +24,8 @@ Notable changes per release. The format follows
 - **A subchat runs on its parent's account.** Until now it took the oldest account of
   its agent, also when the chat ran on another one. Where the parent's account isn't
   available, the card says which one is used instead.
+- **An MCP server that crashed starts again** with the next call. Until now it stayed
+  away from every chat until Aitvaras was restarted.
 
 ## [0.3.1] - 2026-12-31
 

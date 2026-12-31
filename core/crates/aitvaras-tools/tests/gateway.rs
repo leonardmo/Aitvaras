@@ -4144,12 +4144,44 @@ async fn the_step_list_is_checked_and_leaves_no_trace() {
     let refused = call(&without, SET_STEPS_TOOL, good.clone()).await;
     assert_eq!(refused.is_error, Some(true));
 
-    // An ended launch's call is refused, or its connection is gone.
+    // An ended launch's call is refused, or its connection is gone. The call may
+    // never return then: `rmcp` loses one sent at the moment its connection
+    // ends. So this waits for the end, after which no answer can come.
     drop(launch);
     let arguments = good.as_object().cloned().unwrap();
     let params = CallToolRequestParams::new(SET_STEPS_TOOL).with_arguments(arguments);
-    let late = with.peer().call_tool(params).await;
-    assert!(late.is_err() || late.is_ok_and(|result| result.is_error == Some(true)));
+    let peer = with.peer().clone();
+    let mut late = std::pin::pin!(peer.call_tool(params));
+    let answer = tokio::select! {
+        biased;
+        answer = &mut late => Some(answer),
+        _ = with.waiting() => match futures::poll!(late) {
+            std::task::Poll::Ready(answer) => Some(answer),
+            std::task::Poll::Pending => None,
+        },
+    };
+    assert!(!matches!(&answer, Some(Ok(result)) if result.is_error != Some(true)));
+}
+
+/// A server that ends by itself starts again with the next call.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_ended_by_itself_starts_again() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+    let echo = async || call(&agent.client, "fake__echo", json!({"text": "hi"})).await;
+    assert_eq!(text(&echo().await), "hi");
+    let first = pids(s.workdir.path())[0];
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", &first.to_string()])
+        .status();
+    assert!(killed.unwrap().success());
+    // Until its end is noticed a call fails, and says so.
+    let mut answer = echo().await;
+    while answer.is_error == Some(true) && pids(s.workdir.path()).len() == 1 {
+        answer = echo().await;
+    }
+    assert_eq!(text(&answer), "hi");
+    assert_eq!(pids(s.workdir.path()).len(), 2, "started again");
 }
 
 #[path = "gateway/ends.rs"]

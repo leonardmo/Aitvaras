@@ -30,7 +30,7 @@ use crate::session::Session;
 use crate::socket::{self, BoundSocket};
 use crate::title::SetTitle;
 use crate::tool::{UpstreamTool, definition, exposed, with_note};
-use crate::upstream::{self, Key, Timeouts, Upstream, UpstreamError, Upstreams};
+use crate::upstream::{self, Key, Timeouts, Upstream, UpstreamError, Upstreams, answered};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GatewayError {
@@ -1047,7 +1047,8 @@ impl Inner {
         let peers: Vec<Peer<RoleServer>> = self.lock_sessions().values().cloned().collect();
         for peer in peers {
             // Clients that ignore it use `find_tools`.
-            let _ = peer.notify_tool_list_changed().await;
+            let told = peer.notify_tool_list_changed();
+            let _ = answered(told, || peer.is_transport_closed()).await;
         }
     }
 }

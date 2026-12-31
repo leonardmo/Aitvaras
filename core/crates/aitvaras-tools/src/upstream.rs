@@ -15,6 +15,7 @@ use aitvaras_model::{
 };
 use aitvaras_sandbox::disclaim::{self, disclaim};
 use aitvaras_store::mcp::McpServerRecord;
+use futures::FutureExt as _;
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
     PaginatedRequestParams, ProtocolVersion, Tool as McpTool,
@@ -173,7 +174,13 @@ impl Upstream {
     }
 
     pub(crate) fn is_closed(&self) -> bool {
-        self.service.is_closed() || self.outdated.load(Ordering::Relaxed)
+        self.has_ended() || self.outdated.load(Ordering::Relaxed)
+    }
+
+    /// Whether the server is gone: ended by Aitvaras, or by itself, which
+    /// only the connection knows.
+    fn has_ended(&self) -> bool {
+        self.service.is_closed() || self.service.peer().is_transport_closed()
     }
 
     /// Fetches the tool list again. Tools whose namespaced name the CLIs
@@ -204,16 +211,19 @@ impl Upstream {
         let mut cursor = None;
         for _ in 0..MAX_PAGES {
             let params = PaginatedRequestParams::default().with_cursor(cursor);
-            let page = self.service.peer().list_tools(Some(params)).await;
-            let page = page.map_err(|error| match self.failed(&error) {
-                UpstreamError::Call(_) if is_too_large(&error) => {
-                    UpstreamError::Connect(ConnectProblem::ToolListTooLong)
-                }
-                UpstreamError::Call(_) if self.is_http() => {
-                    UpstreamError::Connect(problem(&error, self.sent))
-                }
-                other => other,
-            })?;
+            let page = self.service.peer().list_tools(Some(params));
+            let page = answered(page, || self.has_ended()).await;
+            let page =
+                page.ok_or(UpstreamError::Closed)?
+                    .map_err(|error| match self.failed(&error) {
+                        UpstreamError::Call(_) if is_too_large(&error) => {
+                            UpstreamError::Connect(ConnectProblem::ToolListTooLong)
+                        }
+                        UpstreamError::Call(_) if self.is_http() => {
+                            UpstreamError::Connect(problem(&error, self.sent))
+                        }
+                        other => other,
+                    })?;
             bytes += serde_json::to_vec(&page.tools).map_or(0, |json| json.len());
             bytes += page.next_cursor.as_ref().map_or(0, String::len);
             if bytes > MAX_LIST_BYTES {
@@ -241,7 +251,7 @@ impl Upstream {
         tool: &str,
         arguments: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> Result<CallToolResult, UpstreamError> {
-        if self.service.is_closed() {
+        if self.has_ended() {
             return Err(UpstreamError::Closed);
         }
         let mut params = CallToolRequestParams::new(tool.to_owned());
@@ -251,11 +261,10 @@ impl Upstream {
         // The tokens may be renewed while the call runs: the server knows
         // the ones from before and after.
         let mut credentials = self.credentials();
-        let result = self
-            .service
-            .peer()
-            .call_tool(params)
+        let result = self.service.peer().call_tool(params);
+        let result = answered(result, || self.has_ended())
             .await
+            .ok_or(UpstreamError::Closed)?
             .map_err(|error| self.failed(&error))?;
         credentials.extend(self.tokens());
         if reflects(&result, &credentials) {
@@ -306,6 +315,29 @@ impl Upstream {
             UpstreamError::Call("The HTTP server request failed.".into())
         } else {
             UpstreamError::Call(message)
+        }
+    }
+}
+
+/// How often a request that waits looks whether its connection is still there.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// What comes back for a request to the other end of an MCP connection, or
+/// `None` once the connection `has_ended` without an answer. `rmcp` answers
+/// what was open when a connection ends, but not a request sent at that very
+/// moment: that one would wait forever.
+pub(crate) async fn answered<T>(
+    request: impl Future<Output = T>,
+    has_ended: impl Fn() -> bool,
+) -> Option<T> {
+    let mut request = std::pin::pin!(request);
+    loop {
+        if let Ok(answer) = tokio::time::timeout(LOOK, &mut request).await {
+            return Some(answer);
+        }
+        if has_ended() {
+            // An answer that did arrive is there by now.
+            return request.as_mut().now_or_never();
         }
     }
 }
@@ -874,6 +906,20 @@ impl ClientHandler for Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request `rmcp` lost ends with its connection, and not before.
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_request_ends_with_its_connection() {
+        let ended = std::cell::Cell::new(false);
+        let lost = answered(std::future::pending::<()>(), || ended.get());
+        let mut lost = std::pin::pin!(lost);
+        let hour = Duration::from_secs(3600);
+        assert!(tokio::time::timeout(hour, &mut lost).await.is_err());
+        ended.set(true);
+        assert_eq!(lost.await, None);
+        // An answer counts, also when the connection ended behind it.
+        assert_eq!(answered(async { 1 }, || true).await, Some(1));
+    }
 
     #[test]
     fn credentials_are_refused_on_plain_http_and_bearer_tokens_are_protected() {
