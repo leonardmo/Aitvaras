@@ -19,8 +19,9 @@ component's own spec, which the Mac app follows too.
   an animation the choreography names uses its track, `AitvarasMotion`),
   symbols from `design/scripts/android-symbols.mjs`.
 
-A change to what the user sees starts in the spec and reaches the Mac app too,
-or the PR says `Not on Mac:` with the issue, or the spec section that says why (`AGENTS.md`, "One design, every app").
+A change to what the user sees starts in the spec and reaches the Mac app in
+the same PR, unless a section of the spec says why it differs on purpose; an
+issue for later is not enough (`AGENTS.md`, "One design, every app").
 For something new on the screen, look first at how the Mac shows it.
 
 ## Commands

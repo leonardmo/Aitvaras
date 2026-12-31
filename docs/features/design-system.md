@@ -46,11 +46,12 @@ Decisions: D23, D24.
   screenshots next to the catalog's, and the maintainer approves them.
   Nothing compares an app with the catalog automatically: a browser and a
   native app never draw the same pixels.
-- **Both apps or an issue.** A PR that changes one app's UI, a component spec
-  or the catalog changes the other apps and the spec too, or its description
-  names the issue (not built yet) or the spec's section that gives the reason
-  (different on purpose; `AGENTS.md`, "One design, every app";
-  `scripts/check-both-apps.py`). It sees which files change, not whether the
+- **Every platform.** A PR that changes one app's UI, a component spec or the
+  catalog changes the other apps and the spec too, or its description names the
+  spec's section that gives the reason (different on purpose). An issue for
+  later is not enough. A PR that changes the product's code says what was built
+  and tested on Mac, Android and the server (`AGENTS.md`, "One design, every
+  app"; `scripts/check-both-apps.py`). It sees which files change, not whether the
   apps end up the same; that is for the review.
 - **Side by side.** Both apps draw the states named in `design/samples.json`,
   light and dark, with the same contents. `make samples` writes the pictures
