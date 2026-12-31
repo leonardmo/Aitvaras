@@ -270,17 +270,34 @@ extension PaneHeader where Content == TupleView<(PaneTitle, Spacer)> {
 struct PaneTitle: View {
     let title: String
     var detail = ""
+    /// What a click on the title does; nil: nothing.
+    var press: (() -> Void)?
+
+    static let font = Font.system(size: AitvarasTokens.Text.headline, weight: AitvarasTokens.FontWeight.semibold)
+
+    private var name: some View {
+        Text(title)
+            .font(Self.font)
+            .contentTransition(.opacity)
+            .animation(
+                .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.standard),
+                value: title)
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
-            Text(title)
-                .font(.system(size: AitvarasTokens.Text.headline, weight: AitvarasTokens.FontWeight.semibold))
-                .layoutPriority(1)
-                .contentTransition(.opacity)
-                .animation(
-                    .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.standard),
-                    value: title)
-                .accessibilityAddTraits(.isHeader)
+            Group {
+                if let press {
+                    Button(action: press) { name }
+                        .buttonStyle(TitleButtonStyle())
+                        .help("Rename")
+                        .accessibilityHint("Rename")
+                } else {
+                    name
+                }
+            }
+            .layoutPriority(1)
+            .accessibilityAddTraits(.isHeader)
             if !detail.isEmpty {
                 Text(detail)
                     .font(.system(size: AitvarasTokens.Text.footnote))
@@ -289,6 +306,62 @@ struct PaneTitle: View {
             }
         }
         .lineLimit(1)
+    }
+}
+
+/// An open chat's title. A click turns it into a field with its name
+/// (shell-and-sidebar.md, "Chat header"); `rename` is nil where it can't be
+/// renamed.
+struct ChatTitle: View {
+    let title: String
+    let detail: String
+    let rename: ((String) -> Void)?
+    /// The name it had when the field opened. The agent may name the chat
+    /// meanwhile: Return on the old name keeps the new one.
+    @State private var renaming: String?
+
+    var body: some View {
+        if let old = renaming, let rename {
+            InlineName("Title", text: old, dropsOnBlur: true) { name in
+                renaming = nil
+                if name != old { rename(name) }
+            } cancel: {
+                renaming = nil
+            }
+            .font(PaneTitle.font)
+            .frame(maxWidth: AitvarasTokens.Layout.sidebarWidth)
+        } else if rename != nil {
+            // Only the title is the button, so the rest still drags the window.
+            PaneTitle(title: title, detail: detail, press: { renaming = title })
+        } else {
+            PaneTitle(title: title, detail: detail)
+        }
+    }
+}
+
+/// A title that can be clicked: it stays where it is, with the hover fill of a
+/// plain button around it. That button's own style never shortens its text.
+private struct TitleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        @State private var hovering = false
+        @Environment(\.isFocused) private var focused
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous)
+            configuration.label
+                .background {
+                    shape.fill(hovering || configuration.isPressed ? AitvarasTokens.Color.Fill.hover : .clear)
+                        .modifier(FocusRing(shown: focused, radius: AitvarasTokens.Radius.sm))
+                        .padding(.horizontal, -AitvarasTokens.Space.xs)
+                        .padding(.vertical, -AitvarasTokens.Space.xxs)
+                }
+                .contentShape(.rect)
+                .onHover { hovering = $0 }
+                .focusEffectDisabled()
+        }
     }
 }
 
