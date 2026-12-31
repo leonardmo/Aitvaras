@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -196,6 +197,19 @@ fun Tag(text: String, @DrawableRes symbol: Int? = null) = Row(
     Text(text, color = T.Color.Text.primary(), style = TypeRole.Caption.style())
 }
 
+/** Typing goes to the keyboard's own window, so the activity doesn't hear of it. */
+internal val LocalUserIsHere = staticCompositionLocalOf { {} }
+
+/** What a field does with typed text. Every field passes it through here, so typing counts as input (D39). */
+@Composable
+internal fun <T> typing(change: (T) -> Unit): (T) -> Unit {
+    val here = LocalUserIsHere.current
+    return {
+        here()
+        change(it)
+    }
+}
+
 /**
  * The field for [text], which someone else keeps. A text it didn't type itself
  * (a draft, a name to change) gets the cursor at its end, not at its start.
@@ -214,7 +228,7 @@ fun WellField(
     keyboard: KeyboardOptions = KeyboardOptions.Default, actions: KeyboardActions = KeyboardActions.Default, mono: Boolean = false,
     change: (TextFieldValue) -> Unit,
 ) = BasicTextField(
-    field, change, modifier.keepsSwipes().fillMaxWidth().semantics { contentDescription = hint }, singleLine = maxLines == 1, minLines = lines, maxLines = maxLines,
+    field, typing(change), modifier.keepsSwipes().fillMaxWidth().semantics { contentDescription = hint }, singleLine = maxLines == 1, minLines = lines, maxLines = maxLines,
     textStyle = TypeRole.Row.style().copy(color = T.Color.Text.primary(), fontFamily = if (mono) FontFamily.Monospace else null),
     cursorBrush = SolidColor(T.Color.Line.focus()), keyboardOptions = keyboard, keyboardActions = actions,
     decorationBox = { inner ->

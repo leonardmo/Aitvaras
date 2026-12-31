@@ -22,7 +22,7 @@ struct WaitingOverlay: View {
                     .onTapGesture { model.close() }
                     .accessibilityHidden(true)
                 WaitingPanel(shown: shown, session: session)
-                    .id(SubchatCard.identity(shown))
+                    .id(SubchatCard(shown).identity)
             } else if let bar = model.view.bar {
                 WaitingBar(text: bar) { model.open() }
                     .transition(.opacity)
@@ -94,7 +94,7 @@ struct WaitingPanel: View {
             WaitingFrom(
                 shown: shown, open: { session.select(card.subchat.placed.selection) }, skip: { model.next() },
                 close: { model.close() })
-            SubchatCardBox(card: card, session: session, count: { nil }, overChat: true)
+            SubchatCardBox(card: card, session: session, count: { nil }, overChat: true, kept: model.inputs(for: card))
                 .environment(\.cardTakesAnswer, CardGate { model.takesAnswer(shown.turn) })
                 .disabled(!shown.armed)
         }

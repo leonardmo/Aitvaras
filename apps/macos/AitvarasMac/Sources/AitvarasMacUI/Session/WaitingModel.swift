@@ -19,7 +19,27 @@ final class WaitingModel {
         var open: String?
     }
 
-    func update(_ source: Source) { show(desk.update(places: source.places, openChat: source.open)) }
+    /// What the user entered in a card, also while it is put away or skipped.
+    @ObservationIgnored private var entered: [String: CardInputs] = [:]
+
+    func inputs(for card: SubchatCard) -> CardInputs {
+        if let kept = entered[card.identity] { return kept }
+        let new = CardInputs()
+        entered[card.identity] = new
+        return new
+    }
+
+    func update(_ source: Source) {
+        if !entered.isEmpty {
+            // A device that is away keeps its cards, so theirs stay too.
+            let waiting = Set(source.places.flatMap { place in
+                let at: Place = place.device.map { .device($0) } ?? .mac
+                return SubchatCard.waiting(in: place.chats.map { PlacedSubchat(place: at, row: $0) }).map(\.identity)
+            })
+            entered = entered.filter { waiting.contains($0.key) }
+        }
+        show(desk.update(places: source.places, openChat: source.open))
+    }
     func open() { show(desk.open()) }
     func close() { show(desk.putAway()) }
     func next() { show(desk.next()) }
@@ -57,7 +77,7 @@ extension AppSession {
 extension SubchatCard {
     /// The same while the card changes, so what the user entered stays, as in
     /// the card's own chat.
-    static func identity(_ shown: WaitingShown) -> String { "\(shown.device ?? "") \(SubchatCard(shown).id)" }
+    var identity: String { "\(subchat.place.deviceId ?? "") \(id)" }
 
     /// The card on top, as the box that a subchat's card is in takes it.
     init(_ shown: WaitingShown) {

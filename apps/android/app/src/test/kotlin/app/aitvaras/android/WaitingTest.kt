@@ -1,6 +1,19 @@
 package app.aitvaras.android
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.performTextInput
+import app.aitvaras.android.ui.LocalUserIsHere
+import app.aitvaras.android.ui.WellField
+import app.aitvaras.android.ui.rememberField
+import app.aitvaras.android.ui.chat.QuestionBody
+import app.aitvaras.android.ui.chat.SecretField
+import app.aitvaras.android.session.CardInputs
+import uniffi.aitvaras_viewmodels.QuestionView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -258,6 +271,27 @@ class WaitingTest {
         phone.remotes["mac"]!!.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(chat("a", ChatState.RUNNING)))))
         phone.time.complete(true)
         assertTrue(notifications.isEmpty())
+    }
+
+    /** The keyboard is another window, so each field says it: a long answer in a card counts like one in the composer. */
+    @Test
+    fun typingInAnyFieldCountsAsBeingHere() {
+        var here = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalUserIsHere provides { here++ }) {
+                Column {
+                    QuestionBody(QuestionView("q", "Which?", emptyList(), false, true), false, remember { CardInputs() })
+                    var key by remember { mutableStateOf("") }
+                    SecretField("Key", key) { key = it }
+                    var name by rememberField("")
+                    WellField(name, "Name") { name = it }
+                }
+            }
+        }
+        for ((done, field) in listOf("Your own answer", "Key", "Name").withIndex()) {
+            compose.onNodeWithContentDescription(field).performTextInput("a")
+            compose.runOnIdle { assertEquals(done + 1, here) }
+        }
     }
 
     @Test

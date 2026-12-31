@@ -26,7 +26,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -72,6 +71,7 @@ import app.aitvaras.android.ui.chats.rememberChatSet
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.rememberField
+import app.aitvaras.android.ui.typing
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.text.DateFormat
 import java.util.Date
@@ -199,21 +199,16 @@ internal fun Writer(
     }
 }
 
-/** Typing goes to the keyboard's own window, so the activity doesn't hear of it. */
-internal val LocalUserIsHere = staticCompositionLocalOf { {} }
-
 @Composable
 private fun Field(text: String, hint: String, change: (String) -> Unit, focus: (Boolean) -> Unit) {
     var field by rememberField(text)
-    val here = LocalUserIsHere.current
     val style = TypeRole.Row.style().copy(color = T.Color.Text.primary(), lineHeight = 22.sp)
     // A long message scrolls in its field: the chat above it stays readable.
     val most = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 0.3f).toDp() }.coerceIn(94.dp, 320.dp)
     BasicTextField(
         field,
-        {
+        typing {
             field = it
-            here()
             if (it.text != text) change(it.text)
         },
         Modifier.heightIn(min = T.Control.touch, max = most).onFocusChanged { focus(it.isFocused) }.semantics { contentDescription = hint },

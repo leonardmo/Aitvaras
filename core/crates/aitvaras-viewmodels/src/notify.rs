@@ -39,24 +39,42 @@ fn answered(store: &Store, notification: &Notification) -> bool {
     )
 }
 
-/// The chat a "No sign of life" is about, while it shows that.
-fn stuck(core: &Core, notification: &Notification) -> Option<ChatId> {
-    let chat = notification.chat?;
-    let stuck = notification.id.starts_with("stuck-") && core.chats().live(chat).stuck.is_some();
-    stuck.then_some(chat)
+/// How a chat was when it said that it got no further: whether it showed so
+/// then, and its status. `None` for other news and when it can't be read.
+struct Halted {
+    chat: ChatId,
+    stuck: bool,
+    status: ChatStatus,
 }
 
-/// Whether a chat that was stuck goes on, or was stopped. One that failed
-/// instead is still news, and so is one that can't be read.
-fn goes_on(store: &Store, core: &Weak<Core>, chat: ChatId) -> bool {
-    let Some(core) = core.upgrade() else {
-        return false;
-    };
-    core.chats().live(chat).stuck.is_none()
-        && matches!(
-            store.read(|conn| chats::get(conn, chat)),
-            Ok(Some(record)) if record.status != ChatStatus::Failed
-        )
+impl Halted {
+    fn of(store: &Store, core: &Weak<Core>, notification: &Notification) -> Option<Self> {
+        let chat = notification.chat?;
+        if !notification.id.starts_with("stuck-") {
+            return None;
+        }
+        let (stuck, status) = now(store, core, chat)?;
+        Some(Halted {
+            chat,
+            stuck,
+            status,
+        })
+    }
+
+    /// Whether the chat went on since, or was stopped. One that failed
+    /// instead is still news, and so is one that can't be read.
+    fn over(&self, store: &Store, core: &Weak<Core>) -> bool {
+        now(store, core, self.chat).is_some_and(|(stuck, status)| {
+            !stuck && status != ChatStatus::Failed && (self.stuck || status != self.status)
+        })
+    }
+}
+
+/// Whether the chat shows that it is stuck, and its status.
+fn now(store: &Store, core: &Weak<Core>, chat: ChatId) -> Option<(bool, ChatStatus)> {
+    let record = store.read(|conn| chats::get(conn, chat)).ok()??;
+    let stuck = core.upgrade()?.chats().live(chat).stuck.is_some();
+    Some((stuck, record.status))
 }
 
 fn post(store: &Store, app: &dyn Notifier, mut notification: Notification) {
@@ -81,13 +99,20 @@ impl Notifier for ChosenNotifier {
         let when = core.time_to_notify(None);
         let core = Arc::downgrade(&core);
         runtime.spawn(async move {
-            let was_stuck = core.upgrade().and_then(|core| stuck(&core, &notification));
+            let (read, of) = (store.clone(), core.clone());
+            let before = tokio::task::spawn_blocking(move || {
+                let halted = Halted::of(&read, &of, &notification);
+                (notification, halted)
+            });
+            let Ok((notification, halted)) = before.await else {
+                return;
+            };
             if !when.await {
                 return;
             }
             let _ = tokio::task::spawn_blocking(move || {
                 let settled = answered(&store, &notification)
-                    || was_stuck.is_some_and(|chat| goes_on(&store, &core, chat));
+                    || halted.is_some_and(|halted| halted.over(&store, &core));
                 if !settled {
                     post(&store, &*app, notification);
                 }

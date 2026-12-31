@@ -96,9 +96,12 @@ struct SubchatCardBox: View {
     let session: AppSession
     let count: @MainActor () -> String?
     var overChat = false
-    @State private var inputs = CardInputs()
+    /// What the user entered, when it outlives this view.
+    var kept: CardInputs?
+    @State private var own = CardInputs()
 
     var body: some View {
+        let inputs = kept ?? own
         let subchat = card.subchat
         let device = session.name(of: subchat.place)
         if let target = session.target(subchat.place) {

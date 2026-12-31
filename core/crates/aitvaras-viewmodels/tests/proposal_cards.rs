@@ -12,7 +12,7 @@ use aitvaras_store::proposals::{self, ChangeRequest};
 use aitvaras_store::subchats::{self, Ask, AskKind};
 use aitvaras_viewmodels::proposals::{ProposalAnswer, ProposalLineView};
 use aitvaras_viewmodels::{ChatAgent, ChatState, TranscriptItem, TurnPhase, WindowRequest};
-use common::chat::{ChatsMirror, Transcript, TranscriptMirror, open_chats};
+use common::chat::{ChatsMirror, SubchatsMirror, Transcript, TranscriptMirror, open_chats};
 use serde_json::json;
 
 const PROPOSE: &str = "mcp__aitvaras__aitvaras_propose_configuration";
@@ -353,4 +353,67 @@ async fn a_turn_with_only_a_declined_proposal_has_no_details() {
             .until(|| has_details() == Some(true))
             .await;
     }
+}
+
+/// A proposal waits in the bar over other chats until it is decided. One that
+/// the chat's parent decides doesn't: the user isn't asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_proposal_waits_over_other_chats_unless_the_parent_decides_it() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let waiting = SubchatsMirror::new();
+    let _sub = core.subscribe_waiting(waiting.clone());
+    let project = ProjectId::GENERAL.to_string();
+    let propose = async |by_parent: bool| {
+        let chat = core
+            .start_chat(&project, ChatAgent::ClaudeCode, "Use dark mode")
+            .await
+            .unwrap();
+        let id: ChatId = chat.parse().unwrap();
+        let stage = core.store().write(move |ctx| {
+            let provenance = Provenance {
+                chat: Some(id),
+                input: Some("turn".into()),
+                trigger: Trigger::Agent,
+                ..Provenance::default()
+            };
+            let change = ChangeRequest::Setting {
+                setting: APPEARANCE_MODE.into(),
+                value: json!("dark"),
+                project: None,
+            };
+            let ask = proposals::stage(ctx, id, ProjectId::GENERAL, provenance, vec![change])?;
+            if by_parent {
+                let ask = Ask {
+                    ask,
+                    chat: id,
+                    other: ChatId(uuid::Uuid::from_u128(77)),
+                    kind: AskKind::Proposal,
+                    until_ms: None,
+                };
+                subchats::open_ask(ctx, &ask)?;
+            }
+            Ok::<_, StoreError>(ask)
+        });
+        (chat, stage.await.unwrap())
+    };
+    let (held, _) = propose(true).await;
+    let (chat, proposal) = propose(false).await;
+    waiting
+        .deliveries
+        .until(|| {
+            waiting
+                .get(&chat)
+                .is_some_and(|row| row.proposals.len() == 1)
+        })
+        .await;
+    assert!(waiting.get(&held).is_none(), "its parent decides");
+    core.decide_proposal(&proposal.to_string(), 1, false, Vec::new())
+        .await
+        .unwrap();
+    waiting
+        .deliveries
+        .until(|| waiting.get(&chat).is_none())
+        .await;
+    core.shutdown().await;
 }

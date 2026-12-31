@@ -51,7 +51,8 @@ A problem of one chat shows in that chat, never here.
 
 **While the user is active on another device** (D39), a notification about a chat
 waits up to two minutes and comes sooner when they leave that device. It never comes
-if the chat was answered or looked at by then. That device shows it instead: in the
+if the chat was answered or went on by then; a phone also drops one about a chat
+that was looked at. That device shows it instead: in the
 sidebar, and in the bar "1 chat needs you" (`transcript-and-cards.md`, "From any
 chat"). Nothing on screen says that a notification waits. News about the devices
 themselves never waits.

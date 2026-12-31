@@ -64,6 +64,7 @@ import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.keepsSwipes
 import app.aitvaras.android.ui.needsYouCard
 import app.aitvaras.android.ui.surface
+import app.aitvaras.android.ui.typing
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.QuestionOptionView
@@ -342,7 +343,7 @@ fun QuestionBody(question: QuestionView, showsPrompt: Boolean, inputs: CardInput
                 Symbol(R.drawable.sym_edit, tint = T.Color.Text.secondary(), size = T.Icon.frameSm)
                 BasicTextField(
                     // As high as the well, so a tap anywhere in it starts typing.
-                    typed, { inputs.type(it, question) }, Modifier.weight(1f).keepsSwipes().heightIn(min = T.Control.touch).semantics { contentDescription = "Your own answer" },
+                    typed, typing { inputs.type(it, question) }, Modifier.weight(1f).keepsSwipes().heightIn(min = T.Control.touch).semantics { contentDescription = "Your own answer" },
                     textStyle = TypeRole.Body.style().copy(color = T.Color.Text.primary()), cursorBrush = SolidColor(T.Color.Line.focus()),
                     decorationBox = { field ->
                         Box(contentAlignment = Alignment.CenterStart) {

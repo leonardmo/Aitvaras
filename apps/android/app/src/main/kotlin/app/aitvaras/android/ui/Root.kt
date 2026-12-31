@@ -55,7 +55,6 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Start
 import app.aitvaras.android.ui.activity.ActivityScreen
 import app.aitvaras.android.ui.chat.ChatScreen
-import app.aitvaras.android.ui.chat.LocalUserIsHere
 import app.aitvaras.android.ui.chats.ChatsScreen
 import app.aitvaras.android.ui.chats.MoveSheet
 import app.aitvaras.android.ui.chats.SearchHits

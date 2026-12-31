@@ -99,15 +99,32 @@ final class WaitingTests: XCTestCase {
                 hasKey: false, problem: nil)
             let proposal = ProposalView(
                 id: id, revision: revision, status: "approved", mayRepeat: false, changes: [], fields: [], servers: [server])
-            return SubchatCard.identity(WaitingShown(
+            return SubchatCard(WaitingShown(
                 turn: turn, device: device, deviceName: "x", chat: GallerySample.chat("a", "a", "bug", .needsYou).chat,
-                card: .proposal(proposal: proposal), count: nil, armed: false, lookInMs: 800))
+                card: .proposal(proposal: proposal), count: nil, armed: false, lookInMs: 800)).identity
         }
         let before = shown(turn: 1, status: "checking")
         XCTAssertEqual(before, shown(turn: 2, status: "ready"))
         XCTAssertNotEqual(before, shown(turn: 2, id: "q", status: "ready"))
         XCTAssertNotEqual(before, shown(turn: 2, revision: 2, status: "ready"), "other values")
         XCTAssertNotEqual(before, shown(turn: 2, status: "ready", device: "server"))
+    }
+
+    func testWhatWasEnteredStaysWhenTheCardIsPutAway() throws {
+        let model = WaitingModel()
+        model.update(source("a", "b"))
+        model.open()
+        let shown = try XCTUnwrap(model.view.shown)
+        model.inputs(for: SubchatCard(shown)).typed["q"] = "A long answer"
+        model.next()
+        let second = try XCTUnwrap(model.view.shown)
+        XCTAssertNil(model.inputs(for: SubchatCard(second)).typed["q"], "another card")
+        model.close()
+        model.update(source("b", "a"))
+        XCTAssertEqual(model.inputs(for: SubchatCard(shown)).typed["q"], "A long answer")
+        // Answered elsewhere: nothing is kept for a card that is gone.
+        model.update(source("b"))
+        XCTAssertNil(model.inputs(for: SubchatCard(shown)).typed["q"])
     }
 
     /// The composer grows, or the answer does: the card scrolls, and is still

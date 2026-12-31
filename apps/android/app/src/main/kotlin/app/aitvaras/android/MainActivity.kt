@@ -58,15 +58,20 @@ class MainActivity : FragmentActivity() {
         openFrom(intent)
     }
 
-    /** Not for what is typed on the keyboard, which is another window: the message field says that. */
+    /** Not for what is typed on the keyboard, which is another window: the fields say that (`typing`). */
     override fun onUserInteraction() {
         super.onUserInteraction()
+        // Android also calls this on the way out, such as for the Home gesture.
+        if (!inFront) return
         (application as AitvarasApp).session?.userIsHere()
     }
+
+    private var inFront = false
 
     /** Next to another app only one of them is in front. */
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
+        inFront = isTopResumedActivity
         val session = (application as AitvarasApp).session ?: return
         if (isTopResumedActivity) session.userIsHere() else session.userLeft()
     }

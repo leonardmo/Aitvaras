@@ -64,7 +64,7 @@ fun FindField(finder: ChatFinder, chat: OpenChat?, close: () -> Unit) = Column(M
         var field by rememberField(finder.query)
         BasicTextField(
             field,
-            {
+            typing {
                 field = it
                 finder.ask(it.text)
             },

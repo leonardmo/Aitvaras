@@ -13,7 +13,8 @@ use aitvaras_model::ProjectId;
 use aitvaras_peer::{PeerClient, PeerHost, StatusReport};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::{
-    AgentSource, AttentionPace, ChatAgent, Core, CoreConfig, DeviceRole, MeshSetup, TranscriptItem,
+    AgentSource, AttentionPace, ChatAgent, ChatState, Core, CoreConfig, DeviceRole, MeshSetup,
+    TranscriptItem,
 };
 use common::chat::{ChatsMirror, FakeLauncher, SubchatsMirror};
 use tokio::time::Instant;
@@ -366,6 +367,59 @@ async fn a_chat_that_goes_on_again_is_no_news() {
     phone.core.user_left();
     let silent = format!("stuck-{chat}");
     until(|| async { mac.notified().contains(&silent) }).await;
+}
+
+/// The chat gave up and its turn failed. The user goes on with it from the
+/// phone, so the Mac has nothing left to say.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_chat_that_the_user_continued_is_no_news() {
+    let Home { mac, phone, .. } = home().await;
+    allow(&mac, &phone, true).await;
+    phone.core.user_is_here();
+    until(|| async { holds(&mac, &mac).await }).await;
+    let chats = ChatsMirror::new();
+    let _sub = mac.core.subscribe_chats(chats.clone());
+    let is = |chat: &str, state: ChatState| chats.get(chat).is_some_and(|row| row.state == state);
+    let gives_up = async || {
+        let before = mac.launcher.launched();
+        let chat = start(&mac).await;
+        until(|| async { mac.launcher.launched() > before }).await;
+        let agent = mac.launcher.latest().await;
+        agent.emit(aitvaras_agents::AgentEvent::TurnEnded {
+            inputs: Vec::new(),
+            outcome: aitvaras_agents::TurnOutcome::Failed(aitvaras_agents::FailureKind::Provider),
+            without_answer: false,
+            fork_point: None,
+        });
+        chats
+            .deliveries
+            .until(|| is(&chat, ChatState::Failed))
+            .await;
+        mac.core.engine().notify(aitvaras_model::Notification {
+            id: format!("stuck-{chat}"),
+            title: "Go".into(),
+            body: "Three tries to continue didn't work.".into(),
+            kind: aitvaras_model::NotificationKind::Notice,
+            chat: Some(chat.parse().unwrap()),
+            silent: false,
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        chat
+    };
+    let continued = gives_up().await;
+    let left = gives_up().await;
+    assert_eq!(mac.notified(), [] as [String; 0], "the phone shows it");
+    let remote = phone.core.on(&mac.id()).unwrap();
+    remote.send_message(&continued, "Go on").await.unwrap();
+    chats
+        .deliveries
+        .until(|| is(&continued, ChatState::Running))
+        .await;
+    phone.core.user_left();
+    // The other one is still where it was.
+    until(|| async { !mac.notified().is_empty() }).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(mac.notified(), [format!("stuck-{left}")]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
