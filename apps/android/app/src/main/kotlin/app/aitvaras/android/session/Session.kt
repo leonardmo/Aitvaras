@@ -434,19 +434,23 @@ class Session(
     fun userIsHere(now: Long = SystemClock.elapsedRealtime()) {
         if (toldHere != 0L && now - toldHere in 0 until HERE_EVERY_MS) return
         toldHere = now
+        left = false
         core.userIsHere()
     }
 
     fun userIsHereNow() = userIsHere()
 
+    private var left = false
+
     /** Into this phone. Not once they left: the microphone hears a little more until the app is off the screen. */
     private fun userSpeaks() {
-        if (toldHere != 0L) userIsHere()
+        if (!left) userIsHere()
     }
 
     /** Another app is in front, or the screen is dark. */
     fun userLeft() {
         toldHere = 0L
+        left = true
         core.userLeft()
     }
 

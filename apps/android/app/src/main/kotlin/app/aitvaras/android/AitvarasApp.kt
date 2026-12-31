@@ -55,7 +55,7 @@ class AitvarasApp : Application() {
     val start = Start(
         main,
         {
-            Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this), SharedFiles(this), PhoneMicrophone(this), SpeechEngine.of(this), main)
+            Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this), SharedFiles(this), PhoneMicrophone(this), SpeechEngine.of(applicationInfo.nativeLibraryDir), main)
         },
         ::opened,
     )

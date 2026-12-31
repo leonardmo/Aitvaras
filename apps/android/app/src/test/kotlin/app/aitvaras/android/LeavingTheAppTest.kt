@@ -9,11 +9,12 @@ import app.aitvaras.android.session.Session
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import org.junit.After
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -35,18 +36,18 @@ class LeavingTheAppTest {
     private val microphone = FakeMicrophone()
     private val app = RuntimeEnvironment.getApplication() as AitvarasApp
     private val place = DraftPlace.NewChat(null)
-    private val crashing = Thread.getDefaultUncaughtExceptionHandler()
     private lateinit var session: Session
     private lateinit var activity: ActivityController<MainActivity>
+
+    private fun session() = Session(
+        phone, PhoneNotifier(app), SharedFiles(app), CoroutineScope(Dispatchers.Main.immediate), foldedStatus = { _, _ -> null }, microphone = microphone,
+    ).also { phone.dictation.onDictation(DictationView(SpeechModel("Parakeet v3", 1uL, SpeechModelState.Ready), emptyList())) }
 
     /** Not made visible, so nothing is drawn: only what the activity is told counts. */
     @Before
     fun recording() {
-        session = Session(
-            phone, PhoneNotifier(app), SharedFiles(app), CoroutineScope(Dispatchers.Main.immediate), foldedStatus = { _, _ -> null }, microphone = microphone,
-        )
+        session = session()
         app.session = session
-        phone.dictation.onDictation(DictationView(SpeechModel("Parakeet v3", 1uL, SpeechModelState.Ready), emptyList()))
         activity = Robolectric.buildActivity(MainActivity::class.java).create().start().resume().topActivityResumed(true)
         idle()
         session.dictation.press(session.drafts[place]) { true }
@@ -55,8 +56,21 @@ class LeavingTheAppTest {
         assertEquals(listOf("here"), phone.presence)
     }
 
-    @After
-    fun handler() = Thread.setDefaultUncaughtExceptionHandler(crashing)
+    /** The core opens slower than the screen, and the mic is pressed without a touch, as with TalkBack. */
+    @Test
+    fun speakingCountsAlsoWhenTheCoreOpenedLate() {
+        session.dictation.discard(place)
+        idle()
+        app.session = null
+        phone.presence.clear()
+        val late = session()
+        app.session = late
+        late.dictation.press(late.drafts[place]) { true }
+        idle()
+        microphone.say()
+        idle()
+        assertEquals(listOf("here"), phone.presence)
+    }
 
     private fun idle(ms: Long = 50) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
@@ -97,5 +111,20 @@ class LeavingTheAppTest {
         assertEquals(listOf("here", "left"), phone.presence)
         activity.topActivityResumed(true)
         assertEquals(listOf("here", "left", "here"), phone.presence)
+    }
+
+    /** The app starts before anything of a test runs, and brings its own handler for crashes. */
+    companion object {
+        private var crashing: Thread.UncaughtExceptionHandler? = null
+
+        @BeforeClass
+        @JvmStatic
+        fun keep() {
+            crashing = Thread.getDefaultUncaughtExceptionHandler()
+        }
+
+        @AfterClass
+        @JvmStatic
+        fun restore() = Thread.setDefaultUncaughtExceptionHandler(crashing)
     }
 }

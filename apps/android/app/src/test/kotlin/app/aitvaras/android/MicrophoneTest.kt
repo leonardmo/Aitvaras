@@ -15,6 +15,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -180,6 +181,8 @@ class MicrophoneTest {
         val new = core("fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp")
         assertTrue(SpeechEngine.runsOn(new + new))
         assertFalse(SpeechEngine.runsOn(old))
+        assertEquals("libaitvaras-dictate.so", SpeechEngine.of("/lib", new)?.name)
+        assertNull(SpeechEngine.of("/lib", old))
         assertFalse("every core may run it", SpeechEngine.runsOn(new + old))
         assertTrue("it is tried", SpeechEngine.runsOn(""))
     }
