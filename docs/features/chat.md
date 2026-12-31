@@ -1181,6 +1181,12 @@ entry to start another.
   allows the next one. The agent may name only a kind of model, such as "opus":
   that is the newest one the device offers. The user chooses in the composer's
   picker, which offers only what this subchat can run.
+- **The account** (D47) is the parent's where the subchat uses the same agent on the
+  same device, else the one of the same name there, else the agent's oldest one. The
+  options list each account by the user's name for it ("Main account" for one never
+  named beside others), and the agent can name one in its proposal. A name that
+  isn't there is refused with the names that are. The start is for that account:
+  removed before the subchat runs, it fails, and nothing takes another one.
 - **The user starts one alone:** "New subchat" in the chat's menu opens an empty
   composer with the parent's settings. Sending the first message starts it. That
   click is the user's, so there is no card. It runs on the parent's own device;
@@ -1189,8 +1195,8 @@ entry to start another.
   and who its parent is. It gets no copy of the parent's transcript.
 - **Subscription limits** are listed apart from devices. Five-hour and weekly
   observations include resets when known; passed resets and offline observations
-  are stale. The CLIs expose no reliable account identifier, so capacity is
-  never added across devices.
+  are stale. Each account that can be chosen has its own (#635). The CLIs expose no
+  reliable account identifier, so capacity is never added up.
 - **Delivery.** An approved start waits on the parent's device and can be
   cancelled until the other device claims it. That device checks the project and
   its own model list; if the choice is gone, the card says so and asks for a new

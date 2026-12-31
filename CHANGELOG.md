@@ -9,6 +9,9 @@ Notable changes per release. The format follows
 
 ### Added
 
+- **Choose the account a subchat runs on:** the start card has a row for each of your
+  accounts and names the one it will use. Agents see each account by your name for it,
+  with its own limits, and can propose one.
 - **Run suggested commands on another device:** the Run button now also works in a
   chat on another Mac or on a server, from the Mac and from the phone. The command
   runs on the device that has the chat, with your rights there and only after your
@@ -18,6 +21,12 @@ Notable changes per release. The format follows
 - **Pictures from other devices:** a chat that runs on another device now shows the
   pictures in its answers, on the Mac and on the phone. Those up to 2 MB load by
   themselves; larger ones, and all of them on a metered connection, after a tap.
+
+### Fixed
+
+- **A subchat runs on its parent's account.** Until now it took the oldest account of
+  its agent, also when the chat ran on another one. Where the parent's account isn't
+  available, the card says which one is used instead.
 
 ## [0.3.1] - 2026-12-31
 
