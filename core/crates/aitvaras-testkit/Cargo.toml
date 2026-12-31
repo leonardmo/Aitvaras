@@ -25,6 +25,9 @@ tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "tim
 url.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+aitvaras-sandbox = { workspace = true, features = ["testing"] }
+
 [[bin]]
 name = "aitvaras-replay"
 path = "src/bin/replay.rs"
@@ -36,3 +39,8 @@ path = "src/bin/record.rs"
 [[bin]]
 name = "aitvaras-fake-tracker"
 path = "src/bin/fake-tracker.rs"
+
+# Test-only: the Linux sandbox helper, which starts every agent. Never shipped.
+[[bin]]
+name = "aitvaras-testkit-sandbox-helper"
+path = "src/bin/sandbox-helper.rs"

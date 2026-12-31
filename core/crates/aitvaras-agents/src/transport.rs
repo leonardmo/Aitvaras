@@ -268,6 +268,9 @@ impl Prepared {
                 policy.mark = Some(mark.clone());
                 own = spawn::Own::Sandbox(mark);
             }
+            if cfg!(target_os = "linux") {
+                own = spawn::Own::Sandbox(spawn::Own::word().map_err(TransportError::Spawn)?);
+            }
             (program, args) = aitvaras_sandbox::wrap(&policy, &spec.program, &args)?;
             temp = Some(dir);
         } else if let (Some(pi), Some(gate)) = (&spec.pi, &gate) {
@@ -289,6 +292,9 @@ impl Prepared {
             pi.write(&temp_dir, &gate, port, None, &mut args, &mut env)
                 .map_err(TransportError::Spawn)?;
             temp = Some(dir);
+        }
+        if cfg!(target_os = "linux") && spec.sandbox.is_none() {
+            own = spawn::Own::Environment(spawn::Own::word().map_err(TransportError::Spawn)?);
         }
         Ok(Self {
             command: spawn::Command {

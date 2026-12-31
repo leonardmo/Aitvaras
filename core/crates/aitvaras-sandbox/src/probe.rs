@@ -119,6 +119,11 @@ pub fn probe_main() {
         // What else the system says about it: its program, folder and files.
         #[cfg(target_os = "macos")]
         "about" => report(about(arg(1).parse().unwrap_or_else(|_| own_pid()))),
+        // Whether any program's arguments (`cmdline`) or environment
+        // (`environ`) hold a text, given backwards so that this one's own
+        // don't (Linux).
+        #[cfg(target_os = "linux")]
+        "search" => report(search(&arg(1), &arg(2).chars().rev().collect::<String>())),
         // Starts itself again in a group of its own and leaves. The second
         // one writes its number into the file and stays.
         "leave" => {
@@ -221,6 +226,24 @@ fn run(command: &[String]) -> Result<String, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ))
     }
+}
+
+#[cfg(target_os = "linux")]
+fn search(what: &str, text: &str) -> Result<String, String> {
+    let has = |bytes: &[u8]| {
+        bytes
+            .windows(text.len())
+            .any(|part| part == text.as_bytes())
+    };
+    for entry in std::fs::read_dir("/proc")
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
+        if std::fs::read(entry.path().join(what)).is_ok_and(|said| has(&said)) {
+            return Ok(format!("found it in {}", entry.path().display()));
+        }
+    }
+    Err("nobody shows it".into())
 }
 
 #[cfg(target_os = "macos")]
