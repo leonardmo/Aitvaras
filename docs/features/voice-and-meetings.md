@@ -4,16 +4,63 @@ Decisions: D5, D15, D25.
 
 ## Voice
 
-- **Dictation** in every composer, with any agent.
+- **Dictation** in every composer, with any agent (below).
 - **Voice mode.** A hands-free spoken back-and-forth with the model selected
   in the chat. Replies are shaped for talking: short, one point at a time.
   - Voice activity detection ends turns. Speaking over her stops playback
     (barge-in).
   - Text-to-speech speaks sentence by sentence.
 - **German and English.** Speech engines are device capabilities:
-  - **Mac:** Apple's on-device speech recognition, plus Apple or neural voices.
-  - **Android:** the platform recognizer or an on-device model.
+  - **Dictation:** one model in the shared core, the same on the Mac and Android.
+  - **Voice mode, Mac:** Apple's on-device speech recognition, plus Apple or
+    neural voices.
+  - **Voice mode, Android:** the platform recognizer or an on-device model.
 - **Voice chats** are ordinary chats in a project (General by default).
+
+## Dictation
+
+Decision: D40. What the user sees: `design/components/composer.md`, "Dictation".
+
+- **The sound stays on the device the user speaks into,** also when the chat
+  runs on another one: nothing in the remote protocol takes sound. Only the
+  text goes to the chat, like typed text. It works without internet and with
+  "Local only" on.
+- **A recording is a file of its own** in Aitvaras's state folder, readable for
+  the user only and left out of backups. It is deleted as soon as its text is in
+  the message, or when the user deletes it. It never gets into the database, the
+  log or the sync, and no log or error quotes what was said.
+- **Nothing said is lost.** The file grows while the user speaks. When a call
+  takes the microphone, the app ends or the engine fails, the recording stays
+  with its chat and can be tried again. It is deleted only once its text is
+  saved with the message. A retry never sends by itself. What
+  nobody tried again or deleted for 7 days goes at the next start, because its chat may be gone.
+- **At most 30 minutes,** then it stops and becomes text.
+- **The model** is NVIDIA's Parakeet TDT 0.6B v3: 25 languages, detected by
+  itself, with punctuation. `core/crates/aitvaras-dictation/model.json` pins the
+  one file with its size and SHA-256. It is downloaded once per device, after
+  the user saw its size and agreed; the download goes on where it stopped. A
+  device with too little memory or disk is told before the first byte.
+  Downloading and removing pass the policy and are in the log.
+- **Checked every time it is loaded,** not only after the download, because
+  native code reads it.
+- **The engine is a program of its own,** `aitvaras-dictate`, started with each
+  recording and gone after it. Native code that reads a large file and sound can
+  crash; then this program ends, the app goes on and the recording is still
+  there. It also gives the model's memory back at once. The model is loaded
+  while the user speaks. On the Mac it runs in the sandbox, without network and
+  without the user's files; on Android it has the app's own rights.
+- **It is whisper.cpp,** built by `make dictate` from its source at the commit in
+  `core/crates/aitvaras-dictation/engine/source.json`; nothing prebuilt is
+  downloaded. The program around it is `engine/main.cpp`. What it is asked and
+  answers is in `src/engine.rs`: another engine only has to do the same.
+- **The model hears 12 to 25 seconds at a time,** cut where the user pauses. In
+  one long piece it dropped whole sentences where the language changed. It also
+  keeps the memory at about 1 GB, however long the recording is. `model.json`
+  asks for more, so that a device with less than 4 GB, which would swap or end
+  other apps, is told instead.
+- **The Mac compiles the engine's GPU programs once,** at its first start after
+  an install or update (about 10 seconds), and keeps them in a folder that only
+  the engine uses, the only one it may write.
 
 ## Meeting mode
 

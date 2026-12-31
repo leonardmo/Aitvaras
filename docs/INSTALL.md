@@ -13,7 +13,7 @@ build it from source.
 ## What you need
 
 - **Mac:** Apple Silicon, macOS 27. To build it yourself also Xcode 27,
-  Homebrew with `xcodegen` and `openssl@3`, and Rust 1.92 or newer
+  Homebrew with `xcodegen`, `cmake`, `jq` and `openssl@3`, and Rust 1.92 or newer
   (`rustup`). The agent CLIs you want to use: Claude Code (`claude`),
   Codex (`codex`), and `gh`, which also sets up the release keys.
 - **Server:** Linux on amd64 or arm64, reachable from the Mac over your
@@ -113,7 +113,8 @@ The build runs with the hardened runtime, so nothing can inject code into
 it through `DYLD_` variables or a debugger. Library validation is off,
 through `apps/macos/App/SelfSigned.entitlements` alone, because a
 certificate without an Apple team can't pass it for the app's own Sparkle
-framework. So keep `/Applications/Aitvaras.app` writable only by
+framework. The other entitlement in it, the microphone for dictation, turns
+nothing off: macOS asks before the app may listen. So keep `/Applications/Aitvaras.app` writable only by
 you, as it is by default. Without the update key the app says it can't
 update itself; rebuild to update. Both targets sign every piece of
 the bundle again and check it the way a release is checked, and stop

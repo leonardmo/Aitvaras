@@ -2,6 +2,7 @@
 
 pub mod commands;
 pub mod conversation;
+pub mod dictation;
 pub mod find;
 pub mod history;
 #[cfg(test)]
@@ -200,6 +201,8 @@ pub struct CoreConfig {
     pub copies: Option<Arc<aitvaras_models::copies::Copies>>,
     /// How a new copy is tested; by running it when `None`.
     pub copy_trial: Option<Arc<dyn aitvaras_models::copies::Trial>>,
+    /// The speech engine's program. Dictation isn't there without it.
+    pub speech_engine: Option<PathBuf>,
 }
 
 /// How long a Move may take by default: enough for a large branch.
@@ -267,6 +270,7 @@ impl CoreConfig {
             ollama: None,
             copies: None,
             copy_trial: None,
+            speech_engine: None,
         }
     }
 }
@@ -307,6 +311,7 @@ pub struct Core {
     updates: Option<Arc<crate::updates::Updates>>,
     model_servers: Arc<aitvaras_models::ModelServers>,
     search_service: Arc<crate::web_search::SearchServiceTool>,
+    dictation: Option<Arc<aitvaras_dictation::Dictation>>,
     /// The devices that asked for a sign-in here: whose sign-ins
     /// [`Core::idle`] looks at.
     sign_in_owners: std::sync::Mutex<BTreeSet<String>>,
@@ -691,6 +696,8 @@ impl Core {
             model_servers.clone(),
         ));
         tools.register(search_service.clone());
+        let dictation = dictation::open(config.speech_engine, state_dir.as_ref(), &home);
+        tools.register(dictation::SpeechModelTool::new(dictation.clone()));
         tools.register(crate::links::LinkTool::new(store.clone()));
         tools.register(crate::moves::MoveTool::sending());
         tools.register(crate::moves::MoveTool::receiving());
@@ -898,6 +905,7 @@ impl Core {
             updates,
             model_servers,
             search_service,
+            dictation,
             sign_in_owners: std::sync::Mutex::default(),
             installed_agents,
             worker_ready: Default::default(),

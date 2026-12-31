@@ -148,6 +148,8 @@ impl Library {
         self.fits(&model).await?;
         let (library, wanted) = (self.clone(), model.clone());
         if blocking(move || library.prepare(&wanted)).await?? {
+            // It may not have counted as there without its record.
+            self.changed.send_replace(());
             return Ok(());
         }
         self.failed().remove(&model.sha256);

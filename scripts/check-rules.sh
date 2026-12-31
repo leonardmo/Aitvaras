@@ -79,16 +79,23 @@ scan "entitlement that allows code injection (D32)" \
     'com\.apple\.security\.cs\.(allow-dyld-environment-variables|allow-unsigned-executable-memory|disable-executable-page-protection)' \
     apps
 # Library validation goes off only for self-signed builds, only through
-# their one entitlements file, and that file holds nothing else.
+# their one entitlements file. Beside it both files hold the microphone
+# (dictation), and nothing else.
 SELF_SIGNED_ENTITLEMENTS=apps/macos/App/SelfSigned.entitlements
 scan "library validation off outside $SELF_SIGNED_ENTITLEMENTS (D32)" \
     'com\.apple\.security\.cs\.disable-library-validation' \
     apps ":(exclude)$SELF_SIGNED_ENTITLEMENTS"
-if [[ -f $SELF_SIGNED_ENTITLEMENTS ]] \
-    && [[ $(grep -o '<key>[^<]*</key>' "$SELF_SIGNED_ENTITLEMENTS") != '<key>com.apple.security.cs.disable-library-validation</key>' ]]; then
-    echo "✗ $SELF_SIGNED_ENTITLEMENTS may hold only com.apple.security.cs.disable-library-validation" >&2
+only_entitlements() { # <file> <key>... (sorted)
+    local file=$1
+    shift
+    [[ -f $file ]] || return 0
+    [[ $(grep -o '<key>[^<]*</key>' "$file" | sort) == "$(printf '<key>%s</key>\n' "$@")" ]] && return 0
+    echo "✗ $file may hold only $*" >&2
     FAILED=1
-fi
+}
+only_entitlements "$SELF_SIGNED_ENTITLEMENTS" \
+    com.apple.security.cs.disable-library-validation com.apple.security.device.audio-input
+only_entitlements apps/macos/App/Aitvaras.entitlements com.apple.security.device.audio-input
 
 # Tests never reach the user's Keychain items or bring up a macOS prompt:
 # test scripts use a keychain file of their own (signing only), app tests a

@@ -1,0 +1,39 @@
+[package]
+name = "aitvaras-dictation"
+description = "Turns what the user says into text on the device they speak into: recordings, the speech model and the engine's own process."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aitvaras-models.workspace = true
+aitvaras-sandbox.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+uuid.workspace = true
+
+[features]
+# The stand-in for the speech engine.
+testing = []
+
+[dev-dependencies]
+# Turns on `testing` for this crate's own tests, whichever crates are tested.
+aitvaras-dictation = { path = ".", features = ["testing"] }
+aitvaras-models = { workspace = true, features = ["testing"] }
+aitvaras-testkit.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+
+# Test-only: speaks the helper's protocol without a model. Never shipped.
+[[bin]]
+name = "aitvaras-dictate-fake"
+path = "src/bin/aitvaras-dictate-fake.rs"
+required-features = ["testing"]

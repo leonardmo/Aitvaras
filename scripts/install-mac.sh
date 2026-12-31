@@ -270,6 +270,7 @@ install() {
         say "Building (kept in $build_dir)"
         CARGO_TARGET_DIR="$build_dir/cargo" "$root/scripts/core-bindings.sh"
         "$root/scripts/pi-bundle.sh" macos-aarch64 "$root/apps/macos/.build-rust/pi"
+        "$root/scripts/dictate-build.sh" macos-aarch64 "$root/apps/macos/.build-rust/aitvaras-dictate"
         (cd "$root/apps/macos" && xcodegen generate --quiet)
         mkdir -p "$build_dir/xcode"
         # Xcode doesn't remove files a build no longer makes from the

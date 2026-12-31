@@ -28,6 +28,8 @@
 	<string>27.0</string>
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>For dictation. What you say becomes text on this Mac and is never sent anywhere as sound.</string>
 	<key>SUAllowsAutomaticUpdates</key>
 	<false/>
 	<key>SUAllowsKeyRotationBeforeExtraction</key>
