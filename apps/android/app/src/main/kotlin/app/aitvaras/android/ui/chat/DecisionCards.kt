@@ -8,6 +8,8 @@ import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.Chip
 import app.aitvaras.android.session.SubchatStart
 import app.aitvaras.android.session.SubchatCard
+import app.aitvaras.android.session.LocalModels
+import app.aitvaras.android.session.StartOffer
 import app.aitvaras.android.session.StartPicks
 import app.aitvaras.android.session.PlacedSubchat
 import androidx.compose.runtime.CompositionLocalProvider
@@ -60,6 +62,7 @@ import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.session.approve
+import app.aitvaras.android.session.id
 import app.aitvaras.android.session.edit
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
@@ -135,7 +138,7 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
     ) {
         for (card in starts) key(card.id) {
             Counted(card.id) {
-                WorkerStart(card, session.allChats.firstOrNull { it.chat.id == card.id }?.chat?.title, { session.modelName(device, it) }, { session.openChat(card.id) }) {
+                WorkerStart(card, session.allChats.firstOrNull { it.chat.id == card.id }?.chat?.title, { session.startsOn(device, it) }, { session.openChat(card.id) }) {
                     session.act { core.decideWorker(card.creator, card.id, it) }
                 }
             }
@@ -177,9 +180,9 @@ internal fun countedBelow(device: PairedDevice, chat: String, transcript: Transc
 
 /** The draft stays editable until the user presses Start, which counts for this one subchat only. */
 @Composable
-internal fun WorkerStart(card: WorkerCard, subchat: String?, modelName: (WorkerChoice) -> String?, open: () -> Unit, decide: (WorkerEdit?) -> Unit) {
+internal fun WorkerStart(card: WorkerCard, subchat: String?, device: (String) -> PairedDevice?, open: () -> Unit, decide: (WorkerEdit?) -> Unit) {
     val start = SubchatStart(card, subchat)
-    if (!start.waits) return Started(card, start, modelName, open) { decide(null) }
+    if (!start.waits) return Started(card, start, device, open) { decide(null) }
     var edit by remember { mutableStateOf(card.edit) }
     val inputs = remember { CardInputs() }
     val choice = card.choices.getOrNull(edit.choice.toInt())
@@ -198,7 +201,7 @@ internal fun WorkerStart(card: WorkerCard, subchat: String?, modelName: (WorkerC
                     brief = it
                     edit = edit.copy(brief = it.text)
                 }
-                if (choice != null) StartChips(card, choice, edit, modelName) { edit = it }
+                if (choice != null) StartChips(card, choice, edit, device(choice.device)) { edit = it }
                 val note = when {
                     tooLong -> "This text is too long for a subchat. Shorten it to start."
                     choice?.online == false -> "${choice.name} is offline. The subchat starts when it is back."
@@ -210,47 +213,59 @@ internal fun WorkerStart(card: WorkerCard, subchat: String?, modelName: (WorkerC
     )
 }
 
-private enum class Pick(val title: String) { Device("Runs on"), Model("Agent and model"), Effort("Effort"), Mode("Permissions") }
+private enum class Pick(val title: String) { Device("Runs on"), Mode("Permissions") }
 
-private fun effort(choice: WorkerChoice) = choice.effort.replaceFirstChar { it.uppercase() }
-
-private fun agentAndModel(choice: WorkerChoice, modelName: (WorkerChoice) -> String?) =
-    "${if (choice.agent == ChatAgent.PI) "Local" else choice.agent.title}, ${modelName(choice) ?: choice.model}"
+/** The composer's settings for a subchat that waits for Start: only what the core offers for it. */
+@Composable
+private fun startSettings(card: WorkerCard, choice: WorkerChoice, device: PairedDevice?, choose: (Int) -> Unit = {}): RunSettings {
+    val accounts = device?.details?.accounts.orEmpty()
+    val servers = device?.details?.modelServers
+    val offer = remember(card.choices, choice.device, device, accounts, servers) {
+        StartOffer.of(card.choices.filter { it.device == choice.device }, accounts, servers) { agent -> runCatching { device?.core?.agentModels(agent) }.getOrNull().orEmpty() }
+    }
+    val picks = StartPicks(card.choices)
+    fun pick(agent: ChatAgent, model: String?, effort: String) {
+        picks.index(choice.device, agent, model, effort)?.let(choose)
+    }
+    return RunSettings(
+        device, emptyList(), choice.agent, choice.model, choice.effort, ChatMode.ASK, {},
+        setAgent = { pick(it, null, choice.effort) },
+        setModel = { pick(choice.agent, it.id, if (choice.effort in it.efforts) choice.effort else it.defaultEffort.orEmpty()) },
+        setEffort = { pick(choice.agent, choice.model, it) }, setMode = {}, onlyAgent = true,
+        setLocal = { pick(ChatAgent.PI, it, "") }, local = LocalModels.of(device, choice.agent, choice.model),
+        accounts = AccountChoice(offer.accounts, offer.accounts.firstOrNull { it.agent == choice.agent }?.id ?: choice.agent.id),
+        agents = offer.agents, servers = offer.servers,
+    )
+}
 
 @Composable
-private fun StartChips(card: WorkerCard, choice: WorkerChoice, edit: WorkerEdit, modelName: (WorkerChoice) -> String?, change: (WorkerEdit) -> Unit) {
+private fun StartChips(card: WorkerCard, choice: WorkerChoice, edit: WorkerEdit, device: PairedDevice?, change: (WorkerEdit) -> Unit) {
     var choosing by remember { mutableStateOf<Pick?>(null) }
+    var model by remember { mutableStateOf(false) }
     val picks = remember(card.choices) { StartPicks(card.choices) }
-    val efforts = picks.efforts(choice)
-
-    fun agent(of: WorkerChoice) = if (of.agent == ChatAgent.PI) R.drawable.sym_memory else R.drawable.sym_cloud
-
-    @Composable
-    fun Choice(pick: Pick, text: String, symbol: Int) = Chip(text, Modifier.semantics { contentDescription = "${pick.title}: $text" }, symbol) { choosing = pick }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.s)) {
-        Choice(Pick.Device, SubchatStart.deviceLabel(choice, card.choices), R.drawable.sym_dns)
-        Choice(Pick.Model, agentAndModel(choice, modelName), agent(choice))
-        if (efforts.size > 1) Choice(Pick.Effort, effort(choice), R.drawable.sym_tune)
-        Choice(Pick.Mode, edit.mode.title, edit.mode.symbol)
-        if (choice.worktrees) Chip("Own worktree", Modifier.semantics { selected = edit.worktree }, R.drawable.sym_fork_right, on = edit.worktree) { change(edit.copy(worktree = !edit.worktree)) }
-    }
-    val pick = choosing ?: return
     val close = { choosing = null }
     fun choose(index: Int) {
         change(edit.copy(choice = index.toUInt(), worktree = edit.worktree && card.choices[index].worktrees))
         close()
     }
+    val settings = startSettings(card, choice, device, ::choose)
+
+    @Composable
+    fun Choice(pick: Pick, text: String, symbol: Int) = Chip(text, Modifier.semantics { contentDescription = "${pick.title}: $text" }, symbol) { choosing = pick }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.s)) {
+        Choice(Pick.Device, SubchatStart.deviceLabel(choice, card.choices), R.drawable.sym_dns)
+        ModelChip(settings) { model = true }
+        Choice(Pick.Mode, edit.mode.title, edit.mode.symbol)
+        if (choice.worktrees) Chip("Own worktree", Modifier.semantics { selected = edit.worktree }, R.drawable.sym_fork_right, on = edit.worktree) { change(edit.copy(worktree = !edit.worktree)) }
+    }
+    // The composer's sheet: agent, model and effort together.
+    if (model) SettingsSheet(settings, { model = false })
+    val pick = choosing ?: return
     Sheet(pick.title, close) {
         when (pick) {
             Pick.Device -> OptionList(
                 picks.devices.map { card.choices[it] }.map { Option(it.device, SubchatStart.deviceLabel(it, card.choices), if (it.online) "" else "Offline", R.drawable.sym_dns) }, choice.device,
             ) { choose(picks.move(edit.choice.toInt(), it)) }
-            Pick.Model -> {
-                val models = picks.models(choice.device)
-                val chosen = models.firstOrNull { card.choices[it].agent == choice.agent && card.choices[it].model == choice.model }
-                OptionList(models.map { Option<Int?>(it, agentAndModel(card.choices[it], modelName), "", agent(card.choices[it])) }, chosen) { it?.let(::choose) }
-            }
-            Pick.Effort -> OptionList(efforts.map { Option(it, effort(card.choices[it])) }, efforts.firstOrNull { card.choices[it].effort == choice.effort } ?: 0, ::choose)
             Pick.Mode -> OptionList(
                 listOf(ChatMode.ASK, ChatMode.AUTO).map {
                     val allowed = it == ChatMode.ASK || card.allowAuto
@@ -267,7 +282,7 @@ private fun StartChips(card: WorkerCard, choice: WorkerChoice, edit: WorkerEdit,
 
 /** Decided: one quiet line, and below it on what it was to run. */
 @Composable
-private fun Started(card: WorkerCard, start: SubchatStart, modelName: (WorkerChoice) -> String?, open: () -> Unit, dismiss: () -> Unit) {
+private fun Started(card: WorkerCard, start: SubchatStart, device: (String) -> PairedDevice?, open: () -> Unit, dismiss: () -> Unit) {
     val symbol = when (card.state) {
         WorkerState.DRAFT, WorkerState.WAITING -> R.drawable.sym_schedule
         WorkerState.STARTING -> R.drawable.sym_arrow_upward
@@ -279,7 +294,7 @@ private fun Started(card: WorkerCard, start: SubchatStart, modelName: (WorkerCho
             QuietLine(symbol, start.title, wraps = true, tint = if (card.state == WorkerState.FAILED) T.Color.State.failed() else T.Color.Text.secondary())
             val choice = start.choice
             if (card.state != WorkerState.STARTED && choice != null) Text(
-                listOf(agentAndModel(choice, modelName), effort(choice)).filter { it.isNotEmpty() }.joinToString(", "), Modifier.padding(start = INDENT),
+                modelTitle(startSettings(card, choice, device(choice.device))), Modifier.padding(start = INDENT),
                 color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
             )
         }

@@ -12560,6 +12560,12 @@ public struct NewChatDefaultsView: Equatable, Hashable {
      */
     public var effort: String
     public var mode: ChatMode
+    /**
+     * What the project's last chat used, when this device doesn't have that
+     * account and starts on another: a chat on the device that has it still
+     * starts with it.
+     */
+    public var elsewhere: UsedElsewhere?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -12572,12 +12578,18 @@ public struct NewChatDefaultsView: Equatable, Hashable {
          */model: String, 
         /**
          * Empty: the agent's own default.
-         */effort: String, mode: ChatMode) {
+         */effort: String, mode: ChatMode, 
+        /**
+         * What the project's last chat used, when this device doesn't have that
+         * account and starts on another: a chat on the device that has it still
+         * starts with it.
+         */elsewhere: UsedElsewhere? = nil) {
         self.agent = agent
         self.account = account
         self.model = model
         self.effort = effort
         self.mode = mode
+        self.elsewhere = elsewhere
     }
 
     
@@ -12600,7 +12612,8 @@ public struct FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer {
                 account: FfiConverterOptionString.read(from: &buf), 
                 model: FfiConverterString.read(from: &buf), 
                 effort: FfiConverterString.read(from: &buf), 
-                mode: FfiConverterTypeChatMode.read(from: &buf)
+                mode: FfiConverterTypeChatMode.read(from: &buf), 
+                elsewhere: FfiConverterOptionTypeUsedElsewhere.read(from: &buf)
         )
     }
 
@@ -12610,6 +12623,7 @@ public struct FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer {
         FfiConverterString.write(value.model, into: &buf)
         FfiConverterString.write(value.effort, into: &buf)
         FfiConverterTypeChatMode.write(value.mode, into: &buf)
+        FfiConverterOptionTypeUsedElsewhere.write(value.elsewhere, into: &buf)
     }
 }
 
@@ -14981,6 +14995,11 @@ public struct ServerModel: Equatable, Hashable {
      * Why no chat can run on it, in a few words; `None` when one can.
      */
     public var unusable: String?
+    /**
+     * Below its name: why no chat can run on it, or that its size isn't
+     * known, and what to do. An older device sends none.
+     */
+    public var note: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -15004,7 +15023,11 @@ public struct ServerModel: Equatable, Hashable {
          */choice: String, 
         /**
          * Why no chat can run on it, in a few words; `None` when one can.
-         */unusable: String?) {
+         */unusable: String?, 
+        /**
+         * Below its name: why no chat can run on it, or that its size isn't
+         * known, and what to do. An older device sends none.
+         */note: String?) {
         self.id = id
         self.contextTokens = contextTokens
         self.maxContextTokens = maxContextTokens
@@ -15015,6 +15038,7 @@ public struct ServerModel: Equatable, Hashable {
         self.coding = coding
         self.choice = choice
         self.unusable = unusable
+        self.note = note
     }
 
     
@@ -15042,7 +15066,8 @@ public struct FfiConverterTypeServerModel: FfiConverterRustBuffer {
                 local: FfiConverterBool.read(from: &buf), 
                 coding: FfiConverterTypeModelFit.read(from: &buf), 
                 choice: FfiConverterString.read(from: &buf), 
-                unusable: FfiConverterOptionString.read(from: &buf)
+                unusable: FfiConverterOptionString.read(from: &buf), 
+                note: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -15057,6 +15082,7 @@ public struct FfiConverterTypeServerModel: FfiConverterRustBuffer {
         FfiConverterTypeModelFit.write(value.coding, into: &buf)
         FfiConverterString.write(value.choice, into: &buf)
         FfiConverterOptionString.write(value.unusable, into: &buf)
+        FfiConverterOptionString.write(value.note, into: &buf)
     }
 }
 
@@ -17097,6 +17123,69 @@ public func FfiConverterTypeUsageLimitView_lift(_ buf: RustBuffer) throws -> Usa
 #endif
 @Sendable public func FfiConverterTypeUsageLimitView_lower(_ value: UsageLimitView) -> RustBuffer {
     return FfiConverterTypeUsageLimitView.lower(value)
+}
+
+
+/**
+ * An agent and its account on another device.
+ */
+public struct UsedElsewhere: Equatable, Hashable {
+    public var agent: String
+    /**
+     * As [`NewChatDefaultsView::account`].
+     */
+    public var account: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(agent: String, 
+        /**
+         * As [`NewChatDefaultsView::account`].
+         */account: String?) {
+        self.agent = agent
+        self.account = account
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension UsedElsewhere: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUsedElsewhere: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UsedElsewhere {
+        return
+            try UsedElsewhere(
+                agent: FfiConverterString.read(from: &buf), 
+                account: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: UsedElsewhere, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.agent, into: &buf)
+        FfiConverterOptionString.write(value.account, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUsedElsewhere_lift(_ buf: RustBuffer) throws -> UsedElsewhere {
+    return try FfiConverterTypeUsedElsewhere.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeUsedElsewhere_lower(_ value: UsedElsewhere) -> RustBuffer {
+    return FfiConverterTypeUsedElsewhere.lower(value)
 }
 
 
@@ -28429,6 +28518,30 @@ fileprivate struct FfiConverterOptionTypeUsageLimitOptions: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeUsageLimitOptions.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeUsedElsewhere: FfiConverterRustBuffer {
+    typealias SwiftType = UsedElsewhere?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeUsedElsewhere.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeUsedElsewhere.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

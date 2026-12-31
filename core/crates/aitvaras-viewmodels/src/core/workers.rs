@@ -38,6 +38,11 @@ pub struct WorkerChoice {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub local: bool,
+    /// The name under which its CLI offers the newest model of a kind, such
+    /// as `opus`, when this is that model (#637).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub kind: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +231,7 @@ impl Core {
                                 worktrees: storage == StorageMode::Git,
                                 online: true,
                                 local,
+                                kind: m.kind().map(str::to_owned),
                             };
                             if !choices.contains(&choice) {
                                 choices.push(choice);
@@ -269,6 +275,9 @@ impl Core {
                             && aitvaras_agents::models::safe_value(&c.model)
                             && (c.effort.is_empty()
                                 || aitvaras_agents::models::safe_value(&c.effort))
+                            && c.kind
+                                .as_deref()
+                                .is_none_or(aitvaras_agents::models::safe_value)
                     })
                 {
                     cache.insert(key, capacity.clone());
@@ -354,7 +363,7 @@ impl AitvarasTool for WorkerTool {
             (
                 "aitvaras_propose_subchat",
                 "Propose a subchat",
-                "Hand a part of the work to a chat of its own that reports back by itself. Explain the choice in chat. Propose a clean standalone brief without copying chat history. Use an exact device, agent, model and effort from aitvaras_subchat_options. Every subchat has its own card, and only the user's Start creates it. End your turn afterwards: each finished turn of a subchat wakes you with its answer.",
+                "Hand a part of the work to a chat of its own that reports back by itself. Explain the choice in chat. Propose a clean standalone brief without copying chat history. Use an exact device, agent, model and effort from aitvaras_subchat_options; its `kind`, such as opus, as the model means the newest of that kind. Every subchat has its own card, and only the user's Start creates it. End your turn afterwards: each finished turn of a subchat wakes you with its answer.",
                 Risk::ReversibleWrite,
                 json!({"type":"object","additionalProperties":false,"required":["device","agent","model","effort","reason","brief","mode","worktree"],"properties":{
                    "device":{"type":"string"},"agent":{"enum":["claudeCode","codex","pi"]},"model":{"type":"string"},"effort":{"type":"string"},"reason":{"type":"string"},"brief":{"type":"string"},"mode":{"enum":["ask","auto"]},"worktree":{"type":"boolean"}
@@ -399,6 +408,21 @@ struct Draft {
     mode: ChatMode,
     worktree: bool,
 }
+/// The choice a draft names: its exact model, else the newest of the kind it
+/// says ("opus").
+fn choice_named(choices: &[WorkerChoice], d: &Draft) -> Option<usize> {
+    let there = |c: &&WorkerChoice| c.device == d.device && c.agent == d.agent;
+    let exact = choices.iter().filter(there).any(|c| c.model == d.model);
+    choices.iter().position(|c| {
+        there(&c)
+            && c.effort == d.effort
+            && if exact {
+                c.model == d.model
+            } else {
+                c.kind.as_deref() == Some(d.model.as_str())
+            }
+    })
+}
 #[async_trait]
 impl Tool for Bound {
     fn definition(&self) -> &ToolDefinition {
@@ -437,15 +461,7 @@ impl Tool for Bound {
             });
         }
         let d: Draft = serde_json::from_value(input).map_err(failure)?;
-        let choice = choices
-            .iter()
-            .position(|c| {
-                c.device == d.device
-                    && c.agent == d.agent
-                    && c.model == d.model
-                    && c.effort == d.effort
-            })
-            .ok_or_else(|| failure(invalid()))? as u32;
+        let choice = choice_named(&choices, &d).ok_or_else(|| failure(invalid()))? as u32;
         let worker = ChatId::new(core.store.ids().as_ref());
         core.store
             .write(move |ctx| {
@@ -983,6 +999,37 @@ mod worker_guards {
     use aitvaras_store::moves;
     use uuid::Uuid;
 
+    /// "Opus" is the newest Opus; an exact model stays that one.
+    #[test]
+    fn a_draft_may_name_the_kind_of_a_model() {
+        let choice = |model: &str, kind: Option<&str>, effort: &str| WorkerChoice {
+            device: "a".into(),
+            name: "Laptop".into(),
+            agent: ChatAgent::ClaudeCode,
+            model: model.into(),
+            effort: effort.into(),
+            worktrees: false,
+            online: true,
+            local: false,
+            kind: kind.map(str::to_owned),
+        };
+        let choices = [
+            choice("opus-5", None, "high"),
+            choice("opus-5-6", Some("opus"), "low"),
+            choice("opus-5-6", Some("opus"), "high"),
+        ];
+        let named = |device: &str, model: &str, effort: &str| {
+            let draft = json!({"device": device, "agent": "claudeCode", "model": model, "effort": effort,
+                "reason": "r", "brief": "b", "mode": "ask", "worktree": false});
+            choice_named(&choices, &serde_json::from_value(draft).unwrap())
+        };
+        assert_eq!(named("a", "opus", "high"), Some(2));
+        assert_eq!(named("a", "opus-5", "high"), Some(0));
+        assert_eq!(named("a", "opus-5", "low"), None);
+        assert_eq!(named("a", "sonnet", "high"), None);
+        assert_eq!(named("b", "opus", "high"), None);
+    }
+
     async fn open(dir: &tempfile::TempDir) -> Arc<Core> {
         let mut cfg = CoreConfig::new(dir.path().join("test.sqlite"));
         cfg.agents = AgentSource::Disabled;
@@ -1014,6 +1061,7 @@ mod worker_guards {
                         online: false,
                         worktrees: false,
                         local: false,
+                        kind: None,
                     }],
                     edit: WorkerEdit {
                         brief: "Edited brief".into(),

@@ -15188,6 +15188,13 @@ data class NewChatDefaultsView (
     var `effort`: kotlin.String
     , 
     var `mode`: ChatMode
+    , 
+    /**
+     * What the project's last chat used, when this device doesn't have that
+     * account and starts on another: a chat on the device that has it still
+     * starts with it.
+     */
+    var `elsewhere`: UsedElsewhere? = null 
     
 ){
     
@@ -15209,6 +15216,7 @@ public object FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer<NewCha
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeChatMode.read(buf),
+            FfiConverterOptionalTypeUsedElsewhere.read(buf),
         )
     }
 
@@ -15217,7 +15225,8 @@ public object FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer<NewCha
             FfiConverterOptionalString.allocationSize(value.`account`) +
             FfiConverterString.allocationSize(value.`model`) +
             FfiConverterString.allocationSize(value.`effort`) +
-            FfiConverterTypeChatMode.allocationSize(value.`mode`)
+            FfiConverterTypeChatMode.allocationSize(value.`mode`) +
+            FfiConverterOptionalTypeUsedElsewhere.allocationSize(value.`elsewhere`)
     )
 
     override fun write(value: NewChatDefaultsView, buf: ByteBuffer) {
@@ -15226,6 +15235,7 @@ public object FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer<NewCha
             FfiConverterString.write(value.`model`, buf)
             FfiConverterString.write(value.`effort`, buf)
             FfiConverterTypeChatMode.write(value.`mode`, buf)
+            FfiConverterOptionalTypeUsedElsewhere.write(value.`elsewhere`, buf)
     }
 }
 
@@ -16998,6 +17008,12 @@ data class ServerModel (
      * Why no chat can run on it, in a few words; `None` when one can.
      */
     var `unusable`: kotlin.String?
+    , 
+    /**
+     * Below its name: why no chat can run on it, or that its size isn't
+     * known, and what to do. An older device sends none.
+     */
+    var `note`: kotlin.String?
     
 ){
     
@@ -17024,6 +17040,7 @@ public object FfiConverterTypeServerModel: FfiConverterRustBuffer<ServerModel> {
             FfiConverterTypeModelFit.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -17037,7 +17054,8 @@ public object FfiConverterTypeServerModel: FfiConverterRustBuffer<ServerModel> {
             FfiConverterBoolean.allocationSize(value.`local`) +
             FfiConverterTypeModelFit.allocationSize(value.`coding`) +
             FfiConverterString.allocationSize(value.`choice`) +
-            FfiConverterOptionalString.allocationSize(value.`unusable`)
+            FfiConverterOptionalString.allocationSize(value.`unusable`) +
+            FfiConverterOptionalString.allocationSize(value.`note`)
     )
 
     override fun write(value: ServerModel, buf: ByteBuffer) {
@@ -17051,6 +17069,7 @@ public object FfiConverterTypeServerModel: FfiConverterRustBuffer<ServerModel> {
             FfiConverterTypeModelFit.write(value.`coding`, buf)
             FfiConverterString.write(value.`choice`, buf)
             FfiConverterOptionalString.write(value.`unusable`, buf)
+            FfiConverterOptionalString.write(value.`note`, buf)
     }
 }
 
@@ -18545,6 +18564,50 @@ public object FfiConverterTypeUsageLimitView: FfiConverterRustBuffer<UsageLimitV
             FfiConverterUByte.write(value.`usedPercent`, buf)
             FfiConverterOptionalULong.write(value.`resetsMs`, buf)
             FfiConverterOptionalULong.write(value.`lengthMs`, buf)
+    }
+}
+
+
+
+/**
+ * An agent and its account on another device.
+ */
+data class UsedElsewhere (
+    var `agent`: kotlin.String
+    , 
+    /**
+     * As [`NewChatDefaultsView::account`].
+     */
+    var `account`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeUsedElsewhere: FfiConverterRustBuffer<UsedElsewhere> {
+    override fun read(buf: ByteBuffer): UsedElsewhere {
+        return UsedElsewhere(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: UsedElsewhere) = (
+            FfiConverterString.allocationSize(value.`agent`) +
+            FfiConverterOptionalString.allocationSize(value.`account`)
+    )
+
+    override fun write(value: UsedElsewhere, buf: ByteBuffer) {
+            FfiConverterString.write(value.`agent`, buf)
+            FfiConverterOptionalString.write(value.`account`, buf)
     }
 }
 
@@ -29416,6 +29479,38 @@ public object FfiConverterOptionalTypeUsageLimitOptions: FfiConverterRustBuffer<
         } else {
             buf.put(1)
             FfiConverterTypeUsageLimitOptions.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeUsedElsewhere: FfiConverterRustBuffer<UsedElsewhere?> {
+    override fun read(buf: ByteBuffer): UsedElsewhere? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeUsedElsewhere.read(buf)
+    }
+
+    override fun allocationSize(value: UsedElsewhere?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeUsedElsewhere.allocationSize(value)
+        }
+    }
+
+    override fun write(value: UsedElsewhere?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeUsedElsewhere.write(value, buf)
         }
     }
 }

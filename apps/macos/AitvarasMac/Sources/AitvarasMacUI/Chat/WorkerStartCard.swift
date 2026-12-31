@@ -48,8 +48,8 @@ struct WorkerStartCard: View {
     var count: () -> String?
     /// The subchat's title, once its chat is in the list.
     var subchat: String?
-    /// A model's name where its device has told it; else its ID.
-    var modelName: (WorkerChoice) -> String?
+    /// What a device says about its agents, by the device's id.
+    var offer: (String) -> StartOffer
     let open: () -> Void
     let decide: (WorkerEdit?) async throws -> Void
     @State private var edit: WorkerEdit
@@ -58,13 +58,13 @@ struct WorkerStartCard: View {
 
     init(
         card: WorkerCard, count: @escaping () -> String? = { nil }, subchat: String? = nil,
-        modelName: @escaping (WorkerChoice) -> String? = { _ in nil }, open: @escaping () -> Void = {},
+        offer: @escaping (String) -> StartOffer = { _ in StartOffer() }, open: @escaping () -> Void = {},
         decide: @escaping (WorkerEdit?) async throws -> Void
     ) {
         self.card = card
         self.count = count
         self.subchat = subchat
-        self.modelName = modelName
+        self.offer = offer
         self.open = open
         self.decide = decide
         _edit = State(initialValue: card.edit)
@@ -130,8 +130,13 @@ struct WorkerStartCard: View {
         }
     }
 
+    /// The words of the Model chip: "Opus 5.6, High".
     private func label(_ choice: WorkerChoice) -> String {
-        [agentAndModel(choice), choice.effort.capitalized].filter { !$0.isEmpty }.joined(separator: ", ")
+        let there = offer(choice.device)
+        let name = choice.agent == .pi
+            ? localModel(choice: choice.model, servers: there.local?.servers).name
+            : picked(choice, in: there).shown(in: there.models[choice.agent] ?? []).name
+        return [name, choice.effort.capitalized].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     // MARK: The question
@@ -204,23 +209,11 @@ struct WorkerStartCard: View {
                     selected: other.device == choice.device
                 ) { pick(picks.move(Int(edit.choice), to: other.device)) }
             })
-            picker("Agent and model", agentAndModel(choice), choice.agent.symbol, picks.models(on: choice.device).map { at in
-                let other = card.choices[at]
-                return PickerOption(
-                    id: "\(other.agent.title) \(other.model)", symbol: other.agent.symbol, title: agentAndModel(other),
-                    detail: other.model, selected: other.agent == choice.agent && other.model == choice.model
-                ) { pick(at) }
-            })
-            let efforts = picks.efforts(like: choice)
-            if efforts.count > 1 {
-                picker("Effort", choice.effort.capitalized, "gauge.with.dots.needle.50percent", efforts.map { at in
-                    let effort = card.choices[at].effort
-                    return PickerOption(
-                        id: effort, symbol: "gauge.with.dots.needle.50percent", title: effort.capitalized, detail: "",
-                        selected: effort == choice.effort
-                    ) { pick(at) }
-                })
-            }
+            let there = offer(choice.device).limited(to: card.choices.filter { $0.device == choice.device })
+            ModelChip(
+                choice: picked(choice, in: there), models: there.models, agents: there.agents, accounts: there.accounts,
+                usage: there.usage, problems: there.problems, sizes: there.sizes, local: there.local
+            ) { pick(picks.index(of: $0, on: choice.device) ?? Int(edit.choice)) }
             picker("Permissions", edit.mode.title, edit.mode.symbol, [ChatMode.ask, .auto].map { mode in
                 let allowed = mode == .ask || card.allowAuto
                 return PickerOption(
@@ -255,8 +248,12 @@ struct WorkerStartCard: View {
         .accessibilityLabel("\(title): \(text)")
     }
 
-    private func agentAndModel(_ choice: WorkerChoice) -> String {
-        "\(choice.agent == .pi ? "Local" : choice.agent.title), \(modelName(choice) ?? choice.model)"
+    /// The account it runs on is the agent's first one there.
+    private func picked(_ choice: WorkerChoice, in offer: StartOffer) -> ModelChoice {
+        let account = offer.accounts.first { $0.agent == choice.agent }?.id
+        return ModelChoice(
+            agent: choice.agent, model: choice.model, effort: choice.effort,
+            account: account == choice.agent.backend ? nil : account)
     }
 
     private func pick(_ index: Int) {
@@ -282,15 +279,17 @@ struct StartPicks {
     let choices: [WorkerChoice]
 
     /// The first choice of each device.
-    func devices() -> [Int] { firsts { $0.device } }
-
-    /// The first choice of each agent and model there.
-    func models(on device: String) -> [Int] {
-        firsts(where: { $0.device == device }) { [$0.agent.title, $0.model] }
+    func devices() -> [Int] {
+        var seen: Set<String> = []
+        return choices.indices.filter { seen.insert(choices[$0].device).inserted }
     }
 
-    func efforts(like choice: WorkerChoice) -> [Int] {
-        firsts(where: { $0.device == choice.device && $0.agent == choice.agent && $0.model == choice.model }) { $0.effort }
+    /// What the picker chose, with its effort where that is offered.
+    func index(of picked: ModelChoice, on device: String) -> Int? {
+        let there = choices.indices.filter {
+            choices[$0].device == device && choices[$0].agent == picked.agent && choices[$0].model == picked.model
+        }
+        return there.first { choices[$0].effort == picked.effort } ?? there.first
     }
 
     /// The same on another device as far as it has it: the model with its
@@ -302,12 +301,5 @@ struct StartPicks {
         return there.first { choices[$0].agent == old.agent && choices[$0].model == old.model && choices[$0].effort == old.effort }
             ?? there.first { choices[$0].agent == old.agent && choices[$0].model == old.model }
             ?? there.first { choices[$0].agent == old.agent } ?? there.first ?? from
-    }
-
-    private func firsts<Key: Hashable>(
-        where fits: (WorkerChoice) -> Bool = { _ in true }, _ key: (WorkerChoice) -> Key
-    ) -> [Int] {
-        var seen: Set<Key> = []
-        return choices.indices.filter { fits(choices[$0]) && seen.insert(key(choices[$0])).inserted }
     }
 }

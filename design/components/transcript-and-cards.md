@@ -130,7 +130,7 @@ A **well** is `surface.cardWell`, `radius.sm`.
 | Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
 | Memory: one quiet line in the turn's details (Saved, Changed, Moved to trash) with Undo; in Ask an approval card first; the full card shows the fact and where it came from | Forget (plain), Edit (secondary) |
 | Result: what changed, then file chips | none |
-| Start a subchat: the reason as the secondary line, then the brief as the well itself, editable, and chips for device, agent and model, effort, permissions and Own worktree | Don't start (secondary), Start (primary) |
+| Start a subchat: the reason as the secondary line, then the brief as the well itself, editable, and chips for device, agent with model and effort (the composer's picker), permissions and Own worktree | Don't start (secondary), Start (primary) |
 | Catch-up over budget, below the waiting message: "Codex hasn't seen 212 messages (about 80k tokens), more than the 50k it takes at once." | Cancel (plain; the message goes back into the editor), Shorten (secondary), Send everything (secondary; only when it fits), Summarize with Claude Code (primary; greyed with its reason when that agent can't run) |
 
 **An outdated agent.** A quiet card (neutral tile with the update glyph, no
@@ -152,7 +152,18 @@ be used from here. It goes by itself once the CLI is updated.
 
 **Subchats.** Each proposed subchat is a card of its own ("Start a subchat?");
 several say "1 of 3". Started, it becomes the resolved line "Started: Check the
-migration" with Open, which stays until the chat proposes another one. If the device can't start it: "Couldn't start. Its device,
+migration" with Open, which stays until the chat proposes another one.
+
+Its agent, model and effort are chosen in the composer's picker (`composer.md`),
+opened by a chip with the composer's words, "Opus 5.6, High"; there is no chip for
+the effort alone. The picker shows what the composer's shows for that device, usage
+included, but offers only what this subchat can run: only local models, with the
+chip glyph, below a sensitive chat. An agent that names only "Opus" gets the
+newest Opus there. A device chosen on the card keeps the agent, model and effort
+where it has them. The account isn't chosen here yet; its row will stand in the
+picker where the composer's does.
+
+If the device can't start it: "Couldn't start. Its device,
 agent or model may no longer be available", with Dismiss. While the other device is
 away: "Waiting for Home server", with Cancel. The line below says on what it was to
 run.

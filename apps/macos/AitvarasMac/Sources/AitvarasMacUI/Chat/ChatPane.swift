@@ -1289,9 +1289,9 @@ struct Composer: View {
         // come from its last status report.
         ModelChip(
             choice: newChoice, models: session.agentModels(on: runOn), agents: session.agents(on: runOn),
-            accounts: session.accounts(on: runOn) ?? [], usage: usageReadings(on: runOn),
-            problems: agentProblems(on: runOn), notes: session.modelNotes(on: runOn),
-            sizes: contextSizes(on: runOn), leavesToDevice: runOn != .mac,
+            accounts: session.accounts(on: runOn) ?? [], usage: session.usageReadings(on: runOn),
+            problems: session.agentProblems(on: runOn), notes: session.modelNotes(on: runOn),
+            sizes: session.contextSizes(on: runOn), leavesToDevice: runOn != .mac,
             local: session.localModels(on: runOn),
             newChat: parent.flatMap { parent in
                 parent.restricted ? { session.select(.newChat(project: parent.projectId)) } : nil
@@ -1391,36 +1391,6 @@ struct Composer: View {
         if !isWorking, pendingModel == session.openChat?.id { pendingModel = nil }
     }
 
-    /// What each account has used of its limits on `place`, for the model
-    /// picker, by the account's id.
-    private func usageReadings(on place: Place) -> [String: [UsageReading]] {
-        let now = Date()
-        var out: [String: [UsageReading]] = [:]
-        for option in AgentOption.all(ChatAgent.all, accounts: session.accounts(on: place) ?? [], models: [:]) {
-            out[option.id] = session.usage(of: option.agent, account: option.account, on: place)
-                .map { UsageReading.capsule($0, now: now) }
-        }
-        return out
-    }
-
-    /// Accounts that `place` says are signed out or whose CLI is missing.
-    private func agentProblems(on place: Place) -> [String: String] {
-        var out: [String: String] = [:]
-        for account in session.accounts(on: place) ?? [] { out[account.id] = ChatAgent.problem(account.state) }
-        return out
-    }
-
-    private func contextSizes(on place: Place) -> [ChatAgent: [String: UInt64]] {
-        var out: [ChatAgent: [String: UInt64]] = [:]
-        for option in AgentOption.all(
-            ChatAgent.all, accounts: session.accounts(on: place) ?? [], models: session.agentModels(on: place)) {
-            for model in option.models {
-                out[option.agent, default: [:]][model.id] = session.contextSizes.size(of: model.id, agent: option.agent)
-            }
-        }
-        return out
-    }
-
     /// The open chat's turn said how large its model's context is.
     private func noteContextSize() {
         guard let window = session.openChat?.transcript.state.live.context?.windowTokens,
@@ -1439,8 +1409,8 @@ struct Composer: View {
                         AgentOption.all(agents, accounts: session.accounts(on: chat.place) ?? [], models: [:])
                             + (local == nil ? [] : [.local]),
                         current: open.choice.backend, sessions: live?.sessions ?? [], handover: live?.handover),
-                    usage: usageReadings(on: chat.place), problems: agentProblems(on: chat.place),
-                    notes: session.modelNotes(on: chat.place), sizes: contextSizes(on: chat.place),
+                    usage: session.usageReadings(on: chat.place), problems: session.agentProblems(on: chat.place),
+                    notes: session.modelNotes(on: chat.place), sizes: session.contextSizes(on: chat.place),
                     pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place),
                     gone: accountGone(chat), local: local,
                     newChat: openSummary.flatMap { chat in

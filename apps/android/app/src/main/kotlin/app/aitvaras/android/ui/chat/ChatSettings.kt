@@ -146,6 +146,10 @@ class RunSettings(
     val modeLimit: ModeLimit? = null,
     /** The accounts to choose from; none for a project's default, which is an agent on any device. */
     val accounts: AccountChoice = AccountChoice(),
+    /** The only agents to choose from, for a subchat that waits for Start; null for all the device has. */
+    val agents: List<ChatAgent>? = null,
+    /** The model servers to choose from. */
+    val servers: List<ModelServerRow>? = device?.details?.modelServers,
 )
 
 /** The accounts of the chat's device, and which of them the chat has. */
@@ -289,7 +293,7 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
             session.act {
                 val effort = if (row.effort in it.efforts) row.effort else ""
                 core.setChatModel(chat.id, it.id, effort)
-                session.remember(row.projectId, row.agent, it.id, effort)
+                session.remember(row.projectId, row.agent, it.id, effort, account = row.account)
             }
         },
         {
@@ -335,7 +339,7 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
         accounts = AccountChoice.of(device, row.agent, row.account, chat.transcript.live, runs = true) { agent, account ->
             session.act {
                 core.setChatAgent(chat.id, agent, "", "", account)
-                session.remember(row.projectId, agent = agent, model = "", effort = "")
+                session.remember(row.projectId, agent = agent, model = "", effort = "", account = account)
             }
         },
     )
@@ -521,8 +525,9 @@ internal fun SettingsBody(settings: RunSettings) {
     val restricted = settings.restricted
     var browsing by remember(settings.agent, settings.device, restricted) { mutableStateOf(restricted || settings.agent == ChatAgent.PI) }
     // An agent nobody set up there isn't offered; a chat that has one keeps it.
-    val cloud = if (restricted || LocalModels.only(settings.device?.details) && settings.agent == ChatAgent.PI) emptyList() else listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)
-    val agents = cloud + listOfNotNull(ChatAgent.PI.takeIf { browsing || LocalModels.runOn(settings.device) })
+    val offered = settings.agents
+    val cloud = if (offered != null) offered - ChatAgent.PI else if (restricted || LocalModels.only(settings.device?.details) && settings.agent == ChatAgent.PI) emptyList() else listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)
+    val agents = cloud + listOfNotNull(ChatAgent.PI.takeIf { offered?.contains(it) ?: (browsing || LocalModels.runOn(settings.device)) })
     val tiles = settings.accounts.tiles && !settings.onlyAgent && !restricted
     if (tiles) {
         // Several accounts, or a chat that runs: each says what switching to it does.
@@ -536,7 +541,7 @@ internal fun SettingsBody(settings: RunSettings) {
         browsing = it == ChatAgent.PI
         if (it != null && it != ChatAgent.PI && it != settings.agent) settings.setAgent(it)
     }
-    if (browsing) LocalTiles(settings.device?.details?.modelServers, settings.model.takeIf { settings.agent == ChatAgent.PI }, settings.addServer, restricted, settings.setLocal)
+    if (browsing) LocalTiles(settings.servers, settings.model.takeIf { settings.agent == ChatAgent.PI }, settings.addServer, restricted, settings.setLocal)
     else Models(settings, models)
     settings.newChat?.let { start ->
         SheetLine { Text(RestrictedChat.REASON, Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Body.style()) }
