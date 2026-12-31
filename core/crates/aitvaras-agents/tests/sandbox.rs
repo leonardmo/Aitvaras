@@ -1261,6 +1261,113 @@ async fn full_access_in_a_users_chat_runs_unwrapped_but_disclaimed() {
     }
 }
 
+/// Other programs can read what a program was started with (D31): in the
+/// container image every launch, and any of the user's outside of it. So a
+/// launch's tokens are only in its environment.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_token_is_an_argument() {
+    use aitvaras_agents::SessionStart;
+    use aitvaras_agents::launch::ModelAccess;
+    use aitvaras_agents::{claude, codex, pi};
+
+    use_test_helper();
+    let (gateway, access) = ("the-gateways-token", "the-models-token");
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    for kind in AgentKind::ALL {
+        for walls in ["native", "container", "none"] {
+            let mut spec = spec(&layout, PermissionPolicy::Auto);
+            spec.instructions = Some("be kind".into());
+            spec.gateway.as_mut().expect("a gateway").token = LaunchToken::new(gateway);
+            if *kind == AgentKind::Pi {
+                spec.model_access = Some(ModelAccess {
+                    token: LaunchToken::new(access),
+                    model: "small".into(),
+                    context_tokens: 8192,
+                    images: false,
+                    tools: true,
+                    local: true,
+                });
+                spec.profile.home = Some(home.path.join(PI_SESSIONS));
+            }
+            let args = match kind {
+                AgentKind::Claude => claude::arguments(&spec, &SessionStart::New),
+                AgentKind::Codex => codex::arguments(&spec),
+                AgentKind::Pi => pi::arguments(&spec, &SessionStart::New).expect("arguments"),
+            };
+            let mut sandbox = for_launch(*kind, &spec, &home.host(&layout)).expect("sandboxed");
+            sandbox.policy.container = walls == "container";
+            let model = (*kind == AgentKind::Pi).then(|| LaunchModel(std::sync::Arc::new(Model)));
+            let prepared = Prepared::new(&ProcessSpec {
+                program: PathBuf::from(PROBE),
+                args,
+                cwd: layout.project.clone(),
+                env: launch::child_env(*kind, &[], &spec),
+                sandbox: (walls != "none").then_some(sandbox),
+                pi: pi::Folder::new(&spec).filter(|_| *kind == AgentKind::Pi),
+                model,
+            })
+            .expect("prepare");
+            let command = &prepared.command;
+            let what = format!("{kind:?}, {walls}");
+            for token in [gateway, access] {
+                let given = command.env.iter().any(|(_, value)| value == token);
+                assert_eq!(given, token == gateway || *kind == AgentKind::Pi, "{what}");
+                let named = command.args.iter().any(|arg| arg.contains(token));
+                assert!(!named, "{what}: {token}");
+            }
+        }
+    }
+}
+
+/// A launch in Full access, without the sandbox, ends with everything it
+/// started, too.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_left_a_launch_ends_with_it() {
+    use_test_helper();
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let spec = spec(&layout, PermissionPolicy::Auto);
+    let sandbox = for_launch(AgentKind::Codex, &spec, &home.host(&layout)).expect("sandboxed");
+    for (n, container) in [None, Some(false), Some(true)].into_iter().enumerate() {
+        // macOS finds what left a launch without a sandbox only while that
+        // runs (D31).
+        if cfg!(target_os = "macos") && container.is_none() {
+            continue;
+        }
+        let file = layout.project.join(format!("beats-{n}"));
+        let script = format!(
+            "perl -MPOSIX -e 'fork and exit; POSIX::setsid(); fork and exit; close STDOUT; \
+             for (1..3000) {{ open(my $f, q(>>), q({0})); print $f 1; close $f; \
+             select(undef, undef, undef, 0.01) }}'; while ! [ -s '{0}' ]; do sleep 0.02; done",
+            path(&file)
+        );
+        let sandbox = container.map(|container| {
+            let mut sandbox = sandbox.clone();
+            sandbox.policy.container = container;
+            // This user could change them here, unlike in the image.
+            sandbox.policy.locked.retain(|_| !container);
+            sandbox
+        });
+        let prepared = Prepared::new(&ProcessSpec {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script],
+            cwd: layout.project.clone(),
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            sandbox,
+            pi: None,
+            model: None,
+        })
+        .expect("prepare");
+        let mut child = spawn::spawn(&prepared.command).expect("spawn");
+        assert!(child.wait().await.expect("wait").success(), "{n}");
+        let beats = || std::fs::metadata(&file).expect("beats").len();
+        let before = beats();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(beats(), before, "{n}: it outlived the launch");
+    }
+}
+
 /// pip goes on without the config it may not read, which can hold a
 /// registry's password (#261), and doesn't show what is in it.
 #[tokio::test(flavor = "multi_thread")]

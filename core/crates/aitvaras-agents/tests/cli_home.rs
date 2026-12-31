@@ -347,6 +347,9 @@ fn cli(home: &Home) -> PathBuf {
 
 #[tokio::test]
 async fn every_agent_process_starts_from_a_clean_home() {
+    aitvaras_sandbox::set_test_helper(Path::new(env!(
+        "CARGO_BIN_EXE_aitvaras-agents-sandbox-helper"
+    )));
     let home = Home::new();
     let spec = ProcessSpec {
         program: cli(&home),

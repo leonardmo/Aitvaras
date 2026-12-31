@@ -82,8 +82,8 @@ pub struct Policy {
     /// Linux skips the user, mount and PID namespace, which a container
     /// with Docker's default confinement can't create. Files, network and
     /// syscalls stay restricted (Landlock, seccomp, the proxy); protected
-    /// paths stay writable, except [`Policy::locked`] ones, and processes
-    /// the agent leaves behind aren't ended with the launch (D31).
+    /// paths stay writable, except [`Policy::locked`] ones, and other
+    /// programs' arguments readable (D31).
     #[serde(default)]
     pub container: bool,
     /// Protected paths that must stay read-only in container mode too,
