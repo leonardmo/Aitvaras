@@ -69,12 +69,32 @@ echo planted > "$work/cache/$good/more.txt"
 build --cached && [ "$(cat "$out")" = good ] || bad "a changed source was built"
 ok "a source changed since is put back first"
 
+printf '[status]\n\tshowUntrackedFiles = no\n' > "$work/gitconfig"
+echo planted > "$work/cache/$good/more.txt"
+GIT_CONFIG_GLOBAL="$work/gitconfig" build --cached && [ "$(cat "$out")" = good ] || bad "a file git was told not to list"
+ok "the user's git settings don't hide an added file"
+
 mkdir -p "$work/other/core/crates/aitvaras-dictation" "$work/other/scripts"
 cp scripts/dictate-build.sh "$work/other/scripts/"
 cp -R core/crates/aitvaras-dictation/engine "$work/other/core/crates/aitvaras-dictation/"
 PATH="$work/bin:$PATH" "$work/other/scripts/dictate-build.sh" --source "$work/pin.json" --cached host \
     "$work/other/out" > "$work/log" 2>&1 && build --cached || bad "two worktrees with one cache"
 ok "two worktrees build from one cache"
+
+for round in 1 2 3; do
+    rm -rf "$work/cache"
+    runs=()
+    for run in 1 2 3; do
+        PATH="$work/bin:$PATH" scripts/dictate-build.sh --source "$work/pin.json" host "$work/at-once/$run" \
+            > "$work/log.$run" 2>&1 & runs+=($!)
+    done
+    for run in 1 2 3; do
+        wait "${runs[$((run - 1))]}" && [ "$(cat "$work/at-once/$run")" = good ] \
+            || { cp "$work/log.$run" "$work/log"; bad "runs at once, round $round"; }
+    done
+done
+[ "$(ls "$work/cache")" = "$good" ] || bad "something was left in the cache"
+ok "runs at once share one source"
 
 touch "$BROKEN"
 build && bad "a broken build passed"

@@ -48,7 +48,8 @@ source="$cache/$commit"
 
 # Without the variables a git hook sets, which name another repository.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
-if [ "$(git -C "$source" rev-parse --verify -q HEAD 2>/dev/null)" != "$commit" ] || [ ! -d "$source/.git" ]; then
+fetched() { [ -d "$source/.git" ] && [ "$(git -C "$source" rev-parse --verify -q HEAD 2>/dev/null)" = "$commit" ]; }
+if ! fetched; then
     if [ -n "$cached" ]; then
         rm -f "$out"
         echo "The speech engine is missing: this build has no dictation. To add it (about 30 MB of source from GitHub): make dictate" >&2
@@ -62,11 +63,22 @@ if [ "$(git -C "$source" rev-parse --verify -q HEAD 2>/dev/null)" != "$commit" ]
     git -C "$part" fetch -q --depth 1 "https://github.com/$repository" "$commit" \
         || die "can't fetch $repository $version"
     git -C "$part" checkout -q --detach "$commit"
-    rm -rf "$source"
-    mv "$part" "$source"
+    # Whoever makes this folder puts the source in place; another run may be
+    # building from it already, so a good one stays.
+    for _ in $(seq 100); do
+        fetched && break
+        if mkdir "$source.lock" 2>/dev/null; then
+            trap 'rm -rf "$part" "$source.lock"' EXIT
+            fetched || { rm -rf "$source"; mv "$part" "$source"; }
+            rm -rf "$source.lock"
+            break
+        fi
+        sleep 0.1
+    done
+    fetched || die "another run holds $source.lock; delete it if none does"
 fi
 # As it was committed, whatever happened to the folder since.
-if [ -n "$(GIT_OPTIONAL_LOCKS=0 git -C "$source" status --porcelain --ignored)" ]; then
+if [ -n "$(GIT_OPTIONAL_LOCKS=0 git -C "$source" status --porcelain --ignored --untracked-files=normal)" ]; then
     git -C "$source" reset -q --hard "$commit"
     git -C "$source" clean -fdxq
 fi

@@ -235,6 +235,55 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(core.calls, [])
     }
 
+    func testSendBeforeItListensSendsNoEmptyMessage() async {
+        microphone.asks = true
+        dictation.press(in: drafts[chat])
+        await until("macOS asks") { microphone.asked == 1 }
+        dictation.stop(send: { _, _ in
+            XCTFail("sent")
+            return true
+        })
+        XCTAssertFalse(drafts[chat].sending)
+        microphone.asks = false
+        try? await Task.sleep(for: .milliseconds(30))
+    }
+
+    /// The clock doesn't count the time macOS asks.
+    func testTheClockStartsWhenItListens() async throws {
+        microphone.asks = true
+        dictation.press(in: drafts[chat])
+        await until("macOS asks") { microphone.asked == 1 }
+        let pressed = try XCTUnwrap(dictation.running?.began)
+        try await Task.sleep(for: .milliseconds(100))
+        microphone.asks = false
+        await until("it listens") { dictation.running?.began != pressed }
+        XCTAssertGreaterThan(try XCTUnwrap(dictation.running?.began).timeIntervalSince(pressed), 0.09)
+    }
+
+    /// Also one that was already becoming text.
+    func testQuittingWaitsForADiscardedTranscription() async {
+        core.discardsSlowly = true
+        show(.ready, [recording(.transcribing(send: false))])
+        dictation.discard(in: chat)
+        await dictation.close()
+        XCTAssertEqual(core.calls, ["discard r1"])
+    }
+
+    /// The new chat took the message while it was being saved.
+    func testTheSoundStaysWhenTheMovedMessageCannotBeSaved() async {
+        let new = drafts[.newChat(project: nil)]
+        saves.hold = true
+        show(.ready, [recording(.text(text: "said", send: false), place: new.place)])
+        await until("the message is being saved") { saves.waiting }
+        drafts.move(new, to: chat)
+        saves.failsAfter = 1
+        saves.hold = false
+        await until("both were tried") { saves.tries >= 2 }
+        await dictation.close()
+        XCTAssertEqual(drafts[chat].text, "said")
+        XCTAssertFalse(core.calls.contains("discard r1"))
+    }
+
     func testTheSoundStaysWhenItsTextCannotBeSaved() async {
         saves.fails = true
         show(.ready, [recording(.text(text: "said", send: false))])
@@ -497,7 +546,7 @@ final class DictationTests: XCTestCase {
                     }
                 }
                 let levels = try XCTUnwrap(converter.convert(buffer)).1
-                XCTAssertGreaterThan(try XCTUnwrap(levels.dropFirst().first), 0.5, "\(format), channel \(channel)")
+                XCTAssertGreaterThan(try XCTUnwrap(levels.dropFirst().first), 0.95, "\(format), channel \(channel)")
             }
         }
     }
@@ -508,6 +557,7 @@ private final class FakeDictationCore: DictationCore, @unchecked Sendable {
     private let lock = NSLock()
     private var noted: [String] = []
     var appendFails = false
+    var discardsSlowly = false
     var goesOn = true
 
     var calls: [String] { lock.withLock { noted } }
@@ -527,7 +577,10 @@ private final class FakeDictationCore: DictationCore, @unchecked Sendable {
     func finishDictation(id: String, send: Bool) async throws { note("finish \(id) \(send)") }
     func interruptDictation(id: String) async throws { note("interrupt \(id)") }
     func retryDictation(id: String) async throws { note("retry \(id)") }
-    func discardDictation(id: String) async throws { note("discard \(id)") }
+    func discardDictation(id: String) async throws {
+        if discardsSlowly { try? await Task.sleep(for: .milliseconds(50)) }
+        note("discard \(id)")
+    }
     func downloadSpeechModel() async throws { note("download") }
     func pauseSpeechModel() async throws { note("pause") }
     func removeSpeechModel() async throws { note("remove") }
@@ -572,6 +625,8 @@ private final class FakeMicrophone: Microphone, @unchecked Sendable {
 private final class Saves: @unchecked Sendable {
     var hold = false
     var fails = false
+    /// Saves that work before they fail.
+    var failsAfter = Int.max
     private(set) var texts: [String] = []
     private(set) var tries = 0
     private(set) var waiting = false
@@ -582,7 +637,7 @@ private final class Saves: @unchecked Sendable {
             try? await Task.sleep(for: .milliseconds(5))
         }
         tries += 1
-        if fails { throw CocoaError(.fileWriteOutOfSpace) }
+        if fails || tries > failsAfter { throw CocoaError(.fileWriteOutOfSpace) }
         texts.append(text)
     }
 }

@@ -138,12 +138,17 @@ final class SoundConverter: @unchecked Sendable {
     static let rate = 16_000.0
     /// Samples a bar of the sound wave stands for.
     static let bar = 800
+    /// An input without a microphone is quieter than this (-60 dB).
+    static let nothing: Float = 0.001
 
     private let converter: AVAudioConverter
     private let format: AVAudioFormat
     /// The input with its channels in one.
     private let single: AVAudioFormat
     private let ratio: Double
+    /// Inputs that had sound. One without a microphone doesn't make the
+    /// others quieter.
+    private var used: Set<Int> = []
 
     init?(from input: AVAudioFormat) {
         guard input.commonFormat == .pcmFormatFloat32,
@@ -162,10 +167,14 @@ final class SoundConverter: @unchecked Sendable {
         else { return nil }
         let (channels, frames) = (Int(buffer.format.channelCount), Int(buffer.frameLength))
         output.frameLength = buffer.frameLength
+        for channel in 0..<channels where !used.contains(channel) {
+            if (0..<frames).contains(where: { abs(from[channel][$0 * buffer.stride]) > Self.nothing }) { used.insert(channel) }
+        }
+        let share = Float(max(1, used.count))
         for frame in 0..<frames {
             var sum: Float = 0
             for channel in 0..<channels { sum += from[channel][frame * buffer.stride] }
-            to[frame] = sum / Float(channels)
+            to[frame] = sum / share
         }
         return output
     }
