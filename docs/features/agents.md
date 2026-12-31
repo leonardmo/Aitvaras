@@ -152,7 +152,9 @@ Every agent process starts through one place (`ProcessSpec` in
   (`TurnAction::StopServer`, `chat.stop_server` in the activity log). A command
   that names the port of a running command of the same launch gets it only to
   connect. Aitvaras looks with `lsof` who listens there while it runs (every
-  0.3 seconds at first, later every 5), as `netstat` answers an app nothing.
+  0.3 seconds at first, later every 5), as `netstat` answers an app nothing,
+  and whether the port answers at the Mac's own network addresses, which a
+  server that keeps changing its process can't dodge.
   Each command's sandbox has a mark of its own (`Policy::mark`), which
   nothing started in it can lose: by that Aitvaras knows the command's
   listeners and ends all of its processes, detached ones too. The shell that

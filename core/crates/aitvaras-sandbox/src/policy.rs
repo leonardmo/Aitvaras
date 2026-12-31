@@ -103,7 +103,7 @@ pub struct Policy {
     /// macOS only: elsewhere [`crate::wrap`] refuses them.
     #[serde(default)]
     pub ports: Vec<LocalPort>,
-    /// macOS only, like the ports: a word nobody else knows, by which
+    /// macOS only, like the ports: a random word, by which
     /// [`crate::spawn::is_marked`] finds what runs in this sandbox. Letters
     /// and digits.
     #[serde(default)]

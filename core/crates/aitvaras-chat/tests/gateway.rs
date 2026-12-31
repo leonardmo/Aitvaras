@@ -1242,6 +1242,19 @@ async fn a_server_shows_in_its_chat_until_the_user_stops_it() {
     .await;
     assert!(std::net::TcpStream::connect(("127.0.0.1", servers[0].ports[0])).is_err());
     assert!(t.s.service.stop_server(chat, id).await.is_err());
+    // Quitting takes one along.
+    let mut request = CallToolRequestParams::new("run_with_ports");
+    request.arguments = input.as_object().cloned();
+    let client = {
+        t.s.service.send(chat, "again").await.unwrap();
+        t.status(chat, ChatStatus::Running).await;
+        client
+    };
+    let said = text(&client.peer().call_tool(request).await.unwrap());
+    assert!(said.contains("keeps running"), "{said}");
+    let port = t.s.service.live(chat).servers[0].ports[0];
+    t.s.service.shutdown().await;
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
     let entries = t.s.entries();
     let stop = entries.iter().find(|entry| {
         entry.tool == "chat.stop_server" && matches!(entry.outcome, Outcome::Succeeded { .. })

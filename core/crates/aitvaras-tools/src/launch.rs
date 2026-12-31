@@ -417,6 +417,15 @@ impl LaunchRegistration {
         self.launch.runs.servers()
     }
 
+    /// Ends the launch, and returns once its commands with ports are gone:
+    /// for an app that is about to quit, after which nobody ends them.
+    pub async fn end(&self) {
+        // No command starts any more.
+        self.launch.ended.cancel();
+        let gone = self.launch.runs.end();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), gone).await;
+    }
+
     /// The user stops one of them. False when it doesn't run.
     pub fn stop_server(&self, id: u64) -> bool {
         self.launch.runs.stop(id)

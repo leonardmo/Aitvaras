@@ -344,6 +344,17 @@ impl Runs {
             .collect()
     }
 
+    /// Ends every command, and returns once they are gone.
+    pub(crate) async fn end(&self) {
+        let runs: Vec<Arc<Run>> = lock(&self.runs).clone();
+        for run in &runs {
+            run.stop("the chat's agent ended.");
+        }
+        for run in &runs {
+            run.until(|state| state.end.is_some()).await;
+        }
+    }
+
     /// The user stops a server. False when it doesn't run.
     pub(crate) fn stop(&self, id: u64) -> bool {
         match self.get(id).filter(|run| !run.ended()) {
@@ -384,7 +395,7 @@ impl Ports {
 
     /// The named ports, and `free` new ones: each either to listen on, with
     /// nobody there, or of a running command of the launch, to connect to.
-    fn hold(&self, fixed: &[u16], free: usize, mark: &str) -> Result<Vec<Held>, String> {
+    async fn hold(&self, fixed: &[u16], free: usize, mark: &str) -> Result<Vec<Held>, String> {
         let used = |port: u16| {
             ports::in_use(port).map_err(|e| format!("Aitvaras couldn't see if a port is free: {e}"))
         };
@@ -413,7 +424,15 @@ impl Ports {
                 }
             };
             let one = Held::new(lease, mark);
-            if one.serves && used(port)? {
+            let mut busy = one.serves && used(port)?;
+            if busy {
+                // Look twice: a server that has just ended may still be closing,
+                // and a program that starts at the moment of a look gets that
+                // look's socket along.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                busy = used(port)?;
+            }
+            if busy {
                 return Err(format!(
                     "Port {port} is in use by another program on this computer. Take another \
                      one, or a free one with `free_ports`."
@@ -622,7 +641,7 @@ impl RunWithPorts {
         let mut word = [0; 16];
         getrandom::fill(&mut word).map_err(|e| e.to_string())?;
         let word: String = word.iter().map(|byte| format!("{byte:02x}")).collect();
-        let held = self.place.hold(&self.fixed, self.free, &word)?;
+        let held = self.place.hold(&self.fixed, self.free, &word).await?;
         let ports: Vec<LocalPort> = (held.iter())
             .map(|held| LocalPort {
                 port: held.lease.port,
@@ -814,11 +833,19 @@ async fn look(run: &Run) -> std::io::Result<Result<Vec<Listener>, String>> {
         )));
     }
     let own = judge(run, &all).0;
-    if let Some(open) = own.iter().find(|listener| !listener.is_loopback()) {
+    let mut open = (own.iter())
+        .find(|listener| !listener.is_loopback())
+        .map(|listener| listener.port);
+    let serves = run.ports.iter().filter(|port| port.serve);
+    for port in serves.map(|port| port.port) {
+        if open.is_none() && ports::answers_the_network(port).await? {
+            open = Some(port);
+        }
+    }
+    if let Some(open) = open {
         return Ok(Err(format!(
-            "it listened on port {} on more than 127.0.0.1, where other devices in the network \
-             reach it. Start it with that address, such as --host 127.0.0.1.",
-            open.port
+            "it listened on port {open} on more than 127.0.0.1, where other devices in the \
+             network reach it. Start it with that address, such as --host 127.0.0.1."
         )));
     }
     Ok(Ok(own))

@@ -2796,7 +2796,11 @@ impl ChatService {
                 let _ = events.await;
             }
             self.stop_approvals(&session, None).await;
-            drop(lock(&session.tools).take());
+            // Its servers would outlive the app, too.
+            let tools = lock(&session.tools).take();
+            if let Some(tools) = tools {
+                tools.connection.end().await;
+            }
             let agent = lock(&session.agent).take();
             if let Some(agent) = agent {
                 agent.shutdown().await;

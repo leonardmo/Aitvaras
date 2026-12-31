@@ -141,6 +141,9 @@ async fn a_server_is_its_chats_alone_and_can_be_stopped() {
     let none = text(&call(&other.client, SERVERS, json!({ "id": 1 })).await);
     assert!(none.contains("no server 1"), "{none}");
 
+    // What a server printed is as good as anyone's words (D19).
+    let shown = call(&agent.client, SERVERS, json!({ "id": 1 })).await;
+    assert_eq!(shown.content[0].as_text().unwrap().text, RESULT_NOTE);
     let listed = text(&call(&agent.client, SERVERS, json!({})).await);
     assert!(listed.starts_with(&format!("1: ports {port}")), "{listed}");
     let stopped = text(&call(&agent.client, SERVERS, json!({ "id": 1, "stop": true })).await);
@@ -272,6 +275,64 @@ async fn a_server_for_the_network_is_stopped() {
         assert!(said.contains("more than 127.0.0.1"), "{said}");
         assert!(!reachable(port));
     }
+}
+
+/// Attack: such a server that changes its process all the time, so that the
+/// one the system lists is always gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_for_the_network_cant_hide_behind_new_processes() {
+    let s = setup().await;
+    let agent = full(&s).await;
+    for pause in ["0.02", "0.005"] {
+        let port = free_port();
+        let hops = format!(
+            "perl -MPOSIX -e 'use IO::Socket::INET; use Time::HiRes qw(sleep time); \
+             my $s = IO::Socket::INET->new(LocalAddr => \"0.0.0.0\", LocalPort => $ENV{{PORT}}, \
+             Listen => 5) or die; fork and exit; POSIX::setsid(); my $e = time + 30; \
+             while (time < $e) {{ fork and exit; sleep {pause} }}' >/dev/null 2>&1; sleep 40"
+        );
+        let input = command(&hops, json!({ "ports": [port], "server": true }));
+        let said = text(&call(&agent.client, RUN, input).await);
+        assert!(said.contains("more than 127.0.0.1"), "{pause}: {said}");
+        assert!(!reachable(port), "{pause}");
+    }
+}
+
+/// The app quits: nothing would end a server afterwards.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_that_ends_for_good_waits_for_its_servers() {
+    let s = setup().await;
+    let agent = full(&s).await;
+    let port = free_port();
+    let away = format!("{}; sleep 60", own_program("away"));
+    let input = json!({ "ports": [port], "server": true });
+    let said = text(&call(&agent.client, RUN, command(&away, input)).await);
+    assert!(said.contains("keeps running"), "{said}");
+    agent.registration.as_ref().unwrap().end().await;
+    assert!(!reachable(port));
+}
+
+/// Its runtime goes away without a word to the launch.
+#[test]
+fn a_lost_runtime_ends_its_servers() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let port = free_port();
+    let kept = runtime.block_on(async {
+        let s = setup().await;
+        let agent = full(&s).await;
+        let away = format!("{}; sleep 60", own_program("away"));
+        let input = json!({ "ports": [port], "server": true });
+        let said = text(&call(&agent.client, RUN, command(&away, input)).await);
+        assert!(said.contains("keeps running"), "{said}");
+        (s, agent)
+    });
+    runtime.shutdown_timeout(Duration::from_secs(5));
+    let start = Instant::now();
+    while reachable(port) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(kept);
 }
 
 /// Attack: another program takes the port between the look and the command's

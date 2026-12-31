@@ -136,6 +136,38 @@ pub fn in_use(port: u16) -> std::io::Result<bool> {
     Ok(false)
 }
 
+/// Whether something answers on `port` at one of this device's own addresses
+/// in a network, so for other devices too. Unlike [`listeners`] this can't be
+/// dodged by a server that changes its process all the time, and it never
+/// reaches one that is on loopback only.
+pub async fn answers_the_network(port: u16) -> std::io::Result<bool> {
+    use std::net::{SocketAddr, SocketAddrV6};
+    use std::time::Duration;
+
+    let mut tries = tokio::task::JoinSet::new();
+    for at in if_addrs::get_if_addrs()? {
+        let address = match at.ip() {
+            ip if ip.is_loopback() => continue,
+            // Such an address counts only with its interface.
+            IpAddr::V6(ip) if ip.is_unicast_link_local() => {
+                SocketAddrV6::new(ip, port, 0, at.index.unwrap_or(0)).into()
+            }
+            ip => SocketAddr::new(ip, port),
+        };
+        tries.spawn(async move {
+            let connected = tokio::net::TcpStream::connect(address);
+            let connected = tokio::time::timeout(Duration::from_millis(300), connected).await;
+            matches!(connected, Ok(Ok(_)))
+        });
+    }
+    while let Some(answered) = tries.join_next().await {
+        if answered.unwrap_or(false) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +210,22 @@ mod tests {
         assert_eq!(find(listeners().await.unwrap()), None);
     }
 
+    #[tokio::test]
+    async fn only_a_server_beyond_loopback_answers_the_network() {
+        for (address, answers) in [("127.0.0.1:0", false), ("0.0.0.0:0", true)] {
+            let open = std::net::TcpListener::bind(address).unwrap();
+            let port = open.local_addr().unwrap().port();
+            let own = if_addrs::get_if_addrs().unwrap();
+            // A machine without a network has nobody to answer.
+            let answers = answers && own.iter().any(|at| !at.is_loopback());
+            assert_eq!(
+                answers_the_network(port).await.unwrap(),
+                answers,
+                "{address}"
+            );
+        }
+    }
+
     /// Whatever address a program listens at, its port is in use.
     #[tokio::test]
     async fn a_port_is_in_use_at_any_address() {
@@ -191,9 +239,11 @@ mod tests {
             places.extend(["::1", "::"].map(|a| a.parse::<IpAddr>().unwrap()));
         }
         places.extend(own);
+        // Below the ports the system gives to others, who might get it next.
+        let mut ports = (30_000 + (std::process::id() % 10_000) as u16..).step_by(7);
         for place in places {
-            let open = std::net::TcpListener::bind((place, 0)).unwrap();
-            let port = open.local_addr().unwrap().port();
+            let port = ports.find(|port| !in_use(*port).unwrap()).unwrap();
+            let open = std::net::TcpListener::bind((place, port)).unwrap();
             assert!(in_use(port).unwrap(), "{place}");
             // With a connection that ended a moment ago.
             if place.is_loopback() {

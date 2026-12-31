@@ -332,6 +332,11 @@ impl LaunchConnection {
         &self.registration
     }
 
+    /// [`LaunchRegistration::end`].
+    pub async fn end(&self) {
+        self.registration.end().await;
+    }
+
     /// The socket path, for the helper's `--socket` argument.
     pub fn socket(&self) -> &Path {
         self.server.path()
