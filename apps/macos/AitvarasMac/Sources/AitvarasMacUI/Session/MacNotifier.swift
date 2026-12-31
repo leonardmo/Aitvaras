@@ -60,8 +60,8 @@ public final class MacNotifier: NSObject, NotificationSink, UNUserNotificationCe
         guard let center else { return .allowed }
         let settings = await center.notificationSettings()
         return NotificationAccess(
-            status: settings.authorizationStatus, alertStyle: settings.alertStyle, badge: settings.badgeSetting,
-            problem: lock.withLock { problem })
+            status: settings.authorizationStatus, alertStyle: settings.alertStyle, alerts: settings.alertSetting,
+            badge: settings.badgeSetting, list: settings.notificationCenterSetting, problem: lock.withLock { problem })
     }
 
     public func post(notification: NotificationRequest) {

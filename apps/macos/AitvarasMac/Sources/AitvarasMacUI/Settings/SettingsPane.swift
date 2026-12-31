@@ -357,12 +357,14 @@ struct RegistryGroups: View {
     /// What macOS allows, for the group with the notification settings.
     var notifications = NotificationAccess.allowed
 
+    func notice(in group: String) -> (label: String, hint: String)? {
+        rows.contains { $0.group == group && $0.id == SettingIds.notifications } ? notifications.notice : nil
+    }
+
     var body: some View {
         ForEach(groups, id: \.self) { group in
             SettingsGroup(title: group) {
-                if let notice = notifications.notice,
-                   rows.contains(where: { $0.group == group && $0.id == SettingIds.notifications })
-                {
+                if let notice = notice(in: group) {
                     SettingsRow(label: notice.label, hint: notice.hint) {
                         Button("Open System Settings…") { NotificationAccess.openSystemSettings() }
                     }

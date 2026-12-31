@@ -9,7 +9,6 @@ import uniffi.aitvaras_viewmodels.AccessLine
 import uniffi.aitvaras_viewmodels.AccessAskLine
 import uniffi.aitvaras_viewmodels.AccessAskCard
 import app.aitvaras.android.ui.LineButton
-import android.app.NotificationManager
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
@@ -53,6 +52,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.aitvaras.android.BuildConfig
 import app.aitvaras.android.R
+import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.StayConnected
 import app.aitvaras.android.device.Trust
 import app.aitvaras.android.session.AgentChoice
@@ -252,17 +252,16 @@ private fun LazyListScope.registry(rows: List<SettingRow>, enabled: Boolean = tr
 @Composable
 internal fun NotificationsRefused() {
     val context = LocalContext.current
-    val manager = remember(context) { context.getSystemService(NotificationManager::class.java) }
-    var allowed by remember { mutableStateOf(manager.areNotificationsEnabled()) }
+    var kept by remember { mutableStateOf(PhoneNotifier.keptBack(context)) }
     LifecycleResumeEffect(Unit) {
-        allowed = manager.areNotificationsEnabled()
+        kept = PhoneNotifier.keptBack(context)
         onPauseOrDispose {}
     }
-    if (!allowed) ListRow("Android doesn't allow notifications", "You don't hear when a chat needs you. Allow them in Android's settings.") {
+    kept?.let { (label, hint) -> ListRow(label, hint) {
         LineButton("Open settings") {
             context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
         }
-    }
+    } }
 }
 
 /** Below "Stay connected": what helps on a phone that stops apps while it sleeps. Gone once it's allowed. */

@@ -11,19 +11,20 @@ enum NotificationAccess: Equatable, Sendable {
     case refused
     /// Allowed, but neither shown on the screen nor counted on the icon, or
     /// one of the two.
-    case partly(banners: Bool, number: Bool)
+    case partly(banners: Bool, number: Bool, list: Bool)
     /// macOS didn't even ask the user.
     case failed(String)
 
     init(
-        status: UNAuthorizationStatus, alertStyle: UNAlertStyle, badge: UNNotificationSetting, problem: String?
+        status: UNAuthorizationStatus, alertStyle: UNAlertStyle, alerts: UNNotificationSetting,
+        badge: UNNotificationSetting, list: UNNotificationSetting, problem: String?
     ) {
         switch status {
         case .denied: self = .refused
         case .notDetermined: self = problem.map { .failed($0) } ?? .allowed
         default:
-            let (banners, number) = (alertStyle != .none, badge != .disabled)
-            self = banners && number ? .allowed : .partly(banners: banners, number: number)
+            let (banners, number) = (alertStyle != .none && alerts != .disabled, badge != .disabled)
+            self = banners && number ? .allowed : .partly(banners: banners, number: number, list: list != .disabled)
         }
     }
 
@@ -34,10 +35,9 @@ enum NotificationAccess: Equatable, Sendable {
         case .refused:
             ("macOS doesn't allow notifications",
              "You don't hear when a chat needs you, and the icon shows no number. Allow them in System Settings.")
-        case .partly(banners: false, number: false):
-            ("macOS shows no banners and no number", "Notifications only go to Notification Center.")
-        case .partly(banners: false, number: _):
-            ("macOS shows no banners", "Notifications only go to Notification Center.")
+        case .partly(banners: false, let number, let list):
+            (number ? "macOS shows no banners" : "macOS shows no banners and no number",
+             list ? "Notifications only go to Notification Center." : "You may not notice when a chat needs you.")
         case .partly: ("macOS hides the number on the icon", "It says how much waits for your answer.")
         case .failed(let problem): ("macOS didn't ask about notifications", problem)
         }

@@ -59,6 +59,7 @@ system's page for the app. The row goes away once they are allowed.
 | Mac, no banners or no number on the icon | "macOS shows no banners", "macOS hides the number on the icon" | Open System Settings… |
 | Mac, the question never came | "macOS didn't ask about notifications", with macOS's reason | Open System Settings… |
 | Phone, not allowed | "Android doesn't allow notifications" | Open settings |
+| Phone, only the channel **Needs you** is off | "“Needs you” is off in Android" | Open settings |
 
 ## When something goes wrong inside Aitvaras
 
