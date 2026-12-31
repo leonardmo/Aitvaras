@@ -18679,9 +18679,10 @@ public enum ImageSource: Equatable, Hashable {
     case remote(url: String
     )
     /**
-     * Missing, outside the chat's folder, or not a picture.
+     * Not shown. `note` says why and reads on from the reference: "a.png
+     * isn't in this chat's folder".
      */
-    case unavailable(reference: String
+    case unavailable(reference: String, note: String
     )
 
 
@@ -18710,7 +18711,7 @@ public struct FfiConverterTypeImageSource: FfiConverterRustBuffer {
         case 2: return .remote(url: try FfiConverterString.read(from: &buf)
         )
         
-        case 3: return .unavailable(reference: try FfiConverterString.read(from: &buf)
+        case 3: return .unavailable(reference: try FfiConverterString.read(from: &buf), note: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -18733,9 +18734,10 @@ public struct FfiConverterTypeImageSource: FfiConverterRustBuffer {
             FfiConverterString.write(url, into: &buf)
             
         
-        case let .unavailable(reference):
+        case let .unavailable(reference,note):
             writeInt(&buf, Int32(3))
             FfiConverterString.write(reference, into: &buf)
+            FfiConverterString.write(note, into: &buf)
             
         }
     }

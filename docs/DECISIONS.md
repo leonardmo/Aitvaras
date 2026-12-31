@@ -471,8 +471,8 @@ format (UUIDv7) and ownership and version fields from the start.
     lets through runs, what it blocks becomes a card with its reason.
     Critical calls (`confirmable`), D30's fixed list and leaving the
     sandbox always ask. It should ask only every few prompts, so people
-    don't jump to Full access; a test over recorded sessions keeps the
-    cards under a budget.
+    don't jump to Full access; a test over typical jobs keeps the
+    cards under a budget (`docs/TESTING.md`, "Typical work").
   - **Full access:** nothing asks or waits, and every call is still logged.
     The reviewer keeps watching and warns about what it would have blocked
     (D33), so someone who never reads a card still has a chance to notice

@@ -19403,10 +19403,12 @@ sealed class ImageSource {
     }
     
     /**
-     * Missing, outside the chat's folder, or not a picture.
+     * Not shown. `note` says why and reads on from the reference: "a.png
+     * isn't in this chat's folder".
      */
     data class Unavailable(
-        val `reference`: kotlin.String) : ImageSource()
+        val `reference`: kotlin.String, 
+        val `note`: kotlin.String) : ImageSource()
         
     {
         
@@ -19440,6 +19442,7 @@ public object FfiConverterTypeImageSource : FfiConverterRustBuffer<ImageSource>{
                 )
             3 -> ImageSource.Unavailable(
                 FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -19467,6 +19470,7 @@ public object FfiConverterTypeImageSource : FfiConverterRustBuffer<ImageSource>{
             (
                 4UL
                 + FfiConverterString.allocationSize(value.`reference`)
+                + FfiConverterString.allocationSize(value.`note`)
             )
         }
     }
@@ -19488,6 +19492,7 @@ public object FfiConverterTypeImageSource : FfiConverterRustBuffer<ImageSource>{
             is ImageSource.Unavailable -> {
                 buf.putInt(3)
                 FfiConverterString.write(value.`reference`, buf)
+                FfiConverterString.write(value.`note`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

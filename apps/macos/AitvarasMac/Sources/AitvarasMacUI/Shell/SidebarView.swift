@@ -657,7 +657,7 @@ struct SidebarBottomRow: View {
                     appearance.switchMode(from: scheme == .dark)
                 }
                 icon("folder.badge.plus", "New project", on: model.selection == .newProject, action: actions.newProject)
-                icon("slider.horizontal.3", "Settings (⌘,)", on: model.selection.isSettings) {
+                icon(AitvarasGlyph.gear.sfSymbol, "Settings (⌘,)", on: model.selection.isSettings) {
                     actions.select(.settings)
                 }
             }
@@ -715,7 +715,7 @@ private struct ProjectMenu: View {
         Group {
             Button("New Chat", systemImage: "square.and.pencil") { session.select(.newChat(project: project.id)) }
             Button("Choose Icon…", systemImage: project.icon.sfSymbol, action: chooseIcon)
-            Button("Project Settings…", systemImage: "slider.horizontal.3") { session.select(.project(project.id)) }
+            Button("Project Settings…", systemImage: AitvarasGlyph.gear.sfSymbol) { session.select(.project(project.id)) }
             if let folder = project.folder {
                 Button("Show in Finder", systemImage: "magnifyingglass") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])

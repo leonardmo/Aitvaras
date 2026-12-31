@@ -42,6 +42,8 @@ const LAST_CALLS: usize = 2;
 /// The longest "Finished: …" paragraph: two or three sentences.
 const MAX_LEAD: usize = 600;
 const LEAD: &str = "Finished:";
+/// Folders an answer's pictures are looked for in, besides the chat's.
+const MAX_FOLDERS: usize = 8;
 /// Files, checks and warnings sent per panel.
 const MAX_FACTS: usize = 100;
 
@@ -277,6 +279,8 @@ struct Call {
     checks: Vec<Check>,
     /// The folder its command left Claude's shell in.
     moved_to: Option<String>,
+    /// The folders its command ran in, from where its shell was.
+    worked_in: Vec<String>,
     /// Claude Code took its shell back to where it started.
     went_back: bool,
     /// It changed a memory.
@@ -505,6 +509,49 @@ impl Turns {
             Brief::Call(call) => Some((*seq, call.proposal?)),
             _ => None,
         })
+    }
+
+    /// The folders the agent's commands ran in before the row `seq` of the
+    /// same turn, newest first. Relative ones count from the chat's folder.
+    pub(crate) fn worked_in(&self, seq: u64) -> Vec<String> {
+        let turns = self.turns();
+        let Some(turn) = turns
+            .iter()
+            .rev()
+            .find(|turn| turn.rows.first().is_some_and(|(first, _)| *first <= seq))
+        else {
+            return Vec::new();
+        };
+        let mut folders: Vec<String> = Vec::new();
+        let mut shell: Option<String> = None;
+        for (_, call) in turn.calls().take_while(|(call, _)| *call < seq) {
+            let never_ran = matches!(
+                call.state,
+                ToolRowState::WaitingForApproval | ToolRowState::Denied | ToolRowState::NotRun
+            );
+            if call.kind != ActivityKind::Terminal || never_ran {
+                continue;
+            }
+            let ran_in: Vec<String> = match call.worked_in.is_empty() {
+                true => shell.iter().cloned().collect(),
+                false => call
+                    .worked_in
+                    .iter()
+                    .filter_map(|to| turn_facts::within(shell.as_deref(), Some(to.clone())))
+                    .collect(),
+            };
+            for at in ran_in {
+                folders.retain(|folder| *folder != at);
+                folders.push(at);
+            }
+            // After a failure it is back where it was.
+            if call.went_back {
+                shell = None;
+            } else if call.state == ToolRowState::Succeeded {
+                shell = turn_facts::within(shell.as_deref(), call.moved_to.clone());
+            }
+        }
+        folders.into_iter().rev().take(MAX_FOLDERS).collect()
     }
 
     /// The turn at the chat's end, if it is held.
@@ -1142,6 +1189,10 @@ fn brief(row: Row) -> Brief {
                     .filter(|()| kind == ActivityKind::Terminal)
                     .filter(|()| !turn_facts::runs_on(&output))
                     .and_then(|()| turn_facts::moves_to(&input)),
+                worked_in: match kind {
+                    ActivityKind::Terminal => turn_facts::worked_in(&input),
+                    _ => Vec::new(),
+                },
                 went_back: kind == ActivityKind::Terminal && turn_facts::went_back(&output),
                 remembers: memory
                     && ["memory_save", "memory_update", "memory_trash"]
@@ -1380,6 +1431,59 @@ mod tests {
                 },
             )
             .unwrap();
+    }
+
+    /// Pictures an answer names are looked for there. Claude's shell stays
+    /// where a command that went well left it.
+    #[test]
+    fn the_folders_commands_ran_in_are_known() {
+        let worked = |rows: &[Value], seq: u64| {
+            let rows = stored(rows);
+            let mut turns = Turns::default();
+            load(&mut turns, &rows, (1, rows.len() as u64), 1);
+            turns.worked_in(seq)
+        };
+        let ok = |command: &str| tool("Bash", "succeeded", command);
+        let failed = tool("Bash", "failed", "cd site && make");
+        let mut denied = tool("Bash", "failed", "cd site && make");
+        denied["state"] = json!({"denied": {"reason": "no"}});
+        let waits = tool("Bash", "waiting_for_approval", "cd site && make");
+        assert_eq!(
+            worked(&[user(), failed, ok("cd docs && make shots")], 4),
+            ["docs", "site"]
+        );
+        assert_eq!(
+            worked(&[user(), ok("cd site"), ok("make shots")], 4),
+            ["site"]
+        );
+        assert_eq!(
+            worked(
+                &[
+                    user(),
+                    ok("cd site"),
+                    ok("cd out && ls && cd .."),
+                    ok("make")
+                ],
+                5
+            ),
+            ["site", "site/out"]
+        );
+        for never_ran in [denied, waits] {
+            let rows = [user(), never_ran, ok("cd docs && ls")];
+            assert_eq!(stored(&rows).len(), 3);
+            assert_eq!(worked(&rows, 4), ["docs"]);
+        }
+        // An answer knows what ran before it, in its own turn.
+        let rows = [
+            user(),
+            ok("cd a"),
+            said("Look", true),
+            ok("cd /b"),
+            user(),
+            ok("ls"),
+        ];
+        assert_eq!(worked(&rows, 3), ["a"]);
+        assert_eq!(worked(&rows, 5), Vec::<String>::new());
     }
 
     static NONE: BTreeSet<u64> = BTreeSet::new();
