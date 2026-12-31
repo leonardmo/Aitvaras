@@ -15866,8 +15866,8 @@ public struct TranscriptLive: Equatable, Hashable {
     public var proposals: [ProposalView]
     /**
      * The queue waits for the user (a turn stopped or failed), also while a
-     * turn runs that the agent or Continue started: their next message or
-     * "Send now" resumes it.
+     * turn runs that the agent started, or Continue after the user's Stop:
+     * their next message or "Send now" resumes it.
      */
     public var queuePaused: Bool
     public var automationPaused: Bool
@@ -15922,8 +15922,8 @@ public struct TranscriptLive: Equatable, Hashable {
          */proposals: [ProposalView] = [], 
         /**
          * The queue waits for the user (a turn stopped or failed), also while a
-         * turn runs that the agent or Continue started: their next message or
-         * "Send now" resumes it.
+         * turn runs that the agent started, or Continue after the user's Stop:
+         * their next message or "Send now" resumes it.
          */queuePaused: Bool = false, automationPaused: Bool = false, 
         /**
          * What the stopped row offers, while there is one.

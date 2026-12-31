@@ -111,8 +111,8 @@ struct QueueStrip: View {
     let session: AppSession
     let queue: [QueuedMessage]
     var paused = false
-    /// The handover card is up, and everything here waits for its answer.
-    var card = false
+    /// The handover card that is up: everything here waits for its answer.
+    var card: HandoverCardView?
     /// A turn runs: each message waits for its end.
     var working = false
     /// The chat is archived: its device takes no messages until it isn't.
@@ -255,7 +255,7 @@ enum WaitingWay: String {
 /// The cases are in design/turns.json, "waiting".
 extension QueuedMessage {
     func note(
-        working: Bool, paused: Bool = false, card: Bool = false, archived: Bool = false, blocked: Bool = false
+        working: Bool, paused: Bool = false, card: HandoverCardView? = nil, archived: Bool = false, blocked: Bool = false
     ) -> String? {
         // Its device answered that it can't take it any more.
         if undelivered { return "Not delivered: the project was deleted" }
@@ -266,14 +266,15 @@ extension QueuedMessage {
                 : blocked ? "Queued until you allow this Mac on \(waitingOn)" : "Queued, delivers when \(waitingOn) is online"
         }
         if held { return "Editing" }
-        if card { return "Waits for your answer" }
+        if working, let card { return card.summarizing ? "Sends when the summary is written" : "Waits for your answer" }
         if intoTurn { return "Waiting for the agent's next step" }
         return !working ? nil : paused ? "Paused until you send it" : "Sends when the turn is done"
     }
 
-    func ways(working: Bool, card: Bool = false) -> [WaitingWay] {
-        if waitingOn != nil || undelivered || held || card { return [] }
+    func ways(working: Bool, card: HandoverCardView? = nil) -> [WaitingWay] {
+        if waitingOn != nil || undelivered || held { return [] }
         if !working { return [.now] }
+        if card != nil { return [] }
         return fitsTurn ? [.inBetween, .interrupt] : [.interrupt]
     }
 }

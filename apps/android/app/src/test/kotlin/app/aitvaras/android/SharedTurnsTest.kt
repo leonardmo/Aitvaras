@@ -52,6 +52,7 @@ import uniffi.aitvaras_viewmodels.Markdown
 import uniffi.aitvaras_viewmodels.MarkerTone
 import uniffi.aitvaras_viewmodels.ProposalServerView
 import uniffi.aitvaras_viewmodels.ProposalView
+import uniffi.aitvaras_viewmodels.HandoverCardView
 import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.StuckKind
 import uniffi.aitvaras_viewmodels.ToolRowState
@@ -288,7 +289,7 @@ class SharedTurnsTest {
                 "a", "Hi", said.optBoolean("held"), said.text("waitingOn"), said.optBoolean("undelivered"), said.optBoolean("intoTurn"), said.optBoolean("fitsTurn"),
             )
             val working = case.getBoolean("working")
-            val card = case.optBoolean("card")
+            val card = case.text("card")?.let { HandoverCardView("a", null, it == "summarizing", null) }
             assertEquals(name, case.text("note"), message.note(working, case.optBoolean("paused"), card))
             assertEquals(name, case.getJSONArray("buttons").map { it as String }, message.ways(working, card).map { it.title })
         }

@@ -314,11 +314,13 @@ Context: the share used, what Aitvaras added, and Compact Now.
   the text, and Edit and Delete beside it. "Interrupt now" moves to the place of
   "Send in between" there, so for half a second after that tap it does nothing.
 - **After a stopped or failed turn** the queue stays paused through a turn the
-  user didn't send: one the agent starts by itself, or Continue's. A message in it
-  says "Paused until you send it", with the same buttons. The next message the user
-  sends lifts the pause.
-- **At the card about a catch-up that is over budget** no turn runs. A message
-  says "Waits for your answer" and has only Edit and Delete.
+  agent starts by itself, and after the user's Stop also through Continue's. A
+  message in it says "Paused until you send it", with the same buttons. The next
+  message the user sends lifts the pause.
+- **At the card about a catch-up that is over budget** a message says "Waits for
+  your answer", and "Sends when the summary is written" while the old agent writes
+  it. Until it goes out, it has only Edit and Delete. When the chat was stopped or
+  failed there, it has "Send now".
 - The cases are in `design/turns.json`, "waiting".
 - **Without "Send in between":** a message the running turn can't take. Its agent
   takes none during a turn, it starts with `/`, or it is for the next turn

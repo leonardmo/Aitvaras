@@ -238,8 +238,8 @@ pub(crate) fn load(
             into_turn: q.into_turn && takes(""),
         })
         .collect();
-    // Stopped or failed, or a turn there that the agent started or Continue
-    // did, also once it is done: none of these sends the queue.
+    // Stopped or failed, or a turn there that the agent started, or Continue
+    // after the user's Stop, also once it is done: none sends the queue.
     let queue_paused = match record.status {
         ChatStatus::Stopped | ChatStatus::Failed => true,
         ChatStatus::Idle => turns::queue_paused(conn, chat)?,

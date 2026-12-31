@@ -35,7 +35,7 @@ final class SharedTurnsTests: XCTestCase {
         let name: String
         let working: Bool
         let paused: Bool?
-        let card: Bool?
+        let card: String?
         let message: Message
         let note: String?
         let buttons: [String]
@@ -432,7 +432,9 @@ final class SharedTurnsTests: XCTestCase {
             let message = QueuedMessage(
                 id: "a", text: "Hi", held: said.held ?? false, waitingOn: said.waitingOn, undelivered: said.undelivered ?? false,
                 intoTurn: said.intoTurn ?? false, fitsTurn: said.fitsTurn ?? false)
-            let card = one.card ?? false
+            let card = one.card.map {
+                HandoverCardView(queued: "a", summarizeBlocked: nil, summarizing: $0 == "summarizing", failed: nil)
+            }
             XCTAssertEqual(message.note(working: one.working, paused: one.paused ?? false, card: card), one.note, one.name)
             XCTAssertEqual(message.ways(working: one.working, card: card).map(\.rawValue), one.buttons, one.name)
         }

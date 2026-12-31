@@ -460,8 +460,8 @@ pub struct TranscriptLive {
     #[cfg_attr(feature = "ffi", uniffi(default = []))]
     pub proposals: Vec<crate::proposals::ProposalView>,
     /// The queue waits for the user (a turn stopped or failed), also while a
-    /// turn runs that the agent or Continue started: their next message or
-    /// "Send now" resumes it.
+    /// turn runs that the agent started, or Continue after the user's Stop:
+    /// their next message or "Send now" resumes it.
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub queue_paused: bool,

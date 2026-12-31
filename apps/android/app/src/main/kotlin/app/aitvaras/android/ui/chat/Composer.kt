@@ -82,6 +82,7 @@ import java.util.Date
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.HandoverCardView
 import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.ServerView
 import uniffi.aitvaras_viewmodels.StopActions
@@ -260,7 +261,7 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
         for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
         for (one in live.servers) ServerLine(one) { turn(TurnAction.StopServer(one.id)) }
         if (live.queue.isNotEmpty()) Queue(
-            live.queue, live.queuePaused, ::turn, working = chat.working, card = live.handover?.card != null,
+            live.queue, live.queuePaused, ::turn, working = chat.working, card = live.handover?.card,
             // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.
             quietly = { action -> session.act(quiet = true) { device.core.turnAction(chat.id, action) } },
             // The editor opens once the message is held: the agent may have it already, and then the error says so.
@@ -347,7 +348,7 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
 @Composable
 internal fun Queue(
     queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, quietly: (TurnAction) -> Unit, hold: (String, () -> Unit) -> Unit, keep: (String) -> Unit,
-    archived: Boolean = false, working: Boolean = false, card: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
+    archived: Boolean = false, working: Boolean = false, card: HandoverCardView? = null, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
     val left = remember { mutableStateOf(false) }
