@@ -17,11 +17,14 @@
 //! the sandbox: `sandbox-exec` with a Seatbelt profile on macOS, the
 //! `aitvaras-sandbox` helper (Landlock and seccomp) on Linux.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg_attr(target_os = "linux", path = "carried_linux.rs")]
 mod carried;
 pub mod disclaim;
 #[cfg(feature = "testing")]
 pub mod escape;
+#[cfg(target_os = "linux")]
+mod keep;
 #[cfg(target_os = "linux")]
 pub mod linux;
 // Only the server's setup check uses it; Android's libc lacks part of it.

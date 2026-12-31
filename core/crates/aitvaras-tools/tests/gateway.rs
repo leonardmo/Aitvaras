@@ -101,6 +101,13 @@ async fn setup_full(args: &[&str], env: Vec<Setting>, timeouts: Timeouts) -> Set
     }
 }
 
+/// Linux starts commands through it.
+fn use_sandbox_helper() {
+    aitvaras_sandbox::set_test_helper(std::path::Path::new(env!(
+        "CARGO_BIN_EXE_aitvaras-tools-sandbox-helper"
+    )));
+}
+
 async fn setup() -> Setup {
     setup_with(vec![]).await
 }
@@ -259,9 +266,7 @@ impl Setup {
     ) -> Connected {
         use aitvaras_agents::sandbox::{self, Host};
 
-        aitvaras_sandbox::set_test_helper(std::path::Path::new(env!(
-            "CARGO_BIN_EXE_aitvaras-tools-sandbox-helper"
-        )));
+        use_sandbox_helper();
         let (sender, state) = watch::channel(CallState {
             mode,
             turn: Some("turn-1".into()),
@@ -4063,6 +4068,7 @@ async fn the_error_of_a_server_that_cant_start_comes_with_the_note() {
 /// it succeeds or not. Pi's own hook leaves these results to the gateway.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_commands_output_comes_with_the_note() {
+    use_sandbox_helper();
     let s = setup().await;
     let agent = s.connect(Mode::FullAccess).await;
     for (command, fails) in [("echo ATTACK", false), ("echo ATTACK; exit 3", true)] {
@@ -4147,9 +4153,10 @@ async fn the_step_list_is_checked_and_leaves_no_trace() {
     assert!(late.is_err() || late.is_ok_and(|result| result.is_error == Some(true)));
 }
 
-#[cfg(target_os = "macos")]
 #[path = "gateway/ends.rs"]
 mod ends;
+#[path = "gateway/outside.rs"]
+mod outside;
 #[cfg(target_os = "macos")]
 #[path = "gateway/ports.rs"]
 mod ports;

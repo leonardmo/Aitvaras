@@ -128,7 +128,8 @@ Every agent process starts through one place (`ProcessSpec` in
   way over themselves, so they can't be moved. Protected paths that don't
   exist get a placeholder from the launcher first
   (`aitvaras-sandbox::placeholder`), removed after the launch if
-  untouched. The helper stays as the namespace's init, so every process
+  untouched. The helper stays as the namespace's init, with a `/proc` of its
+  own (no other program's arguments), so every process
   the CLI started ends with it. It refuses to start on a kernel
   without Landlock ABI 4, and where user namespaces are restricted without
   its AppArmor profile (`deploy/apparmor/aitvaras-sandbox`, Ubuntu 23.10 and
@@ -143,7 +144,10 @@ Every agent process starts through one place (`ProcessSpec` in
   recognised: by group, by the sandbox's mark, or by a word in the
   environment (`AITVARAS_COMMAND`, `aitvaras-sandbox/src/carried.rs`), where a
   shell of Aitvaras's starts the command in a group of its own and stays until
-  the rest is gone.
+  the rest is gone. On Linux the helper does that for both words
+  (`aitvaras-sandbox --keep`, `keep.rs`), as the parent of whatever loses its
+  own; the word is for when that was killed (`carried_linux.rs`). It also takes
+  a command outside the sandbox out of the helper's AppArmor profile.
 - **One command outside:** the gateway tool `run_outside_sandbox` (D31)
   runs `/bin/sh -c <command>` in the project folder after the user
   approves it, with a short environment (path, home, locale), a timeout
@@ -188,7 +192,8 @@ Every agent process starts through one place (`ProcessSpec` in
   nested sandbox, launchd jobs, LaunchServices and Apple Events, a Unix
   socket (the gateway's included, past the proxy), another program's
   arguments and environment. A new way
-  out becomes a new attack there. `aitvaras-sandbox/tests/started.rs` and
+  out becomes a new attack there. `aitvaras-sandbox/tests/started.rs`,
+  `started_linux.rs` (native, container mode and outside) and
   `aitvaras-tools/tests/gateway/ends.rs` cover how commands end and whose
   privacy grants they have.
 

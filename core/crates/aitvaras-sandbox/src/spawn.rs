@@ -9,7 +9,7 @@
 //! `posix_spawn` itself. If the attribute is missing the spawn fails rather
 //! than run the agent without it.
 //!
-//! On Linux there are no such grants, and Tokio's spawn is used.
+//! On Linux there are no such grants.
 //!
 //! Everywhere else (Android, until its spike decides how agents run there,
 //! D31) nothing is ever started: every spawn fails.
@@ -26,7 +26,9 @@
 //! is responsible for what it started, whatever group, session or parent
 //! that has now. One that exits by itself takes only its group along, because
 //! macOS forgets the rest at that moment, and a program that isn't Apple's can
-//! be responsible for itself. [`Own`] closes both for a command.
+//! be responsible for itself. [`Own`] closes both for a command, and on Linux
+//! also where the sandbox has no PID namespace (container mode) and outside of
+//! it.
 //!
 //! Every program starts with each signal at its default and none blocked:
 //! one this process ignores would otherwise stay ignored in the agent and
@@ -54,8 +56,11 @@ pub struct Command {
     pub own: Own,
 }
 
-/// How to know, on macOS, what the command started, wherever it went. All of
-/// it ends with the command, however that ends. On Linux this changes nothing.
+/// How to know what the command started, wherever it went. All of it ends with
+/// the command, however that ends. On Linux both words do the same: the sandbox
+/// helper stays in front of the command as the parent of whatever loses its own
+/// (`keep.rs`), and if that is killed, the word in the environment tells what
+/// is left (`carried_linux.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Own {
     /// What is in its group; when it is killed, also what macOS holds it
@@ -108,8 +113,8 @@ impl Child {
         self.inner.wait().await
     }
 
-    /// Kills the process and its whole group, on macOS with everything else
-    /// it started, then waits for it.
+    /// Kills the process and its whole group, on macOS and with an [`Own`]
+    /// word with everything else it started, then waits for it.
     pub async fn kill(&mut self) -> io::Result<ExitStatus> {
         if self.try_wait()?.is_none() {
             self.inner.kill();
@@ -344,57 +349,141 @@ fn end_rest(own: &Own) {
 mod platform {
     use super::*;
 
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::Duration;
 
     use tokio::sync::watch;
 
+    /// How long [`crate::keep`] may take to end everything, a little more than
+    /// it gives itself.
+    const ENDING: Duration = Duration::from_secs(7);
+
     #[derive(Debug)]
     pub(super) struct Inner {
-        child: tokio::process::Child,
+        process: Arc<Process>,
+        status: watch::Receiver<Option<ExitStatus>>,
+    }
+
+    #[derive(Debug)]
+    struct Process {
         pid: u32,
-        /// True once the process has exited and its group was killed; only
-        /// then may Tokio reap it.
-        exited: watch::Receiver<bool>,
-        dropped: Arc<AtomicBool>,
+        /// Until it is true, the number is still this process's.
+        reaped: Mutex<bool>,
+        /// Closing it tells [`crate::keep`] to end the command. `None` for a
+        /// command without it ([`Own::Group`]).
+        stay: Option<Mutex<Option<OwnedFd>>>,
+    }
+
+    impl Process {
+        #[allow(unsafe_code)]
+        fn signal(&self, signal: libc::c_int) {
+            let reaped = self.reaped.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Ok(pid) = libc::pid_t::try_from(self.pid)
+                && !*reaped
+            {
+                // SAFETY: plain integers; it hasn't been reaped.
+                unsafe {
+                    libc::kill(pid, signal);
+                }
+            }
+        }
     }
 
     impl Inner {
         pub(super) fn kill(&self) {
-            kill_group(self.id());
+            let Some(stay) = &self.process.stay else {
+                let reaped = self.process.reaped.lock();
+                if !*reaped.unwrap_or_else(PoisonError::into_inner) {
+                    kill_group(self.process.pid);
+                }
+                return;
+            };
+            if stay
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .is_none()
+            {
+                return;
+            }
+            // The command may have stopped it.
+            self.process.signal(libc::SIGCONT);
+            let process = Arc::clone(&self.process);
+            let late = move || {
+                std::thread::sleep(ENDING);
+                process.signal(libc::SIGKILL);
+            };
+            let named = std::thread::Builder::new().name("aitvaras-kill".into());
+            if named.spawn(late).is_err() {
+                self.process.signal(libc::SIGKILL);
+            }
         }
 
         pub(super) fn id(&self) -> u32 {
-            self.pid
+            self.process.pid
         }
 
         pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-            if !*self.exited.borrow() {
-                return Ok(None);
-            }
-            self.child.try_wait()
+            Ok(*self.status.borrow())
         }
 
         pub(super) async fn wait(&mut self) -> io::Result<ExitStatus> {
-            // An error means the watcher gave up (reaped elsewhere).
-            let _ = self.exited.wait_for(|exited| *exited).await;
-            self.child.wait().await
+            let lost = || io::Error::other("lost the process's exit status");
+            let status = self.status.wait_for(Option::is_some).await;
+            status.map_err(|_| lost())?.ok_or_else(lost)
         }
     }
 
     impl Drop for Inner {
         fn drop(&mut self) {
-            self.dropped.store(true, Ordering::SeqCst);
-            if !*self.exited.borrow() {
-                kill_group(self.pid);
+            if self.status.borrow().is_none() {
+                self.kill();
             }
         }
     }
 
+    #[allow(unsafe_code)]
     pub(super) fn spawn(command: &Command) -> io::Result<Child> {
-        let mut child = tokio::process::Command::new(&command.program);
-        default_signals(child.as_std_mut());
-        let mut child = child
+        let word = match &command.own {
+            Own::Group => None,
+            Own::Sandbox(word) | Own::Environment(word) => Some(word.clone()),
+        };
+        let mut child = std::process::Command::new(&command.program);
+        let mut pipe = None;
+        if word.is_some() {
+            // It would only say so itself, after the start.
+            std::fs::metadata(&command.program)?;
+            let mut ends = [0; 2];
+            // SAFETY: a valid array of two ints for the call to fill, whose
+            // descriptors are owned here.
+            pipe = Some(unsafe {
+                if libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                ends.map(|fd| OwnedFd::from_raw_fd(fd))
+            });
+            child = std::process::Command::new(crate::helper().map_err(io::Error::other)?);
+        }
+        default_signals(&mut child);
+        if let Some([alive, _]) = &pipe {
+            let alive = alive.as_raw_fd();
+            child
+                .args(["--keep", &alive.to_string(), "--"])
+                .arg(&command.program);
+            let stays_open = move || {
+                // SAFETY: only `fcntl`, on a descriptor the child inherits.
+                match unsafe { libc::fcntl(alive, libc::F_SETFD, 0) } {
+                    0 => Ok(()),
+                    _ => Err(io::Error::last_os_error()),
+                }
+            };
+            // SAFETY: the closure runs in the forked child, makes one
+            // async-signal-safe call and allocates nothing.
+            unsafe { child.pre_exec(stays_open) };
+        }
+        child
             .args(&command.args)
             .current_dir(&command.cwd)
             .env_clear()
@@ -402,35 +491,59 @@ mod platform {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn()?;
-        let pid = child
-            .id()
-            .ok_or_else(|| io::Error::other("the process exited at once"))?;
-        let (sender, exited) = watch::channel(false);
-        let dropped = Arc::new(AtomicBool::new(false));
-        let watcher_dropped = Arc::clone(&dropped);
+            .process_group(0);
+        if let Some(word) = &word {
+            child.env(crate::carried::WORD_ENV, word);
+        }
+        let mut child = child.spawn()?;
+        let process = Arc::new(Process {
+            pid: child.id(),
+            reaped: Mutex::new(false),
+            stay: pipe.map(|[_, stay]| Mutex::new(Some(stay))),
+        });
+        let (sender, status) = watch::channel(None);
+        // From here on, an error ends it.
+        let inner = Inner {
+            process: Arc::clone(&process),
+            status,
+        };
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
         std::thread::Builder::new()
-            .name(format!("aitvaras-wait-{pid}"))
+            .name(format!("aitvaras-wait-{}", process.pid))
             .spawn(move || {
-                // Once dropped, Tokio may reap it any time, so only the
-                // drop (which kills the group itself) may signal then.
-                if wait_unreaped(pid) && !watcher_dropped.load(Ordering::SeqCst) {
-                    kill_group(pid);
+                let unreaped = wait_unreaped(process.pid);
+                let mut reaped = process
+                    .reaped
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if unreaped && word.is_none() {
+                    kill_group(process.pid);
                 }
-                let _ = sender.send(true);
+                // An error means somebody else reaped it.
+                let status = child.wait();
+                *reaped = true;
+                drop(reaped);
+                let status = status.unwrap_or_else(|_| ExitStatus::from_raw(libc::SIGKILL));
+                if let Some(word) = &word
+                    && status.code().is_none()
+                {
+                    crate::carried::end(word);
+                }
+                let _ = sender.send(Some(status));
             })?;
+        use tokio::process::{ChildStderr, ChildStdin as Stdin, ChildStdout};
+        let out = |pipe| Box::new(pipe) as ChildOutput;
+        let err = |pipe| Box::new(pipe) as ChildOutput;
         Ok(Child {
-            stdin: child.stdin.take().map(|s| Box::new(s) as ChildStdin),
-            stdout: child.stdout.take().map(|s| Box::new(s) as ChildOutput),
-            stderr: child.stderr.take().map(|s| Box::new(s) as ChildOutput),
-            inner: Inner {
-                child,
-                pid,
-                exited,
-                dropped,
-            },
+            stdin: stdin
+                .map(Stdin::from_std)
+                .transpose()?
+                .map(|s| Box::new(s) as ChildStdin),
+            stdout: stdout.map(ChildStdout::from_std).transpose()?.map(out),
+            stderr: stderr.map(ChildStderr::from_std).transpose()?.map(err),
+            inner,
         })
     }
 }
