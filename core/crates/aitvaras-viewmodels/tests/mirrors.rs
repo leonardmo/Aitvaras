@@ -3570,6 +3570,34 @@ async fn history_uses_online_owner_with_mirroring_off_and_honors_archives() {
     assert!(offline["page"].is_null());
 }
 
+/// What a parent does when a subchat's report was cut.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_subchats_history_is_read_from_the_device_that_has_it() {
+    use serde_json::json;
+    let (server, mac, _phone, _net, project) = three().await;
+    let p = project.parse().unwrap();
+    let caller = server.chat(&project, "Caller", vec![]).await;
+    server
+        .store()
+        .write(move |ctx| chats::set_status(ctx, caller, ChatStatus::Running, None))
+        .await
+        .unwrap();
+    let task = aitvaras_model::handed::task(caller, false, "Check the tables");
+    let target = mac.chat(&project, "Tables", vec![user(&task)]).await;
+    eventually(|| server.mirror(target).is_some()).await;
+    let [_, read] = history_tools(&server, p, caller);
+    server
+        .core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    mac.sync(&server).await;
+    eventually(|| server.mirror(target).is_none()).await;
+    let answer = history_call(&server, &read, p, caller, json!({"chat":target})).await;
+    assert_eq!(answer["page"]["entries"][0]["text"], "Check the tables");
+    assert_eq!(answer["page"]["entries"][0]["kind"], "task", "{answer}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn history_wire_checks_scope_pairing_and_protocol() {
     use serde_json::json;

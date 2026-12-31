@@ -286,9 +286,11 @@ impl TranscriptListener for Forward {
                             text, instructions, ..
                         } if !self.handed => {
                             row.item = TranscriptItem::User {
-                                text: format!("[Aitvaras] {instructions}\n\n{text}")
-                                    .trim_end()
-                                    .to_owned(),
+                                text: if text.is_empty() {
+                                    instructions.clone()
+                                } else {
+                                    format!("[Aitvaras] {instructions}\n\n{text}")
+                                },
                                 accepted: true,
                                 attachments: Vec::new(),
                                 into_turn: false,
@@ -1482,11 +1484,31 @@ mod conversation_tests {
             },
             ..row.clone()
         };
-        let rows = vec![row, task];
+        let go_on = TranscriptRow {
+            seq: 3,
+            item: TranscriptItem::Handed {
+                summary: "Continued".into(),
+                from: None,
+                chat: None,
+                line: String::new(),
+                text: String::new(),
+                instructions: aitvaras_model::handed::CONTINUE.into(),
+                edited: false,
+            },
+            ..row.clone()
+        };
+        let rows = vec![row, task, go_on];
         TranscriptListener::on_patches(&forward, vec![TranscriptPatch::Append { rows }]);
         let batch = rx.try_recv().expect("batch");
         assert_eq!(batch.patches[0]["rows"][0]["item"]["type"], "marker");
-        assert_eq!(batch.patches[0]["rows"][1]["item"]["type"], "user");
+        let shown = |at: usize| batch.patches[0]["rows"][at]["item"].clone();
+        assert_eq!(shown(1)["type"], "user");
+        assert_eq!(
+            shown(1)["text"],
+            "[Aitvaras] You are a subchat.\n\nCheck it"
+        );
+        assert_eq!(shown(2)["type"], "user");
+        assert_eq!(shown(2)["text"], aitvaras_model::handed::CONTINUE);
     }
 
     /// A resting device is woken by a request it can answer and by its end,

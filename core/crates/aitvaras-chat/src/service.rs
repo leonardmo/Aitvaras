@@ -2742,7 +2742,16 @@ impl ChatService {
     /// Stops what the chat is doing, then deletes it. A CLI that doesn't stop
     /// leaves the chat as it is.
     pub async fn stop_and_delete(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
-        let deadline = tokio::time::Instant::now() + STOPS_WITHIN;
+        self.stop_and_delete_within(chat, STOPS_WITHIN).await
+    }
+
+    /// Its own time only for tests.
+    pub async fn stop_and_delete_within(
+        self: &Arc<Self>,
+        chat: ChatId,
+        within: Duration,
+    ) -> Result<(), ChatError> {
+        let deadline = tokio::time::Instant::now() + within;
         let mut changes = self.store.subscribe();
         loop {
             match self.delete_idle(chat).await {

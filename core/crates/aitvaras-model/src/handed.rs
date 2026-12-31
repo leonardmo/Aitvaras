@@ -68,11 +68,14 @@ pub fn read(message: &str) -> Option<Handed<'_>> {
     })
 }
 
+/// What an agent's record calls the author of a subchat's task.
+pub const TASK_AUTHOR: &str = "Task from another chat";
+
 /// Who wrote a message, for a record of the chat that another agent reads.
 pub fn author(message: &str) -> &'static str {
     match read(message).map(|handed| handed.kind) {
         None => "User",
-        Some(Kind::Task { .. }) => "Task from another chat",
+        Some(Kind::Task { .. }) => TASK_AUTHOR,
         Some(Kind::Continue) => "Aitvaras",
     }
 }

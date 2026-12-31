@@ -452,6 +452,25 @@ async fn a_model_without_a_size_is_loaded_and_checked() {
     );
 }
 
+/// Loading one that runs elsewhere would only cost the user money.
+#[tokio::test]
+async fn a_model_elsewhere_without_a_size_is_never_loaded_to_learn_it() {
+    let device = Device::new().await;
+    let server = &device.server;
+    let mut without = aitvaras_testkit::model_server::ollama_model_without_size(SMALL, "d");
+    without["remote_host"] = json!("https://ollama.com:443");
+    server.ollama(&json!([without]), &json!([]));
+    server.answer_json("/api/generate", &json!({"done": true}));
+    server.loads(&json!([running(SMALL, 40_000)]));
+    let route = device.route(SMALL).await;
+    assert!(matches!(route, Err(NoModel::UnknownContext)), "{route:?}");
+    let asked = server.asked();
+    assert!(
+        !asked.iter().any(|one| one.contains("/generate")),
+        "{asked:?}"
+    );
+}
+
 /// The context is what the model runs with, so it is loaded to learn it.
 #[tokio::test]
 async fn the_context_is_known_before_the_launch() {
