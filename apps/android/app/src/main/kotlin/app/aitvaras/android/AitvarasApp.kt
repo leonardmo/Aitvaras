@@ -27,6 +27,7 @@ import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.device.SpeechEngine
 import app.aitvaras.android.device.StayConnected
 import app.aitvaras.android.session.SavedPlace
+import app.aitvaras.android.session.ContextSizes
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SettingValues
 import app.aitvaras.android.session.Start
@@ -55,7 +56,7 @@ class AitvarasApp : Application() {
     val start = Start(
         main,
         {
-            Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this), SharedFiles(this), PhoneMicrophone(this), SpeechEngine.of(applicationInfo.nativeLibraryDir), main)
+            Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this), SharedFiles(this), PhoneMicrophone(this), SpeechEngine.of(applicationInfo.nativeLibraryDir), ContextSizes(getSharedPreferences("contextSizes", MODE_PRIVATE)), main)
         },
         ::opened,
     )

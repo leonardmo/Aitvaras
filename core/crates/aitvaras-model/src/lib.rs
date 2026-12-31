@@ -60,7 +60,7 @@ pub use tool::{
     OPEN_PAGE_TOOL, READ_SETTINGS_TOOL, RESULT_NOTE, RUN_WITH_HOSTS_TOOL, RUN_WITH_PORTS_TOOL,
     RUNNING_SERVERS_TOOL, Screening, Tool, ToolDefinition, ToolError, ToolOutput, WEB_SEARCH_TOOL,
     history_call, is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts,
-    is_run_with_ports, is_running_servers, is_web_search, repository_tool,
+    is_run_with_ports, is_running_servers, is_web_search, own_tool_name,
 };
 pub use usage::{FIVE_HOURS, MOST_LIMITS, UsageLimit, UsageLimits, WEEK, names_model, plain_name};
 pub use warning::{CommandWarning, Computer};

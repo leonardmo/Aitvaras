@@ -32,7 +32,7 @@ and its reason. A difference that isn't here is a mistake.
 | Text | `text.*`, `chat.size` | `textTouch.*`, `chat.sizeTouch`, in sp | Read from the hand, and it grows with the system's font size. |
 | Rows and controls | `layout.rowHeight`, `control.height.*` | `layout.rowHeightTouch`, `control.touch` | A finger needs 48 dp. |
 | A failed start | a small window with Quit and Try Again | a page with Try Again | An app is left with Home or Back on a phone; no app there has a Quit button. |
-| The error bar | glass at the bottom of the window, with Dismiss | a dialog, with OK | The bottom of the screen belongs to the dock and the keyboard. |
+| The error bar | glass at the bottom of the window | the same glass above the dock; over a sheet and inside a dialog while one is open | The bottom of the screen belongs to the dock and the keyboard, and a sheet or dialog would cover the bar. |
 
 - **State dots of another size:** only the one on the large tile that heads a
   device's page, `icon.badgeLargeTouch` (16). The running mark in the step list
@@ -250,12 +250,17 @@ The one entry for everything the user wants done.
   it opens the same dialog. A phone has no tooltip, so during a turn the dialog
   opens too, says "You can change this once the turn has ended." and has only
   Close. The entry in the chat's menu is **Allow cloud models…**.
+  **While a turn runs,** the line below the title begins with "Working", "Waiting
+  for you" or "Not responding", as in the panel. The Mac has the sidebar beside
+  the chat for that; on the phone the list is out of sight, and so is the panel
+  once the user scrolls up.
 - **No Changes view and no branch chip yet:** the files are on the device that
   runs the chat, and the Mac shows changes only for its own chats too.
 - **Transcript** uses the full width with 20 dp at the sides. A long press
-  selects text inside one message, not across rows as on the Mac; Copy message
-  is in the row's menu.
-- **Wide content** (tables, code) scrolls sideways inside its own block, never
+  selects text inside one message, not across rows as on the Mac, so the menu of
+  the selection has **Copy message** too, for all of it. TalkBack has it as an
+  action of the message.
+- **Wide content** (tables, code, formulas) scrolls sideways inside its own block, never
   the page, and a swipe there never leaves the chat ("Gestures").
 - **A command the user ran** shows the last 12 lines of a long output, as on the
   Mac, where selecting the row opens it. Here **Show all** below it does, and so
@@ -323,12 +328,20 @@ The one entry for everything the user wants done.
   tapped. While it is on, the sheet says when it ends and has **Add an Hour**
   and **No Time Limit**, or "No time limit" and **End Now**.
 - **Agents and accounts:** the agents are segments. In a running chat, and
-  where a device has several accounts of one agent, they are tiles instead, one
-  per account, because a segment has no room for the second line: what switching
-  to it does ("Has a session, 12 new"), or "Runs this chat". The model beside
+  where a device has several accounts of one agent or one that can't run
+  ("Not installed", "Signed out"), they are tiles instead, one
+  per account, because a segment has no room for the second line: what stops it,
+  what switching to it does ("Has a session, 12 new"), or "Runs this chat". Its
+  usage stands at the end as the small capsule. The second line of a model says
+  "Default", how large its context is once a turn has reported that, and what the
+  CLI says about it. The model beside
   the text names an additional account as in `composer.md`
   ("Opus 5.6 · Work, High");
   there the effort goes first, then the account's name, the model's last.
+- **A retired model, a model that is gone or a removed account** has the warning
+  glyph and the words of `composer.md`, "Pickers", and Send waits. A new chat
+  leaves the model to its device, so **Device's choice** is the first tile. A
+  change during a turn has the clock until the turn is over.
 - **On a local model** the warnings are those of `composer.md`, "Pickers", with
   the same words. The permanent lines take the place of the tiles' second line.
   Tapping Full access opens its dialog instead of the two lengths under it.
@@ -372,11 +385,16 @@ The one entry for everything the user wants done.
 - **Attach** offers Photos, Camera and Files. Every file in the composer is a
   chip with its name, kind and size, pictures too. HEIC pictures become JPEG,
   because agents don't read HEIC. A file opens in the app the user has for it.
+  A picture the agent got smaller says so after its size, "sent scaled to
+  1568 × 1045", because a phone has no tooltip.
 - **Device** in the settings sheet of a running chat moves the chat there
   (the Move sheet of `devices-and-sync.md`, "Moving a chat").
 - **Usage** opens a sheet with every limit of the account, a tick for how much of its time has
-  passed, and the context. On a local model it has the context and how fast the
-  last answer was.
+  passed, and the context with what Aitvaras added and **Compact Now**. On a local
+  model it has the context and how fast the last answer was.
+- **A usage limit** has its two switches as rows below the buttons. **Keep *Mac*
+  awake until then** names the Mac the chat runs on, and is there only when it
+  runs on one: a server doesn't sleep.
 
 ## Projects
 
@@ -477,16 +495,16 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
   and the bar, for at least half a second.
 - **An error the user didn't cause** (a part of the app that couldn't read what
   the core sent) says "Something went wrong inside Aitvaras, so this wasn't
-  finished." in the dialog. The app stays open. Its log names the kind of error
+  finished." in the error bar. The app stays open. Its log names the kind of error
   and the place in Aitvaras's own code, never the error's text.
 - **After a crash** the app opens again by itself if it was on the screen, and a
-  dialog says: "Aitvaras closed unexpectedly", "Your chats and drafts are still
-  here." It comes until the user presses OK, and keeps a place next to OK for
-  sending a report. The text typed in the last second may be missing. When Android shows its own "keeps stopping" first, the app follows
+  error bar says: "Aitvaras closed unexpectedly. Your chats and drafts are still
+  here." It comes until the user presses Dismiss, and keeps a place next to it
+  for sending a report. The text typed in the last second may be missing. When Android shows its own "keeps stopping" first, the app follows
   about three seconds later.
 - **It stays closed** when it wasn't on the screen, when it crashes again within
   ten minutes of opening again, and when the error was in native code or in
-  Android's own, where the app gets no chance to act. Then the dialog comes the
+  Android's own, where the app gets no chance to act. Then the bar comes the
   next time the user opens it. The connection in the background comes back by
   itself either way: Android restarts that service.
 - **Not a crash:** the user closing it, an update, and Android ending the app

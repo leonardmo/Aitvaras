@@ -149,7 +149,7 @@ private fun sendOf(face: DockFace, session: Session): DockSend? = when (face) {
     is DockFace.Write -> {
         val chat = face.chat
         val files = chat.attachments
-        val can = !files.adding && !chat.sending
+        val can = !files.adding && !chat.sending && !chat.lacksModel
         val voice = session.dictation.field(chat.written.place)
         DockSend(
             sends(voice, can && (chat.draft.isNotBlank() || files.ready.isNotEmpty()), can), chat.transcript.live?.state?.runs == true,

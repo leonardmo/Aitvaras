@@ -255,6 +255,10 @@ chip says what they are); arrow keys and Return work in them.
     "Starts without this chat's text". It opens a new chat in the same project
     and hands nothing over. A cloud model that waited for the next turn when the
     chat became restricted isn't used; the chat says so.
+- **A retired model** (no longer in its CLI's list) shows "‹id› is retired" with
+  the warning glyph, and a removed account "Pick an agent". Send waits for another
+  choice, and the text stays. Without a list, or while the device can't be
+  reached, nobody knows, so nothing is held.
 - **Mode:** Ask, Auto, Full access in the risk color. Choosing Full access
   opens its two lengths under it in the same panel, "For an hour" (the time
   from Settings, chosen when Return is pressed) and "Until I turn it off";

@@ -91,6 +91,8 @@ fun Sheet(name: String, close: () -> Unit, title: String? = name, content: @Comp
         dragHandle = null, contentWindowInsets = { WindowInsets(0) },
     ) {
         Box(Modifier.touching().imePadding().padding(start = T.Space.sm, end = T.Space.sm, bottom = maxOf(T.Space.sm, systemBottom - T.Space.s2xl)).semantics { paneTitle = name }) {
+            Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+            ErrorBar(Modifier.fillMaxWidth())
             SheetCard { Column(Modifier.heightIn(max = 720.dp).verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 22.dp, bottom = T.Space.s3xl)) {
                 if (title != null) Text(
                     title, Modifier.padding(start = SHEET_TEXT, end = SHEET_TEXT, top = T.Space.s, bottom = 14.dp).semantics { heading() }, color = T.Color.Text.primary(),
@@ -98,6 +100,7 @@ fun Sheet(name: String, close: () -> Unit, title: String? = name, content: @Comp
                 )
                 content()
             } }
+            }
         }
     }
 }
@@ -129,19 +132,19 @@ fun MenuRow(text: String, @DrawableRes symbol: Int, danger: Boolean = false, ena
     }
 }
 
-class Option<Value>(val value: Value, val title: String, val hint: String = "", @param:DrawableRes val symbol: Int? = null, val risky: Boolean = false, val enabled: Boolean = true)
+class Option<Value>(val value: Value, val title: String, val hint: String = "", @param:DrawableRes val symbol: Int? = null, val risky: Boolean = false, val enabled: Boolean = true, val end: (@Composable () -> Unit)? = null)
 
 /** One choice of a list. The chosen one has a fill, a ring and a check mark. */
 @Composable
 fun <Value> OptionList(options: List<Option<Value>>, chosen: Value, pick: (Value) -> Unit) =
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (option in options) OptionTile(option.title, option.hint, option.value == chosen, Modifier.fillMaxWidth(), option.symbol, option.risky, enabled = option.enabled) { pick(option.value) }
+        for (option in options) OptionTile(option.title, option.hint, option.value == chosen, Modifier.fillMaxWidth(), option.symbol, option.risky, enabled = option.enabled, end = option.end) { pick(option.value) }
     }
 
 @Composable
 fun OptionTile(
     title: String, hint: String, on: Boolean, modifier: Modifier = Modifier, @DrawableRes symbol: Int? = null, risky: Boolean = false, compact: Boolean = false,
-    enabled: Boolean = true, pick: () -> Unit,
+    enabled: Boolean = true, end: (@Composable () -> Unit)? = null, pick: () -> Unit,
 ) {
     val red = risky && on
     val ink = if (red) T.Color.Risk.text() else T.Color.Text.primary()
@@ -157,6 +160,7 @@ fun OptionTile(
             Text(title, color = ink, style = TypeRole.Body.style(T.FontWeight.semibold))
             if (hint.isNotEmpty()) Text(hint, color = if (red) ink else T.Color.Text.secondary(), style = TypeRole.Footnote.style())
         }
+        end?.invoke()
         if (on && !compact) Symbol(R.drawable.sym_check, label = "Chosen", tint = ink, size = 18.dp)
     }
 }
@@ -295,7 +299,13 @@ fun TextDialog(
 fun Ask(title: String?, close: () -> Unit, dismiss: String? = "Cancel", confirm: @Composable () -> Unit, content: @Composable () -> Unit) = AlertDialog(
     onDismissRequest = close, modifier = Modifier.touching(), containerColor = T.Color.Surface.card(), shape = RoundedCornerShape(T.Radius.dialogTouch), tonalElevation = 0.dp,
     title = title?.let { { Text(it, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold)) } },
-    text = content, confirmButton = confirm, dismissButton = dismiss?.let { { AitvarasButton(it, kind = ButtonKind.Plain, onClick = close) } },
+    text = {
+        Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+            ErrorBar(Modifier.fillMaxWidth())
+            content()
+        }
+    },
+    confirmButton = confirm, dismissButton = dismiss?.let { { AitvarasButton(it, kind = ButtonKind.Plain, onClick = close) } },
 )
 
 /** The words of a question. */

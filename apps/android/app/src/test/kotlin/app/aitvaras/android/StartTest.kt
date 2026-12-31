@@ -1,5 +1,6 @@
 package app.aitvaras.android
 
+import app.aitvaras.android.ui.CRASHED
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.ui.test.assertIsDisplayed
@@ -168,7 +169,7 @@ class StartTest {
         val shown = androidx.compose.runtime.mutableIntStateOf(0)
         compose.setContent { AitvarasTheme(dark = false) { shown.intValue.let { Root(session, start, crashed = read == 0) { read++; shown.intValue++ } } } }
         compose.onNodeWithText("file is not a database").assertIsDisplayed()
-        compose.onNodeWithText("Aitvaras closed unexpectedly").assertDoesNotExist()
+        compose.onNodeWithText(CRASHED).assertDoesNotExist()
         compose.onNodeWithText("Try Again").performClick()
         compose.mainClock.autoAdvance = false
         compose.mainClock.advanceTimeByFrame()
@@ -177,10 +178,10 @@ class StartTest {
         org.robolectric.Shadows.shadowOf(context.mainLooper).idleFor(java.time.Duration.ofSeconds(1))
         shown.intValue++
         compose.mainClock.advanceTimeBy(1_000)
-        compose.onNodeWithText("Aitvaras closed unexpectedly").assertIsDisplayed()
-        compose.onNodeWithText("OK").performClick()
+        compose.onNodeWithText(CRASHED).assertIsDisplayed()
+        compose.onNodeWithText("Dismiss").performClick()
         compose.mainClock.advanceTimeBy(1_000)
-        compose.onNodeWithText("Aitvaras closed unexpectedly").assertDoesNotExist()
+        compose.onNodeWithText(CRASHED).assertDoesNotExist()
         assertEquals(1, read)
     }
 }

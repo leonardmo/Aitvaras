@@ -2,7 +2,7 @@ package app.aitvaras.android.ui.chat
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -11,12 +11,16 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,11 +35,19 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
@@ -49,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.coerceAtLeast
@@ -124,10 +137,10 @@ private fun Block(block: MdBlock, color: Color) {
 @Composable
 private fun Kind(kind: MdBlockKind, color: Color) {
     when (kind) {
-        is MdBlockKind.Paragraph -> Text(styled(kind.spans), color = color, style = chatText())
-        is MdBlockKind.Heading -> Text(
-            styled(kind.spans), color = color,
-            style = chatText(
+        is MdBlockKind.Paragraph -> Spans(kind.spans, color, chatText())
+        is MdBlockKind.Heading -> Spans(
+            kind.spans, color,
+            chatText(
                 when (kind.level.toInt()) {
                     1 -> T.TextTouch.title1
                     2 -> T.TextTouch.title2
@@ -137,7 +150,7 @@ private fun Kind(kind: MdBlockKind, color: Color) {
             ).copy(fontWeight = T.FontWeight.semibold),
         )
         is MdBlockKind.Code -> CodeCard(kind)
-        is MdBlockKind.Math -> CodeBlock(kind.tex)
+        is MdBlockKind.Math -> MathBlock(kind.tex, color)
         is MdBlockKind.Table -> Table(kind)
         is MdBlockKind.Image -> ImageLine(kind)
         is MdBlockKind.Rule -> HorizontalDivider(Modifier.padding(vertical = T.Space.s), color = T.Color.Line.separator())
@@ -234,11 +247,12 @@ private fun Table(table: MdBlockKind.Table) {
 }
 
 @Composable
-private fun Cell(spans: List<MdSpan>, header: Boolean, align: TextAlign) = Text(
-    styled(spans), Modifier.padding(horizontal = 11.dp, vertical = 7.dp), color = T.Color.Text.primary(), textAlign = align,
-    style = chatText(T.Chat.sizeTouch.value * 0.95f).copy(fontWeight = if (header) T.FontWeight.semibold else T.FontWeight.regular),
+private fun Cell(spans: List<MdSpan>, header: Boolean, align: TextAlign) = Spans(
+    spans, T.Color.Text.primary(),
+    chatText(T.Chat.sizeTouch.value * 0.95f).copy(fontWeight = if (header) T.FontWeight.semibold else T.FontWeight.regular),
+    Modifier.padding(horizontal = 11.dp, vertical = 7.dp), align,
     // One line per cell: a wide table scrolls.
-    maxLines = 1, softWrap = false,
+    oneLine = true,
 )
 
 /** A picture isn't fetched: one on the web is a link, and one of the chat says why it doesn't show here. */
@@ -262,12 +276,52 @@ internal fun missingPicture(alt: String, source: ImageSource.Unavailable) =
 
 private fun linkStyle(color: Color) = TextLinkStyles(SpanStyle(color = color, textDecoration = TextDecoration.Underline))
 
+/** Text with its formulas drawn in the line. */
 @Composable
-fun styled(spans: List<MdSpan>): AnnotatedString {
+private fun Spans(spans: List<MdSpan>, color: Color, style: TextStyle, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Unspecified, oneLine: Boolean = false) {
+    val density = LocalDensity.current
+    val size = with(density) { style.fontSize.toPx() }
+    val formulas = remember(spans, size) { spans.map { if (it.kind == SpanKind.MATH) Formula.of(it.text, size, display = false) else null } }
+    val content = formulas.withIndex().mapNotNull { (index, formula) -> formula?.let { "$index" to inline(it, style.fontSize, color, density) } }.toMap()
+    Text(
+        styled(spans) { formulas[it] != null }, modifier, color = color, textAlign = align, style = style, inlineContent = content,
+        maxLines = if (oneLine) 1 else Int.MAX_VALUE, softWrap = !oneLine,
+    )
+}
+
+/** A low one stands on the line's baseline, a high one, such as a fraction, in the middle of the line, which makes room for it. */
+private fun inline(formula: Formula, font: TextUnit, color: Color, density: Density): InlineTextContent = with(density) {
+    val low = formula.descent < font.toPx() * 0.4f
+    val height = if (low) formula.ascent else formula.ascent + formula.descent
+    InlineTextContent(Placeholder(formula.width.toSp(), height.toSp(), if (low) PlaceholderVerticalAlign.AboveBaseline else PlaceholderVerticalAlign.TextCenter)) {
+        Canvas(Modifier.fillMaxSize()) { drawIntoCanvas { formula.draw(it.nativeCanvas, 0f, formula.ascent, color.toArgb()) } }
+    }
+}
+
+/** A formula of its own. A wide one scrolls sideways, as a table does; one that can't be drawn shows its source. */
+@Composable
+private fun MathBlock(tex: String, color: Color) {
+    val density = LocalDensity.current
+    val size = with(density) { (T.Chat.sizeTouch.value * 1.1f).sp.toPx() }
+    val formula = remember(tex, size) { Formula.of(tex, size, display = true) } ?: return CodeBlock(tex)
+    if (formula.width > WIDEST || formula.ascent + formula.descent > WIDEST) return CodeBlock(tex)
+    Box(Modifier.fillMaxWidth().scrollsSideways().semantics { contentDescription = tex }) {
+        val (width, height) = with(density) { formula.width.toDp() to (formula.ascent + formula.descent).toDp() }
+        Canvas(Modifier.padding(vertical = T.Space.xs).size(width, height)) { drawIntoCanvas { formula.draw(it.nativeCanvas, 0f, formula.ascent, color.toArgb()) } }
+    }
+}
+
+@Composable
+private fun styled(spans: List<MdSpan>, drawn: (Int) -> Boolean): AnnotatedString {
     val link = T.Color.Text.link()
     val code = T.Color.Surface.code()
     return buildAnnotatedString {
-        for (span in spans) {
+        for ((index, span) in spans.withIndex()) {
+            if (drawn(index)) {
+                // Selected and copied as its LaTeX.
+                appendInlineContent("$index", span.text)
+                continue
+            }
             val style = SpanStyle(
                 fontWeight = if (span.bold) T.FontWeight.semibold else null,
                 fontStyle = if (span.italic) FontStyle.Italic else null,

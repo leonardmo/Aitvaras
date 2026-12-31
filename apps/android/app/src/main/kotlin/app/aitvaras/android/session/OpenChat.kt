@@ -70,7 +70,7 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
         val text = message.text.trim()
         val attachments = message.attachments
         val files = attachments.ready.map { it.id }
-        if ((text.isEmpty() && files.isEmpty()) || attachments.adding || sending) return
+        if ((text.isEmpty() && files.isEmpty()) || attachments.adding || sending || lacksModel) return
         session.sending[id] = Unit
         session.act {
             try {
@@ -83,6 +83,18 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
                 session.sending.remove(id)
             }
         }
+    }
+
+    /** Another model or agent was picked during this turn: the next one has it. */
+    var modelWaits by mutableStateOf(false)
+
+    /** What it ran on is gone from its device: it goes on once another is picked. */
+    val lacksModel get() = ChatModels.holdsSend(device, summary)
+
+    /** Compact Now. While a turn runs it waits its turn, and the details say so. */
+    fun compact() {
+        val core = device?.core ?: return
+        session.act { core.sendMessage(id, "/compact") }
     }
 
     /** A turn runs, also while it waits for the user. */

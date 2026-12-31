@@ -1,0 +1,210 @@
+package app.aitvaras.android
+
+import java.time.Instant
+import app.aitvaras.android.ui.chat.RunSettings
+import app.aitvaras.android.ui.chat.AccountChoice
+import app.aitvaras.android.ui.OptionList
+import app.aitvaras.android.session.UsageReading
+import app.aitvaras.android.session.PairedDevice
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.aitvaras.android.device.PhoneNotifier
+import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.session.ChatModels
+import app.aitvaras.android.session.ContextSizes
+import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.AitvarasTheme
+import app.aitvaras.android.ui.chat.ModelChip
+import app.aitvaras.android.ui.chat.SettingsBody
+import app.aitvaras.android.ui.chat.modelHint
+import app.aitvaras.android.ui.chat.runSettings
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import uniffi.aitvaras_viewmodels.AgentAccount
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatModel
+import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.ChatsPatch
+import uniffi.aitvaras_viewmodels.DeviceDetails
+import uniffi.aitvaras_viewmodels.DeviceLink
+import uniffi.aitvaras_viewmodels.DevicePatch
+import uniffi.aitvaras_viewmodels.DeviceRow
+import uniffi.aitvaras_viewmodels.DeviceUpdate
+import uniffi.aitvaras_viewmodels.DevicesPatch
+import uniffi.aitvaras_viewmodels.NewChatDefaultsView
+import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectsPatch
+import uniffi.aitvaras_viewmodels.SignInState
+import uniffi.aitvaras_viewmodels.UsageLimitView
+
+/** What a chat runs on, and what the picker says about each choice (composer.md, "Pickers"; #534). */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w412dp-h1600dp-xhdpi")
+class ChatModelsTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val app = RuntimeEnvironment.getApplication()
+    private val phone = SilentCore()
+    private val opus = ChatModel("opus-6", "Opus 6", "Best at hard work", emptyList(), null, true, false, kind = "opus")
+    private val haiku = ChatModel("haiku-5", "Haiku 5", "", emptyList(), null, false, false)
+
+    private fun account(id: String, agent: ChatAgent, state: SignInState = SignInState.SIGNED_IN, models: List<ChatModel> = listOf(opus, haiku)) =
+        AgentAccount(id, agent, if (agent == ChatAgent.CODEX) "Codex" else "Claude Code", "", state, null, null, models, null)
+
+    private val claude = account("claude", ChatAgent.CLAUDE_CODE)
+
+    private fun details(vararg accounts: AgentAccount) =
+        DeviceDetails("Mac", "1", DeviceUpdate.UpToDate, emptyList(), emptyList(), emptyList(), accounts = accounts.toList(), mayUse = true)
+
+    private fun says(details: DeviceDetails) = phone.remote.details!!.onPatches(listOf(DevicePatch.Reset(details)))
+
+    private fun row(model: String, account: String? = null) = ChatSummary(
+        id = "c", projectId = "general", title = "Chat", glyph = "chat", archived = false, agentTitle = "", state = ChatState.SEEN, unseen = false, updatedMs = 1uL,
+        mode = ChatMode.ASK, sandboxed = true, continuedFrom = null, continuedAs = emptyList(), worktree = null,
+    ).copy(agent = ChatAgent.CLAUDE_CODE, model = model, account = account)
+
+    private fun link(link: DeviceLink) = phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "Mac", true, link, null, false, null, true)))))
+
+    private fun session(model: String = "opus-6", account: String? = null): Session {
+        val session = Session(phone, PhoneNotifier(app), SharedFiles(app), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null }, cardDesk = { NoCards })
+        runBlocking { session.connect(NoKeys, File("peers"), "Phone", "0") }
+        link(DeviceLink.ONLINE)
+        phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(ProjectRow("general", "General", true, null, null, null, null, null)))))
+        phone.remote.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(row(model, account)))))
+        says(details(claude))
+        return session
+    }
+
+    /** As [runSettings] makes them for a chat, without the core's functions, which the JVM doesn't have. */
+    private fun settings(model: String, account: String = "claude", pending: Boolean = false): RunSettings {
+        val phone = SilentRemote()
+        val device = PairedDevice(phone, DeviceRow("mac", "Mac", true, DeviceLink.ONLINE, null, false, null, true), CoroutineScope(Dispatchers.Unconfined)) { _, _ -> }
+        phone.details!!.onPatches(listOf(DevicePatch.Reset(details(claude))))
+        return RunSettings(
+            device, listOf(device), ChatAgent.CLAUDE_CODE, model, "", ChatMode.ASK, {}, {}, {}, {}, {},
+            accounts = AccountChoice(listOf(claude), account, running = account), pending = pending,
+        )
+    }
+
+    @Test
+    fun aModelIsRetiredOnlyWhereItsListSaysSo() {
+        val models = listOf(opus, haiku)
+        assertTrue(ChatModels.isRetired("opus-5", models))
+        for (there in listOf("opus-6", "opus", "")) assertFalse(there, ChatModels.isRetired(there, models))
+        assertFalse("nobody knows without a list", ChatModels.isRetired("opus-5", emptyList()))
+    }
+
+    @Test
+    fun aRetiredModelHoldsSendUntilAnotherIsPicked() {
+        val session = session("opus-5")
+        session.open(session.devices.single(), "c")
+        val chat = session.chat!!
+        assertTrue(chat.lacksModel)
+        compose.setContent { AitvarasTheme(dark = false) { ModelChip(settings("opus-5")) {} } }
+        compose.onNodeWithContentDescription("Claude Code, opus-5 is retired, Send waits until you pick another").assertExists()
+        chat.draft = "Go on"
+        chat.send()
+        assertEquals("nothing is lost", "Go on", chat.draft)
+        assertFalse(chat.sending)
+        // Away, the message says so itself; no other can be picked then.
+        compose.runOnIdle { link(DeviceLink.OFFLINE) }
+        assertFalse(ChatModels.holdsSend(session.devices.single(), chat.summary))
+        compose.runOnIdle {
+            link(DeviceLink.ONLINE)
+            phone.remote.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(row("haiku-5")))))
+        }
+        assertFalse(ChatModels.holdsSend(session.devices.single(), row("haiku-5")))
+    }
+
+    @Test
+    fun aRemovedAccountAsksForAnAgent() {
+        val session = session(account = "claude@work")
+        session.open(session.devices.single(), "c")
+        assertTrue(session.chat!!.lacksModel)
+        compose.setContent { AitvarasTheme(dark = false) { ModelChip(settings("opus-6", "claude@work")) {} } }
+        compose.onNodeWithText("Pick an agent", useUnmergedTree = true).assertExists()
+        // A device that names no accounts hasn't removed one.
+        assertFalse(ChatModels.accountGone(ChatAgent.CLAUDE_CODE, "claude@work", emptyList()))
+        assertFalse(ChatModels.accountGone(ChatAgent.PI, null, listOf(claude)))
+    }
+
+    /** No model goes along with a new chat unless one is picked, so none is named. */
+    @Test
+    fun aNewChatLeavesTheModelToItsDevice() {
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.ASK)
+        val session = session()
+        session.startNewChat("general")
+        val chat = session.newChat!!
+        compose.setContent {
+            AitvarasTheme(dark = false) {
+                Column {
+                    ModelChip(runSettings(session, chat)) {}
+                    SettingsBody(runSettings(session, chat))
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Claude Code").assertExists()
+        compose.onNodeWithText("Haiku 5").performClick()
+        assertEquals("haiku-5", chat.model)
+        compose.onNodeWithContentDescription("Claude Code, Haiku 5").assertExists()
+        compose.onNodeWithText("Device's choice").performClick()
+        assertEquals("", chat.model)
+    }
+
+    @Test
+    fun aChangeDuringATurnWaitsForTheNextOne() {
+        compose.setContent { AitvarasTheme(dark = false) { ModelChip(settings("haiku-5", pending = true)) {} } }
+        compose.onNodeWithContentDescription("Claude Code, Haiku 5, from the next message").assertExists()
+    }
+
+    @Test
+    fun thePickerSaysWhatStopsAnAgentAndWhatItHasUsed() {
+        val accounts = AccountChoice(listOf(claude, account("codex", ChatAgent.CODEX, SignInState.SIGNED_OUT)), "claude")
+        assertTrue("a segment has no room for it", accounts.tiles)
+        val used = UsageReading.of(listOf(UsageLimitView("five_hour", "5 hours", "5 h", null, true, 42u, null, null)), Instant.now())
+        val options = accounts.options(ChatAgent.entries) { if (it.id == "claude") used else emptyList() }
+        compose.setContent { AitvarasTheme(dark = false) { OptionList(options, "claude") {} } }
+        compose.onNodeWithText("Signed out").assertExists()
+        compose.onNodeWithContentDescription("Used: 5 hours 42%", useUnmergedTree = true).assertExists()
+        assertEquals("Not installed", ChatModels.problem(SignInState.MISSING))
+        assertNull("the device couldn't tell", ChatModels.problem(SignInState.UNKNOWN))
+    }
+
+    @Test
+    fun aContextSizeIsKeptOnceATurnReportedIt() {
+        val kept = app.getSharedPreferences("sizes", Context.MODE_PRIVATE)
+        val sizes = ContextSizes(kept)
+        assertNull(sizes.of(ChatAgent.CLAUDE_CODE, "opus-6"))
+        sizes.note(200_000uL, ChatAgent.CLAUDE_CODE, "opus-6")
+        sizes.note(1uL, ChatAgent.CLAUDE_CODE, "")
+        sizes.note(0uL, ChatAgent.CLAUDE_CODE, "haiku-5")
+        sizes.note(null, ChatAgent.CLAUDE_CODE, "haiku-5")
+        val after = ContextSizes(kept)
+        assertEquals(200_000L, after.of(ChatAgent.CLAUDE_CODE, "opus-6"))
+        assertNull(after.of(ChatAgent.CLAUDE_CODE, ""))
+        assertNull(after.of(ChatAgent.CLAUDE_CODE, "haiku-5"))
+        assertNull("another agent's", after.of(ChatAgent.CODEX, "opus-6"))
+        assertEquals(listOf("200k", "1M", "1.5M", "128k"), listOf(200_000L, 1_000_000L, 1_500_000L, 128_000L).map(ContextSizes::text))
+        assertEquals("Default. 200k context. Best at hard work", modelHint(opus, 200_000L))
+        assertEquals("", modelHint(haiku, null))
+    }
+}

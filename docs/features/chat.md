@@ -698,7 +698,8 @@ that of the project used last.
   - A picture inside a link (a badge) opens the link, not the picture.
     A local picture the agent creates after writing its answer appears as
     soon as the chat changes again; until then the row says it isn't there.
-  - Math is drawn natively (SwiftMath on the Mac, no WebView). A formula
+  - Math is drawn natively (SwiftMath on the Mac, the app's own small
+    renderer on Android, which has no maintained library for it; no WebView). A formula
     that can't be drawn shows as its LaTeX source in mono, never as a gap.
   - Links open on click only for `http`, `https` and `mailto`. A link to
     a local path, or a code span that is a path (`src/main.rs`, also with

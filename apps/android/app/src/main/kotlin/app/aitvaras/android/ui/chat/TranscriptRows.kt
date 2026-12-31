@@ -115,7 +115,7 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
     val seq = row.seq
     when (val item = row.item) {
         is TranscriptItem.User -> UserBubble(seq, item, actions)
-        is TranscriptItem.Assistant -> SelectionContainer {
+        is TranscriptItem.Assistant -> MessageText({ item.answer.blocks.plainText() }) {
             MarkdownView(item.answer.blocks, if (item.commentary) T.Color.Text.secondary() else T.Color.Text.primary())
         }
         is TranscriptItem.Tool -> {
@@ -168,7 +168,7 @@ private fun UserBubble(seq: ULong, item: TranscriptItem.User, actions: RowAction
                 )
             }
             if (item.text.isNotEmpty() || item.attachments.isEmpty()) {
-                SelectionContainer {
+                MessageText({ item.text }) {
                     Text(item.text, color = if (item.accepted) T.Color.Text.primary() else T.Color.Text.secondary(), style = chatText())
                 }
             }

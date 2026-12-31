@@ -104,7 +104,10 @@ fun fileSymbol(kind: AttachmentKind?) = when (kind) {
 @Composable
 fun fileDetail(view: AttachmentView): String {
     val kind = if (view.kind == AttachmentKind.PDF) "PDF" else view.mediaType.substringAfterLast('/').substringAfterLast('.').uppercase().take(12)
-    return "$kind, ${Formatter.formatShortFileSize(LocalContext.current, view.bytes.toLong())}"
+    val size = "$kind, ${Formatter.formatShortFileSize(LocalContext.current, view.bytes.toLong())}"
+    val (width, height) = view.sentWidth to view.sentHeight
+    // The Mac says it in the tooltip, which a phone doesn't have.
+    return if (width == null || height == null) size else "$size, sent scaled to $width × $height"
 }
 
 /** The attach button and its sheet: Photos, Camera, Files. */

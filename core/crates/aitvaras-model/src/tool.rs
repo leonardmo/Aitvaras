@@ -77,21 +77,6 @@ pub const ASK_REPOSITORY_TOOL: &str = "aitvaras_ask_repository";
 pub const GITHUB_POST_TOOL: &str = "aitvaras_github_post";
 pub const GIT_PUSH_TOOL: &str = "aitvaras_git_push";
 
-/// Which of them an agent's tool call is, under whatever name the agent
-/// shows it.
-pub fn repository_tool(tool: &str) -> Option<&'static str> {
-    let name = own_tool_name(tool);
-    [
-        GITHUB_TOOL,
-        GIT_FETCH_TOOL,
-        ASK_REPOSITORY_TOOL,
-        GITHUB_POST_TOOL,
-        GIT_PUSH_TOOL,
-    ]
-    .into_iter()
-    .find(|own| *own == name)
-}
-
 /// The gateway's tool that searches the web with the user's own service.
 pub const WEB_SEARCH_TOOL: &str = "aitvaras_web_search";
 
@@ -138,7 +123,9 @@ pub fn is_running_servers(tool: &str) -> bool {
     own_tool_name(tool) == RUNNING_SERVERS_TOOL
 }
 
-fn own_tool_name(name: &str) -> &str {
+/// A tool's name without what the agents put before one of the gateway's. The
+/// name of any other tool stays as it is.
+pub fn own_tool_name(name: &str) -> &str {
     let name = ["claude.", "codex."]
         .iter()
         .find_map(|agent| name.strip_prefix(agent))

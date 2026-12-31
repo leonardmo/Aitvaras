@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -66,7 +65,7 @@ internal fun TurnSummary(activity: TurnActivity, detailsOpen: Boolean, toggleDet
         if (said != null || facts.isNotEmpty()) Column(
             Modifier.padding(start = T.Space.md, end = T.Space.md, bottom = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.sm),
         ) {
-            if (said != null) SelectionContainer { Text(said, color = T.Color.Text.primary(), style = TypeRole.Row.style()) }
+            if (said != null) MessageText({ said }) { Text(said, color = T.Color.Text.primary(), style = TypeRole.Row.style()) }
             if (facts.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) { for (fact in facts) FactLine(fact) }
         }
     }
