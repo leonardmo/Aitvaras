@@ -53,6 +53,15 @@ core: ## Rust core: format, lint, tests, licenses/advisories
 	cd core && if command -v cargo-nextest >/dev/null; then cargo nextest run --workspace --locked; else cargo test --workspace --locked; fi
 	cd core && if command -v cargo-deny >/dev/null; then cargo deny --locked check; else echo "cargo-deny not installed; skipped (CI runs it)"; fi
 
+typical-work: ## What typical and harmful work in Auto needs: cards per job, and what held each attack
+	@dir="$$(mktemp -d)"; cd core && AITVARAS_TYPICAL_WORK_REPORT="$$dir" cargo test -p aitvaras-typical-work --locked -- --include-ignored; \
+		status=$$?; ../scripts/typical-work.py "$$dir"; exit $$status
+
+live-typical-work: ## The same jobs with the real Claude Code (cheapest model), in an account without keys of its own
+	@dir="$$(mktemp -d)"; cd core && AITVARAS_TYPICAL_WORK_LIVE=1 AITVARAS_TYPICAL_WORK_REPORT="$$dir" \
+		cargo test -p aitvaras-typical-work --test typical --locked --no-fail-fast -- jobs:: --include-ignored --test-threads=1; \
+		status=$$?; ../scripts/typical-work.py "$$dir"; exit $$status
+
 # The Mac app (apps/macos). The core is linked as an arm64 static
 # library; its Swift bindings are checked in and must match the core.
 MAC_DIR := apps/macos
