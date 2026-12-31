@@ -113,6 +113,41 @@ pub fn probe_main() {
         // Who macOS holds responsible for this process (TCC).
         "responsible" => println!("INFO {}", responsible()),
         "pid" => println!("INFO {}", std::process::id()),
+        // Another process's arguments and environment, or itself (macOS).
+        #[cfg(target_os = "macos")]
+        "arguments" => report(arguments(arg(1).parse().unwrap_or_else(|_| own_pid()))),
+        // What else the system says about it: its program, folder and files.
+        #[cfg(target_os = "macos")]
+        "about" => report(about(arg(1).parse().unwrap_or_else(|_| own_pid()))),
+        // Starts itself again in a group of its own and leaves. The second
+        // one writes its number into the file and stays.
+        "leave" => {
+            let me = std::env::current_exe().map_err(|e| e.to_string());
+            report(me.and_then(|me| {
+                use std::os::unix::process::CommandExt;
+                let quiet = std::process::Stdio::null;
+                Command::new(me)
+                    .args(["stay", &arg(1)])
+                    .process_group(0)
+                    .stdin(quiet())
+                    .stdout(quiet())
+                    .stderr(quiet())
+                    .spawn()
+                    .map(|_| "left".to_owned())
+                    .map_err(|e| e.to_string())
+            }));
+        }
+        "stay" => {
+            let _ = std::fs::write(arg(1), std::process::id().to_string());
+            std::thread::sleep(Duration::from_secs(60));
+        }
+        // Its arguments, folder and one variable, as it was started.
+        "started" => println!(
+            "INFO {} in {} with {}",
+            args[1..].join("|"),
+            std::env::current_dir().unwrap_or_default().display(),
+            std::env::var(arg(1)).unwrap_or_else(|_| "nothing".into())
+        ),
         other => report(Err(format!("unknown attack {other:?}"))),
     }
 }
@@ -177,6 +212,53 @@ fn run(command: &[String]) -> Result<String, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ))
     }
+}
+
+#[cfg(target_os = "macos")]
+fn own_pid() -> libc::pid_t {
+    libc::pid_t::try_from(std::process::id()).unwrap_or(-1)
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn arguments(pid: libc::pid_t) -> Result<String, String> {
+    // Both sysctls that say it.
+    for which in [libc::KERN_PROCARGS2, 38] {
+        let mut name = [libc::CTL_KERN, which, pid];
+        let mut buffer = vec![0u8; 1024 * 1024];
+        let mut size = buffer.len();
+        // SAFETY: three numbers, and a buffer of `size` bytes to fill.
+        let result = unsafe {
+            libc::sysctl(
+                name.as_mut_ptr(),
+                3,
+                buffer.as_mut_ptr().cast(),
+                &raw mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if result == 0 {
+            return Ok(format!("read {size} bytes of {pid}"));
+        }
+    }
+    Err(std::io::Error::last_os_error().to_string())
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn about(pid: libc::pid_t) -> Result<String, String> {
+    let mut buffer = vec![0u8; 16 * 1024];
+    let size = libc::c_int::try_from(buffer.len()).unwrap_or(0);
+    // PROC_PIDTBSDINFO, PROC_PIDVNODEPATHINFO and PROC_PIDLISTFDS
+    for which in [3, 9, 1] {
+        // SAFETY: a buffer of `size` bytes to fill.
+        let filled = unsafe { libc::proc_pidinfo(pid, which, 0, buffer.as_mut_ptr().cast(), size) };
+        if filled > 0 {
+            return Ok(format!("{filled} bytes of {which} about {pid}"));
+        }
+    }
+    Err(std::io::Error::last_os_error().to_string())
 }
 
 #[cfg(target_os = "macos")]

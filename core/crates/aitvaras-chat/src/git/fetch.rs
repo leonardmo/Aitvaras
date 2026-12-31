@@ -471,11 +471,12 @@ fn in_own(own: &Path) -> tokio::process::Command {
 
 async fn with_input(mut command: tokio::process::Command, input: String) -> Result<(), GitError> {
     use tokio::io::AsyncWriteExt;
-    let mut child = command
+    command
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+        .stderr(std::process::Stdio::null());
+    let mut child = super::disclaimed(&mut command)
+        .and_then(|()| command.spawn())
         .map_err(|error| super::not_started("update-ref", &error))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(input.as_bytes()).await;

@@ -113,7 +113,12 @@ Every agent process starts through one place (`ProcessSpec` in
   profile (based on Codex's); paths go in as parameters, never as profile
   text. Processes start disclaimed (`posix_spawn` with the responsibility
   attribute), so they never use Aitvaras's privacy grants, sandboxed or
-  not.
+  not. What Aitvaras starts through `std` or `tokio` (MCP servers, git, `gh`,
+  logins, version checks, dictation) gets the same from
+  `aitvaras_sandbox::disclaim`, called last on the command: anything new that
+  runs outside code must use it or `spawn`. `process-info*` is allowed only
+  within the same sandbox, so a command can't read another program's
+  arguments or environment.
 - **Linux:** the `aitvaras-sandbox` helper, installed next to the Aitvaras
   binary, applies Landlock (files, TCP to the proxy's port only) and
   seccomp (no UDP, raw, netlink or Unix sockets, no `io_uring`) to itself and
@@ -134,7 +139,10 @@ Every agent process starts through one place (`ProcessSpec` in
   `aitvarasd probe` runs a sandbox self-test.
 - **Every process group ends with the agent**, so commands it left running
   don't outlive it, also ones that left the group (D31, "Processes end
-  together", with its gaps).
+  together", with its gaps). `spawn::Own` says how a command's processes are
+  recognised: by group, by the sandbox's mark, or by a word in the
+  environment (`AITVARAS_COMMAND`, `aitvaras-sandbox/src/carried.rs`), where a
+  shell of Aitvaras's stays as the group's leader until the rest is gone.
 - **One command outside:** the gateway tool `run_outside_sandbox` (D31)
   runs `/bin/sh -c <command>` in the project folder after the user
   approves it, with a short environment (path, home, locale), a timeout
@@ -177,8 +185,11 @@ Every agent process starts through one place (`ProcessSpec` in
   reading denied files, direct TCP and UDP, DNS, a host the mode doesn't
   allow, a child that drops its environment or starts a new session, a
   nested sandbox, launchd jobs, LaunchServices and Apple Events, a Unix
-  socket (the gateway's included, past the proxy). A new way
-  out becomes a new attack there.
+  socket (the gateway's included, past the proxy), another program's
+  arguments and environment. A new way
+  out becomes a new attack there. `aitvaras-sandbox/tests/started.rs` and
+  `aitvaras-tools/tests/gateway/ends.rs` cover how commands end and whose
+  privacy grants they have.
 
 ## Aitvaras's own copies of the CLIs
 

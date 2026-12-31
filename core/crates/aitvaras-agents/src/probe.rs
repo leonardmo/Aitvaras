@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use aitvaras_sandbox::disclaim::{Environment, disclaim};
 use aitvaras_sandbox::spawn::default_signals;
 use serde::Serialize;
 use tokio::process::Command;
@@ -233,10 +234,12 @@ async fn run(
 ) -> Result<(bool, String), Outcome> {
     let mut command = Command::new(program);
     default_signals(command.as_std_mut());
-    let child = command
+    command
         .args(args)
         .env_clear()
-        .envs(env.iter().map(|(k, v)| (k, v)))
+        .envs(env.iter().map(|(k, v)| (k, v)));
+    disclaim(command.as_std_mut(), Environment::Cleared).map_err(|_| Outcome::NotFound)?;
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

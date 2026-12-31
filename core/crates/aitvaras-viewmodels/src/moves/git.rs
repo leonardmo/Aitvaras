@@ -73,8 +73,14 @@ pub(crate) enum Folder {
     Other,
 }
 
+/// Runs it as the chats' git runs ([`aitvaras_chat::git::disclaimed`]).
+async fn output(command: &mut Command) -> std::io::Result<std::process::Output> {
+    aitvaras_chat::git::disclaimed(command)?;
+    command.output().await
+}
+
 async fn run(mut command: Command, what: &str) -> Result<String, GitError> {
-    let output = command.output().await.map_err(|error| {
+    let output = output(&mut command).await.map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             GitError::Missing
         } else {
@@ -104,7 +110,7 @@ async fn run(mut command: Command, what: &str) -> Result<String, GitError> {
 
 /// What a command that worked printed, as it is.
 async fn answer(mut command: Command) -> Option<Vec<u8>> {
-    let output = command.output().await.ok()?;
+    let output = output(&mut command).await.ok()?;
     output.status.success().then_some(output.stdout)
 }
 
@@ -113,7 +119,7 @@ async fn ok(command: Command) -> bool {
     command
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    command.status().await.is_ok_and(|s| s.success())
+    output(&mut command).await.is_ok_and(|o| o.status.success())
 }
 
 /// The repository's top folder, if `folder` is in one.

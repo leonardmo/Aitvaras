@@ -161,6 +161,7 @@ impl Prepared {
         let mut proxy = None;
         let mut temp = None;
         let mut placeholders = None;
+        let mut own = spawn::Own::Group;
         let model = spec.model.as_ref().map(|model| model.0.clone());
         let gate = match &spec.pi {
             Some(_) => Some(temp_folder("aitvaras-gate-")?),
@@ -257,6 +258,16 @@ impl Prepared {
                 placeholders =
                     Some(Placeholders::create(&mut policy).map_err(TransportError::Spawn)?);
             }
+            if cfg!(target_os = "macos") {
+                // So that nothing it starts outlives it, whatever group or
+                // session that went to.
+                let mark = match policy.mark.take() {
+                    Some(mark) => mark,
+                    None => spawn::Own::word().map_err(TransportError::Spawn)?,
+                };
+                policy.mark = Some(mark.clone());
+                own = spawn::Own::Sandbox(mark);
+            }
             (program, args) = aitvaras_sandbox::wrap(&policy, &spec.program, &args)?;
             temp = Some(dir);
         } else if let (Some(pi), Some(gate)) = (&spec.pi, &gate) {
@@ -285,6 +296,7 @@ impl Prepared {
                 args,
                 cwd: spec.cwd.clone(),
                 env,
+                own,
             },
             proxy,
             temp,

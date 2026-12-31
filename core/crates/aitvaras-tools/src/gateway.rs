@@ -968,6 +968,7 @@ impl Inner {
                 }
             })
         });
+        let running = launch.running();
         let result = tokio::select! {
             biased;
             () = cancelled.cancelled() => Ok(CallResult::Cancelled),
@@ -975,6 +976,7 @@ impl Inner {
             () = launch.ended.cancelled() => Ok(CallResult::Cancelled),
             result = invoke => result,
         };
+        drop(running);
         // Only now: the call is dropped, and the engine knows it is gone.
         drop(watch);
         result

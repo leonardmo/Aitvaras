@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use aitvaras_sandbox::disclaim::{Environment, disclaim};
 use tokio::process::Command;
 use tokio::sync::OwnedMutexGuard;
 
@@ -269,10 +270,18 @@ fn answer(what: &str, output: &std::process::Output) -> Result<String, GitError>
 }
 
 async fn output(mut command: Command, what: &str) -> Result<std::process::Output, GitError> {
+    disclaimed(&mut command).map_err(|error| not_started(what, &error))?;
     command
         .output()
         .await
         .map_err(|error| not_started(what, &error))
+}
+
+/// Git (or a `gh` or `glab`) without Aitvaras's macOS privacy grants, right
+/// before it starts: a hook, a filter or a credential helper is somebody
+/// else's code.
+pub fn disclaimed(command: &mut Command) -> std::io::Result<()> {
+    disclaim(command.as_std_mut(), Environment::Inherited)
 }
 
 fn not_started(what: &str, error: &std::io::Error) -> GitError {
@@ -310,6 +319,9 @@ async fn ok(mut command: Command) -> bool {
 /// [`ok`] for a command whose output goes where the caller set it.
 async fn ok_with_output(mut command: Command) -> bool {
     command.stderr(std::process::Stdio::null());
+    if disclaimed(&mut command).is_err() {
+        return false;
+    }
     command.status().await.is_ok_and(|s| s.success())
 }
 

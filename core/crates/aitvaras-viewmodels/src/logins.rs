@@ -19,6 +19,7 @@ use aitvaras_agents::login::{self, Callback, LoginCli, LoginCommand, LoginEvent,
 use aitvaras_agents::probe::{self, SetupState};
 use aitvaras_chat::Backend;
 use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_sandbox::disclaim::{Environment, disclaim};
 use aitvaras_sandbox::spawn::default_signals;
 use aitvaras_store::Store;
 use aitvaras_store::accounts::Account;
@@ -385,10 +386,11 @@ impl LoginRunner for InstalledLogins {
         }
         let mut command = tokio::process::Command::new(program);
         default_signals(command.as_std_mut());
+        command.args(args).env_clear().envs(env);
+        if let Err(error) = disclaim(command.as_std_mut(), Environment::Cleared) {
+            return SignOut::Failed(format!("{} didn't start: {error}", cli.title()));
+        }
         let status = command
-            .args(args)
-            .env_clear()
-            .envs(env)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -420,10 +422,11 @@ impl LoginRunner for InstalledLogins {
         }
         let mut command = tokio::process::Command::new(program);
         default_signals(command.as_std_mut());
+        command.args(cli.status_args()).env_clear().envs(env);
+        if let Err(error) = disclaim(command.as_std_mut(), Environment::Cleared) {
+            return Checked::failed(&format!("{} didn't start: {error}", cli.title()));
+        }
         let output = command
-            .args(cli.status_args())
-            .env_clear()
-            .envs(env)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())

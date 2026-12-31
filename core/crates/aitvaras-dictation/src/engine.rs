@@ -74,16 +74,22 @@ impl Engine {
         if !self.program.is_file() {
             return Err(EngineError::Missing);
         }
-        let mut child = self
-            .command(model)?
+        let mut command = self.command(model)?;
+        command
             .env_clear()
             .current_dir("/")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|_| EngineError::Stopped)?;
+            .kill_on_drop(true);
+        // It gets a finished recording, never the microphone.
+        #[cfg(target_os = "macos")]
+        aitvaras_sandbox::disclaim::disclaim(
+            command.as_std_mut(),
+            aitvaras_sandbox::disclaim::Environment::Cleared,
+        )
+        .map_err(|_| EngineError::Stopped)?;
+        let mut child = command.spawn().map_err(|_| EngineError::Stopped)?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(EngineError::Stopped);
         };
