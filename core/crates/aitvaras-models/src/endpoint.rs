@@ -34,6 +34,7 @@ use crate::place::{self, Place, Reached};
 use crate::probe::{self, Found, Model, ServerKind};
 use crate::queue::{Permit, Priority, Queue};
 use crate::servers::ModelServers;
+use crate::sizes::Ask;
 use crate::trust::Trust;
 use aitvaras_store::model_servers::ModelServer;
 
@@ -112,7 +113,9 @@ pub enum NoModel {
     Unreachable(String),
     #[error("The model server doesn't have the model {0} any more.")]
     ModelGone(String),
-    #[error("The model server doesn't say how much context the model has.")]
+    #[error(
+        "The model server doesn't say how much context the model has, so no chat can run on it. Pick another model."
+    )]
     UnknownContext,
     #[error("The model server unloaded the model again. It may have no room for it right now.")]
     PushedOut,
@@ -177,7 +180,8 @@ async fn check(servers: &ModelServers, wanted: &Wanted) -> Result<Checked, NoMod
     let reached = place::reach(servers.network(), &server.address)
         .await
         .map_err(|error| unreachable(&error))?;
-    let Found { kind, models } = probe::probe(&server.address, &reached)
+    let asked = Ask::One(servers.sizes(), &wanted.model);
+    let Found { kind, models } = probe::probe(&server.address, &reached, asked)
         .await
         .map_err(|error| unreachable(&error))?;
     let model = models
@@ -198,10 +202,10 @@ impl Checked {
     /// The context a request can use, if the server says. A model that runs
     /// elsewhere is never loaded here, so for one its maximum is all there is.
     fn context(&self) -> Option<u64> {
-        let elsewhere = self.model.remote || crate::trust::named_cloud(&self.model.id);
-        self.model
-            .context_tokens
-            .or(self.model.max_context_tokens.filter(|_| elsewhere))
+        self.model.context_tokens.or(self
+            .model
+            .max_context_tokens
+            .filter(|_| self.model.elsewhere()))
     }
 
     async fn post(
@@ -269,6 +273,20 @@ async fn check_same(
     Ok(now)
 }
 
+/// Its server lists names and nothing else. One question that wasn't answered
+/// in time can look the same, so it counts only before and after a load.
+fn names_only(now: &Checked) -> bool {
+    let model = &now.model;
+    now.kind == ServerKind::Other
+        && (model.running, model.max_context_tokens) == (None, None)
+        && model.context_tokens.is_none()
+}
+
+/// It was loaded before and didn't say, and its server is still such a one.
+fn knows_silent(now: &Checked) -> bool {
+    now.model.silent && names_only(now)
+}
+
 /// The model with the context it runs with, loaded first where only that
 /// tells. More than once: another chat's model may take its place at once
 /// where the server has room for one. The caller has the model's turn.
@@ -278,8 +296,15 @@ async fn running(
     given: Option<Given<'_>>,
 ) -> Result<(Checked, u64), NoModel> {
     let mut now = check_same(servers, wanted, given).await?;
-    for _ in 0..LOADS {
-        if now.context().is_some() || now.model.running != Some(false) {
+    let before = names_only(&now);
+    for round in 0..LOADS {
+        // Where the server doesn't say what runs, loading may still make it
+        // tell the size, but not a second time.
+        let helps = match now.model.running {
+            Some(runs) => !runs,
+            None => round == 0,
+        };
+        if now.context().is_some() || !helps || now.model.elsewhere() || knows_silent(&now) {
             break;
         }
         now.load().await?;
@@ -287,8 +312,17 @@ async fn running(
     }
     match now.context() {
         Some(has) => Ok((now, has)),
-        None if now.model.running == Some(false) => Err(NoModel::PushedOut),
-        None => Err(NoModel::UnknownContext),
+        None if now.model.running == Some(false) && !now.model.elsewhere() => {
+            Err(NoModel::PushedOut)
+        }
+        None => {
+            // Neither its list nor loading says: every message would load it
+            // again for nothing.
+            if before && names_only(&now) && !now.model.elsewhere() && !now.model.silent {
+                servers.sizes().told_nothing(now.reached.at, &now.model.id);
+            }
+            Err(NoModel::UnknownContext)
+        }
     }
 }
 

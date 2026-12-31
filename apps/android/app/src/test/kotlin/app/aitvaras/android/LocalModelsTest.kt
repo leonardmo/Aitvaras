@@ -5,6 +5,7 @@ import app.aitvaras.android.session.chatAgent
 import app.aitvaras.android.session.id
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.aitvaras_viewmodels.AgentAccount
 import uniffi.aitvaras_viewmodels.BundledPi
@@ -26,7 +27,7 @@ import uniffi.aitvaras_viewmodels.ServerModel
 import uniffi.aitvaras_viewmodels.SignInState
 
 internal fun serverModel(id: String, tokens: ULong? = null, running: Boolean? = null, local: Boolean = true, unusable: String? = null) =
-    ServerModel(id, tokens, 262_144uL, null, true, running, local, ModelFit.YES, "server/$id", unusable)
+    ServerModel(id, tokens, 262_144uL, null, true, running, local, ModelFit.YES, "server/$id", unusable, null)
 
 internal fun modelServer(
     vararg models: ServerModel, problem: String? = null, checking: Boolean = false, trust: ModelServerTrust? = ModelServerTrust.THIS_DEVICE,
@@ -40,6 +41,10 @@ class LocalModelsTest {
         assertEquals("", LocalModels.hint(serverModel("a", null, true)))
         assertEquals("Not running", LocalModels.hint(serverModel("a", running = false)))
         assertEquals("No tools", LocalModels.hint(serverModel("a", running = false, unusable = "No tools")))
+        // Its size isn't known: it says what to do and can be picked.
+        val unread = serverModel("a", running = false).copy(note = "Couldn't read its size. Load and check")
+        assertEquals("Couldn't read its size. Load and check", LocalModels.hint(unread))
+        assertTrue(LocalModels.any(listOf(modelServer(unread))))
         assertEquals("Not running. Counts as cloud", LocalModels.hint(serverModel("a", running = false, local = false)))
     }
 

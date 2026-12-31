@@ -366,6 +366,15 @@ class Session(
         drafts.flush()
     }
 
+    /** The user's answer in the dialog: the chat's device deletes it, with its copies everywhere. Whoever looked at it gets a new chat in its project. */
+    fun delete(device: PairedDevice, chat: ChatSummary, stop: Boolean) = act {
+        device.core.deleteChat(chat.id, stop)
+        if (this.chat?.id == chat.id) {
+            closeChat()
+            startNewChat(chat.projectId)
+        }
+    }
+
     /** Writes a new subchat of [chat], which is on [device]. Back leads to [chat] when it was open. */
     fun startNewSubchat(device: PairedDevice, chat: ChatSummary) {
         val project = projects.rows.firstOrNull { it.id == chat.projectId } ?: device.project(chat.projectId) ?: return
@@ -387,12 +396,8 @@ class Session(
         notStopped(device.core.stopAll(chat))?.let { lastError = it }
     }
 
-    /** The name of a start card's model, where its device has told it. [here] is the parent's device. */
-    fun modelName(here: PairedDevice, choice: WorkerChoice): String? {
-        val device = devices.firstOrNull { it.id == choice.device } ?: here.takeIf { choice.device == "local" } ?: return null
-        LocalModels.of(device, choice.agent, choice.model)?.let { return it.name }
-        return runCatching { device.core.agentModels(choice.agent) }.getOrDefault(emptyList()).holding(choice.model)?.name
-    }
+    /** The device a subchat may start on, by the id on its card. [here] is the parent's. */
+    fun startsOn(here: PairedDevice, id: String): PairedDevice? = devices.firstOrNull { it.id == id } ?: here.takeIf { id == "local" }
 
     /** Opens a chat known only by its id. */
     fun openChat(id: String) {
@@ -600,9 +605,14 @@ class Session(
     }
 
     /** The user chose these for a chat of [project]: its next new chat starts with them. */
-    suspend fun remember(project: String, agent: ChatAgent? = null, model: String? = null, effort: String? = null, mode: ChatMode? = null) {
+    suspend fun remember(project: String, agent: ChatAgent? = null, model: String? = null, effort: String? = null, mode: ChatMode? = null, account: String? = null) {
         // The mode of a chat on a local model isn't for the project's other chats; the device that runs it keeps it.
-        for ((setting, value) in Choices.values(agent, model, effort, mode.takeUnless { agent == ChatAgent.PI })) core.rememberChatChoice(project, setting, value)
+        for ((setting, value) in Choices.values(agent, model, effort, mode.takeUnless { agent == ChatAgent.PI }, account)) core.rememberChatChoice(project, setting, value)
+    }
+
+    /** What the user picked for a chat that runs. What a subchat runs on is for its own task, as on the Mac. */
+    suspend fun remember(row: ChatSummary, agent: ChatAgent? = null, model: String? = null, effort: String? = null, account: String? = null) {
+        if (row.parent == null) remember(row.projectId, agent, model, effort, account = account)
     }
 
     /** Full access without a limit is for one chat: the next new one starts in the mode chosen before. */

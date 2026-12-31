@@ -22,17 +22,21 @@ struct ComposerSection: View {
         ModelServerRow(
             id: serverId(n), name: name, address: address, checking: false, problem: problem, kind: kind, trust: trust,
             confirmable: trust == .unconfirmed ? "sample" : nil,
-            models: models.map { id, context, running, unusable in
-                ServerModel(
+            models: models.map { id, context, running, note in
+                let unusable = note == nil || note == unread ? nil : "No tools"
+                return ServerModel(
                     id: id, contextTokens: context, maxContextTokens: nil, images: nil, tools: unusable == nil,
                     running: running, local: trust == .thisDevice, coding: unusable == nil ? .yes : .noTools,
-                    choice: localChoice("\(n)/\(id)"), unusable: unusable)
+                    choice: localChoice("\(n)/\(id)"), unusable: unusable, note: note)
             })
     }
 
+    private static let unread = "Couldn't read its size. Load and check"
+
     static let local = LocalModels(servers: [
         server("1", "Ollama", "http://127.0.0.1:11434", kind: .ollama, trust: .thisDevice, [
-            ("qwen3:4b", 32_768, true, nil), ("gemma3:12b", nil, false, nil), ("tiny:1b", nil, false, "No tools"),
+            ("qwen3:4b", 32_768, true, nil), ("gemma3:12b", nil, false, nil), ("hf.co/example/long-model-name-mlx:4bit", nil, false, unread),
+            ("tiny:1b", nil, false, "Can't use tools, which a chat needs. Pick another model"),
         ]),
         server("2", "Workshop", "http://192.0.2.10:1234", kind: .lmStudio, trust: .unconfirmed, [
             ("llama:8b", 65_536, true, nil),

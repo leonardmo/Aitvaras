@@ -14,7 +14,9 @@ use aitvaras_models::{
 };
 use aitvaras_store::{Store, StoreConfig, StoreError, model_servers};
 use aitvaras_testkit::ManualClock;
-use aitvaras_testkit::model_server::{FakeModelServer, ollama_model};
+use aitvaras_testkit::model_server::{
+    FakeModelServer, ollama_model, ollama_model_without_size as sizeless,
+};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -230,6 +232,7 @@ async fn llama_cpp_with_one_model_and_as_a_router() {
         tools: Some(true),
         running: Some(true),
         remote: false,
+        silent: false,
     };
     assert_eq!(models(&listed), [expected]);
     assert_eq!(local(&listed), [("a.gguf".to_owned(), true)]);
@@ -713,4 +716,103 @@ async fn an_ollama_elsewhere_is_never_found_as_this_devices_own() {
     let here = ServerAddress::parse(&server.address()).unwrap();
     let own = ModelServers::new(store, Arc::new(SystemNetwork));
     assert!(own.finds_ollama(&here).await);
+}
+
+fn shown(server: &FakeModelServer) -> usize {
+    let asked = server.asked();
+    asked.iter().filter(|one| *one == "POST /api/show").count()
+}
+
+/// Ollama's list has no size for some models: each is asked once.
+#[tokio::test]
+async fn a_size_the_list_leaves_out_is_asked_for_and_kept() {
+    let server = FakeModelServer::start().await;
+    let list = |digest: &str| {
+        json!([
+            ollama_model("known:4b", 262_144),
+            sizeless("mlx:4b", digest),
+            sizeless("tiny:1b", "t"),
+            sizeless("far:cloud", "c"),
+        ])
+    };
+    server.ollama(&list("one"), &json!([]));
+    server.shows("mlx:4b", 131_072);
+    server.shows("tiny:1b", 8_192);
+    server.shows("far:cloud", 262_144);
+    let device = Device::here();
+    device.add("", &server.address()).await;
+    let listed = device.only().await;
+    let found = models(&listed);
+    let sizes: Vec<_> = found.iter().map(|m| m.max_context_tokens).collect();
+    let expected = [Some(262_144), Some(131_072), Some(8_192), None];
+    assert_eq!(sizes, expected);
+    assert_eq!(found[1].context_tokens, None, "that is known once it runs");
+    let fits: Vec<_> = found.iter().map(Model::coding).collect();
+    let expected = [
+        Coding::WhenRunning,
+        Coding::WhenRunning,
+        Coding::TooSmall,
+        Coding::Unknown,
+    ];
+    assert_eq!(fits, expected);
+    // Nobody asks about a cloud model: that could go over the internet.
+    assert_eq!(shown(&server), 2);
+
+    assert_eq!(models(&device.only().await), found);
+    assert_eq!(shown(&server), 2, "kept");
+    // Another model under the same name.
+    server.ollama(&list("two"), &json!([]));
+    server.shows("mlx:4b", 65_536);
+    let listed = device.only().await;
+    assert_eq!(models(&listed)[1].max_context_tokens, Some(65_536));
+    assert_eq!(shown(&server), 3);
+}
+
+/// One model without an answer, and answers with nothing in them, leave the
+/// others and the list alone.
+#[tokio::test]
+async fn a_model_that_doesnt_say_its_size_holds_up_no_other() {
+    let server = FakeModelServer::start().await;
+    let odd = [
+        ("text:4b", 200, "not json"),
+        ("gone:4b", 404, "{}"),
+        ("none:4b", 200, r#"{"model_info": {}}"#),
+        (
+            "words:4b",
+            200,
+            r#"{"model_info": {"general.architecture": "a", "a.context_length": "many"}}"#,
+        ),
+        (
+            "huge:4b",
+            200,
+            r#"{"model_info": {"general.architecture": "a", "a.context_length": 9000000000000}}"#,
+        ),
+        (
+            "other:4b",
+            200,
+            r#"{"model_info": {"general.architecture": "a", "b.context_length": 65536}}"#,
+        ),
+    ];
+    let mut list = vec![sizeless("never:4b", "n"), sizeless("good:4b", "g")];
+    server.shows_never("never:4b");
+    server.shows("good:4b", 65_536);
+    for (name, status, body) in odd {
+        list.push(sizeless(name, name));
+        server.shows_answer(name, status, body);
+    }
+    server.ollama(&json!(list), &json!([]));
+    let device = Device::here();
+    device.add("", &server.address()).await;
+    let listed = device.only().await;
+    let found = models(&listed);
+    assert_eq!(found.len(), 8);
+    for model in found {
+        let known = (model.id == "good:4b").then_some(65_536);
+        assert_eq!(model.max_context_tokens, known, "{}", model.id);
+    }
+    assert_eq!(found[0].coding(), Coding::Unknown);
+    // Not asked again at once, so the next list isn't slow either.
+    let asked = shown(&server);
+    device.only().await;
+    assert_eq!(shown(&server), asked);
 }

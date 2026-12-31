@@ -59,6 +59,16 @@ public struct RootView: View {
                 card: card, answering: session.answeringProjectDeletion,
                 answer: { session.answerProjectDeletion(card, approve: $0) })
         }
+        .sheet(item: $session.chatDeletion) { chat in
+            if let deletion = session.deletion(of: chat) {
+                ChatDeletionDialog(
+                    deletion: deletion, cancel: { session.chatDeletion = nil },
+                    delete: { Task { await session.delete(chat, stop: deletion.stops) } })
+            } else {
+                // Another device deleted it meanwhile.
+                Color.clear.onAppear { session.chatDeletion = nil }
+            }
+        }
         .onChange(of: session.projects.rows.map(\.id)) { _, projects in
             switch session.selection {
             case .newChat(let project?) where !projects.contains(project),

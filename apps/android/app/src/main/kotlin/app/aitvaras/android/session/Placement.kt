@@ -22,7 +22,7 @@ sealed interface Placed {
         val isLine
             get() = when (val item = row.item) {
                 is TranscriptItem.Tool -> item.memory?.details == null
-                is TranscriptItem.Conversation, is TranscriptItem.Marker, is TranscriptItem.CaughtUp -> true
+                is TranscriptItem.Handed, is TranscriptItem.Conversation, is TranscriptItem.Marker, is TranscriptItem.CaughtUp -> true
                 is TranscriptItem.Approval, is TranscriptItem.Plan, is TranscriptItem.Questions -> !item.waits
                 is TranscriptItem.User, is TranscriptItem.Assistant, is TranscriptItem.Command -> false
             }
@@ -60,7 +60,7 @@ fun place(rows: List<TranscriptRow>, open: Set<ULong>, found: ULong? = null): Li
             val below = if (activity.below == 0uL) row.seq else activity.below
             panels[below] = Placed.Panel(key, below, activity, key in open)
             turn = key
-        } else if (row.item is TranscriptItem.User) {
+        } else if (row.item is TranscriptItem.User || row.item is TranscriptItem.Handed) {
             turn = null
         }
         turns[index] = turn

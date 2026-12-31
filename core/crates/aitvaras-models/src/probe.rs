@@ -5,13 +5,18 @@
 //! only its plain list counts, and what either says runs elsewhere.
 
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use aitvaras_model::model_server::ServerAddress;
+use futures::StreamExt;
+use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 
 use crate::place::Reached;
+use crate::sizes::{self, Ask, Sizes, Which};
 
 /// For one request, its body included.
 const TIMEOUT: Duration = Duration::from_secs(8);
@@ -86,6 +91,8 @@ pub struct Model {
     pub running: Option<bool>,
     /// The server says that it runs somewhere else.
     pub remote: bool,
+    /// Loading it didn't tell its size either.
+    pub silent: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,6 +161,12 @@ impl Asker<'_> {
         self.read(self.client.get(self.address.at(path))).await
     }
 
+    async fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Answer<T> {
+        let request = self.client.post(self.address.at(path));
+        let request = request.header(CONTENT_TYPE, "application/json");
+        self.read(request.body(body.to_string())).await
+    }
+
     async fn read<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Answer<T> {
         let reading = async {
             let mut response = request.send().await.ok()?;
@@ -190,14 +203,32 @@ impl<T> Answer<T> {
     }
 }
 
-/// Asks the server which models it has.
-pub async fn probe(address: &ServerAddress, reached: &Reached) -> Result<Found, ProbeError> {
+/// Asks the server which models it has. `sizes` says which are asked for a
+/// size their list leaves out.
+pub(crate) async fn probe(
+    address: &ServerAddress,
+    reached: &Reached,
+    sizes: Ask<'_>,
+) -> Result<Found, ProbeError> {
+    let mut found = listed(address, reached, sizes).await?;
+    for model in &mut found.models {
+        let kept = sizes.sizes(&model.id);
+        model.silent = kept.is_some_and(|sizes| sizes.is_silent(reached.at, &model.id));
+    }
+    Ok(found)
+}
+
+async fn listed(
+    address: &ServerAddress,
+    reached: &Reached,
+    sizes: Ask<'_>,
+) -> Result<Found, ProbeError> {
     let client = client(address, reached, TIMEOUT)
         .await
         .map_err(|_| ProbeError::NoList)?;
     let ask = Asker { client, address };
     let (ollama, llama, studio, plain) = tokio::join!(
-        ollama(&ask),
+        ollama(&ask, reached.at, sizes),
         llama_cpp(&ask),
         lm_studio(&ask),
         ask.get::<PlainList>("/v1/models"),
@@ -276,6 +307,22 @@ struct OllamaModel {
     #[serde(default)]
     details: OllamaDetails,
     capabilities: Option<Vec<String>>,
+    digest: Option<String>,
+}
+
+/// `/api/show`. The size is named after the model's architecture:
+/// `"general.architecture": "llama", "llama.context_length": 8192`.
+#[derive(Deserialize)]
+struct OllamaShow {
+    model_info: HashMap<String, Value>,
+}
+
+impl OllamaShow {
+    fn context_length(&self) -> Option<u64> {
+        let architecture = self.model_info.get("general.architecture")?.as_str()?;
+        let key = format!("{architecture}.context_length");
+        self.model_info.get(&key)?.as_u64()
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -306,7 +353,11 @@ impl OllamaModel {
 }
 
 /// Its chat models, and the names of all its models that run elsewhere.
-async fn ollama(ask: &Asker<'_>) -> Option<(Found, HashSet<String>)> {
+async fn ollama(
+    ask: &Asker<'_>,
+    at: SocketAddr,
+    sizes: Ask<'_>,
+) -> Option<(Found, HashSet<String>)> {
     let (version, tags, running) = tokio::join!(
         ask.get::<OllamaVersion>("/api/version"),
         ask.get::<OllamaTags>("/api/tags"),
@@ -322,6 +373,11 @@ async fn ollama(ask: &Asker<'_>) -> Option<(Found, HashSet<String>)> {
     });
     let elsewhere = tags.models.iter().filter(|model| model.runs_elsewhere());
     let elsewhere = elsewhere.map(|model| model.name.clone()).collect();
+    let digests: HashMap<String, Option<String>> = tags
+        .models
+        .iter()
+        .map(|model| (model.name.clone(), model.digest.clone()))
+        .collect();
     let models = tags.models.into_iter().filter_map(|model| {
         let can = |what: &str| {
             let known = model.capabilities.as_ref()?;
@@ -339,14 +395,59 @@ async fn ollama(ask: &Asker<'_>) -> Option<(Found, HashSet<String>)> {
             tools: can("tools"),
             running: process.map(|process| process.is_some()),
             remote: model.runs_elsewhere(),
+            silent: false,
             id: model.name,
         })
     });
+    let mut models: Vec<Model> = models.collect();
+    let which = |id: &str| (at, id.to_owned(), digests.get(id).cloned().flatten());
+    if let Ask::Every(all) = sizes {
+        all.only(at, |kept| digests.get(&kept.1) == Some(&kept.2));
+    }
+    missing_sizes(ask, &mut models, which, sizes).await;
     let found = Found {
         kind: ServerKind::Ollama,
-        models: models.collect(),
+        models,
     };
     Some((found, elsewhere))
+}
+
+/// Asks for each size the list left out. One that takes too long, or doesn't
+/// say, stays unknown and holds up nothing else.
+async fn missing_sizes(
+    ask: &Asker<'_>,
+    models: &mut [Model],
+    which: impl Fn(&str) -> Which,
+    sizes: Ask<'_>,
+) {
+    // One that runs elsewhere could be asked for over the internet.
+    let missing =
+        |model: &Model| model.max_context_tokens.is_none_or(|n| n == 0) && !model.elsewhere();
+    let mut asking = Vec::new();
+    for model in models.iter().filter(|model| missing(model)) {
+        if let Some(kept) = sizes.sizes(&model.id) {
+            let which = which(&model.id);
+            if kept.known(&which).is_none() {
+                asking.push(size(ask, kept, which));
+            }
+        }
+    }
+    let all = futures::stream::iter(asking)
+        .buffer_unordered(sizes::AT_ONCE)
+        .collect::<Vec<()>>();
+    let _ = tokio::time::timeout(sizes::TOGETHER, all).await;
+    for model in models.iter_mut().filter(|model| missing(model)) {
+        let kept = sizes.sizes(&model.id);
+        model.max_context_tokens = kept.and_then(|kept| kept.known(&which(&model.id))?);
+    }
+}
+
+async fn size(ask: &Asker<'_>, kept: &Sizes, which: Which) {
+    kept.keep(which.clone(), None);
+    let body = json!({"model": which.1});
+    let answer = ask.post::<OllamaShow>("/api/show", &body).await.ok();
+    let tokens = answer.and_then(|show| show.context_length());
+    kept.keep(which, tokens.filter(|n| (1..=MAX_CONTEXT).contains(n)));
 }
 
 // llama.cpp's server, with one model or as a router:
@@ -452,6 +553,7 @@ async fn llama_cpp(ask: &Asker<'_>) -> Option<Found> {
                     .is_none_or(|status| matches!(status.value.as_str(), "loaded" | "sleeping")),
             ),
             remote: false,
+            silent: false,
             id: model.id,
         })
     });
@@ -531,6 +633,7 @@ async fn lm_studio(ask: &Asker<'_>) -> Option<Found> {
                     .and_then(|can| can.trained_for_tool_use),
                 running: Some(!model.loaded_instances.is_empty()),
                 remote: false,
+                silent: false,
                 id: model.key,
             })
             .collect(),
@@ -548,6 +651,7 @@ async fn lm_studio(ask: &Asker<'_>) -> Option<Found> {
                 tools: None,
                 running: Some(model.state == "loaded"),
                 remote: false,
+                silent: false,
                 id: model.id,
             })
             .collect(),
@@ -581,6 +685,7 @@ impl PlainModel {
             tools: None,
             running: None,
             remote: false,
+            silent: false,
         }
     }
 }

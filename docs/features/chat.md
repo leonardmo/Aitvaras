@@ -163,8 +163,7 @@ issues from that app that are still wanted.
     here stands in, marked with a copy icon and dimmed while its device is
     offline ([devices-and-sync.md](devices-and-sync.md), "Mirrors").
   - A chat's context menu: Delete Chat… for a chat this device or a
-    paired one runs (idle only; it asks with a card, shown in Activity),
-    Continue Here for a copy.
+    paired one runs and for a copy (a dialog asks), Continue Here for a copy.
 - **One color and one shape per state:**
 
   | State | Look |
@@ -189,9 +188,14 @@ issues from that app that are still wanted.
   put until the user leaves it. Unarchive restores the chat to the active list.
   Archiving ends the idle agent, clears pending wake-ups and auto-continue,
   and removes an eligible worktree as described under "Git, worktrees, forge".
-- **Delete** removes an idle chat on its owning device, after an approval
-  card, together with its mirrors on every device
-  ([devices-and-sync.md](devices-and-sync.md)).
+- **Delete** asks in a dialog where the user is, then removes the chat on its
+  owning device, together with its mirrors on every device
+  ([devices-and-sync.md](devices-and-sync.md)). The dialog's answer is the only
+  question (D46); the owner's activity log says that the user deleted it, and from
+  which device. A chat that works is stopped first ("Stop and Delete"); when it
+  doesn't stop within 20 seconds, it stays and the user reads why. What the dialog
+  says: [launch-and-notices.md](../../design/components/launch-and-notices.md),
+  "Before something can't be undone".
 - **Titles.** On first Send, a placeholder from the first meaningful words
   appears. The chat's own model replaces it: its first turn's instructions
   ask it to call the gateway tool `aitvaras_set_title` once, with a 2–4 word
@@ -291,8 +295,8 @@ issues from that app that are still wanted.
   - Unsupported controls keep their space empty, so nothing jumps.
 - **The agent switcher scales** to any number of account profiles. Recently
   used ones stay one click away, and the rest sit behind "More".
-- **New chats** start with the agent, model, effort and mode last chosen in
-  that project on this device, unless the project page fixes them. A project
+- **New chats** start with the agent and account, model, effort and mode last
+  chosen in that project on this device, unless the project page fixes them. A project
   without a choice uses the defaults in Settings → Chats; the mode there is
   Auto until it's changed. On Pi it is Ask
   ([local-models.md](local-models.md), "Ask and Auto").
@@ -1137,7 +1141,9 @@ entry to start another.
   agent, model, effort, permissions and, in a git project, the worktree. Every
   subchat has a card of its own, several can wait at once (at most 8), and the
   card comes in every mode, Full access included. No grant covers it and nothing
-  allows the next one.
+  allows the next one. The agent may name only a kind of model, such as "opus":
+  that is the newest one the device offers. The user chooses in the composer's
+  picker, which offers only what this subchat can run.
 - **The user starts one alone:** "New subchat" in the chat's menu opens an empty
   composer with the parent's settings. Sending the first message starts it. That
   click is the user's, so there is no card. It runs on the parent's own device;
@@ -1154,6 +1160,21 @@ entry to start another.
   proposal. A retry uses the same chat ID and returns the recorded outcome. The
   brief is queued in the write that creates the chat, so an interruption before
   the first turn loses nothing.
+
+**What the user didn't type** never shows as their message, and never counts as
+their words (D19).
+
+- This is the task a subchat gets, and the note with which a chat goes on after a
+  stop, a limit or an outage. How they look:
+  [transcript-and-cards.md](../../design/components/transcript-and-cards.md),
+  "Quiet rows".
+- The Auto reviewer (D33) only learns that a task or a note was there. A catch-up
+  for another agent, the transcript file and project search name the author. The
+  same holds for a task the user edited, on the card or while it waited, because
+  most of it is still the agent's.
+- Aitvaras tells them by the start of the text, which only it writes before the
+  agent's part. A brief that claims to be from the user changes nothing. Somebody
+  who types exactly such a text gets the quiet row for it.
 
 **Permissions.**
 
@@ -1269,7 +1290,7 @@ tokens, and the agent doesn't see them.
   of two modes: its own before Full access, and the one its parent would have
   had next. From then on they follow the rules of any chat. One an agent
   proposed still counts as started by Aitvaras, so it stays in the sandbox in a
-  later Full access too (D31). The delete card says that the subchats stay.
+  later Full access too (D31). The dialog says that the subchats stay.
   Deleting a subchat leaves the parent.
 - **Move.** The parent can move between turns once no start is waiting. Its
   subchats stay under it. A subchat stays on the device it was started on until

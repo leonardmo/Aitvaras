@@ -25,6 +25,7 @@ import app.aitvaras.android.session.ModeLimit
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.PlacedSubchat
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.StartOffer
 import app.aitvaras.android.session.StartPicks
 import app.aitvaras.android.session.SubchatCard
 import app.aitvaras.android.session.Subchats
@@ -47,7 +48,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.AgentAccount
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatModel
+import uniffi.aitvaras_viewmodels.SignInState
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ChatsPatch
@@ -195,9 +199,28 @@ class SubchatTest {
         )
         val picks = StartPicks(choices)
         assertEquals(listOf(0, 3, 6), picks.devices)
-        assertEquals(listOf(0, 2), picks.models("a"))
-        assertEquals(listOf(0, 1), picks.efforts(choices[0]))
+        assertEquals(1, picks.index("a", ChatAgent.CLAUDE_CODE, "big", "high"))
+        assertEquals("an effort that isn't offered", 0, picks.index("a", ChatAgent.CLAUDE_CODE, "big", "max"))
+        assertEquals("the agent alone", 2, picks.index("a", ChatAgent.CODEX, null, "high"))
+        assertNull("only the other device has it", picks.index("a", ChatAgent.CLAUDE_CODE, "small", "low"))
         assertEquals(listOf(5, 5, 6, 6, 0, 0), listOf(picks.move(1, "b"), picks.move(0, "b"), picks.move(2, "c"), picks.move(0, "c"), picks.move(0, "gone"), picks.move(99, "b")))
+    }
+
+    /** The card's sheet is the composer's, and offers only what can run. */
+    @Test
+    fun theCardsSheetOffersOnlyWhatCanRun() {
+        fun model(id: String, name: String) = ChatModel(id, name, "", listOf("low", "high", "max"), "high", isDefault = false, more = false)
+        val account = AgentAccount("claude", ChatAgent.CLAUDE_CODE, "Claude Code", "", SignInState.SIGNED_IN, null, null, listOf(model("opus-5-6", "Opus 5.6"), model("opus-5", "Opus 5")), null)
+        val choices = listOf("opus-5-6" to "low", "opus-5-6" to "high", "new" to "low").map { (model, effort) -> choice("a", ChatAgent.CLAUDE_CODE, model, effort) }
+        val servers = listOf(modelServer(serverModel("qwen"), serverModel("other")))
+        val offer = StartOffer.of(choices, listOf(account, account.copy(id = "claude@work")), servers)
+        assertEquals("no agent and no local model that can't run", listOf(ChatAgent.CLAUDE_CODE), offer.agents)
+        assertEquals(emptyList<Any>(), offer.servers)
+        val models = offer.accounts.single().models
+        assertEquals("one this phone doesn't know goes by its id", listOf("Opus 5.6" to listOf("low", "high"), "new" to listOf("low")), models.map { it.name to it.efforts })
+        // A sensitive chat: only its local models.
+        val local = StartOffer.of(listOf(choice("a", ChatAgent.PI, "server/qwen", "")), listOf(account), servers)
+        assertEquals(listOf(ChatAgent.PI) to listOf("qwen"), local.agents to local.servers!!.single().models.map { it.id })
     }
 
     @Test
@@ -214,7 +237,7 @@ class SubchatTest {
         brief.performTextReplacement("ä".repeat(4097))
         compose.onNodeWithText("Start").assertIsNotEnabled()
         brief.performTextReplacement("Check both")
-        compose.onNodeWithContentDescription("Effort: Low").performClick()
+        compose.onNodeWithContentDescription("Codex, c, Low").performClick()
         compose.onNodeWithText("High").performClick()
         assertTrue(decided.isEmpty())
         compose.onNodeWithText("Start").assertIsEnabled().performClick()
