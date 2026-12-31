@@ -75,9 +75,14 @@ final class ProjectDraft {
         reachable.first { deviceFolders[$0] != nil } ?? devices.first { deviceFolders[$0] != nil }
     }
 
-    /// A device that is no longer paired gets no folder.
-    func keepOnly(paired: [String]) {
+    /// A device that is no longer paired gets no folder and no copies.
+    func keepOnly(paired: [String], thisMac: String?) {
         for id in deviceFolders.keys where !paired.contains(id) { leaveOut(id) }
+        if case .selected(let ids) = mirrors {
+            let left = ids.filter { paired.contains($0) || $0 == thisMac }
+            // Not on all devices: the user chose fewer.
+            if left != ids { mirrors = left.isEmpty ? .off : .selected(devices: left) }
+        }
     }
 
     var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -151,8 +156,11 @@ extension AppSession {
         for _ in 0..<50 where !projects.rows.contains(where: { $0.id == id }) {
             try? await Task.sleep(for: .milliseconds(20))
         }
+        // Gone on to something else meanwhile, the user stays there.
+        // So does another project they began.
+        guard projectDraft === draft else { return }
         projectDraft = nil
-        select(.newChat(project: id))
+        if selection == .newProject { select(.newChat(project: id)) }
     }
 
     /// The project's settings for "New chats start with".

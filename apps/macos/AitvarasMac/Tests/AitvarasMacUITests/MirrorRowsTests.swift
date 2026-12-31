@@ -22,6 +22,23 @@ final class MirrorRowsTests: XCTestCase {
         XCTAssertEqual(rows.map(\.selection), [.chat("a", on: .device("laptop"))])
     }
 
+    /// The Move sheet offers "Move When This Turn Ends".
+    func testAChatMovesDuringATurnButNotWhileItsCardWaits() {
+        func canMove(_ state: ChatState) -> Bool {
+            var moving = chat("a")
+            moving.state = state
+            return moving.canMove
+        }
+        XCTAssertTrue(canMove(.seen))
+        XCTAssertTrue(canMove(.running))
+        XCTAssertFalse(canMove(.needsYou))
+        XCTAssertFalse(canMove(.moving))
+        var moving = chat("a")
+        XCTAssertTrue(moving.takesMessages)
+        moving.state = .moving
+        XCTAssertFalse(moving.takesMessages, "a dropped file would land in a draft nobody sees")
+    }
+
     // MARK: A device that took its permission back (#464)
 
     private func card(_ id: String) -> ApprovalCardView {
@@ -60,6 +77,14 @@ final class MirrorRowsTests: XCTestCase {
             RowMarks(device: "Laptop", copy: true, reach: .notAllowed).help(title: "a"),
             "Copy from Laptop, which doesn't allow this Mac")
         XCTAssertEqual(RowMarks(device: "Laptop", reach: .offline).help(title: "a"), "On Laptop, offline")
+        XCTAssertEqual(
+            RowMarks(device: "Laptop", reach: .offline, link: .connecting).help(title: "a"), "On Laptop, connecting")
+        XCTAssertEqual(
+            RowMarks(device: "Laptop", copy: true, reach: .offline, link: .updateNeeded).help(title: "a"),
+            "Copy from Laptop, which needs an update")
+        XCTAssertEqual(
+            RowMarks(device: "Laptop", reach: .offline, link: .updateNeeded, newer: true).help(title: "a"),
+            "On Laptop, but this Mac needs an update")
         XCTAssertFalse(RowMarks(device: "Laptop", reach: .current).away)
         XCTAssertEqual(RowMarks(draft: true).help(title: "a"), "a")
 

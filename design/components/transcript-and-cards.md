@@ -24,6 +24,14 @@ question, proposal, memory and result cards".
 - **Working:** the activity panel when the run has one, otherwise the working
   pill (`activity-panel.md`).
 
+## While a chat loads
+
+A chat that is there at once shows nothing of this. After half a second without
+its first rows, the pane says where they come from: "Getting the chat from
+Mac…", or "Opening the chat…" for one that is on this device, over the flowing
+bar of the launch window. If nothing comes, it says why and the bar goes: the
+device can't be reached, doesn't allow this one, or one side needs an update.
+
 ## Cards
 
 All cards are glass on the transcript: `surface.card`, `radius.lg`, a rim light
