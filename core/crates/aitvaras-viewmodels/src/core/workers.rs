@@ -78,6 +78,10 @@ pub struct WorkerCard {
     pub edit: WorkerEdit,
     pub state: WorkerState,
     pub allow_auto: bool,
+    /// The user changed the agent's task before the start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub edited: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +97,9 @@ pub struct Approved {
     project: ProjectId,
     target: WorkerChoice,
     brief: String,
+    /// The user changed it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    edited: bool,
     mode: ChatMode,
     worktree: bool,
 }
@@ -157,6 +164,7 @@ impl WorkerCard {
             project: self.project.parse().map_err(|_| invalid())?,
             target,
             brief: self.edit.brief.clone(),
+            edited: self.edited,
             mode: self.edit.mode,
             worktree: self.edit.worktree,
         })
@@ -493,6 +501,7 @@ impl Tool for Bound {
                     },
                     state: WorkerState::Draft,
                     allow_auto: record.mode != Mode::Ask && state.borrow().mode != Mode::Ask,
+                    edited: false,
                 };
                 card.approved()?;
                 workers::stage(ctx, creator, worker, encode(&card)?)
@@ -540,6 +549,7 @@ impl Tool for Decision {
                 if card.state != WorkerState::Draft {
                     return Err(invalid());
                 }
+                card.edited = edit.brief.trim() != card.edit.brief.trim();
                 card.edit = edit;
                 let order = card.approved()?;
                 check_creator(ctx.conn(), &order, ctx.now_ms())?;
@@ -741,6 +751,7 @@ impl Tool for Run {
                 Under {
                     parent: a.creator,
                     at: self.at.clone(),
+                    edited: a.edited,
                 },
                 a.project,
                 backend,
@@ -1052,6 +1063,7 @@ mod worker_guards {
                     reason: "Test".into(),
                     state: WorkerState::Waiting,
                     allow_auto: false,
+                    edited: false,
                     choices: vec![WorkerChoice {
                         device: "02".repeat(32),
                         name: "Laptop".into(),

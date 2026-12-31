@@ -53,7 +53,7 @@ struct ChatDeletionDialog: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(AitvarasTokens.Space.xl)
-        .frame(width: 380)
+        .frame(width: ProjectDeletionDialog.width)
     }
 }
 

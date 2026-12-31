@@ -6,6 +6,7 @@
 use aitvaras_agents::TurnOutcome;
 use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_chat::{HandoverAnswer, parse_agent};
+use aitvaras_model::handed;
 use aitvaras_store::StoreError;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::turns::{self, TriggerKind};
@@ -231,7 +232,11 @@ pub(crate) fn load(
         .map(|q| QueuedMessage {
             fits_turn: !q.into_turn && takes(&q.text),
             id: q.id.to_string(),
-            text: q.text,
+            // Without what Aitvaras tells the agent; an edit keeps that.
+            text: match handed::read(&q.text) {
+                Some(message) if !message.text.is_empty() => message.text.to_owned(),
+                _ => q.text.clone(),
+            },
             held: q.held,
             waiting_on: None,
             undelivered: false,

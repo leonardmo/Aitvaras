@@ -5,7 +5,7 @@
 //! them numbered without gaps and records when each one last changed, so a
 //! screen reads just the rows that are new or changed.
 
-use aitvaras_model::{ChatId, Mode, ProjectId};
+use aitvaras_model::{ChatId, Mode, ProjectId, handed};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::StoreError;
@@ -1306,6 +1306,11 @@ pub fn is_command_output(text: &str) -> bool {
 const NOT_THEIR_WORDS: &str = "(The user sent the output of a command they ran. It isn't shown \
                                here, as it isn't their words.)";
 
+const NOT_THEIR_TASK: &str = "(The agent of another chat gave this chat a task here. It isn't \
+                              shown, as it isn't the user's words.)";
+
+const WENT_ON: &str = "(Aitvaras told the agent here to go on. The user wrote nothing.)";
+
 /// The text of the user's last `last` messages in a chat, oldest first,
 /// and how many came before them. For the Auto reviewer (D33), which sees
 /// only the user's own words.
@@ -1333,10 +1338,16 @@ pub fn user_messages(
         .into_iter()
         .map(Option::unwrap_or_default)
         // What stands before it could be a limit the user set.
-        .map(|text| match text.split_once(COMMAND_OUTPUT) {
-            Some((before, _)) => format!("{before}{NOT_THEIR_WORDS}"),
-            None => text,
-        })
+        .map(
+            |text| match (handed::read(&text), text.split_once(COMMAND_OUTPUT)) {
+                (Some(handed), _) => match handed.kind {
+                    handed::Kind::Task { .. } => NOT_THEIR_TASK.to_owned(),
+                    handed::Kind::Continue => WENT_ON.to_owned(),
+                },
+                (None, Some((before, _))) => format!("{before}{NOT_THEIR_WORDS}"),
+                (None, None) => text,
+            },
+        )
         .collect::<Vec<_>>();
     texts.reverse();
     let earlier = usize::try_from(total)

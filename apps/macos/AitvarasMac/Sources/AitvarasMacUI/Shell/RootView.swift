@@ -66,7 +66,7 @@ public struct RootView: View {
                     delete: { Task { await session.delete(chat, stop: deletion.stops) } })
             } else {
                 // Another device deleted it meanwhile.
-                Color.clear.frame(width: 1, height: 1).onAppear { session.chatDeletion = nil }
+                Color.clear.onAppear { session.chatDeletion = nil }
             }
         }
         .onChange(of: session.projects.rows.map(\.id)) { _, projects in

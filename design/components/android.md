@@ -289,6 +289,9 @@ The one entry for everything the user wants done.
   below the header. The card stands between header and composer, as wide as the
   transcript's cards, with Skip and × 48 dp high. It isn't a sheet, because a sheet closes the keyboard and
   can be swiped. Back closes it and answers nothing.
+- **What the user didn't type** (`transcript-and-cards.md`, "Quiet rows") has **Open**
+  beside Show for the parent, because its name inside the line would be too small to
+  hit. "Edited by you" stands below the line.
 - **Subchats** stand in the strip of `composer.md`, "Subchats above the composer",
   with two differences for the small screen: it starts folded to its one line, and
   its rows are `layout.rowHeightTouch` high with the step below the title. **Stop

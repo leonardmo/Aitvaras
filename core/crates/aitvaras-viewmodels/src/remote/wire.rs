@@ -523,6 +523,10 @@ pub enum ScreenSpec {
     Transcript {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         conversations: bool,
+        /// Whether the app knows messages the user didn't type
+        /// (`TranscriptItem::Handed`); an older one gets them as text.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        handed: bool,
         chat: String,
         window: WindowRequest,
     },

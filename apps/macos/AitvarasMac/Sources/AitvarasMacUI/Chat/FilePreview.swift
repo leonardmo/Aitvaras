@@ -72,14 +72,32 @@ enum FilePreview {
     }
 }
 
+/// The link of a chat's name in a row. It means nothing outside the app.
+enum ChatNameLink {
+    private static let scheme = "aitvaras-chat"
+
+    static func url(_ chat: String) -> URL? { URL(string: "\(scheme):\(chat)") }
+
+    static func chat(in link: Any) -> String? {
+        guard let url = link as? URL, url.scheme == scheme else { return nil }
+        return String(url.absoluteString.dropFirst(scheme.count + 1))
+    }
+}
+
 /// A selectable label whose file links preview instead of opening.
 final class FileLinkField: NSTextField {
+    var openChat: ((String) -> Void)?
+
     @objc func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         open(link)
         return true
     }
 
     func open(_ link: Any) {
+        if let chat = ChatNameLink.chat(in: link) {
+            openChat?(chat)
+            return
+        }
         if let path = FilePreview.path(in: link) {
             FilePreview.open(path)
             return

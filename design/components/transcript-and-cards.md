@@ -312,6 +312,19 @@ Everything that isn't an answer or a card stays on one line in secondary text:
   "Summarized by Claude Code" after the count when so); Started on its
   own; another chat edits the same file; new git hooks appeared; a message from
   a newer version can't be shown.
+- **What the user didn't type** has no bubble, because another chat's agent or
+  Aitvaras wrote it. The cases are in `design/turns.json`, "handed".
+  - **A subchat's task:** `Task from “Release 1.2”: Check the migration`, with the
+    task's first line, cut at the end. The parent's name is a link to that chat;
+    where the device doesn't know it, "Task from another chat". "Edited by you" stands after it, tertiary,
+    when the user changed the task on the start card or while it waited. **Show**
+    opens the whole task, and under "Instructions from Aitvaras", in secondary
+    text, what Aitvaras told the agent. Subchats from before have the row too.
+  - **Going on** after a stop, a limit or an outage: "Continued", with the note the
+    agent got under Show.
+  - Reports, questions and messages of other chats are the rows below. Each has
+    Open for the chat it is from or went to.
+  - The user's own messages keep their bubble, also in a subchat.
 - **Subchats:** in the parent, "Check the migration finished" (or failed, isn't
   responding, reached a usage limit, was stopped, archived or deleted) with Show for the report and Open for the
   chat. In the subchat, a question its parent answered: "Answered by Fix flaky

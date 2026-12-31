@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 
 use aitvaras_agents::AgentKind;
 use aitvaras_agents::transcript::{Marker, Row, ToolState};
+use aitvaras_model::handed;
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::{edited_paths, is_command, summarize};
@@ -85,13 +86,14 @@ impl Missed {
                 Row::User {
                     text, attachments, ..
                 } => {
+                    let author = handed::author(text);
                     let mut text = text.clone();
                     for attachment in attachments {
                         let _ = write!(text, "\n[Attached: {}]", attachment.name);
                     }
                     missed.items.push(Item {
                         message: true,
-                        text: format!("User:\n{}", text.trim_end()),
+                        text: format!("{author}:\n{}", text.trim_end()),
                     });
                 }
                 Row::Assistant {
@@ -309,7 +311,7 @@ pub fn transcript_markdown(
                 attachments,
                 ..
             } => {
-                text.push_str("## User\n\n");
+                let _ = write!(text, "## {}\n\n", handed::author(message));
                 text.push_str(message.trim_end());
                 text.push('\n');
                 for attachment in attachments {

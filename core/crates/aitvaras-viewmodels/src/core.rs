@@ -5714,6 +5714,7 @@ impl RemoteDevice {
         let (sender, request) = watch::channel(window);
         let spec = ScreenSpec::Transcript {
             conversations: true,
+            handed: true,
             chat: chat.to_owned(),
             window,
         };

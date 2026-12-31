@@ -1160,6 +1160,21 @@ entry to start another.
   brief is queued in the write that creates the chat, so an interruption before
   the first turn loses nothing.
 
+**What the user didn't type** never shows as their message, and never counts as
+their words (D19).
+
+- This is the task a subchat gets, and the note with which a chat goes on after a
+  stop, a limit or an outage. How they look:
+  [transcript-and-cards.md](../../design/components/transcript-and-cards.md),
+  "Quiet rows".
+- The Auto reviewer (D33) only learns that a task or a note was there. A catch-up
+  for another agent, the transcript file and project search name the author. The
+  same holds for a task the user edited, on the card or while it waited, because
+  most of it is still the agent's.
+- Aitvaras tells them by the start of the text, which only it writes before the
+  agent's part. A brief that claims to be from the user changes nothing. Somebody
+  who types exactly such a text gets the quiet row for it.
+
 **Permissions.**
 
 - **Never more than the parent, at any time.** A subchat's mode counts only up

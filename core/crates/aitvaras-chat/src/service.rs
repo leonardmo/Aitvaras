@@ -106,6 +106,8 @@ pub struct Under {
     pub parent: ChatId,
     /// Its device and what counts of it there; `None`: it is here.
     pub at: Option<(String, ParentState)>,
+    /// The user changed its task on the start card.
+    pub edited: bool,
 }
 
 /// A message not sent yet (chat.md, "Drafts").
@@ -1341,15 +1343,9 @@ impl ChatService {
         } else {
             "New chat".to_owned()
         };
-        let text = if let Some(Under { parent, .. }) = &creator {
-            // First, so a brief that starts with a slash is no command.
-            format!(
-                "[Aitvaras] You are a subchat of the chat {parent}, which gave you the task \
-                 below. It gets your final answer by itself, so end with the result. Use \
-                 aitvaras_message_chat only for what it needs sooner.\n\n{text}"
-            )
-        } else {
-            text
+        let text = match &creator {
+            Some(under) => aitvaras_model::handed::task(under.parent, under.edited, &text),
+            None => text,
         };
         // A subchat runs on the one model its start named.
         let kind = match creator.is_none() {
@@ -1378,7 +1374,7 @@ impl ChatService {
                 chats::follow(ctx, id, &kind, true)?;
                 aitvaras_store::restricted::inherit(ctx, id, mark)?;
                 chats::request_initial_title(ctx, id)?;
-                let queued = if let Some((Under { parent, at }, brief)) = brief {
+                let queued = if let Some((Under { parent, at, .. }, brief)) = brief {
                     let (device, state) = at.as_ref().map_or((None, None), |(device, state)| {
                         (Some(device.as_str()), Some(state))
                     });
