@@ -1953,13 +1953,19 @@ impl Scan<'_> {
         }
         // An image that is the program: `curlimages/curl:8.11.0 -T …`.
         if docker && has(&["run"]) {
+            // Alone, an interpreter reads its script only with `-i`.
+            let input = texts.iter().any(|arg| {
+                *arg == "--interactive"
+                    || arg.starts_with('-') && !arg.starts_with("--") && arg.contains('i')
+            });
             for (at, arg) in args.iter().enumerate() {
                 let image = image_name(&arg.text);
-                if at + 1 < args.len() && image != arg.text && HARD.contains(&image) {
+                // Not a folder that is mounted (`db:/var/lib/mysql`).
+                let path = arg.text.contains(":/") || arg.text.starts_with(['/', '.', '-']);
+                if !path && (input || at + 1 < args.len()) && HARD.contains(&image) {
                     let mut words = args[at..].to_vec();
                     words[0].text = image.to_owned();
                     self.command(&words);
-                    break;
                 }
             }
         }
@@ -1993,24 +1999,33 @@ impl Scan<'_> {
         if program.text.is_empty() {
             return;
         }
-        // Compose takes a whole command here.
-        if program.text.contains(char::is_whitespace) {
-            self.script(&program.text);
-            return;
-        }
         // From the first `-c` on as well, in case the image was read wrong.
         let script = args[after..].iter().position(|arg| arg.text == "-c");
-        let starts = [rest, script.map(|script| after + script)];
-        for from in starts.into_iter().flatten() {
-            let words: Vec<_> = [&program]
-                .into_iter()
-                .chain(&args[from..])
-                .cloned()
-                .collect();
-            self.command(&words);
+        let mut starts: Vec<usize> = [rest, script.map(|script| after + script)]
+            .into_iter()
+            .flatten()
+            .collect();
+        if starts.is_empty() {
+            starts.push(args.len());
         }
-        if starts == [None, None] && code(words::program(&program), &[]).is_none() {
-            self.command(&[program]);
+        for from in starts {
+            let rest = &args[from..];
+            if program.text.contains(char::is_whitespace) {
+                // Compose takes a whole command and puts the rest behind it.
+                let mut whole = program.text.clone();
+                for word in rest {
+                    let text = &word.text;
+                    whole.push_str(&if word.literal {
+                        format!(" '{}'", text.replace('\'', r"'\''"))
+                    } else {
+                        format!(" \"{text}\"")
+                    });
+                }
+                self.script(&whole);
+            } else {
+                let words: Vec<_> = [&program].into_iter().chain(rest).cloned().collect();
+                self.command(&words);
+            }
         }
     }
 
