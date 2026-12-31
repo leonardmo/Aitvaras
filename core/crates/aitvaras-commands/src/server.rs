@@ -882,6 +882,10 @@ fn reveals(path: &str, folder: Option<&str>) -> bool {
     {
         return true;
     }
+    // The addresses in it may have a token.
+    if path.ends_with("/.git/config") {
+        return true;
+    }
     let mut above = String::new();
     let mut in_ssh = false;
     for part in path.split('/').filter(|part| !part.is_empty()) {
@@ -1068,22 +1072,44 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
     });
     let mut pattern =
         !given_apart && (searches || matches!(name, "sed" | "awk" | "gawk" | "jq" | "yq"));
+    // Beginnings, so `pass(word|wd)` and `DB_PASS` count as well.
     let words = [
-        "password",
-        "passwd",
-        "passwort",
+        "pass",
+        "pwd",
         "secret",
         "token",
         "api_key",
         "apikey",
         "api-key",
+        "api.key",
         "credential",
-        "private key",
+        "private",
+    ];
+    // Of a web server's settings and of a login log.
+    let others = [
+        "proxy_pass",
+        "fastcgi_pass",
+        "uwsgi_pass",
+        "failed password",
+        "passenger",
+        "passive",
+        "bypass",
     ];
     let has_word = |arg: &str| {
-        let arg = arg.to_lowercase();
+        let mut arg = arg.to_lowercase();
+        for other in others {
+            arg = arg.replace(other, "");
+        }
         words.iter().any(|word| arg.contains(word))
     };
+    let recursive = name == "rg"
+        || searches
+            && args.iter().any(|arg| {
+                matches!(
+                    *arg,
+                    "--recursive" | "--dereference-recursive" | "--directories=recurse"
+                ) || arg.starts_with('-') && !arg.starts_with("--") && arg.contains(['r', 'R'])
+            });
     // The pattern is the first word, or the second after a number that belongs
     // to an option (`-A 3 password x`). One in an option may be anywhere.
     if searches || matches!(name, "jq" | "yq") {
@@ -1094,19 +1120,19 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
         let first = plain.iter().take_while(|arg| number(arg)).count() + 1;
         if plain.iter().take(first).any(|arg| has_word(arg))
             || args.iter().any(|arg| {
-                has_word(arg) && !arg.starts_with(['/', '~', '.']) && (*arg != "passwd" || !pattern)
+                has_word(arg) && !arg.starts_with(['/', '~', '.']) && {
+                    // The file, as in `cd /etc; grep root passwd`.
+                    let file = *arg == "passwd" && pattern && !recursive;
+                    !(file && args.last() == Some(arg))
+                }
             })
         {
             return true;
         }
     }
-    let mut recursive = name == "rg";
     let mut files = Vec::new();
     for arg in args {
         if arg.len() > 1 && arg.starts_with('-') {
-            recursive |= searches
-                && (matches!(*arg, "--recursive" | "--dereference-recursive")
-                    || !arg.starts_with("--") && arg.contains(['r', 'R']));
             // `--file=/etc/shadow`, `-f/etc/shadow`.
             let value = arg.split_once('=').map(|(_, value)| value);
             files.extend(value.or_else(|| arg.find('/').map(|at| &arg[at..])));
@@ -1553,16 +1579,39 @@ fn runs_rest(name: &str, args: &[&str]) -> Option<usize> {
                     && (arg.starts_with("--")
                         && !matches!(
                             *arg,
-                            "--privileged" | "--tty" | "--interactive" | "--detach" | "--no-TTY"
+                            "--privileged"
+                                | "--tty"
+                                | "--interactive"
+                                | "--detach"
+                                | "--no-TTY"
+                                | "--no-tty"
+                                | "--rm"
+                                | "--init"
+                                | "--read-only"
+                                | "--no-deps"
+                                | "--build"
+                                | "--service-ports"
+                                | "--use-aliases"
+                                | "--remove-orphans"
+                                | "--quiet"
+                                | "--quiet-pull"
                         )
-                        || words::takes_next(arg, valued)),
+                        || !arg.starts_with("--") && words::takes_next(arg, valued)),
             );
         }
         at
     };
     let at = match (name, args) {
-        ("docker" | "podman", ["exec", ..]) => after("uwe", 1) + 1,
-        ("docker" | "podman", ["container", "exec", ..]) => after("uwe", 2) + 1,
+        // Also `docker compose -f x.yml exec web …`, and in a new container.
+        ("docker" | "podman" | "docker-compose" | "nerdctl", _) => {
+            let verb = args.iter().position(|arg| matches!(*arg, "exec" | "run"))?;
+            let valued = if args[verb] == "exec" {
+                "uwe"
+            } else {
+                "acehlmpuvw"
+            };
+            after(valued, verb + 1) + 1
+        }
         ("lxc-attach" | "kubectl" | "lxc" | "incus" | "machinectl" | "runuser", _) => {
             args.iter().position(|arg| *arg == "--")? + 1
         }
@@ -1849,9 +1898,23 @@ impl Scan<'_> {
             self.risk(Secrets);
         }
 
-        if let Some(at) = runs_rest(name, &texts) {
+        let rest = runs_rest(name, &texts);
+        if let Some(at) = rest {
             self.command(&args[at..]);
-        } else if !TAKES_NAMES.contains(&name) && !DATABASES.contains(&name) {
+        }
+        // Wherever it starts exactly, when its options are read wrong.
+        let runs = matches!(name, "docker" | "podman" | "docker-compose" | "nerdctl")
+            && has(&["exec", "run"]);
+        if rest.is_some() || runs || matches!(name, "nsenter" | "crictl" | "kubectl") {
+            let shows = |arg: &&words::Word| {
+                let program = words::program(arg);
+                matches!(program, "env" | "printenv") || PRINTERS.contains(&program)
+            };
+            if let Some(at) = args.iter().position(|arg| shows(&arg)) {
+                self.command(&args[at..]);
+            }
+        }
+        if rest.is_none() && !TAKES_NAMES.contains(&name) && !DATABASES.contains(&name) {
             let behind = args
                 .iter()
                 .position(|arg| HARD.contains(&words::program(arg)));

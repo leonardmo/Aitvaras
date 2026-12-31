@@ -79,7 +79,9 @@ A fixed list, whatever the reviewer says and also after "Look and change":
 - shutting down or restarting the server;
 - changing security settings: users, passwords, permissions of admin rights, SSH,
   firewall, encryption;
-- reading passwords and keys, also in an area that may only look;
+- reading passwords and keys, also in an area that may only look: known files and folders,
+  a program's variables, and searches for words such as "password". A password in an ordinary
+  settings file, or found by another word, isn't recognized;
 - sending data somewhere, and going on to another machine;
 - **a command Aitvaras can't read to the end:** text that is decoded or downloaded and then run,
   a program whose name is put together while it runs, a script fed into an
