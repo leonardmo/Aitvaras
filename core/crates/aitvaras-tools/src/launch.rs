@@ -232,6 +232,8 @@ pub(crate) struct Launch {
     /// The calls that haven't been answered, by the agent's own id for them.
     open: Mutex<Vec<(String, CancellationToken)>>,
     memory_receipts: Mutex<VecDeque<(aitvaras_model::InvocationId, aitvaras_model::MemoryReceipt)>>,
+    /// Its commands with ports; they end with `ended`.
+    pub(crate) runs: Arc<crate::ports::Runs>,
 }
 
 impl Launch {
@@ -342,6 +344,7 @@ impl Launches {
             calls: Mutex::default(),
             open: Mutex::default(),
             memory_receipts: Mutex::default(),
+            runs: Arc::default(),
         });
         self.lock().insert(key, launch.clone());
         Ok(LaunchRegistration {
@@ -407,6 +410,25 @@ impl LaunchRegistration {
         if calls.is_cancelled() {
             *calls = CancellationToken::new();
         }
+    }
+
+    /// The servers the agent started that run now (`run_with_ports`).
+    pub fn servers(&self) -> Vec<crate::ports::RunningServer> {
+        self.launch.runs.servers()
+    }
+
+    /// Ends the launch, and returns once its commands with ports are gone:
+    /// for an app that is about to quit, after which nobody ends them.
+    pub async fn end(&self) {
+        // No command starts any more.
+        self.launch.ended.cancel();
+        let gone = self.launch.runs.end();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), gone).await;
+    }
+
+    /// The user stops one of them. False when it doesn't run.
+    pub fn stop_server(&self, id: u64) -> bool {
+        self.launch.runs.stop(id)
     }
 
     /// The agent said that `call`, by its own id, has failed. If the gateway

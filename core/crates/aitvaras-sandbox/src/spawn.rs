@@ -92,6 +92,34 @@ impl Child {
     }
 }
 
+/// Whether `pid` runs in the sandbox with this [`crate::Policy::mark`].
+/// Nothing in it can leave it or hide that: not in another group, session or
+/// under another parent, and not by taking responsibility for itself, as
+/// every program not from Apple does. False for a process that is gone, and
+/// on anything but macOS.
+pub fn is_marked(mark: &str, pid: u32) -> bool {
+    #[cfg(target_os = "macos")]
+    return platform::Marked::new(mark).is_some_and(|marked| marked.has(pid));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (mark, pid);
+        false
+    }
+}
+
+/// Kills everything in the sandbox with this mark, and says whether there was
+/// anything: what it started meanwhile, and what is still ending, takes
+/// another call.
+pub fn kill_marked(mark: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    return platform::Marked::new(mark).is_some_and(|marked| marked.kill());
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = mark;
+        false
+    }
+}
+
 /// Sends SIGKILL to a process group.
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 #[allow(unsafe_code)]
@@ -445,6 +473,74 @@ pub(crate) mod platform {
         kill_group(pid);
     }
 
+    /// The two names that [`crate::Policy::mark`] allows and denies.
+    pub(super) struct Marked {
+        check: Check,
+        yes: CString,
+        no: CString,
+    }
+
+    type Check = unsafe extern "C" fn(libc::pid_t, *const c_char, c_int, ...) -> c_int;
+
+    impl Marked {
+        pub(super) fn new(mark: &str) -> Option<Self> {
+            // SAFETY: looking up a symbol by a NUL-terminated name has no
+            // effects; a null result is handled.
+            let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"sandbox_check".as_ptr()) };
+            if symbol.is_null() {
+                return None;
+            }
+            let [yes, no] = crate::seatbelt::mark_names(mark);
+            Some(Self {
+                // SAFETY: the symbol is libSystem's `int sandbox_check(pid_t,
+                // const char *operation, int filter, ...)`.
+                check: unsafe { std::mem::transmute::<*mut libc::c_void, Check>(symbol) },
+                yes: CString::new(yes).ok()?,
+                no: CString::new(no).ok()?,
+            })
+        }
+
+        /// A process without a sandbox is allowed both names, one in another
+        /// sandbox both or neither, and one that is gone neither.
+        pub(super) fn has(&self, pid: u32) -> bool {
+            // SANDBOX_FILTER_GLOBAL_NAME | SANDBOX_CHECK_NO_REPORT
+            const FILTER: c_int = 2 | 0x4000_0000;
+            let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 1) else {
+                return false;
+            };
+            let denied = |name: &CString| {
+                // SAFETY: both strings end with a NUL and outlive the call,
+                // and this filter takes one string.
+                unsafe { (self.check)(pid, c"mach-lookup".as_ptr(), FILTER, name.as_ptr()) }
+            };
+            denied(&self.yes) == 0 && denied(&self.no) == 1
+        }
+
+        pub(super) fn kill(&self) -> bool {
+            let mut found = false;
+            for pid in all_pids() {
+                if u32::try_from(pid).is_ok_and(|pid| self.has(pid)) {
+                    found = true;
+                    // SAFETY: `kill` takes plain integers and has no memory
+                    // effects.
+                    unsafe {
+                        libc::kill(pid, libc::SIGKILL);
+                    }
+                }
+            }
+            found
+        }
+    }
+
+    fn all_pids() -> Vec<libc::pid_t> {
+        let mut pids: Vec<libc::pid_t> = vec![0; 32_768];
+        let bytes = c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(0);
+        // SAFETY: `pids` is a buffer of `bytes` bytes for the call to fill.
+        let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        pids.truncate(usize::try_from(count).unwrap_or(0));
+        pids
+    }
+
     /// The living processes `root` is responsible for, besides itself.
     fn started_by(root: libc::pid_t) -> Vec<libc::pid_t> {
         // SAFETY: looking up a symbol by a NUL-terminated name has no
@@ -462,11 +558,7 @@ pub(crate) mod platform {
         // `pid_t responsibility_get_pid_responsible_for_pid(pid_t)`.
         let responsible: Responsible =
             unsafe { std::mem::transmute::<*mut libc::c_void, Responsible>(symbol) };
-        let mut pids: Vec<libc::pid_t> = vec![0; 32_768];
-        let bytes = c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(0);
-        // SAFETY: `pids` is a buffer of `bytes` bytes for the call to fill.
-        let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
-        pids.truncate(usize::try_from(count).unwrap_or(0));
+        let mut pids = all_pids();
         // SAFETY: the function takes and returns a plain integer.
         pids.retain(|pid| *pid > 1 && *pid != root && unsafe { responsible(*pid) } == root);
         pids

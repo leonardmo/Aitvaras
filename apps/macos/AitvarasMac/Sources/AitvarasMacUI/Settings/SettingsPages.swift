@@ -117,6 +117,7 @@ struct ThisMacPage: View {
     let session: AppSession
     @State private var access: [AccessRow] = []
     @State private var network: NetworkView?
+    @State private var notifications = NotificationAccess.allowed
 
     private var rows: [SettingRow] { session.settings.rows(on: .device) }
 
@@ -151,7 +152,8 @@ struct ThisMacPage: View {
             ModelServersGroup(session: session, place: .mac)
             WebSearchGroup(session: session, place: .mac)
             AccessGroup(session: session, place: .mac, rows: access) { Task { await reload() } }
-            RegistryGroups(model: session.settings, rows: rows.filter { $0.id != SettingIds.name })
+            RegistryGroups(
+                model: session.settings, rows: rows.filter { $0.id != SettingIds.name }, notifications: notifications)
             if let network {
                 NetworkGroup(network: network, rows: rows, highlighted: session.settings.highlighted) { id, json in
                     session.settings.set(id, json)
@@ -162,6 +164,11 @@ struct ThisMacPage: View {
         // Not on the Web search group: it is empty until this has answered,
         // and SwiftUI doesn't call onAppear on an empty view.
         .onAppear(perform: session.startWebSearch)
+        .task { notifications = await session.notifier.access() }
+        // The user comes back from System Settings.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { notifications = await session.notifier.access() }
+        }
         .task(id: sources) {
             await reload()
             // The mesh takes a moment to bind another address or port.

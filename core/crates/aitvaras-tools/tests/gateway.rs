@@ -4146,3 +4146,7 @@ async fn the_step_list_is_checked_and_leaves_no_trace() {
     let late = with.peer().call_tool(params).await;
     assert!(late.is_err() || late.is_ok_and(|result| result.is_error == Some(true)));
 }
+
+#[cfg(target_os = "macos")]
+#[path = "gateway/ports.rs"]
+mod ports;
