@@ -22,8 +22,10 @@ use aitvaras_store::project_code::{self, CodeState};
 use aitvaras_store::{chats, moves, ops};
 use aitvaras_testkit::{FakeAgent, SequentialIds};
 use aitvaras_viewmodels::{
-    AgentSource, ChatAgent, ChatMode, Core, CoreConfig, MeshSetup, MoveOptions, MoveStarted,
-    ProjectStorage, RemoteDevice,
+    AgentSource, ChatAgent, ChatMode, CommandRow, CommandStart, CommandState, CommandStop,
+    CommandsListener, Core, CoreConfig, CoreError, MeshSetup, MoveOptions, MoveStarted,
+    ProjectStorage, RemoteDevice, RunCommand, TerminalInput, TerminalKey, TerminalListener,
+    TerminalPatch,
 };
 
 const BIN: &str = env!("CARGO_BIN_EXE_aitvarasd");
@@ -277,6 +279,11 @@ async fn storage(env: &Env, mac: &Mac, project: &str, storage: ProjectStorage) {
 
 /// A finished chat on the Mac, in `project`.
 async fn chat_on(mac: &Mac, project: &str) -> String {
+    chat_with(mac, project, "Done: fixed").await
+}
+
+/// The same with an agent that says `answer`.
+async fn chat_with(mac: &Mac, project: &str, answer: &str) -> String {
     let before = mac.launcher.0.lock().expect("lock").len();
     let chat = mac
         .core
@@ -298,7 +305,7 @@ async fn chat_on(mac: &Mac, project: &str) -> String {
     agent.emit(AgentEvent::Message {
         item: "m1".into(),
         role: Role::Assistant,
-        text: "Done: fixed".into(),
+        text: answer.into(),
         commentary: false,
         input: None,
     });
@@ -556,4 +563,128 @@ async fn a_one_device_chat_never_moves() {
         .await
         .expect_err("the files are on the server");
     assert!(refused.to_string().contains("another device"), "{refused}");
+}
+
+/// What the Mac's terminal gets from the server.
+#[derive(Default)]
+struct Terminal {
+    rows: Mutex<Vec<CommandRow>>,
+    text: Mutex<String>,
+}
+
+impl CommandsListener for Terminal {
+    fn on_commands(&self, commands: Vec<CommandRow>) {
+        *self.rows.lock().expect("rows") = commands;
+    }
+}
+
+impl TerminalListener for Terminal {
+    fn on_patches(&self, patches: Vec<TerminalPatch>) {
+        let mut text = self.text.lock().expect("text");
+        for patch in patches {
+            if let TerminalPatch::Reset { lines, .. } | TerminalPatch::Lines { lines, .. } = patch {
+                for line in lines {
+                    text.extend(line.spans.iter().map(|span| span.text.as_str()));
+                    text.push('\n');
+                }
+            }
+        }
+    }
+}
+
+impl Terminal {
+    fn state(&self) -> Option<CommandState> {
+        let rows = self.rows.lock().expect("rows");
+        rows.last().map(|row| row.state.clone())
+    }
+
+    fn has(&self, needle: &str) -> bool {
+        self.text.lock().expect("text").contains(needle)
+    }
+}
+
+/// D43: the command an agent suggested runs where the chat is, in a real
+/// terminal of the server's own system, and only for a device that may use
+/// the server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_suggested_command_runs_on_the_server_that_has_the_chat() {
+    const ASKS: &str = "printf 'Name? '; read name; echo \"Hello $name from $(basename \"$PWD\")\"";
+    const LONG: &str = "sleep 300";
+    let env = Env::new();
+    let _server = env.start();
+    let mac = mac().await;
+    let (device, remote, project) = paired(&env, &mac).await;
+    storage(&env, &mac, &project, ProjectStorage::LinkedFolder).await;
+    let (here, there) = (mac.dir.path().join("site"), env.home().join("site"));
+    for dir in [&here, &there] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    let path = |dir: &Path| Some(dir.to_string_lossy().into_owned());
+    mac.core
+        .set_project_folder(&project, path(&here))
+        .await
+        .expect("folder");
+    remote
+        .set_project_folder(&project, path(&there))
+        .await
+        .expect("server folder");
+    let answer = format!("Run this:\n\n```bash\n{ASKS}\n```\n\n```bash\n{LONG}\n```\n");
+    let chat = chat_with(&mac, &project, &answer).await;
+    moved(&env, &mac, &chat, &device).await;
+
+    let click = |n: u8, command: &str| RunCommand {
+        chat: chat.clone(),
+        seq: 2,
+        command: command.into(),
+        click: format!("00000000-0000-4000-8000-0000000000{n:02}"),
+        confirmed: false,
+        columns: 60,
+        rows: 20,
+    };
+    let terminal = Arc::new(Terminal::default());
+    let _list = remote.subscribe_commands(terminal.clone());
+    let CommandStart::Runs { run } = remote.run_command(click(1, ASKS)).await.expect("run") else {
+        panic!("it asked")
+    };
+    let _output = remote
+        .subscribe_command_output(&run, terminal.clone())
+        .expect("output");
+    eventually("its question", || terminal.has("Name?")).await;
+    for input in [
+        TerminalInput::Text {
+            text: "Alex".into(),
+        },
+        TerminalInput::Key {
+            key: TerminalKey::Enter,
+        },
+    ] {
+        remote.type_into_command(&run, input).expect("type");
+    }
+    eventually("its answer", || terminal.has("Hello Alex from site")).await;
+    eventually("its end", || {
+        terminal.state() == Some(CommandState::Ended { code: Some(0) })
+    })
+    .await;
+
+    // Stop ends one that would run on.
+    let CommandStart::Runs { run } = remote.run_command(click(2, LONG)).await.expect("run") else {
+        panic!("it asked")
+    };
+    let stop = remote.stop_command(&run).await.expect("stop");
+    assert_eq!(stop, CommandStop::Asked);
+    eventually("stopped", || {
+        terminal.state() == Some(CommandState::StoppedByUser)
+    })
+    .await;
+
+    // A command no answer has, and a Mac that may not use the server.
+    let other = remote.run_command(click(3, "id")).await;
+    assert!(other.is_err(), "{other:?}");
+    let me = mac.core.device_id().expect("id");
+    remote.set_access(&me, false).await.expect("take back");
+    let refused = remote.run_command(click(4, LONG)).await;
+    assert!(
+        matches!(refused, Err(CoreError::NotAllowed { .. })),
+        "{refused:?}"
+    );
 }
