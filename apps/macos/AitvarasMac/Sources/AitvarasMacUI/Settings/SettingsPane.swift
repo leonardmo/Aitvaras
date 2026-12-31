@@ -179,7 +179,7 @@ struct SettingsSidebar: View {
                     Text(hit.title)
                         .font(.system(size: AitvarasTokens.Text.body))
                         .foregroundStyle(AitvarasTokens.Color.Text.primary)
-                    Text(hit.place)
+                    Text(session.place(of: hit))
                         .font(.system(size: AitvarasTokens.Text.footnote))
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 }

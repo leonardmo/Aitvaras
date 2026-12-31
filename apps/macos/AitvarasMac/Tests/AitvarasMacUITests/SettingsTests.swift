@@ -156,6 +156,8 @@ final class SettingsTests: XCTestCase {
         let session = try XCTUnwrap(session)
         for _ in 0..<100 where session.project(for: setup) == nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(session.project(for: setup)?.id, garden)
+        XCTAssertEqual(session.place(of: setup), "Garden › Builds")
+        XCTAssertEqual(session.place(of: mode), mode.place)
     }
 
     func testThisMacsLookIsTheCores() async throws {

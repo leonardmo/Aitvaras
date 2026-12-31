@@ -93,6 +93,11 @@ class SettingsSearchTest {
         // Marked only as long as the page the search opened is there.
         session.settingsPage = null
         assertNull(session.markedSetting)
+        // A new search starts without the last one's mark, so the same hit scrolls there again.
+        session.openSettings(null, "appearance.backdrop")
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Search settings").performClick()
+        assertNull(session.markedSetting)
     }
 
     @Test

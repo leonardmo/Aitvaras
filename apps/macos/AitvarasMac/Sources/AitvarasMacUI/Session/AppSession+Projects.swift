@@ -101,9 +101,17 @@ extension AppSession {
     /// own; General's page shows them all but the builds, which only a
     /// project with a repository has.
     func project(for hit: SettingsSearchHit) -> ProjectRow? {
-        hit.settingId == "project.setup.command"
+        Self.isBuilds(hit)
             ? projects.rows.first { $0.storage == .git } : projects.rows.first(where: \.isGeneral)
     }
+
+    /// Where a hit is; a builds hit names the project it opens.
+    func place(of hit: SettingsSearchHit) -> String {
+        guard Self.isBuilds(hit), let project = project(for: hit) else { return hit.place }
+        return "\(project.name) › Builds"
+    }
+
+    private static func isBuilds(_ hit: SettingsSearchHit) -> Bool { hit.settingId == "project.setup.command" }
 
     /// New Project…: the project page, empty. What was typed before stays.
     func startNewProject() {
