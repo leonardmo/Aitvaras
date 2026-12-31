@@ -3,13 +3,18 @@ package app.aitvaras.android
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasText
@@ -18,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.core.view.children
 import app.aitvaras.android.session.CommandPanel
 import app.aitvaras.android.session.Commands
 import app.aitvaras.android.session.RunOffer
@@ -27,6 +33,7 @@ import app.aitvaras.android.session.TerminalOutput
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.chat.LINE_END
 import app.aitvaras.android.ui.chat.MarkdownView
+import app.aitvaras.android.ui.chat.TerminalFrame
 import app.aitvaras.android.ui.chat.TerminalKeyView
 import app.aitvaras.android.ui.chat.TerminalKeys
 import app.aitvaras.android.ui.chat.TerminalLook
@@ -394,5 +401,31 @@ class CommandsTest {
         compose.onNodeWithText("Sent").assertExists()
         assertEquals(listOf("r1"), remote.outputs)
         assertTrue(problems.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w740dp-h360dp-land-xhdpi")
+    fun typingOnAPhoneHeldSidewaysKeepsTheRoomForTheOutput() {
+        var typing by mutableStateOf(true)
+        compose.setContent { AitvarasTheme(dark = false) { TerminalFrame(TerminalHead.failed("Why"), "npm test", "Home server", typing = typing, close = {}) } }
+        compose.onNodeWithContentDescription("Close the terminal").assertDoesNotExist()
+        typing = false
+        compose.onNodeWithContentDescription("Close the terminal").assertExists()
+    }
+
+    /** Android takes the focus, and the keyboard with it, from a view without a size. */
+    @Test
+    fun theKeyboardStaysWhenTheOutputHasNoRoom() {
+        commands.press(suggested)
+        commands.show(listOf(row()))
+        lateinit var root: View
+        compose.setContent {
+            root = LocalView.current
+            AitvarasTheme(dark = false) { Box(Modifier.height(60.dp)) { TerminalPage(commands, "c", commands.panels["c"]!!) } }
+        }
+        compose.waitForIdle()
+        fun find(view: View): TerminalKeyView? = view as? TerminalKeyView ?: (view as? ViewGroup)?.children?.firstNotNullOfOrNull(::find)
+        val keys = find(root)!!
+        assertTrue("${keys.width} x ${keys.height}", keys.width > 0 && keys.height > 0)
     }
 }

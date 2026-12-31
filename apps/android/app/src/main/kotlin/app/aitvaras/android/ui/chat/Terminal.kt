@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -56,6 +57,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -154,7 +156,10 @@ private fun RunningPage(commands: Commands, row: CommandRow, close: () -> Unit) 
     }
 }
 
-/** The page's look, apart from where its content comes from. While the keyboard is up, only the head, the output and the keys show. */
+/**
+ * The page's look, apart from where its content comes from. While the keyboard is up, only the head, the output and the keys show,
+ * and on a phone held sideways not even the head: the output would have no room.
+ */
 @Composable
 internal fun TerminalFrame(
     head: TerminalHead, command: String, device: String, folder: String? = null, warnings: List<String> = emptyList(), time: Pair<ULong, ULong?>? = null, sent: Boolean = false,
@@ -170,7 +175,7 @@ internal fun TerminalFrame(
         verticalArrangement = Arrangement.spacedBy(T.Space.sm),
     ) {
         val ink = if (head.risky) T.Color.Risk.text() else T.Color.Text.primary()
-        Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
+        if (!typing || LocalConfiguration.current.screenHeightDp >= LOW_DP) Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
             Mark(head.mark, ink)
             Row(
                 Modifier.weight(1f).clip(RoundedCornerShape(T.Radius.smTouch))
@@ -220,6 +225,9 @@ internal fun TerminalFrame(
 }
 
 private val WELL = RoundedCornerShape(T.Radius.smTouch)
+
+/** Lower than any phone held upright, higher than one held sideways. */
+private const val LOW_DP = 480
 
 internal fun place(device: String, folder: String?) = "On $device" + (folder?.let { ", in the folder $it" } ?: "") + ". With your rights there, outside the sandbox."
 
@@ -284,7 +292,8 @@ private fun TerminalText(
     }
     Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         Box(Modifier.weight(1f).fillMaxWidth().clip(WELL).background(T.Color.Surface.terminal())) {
-            AndroidView({ TerminalKeyView(it).also { made -> view = made; made.focusChanged = { on -> focused = on } } }, Modifier.size(T.Space.xxs))
+            // Android takes the focus, and with it the keyboard, from a view without a size.
+            AndroidView({ TerminalKeyView(it).also { made -> view = made; made.focusChanged = { on -> focused = on } } }, Modifier.requiredSize(T.Space.xxs))
             OutputLines(output, label, follows, { follows = it }, focused && takesKeys, resized) { if (takesKeys) view?.showKeyboard() }
         }
         if (takesKeys) KeyRow(keys) {
@@ -304,7 +313,8 @@ private fun pasted(context: Context): String? {
 @Composable
 internal fun KeyRow(keys: TerminalKeys, paste: (Context) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val width = (maxWidth - T.Space.xs * 7) / 8
+    // Whole pixels, or the last key is cut off.
+    val width = with(LocalDensity.current) { ((constraints.maxWidth - T.Space.xs.roundToPx() * 7) / 8).toDp() }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         val word = @Composable { text: String -> Text(text, color = T.Color.Text.primary(), maxLines = 1, softWrap = false, style = TypeRole.Footnote.style(T.FontWeight.medium)) }
         val cell = Modifier.widthIn(min = width).heightIn(min = T.Control.touch).clip(WELL)

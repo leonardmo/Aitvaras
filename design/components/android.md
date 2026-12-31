@@ -311,8 +311,8 @@ own: beside the chat there is no room.
 - **Top to bottom:** head, command, where it runs, warnings, output, keys, foot. Of
   a long command about four lines show while it runs, and it scrolls.
 - **While the keyboard is up,** only the head, the output and the keys show, so
-  that the output keeps the room, also with the phone held sideways. Stop then
-  stands in the head.
+  that the output keeps the room. Stop then stands in the head. On a phone held
+  sideways the head goes too; it is back, with Stop, once the keyboard is closed.
 - **Keyboard:** a command that just started opens it, and so does a tap on the output.
   It doesn't suggest, correct or learn anything here, since what is typed may be a
   password.

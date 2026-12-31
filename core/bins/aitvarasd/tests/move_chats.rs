@@ -595,7 +595,7 @@ impl TerminalListener for Terminal {
 impl Terminal {
     fn state(&self) -> Option<CommandState> {
         let rows = self.rows.lock().expect("rows");
-        rows.last().map(|row| row.state.clone())
+        rows.last().map(|row| row.state)
     }
 
     fn has(&self, needle: &str) -> bool {

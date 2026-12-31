@@ -239,7 +239,7 @@ pub(crate) fn run_id(run: &str) -> Result<Uuid, CoreError> {
 pub(crate) fn size(columns: u16, rows: u16) -> Size {
     Size {
         columns: columns.clamp(20, 500),
-        rows: rows.clamp(5, 300),
+        rows: rows.clamp(2, 300),
     }
 }
 
@@ -261,6 +261,13 @@ mod tests {
         core: Arc<Core>,
         chat: ChatId,
         dir: tempfile::TempDir,
+    }
+
+    /// A phone held sideways has three rows above its keyboard.
+    #[test]
+    fn a_program_gets_the_rows_there_are() {
+        let rows = |rows| super::size(80, rows).rows;
+        assert_eq!((rows(3), rows(0), rows(9_999)), (3, 2, 300));
     }
 
     async fn open(dir: &tempfile::TempDir) -> Arc<Core> {
