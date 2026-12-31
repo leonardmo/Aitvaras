@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import uniffi.aitvaras_ffi.WindowScreenSubscription
+import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.DraftPlace
@@ -89,7 +90,11 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
     var modelWaits by mutableStateOf(false)
 
     /** What it ran on is gone from its device: it goes on once another is picked. */
-    private var worked = false
+    /** Null until the chat's state was seen once. */
+    private var worked: Boolean? = null
+
+    /** What the running turn, or the last one seen, began on. */
+    private var ranOn: Pair<ChatAgent?, String> = null to ""
 
     /** What the chat runs on was changed; a turn that runs still ends on the old one. */
     fun modelChanged() {
@@ -97,14 +102,17 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
         session.contextSizes.changed(id, working)
     }
 
-    /** A turn began or ended, or the CLI told how large the context is, which it does as a turn ends. */
+    /** A turn began or ended. The CLI tells how large the context is as one ends, for the model it began on. */
     fun turnMoved() {
-        if (!working) {
-            modelWaits = false
-            if (worked) session.contextSizes.turnEnded(id)
-        }
+        val live = transcript.live ?: return
+        val before = worked
         worked = working
-        session.contextSizes.note(id, transcript.live?.context?.windowTokens, summary?.agent, summary?.model.orEmpty())
+        if (before == working) return
+        if (working || before == null) ranOn = summary?.agent to summary?.model.orEmpty()
+        if (working) return
+        modelWaits = false
+        if (before == true) session.contextSizes.turnEnded(id)
+        session.contextSizes.note(id, live.context?.windowTokens, ranOn.first, ranOn.second)
     }
 
     val lacksModel get() = ChatModels.holdsSend(device, summary)

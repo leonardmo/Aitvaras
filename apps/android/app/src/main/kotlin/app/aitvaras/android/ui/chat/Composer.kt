@@ -123,7 +123,12 @@ fun Composer(session: Session, chat: OpenChat) {
             NewerModelNotice(
                 newer.name,
                 remember(device, device.details, summary.agent, summary.account, summary.model) { device.models(summary.agent, summary.account).firstOrNull { it.id == summary.model }?.name } ?: summary.model,
-                { session.act { device.core.setChatModel(chat.id, newer.id, summary.effort) } },
+                {
+                    session.act {
+                        device.core.setChatModel(chat.id, newer.id, summary.effort)
+                        chat.modelChanged()
+                    }
+                },
                 { session.act { device.core.keepChatModel(chat.id) } },
             )
         }

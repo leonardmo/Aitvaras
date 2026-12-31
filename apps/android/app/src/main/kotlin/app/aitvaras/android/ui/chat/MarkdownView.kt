@@ -288,7 +288,7 @@ private fun Spans(spans: List<MdSpan>, color: Color, style: TextStyle, modifier:
     var line by remember { mutableIntStateOf(Int.MAX_VALUE) }
     val formulas = remember(full, line) { full.mapIndexed { index, formula -> formula?.fitting(line) { Formula.of(spans[index].text, size * it, display = false) } } }
     val content = formulas.withIndex().mapNotNull { (index, formula) -> formula?.let { "$index" to inline(it, style.fontSize, color, density) } }.toMap()
-    val high = with(density) { formulas.any { it != null && it.ascent + it.descent > style.lineHeight.toPx() } }
+    val high = with(density) { formulas.any { it != null && it.ascent + it.descent > style.lineHeight.toPx() * HIGH } }
     Text(
         styled(spans) { formulas[it] != null },
         if (oneLine || full.all { it == null }) modifier else modifier.layout { text, constraints ->
@@ -301,6 +301,9 @@ private fun Spans(spans: List<MdSpan>, color: Color, style: TextStyle, modifier:
         maxLines = if (oneLine) 1 else Int.MAX_VALUE, softWrap = !oneLine,
     )
 }
+
+/** A formula this much higher than a line needs lines of their own height. A little more, as a fraction has, goes into the room between them. */
+private const val HIGH = 1.15f
 
 /** How much smaller than the text a formula may get to fit in the line. */
 private const val SMALLEST = 0.8f

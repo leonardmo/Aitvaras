@@ -193,6 +193,19 @@ class ChatGapsTest {
         for (rect in drawn("The loss")) assertTrue(rect.right <= 372 * density + 1)
     }
 
+    /** A fraction in a sentence leaves the paragraph's lines as far apart as those around it. */
+    @Test
+    fun aFractionKeepsTheLinesApart() {
+        fun height(words: String): Float {
+            val texts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(words, substring = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(texts) }
+            return texts.single().let { it.getLineBottom(1) - it.getLineTop(1) }
+        }
+        val words = " and words that fill two lines and more of them. ".repeat(3)
+        show(listOf(block(words("Plain$words")), block(MdBlockKind.Paragraph(listOf(span("Drawn"), math("\\frac{dy}{dx}"), span(words))))))
+        assertEquals(height("Plain"), height("Drawn"), 1f)
+    }
+
     /** A matrix in a sentence covers no words above or below it. */
     @Test
     fun aHighFormulaMakesRoomInItsLine() {

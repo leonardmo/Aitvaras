@@ -272,6 +272,26 @@ class ChatModelsTest {
         assertEquals(500_000L, size("sonnet-5"))
     }
 
+    /** Another device may change the model: this one only sees another row. */
+    @Test
+    fun aSizeBelongsToTheModelItsTurnBeganOn() {
+        val session = session()
+        session.open(session.devices.single(), "c")
+        val chat = session.chat!!
+        fun runsOn(model: String) = phone.remote.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(row(model)))))
+        fun size(model: String) = session.contextSizes.of(ChatAgent.CLAUDE_CODE, model)
+        chat.turn(ChatState.RUNNING)
+        runsOn("haiku-5")
+        chat.turn(ChatState.SEEN, 1_000_000uL)
+        assertEquals(1_000_000L, size("opus-6"))
+        chat.turn(ChatState.SEEN, 1_000_000uL)
+        chat.turn(ChatState.RUNNING, 1_000_000uL)
+        assertNull(size("haiku-5"))
+        chat.turn(ChatState.SEEN, 200_000uL)
+        assertEquals(200_000L, size("haiku-5"))
+        assertEquals(1_000_000L, size("opus-6"))
+    }
+
     @Test
     fun compactNowIsAMessageOfItsOwn() {
         val session = session()
