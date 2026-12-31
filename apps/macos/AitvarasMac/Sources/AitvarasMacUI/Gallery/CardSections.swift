@@ -161,7 +161,7 @@ extension GallerySample {
                     RowButton(title: "Approve plan", kind: .primary) {},
                 ]), CardInputs()),
             // Several servers on one card, and whose server it is (D42).
-            asking(servers, "Work on these servers?"),
+            asking(severalServers, "Work on these servers?"),
             asking(newServer, "Is “home” your server?"),
             asking(changedServer, "The identity of “home” has changed"),
         ]
@@ -179,7 +179,7 @@ extension GallerySample {
 
     private static let key = "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
 
-    static let servers = ServerAskView(
+    static let severalServers = ServerAskView(
         place: "", lines: server.lines, reason: "To move the backup.", command: nil,
         keys: ["home: \(key)", "backup: \(key)"],
         asks: server.asks + [ServerChoiceView(server: "backup", place: "alex@backup.example.net", change: false)],
