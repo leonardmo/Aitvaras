@@ -52,6 +52,9 @@
 //! - **Unix sockets:** seccomp refuses them (unnamed pairs still work): one
 //!   on the D-Bus session bus would be a way out. The MCP gateway is
 //!   reached through the proxy instead, so this works on every kernel.
+//! - **Other processes' limits:** seccomp refuses to change them, which
+//!   Landlock doesn't cover; without files to open, neither Aitvaras nor
+//!   [`crate::keep`] could work.
 //! - **Everything else on the network:** seccomp refuses sockets other than
 //!   Unix and TCP ones (UDP, raw, netlink, MPTCP, SCTP, …), so no DNS or
 //!   other datagram leaves, and `io_uring`, which could open sockets past
@@ -858,6 +861,20 @@ fn seccomp() -> Result<(), SandboxError> {
     }
     let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
     rules.insert(libc::SYS_socket, socket_rules);
+    // Another process's limits: Landlock doesn't cover them, and a program
+    // could take from Aitvaras, or from what ends it (`keep.rs`), what they
+    // need. Its own (0) and reading stay allowed.
+    rules.insert(
+        libc::SYS_prlimit64,
+        vec![
+            SeccompRule::new(vec![
+                cond(0, SeccompCmpOp::Ne, 0).map_err(|e| fail(&e))?,
+                SeccompCondition::new(2, SeccompCmpArgLen::Qword, SeccompCmpOp::Ne, 0)
+                    .map_err(|e| fail(&e))?,
+            ])
+            .map_err(|e| fail(&e))?,
+        ],
+    );
     // `io_uring` could open sockets past the filter. The mount calls could
     // undo the protected paths' read-only mounts from a nested user
     // namespace (Landlock refuses most of them, not all of the new API).

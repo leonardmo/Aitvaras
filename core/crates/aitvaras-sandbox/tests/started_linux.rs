@@ -155,12 +155,16 @@ async fn nothing_a_command_started_outlives_it() {
     let mut stayed = Vec::new();
     for walls in everywhere() {
         for (left, how) in LEAVES {
-            for end in ["done", "failed", "killed", "dropped", "group", "parent"] {
+            for end in [
+                "done", "failed", "killed", "dropped", "group", "parent", "limits",
+            ] {
                 let place = place();
                 let then = match end {
                     "done" => "echo said",
                     "failed" => "echo said; exit 3",
                     "group" => "kill -9 0",
+                    // Whatever watches the command can open nothing any more.
+                    "limits" => "prlimit --pid $PPID --nofile=0:0 2>/dev/null; echo said",
                     "parent" => "kill -9 $PPID; sleep 0.2",
                     _ => "sleep 60",
                 };
@@ -175,13 +179,16 @@ async fn nothing_a_command_started_outlives_it() {
                     _ => {
                         let said = output(&mut child).await;
                         assert_eq!(said, ("said\n".into(), String::new()), "{what}");
-                        let code = if end == "done" { 0 } else { 3 };
+                        let code = if end == "failed" { 3 } else { 0 };
                         assert_eq!(child.wait().await.unwrap().code(), Some(code), "{what}");
                     }
                 }
-                // Killed is not gone yet.
+                // Gone, not only killed, unless the watcher was.
                 let start = Instant::now();
-                while place.lives(left) && start.elapsed() < Duration::from_millis(500) {
+                while end == "parent"
+                    && place.lives(left)
+                    && start.elapsed() < Duration::from_millis(500)
+                {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 // Nothing leads to one that dropped the word when what watches
@@ -327,13 +334,78 @@ async fn a_program_that_keeps_forking_ends_too() {
 /// Aitvaras waits a while for it and then ends everything itself.
 #[tokio::test(flavor = "multi_thread")]
 async fn stopping_the_watcher_doesnt_help() {
+    for walls in [Container, Outside] {
+        let place = place();
+        let script = place.leaves("setsid", "session") + "kill -STOP $PPID; sleep 60";
+        let mut child = spawn(&place.command(&script, walls)).unwrap();
+        place.runs("session").await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        child.kill().await.unwrap();
+        assert!(!place.lives("session"), "{walls:?}");
+    }
+}
+
+/// Attack: a program writes on after its command was dropped, when the
+/// placeholders that kept it from a protected path go.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_runs_after_a_drop() {
+    for walls in everywhere() {
+        for _ in 0..5 {
+            let place = place();
+            let script = place.leaves("setsid", "session") + "sleep 60";
+            let child = spawn(&place.command(&script, walls)).unwrap();
+            place.runs("session").await;
+            // It is gone last.
+            let watcher = PathBuf::from(format!("/proc/{}", child.id()));
+            assert!(watcher.exists());
+            drop(child);
+            assert!(!watcher.exists() && !place.lives("session"), "{walls:?}");
+        }
+    }
+}
+
+/// Attack: a command that carries no word itself kills what watches it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_ends_with_its_watcher() {
     let place = place();
-    let script = place.leaves("setsid", "session") + "kill -STOP $PPID; sleep 60";
+    let file = place.dir.join("bare").display().to_string();
+    let then = format!("kill -9 $0; sleep 0.2; exec {PROBE} stay {file}");
+    let script = format!("exec env -i /bin/sh -c '{then}' $PPID");
     let mut child = spawn(&place.command(&script, Outside)).unwrap();
-    place.runs("session").await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    child.kill().await.unwrap();
-    assert!(!place.lives("session"));
+    child.wait().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(!place.dir.join("bare").exists());
+}
+
+/// Attack: a long chain of processes, each of which is found only once the one
+/// before it is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_chain_ends_too() {
+    let deep = "n=$1; shift; if [ $n = 0 ]; then exec setsid \"$@\"; fi; \
+                sh deep $((n - 1)) \"$@\"; :";
+    for walls in [Container, Outside] {
+        let place = place();
+        std::fs::write(place.dir.join("deep"), deep).unwrap();
+        let script = place.leaves("sh deep 1500", "chain") + "echo said";
+        let mut child = spawn(&place.command(&script, walls)).unwrap();
+        assert_eq!(output(&mut child).await.0, "said\n", "{walls:?}");
+        child.wait().await.unwrap();
+        assert!(!place.lives("chain"), "{walls:?}");
+    }
+}
+
+/// Attack: a sandboxed command takes from Aitvaras what it needs to work.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_programs_limits_stay() {
+    let place = place();
+    let me = std::process::id();
+    let script = format!(
+        "prlimit --pid {me} --core=0:0 2>/dev/null && echo changed; \
+         prlimit --pid {me} --nofile >/dev/null && echo read; \
+         ulimit -n 100 && prlimit --core=0:0 true && echo own"
+    );
+    let mut child = spawn(&place.command(&script, Container)).unwrap();
+    assert_eq!(output(&mut child).await.0, "read\nown\n");
 }
 
 /// Not a test: another Aitvaras, which starts a command and is then killed.

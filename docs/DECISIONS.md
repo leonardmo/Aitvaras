@@ -837,7 +837,7 @@ command comes with something they can judge.
   outside, and the kernel makes it the parent of everything below it that
   loses its own, in any session or environment. It ends its own children until
   there are none, also when Aitvaras has crashed. Where the command has killed
-  it, Aitvaras goes by the word. In the sandbox the PID namespace ends
+  it, or it couldn't end them all within a few seconds, Aitvaras goes by the word. In the sandbox the PID namespace ends
   everything besides. Aitvaras
   ends only what is provably the command's: an app the command opened stays,
   as do servers of `run_with_ports`, which end as described there. Known

@@ -360,6 +360,9 @@ mod platform {
     /// it gives itself.
     const ENDING: Duration = Duration::from_secs(7);
 
+    /// How long a drop waits for that, which holds up its thread.
+    const DROPPING: Duration = Duration::from_secs(2);
+
     #[derive(Debug)]
     pub(super) struct Inner {
         process: Arc<Process>,
@@ -438,8 +441,19 @@ mod platform {
 
     impl Drop for Inner {
         fn drop(&mut self) {
-            if self.status.borrow().is_none() {
-                self.kill();
+            if self.status.borrow().is_some() {
+                return;
+            }
+            self.kill();
+            // The caller's next step can be to clear what the sandbox relied
+            // on (its placeholders), so what ran there is gone first. That
+            // takes milliseconds.
+            let start = std::time::Instant::now();
+            while self.process.stay.is_some()
+                && self.status.borrow().is_none()
+                && start.elapsed() < DROPPING
+            {
+                std::thread::sleep(Duration::from_millis(1));
             }
         }
     }

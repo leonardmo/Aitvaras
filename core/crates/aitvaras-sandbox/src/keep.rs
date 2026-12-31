@@ -11,8 +11,12 @@
 //!
 //! It ends them when the command has ended, and when the pipe `<fd>` closes:
 //! Aitvaras holds the other end, and lets go of it to stop the command or by
-//! being gone itself. If this process is killed, the word in the environment
-//! says what to end ([`crate::carried`]).
+//! being gone itself. If this process is killed, or kills itself because it
+//! couldn't end everything in time, the word in the environment says what to
+//! end ([`crate::carried`]).
+//!
+//! The command can take away what this process may use (`prlimit`). So
+//! everything it needs to end its children is open before the command starts.
 
 use std::ffi::OsString;
 use std::os::fd::RawFd;
@@ -63,6 +67,7 @@ pub(crate) fn keep(
     if signals < 0 {
         return Err(last("can't wait for the command"));
     }
+    let processes = Processes::open().map_err(|error| format!("no /proc: {error}"))?;
     let child = start(program, args)?;
     let mut status = None;
     'runs: loop {
@@ -88,7 +93,7 @@ pub(crate) fn keep(
                 }
             }
         }
-        while let Some((pid, ended)) = reap() {
+        while let Children::Ended(pid, ended) = reap() {
             if pid == child {
                 status = Some(ended);
                 break 'runs;
@@ -96,11 +101,26 @@ pub(crate) fn keep(
         }
     }
     let start = Instant::now();
-    while end_children() && start.elapsed() < ENDING {
-        while let Some((pid, ended)) = reap() {
-            if pid == child {
-                status = Some(ended);
+    loop {
+        match reap() {
+            Children::Ended(pid, ended) => {
+                if pid == child {
+                    status = Some(ended);
+                }
+                continue;
             }
+            Children::None => break,
+            Children::Run => {}
+        }
+        if start.elapsed() > ENDING {
+            // Aitvaras has to know that something may be left.
+            // SAFETY: plain integers; this process ends here.
+            unsafe {
+                libc::kill(libc::getpid(), libc::SIGKILL);
+            }
+        }
+        if !processes.end_children() {
+            break;
         }
         std::thread::sleep(Duration::from_micros(200));
     }
@@ -182,42 +202,77 @@ fn next(signals: RawFd) -> Option<libc::c_int> {
     libc::c_int::try_from(info?.ssi_signo).ok()
 }
 
-/// A child that has ended, and how.
+enum Children {
+    /// This one has ended, and how.
+    Ended(libc::pid_t, libc::c_int),
+    Run,
+    None,
+}
+
 #[allow(unsafe_code)]
-fn reap() -> Option<(libc::pid_t, libc::c_int)> {
+fn reap() -> Children {
     let mut status = 0;
     // SAFETY: `status` is a valid int for the call to fill.
-    let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-    (pid > 0).then_some((pid, status))
-}
-
-/// Kills this process's children, each as soon as it is found, and says
-/// whether there was any that could be. What those had started are its
-/// children next.
-#[allow(unsafe_code)]
-fn end_children() -> bool {
-    let me = std::process::id();
-    let mut any = false;
-    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Some(pid) = entry.file_name().to_str().and_then(|pid| pid.parse().ok()) else {
-            continue;
-        };
-        let stat = std::fs::read(entry.path().join("stat")).unwrap_or_default();
-        if parent(&stat) == Some(me) {
-            // SAFETY: plain integers. The child hasn't been reaped, which only
-            // this thread does, so the number is still its own. One of
-            // another user's (`sudo`) can't be ended.
-            any |= unsafe { libc::kill(pid, libc::SIGKILL) } == 0;
-        }
+    match unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG | libc::__WALL) } {
+        0 => Children::Run,
+        pid if pid > 0 => Children::Ended(pid, status),
+        _ => Children::None,
     }
-    any
 }
 
-/// The parent in `/proc/<pid>/stat`. The name before it can hold anything.
-fn parent(stat: &[u8]) -> Option<u32> {
-    let end = stat.iter().rposition(|byte| *byte == b')')?;
-    let rest = std::str::from_utf8(&stat[end + 1..]).ok()?;
-    rest.split_ascii_whitespace().nth(1)?.parse().ok()
+/// The open `/proc`. Listing it again takes no other descriptor.
+struct Processes(std::ptr::NonNull<libc::DIR>);
+
+impl Processes {
+    #[allow(unsafe_code)]
+    fn open() -> std::io::Result<Self> {
+        // SAFETY: a constant string. It is closed for the command.
+        let dir = unsafe { libc::opendir(c"/proc".as_ptr()) };
+        std::ptr::NonNull::new(dir)
+            .map(Self)
+            .ok_or_else(std::io::Error::last_os_error)
+    }
+
+    /// Kills this process's children, each as soon as it is found; what those
+    /// had started are its children next. False when there are only ones that
+    /// can't be killed: another user's (`sudo`).
+    #[allow(unsafe_code)]
+    fn end_children(&self) -> bool {
+        let (mut killed, mut refused) = (false, false);
+        // SAFETY: the folder is open, and only this thread reads it. An entry
+        // is used before the next one is read.
+        unsafe {
+            libc::rewinddir(self.0.as_ptr());
+            while let Some(entry) = libc::readdir(self.0.as_ptr()).as_ref() {
+                let name = std::ffi::CStr::from_ptr(entry.d_name.as_ptr());
+                let pid = name.to_str().ok().and_then(|name| name.parse().ok());
+                if let Some(pid) = pid.filter(|pid| is_child(*pid)) {
+                    // It hasn't been reaped, which only this thread does, so
+                    // the number is still its own.
+                    match libc::kill(pid, libc::SIGKILL) {
+                        0 => killed = true,
+                        _ => refused = true,
+                    }
+                }
+            }
+        }
+        killed || !refused
+    }
+}
+
+/// Whether `pid` is a child of this process: the kernel waits for no other.
+#[allow(unsafe_code)]
+fn is_child(pid: libc::pid_t) -> bool {
+    let Ok(id) = libc::id_t::try_from(pid) else {
+        return false;
+    };
+    let how = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT | libc::__WALL;
+    // SAFETY: `info` is plain numbers for the call to fill; nothing is reaped.
+    id > 0
+        && unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(libc::P_PID, id, &mut info, how) == 0
+        }
 }
 
 #[cfg(test)]
@@ -225,10 +280,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_programs_name_doesnt_hide_its_parent() {
-        assert_eq!(parent(b"12 (a) S 1 (b) S 7 12 12 0"), Some(7));
-        for bad in [&b""[..], b"12", b"12 (a)", b"12 (a) S", b"12 (a) S x"] {
-            assert_eq!(parent(bad), None);
+    fn only_children_count() {
+        let mut child = Command::new("sleep").arg("5").spawn().unwrap();
+        let pid = libc::pid_t::try_from(child.id()).unwrap();
+        assert!(is_child(pid));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let me = libc::pid_t::try_from(std::process::id()).unwrap();
+        for other in [pid, me, 1, 0, -1] {
+            assert!(!is_child(other), "{other}");
         }
     }
 }

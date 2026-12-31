@@ -121,7 +121,8 @@ Every agent process starts through one place (`ProcessSpec` in
   arguments or environment.
 - **Linux:** the `aitvaras-sandbox` helper, installed next to the Aitvaras
   binary, applies Landlock (files, TCP to the proxy's port only) and
-  seccomp (no UDP, raw, netlink or Unix sockets, no `io_uring`) to itself and
+  seccomp (no UDP, raw, netlink or Unix sockets, no `io_uring`, no change to
+  another process's limits) to itself and
   then runs the CLI. Before that it enters its own user, mount and PID
   namespace and mounts the protected paths (git hooks and config, the
   CLIs' settings, D31) over themselves read-only, and the folders on their
