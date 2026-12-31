@@ -490,7 +490,10 @@ class SharedSamplesTest {
     // Subchats, with the contents of the Mac's `SubchatSection`.
 
     private fun start(state: WorkerState): WorkerCard {
-        fun choice(device: String, name: String, effort: String) = WorkerChoice(device, name, ChatAgent.CLAUDE_CODE, "Sonnet", effort, worktrees = true, online = true)
+        fun choice(device: String, name: String, effort: String) = WorkerChoice(
+            device, name, ChatAgent.CLAUDE_CODE, "Sonnet", effort, worktrees = true, online = true,
+            account = "claude@b2", accountName = "Private", accountNote = "This chat runs on “Work”, the subchat on “Private”.",
+        )
         return WorkerCard(
             "s1", "c1", "website", "The migration can be checked while the test runs.",
             listOf(choice("server", "Home server", "medium"), choice("server", "Home server", "high"), choice("laptop", "Laptop", "medium")),

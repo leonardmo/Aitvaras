@@ -18154,13 +18154,20 @@ public struct WorkerCard: Equatable, Hashable {
      * The user changed the agent's task before the start.
      */
     public var edited: Bool
+    /**
+     * The account the chat was on then, which the notes compare with.
+     */
+    public var parentAccount: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: String, creator: String, project: String, reason: String, choices: [WorkerChoice], edit: WorkerEdit, state: WorkerState, allowAuto: Bool, 
         /**
          * The user changed the agent's task before the start.
-         */edited: Bool = false) {
+         */edited: Bool = false, 
+        /**
+         * The account the chat was on then, which the notes compare with.
+         */parentAccount: String? = nil) {
         self.id = id
         self.creator = creator
         self.project = project
@@ -18170,6 +18177,7 @@ public struct WorkerCard: Equatable, Hashable {
         self.state = state
         self.allowAuto = allowAuto
         self.edited = edited
+        self.parentAccount = parentAccount
     }
 
     
@@ -18196,7 +18204,8 @@ public struct FfiConverterTypeWorkerCard: FfiConverterRustBuffer {
                 edit: FfiConverterTypeWorkerEdit.read(from: &buf), 
                 state: FfiConverterTypeWorkerState.read(from: &buf), 
                 allowAuto: FfiConverterBool.read(from: &buf), 
-                edited: FfiConverterBool.read(from: &buf)
+                edited: FfiConverterBool.read(from: &buf), 
+                parentAccount: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -18210,6 +18219,7 @@ public struct FfiConverterTypeWorkerCard: FfiConverterRustBuffer {
         FfiConverterTypeWorkerState.write(value.state, into: &buf)
         FfiConverterBool.write(value.allowAuto, into: &buf)
         FfiConverterBool.write(value.edited, into: &buf)
+        FfiConverterOptionString.write(value.parentAccount, into: &buf)
     }
 }
 
@@ -18247,6 +18257,23 @@ public struct WorkerChoice: Equatable, Hashable {
      * as `opus`, when this is that model (#637).
      */
     public var kind: String?
+    /**
+     * The account it runs on, by its id on that device (D47). `None` for a
+     * local model, and where the device doesn't say: then it takes the
+     * agent's oldest one.
+     */
+    public var account: String?
+    /**
+     * What the card and the agent call that account, unless it is the only
+     * one of its agent there and has no name. Between devices empty for one
+     * without a name.
+     */
+    public var accountName: String?
+    /**
+     * The account in a sentence for the card, and that it isn't the
+     * parent's where it isn't. `None` where there is only one, without a name.
+     */
+    public var accountNote: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -18258,7 +18285,21 @@ public struct WorkerChoice: Equatable, Hashable {
         /**
          * The name under which its CLI offers the newest model of a kind, such
          * as `opus`, when this is that model (#637).
-         */kind: String? = nil) {
+         */kind: String? = nil, 
+        /**
+         * The account it runs on, by its id on that device (D47). `None` for a
+         * local model, and where the device doesn't say: then it takes the
+         * agent's oldest one.
+         */account: String? = nil, 
+        /**
+         * What the card and the agent call that account, unless it is the only
+         * one of its agent there and has no name. Between devices empty for one
+         * without a name.
+         */accountName: String? = nil, 
+        /**
+         * The account in a sentence for the card, and that it isn't the
+         * parent's where it isn't. `None` where there is only one, without a name.
+         */accountNote: String? = nil) {
         self.device = device
         self.name = name
         self.agent = agent
@@ -18268,6 +18309,9 @@ public struct WorkerChoice: Equatable, Hashable {
         self.online = online
         self.local = local
         self.kind = kind
+        self.account = account
+        self.accountName = accountName
+        self.accountNote = accountNote
     }
 
     
@@ -18294,7 +18338,10 @@ public struct FfiConverterTypeWorkerChoice: FfiConverterRustBuffer {
                 worktrees: FfiConverterBool.read(from: &buf), 
                 online: FfiConverterBool.read(from: &buf), 
                 local: FfiConverterBool.read(from: &buf), 
-                kind: FfiConverterOptionString.read(from: &buf)
+                kind: FfiConverterOptionString.read(from: &buf), 
+                account: FfiConverterOptionString.read(from: &buf), 
+                accountName: FfiConverterOptionString.read(from: &buf), 
+                accountNote: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -18308,6 +18355,9 @@ public struct FfiConverterTypeWorkerChoice: FfiConverterRustBuffer {
         FfiConverterBool.write(value.online, into: &buf)
         FfiConverterBool.write(value.local, into: &buf)
         FfiConverterOptionString.write(value.kind, into: &buf)
+        FfiConverterOptionString.write(value.account, into: &buf)
+        FfiConverterOptionString.write(value.accountName, into: &buf)
+        FfiConverterOptionString.write(value.accountNote, into: &buf)
     }
 }
 

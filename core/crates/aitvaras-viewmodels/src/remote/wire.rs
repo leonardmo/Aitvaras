@@ -25,6 +25,10 @@ use crate::updates::{AgentCopy, UpdateTo};
 pub enum AppMessage {
     WorkerOptions {
         project: aitvaras_model::ProjectId,
+        /// The device that asks knows accounts (D47). An older one gets each
+        /// agent's oldest account only, which is what it starts on.
+        #[serde(default)]
+        accounts: bool,
     },
     OfferWorker {
         offer: crate::core::workers::Offer,

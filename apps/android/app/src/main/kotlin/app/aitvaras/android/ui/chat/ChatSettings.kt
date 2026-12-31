@@ -528,7 +528,7 @@ internal fun SettingsBody(settings: RunSettings) {
     val offered = settings.agents
     val cloud = if (offered != null) offered - ChatAgent.PI else if (restricted || LocalModels.only(settings.device?.details) && settings.agent == ChatAgent.PI) emptyList() else listOf(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX)
     val agents = cloud + listOfNotNull(ChatAgent.PI.takeIf { offered?.contains(it) ?: (browsing || LocalModels.runOn(settings.device)) })
-    val tiles = settings.accounts.tiles && !settings.onlyAgent && !restricted
+    val tiles = settings.accounts.tiles && !restricted
     if (tiles) {
         // Several accounts, or a chat that runs: each says what switching to it does.
         OptionList(settings.accounts.options(agents), if (browsing) ChatAgent.PI.id else settings.accounts.chosen) { id ->
