@@ -431,20 +431,3 @@ jobs:
         with:
           name: mac-app-build-log
           path: apps/macos/.build-xcode/build.log
-
-  # Checked nothing since the first Swift app was removed. The rules for `main`
-  # still require both names, and a required check that never reports blocks
-  # every PR. Delete both once the rules no longer list them (#465).
-  package:
-    name: Package tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: echo "Nothing to test here; see Core (Rust), Mac app and Android app."
-
-  app:
-    name: App build
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: echo "Nothing to build here; see Mac app and Android app."
