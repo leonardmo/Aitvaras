@@ -79,14 +79,13 @@ async fn peer(net: &MemoryNetwork, n: u64, role: DeviceRole) -> Peer {
     let (mesh, mut all) = net.join_identity(key);
     let wire = Arc::new(Wire::default());
     let (forward, inbox) = tokio::sync::mpsc::channel(32);
-    let (again, seen) = (mesh.clone(), wire.clone());
+    let seen = wire.clone();
     tokio::spawn(async move {
         while let Some(incoming) = all.recv().await {
             seen.seen.lock().unwrap().push(incoming.body.clone());
             let command = String::from_utf8_lossy(&incoming.body).contains(r#""type":"command""#);
             if command && seen.deaf.load(Ordering::SeqCst) {
                 // Held until the asking side gives up.
-                let _ = &again;
                 drop(incoming);
                 continue;
             }

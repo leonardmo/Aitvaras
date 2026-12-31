@@ -40,8 +40,8 @@ const FRAME: Duration = Duration::from_millis(50);
 const FIRST: usize = 1024 * 1024;
 /// How much one message has of it. A line takes far less.
 const PIECE: usize = 256 * 1024;
-/// Commands per message; one is at most 64 KB long.
-const ROWS: usize = 8;
+/// Commands per message; one is at most 64 KB long, and twice that as JSON.
+const ROWS: usize = 4;
 /// What may wait to be typed.
 const TYPED: usize = 256;
 /// Typed at once.
@@ -666,5 +666,79 @@ impl RemoteDevice {
             .subscribe(self.device(), spec, None, move |patches| {
                 listener.on_patches(patches)
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::output::{TerminalSpan, TerminalStyle};
+
+    fn line(text: String) -> TerminalLine {
+        TerminalLine {
+            spans: vec![TerminalSpan {
+                text,
+                style: TerminalStyle::default(),
+            }],
+            wrapped: false,
+        }
+    }
+
+    fn reset(lines: Vec<TerminalLine>) -> TerminalPatch {
+        TerminalPatch::Reset {
+            first: 7,
+            lines,
+            cursor: None,
+            takes_paste: true,
+        }
+    }
+
+    /// The lines a panel has after `messages`, and the number of the first.
+    fn mirror(messages: &[Vec<TerminalPatch>]) -> (u64, Vec<TerminalLine>) {
+        let (mut start, mut all) = (0, Vec::new());
+        for patch in messages.iter().flatten() {
+            match patch {
+                TerminalPatch::Reset { first, lines, .. } => {
+                    (start, all) = (*first, lines.clone());
+                }
+                TerminalPatch::Lines { from, lines } => {
+                    all.truncate(usize::try_from(from - start).unwrap());
+                    all.extend(lines.iter().cloned());
+                }
+                _ => {}
+            }
+        }
+        (start, all)
+    }
+
+    #[test]
+    fn output_in_pieces_is_the_same_output_and_every_piece_fits() {
+        let lines: Vec<_> = (0..900)
+            .map(|n| line(format!("{n} {}", "\"".repeat(400))))
+            .collect();
+        let messages = pieces(vec![reset(lines.clone())]).unwrap();
+        assert!(messages.len() > 2);
+        for message in &messages {
+            let size = serde_json::to_vec(message).unwrap().len();
+            assert!(size < PIECE + 1024, "{size}");
+        }
+        assert_eq!(mirror(&messages), (7, lines));
+        assert_eq!(pieces(Vec::new()), Some(Vec::new()));
+    }
+
+    #[test]
+    fn of_too_much_output_the_end_is_kept() {
+        let lines: Vec<_> = (0..3_000)
+            .map(|n| line(format!("{n} {:500}", "")))
+            .collect();
+        assert_eq!(pieces(vec![reset(lines.clone())]), None);
+        let messages = pieces(cut(vec![reset(lines.clone())])).unwrap();
+        let (first, kept) = mirror(&messages);
+        assert_eq!(kept.last(), lines.last());
+        assert!(kept.len() > 1_000, "{}", kept.len());
+        assert_eq!(first, 7 + (lines.len() - kept.len()) as u64);
+        // One line that is too long alone leaves none, and no panic.
+        let long = cut(vec![reset(vec![line("x".repeat(FIRST + 1))])]);
+        assert_eq!(mirror(&pieces(long).unwrap()), (8, Vec::new()));
     }
 }
