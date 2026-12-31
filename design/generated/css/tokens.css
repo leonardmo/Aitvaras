@@ -248,6 +248,7 @@
   --color-risk-text: #A0260F;
   --color-working-wash: 0.2;
   --color-backdrop-opacity: 0.55;
+  --color-terminal-dim: 0.7;
 }
 
 [data-theme="dark"] {
@@ -315,6 +316,7 @@
   --color-risk-text: #FFC0AE;
   --color-working-wash: 0.3;
   --color-backdrop-opacity: 0.42;
+  --color-terminal-dim: 0.7;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -383,5 +385,6 @@
     --color-risk-text: #FFC0AE;
     --color-working-wash: 0.3;
     --color-backdrop-opacity: 0.42;
+    --color-terminal-dim: 0.7;
   }
 }

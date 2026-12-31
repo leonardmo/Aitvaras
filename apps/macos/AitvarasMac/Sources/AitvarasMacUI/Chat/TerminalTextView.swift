@@ -93,7 +93,8 @@ final class TerminalTextView: NSTextView {
     override func insertText(_ string: Any, replacementRange: NSRange) {
         composing = ""
         guard takesKeys, let text = Self.string(string), !text.isEmpty else { return }
-        give(.text(text: text))
+        // Lines that an input method or another tool puts in at once are a paste. Only a line end of its own is Return.
+        if text.count > 1, text.contains(where: \.isNewline) { put(text) } else { give(.text(text: text)) }
     }
 
     /// Key bindings that edit text mean nothing here.
@@ -135,7 +136,12 @@ final class TerminalTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
-        guard takesKeys, let output, let text = pasteboard.string(forType: .string), !text.isEmpty else { return }
+        guard takesKeys, let text = pasteboard.string(forType: .string), !text.isEmpty else { return }
+        put(text)
+    }
+
+    private func put(_ text: String) {
+        guard let output else { return }
         if output.takesPaste { return give(.paste(text: text)) }
         // One line stays unsent until the user presses Return.
         let line = text.trimmingCharacters(in: .newlines)

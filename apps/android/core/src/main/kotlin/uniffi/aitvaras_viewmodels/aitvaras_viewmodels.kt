@@ -20721,6 +20721,50 @@ public object FfiConverterTypeCommandState : FfiConverterRustBuffer<CommandState
 
 
 
+/**
+ * What a press on Stop did.
+ */
+
+enum class CommandStop {
+    
+    /**
+     * The command was asked to end.
+     */
+    ASKED,
+    /**
+     * Its device can't be reached. It gets the Stop as soon as it can,
+     * while this app runs.
+     */
+    WAITS;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCommandStop: FfiConverterRustBuffer<CommandStop> {
+    override fun read(buf: ByteBuffer) = try {
+        CommandStop.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: CommandStop) = 4UL
+
+    override fun write(value: CommandStop, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 
 
 /**
@@ -26394,6 +26438,9 @@ public object FfiConverterTypeTerminalColor : FfiConverterRustBuffer<TerminalCol
 
 
 
+/**
+ * Serialized only on its way to the device that runs the command (D43).
+ */
 sealed class TerminalInput {
     
     data class Text(

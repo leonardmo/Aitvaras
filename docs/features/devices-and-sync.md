@@ -351,7 +351,8 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
 ## Chats across devices
 
 - **The owner runs the chat.** Every other device subscribes to its view
-  models remotely, with the same UI as a local chat.
+  models remotely, with the same UI as a local chat. The user can also run a
+  command suggested there ([chat.md](chat.md), "Running a suggested command").
 - **Mirrors.** Read-only transcripts are kept per the project's mirror
   setting (default: all devices). An offline owner's chats stay readable
   everywhere.

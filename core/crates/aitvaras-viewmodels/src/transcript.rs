@@ -782,6 +782,8 @@ pub(crate) struct TranscriptScreen {
     /// Shown on this device, so attachments carry their path here; not for
     /// a screen served to another device, where the path means nothing.
     pub(crate) local: bool,
+    /// The user can run suggested commands from this screen (D39).
+    pub(crate) runs: bool,
     pub(crate) service: Arc<ChatService>,
     pub(crate) listener: Arc<dyn TranscriptListener>,
     pub(crate) metrics: Arc<Metrics>,
@@ -808,6 +810,8 @@ struct Context<'a> {
     mirror: bool,
     /// The chat's files are on this device.
     files_here: bool,
+    /// The user can run the commands the agent suggests.
+    runs: bool,
     conn: &'a Connection,
     /// The chat's ID, as memory changes name it.
     chat: String,
@@ -950,9 +954,8 @@ impl Context<'_> {
                         _ => text,
                     },
                 );
-                // A command runs where the chat is, for now only from the
-                // app there (D39).
-                if self.files_here {
+                // A command runs where the chat is (D39), never from a copy.
+                if self.runs {
                     answer.offer_commands();
                 }
                 TranscriptItem::Assistant {
@@ -1336,6 +1339,7 @@ pub(crate) fn waiting_rows(
         conn,
         mirror: false,
         files_here: false,
+        runs: false,
         chat: chat.to_string(),
         live: &live,
         placed: &BTreeMap::new(),
@@ -1600,6 +1604,7 @@ impl Screen for TranscriptScreen {
                 conn,
                 mirror: self.mirror,
                 files_here,
+                runs: self.runs && !self.mirror,
                 chat: chat.to_string(),
                 live: &live,
                 placed: &placed,

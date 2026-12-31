@@ -19782,6 +19782,82 @@ public func FfiConverterTypeCommandState_lift(_ buf: RustBuffer) throws -> Comma
 
 
 /**
+ * What a press on Stop did.
+ */
+
+public enum CommandStop: Equatable, Hashable {
+    
+    /**
+     * The command was asked to end.
+     */
+    case asked
+    /**
+     * Its device can't be reached. It gets the Stop as soon as it can,
+     * while this app runs.
+     */
+    case waits
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CommandStop: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCommandStop: FfiConverterRustBuffer {
+    typealias SwiftType = CommandStop
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CommandStop {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .asked
+        
+        case 2: return .waits
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CommandStop, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .asked:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .waits:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCommandStop_lift(_ buf: RustBuffer) throws -> CommandStop {
+    return try FfiConverterTypeCommandStop.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCommandStop_lower(_ value: CommandStop) -> RustBuffer {
+    return FfiConverterTypeCommandStop.lower(value)
+}
+
+
+
+/**
  * Errors an app sees. Each carries a message fit to show.
  */
 public 
@@ -26130,6 +26206,9 @@ public func FfiConverterTypeTerminalColor_lift(_ buf: RustBuffer) throws -> Term
 
 
 
+/**
+ * Serialized only on its way to the device that runs the command (D43).
+ */
 
 public enum TerminalInput: Equatable, Hashable {
     

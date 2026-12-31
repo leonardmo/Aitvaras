@@ -1,14 +1,17 @@
 //! The user runs a command an agent suggested, on this device (D39).
 //!
-//! Only the app on this device calls this. Nothing here is a tool, an
-//! action another device can ask for, or part of a served screen.
+//! Only a click calls this: in the app on this device, or in the app of a
+//! device that may use this one (D43, `crate::remote::commands`). Nothing
+//! here is a tool.
 
 use std::sync::Arc;
 
 use aitvaras_agents::transcript::Row;
 use aitvaras_commands::Place;
+use aitvaras_mesh::DeviceId;
 use aitvaras_sandbox::terminal::Size;
 use aitvaras_store::chats;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{Core, CoreError, chat_id};
@@ -19,8 +22,9 @@ use crate::markdown::Markdown;
 use crate::subscription::Subscription;
 
 /// One click on Run.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
 pub struct RunCommand {
     pub chat: String,
     /// The answer the command is in.
@@ -36,8 +40,9 @@ pub struct RunCommand {
     pub rows: u16,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase", tag = "kind")]
 pub enum CommandStart {
     /// It runs, as `run`; maybe since an earlier click.
     Runs { run: String },
@@ -49,13 +54,37 @@ pub enum CommandStart {
     },
 }
 
+/// What a press on Stop did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum CommandStop {
+    /// The command was asked to end.
+    Asked,
+    /// Its device can't be reached. It gets the Stop as soon as it can,
+    /// while this app runs.
+    Waits,
+}
+
 pub(crate) const STILL_RUNS: &str = "A command still runs in this chat's terminal. Stop it first.";
 
 impl Core {
+    pub(crate) fn commands(&self) -> &Arc<crate::commands::runs::Runs> {
+        &self.commands
+    }
+
     /// Starts a suggested command in the chat's folder, as the user. The
     /// stored answer decides what can run: `command` has to be one of its
     /// commands, character for character.
     pub async fn run_command(&self, click: RunCommand) -> Result<CommandStart, CoreError> {
+        self.run_command_for(click, None).await
+    }
+
+    /// `by`: the user's other device the click was on.
+    pub(crate) async fn run_command_for(
+        &self,
+        click: RunCommand,
+        by: Option<DeviceId>,
+    ) -> Result<CommandStart, CoreError> {
         let chat = chat_id(&click.chat)?;
         let id = Uuid::parse_str(&click.click).map_err(|_| CoreError::Invalid {
             message: "That click has no ID.".into(),
@@ -115,6 +144,7 @@ impl Core {
             .commands
             .start(Start {
                 click: id,
+                by,
                 chat,
                 seq,
                 project: record.project,
@@ -143,9 +173,9 @@ impl Core {
     }
 
     /// Asks a running command to end, and ends it by force if it doesn't.
-    pub async fn stop_command(&self, run: &str) -> Result<(), CoreError> {
+    pub async fn stop_command(&self, run: &str) -> Result<CommandStop, CoreError> {
         self.commands.stop(run_id(run)?);
-        Ok(())
+        Ok(CommandStop::Asked)
     }
 
     /// Forgets a command that ended, with its output: its panel closed.
@@ -161,7 +191,7 @@ impl Core {
     }
 
     /// Types into a running command. It reaches the command and nothing
-    /// else: no log, no database, no other device.
+    /// else: no log, no database.
     pub fn type_into_command(&self, run: &str, input: TerminalInput) -> Result<(), CoreError> {
         self.commands.write(run_id(run)?, &input)
     }
@@ -201,15 +231,15 @@ impl Core {
     }
 }
 
-fn run_id(run: &str) -> Result<Uuid, CoreError> {
+pub(crate) fn run_id(run: &str) -> Result<Uuid, CoreError> {
     Uuid::parse_str(run).map_err(|_| CoreError::not_found("command"))
 }
 
 /// What a program can work with, whatever the panel says.
-fn size(columns: u16, rows: u16) -> Size {
+pub(crate) fn size(columns: u16, rows: u16) -> Size {
     Size {
         columns: columns.clamp(20, 500),
-        rows: rows.clamp(5, 300),
+        rows: rows.clamp(2, 300),
     }
 }
 
@@ -231,6 +261,13 @@ mod tests {
         core: Arc<Core>,
         chat: ChatId,
         dir: tempfile::TempDir,
+    }
+
+    /// A phone held sideways has three rows above its keyboard.
+    #[test]
+    fn a_program_gets_the_rows_there_are() {
+        let rows = |rows| super::size(80, rows).rows;
+        assert_eq!((rows(3), rows(0), rows(9_999)), (3, 2, 300));
     }
 
     async fn open(dir: &tempfile::TempDir) -> Arc<Core> {
@@ -654,6 +691,18 @@ mod tests {
         assert_eq!(s.ended(run).await, State::Stopped);
     }
 
+    /// Deleted from the dialog (D46), without a card.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_chats_command_ends_when_the_dialog_deletes_it() {
+        let s = setup(&["sleep 300"]).await;
+        let run = s.run(1, "sleep 300").await;
+        s.core
+            .delete_chat_confirmed(&s.chat.to_string(), false)
+            .await
+            .unwrap();
+        assert_eq!(s.ended(run).await, State::Stopped);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn eight_run_at_once() {
         let blocks: Vec<String> = (0..9).map(|n| format!("sleep 30{n}")).collect();
@@ -703,7 +752,8 @@ mod tests {
         let (chat, window) = (s.chat.to_string(), crate::WindowRequest::Tail { rows: 50 });
         let listener = Arc::new(Rows(sender));
         let _screen = if served {
-            s.core.subscribe_served_transcript(&chat, window, listener)
+            s.core
+                .subscribe_served_transcript(&chat, false, window, listener)
         } else {
             s.core.subscribe_transcript(&chat, window, listener)
         }

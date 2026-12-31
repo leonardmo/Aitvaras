@@ -91,7 +91,8 @@ struct SidebarView: View {
             openCommand: { chat in
                 appearance.endPeek()
                 session.select(chat.selection)
-                session.commands.running(in: chat.chat.id).map(session.commands.open)
+                guard let commands = session.commands(of: chat) else { return }
+                commands.running(in: chat.chat.id).map(commands.open)
             },
             search: { appearance.endPeek(); session.search.presented = true },
             openNotice: { appearance.endPeek(); openNotice($0) })
@@ -147,16 +148,17 @@ struct SidebarView: View {
 
     private func marks(_ placed: PlacedChat) -> RowMarks {
         let draft = session.drafts.chats.contains(placed.chat.id)
+        let command = session.commands(of: placed)?.running(in: placed.chat.id)
+            .map { CommandPanel<EmptyView>.oneLine($0.command) }
         if let mirror = placed.mirror {
             return RowMarks(
                 device: session.ownerName(of: mirror), copy: true, reach: session.reach(owner: mirror.owner),
-                row: session.device(mirror.owner)?.row, draft: draft)
+                row: session.device(mirror.owner)?.row, draft: draft, command: command)
         }
         guard let device = placed.place.deviceId.flatMap({ session.device($0) }) else {
-            return RowMarks(
-                draft: draft, command: session.commands.running(in: placed.chat.id).map { CommandPanel<EmptyView>.oneLine($0.command) })
+            return RowMarks(draft: draft, command: command)
         }
-        return RowMarks(device: device.name, reach: device.reach, row: device.row, draft: draft)
+        return RowMarks(device: device.name, reach: device.reach, row: device.row, draft: draft, command: command)
     }
 
 }

@@ -348,6 +348,7 @@ fn remote_messages_as_json() {
             sub: 1,
             screen: ScreenSpec::Transcript {
                 conversations: false,
+                commands: false,
                 handed: false,
                 chat: "c".into(),
                 window: WindowRequest::Tail { rows: 50 },

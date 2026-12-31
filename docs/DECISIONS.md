@@ -1797,6 +1797,44 @@ access. A card should be rare, worth denying and understandable. So the user app
 - Changing it is security-relevant (AGENTS.md).
   → [features/areas.md](features/areas.md)
 
+### D43: Suggested commands run on the device that has the chat ✅
+D39 holds for every chat, also from another device: the Mac and the phone run a
+suggested command of a chat on a Mac or on the server (#692).
+- **The device with the chat runs it,** in the chat's folder there, with the
+  rights of the user Aitvaras runs as there. The button and the terminal name
+  that device. The command, its output and its end stay there; the other device
+  only shows them.
+- **It trusts no click.** It looks the command up in its own stored answer, and
+  decides itself whether the whole command has to show first, exactly as for a
+  click of its own.
+- **Only a device with a screen that may use it (D35)** can run, see, type into
+  or stop commands there. A server never can: nobody clicks there.
+- **Every such device sees them and can stop them,** so a command started on the
+  phone goes on on the Mac.
+- **When the permission is taken back or the device is removed,** the commands it
+  started end at once.
+- **When the connection is lost, the command goes on.** Phones lose it all the
+  time, and an upgrade that is killed halfway does more harm than one that
+  finishes. It stays in the chat list with Stop. A Stop pressed meanwhile is
+  delivered as soon as the device answers, as long as the app runs. Keys typed
+  meanwhile are dropped, never delivered late: another question may be on the
+  screen by then.
+- **A click runs once,** also when it is sent again or its answer got lost. So do
+  keys.
+- **Logged (D14)** on the device that runs it, with the device the click came
+  from. Never the output, and never what was typed.
+- **On a server only these commands can gain rights (`sudo`) directly.** The
+  systemd unit no longer sets `NoNewPrivileges`, which would stop them too.
+  `aitvarasd` sets it by itself at its start, for all but the one thread that
+  starts them, so for agents and MCP servers as well. For sandboxed agents (D31)
+  that is a wall. It is none against an agent with Full access: it acts as the
+  user, and can have something outside of `aitvarasd` run for it.
+- **What it runs in:** the user's own shell, or bash on a server whose service has
+  none set. New files get a login's usual rights (umask 022), not the service's
+  own strict ones.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/chat.md](features/chat.md), "Running a suggested command"
+
 ### D46: The user's answer in a dialog stands for the card ✅
 Deleting a chat showed a card on Activity after the user had already chosen
 Delete: they left what they were doing to answer their own click.

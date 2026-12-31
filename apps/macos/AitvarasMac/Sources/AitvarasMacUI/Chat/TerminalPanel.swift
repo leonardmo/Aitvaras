@@ -29,6 +29,20 @@ struct TerminalHead: Equatable {
             foot: .confirm)
     }
 
+    /// The device can't be reached; Stop is kept for it.
+    static func away(_ device: String) -> TerminalHead {
+        TerminalHead(
+            mark: .symbol("wifi.slash"), title: "\(device) can't be reached. What runs there goes on.",
+            foot: .stop(enabled: true))
+    }
+
+    static func waits(for device: String) -> TerminalHead {
+        TerminalHead(mark: .symbol("wifi.slash"), title: "Stops as soon as \(device) answers", foot: .stop(enabled: false))
+    }
+
+    /// Nothing but Stop can be kept for a device that doesn't answer.
+    var isAway: Bool { mark == .symbol("wifi.slash") }
+
     static func failed(_ reason: String) -> TerminalHead {
         TerminalHead(mark: .dot(.failed), title: reason, foot: .again)
     }
@@ -70,11 +84,11 @@ struct TerminalPanel: View {
         switch commands.panels[chat] {
         case .asks(let suggested, let warnings, let folder):
             CommandPanel(
-                head: .asks(risky: !warnings.isEmpty), command: suggested.command, folder: folder, warnings: warnings,
+                head: .asks(risky: !warnings.isEmpty), command: suggested.command, device: commands.device, folder: folder, warnings: warnings,
                 close: close, run: { commands.confirm(in: chat) }) { EmptyView() }
         case .failed(let suggested, let reason):
             CommandPanel(
-                head: .failed(reason), command: suggested.command, close: close,
+                head: .failed(reason), command: suggested.command, device: commands.device, close: close,
                 again: { commands.runAgain(in: chat) }) { EmptyView() }
         case .run(let id):
             // The row may come a moment after the start.
@@ -101,7 +115,7 @@ private struct RunPanel: View {
 
     var body: some View {
         CommandPanel(
-            head: TerminalHead(row.state), command: row.command, folder: row.folder,
+            head: commands.head(row), command: row.command, device: commands.device, folder: row.folder,
             time: .init(started: row.startedMs, ended: row.endedMs), others: commands.rows(of: row.chat),
             shown: row.id, sent: output?.sent == true, close: close,
             stop: { commands.stop(row) },
@@ -111,7 +125,7 @@ private struct RunPanel: View {
         ) {
             if let output {
                 TerminalView(
-                    output: output, label: "Output of \(row.command)", takesKeys: row.running,
+                    output: output, label: "Output of \(row.command)", takesKeys: row.running && commands.reachable,
                     takesFocus: { commands.takeFocus(row.id) },
                     send: { commands.type($0, into: row.id) },
                     resized: { commands.resize(row.id, columns: $0, rows: $1) },
@@ -141,6 +155,8 @@ struct CommandPanel<Output: View>: View {
 
     let head: TerminalHead
     let command: String
+    /// The paired device it runs on; none on this Mac.
+    var device: String?
     var folder: String?
     var warnings: [String] = []
     var time: Time?
@@ -194,7 +210,8 @@ struct CommandPanel<Output: View>: View {
 
     private var place: String {
         let folder = folder.map { ", in the folder \($0)" } ?? ""
-        return "On this Mac\(folder). As you, outside the sandbox."
+        guard let device else { return "On this Mac\(folder). As you, outside the sandbox." }
+        return "On \(device)\(folder). With your rights there, outside the sandbox."
     }
 
     private var title: some View {
@@ -295,7 +312,7 @@ struct CommandPanel<Output: View>: View {
                     .buttonStyle(.aitvaras(.primary))
                     .focusable(false)
             case .stop(let enabled):
-                sendButton(.plain)
+                if !head.isAway { sendButton(.plain) }
                 Button("Stop", action: stop).buttonStyle(.aitvaras(.secondary)).disabled(!enabled)
             case .again:
                 againButton
@@ -342,15 +359,15 @@ struct WarningStrip: View {
 /// The chat with its terminal at the right: beside it, or over it where
 /// both don't fit.
 struct WithTerminal<Content: View>: View {
-    let commands: Commands
-    /// The open chat, when it runs on this Mac.
+    /// Those of the device the open chat runs on.
+    let commands: Commands?
     let chat: String?
     var appearance: Appearance = .shared
     @ViewBuilder let content: Content
     @State private var width: CGFloat = 0
     @State private var dragStart: CGFloat?
 
-    private var shown: Bool { chat.map { commands.panels[$0] != nil } ?? false }
+    private var shown: Bool { chat.map { commands?.panels[$0] != nil } ?? false }
 
     /// How wide the panel is, and whether it lies over the chat.
     static func place(width: CGFloat, wanted: CGFloat) -> (panel: CGFloat, over: Bool) {
@@ -362,7 +379,7 @@ struct WithTerminal<Content: View>: View {
         let place = Self.place(width: width, wanted: appearance.terminalWidth)
         ZStack(alignment: .trailing) {
             content.padding(.trailing, shown && !place.over ? place.panel : 0)
-            if shown, let chat {
+            if shown, let commands, let chat {
                 TerminalPanel(commands: commands, chat: chat)
                     .id(chat)
                     .frame(width: place.panel)

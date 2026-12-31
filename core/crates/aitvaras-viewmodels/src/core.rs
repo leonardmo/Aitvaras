@@ -3863,18 +3863,20 @@ async move {
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
-        self.transcript(chat, false, true, window, listener)
+        self.transcript(chat, (false, true, true), window, listener)
     }
 
     /// The transcript served to another device (`ScreenHost`): the same
-    /// screen, without this device's file paths.
+    /// screen, without this device's file paths. `runs`: that device can run
+    /// suggested commands here (D43).
     pub(crate) fn subscribe_served_transcript(
         &self,
         chat: &str,
+        runs: bool,
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
-        self.transcript(chat, false, false, window, listener)
+        self.transcript(chat, (false, false, runs), window, listener)
     }
 
     /// The transcript of another device's chat as mirrored here:
@@ -3885,7 +3887,7 @@ async move {
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
-        self.transcript(chat, true, true, window, listener)
+        self.transcript(chat, (true, true, false), window, listener)
     }
 
     /// Other devices' chats mirrored here.
@@ -4014,8 +4016,7 @@ async move {
     fn transcript(
         &self,
         chat: &str,
-        mirror: bool,
-        local: bool,
+        (mirror, local, runs): (bool, bool, bool),
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
@@ -4027,6 +4028,7 @@ async move {
                 chat,
                 mirror,
                 local,
+                runs,
                 service: self.chats.clone(),
                 listener,
                 metrics: self.metrics.clone(),
@@ -5575,9 +5577,9 @@ pub(crate) fn facts_line(name: &str, folder: &std::path::Path, others: &[String]
 #[derive(Clone)]
 pub struct RemoteDevice {
     core: std::sync::Weak<Core>,
-    client: Arc<RemoteClient>,
+    pub(crate) client: Arc<RemoteClient>,
     device: DeviceId,
-    runtime: Handle,
+    pub(crate) runtime: Handle,
 }
 
 impl fmt::Debug for RemoteDevice {
@@ -5781,6 +5783,7 @@ impl RemoteDevice {
         let (sender, request) = watch::channel(window);
         let spec = ScreenSpec::Transcript {
             conversations: true,
+            commands: true,
             handed: true,
             chat: chat.to_owned(),
             window,

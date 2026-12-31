@@ -5,11 +5,13 @@
 //! - [`host`]: serving this device's screens and actions to paired ones.
 //! - [`client`]: subscribing to another device's screens, acting there,
 //!   syncing, and relaying a sign-in's browser callback.
+//! - [`commands`]: commands the user runs from a chat on another device.
 //! - [`join`]: letting a new device in.
 //! - [`devices`]: the Devices screens.
 
 pub(crate) mod attachments;
 pub mod client;
+pub(crate) mod commands;
 pub mod devices;
 pub mod group;
 pub mod host;
