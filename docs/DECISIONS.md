@@ -1685,6 +1685,9 @@ the project's remote (D31, "Git that needs more than the sandbox").
 - **These ask in every mode:** another repository, also one allowed for reading; a
   text that may give a bot an order, such as `/merge`; a push that changes what
   GitHub Actions runs; a push to a branch whose protection Aitvaras can't check.
+  This covers only Aitvaras's own GitHub tools. A `gh` or `git push` that an agent
+  runs itself is a command like any other (D14, D30): inside the sandbox it finds no
+  login, and in Full access, where there is no sandbox, it asks nothing.
 - **A chat whose task an agent wrote asks below Full access,** since that task has
   none of the user's words for the reviewer to go by (D19).
 - **Left out:** approving, requesting changes, merging, closing, deleting, releases,
