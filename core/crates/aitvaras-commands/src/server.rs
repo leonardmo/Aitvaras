@@ -1096,19 +1096,23 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
         "bypass",
     ];
     let has_word = |arg: &str| {
-        let arg = arg.to_lowercase();
-        words.iter().any(|word| {
-            arg.match_indices(word).any(|(at, _)| {
-                // Only whole: `proxy_password` is one again.
-                !others.iter().any(|other| {
-                    arg.match_indices(other).any(|(start, _)| {
-                        let end = start + other.len();
-                        (start..end).contains(&at)
-                            && !arg[end..].starts_with(|c: char| c.is_alphanumeric())
-                    })
-                })
-            })
-        })
+        let mut arg = arg.to_lowercase();
+        for other in others {
+            // Only whole: `proxy_password` is one again.
+            let mut left = String::with_capacity(arg.len());
+            let mut from = 0;
+            for (at, _) in arg.match_indices(other) {
+                let end = at + other.len();
+                if !arg[end..].starts_with(|c: char| c.is_alphanumeric()) {
+                    left.push_str(&arg[from..at]);
+                    left.push(' ');
+                    from = end;
+                }
+            }
+            left.push_str(&arg[from..]);
+            arg = left;
+        }
+        words.iter().any(|word| arg.contains(word))
     };
     let recursive = name == "rg"
         || searches
@@ -1630,6 +1634,13 @@ fn runs_rest(name: &str, args: &[&str]) -> Option<usize> {
     (at < args.len()).then_some(at)
 }
 
+/// `curl` of `registry.example.org/curlimages/curl:8.11.0@sha256:…`.
+fn image_name(image: &str) -> &str {
+    let image = image.split('@').next().unwrap_or_default();
+    let name = image.rsplit('/').next().unwrap_or_default();
+    name.split(':').next().unwrap_or_default()
+}
+
 impl Scan<'_> {
     /// What always asks in `command`, for one that doesn't only look.
     fn on_server(command: &str) -> Vec<ServerRisk> {
@@ -1928,12 +1939,28 @@ impl Scan<'_> {
                 self.command(&args[at..]);
             }
         }
-        if !TAKES_NAMES.contains(&name) && !DATABASES.contains(&name) {
-            let behind = args
-                .iter()
-                .position(|arg| HARD.contains(&words::program(arg)));
-            if let Some(at) = behind {
-                self.command(&args[at..]);
+        // `docker exec app which node` names it, too.
+        let inside = rest.map(|at| words::program(&args[at]));
+        let names = |name: &str| TAKES_NAMES.contains(&name);
+        if names(name) || DATABASES.contains(&name) || docker && inside.is_some_and(names) {
+            return;
+        }
+        let behind = args
+            .iter()
+            .position(|arg| HARD.contains(&words::program(arg)));
+        if let Some(at) = behind {
+            self.command(&args[at..]);
+        }
+        // An image that is the program: `curlimages/curl:8.11.0 -T …`.
+        if docker && has(&["run"]) {
+            for (at, arg) in args.iter().enumerate() {
+                let image = image_name(&arg.text);
+                if at + 1 < args.len() && image != arg.text && HARD.contains(&image) {
+                    let mut words = args[at..].to_vec();
+                    words[0].text = image.to_owned();
+                    self.command(&words);
+                    break;
+                }
             }
         }
     }
@@ -1962,12 +1989,28 @@ impl Scan<'_> {
                 None => return,
             },
         };
+        // Empty, it takes the image's own away.
+        if program.text.is_empty() {
+            return;
+        }
+        // Compose takes a whole command here.
+        if program.text.contains(char::is_whitespace) {
+            self.script(&program.text);
+            return;
+        }
         // From the first `-c` on as well, in case the image was read wrong.
         let script = args[after..].iter().position(|arg| arg.text == "-c");
-        for from in [rest, script.map(|script| after + script)] {
-            let rest = from.map(|from| &args[from..]).unwrap_or_default();
-            let words: Vec<_> = [&program].into_iter().chain(rest).cloned().collect();
+        let starts = [rest, script.map(|script| after + script)];
+        for from in starts.into_iter().flatten() {
+            let words: Vec<_> = [&program]
+                .into_iter()
+                .chain(&args[from..])
+                .cloned()
+                .collect();
             self.command(&words);
+        }
+        if starts == [None, None] && code(words::program(&program), &[]).is_none() {
+            self.command(&[program]);
         }
     }
 
