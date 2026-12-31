@@ -1245,6 +1245,12 @@ fn deadline(message: &AppMessage) -> Duration {
         AppMessage::Action {
             action: Action::SetWebSearch { .. },
         } => aitvaras_tools::search::SEARCH_WITHIN + CALL_DEADLINE,
+        // It may have to stop the chat first.
+        AppMessage::Action {
+            action: Action::DeleteChat {
+                confirmed: Some(_), ..
+            },
+        } => aitvaras_chat::STOPS_WITHIN + CALL_DEADLINE,
         // A small model answers there, maybe after others.
         AppMessage::Action {
             action: Action::Explain { .. },

@@ -123,6 +123,10 @@ struct PickerRow<Icon: View, Extra: View>: View {
     var detail: String?
     /// Always there, under the title.
     var note: String?
+    /// `nil`: as wide as the row.
+    var noteWidth: CGFloat? = PickerMetrics.width
+    /// A long title goes on in the next line.
+    var titleLines = 1
     var selected = false
     var risk = false
     /// Reached with the arrow keys.
@@ -148,13 +152,15 @@ struct PickerRow<Icon: View, Extra: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title)
                         .foregroundStyle(risk ? AitvarasTokens.Color.Risk.text : AitvarasTokens.Color.Text.primary)
-                        .lineLimit(1)
+                        .lineLimit(titleLines)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: titleLines > 1)
                     if let note {
                         Text(note)
                             .font(.aitvaras(.footnote))
                             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                             .multilineTextAlignment(.leading)
-                            .frame(width: PickerMetrics.width, alignment: .leading)
+                            .frame(width: noteWidth, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -211,6 +217,10 @@ struct PickerOption: Identifiable {
     let detail: String
     /// Always there, under the title.
     var note: String?
+    /// `nil`: as wide as the row.
+    var noteWidth: CGFloat? = PickerMetrics.width
+    /// A long title goes on in the next line.
+    var titleLines = 1
     var selected = false
     var risk = false
     var enabled = true

@@ -22,6 +22,7 @@ pub mod allowed;
 pub mod attachment;
 pub mod capability;
 pub mod conversation;
+pub mod handed;
 mod hosts;
 pub mod id;
 pub mod mcp;

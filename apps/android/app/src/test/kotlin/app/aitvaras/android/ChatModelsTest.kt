@@ -1,5 +1,14 @@
 package app.aitvaras.android
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import uniffi.aitvaras_viewmodels.WorkerState
+import uniffi.aitvaras_viewmodels.WorkerEdit
+import uniffi.aitvaras_viewmodels.WorkerChoice
+import uniffi.aitvaras_viewmodels.WorkerCard
+import app.aitvaras.android.ui.chat.WorkerStart
+import app.aitvaras.android.ui.chat.DecisionCards
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -319,5 +328,38 @@ class ChatModelsTest {
         assertEquals(listOf("200k", "1M", "1.5M", "128k"), listOf(200_000L, 1_000_000L, 1_500_000L, 128_000L).map(ContextSizes::text))
         assertEquals("Default. 200k context. Best at hard work", modelHint(opus, 200_000L))
         assertEquals("", modelHint(haiku, null))
+    }
+
+    /** The card that starts a subchat has the composer's sheet, with a tile per agent and the sizes that are known. */
+    @Test
+    fun aSubchatsCardHasTheComposersTilesAndSizes() {
+        val session = session()
+        session.contextSizes.note("c", 200_000uL, ChatAgent.CLAUDE_CODE, "opus-6")
+        says(details(claude, account("codex", ChatAgent.CODEX, SignInState.SIGNED_OUT)))
+        fun choice(agent: ChatAgent, model: String) = WorkerChoice("mac", "Mac", agent, model, "", worktrees = false, online = true)
+        val card = WorkerCard(
+            "s", "c", "general", "Because", listOf(choice(ChatAgent.CLAUDE_CODE, "opus-6"), choice(ChatAgent.CODEX, "opus-6")),
+            WorkerEdit("Check it", 0u, ChatMode.ASK, false), WorkerState.DRAFT, false,
+        )
+        val decided = mutableListOf<WorkerEdit?>()
+        val live = TranscriptLive(state = ChatState.SEEN, queue = emptyList(), stop = null, nextWakeupMs = null, context = null, workers = listOf(card))
+        session.open(session.devices.single(), "c")
+        phone.remote.transcripts["c"]!!.onPatches(listOf(TranscriptPatch.Reset(emptyList(), 0uL, 0uL, live, null)))
+        var direct by mutableStateOf(false)
+        compose.setContent {
+            AitvarasTheme(dark = false) {
+                if (direct) WorkerStart(card, null, { session.devices.single() }, {}, session.contextSizes) { decided += it }
+                else DecisionCards(session, session.devices.single(), "c", session.chat!!.transcript, emptyList())
+            }
+        }
+        compose.onNodeWithContentDescription("Claude Code, Opus 6").performClick()
+        compose.onNodeWithText("200k context", substring = true).assertExists()
+        // A tile, which has room for the usage too. Its numbers come from the core, which the JVM doesn't have.
+        compose.onNodeWithText("Signed out").assertExists()
+        direct = true
+        compose.onNodeWithContentDescription("Claude Code, Opus 6").performClick()
+        compose.onNodeWithText("Codex").performClick()
+        compose.onNodeWithText("Start").performClick()
+        assertEquals("the tile chooses the agent", 1u, decided.single()!!.choice)
     }
 }

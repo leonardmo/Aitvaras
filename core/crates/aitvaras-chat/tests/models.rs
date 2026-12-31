@@ -890,10 +890,10 @@ async fn a_retired_version_is_replaced_within_its_kind() {
     assert_eq!(remembered(&s), "small", "nobody chose anything");
 }
 
-/// A chat started on a second account follows its kind, but isn't what the
-/// project's next chats start with, like its agent.
+/// A chat started on an added account follows its kind, and the project's
+/// next chats start on that account and kind.
 #[tokio::test]
-async fn a_start_on_a_second_account_leaves_the_projects_model() {
+async fn a_start_on_an_added_account_is_the_projects_choice() {
     use aitvaras_chat::Backend;
     let launcher = launcher();
     *launcher.models.lock().unwrap() =
@@ -920,7 +920,12 @@ async fn a_start_on_a_second_account_leaves_the_projects_model() {
         .await
         .unwrap();
     assert_eq!(followed(&s, other), "big");
-    assert_eq!(remembered(&s), "small");
+    assert_eq!(remembered(&s), "big");
+    let next = s
+        .store
+        .read(|conn| aitvaras_store::settings::new_chat_defaults(conn, ProjectId::GENERAL))
+        .unwrap();
+    assert_eq!(next.agent, "claude@b2");
 }
 
 /// Another agent picked for the chat follows its kind too, and while it

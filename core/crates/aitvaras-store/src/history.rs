@@ -2,14 +2,14 @@
 //! search, ranking and reads use exactly the same allow-listed fields.
 
 use crate::{StoreError, activity, restricted::HIDDEN_TITLE, settings};
-use aitvaras_model::{ChatId, ProjectId, settings::id};
+use aitvaras_model::{ChatId, ProjectId, handed, settings::id};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub(crate) fn ensure(conn: &mut Connection) -> Result<(), StoreError> {
     let ready: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM meta WHERE key='history_index_v2')
+        "SELECT EXISTS(SELECT 1 FROM meta WHERE key='history_index_v3')
          AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name='history_fts')",
         [],
         |r| r.get(0),
@@ -26,7 +26,7 @@ pub(crate) fn ensure(conn: &mut Connection) -> Result<(), StoreError> {
       INSERT OR IGNORE INTO history_dirty SELECT 1,id,0 FROM mirrors;
       INSERT OR IGNORE INTO history_dirty SELECT 0,chat,seq FROM transcript;
       INSERT OR IGNORE INTO history_dirty SELECT 1,chat,seq FROM mirror_rows;
-      INSERT OR REPLACE INTO meta(key,value) VALUES ('history_index_v2',x'01');")?;
+      INSERT OR REPLACE INTO meta(key,value) VALUES ('history_index_v3',x'01');")?;
     refresh(&tx)?;
     tx.commit()?;
     Ok(())
@@ -100,7 +100,15 @@ pub(crate) fn refresh(conn: &Connection) -> Result<(), StoreError> {
 fn project_row(row: &Value) -> Option<(&'static str, String, String)> {
     let text = || row["text"].as_str().map(str::to_owned);
     match row["row"].as_str()? {
-        "user" if row["accepted"] == true => Some(("user", text()?, String::new())),
+        "user" if row["accepted"] == true => {
+            let text = text()?;
+            match handed::read(&text) {
+                // Not the user's words for the agent that reads them (D19).
+                Some(handed) if handed.text.is_empty() => None,
+                Some(handed) => Some(("task", handed.text.to_owned(), String::new())),
+                None => Some(("user", text, String::new())),
+            }
+        }
         "assistant" if row["commentary"] == false => Some(("assistant", text()?, String::new())),
         "tool" if matches!(row["state"].as_str(), Some("succeeded" | "failed")) => {
             let name = row["name"].as_str()?;

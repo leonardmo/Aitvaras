@@ -105,6 +105,16 @@ class NewChatChoiceTest {
         assertEquals("claude", phone.remembered.toMap()["chats.agent"])
     }
 
+    /** The next new chat starts with the account this one used, not with the agent's first one. */
+    @Test
+    fun anAddedAccountIsTheNextChatsToo() {
+        val session = session(listOf(account("claude"), account("claude@b2")), emptyList())
+        session.startNewChat("general")
+        session.on("a").choose(ChatAgent.CLAUDE_CODE, "claude@b2")
+        assertEquals("claude@b2", session.starts("a").account)
+        assertEquals("claude@b2", phone.remembered.toMap()["chats.agent"])
+    }
+
     /** A device where nothing can run a chat offers to add an agent; one with a local model doesn't. */
     @Test
     fun aDeviceWithoutAnAgentTakesNoMessage() {
@@ -147,6 +157,21 @@ class NewChatChoiceTest {
         allows(true)
         session.open(device, "local")
         assertEquals(DockFace.Write(session.chat!!), DockFace.of(session))
+    }
+
+    /** What a subchat runs on is for its own task; a chat's own pick is the project's next one too. */
+    @Test
+    fun aSubchatsModelIsNoChoiceForLater() {
+        val session = session(listOf(account("claude")), emptyList())
+        fun chat(id: String, parent: String?) = ChatSummary(
+            id = id, projectId = "other", title = id, glyph = "chat", archived = false, agentTitle = "", state = ChatState.SEEN, unseen = false, updatedMs = 1uL,
+            mode = ChatMode.ASK, sandboxed = true, continuedFrom = null, continuedAs = emptyList(), worktree = null,
+        ).copy(agent = ChatAgent.CLAUDE_CODE, parent = parent)
+        fun picks(row: ChatSummary) = runBlocking { session.remember(row, ChatAgent.CLAUDE_CODE, "opus", "low", "claude@b2") }
+        picks(chat("sub", "own"))
+        assertEquals(emptyList<Pair<String, String>>(), phone.remembered)
+        picks(chat("own", null))
+        assertEquals(mapOf("chats.agent" to "claude@b2", "chats.model" to "opus", "chats.effort" to "low"), phone.remembered.toMap())
     }
 
     @Test

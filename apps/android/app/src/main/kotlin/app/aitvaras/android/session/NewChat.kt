@@ -382,7 +382,7 @@ class NewChat(
                 // What a subchat runs on is for its own task.
                 if (parent != null) return@act
                 // No time limit is for this chat alone.
-                if (asChosen) session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode.takeIf { !open })
+                if (asChosen) session.remember(chosen.project, chosen.agent, chosen.model, chosen.effort, chosen.mode.takeIf { !open }, account)
                 if (open && chosen.agent != ChatAgent.PI) session.forgetFullAccess(chosen.project)
             } finally {
                 sent.starting = false

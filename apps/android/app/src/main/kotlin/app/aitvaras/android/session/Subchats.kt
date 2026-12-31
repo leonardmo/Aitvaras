@@ -13,11 +13,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import uniffi.aitvaras_ffi.ScreenSubscription
 import uniffi.aitvaras_viewmodels.SubchatsListener
+import app.aitvaras.android.ui.chat.title
+import uniffi.aitvaras_viewmodels.AgentAccount
 import uniffi.aitvaras_viewmodels.ApprovalCardView
+import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.ModelServerRow
 import uniffi.aitvaras_viewmodels.ProposalView
+import uniffi.aitvaras_viewmodels.SignInState
 import uniffi.aitvaras_viewmodels.SubchatRow
 import uniffi.aitvaras_viewmodels.SubchatsPatch
 import uniffi.aitvaras_viewmodels.TranscriptRow
@@ -189,11 +195,11 @@ class StartPicks(private val choices: List<WorkerChoice>) {
     /** The first choice of each device. */
     val devices get() = choices.indices.distinctBy { choices[it].device }
 
-    /** The first choice of each agent and model there. */
-    fun models(device: String) = choices.indices.filter { choices[it].device == device }.distinctBy { choices[it].agent to choices[it].model }
-
-    fun efforts(like: WorkerChoice) =
-        choices.indices.filter { choices[it].device == like.device && choices[it].agent == like.agent && choices[it].model == like.model }.distinctBy { choices[it].effort }
+    /** What the sheet chose, with its effort where that is offered; an agent alone starts on [model] null. */
+    fun index(device: String, agent: ChatAgent, model: String?, effort: String): Int? {
+        val there = choices.indices.filter { choices[it].device == device && choices[it].agent == agent && (model == null || choices[it].model == model) }
+        return there.firstOrNull { choices[it].effort == effort } ?: there.firstOrNull()
+    }
 
     /** The same on another device as far as it has it: the model with its effort, else the model, else the agent. */
     fun move(from: Int, device: String): Int {
@@ -202,6 +208,36 @@ class StartPicks(private val choices: List<WorkerChoice>) {
         return there.firstOrNull { choices[it].agent == old.agent && choices[it].model == old.model && choices[it].effort == old.effort }
             ?: there.firstOrNull { choices[it].agent == old.agent && choices[it].model == old.model }
             ?: there.firstOrNull { choices[it].agent == old.agent } ?: there.firstOrNull() ?: from
+    }
+}
+
+/**
+ * The composer's sheet for a subchat that waits for Start: what its device says about its agents, cut down to what the
+ * core offers for this one (transcript-and-cards.md, "Subchats").
+ */
+class StartOffer(val agents: List<ChatAgent>, val accounts: List<AgentAccount>, val servers: List<ModelServerRow>?) {
+    companion object {
+        /** [choices] are one device's. A model it didn't tell this phone about goes by its id. */
+        fun of(choices: List<WorkerChoice>, accounts: List<AgentAccount>, servers: List<ModelServerRow>?, listed: (ChatAgent) -> List<ChatModel> = { emptyList() }): StartOffer {
+            val agents = choices.map { it.agent }.distinct().sortedBy { it.ordinal }
+            return StartOffer(
+                agents,
+                (agents - ChatAgent.PI).map { agent ->
+                    // It runs on the agent's first account.
+                    val account = accounts.firstOrNull { it.agent == agent }
+                    val models = models(account?.models ?: listed(agent), choices.filter { it.agent == agent })
+                    account?.copy(models = models) ?: AgentAccount(agent.id, agent, agent.title, "", SignInState.UNKNOWN, null, null, models, null)
+                },
+                servers?.map { server -> server.copy(models = server.models.filter { model -> choices.any { it.agent == ChatAgent.PI && it.model == model.choice } }) }?.filter { it.models.isNotEmpty() },
+            )
+        }
+
+        private fun models(known: List<ChatModel>, choices: List<WorkerChoice>): List<ChatModel> {
+            fun efforts(model: String) = choices.filter { it.model == model && it.effort.isNotEmpty() }.map { it.effort }.distinct()
+            val offered = known.filter { model -> choices.any { it.model == model.id } }.map { model -> model.copy(efforts = model.efforts.filter { it in efforts(model.id) }) }
+            val rest = choices.map { it.model }.distinct().filter { id -> id.isNotEmpty() && offered.none { it.id == id } }
+            return offered + rest.map { ChatModel(it, it, "", efforts(it), null, isDefault = false, more = false) }
+        }
     }
 }
 

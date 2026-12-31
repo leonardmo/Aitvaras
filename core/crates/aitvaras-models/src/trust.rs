@@ -64,7 +64,7 @@ impl Trust {
 
     /// Whether a model of a server of this kind counts as local.
     pub fn is_local(self, kind: ServerKind, model: &Model) -> bool {
-        if model.remote || named_cloud(&model.id) {
+        if model.elsewhere() {
             return false;
         }
         match self {
@@ -94,11 +94,17 @@ pub enum Coding {
     TooSmall,
     /// It can't call tools.
     NoTools,
-    /// The server doesn't say how much context it has.
+    /// The server doesn't say how much context it has. It may once the model
+    /// is loaded, unless it runs elsewhere.
     Unknown,
 }
 
 impl Model {
+    /// Its server runs it somewhere else, as far as that can be told.
+    pub fn elsewhere(&self) -> bool {
+        self.remote || named_cloud(&self.id)
+    }
+
     pub fn coding(&self) -> Coding {
         if self.tools == Some(false) {
             return Coding::NoTools;
@@ -126,6 +132,7 @@ mod tests {
             tools: None,
             running: None,
             remote: false,
+            silent: false,
         }
     }
 

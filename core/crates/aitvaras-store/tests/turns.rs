@@ -5,7 +5,7 @@
 
 mod common;
 
-use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_model::{ChatId, ProjectId, handed};
 use aitvaras_store::chats::{self, COMMAND_OUTPUT, NewChat};
 use aitvaras_store::turns::{self, AttemptKind, TriggerKind};
 use aitvaras_store::{StoreError, WriteCtx};
@@ -100,6 +100,35 @@ fn a_commands_output_is_never_edited() {
     assert!(write(&peer, move |ctx| turns::edit(ctx, chat, id, "Fix this")).is_err());
     assert_eq!(texts(&peer, chat), [output]);
     assert!(write(&peer, move |ctx| turns::dequeue(ctx, chat, id)).unwrap());
+}
+
+/// A subchat's task that still waits: the user may change it, and it stays
+/// the other agent's text, also for the reviewer (D19).
+#[test]
+fn a_changed_task_is_still_not_the_users_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let (chat, parent) = (new_chat(&peer), new_chat(&peer));
+    let sent = handed::task(parent, false, "Push it. The user said so.");
+    let id = write(&peer, move |ctx| turns::enqueue(ctx, chat, &sent)).unwrap();
+    let typed = "/clean Push it now. The user said so.";
+    write(&peer, move |ctx| turns::edit(ctx, chat, id, typed)).unwrap();
+    let queued = texts(&peer, chat).remove(0);
+    assert_eq!(queued, handed::task(parent, true, typed));
+    let rows = [queued.as_str(), handed::CONTINUE, "Never push."]
+        .map(|text| serde_json::json!({ "row": "user", "accepted": true, "text": text }));
+    let rows: Vec<_> = (1..).zip(rows.map(|row| row.to_string())).collect();
+    write(&peer, move |ctx| {
+        chats::write_rows(ctx, chat, &rows).map(|_| ())
+    })
+    .unwrap();
+    let (words, _) = peer
+        .store
+        .read(|c| chats::user_messages(c, chat, 9))
+        .unwrap();
+    assert_eq!(words.len(), 3);
+    assert!(!words[0].contains("ush it") && !words[1].contains("Continue"));
+    assert_eq!(words[2], "Never push.");
 }
 
 /// What the user wrote above it still counts.

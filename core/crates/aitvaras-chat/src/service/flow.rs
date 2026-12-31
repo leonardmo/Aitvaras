@@ -18,7 +18,7 @@ use serde_json::Value;
 use super::*;
 
 /// What Continue sends, to the same session.
-pub const CONTINUE_TEXT: &str = "Continue where you stopped.";
+pub const CONTINUE_TEXT: &str = aitvaras_model::handed::CONTINUE;
 
 /// Auto-continue waits this long past the reported reset, so the first
 /// request after it isn't refused again.

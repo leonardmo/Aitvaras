@@ -106,6 +106,8 @@ pub struct Under {
     pub parent: ChatId,
     /// Its device and what counts of it there; `None`: it is here.
     pub at: Option<(String, ParentState)>,
+    /// The user changed its task on the start card.
+    pub edited: bool,
 }
 
 /// A message not sent yet (chat.md, "Drafts").
@@ -297,6 +299,8 @@ pub trait TurnContext: Send + Sync {
 
 /// How long the run that names a chat may take.
 const NAMING_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long "Stop and Delete" waits for the turn to end.
+pub const STOPS_WITHIN: Duration = Duration::from_secs(20);
 
 /// One chat with its in-memory transcript and, while one runs, its agent.
 struct Session {
@@ -1341,15 +1345,9 @@ impl ChatService {
         } else {
             "New chat".to_owned()
         };
-        let text = if let Some(Under { parent, .. }) = &creator {
-            // First, so a brief that starts with a slash is no command.
-            format!(
-                "[Aitvaras] You are a subchat of the chat {parent}, which gave you the task \
-                 below. It gets your final answer by itself, so end with the result. Use \
-                 aitvaras_message_chat only for what it needs sooner.\n\n{text}"
-            )
-        } else {
-            text
+        let text = match &creator {
+            Some(under) => aitvaras_model::handed::task(under.parent, under.edited, &text),
+            None => text,
         };
         // A subchat runs on the one model its start named.
         let kind = match creator.is_none() {
@@ -1375,13 +1373,10 @@ impl ChatService {
                     return Err(StoreError::NotFound("project"));
                 }
                 chats::create(ctx, &chat)?;
-                // Like `create`: a start on a second account isn't the
-                // project's choice.
-                let plain = aitvaras_model::settings::AGENTS.contains(&chat.agent.as_str());
-                chats::follow(ctx, id, &kind, plain)?;
+                chats::follow(ctx, id, &kind, true)?;
                 aitvaras_store::restricted::inherit(ctx, id, mark)?;
                 chats::request_initial_title(ctx, id)?;
-                let queued = if let Some((Under { parent, at }, brief)) = brief {
+                let queued = if let Some((Under { parent, at, .. }, brief)) = brief {
                     let (device, state) = at.as_ref().map_or((None, None), |(device, state)| {
                         (Some(device.as_str()), Some(state))
                     });
@@ -2784,6 +2779,43 @@ impl ChatService {
     /// mirrors go too (D11). Refused while a turn runs, a card waits or
     /// the chat moves.
     pub async fn delete(&self, chat: ChatId) -> Result<(), ChatError> {
+        self.delete_idle(chat).await
+    }
+
+    /// Stops what the chat is doing, then deletes it. A CLI that doesn't stop
+    /// leaves the chat as it is.
+    pub async fn stop_and_delete(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
+        self.stop_and_delete_within(chat, STOPS_WITHIN).await
+    }
+
+    /// Its own time only for tests.
+    pub async fn stop_and_delete_within(
+        self: &Arc<Self>,
+        chat: ChatId,
+        within: Duration,
+    ) -> Result<(), ChatError> {
+        let deadline = tokio::time::Instant::now() + within;
+        let mut changes = self.store.subscribe();
+        loop {
+            match self.delete_idle(chat).await {
+                Err(ChatError::Busy) => {}
+                done => return done,
+            }
+            // Its queue pauses too, so nothing starts in between.
+            self.stop(chat).await?;
+            while self.record(chat).await?.status.is_active() {
+                match tokio::time::timeout_at(deadline, changes.recv()).await {
+                    Ok(Ok(_) | Err(broadcast::error::RecvError::Lagged(_))) => {}
+                    _ => return Err(ChatError::Invalid("The chat didn't stop.".into())),
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(ChatError::Invalid("The chat didn't stop.".into()));
+            }
+        }
+    }
+
+    async fn delete_idle(&self, chat: ChatId) -> Result<(), ChatError> {
         // Serialized with Send, so no turn starts while the chat goes.
         let (_session, _sending) = self.locked_session(chat).await?;
         let (drafted, children) = self

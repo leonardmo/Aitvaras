@@ -214,7 +214,9 @@ The one entry for everything the user wants done.
   chats), Archive, Delete…. What the chat can't do now is greyed, with the reason
   below it, because a phone has no tooltip: "Once this turn has ended", "Once its
   card is answered", "Once it has moved". While its device can't be reached, all of
-  it is greyed and the line below the title says why. On a project it
+  it but Delete… is greyed and the line below the title says why; Delete…'s dialog
+  says it too. A copy offers only Delete…, because Continue here is on its page.
+  On a project it
   offers New chat, Rename, Choose icon (with **Automatic** once the user chose
   one) and Project settings.
 - **New project…** is the last row of the list.
@@ -274,6 +276,9 @@ The one entry for everything the user wants done.
   For one command on Pi it names the command, with the note, as on the Mac.
   The agent's reason and a long command look and are cut as on the Mac; **Show
   all** is a row 48 dp high below the terminal.
+  **Start a subchat** opens the composer's sheet for agent, model and effort, with
+  only what this subchat can run. Its agents are always tiles, each with its
+  usage, because a new subchat is a choice between them.
   When several wait, each says "1 of 3", also those below the transcript.
   A decided card becomes one quiet line; a plan's has **Show** for its text.
 - **Activity** has no **Explain**: the phone's own log has no commands of
@@ -293,6 +298,9 @@ The one entry for everything the user wants done.
   below the header. The card stands between header and composer, as wide as the
   transcript's cards, with Skip and × 48 dp high. It isn't a sheet, because a sheet closes the keyboard and
   can be swiped. Back closes it and answers nothing.
+- **What the user didn't type** (`transcript-and-cards.md`, "Quiet rows") has **Open**
+  beside Show for the parent, because its name inside the line would be too small to
+  hit. "Edited by you" stands below the line.
 - **Subchats** stand in the strip of `composer.md`, "Subchats above the composer",
   with two differences for the small screen: it starts folded to its one line, and
   its rows are `layout.rowHeightTouch` high with the step below the title. **Stop
@@ -359,8 +367,8 @@ The one entry for everything the user wants done.
   reason.
 - **Local models** are the last choice next to the agents. Their tiles stand
   under the name of their server, with the context or "Not running" as the
-  second line; one that can't run a chat is greyed with the reason, and a server
-  that doesn't answer has one line that says so. **Add server** opens the
+  second line, or what is wrong and what to do (`composer.md`, "Pickers"); one
+  that can't run a chat is greyed, and a server that doesn't answer has one line that says so. **Add server** opens the
   device's page (`composer.md`, "Pickers").
 - Return makes a new line; Send is the button.
 - **The mic** stands right before Send, in every composer (`composer.md`,
