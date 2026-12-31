@@ -45,6 +45,11 @@ that only to programs with an AppArmor profile
 (`apparmor/aitvaras-sandbox`). Without it, every agent launch is refused,
 and `aitvarasd probe` says so.
 
+The sandbox also needs a `/proc` of its own, so that agents don't see what
+your other programs were started with. Inside a system container (LXC) the
+kernel refuses it unless the container allows nesting; then no agent starts,
+and the message names `/proc`.
+
 - **.deb:** installs the profile and loads it.
 - **Archive:** installing needs root, so `install.sh` writes the profile
   for its own path and prints the two `sudo` commands to install it. The

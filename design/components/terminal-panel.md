@@ -72,7 +72,7 @@ coming back shows it again.
 
 **Before it runs** the output's place is empty and the command has the room. Run
 has no keyboard focus and isn't the default button, so a Return meant for the
-composer starts nothing. For half a second after the panel opened, Run does
+composer starts nothing. Nor does Run Again have it. For half a second after the panel opened, Run does
 nothing: the second click is never the end of a double click. The same goes for
 Run Again and Send to Chat after a command ended, as Stop was in their place, and
 for Stop after a command started, as Run was in its place. The Run button in the

@@ -90,7 +90,6 @@ internal class TerminalKeyView(context: Context) : View(context) {
 
     fun hideKeyboard() {
         context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
-        clearFocus()
     }
 
     override fun onCheckIsTextEditor() = keys != null
