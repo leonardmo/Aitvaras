@@ -81,7 +81,9 @@ extension GallerySample {
     static func start(_ state: WorkerState) -> WorkerCard {
         func choice(_ device: String, _ name: String, _ model: String, _ effort: String) -> WorkerChoice {
             WorkerChoice(
-                device: device, name: name, agent: .claudeCode, model: model, effort: effort, worktrees: true, online: true)
+                device: device, name: name, agent: .claudeCode, model: model, effort: effort, worktrees: true, online: true,
+                account: "claude@b2", accountName: "Private",
+                accountNote: "This chat runs on “Work”, the subchat on “Private”.")
         }
         return WorkerCard(
             id: "s1", creator: "c1", project: "website",

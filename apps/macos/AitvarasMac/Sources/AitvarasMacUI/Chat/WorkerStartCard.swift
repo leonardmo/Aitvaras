@@ -27,7 +27,7 @@ struct SubchatStart {
         case .waiting: "Waiting for \(device)"
         case .starting: "Starting on \(device)"
         case .started: subchat.map { "Started: \($0)" } ?? "Started a subchat"
-        case .failed: "Couldn't start. Its device, agent or model may no longer be available"
+        case .failed: "Couldn't start. Its device, account or model may no longer be available"
         }
     }
 
@@ -130,13 +130,14 @@ struct WorkerStartCard: View {
         }
     }
 
-    /// The words of the Model chip: "Opus 5.6, High".
+    /// The words of the Model chip: "Opus 5.6 · Work, High".
     private func label(_ choice: WorkerChoice) -> String {
         let there = offer(choice.device)
         let name = choice.agent == .pi
             ? localModel(choice: choice.model, servers: there.local?.servers).name
             : picked(choice, in: there).shown(in: there.models[choice.agent] ?? []).name
-        return [name, choice.effort.capitalized].filter { !$0.isEmpty }.joined(separator: ", ")
+        let named = [name, choice.accountName].compactMap { $0 }.joined(separator: " · ")
+        return [named, choice.effort.capitalized].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     // MARK: The question
@@ -157,6 +158,11 @@ struct WorkerStartCard: View {
                         in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
                     .accessibilityLabel("What the subchat should do")
                 FlowLayout(spacing: AitvarasTokens.Space.s) { chips }
+                if let note = choice?.accountNote {
+                    Text(verbatim: note)
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if edit.brief.utf8.count > Self.briefLimit {
                     Text("This text is too long for a subchat. Shorten it to start.")
                         .foregroundStyle(AitvarasTokens.Color.Risk.text)
@@ -212,7 +218,8 @@ struct WorkerStartCard: View {
             let there = offer(choice.device).limited(to: card.choices.filter { $0.device == choice.device })
             ModelChip(
                 choice: picked(choice, in: there), models: there.models, agents: there.agents, accounts: there.accounts,
-                usage: there.usage, problems: there.problems, sizes: there.sizes, local: there.local
+                accountName: choice.accountName, usage: there.usage, problems: there.problems, sizes: there.sizes,
+                local: there.local
             ) { pick(picks.index(of: $0, on: choice.device) ?? Int(edit.choice)) }
             picker("Permissions", edit.mode.title, edit.mode.symbol, [ChatMode.ask, .auto].map { mode in
                 let allowed = mode == .ask || card.allowAuto
@@ -248,9 +255,8 @@ struct WorkerStartCard: View {
         .accessibilityLabel("\(title): \(text)")
     }
 
-    /// The account it runs on is the agent's first one there.
     private func picked(_ choice: WorkerChoice, in offer: StartOffer) -> ModelChoice {
-        let account = offer.accounts.first { $0.agent == choice.agent }?.id
+        let account = offer.account(of: choice)
         return ModelChoice(
             agent: choice.agent, model: choice.model, effort: choice.effort,
             account: account == choice.agent.backend ? nil : account)
@@ -273,7 +279,7 @@ struct WorkerStartCard: View {
     }
 }
 
-/// The core offers whole choices (device, agent, model and effort); the card
+/// The core offers whole choices (device, agent, account, model and effort); the card
 /// asks for them one at a time. All of these are indices into the choices.
 struct StartPicks {
     let choices: [WorkerChoice]
@@ -284,10 +290,12 @@ struct StartPicks {
         return choices.indices.filter { seen.insert(choices[$0].device).inserted }
     }
 
-    /// What the picker chose, with its effort where that is offered.
+    /// What the picker chose, with its effort where that is offered. An older
+    /// device's choices name no account.
     func index(of picked: ModelChoice, on device: String) -> Int? {
         let there = choices.indices.filter {
             choices[$0].device == device && choices[$0].agent == picked.agent && choices[$0].model == picked.model
+                && choices[$0].account ?? picked.backend == picked.backend
         }
         return there.first { choices[$0].effort == picked.effort } ?? there.first
     }

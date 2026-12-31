@@ -161,6 +161,47 @@ final class SubchatTests: XCTestCase {
         XCTAssertNotNil(local.local)
     }
 
+    /// Each account has its own row and models, and a pick stays on it (D47).
+    func testTheCardsPickerHasARowPerAccount() throws {
+        func choice(_ account: String?, _ name: String?, _ model: String, _ effort: String = "low") -> WorkerChoice {
+            WorkerChoice(
+                device: "a", name: "a", agent: .claudeCode, model: model, effort: effort, worktrees: false, online: true,
+                account: account, accountName: name)
+        }
+        func account(_ id: String, _ title: String) -> AgentAccount {
+            AgentAccount(
+                id: id, agent: .claudeCode, title: title, name: "", state: .signedIn, problem: nil, version: nil, models: [],
+                modelsProblem: nil)
+        }
+        // The parent's account comes first; this Mac doesn't know the last one.
+        let choices = [
+            choice("claude@work", "Work", "big"), choice("claude@work", "Work", "big", "high"),
+            choice("claude", "Main account", "big"), choice("claude", "Main account", "small"),
+            choice("claude@new", "New", "big"),
+        ]
+        let known = StartOffer(accounts: [account("claude", "Claude Code"), account("claude@work", "Claude Code (Work)")])
+        let offer = known.limited(to: choices)
+        let rows = AgentOption.all(offer.agents, accounts: offer.accounts, models: offer.models)
+        XCTAssertEqual(rows.map(\.id), ["claude@work", "claude", "claude@new"])
+        XCTAssertEqual(rows.map(\.title), ["Claude Code (Work)", "Claude Code", "Claude Code (New)"])
+        XCTAssertEqual(rows.map { $0.models.map(\.id) }, [["big"], ["big", "small"], ["big"]])
+
+        let picks = StartPicks(choices: choices)
+        func index(_ account: String?, _ model: String, _ effort: String = "low") -> Int? {
+            picks.index(of: ModelChoice(agent: .claudeCode, model: model, effort: effort, account: account), on: "a")
+        }
+        XCTAssertEqual(index("claude@work", "big", "high"), 1)
+        XCTAssertEqual(index(nil, "big", "high"), 2, "the main account, with an effort it has")
+        XCTAssertEqual(index("claude@new", "big"), 4)
+        XCTAssertNil(index("claude@work", "small"), "only the main account has it")
+
+        // An older device names no account: it takes its first one.
+        let old = [choice(nil, nil, "big")]
+        XCTAssertEqual(known.limited(to: old).accounts.map(\.id), ["claude"])
+        XCTAssertEqual(known.account(of: old[0]), "claude")
+        XCTAssertEqual(StartPicks(choices: old).index(of: ModelChoice(agent: .claudeCode, model: "big", effort: "low"), on: "a"), 0)
+    }
+
     /// While a chat moves, both devices list it.
     func testAParentOnTwoDevicesShowsItsSubchatsOnce() {
         func row(_ id: String, on place: Place, parent: String? = nil) -> PlacedChat {

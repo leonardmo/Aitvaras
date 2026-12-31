@@ -17903,6 +17903,22 @@ public struct WorkerChoice: Equatable, Hashable {
      * as `opus`, when this is that model (#637).
      */
     public var kind: String?
+    /**
+     * The account it runs on, by its id on that device (D47). `None` for a
+     * local model, and where the device doesn't say: then it takes the
+     * agent's oldest one.
+     */
+    public var account: String?
+    /**
+     * What the card and the agent call that account, unless it is the only
+     * one of its agent there and has no name. Between devices empty for one
+     * without a name.
+     */
+    public var accountName: String?
+    /**
+     * Says that it isn't the parent's account, in a sentence for the card.
+     */
+    public var accountNote: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -17914,7 +17930,20 @@ public struct WorkerChoice: Equatable, Hashable {
         /**
          * The name under which its CLI offers the newest model of a kind, such
          * as `opus`, when this is that model (#637).
-         */kind: String? = nil) {
+         */kind: String? = nil, 
+        /**
+         * The account it runs on, by its id on that device (D47). `None` for a
+         * local model, and where the device doesn't say: then it takes the
+         * agent's oldest one.
+         */account: String? = nil, 
+        /**
+         * What the card and the agent call that account, unless it is the only
+         * one of its agent there and has no name. Between devices empty for one
+         * without a name.
+         */accountName: String? = nil, 
+        /**
+         * Says that it isn't the parent's account, in a sentence for the card.
+         */accountNote: String? = nil) {
         self.device = device
         self.name = name
         self.agent = agent
@@ -17924,6 +17953,9 @@ public struct WorkerChoice: Equatable, Hashable {
         self.online = online
         self.local = local
         self.kind = kind
+        self.account = account
+        self.accountName = accountName
+        self.accountNote = accountNote
     }
 
     
@@ -17950,7 +17982,10 @@ public struct FfiConverterTypeWorkerChoice: FfiConverterRustBuffer {
                 worktrees: FfiConverterBool.read(from: &buf), 
                 online: FfiConverterBool.read(from: &buf), 
                 local: FfiConverterBool.read(from: &buf), 
-                kind: FfiConverterOptionString.read(from: &buf)
+                kind: FfiConverterOptionString.read(from: &buf), 
+                account: FfiConverterOptionString.read(from: &buf), 
+                accountName: FfiConverterOptionString.read(from: &buf), 
+                accountNote: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -17964,6 +17999,9 @@ public struct FfiConverterTypeWorkerChoice: FfiConverterRustBuffer {
         FfiConverterBool.write(value.online, into: &buf)
         FfiConverterBool.write(value.local, into: &buf)
         FfiConverterOptionString.write(value.kind, into: &buf)
+        FfiConverterOptionString.write(value.account, into: &buf)
+        FfiConverterOptionString.write(value.accountName, into: &buf)
+        FfiConverterOptionString.write(value.accountNote, into: &buf)
     }
 }
 

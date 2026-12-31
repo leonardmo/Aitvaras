@@ -7,6 +7,18 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Choose the account a subchat runs on:** the start card has a row for each of your
+  accounts and names the one it will use. Agents see each account by your name for it,
+  with its own limits, and can propose one.
+
+### Fixed
+
+- **A subchat runs on its parent's account.** Until now it took the oldest account of
+  its agent, also when the chat ran on another one. Where the parent's account isn't
+  available, the card says which one is used instead.
+
 ## [0.3.1] - 2026-12-31
 
 ### Added

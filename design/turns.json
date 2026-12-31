@@ -303,7 +303,7 @@
     {"name": "Its device starts it", "state": "starting", "title": "Starting on Home server", "waits": false},
     {"name": "Started, with its title", "state": "started", "subchat": "Check the migration", "title": "Started: Check the migration", "button": "Open", "waits": false},
     {"name": "Started, and not in the list yet", "state": "started", "title": "Started a subchat", "button": "Open", "waits": false},
-    {"name": "It couldn't start", "state": "failed", "title": "Couldn't start. Its device, agent or model may no longer be available", "button": "Dismiss", "waits": false}
+    {"name": "It couldn't start", "state": "failed", "title": "Couldn't start. Its device, account or model may no longer be available", "button": "Dismiss", "waits": false}
   ],
   "waiting": [
     {"name": "Sent while the agent works", "working": true, "message": {"fitsTurn": true}, "note": "Sends when the turn is done", "buttons": ["Send in between", "Interrupt now"]},

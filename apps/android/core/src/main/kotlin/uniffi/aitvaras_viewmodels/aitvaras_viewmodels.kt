@@ -19159,6 +19159,25 @@ data class WorkerChoice (
      * as `opus`, when this is that model (#637).
      */
     var `kind`: kotlin.String? = null 
+    , 
+    /**
+     * The account it runs on, by its id on that device (D47). `None` for a
+     * local model, and where the device doesn't say: then it takes the
+     * agent's oldest one.
+     */
+    var `account`: kotlin.String? = null 
+    , 
+    /**
+     * What the card and the agent call that account, unless it is the only
+     * one of its agent there and has no name. Between devices empty for one
+     * without a name.
+     */
+    var `accountName`: kotlin.String? = null 
+    , 
+    /**
+     * Says that it isn't the parent's account, in a sentence for the card.
+     */
+    var `accountNote`: kotlin.String? = null 
     
 ){
     
@@ -19184,6 +19203,9 @@ public object FfiConverterTypeWorkerChoice: FfiConverterRustBuffer<WorkerChoice>
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -19196,7 +19218,10 @@ public object FfiConverterTypeWorkerChoice: FfiConverterRustBuffer<WorkerChoice>
             FfiConverterBoolean.allocationSize(value.`worktrees`) +
             FfiConverterBoolean.allocationSize(value.`online`) +
             FfiConverterBoolean.allocationSize(value.`local`) +
-            FfiConverterOptionalString.allocationSize(value.`kind`)
+            FfiConverterOptionalString.allocationSize(value.`kind`) +
+            FfiConverterOptionalString.allocationSize(value.`account`) +
+            FfiConverterOptionalString.allocationSize(value.`accountName`) +
+            FfiConverterOptionalString.allocationSize(value.`accountNote`)
     )
 
     override fun write(value: WorkerChoice, buf: ByteBuffer) {
@@ -19209,6 +19234,9 @@ public object FfiConverterTypeWorkerChoice: FfiConverterRustBuffer<WorkerChoice>
             FfiConverterBoolean.write(value.`online`, buf)
             FfiConverterBoolean.write(value.`local`, buf)
             FfiConverterOptionalString.write(value.`kind`, buf)
+            FfiConverterOptionalString.write(value.`account`, buf)
+            FfiConverterOptionalString.write(value.`accountName`, buf)
+            FfiConverterOptionalString.write(value.`accountNote`, buf)
     }
 }
 

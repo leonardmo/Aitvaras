@@ -165,7 +165,7 @@ class SubchatStart(
             WorkerState.WAITING -> "Waiting for $device"
             WorkerState.STARTING -> "Starting on $device"
             WorkerState.STARTED -> if (subchat == null) "Started a subchat" else "Started: $subchat"
-            WorkerState.FAILED -> "Couldn't start. Its device, agent or model may no longer be available"
+            WorkerState.FAILED -> "Couldn't start. Its device, account or model may no longer be available"
         }
     val action
         get() = when (card.state) {
@@ -190,14 +190,20 @@ class SubchatStart(
     }
 }
 
-/** The core offers whole choices (device, agent, model and effort); the card asks for them one at a time. All of these are indices into them. */
+/** The core offers whole choices (device, agent, account, model and effort); the card asks for them one at a time. All of these are indices into them. */
 class StartPicks(private val choices: List<WorkerChoice>) {
     /** The first choice of each device. */
     val devices get() = choices.indices.distinctBy { choices[it].device }
 
-    /** What the sheet chose, with its effort where that is offered; an agent alone starts on [model] null. */
-    fun index(device: String, agent: ChatAgent, model: String?, effort: String): Int? {
-        val there = choices.indices.filter { choices[it].device == device && choices[it].agent == agent && (model == null || choices[it].model == model) }
+    /**
+     * What the sheet chose, with its effort where that is offered; an agent or account alone starts on [model] null. The
+     * parent's account comes first, so it is the one without an [account].
+     */
+    fun index(device: String, agent: ChatAgent, account: String?, model: String?, effort: String): Int? {
+        val there = choices.indices.filter {
+            val own = choices[it]
+            own.device == device && own.agent == agent && (model == null || own.model == model) && (account == null || own.account == null || own.account == account)
+        }
         return there.firstOrNull { choices[it].effort == effort } ?: there.firstOrNull()
     }
 
@@ -222,15 +228,21 @@ class StartOffer(val agents: List<ChatAgent>, val accounts: List<AgentAccount>, 
             val agents = choices.map { it.agent }.distinct().sortedBy { it.ordinal }
             return StartOffer(
                 agents,
-                (agents - ChatAgent.PI).map { agent ->
-                    // It runs on the agent's first account.
-                    val account = accounts.firstOrNull { it.agent == agent }
-                    val models = models(account?.models ?: listed(agent), choices.filter { it.agent == agent })
-                    account?.copy(models = models) ?: AgentAccount(agent.id, agent, agent.title, "", SignInState.UNKNOWN, null, null, models, null)
+                (agents - ChatAgent.PI).flatMap { agent ->
+                    choices.filter { it.agent == agent }.groupBy { accountOf(it, accounts) }.map { (id, own) ->
+                        val account = accounts.firstOrNull { it.id == id }
+                        val models = models(account?.models ?: listed(agent), own)
+                        // One this phone doesn't know goes by the name on the choice.
+                        account?.copy(models = models)
+                            ?: AgentAccount(id, agent, listOfNotNull(agent.title, own.first().accountName?.let { "($it)" }).joinToString(" "), own.first().accountName.orEmpty(), SignInState.UNKNOWN, null, null, models, null)
+                    }
                 },
                 servers?.map { server -> server.copy(models = server.models.filter { model -> choices.any { it.agent == ChatAgent.PI && it.model == model.choice } }) }?.filter { it.models.isNotEmpty() },
             )
         }
+
+        /** The account [choice] runs on: an older device takes the agent's first one. */
+        fun accountOf(choice: WorkerChoice, accounts: List<AgentAccount>) = choice.account ?: accounts.firstOrNull { it.agent == choice.agent }?.id ?: choice.agent.id
 
         private fun models(known: List<ChatModel>, choices: List<WorkerChoice>): List<ChatModel> {
             fun efforts(model: String) = choices.filter { it.model == model && it.effort.isNotEmpty() }.map { it.effort }.distinct()
