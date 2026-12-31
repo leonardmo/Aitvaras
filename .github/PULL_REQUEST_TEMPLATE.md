@@ -9,11 +9,20 @@
 - [ ] `make test-android app-android` (if `apps/android/` or `core/` changed)
 - [ ] Isolated-profile run (if behavior is visible), see `docs/TESTING.md`, "Isolated profiles"
 
+## Every platform
+
+<!-- For changes to the product's code (AGENTS.md, "One design, every app"); otherwise delete these lines. What was built and tested on each, or why it doesn't apply. "Later" or an issue is no answer. -->
+Mac: <what was built and tested>
+Android: <what was built and tested>
+Server: <what was built and tested>
+
 ## Design
 
 <!-- Only for changes to an app's UI, a component spec or the catalog (AGENTS.md, "One design, every app"); otherwise delete this section. When an app or the spec is left out, write the line that applies, outside this comment ("No visible change" covers the others):
-Not on Android: <#issue if not built yet, or the spec section that says why it differs on purpose>
+Not on Android: <on purpose, design/components/….md, "heading that says why">
 Not on Mac: <the same>
+Already on Mac: <#merged PR, when this is the missing half; also: Already on Android>
+Fix on Mac only: <why the other app doesn't have the problem; also: Fix on Android only>
 Spec unchanged: <the reason>
 No visible change: <what it is>
 -->

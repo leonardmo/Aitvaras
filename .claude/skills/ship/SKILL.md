@@ -27,8 +27,10 @@ Follow `AGENTS.md` → "How work flows". Steps:
    would drop the commit its review is recorded for). On conflicts in migrations
    or `D<n>` numbers, follow the collision rules. Then
    `git push -u origin HEAD`.
-7. **PR.** Run `gh pr create --fill` (edit the body: what changed, how it was
-   verified, what wasn't verified).
+7. **PR.** Run `gh pr create` with a body from `.github/PULL_REQUEST_TEMPLATE.md`:
+   what changed, how it was verified, what wasn't, and the line for each
+   platform. `PR_BODY="$(cat body.md)" scripts/check-both-apps.py` checks it
+   before.
 8. **Review.** Run the `review-pr` skill on it (`review-pr <n>`, or
    `review-pr <n> critical` if the PR is security-relevant); otherwise it decides
    the level, and it picks the model, for every provider. After each round, copy

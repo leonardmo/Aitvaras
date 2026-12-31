@@ -51,6 +51,31 @@ meet in this code today:
 
 When the diff touches two items of one pair, check the pair explicitly.
 
+## Every platform: Mac, Android and the server
+
+Check this for every PR that changes what the user can see or do. CI only sees
+that the lines are there ("Every platform"); whether they are true is yours.
+
+- Look for the feature in each app's code and in a chat that runs on the
+  server. If one lacks it, and no section of the spec gives a reason that
+  holds, that is a **Must fix**, also when an issue exists or the description
+  admits it.
+- "On purpose": does the section really speak about this feature, and is it a
+  property of the platform? "Not built yet" in other words is no reason. A
+  reason that this PR adds is listed in the report, for the maintainer.
+- A gap from before this rule (known in `design/core-state-baseline.json` or an
+  issue) doesn't block a fix or a small improvement of what one app already
+  has. A new part of the feature that widens the gap does.
+- "Already on <app>: #n": did that PR build this feature there? CI accepts any
+  merged PR that touched the app's code. Another feature's number is a Must fix.
+- "Core first": the PR adds nothing the user sees in one app only, and says what
+  both apps get next. Then the missing apps are no finding.
+- "Maintainer allows a gap": quote the line in the report, so the maintainer
+  sees it and can object.
+- "No visible change" and "Fix on … only": does the diff bear them out?
+- `Mac:`, `Android:` and `Server:` name what was tested. Compare them with the
+  tests in the diff.
+
 ## A. Tool lockdown and permission decisions
 
 Files: `core/crates/aitvaras-agents/src/{claude,codex,agent}.rs`

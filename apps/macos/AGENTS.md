@@ -17,9 +17,9 @@ The Mac app (D3): `app.aitvaras.mac`, state in
 - `App/` is only the entry point; `project.yml` generates the Xcode project
   (gitignored).
 
-A change to what the user sees starts in the spec and reaches the Android app
-too, or the PR says `Not on Android:` with the issue, or the spec section that says why (`AGENTS.md`, "One design,
-every app").
+A change to what the user sees starts in the spec and reaches the Android app in
+the same PR, unless a section of the spec says why it differs on purpose; an
+issue for later is not enough (`AGENTS.md`, "One design, every app").
 
 ## Commands
 
