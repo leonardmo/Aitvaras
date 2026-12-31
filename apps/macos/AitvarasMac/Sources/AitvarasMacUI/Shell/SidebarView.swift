@@ -151,16 +151,14 @@ struct SidebarView: View {
         let command = session.commands(of: placed)?.running(in: placed.chat.id)
             .map { CommandPanel<EmptyView>.oneLine($0.command) }
         if let mirror = placed.mirror {
-            let owner = session.device(mirror.owner)?.row
             return RowMarks(
                 device: session.ownerName(of: mirror), copy: true, reach: session.reach(owner: mirror.owner),
-                link: owner?.link ?? .offline, newer: owner?.newer == true, draft: draft, command: command)
+                row: session.device(mirror.owner)?.row, draft: draft, command: command)
         }
         guard let device = placed.place.deviceId.flatMap({ session.device($0) }) else {
             return RowMarks(draft: draft, command: command)
         }
-        return RowMarks(
-            device: device.name, reach: device.reach, link: device.row.link, newer: device.row.newer, draft: draft, command: command)
+        return RowMarks(device: device.name, reach: device.reach, row: device.row, draft: draft, command: command)
     }
 
 }

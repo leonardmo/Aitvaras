@@ -1,12 +1,6 @@
 package app.aitvaras.android.session
 
-import uniffi.aitvaras_ffi.projectStatus
 import android.os.SystemClock
-import uniffi.aitvaras_viewmodels.WorkerChoice
-import uniffi.aitvaras_ffi.foldedStatus
-import uniffi.aitvaras_viewmodels.ProjectStatus
-import uniffi.aitvaras_viewmodels.SubchatSignal
-import uniffi.aitvaras_viewmodels.ChatSignal
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -28,17 +22,23 @@ import app.aitvaras.android.ui.group
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.aitvaras_ffi.AitvarasCore
+import uniffi.aitvaras_ffi.CardDesk
+import uniffi.aitvaras_ffi.CardDeskInterface
 import uniffi.aitvaras_ffi.CoreOptions
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_ffi.ScreenSubscription
 import uniffi.aitvaras_ffi.WindowScreenSubscription
+import uniffi.aitvaras_ffi.foldedStatus
+import uniffi.aitvaras_ffi.projectStatus
+import uniffi.aitvaras_viewmodels.AccessAsk
+import uniffi.aitvaras_viewmodels.AccessRow
 import uniffi.aitvaras_viewmodels.ActivityListener
 import uniffi.aitvaras_viewmodels.ActivityPatch
 import uniffi.aitvaras_viewmodels.ApprovalCardView
@@ -47,6 +47,7 @@ import uniffi.aitvaras_viewmodels.ApprovalsPatch
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatModel
+import uniffi.aitvaras_viewmodels.ChatSignal
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.ChatsPatch
@@ -69,6 +70,8 @@ import uniffi.aitvaras_viewmodels.GroupState
 import uniffi.aitvaras_viewmodels.GroupView
 import uniffi.aitvaras_viewmodels.HandoverChoice
 import uniffi.aitvaras_viewmodels.KeyStoreException
+import uniffi.aitvaras_viewmodels.McpServerInput
+import uniffi.aitvaras_viewmodels.McpServerKind
 import uniffi.aitvaras_viewmodels.McpServerRow
 import uniffi.aitvaras_viewmodels.McpServersListener
 import uniffi.aitvaras_viewmodels.McpServersPatch
@@ -80,18 +83,17 @@ import uniffi.aitvaras_viewmodels.PairingOffer
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.PermissionsPatch
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStatus
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.ProjectsPatch
 import uniffi.aitvaras_viewmodels.SettingRow
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsPatch
+import uniffi.aitvaras_viewmodels.SubchatSignal
 import uniffi.aitvaras_viewmodels.TranscriptLive
 import uniffi.aitvaras_viewmodels.TurnAction
-import uniffi.aitvaras_viewmodels.AccessAsk
-import uniffi.aitvaras_viewmodels.AccessRow
 import uniffi.aitvaras_viewmodels.WaitingDevice
-import uniffi.aitvaras_ffi.CardDesk
-import uniffi.aitvaras_ffi.CardDeskInterface
+import uniffi.aitvaras_viewmodels.WorkerChoice
 
 /** The four places of the navigation bar (android.md, "Shape"). */
 enum class Place { Chats, Memory, Activity, Settings }
@@ -278,6 +280,7 @@ class Session(
     /** The MCP servers, the same on every device. */
     val servers = KeyedList<McpServerRow>()
     val projectActions = ProjectActions(this, main)
+    val activityClearing = ActivityClearing(this)
 
     /** A chat the user is about to move to another device. */
     var moving by mutableStateOf<MoveRequest?>(null)
@@ -324,13 +327,31 @@ class Session(
         get() = devices.filter { it.isOnline }.flatMap { device -> device.asks.map { (row, askedMs) -> AccessRequest(device, row, askedMs) } }
 
     /** The page of Settings that is open; none shows the list. */
-    var settingsPage by mutableStateOf<String?>(null)
+    private var openSettingsPage by mutableStateOf<String?>(null)
+    var settingsPage: String?
+        get() = openSettingsPage
+        set(page) = openSettings(page)
+
+    /** The setting a search led to, on the page that is open. */
+    var markedSetting by mutableStateOf<String?>(null)
+        private set
+
+    fun openSettings(page: String?, marked: String? = null) {
+        openSettingsPage = page
+        markedSetting = marked
+    }
 
     /** Opens a device's page, where its access switch is. */
     fun showDevice(device: PairedDevice) {
         leaveNewChat()
         show(Place.Settings)
         settingsPage = device.id
+    }
+
+    /** Opens the device's page and adds an agent there, whose row then has the sign-in. */
+    fun addAgent(device: PairedDevice) {
+        showDevice(device)
+        openSettings(device.id, ADD_AGENT)
     }
 
     /** The new chat being written, while its screen is open. */
@@ -389,6 +410,12 @@ class Session(
     fun openChat(id: String) {
         val row = allChats.firstOrNull { it.chat.id == id }
         if (row == null) lastError = "That chat isn't on this phone, and its device can't be reached." else open(row)
+    }
+
+    /** Adds a hosted MCP server, on in one project or in all. The devices that run chats connect to it. */
+    suspend fun addServer(name: String, address: String, project: String?) {
+        val server = core.addMcpServer(McpServerInput(name, McpServerKind.HTTP, address, emptyList(), emptyList(), runsLocallyOnly = false, allProjects = project == null))
+        if (project != null) core.setMcpServerOn(server, project, true)
     }
 
     fun set(setting: SettingRow, json: String) = act { core.setSetting(setting.id, null, json) }
@@ -594,6 +621,11 @@ class Session(
     suspend fun forgetFullAccess(project: String) = core.rememberChatChoice(project, "chats.mode", "")
 
     /** Runs an action and says so when it fails. A [quiet] one is nothing the user asked for, so nobody waits for an answer. */
+    /** For what the core says on a thread of its own. */
+    fun onMain(work: () -> Unit) {
+        main.launch { work() }
+    }
+
     fun act(quiet: Boolean = false, work: suspend () -> Unit) {
         main.launch {
             try {
@@ -629,6 +661,8 @@ class Session(
     companion object {
         private const val AWAY_MS = 4_000L
         private const val HERE_EVERY_MS = 5_000L
+        /** Not a setting: the page opens with "Add an agent" on it. */
+        const val ADD_AGENT = "agent.add"
         const val STAY_CONNECTED = "device.stayConnected"
 
         /** "Couldn't reach Home server and Laptop. Subchats there may still run." */
@@ -729,6 +763,9 @@ class PairedDevice(
 
     val isOnline get() = row.link == DeviceLink.ONLINE
 
+    /** Nothing there can run a chat: no agent is set up, and no local model may run. Not said before the device told. */
+    val needsAgent get() = takesChats && details?.let { it.accounts.isEmpty() && !(LocalModels.only(it) && LocalModels.mayRun(it.modelServers)) } == true
+
     /** Who asks to use it and can be answered here, with when they asked. */
     val asks: List<Pair<AccessRow, ULong>>
         get() = details?.access.orEmpty().mapNotNull { row -> (row.ask as? AccessAsk.Waits)?.takeIf { row.canAllow }?.let { row to it.askedMs } }
@@ -742,13 +779,15 @@ class PairedDevice(
     val reach get() = Reach.of(row.link, row.mayUse ?: details?.mayUse)
 
     /** Why this phone sees nothing new of it, while it doesn't. */
-    val awayWords: String
-        get() = when {
-            row.link == DeviceLink.CONNECTING -> "Connecting to ${row.name}…"
-            row.link == DeviceLink.UPDATE_NEEDED -> if (row.newer) "This phone needs an update to sync with ${row.name}" else "${row.name} needs an update"
-            row.link == DeviceLink.ONLINE -> "${row.name} doesn't allow this phone"
-            else -> "${row.name} is offline"
-        }
+    val awayWords: String get() = awayWords(row.name)
+
+    /** A copy knows its device's [name] also before the device has told it. */
+    fun awayWords(name: String) = when {
+        row.link == DeviceLink.CONNECTING -> "Connecting to $name…"
+        row.link == DeviceLink.UPDATE_NEEDED -> if (row.newer) "This phone needs an update to sync with $name" else "$name needs an update"
+        row.link == DeviceLink.ONLINE -> "$name doesn't allow this phone"
+        else -> "$name is offline"
+    }
 
     /** Its chats and cards here are what it shows now, not what it sent last. */
     val isCurrent get() = reach == Reach.CURRENT
