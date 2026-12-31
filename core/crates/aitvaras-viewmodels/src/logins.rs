@@ -19,6 +19,7 @@ use aitvaras_agents::login::{self, Callback, LoginCli, LoginCommand, LoginEvent,
 use aitvaras_agents::probe::{self, SetupState};
 use aitvaras_chat::Backend;
 use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_sandbox::disclaim::{Environment, disclaim};
 use aitvaras_sandbox::spawn::default_signals;
 use aitvaras_store::Store;
 use aitvaras_store::accounts::Account;
@@ -385,10 +386,11 @@ impl LoginRunner for InstalledLogins {
         }
         let mut command = tokio::process::Command::new(program);
         default_signals(command.as_std_mut());
+        command.args(args).env_clear().envs(env);
+        if let Err(error) = disclaim(command.as_std_mut(), Environment::Cleared) {
+            return SignOut::Failed(format!("{} didn't start: {error}", cli.title()));
+        }
         let status = command
-            .args(args)
-            .env_clear()
-            .envs(env)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -420,10 +422,11 @@ impl LoginRunner for InstalledLogins {
         }
         let mut command = tokio::process::Command::new(program);
         default_signals(command.as_std_mut());
+        command.args(cli.status_args()).env_clear().envs(env);
+        if let Err(error) = disclaim(command.as_std_mut(), Environment::Cleared) {
+            return Checked::failed(&format!("{} didn't start: {error}", cli.title()));
+        }
         let output = command
-            .args(cli.status_args())
-            .env_clear()
-            .envs(env)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -1232,6 +1235,25 @@ mod tests {
         let env = vec![("PATH".to_owned(), dir.path().to_string_lossy().into_owned())];
         let logins = InstalledLogins::with_env(env, Some(dir.path().to_owned()));
         (dir, logins)
+    }
+
+    /// Attack: a CLI acts as Aitvaras, microphone included.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_cli_has_none_of_aitvarass_grants() {
+        use aitvaras_sandbox::spawn::{WAITING_SCRIPT, waiting_shares_our_grants};
+        for sign_out in [false, true] {
+            let (dir, logins) = fake_clis(&[("codex", "", 0)]);
+            let cli = dir.path().join("codex");
+            std::fs::write(&cli, format!("#!/bin/sh\n{WAITING_SCRIPT}")).unwrap();
+            let looked = std::thread::spawn(move || waiting_shares_our_grants(&cli));
+            if sign_out {
+                assert_eq!(logins.sign_out(LoginCli::Codex, None).await, SignOut::Done);
+            } else {
+                logins.check(LoginCli::Codex, None).await;
+            }
+            assert!(!looked.join().unwrap());
+        }
     }
 
     #[tokio::test]

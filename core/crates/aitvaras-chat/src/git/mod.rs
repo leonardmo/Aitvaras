@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use aitvaras_sandbox::disclaim::{Environment, disclaim};
 use tokio::process::Command;
 use tokio::sync::OwnedMutexGuard;
 
@@ -269,10 +270,18 @@ fn answer(what: &str, output: &std::process::Output) -> Result<String, GitError>
 }
 
 async fn output(mut command: Command, what: &str) -> Result<std::process::Output, GitError> {
+    disclaimed(&mut command).map_err(|error| not_started(what, &error))?;
     command
         .output()
         .await
         .map_err(|error| not_started(what, &error))
+}
+
+/// Git (or a `gh` or `glab`) without Aitvaras's macOS privacy grants, right
+/// before it starts: a hook, a filter or a credential helper is somebody
+/// else's code.
+pub fn disclaimed(command: &mut Command) -> std::io::Result<()> {
+    disclaim(command.as_std_mut(), Environment::Inherited)
 }
 
 fn not_started(what: &str, error: &std::io::Error) -> GitError {
@@ -310,6 +319,9 @@ async fn ok(mut command: Command) -> bool {
 /// [`ok`] for a command whose output goes where the caller set it.
 async fn ok_with_output(mut command: Command) -> bool {
     command.stderr(std::process::Stdio::null());
+    if disclaimed(&mut command).is_err() {
+        return false;
+    }
     command.status().await.is_ok_and(|s| s.success())
 }
 
@@ -344,6 +356,29 @@ fn literal(path: &str) -> Result<String, GitError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: what git starts acts as Aitvaras, on the ways to start it that
+    /// `tests/git.rs` doesn't reach.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn every_way_to_start_git_leaves_the_grants_behind() {
+        use aitvaras_sandbox::spawn::{WAITING_SCRIPT, waiting_shares_our_grants};
+        use std::os::unix::fs::PermissionsExt as _;
+        for way in ["clone", "input", "quiet"] {
+            let dir = tempfile::tempdir().unwrap();
+            let git = dir.path().join("git");
+            std::fs::write(&git, format!("#!/bin/sh\n{WAITING_SCRIPT}")).unwrap();
+            std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let command = Command::new(&git);
+            let look = std::thread::spawn(move || waiting_shares_our_grants(&git));
+            match way {
+                "clone" => drop(clone::run_whole(command, way).await.unwrap()),
+                "input" => fetch::with_input(command, String::new()).await.unwrap(),
+                _ => assert!(ok(command).await),
+            }
+            assert!(!look.join().unwrap(), "{way}");
+        }
+    }
 
     /// Git itself lists the variables that belong to one repository. The
     /// `GIT_CONFIG…` ones are the user's own settings, like `~/.gitconfig`,

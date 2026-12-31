@@ -4148,5 +4148,8 @@ async fn the_step_list_is_checked_and_leaves_no_trace() {
 }
 
 #[cfg(target_os = "macos")]
+#[path = "gateway/ends.rs"]
+mod ends;
+#[cfg(target_os = "macos")]
 #[path = "gateway/ports.rs"]
 mod ports;

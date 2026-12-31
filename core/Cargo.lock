@@ -288,6 +288,7 @@ name = "aitvaras-sandbox"
 version = "0.1.0"
 dependencies = [
  "aitvaras-sandbox",
+ "getrandom 0.4.4",
  "if-addrs",
  "landlock",
  "libc",

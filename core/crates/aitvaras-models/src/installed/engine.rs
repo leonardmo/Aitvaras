@@ -571,6 +571,7 @@ impl Engine {
             ]
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .to_vec(),
+            own: aitvaras_sandbox::spawn::Own::Group,
         })
     }
 }
