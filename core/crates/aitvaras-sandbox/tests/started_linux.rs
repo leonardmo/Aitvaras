@@ -390,17 +390,37 @@ async fn nothing_outlives_aitvaras() {
 }
 
 /// A command outside the sandbox doesn't get what the helper's AppArmor
-/// profile allows (user namespaces).
+/// profile allows (user namespaces), also where nothing Aitvaras starts can
+/// get new privileges, as in its systemd service.
+#[allow(unsafe_code)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_outside_isnt_in_the_helpers_profile() {
     let place = place();
-    let command = place.command(
-        "cat /proc/self/attr/apparmor/current 2>/dev/null; :",
-        Outside,
-    );
-    let mut child = spawn(&command).unwrap();
-    let (said, _) = output(&mut child).await;
-    assert!(!said.contains("aitvaras"), "{said}");
+    let script = "for p in $PPID self; do cat /proc/$p/attr/apparmor/current || echo none; done";
+    let command = place.command(script, Outside);
+    for confined in [false, true] {
+        let runtime = tokio::runtime::Handle::current();
+        let start = || {
+            let _runtime = runtime.enter();
+            if confined {
+                // SAFETY: plain integers; it holds for this thread, which ends.
+                let set = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
+                assert_eq!(set, 0);
+            }
+            spawn(&command).unwrap()
+        };
+        let mut child = std::thread::scope(|scope| scope.spawn(start).join().unwrap());
+        let (said, err) = output(&mut child).await;
+        let labels: Vec<&str> = said.lines().collect();
+        assert_eq!(labels.len(), 2, "{said} {err}");
+        if std::env::var_os("CI").is_some() {
+            assert!(
+                labels[0].contains("aitvaras"),
+                "no profile to leave: {said}"
+            );
+        }
+        assert!(!labels[1].contains("aitvaras"), "{said}");
+    }
 }
 
 /// Runs `then` as root of a user and mount namespace of its own, whose words
