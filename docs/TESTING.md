@@ -48,7 +48,8 @@ suites run weekly instead.
 
 ## PR gate (target ≤ 10 minutes)
 
-Jobs run in parallel and each is required:
+Jobs run in parallel. The rules for `main` require each of them, by the list in
+`scripts/configure-github.sh`, except "Design system" (#465):
 
 1. **Hygiene** (Linux, ~1 min): privacy sweep, hard-rule checks, commit
    metadata. Unchanged from today. Next to it, **Deep review recorded**
@@ -57,8 +58,7 @@ Jobs run in parallel and each is required:
    "Review grades").
    **Every platform** (its own workflow too) checks that a design change
    reaches every app and its spec, and that the description says what was done
-   on Mac, Android and the server (AGENTS.md, "One design, every app"). It is new, and required only once
-   the maintainer adds it to the branch rules (#465).
+   on Mac, Android and the server (AGENTS.md, "One design, every app").
 2. **Core** (Linux, cached): `cargo fmt --check`, `clippy -D warnings`,
    `cargo nextest` (unit, property with bounded cases, snapshot, adapters,
    multi-peer), `cargo-deny` (licenses, advisories, duplicate versions).
