@@ -471,16 +471,21 @@ impl Transcript {
         true
     }
 
-    /// Notes how the latest card for `id` was settled.
+    /// Notes how the latest card for `id` was settled, the first time.
     pub fn decide(&mut self, id: &RequestId, how: CardDecision) {
         for (index, row) in self.rows.iter_mut().enumerate().rev() {
             if let Row::Card {
-                request, decision, ..
+                request,
+                decision,
+                answered,
+                ..
             } = row
                 && request == id
             {
-                *decision = Some(how);
-                self.changed.insert(index);
+                if !*answered {
+                    *decision = Some(how);
+                    self.changed.insert(index);
+                }
                 return;
             }
         }

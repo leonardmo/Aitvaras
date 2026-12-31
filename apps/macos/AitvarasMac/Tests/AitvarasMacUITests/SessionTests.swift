@@ -663,6 +663,10 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(session.opening)
         session.open(notice: .devices)
         XCTAssertEqual(session.selection, .devices)
+        // The user went on meanwhile: it no longer takes them away.
+        session.open(notice: .chat("c", on: .device("not here yet")))
+        session.select(.activity)
+        XCTAssertNil(session.opening)
     }
 
     func testAHundredThousandEntries() async throws {

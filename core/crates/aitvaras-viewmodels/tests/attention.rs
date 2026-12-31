@@ -8,13 +8,14 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use aitvaras_agents::{AgentEvent, Question, RequestId, RequestKind};
 use aitvaras_mesh::{MemoryMesh, MemoryNetwork, Mesh};
 use aitvaras_model::ProjectId;
 use aitvaras_peer::{PeerClient, PeerHost, StatusReport};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::{
     AgentSource, AttentionPace, ChatAgent, ChatState, Core, CoreConfig, DeviceRole, MeshSetup,
-    TranscriptItem, WindowRequest,
+    QuestionAnswer, TranscriptItem, WindowRequest,
 };
 use common::chat::{ChatsMirror, FakeLauncher, SubchatsMirror, TranscriptMirror};
 use tokio::time::Instant;
@@ -636,12 +637,74 @@ async fn a_resting_phone_waits_too_and_still_counts_the_cards() {
     // The chat says where, by the name the server knows the Mac by.
     let shown = TranscriptMirror::new();
     let _shown = theirs.subscribe_transcript(&chat, TAIL, shown.clone());
-    let settled = || {
-        shown.window().rows.iter().find_map(|row| match &row.item {
-            TranscriptItem::Approval { settled, .. } => settled.clone(),
-            _ => None,
-        })
+    let says = async |id: &str, words: &str| {
+        let settled = || {
+            shown.window().rows.iter().find_map(|row| match &row.item {
+                TranscriptItem::Approval {
+                    request, settled, ..
+                }
+                | TranscriptItem::Plan {
+                    request, settled, ..
+                }
+                | TranscriptItem::Questions {
+                    request, settled, ..
+                } if request == id => settled.clone(),
+                _ => None,
+            })
+        };
+        shown.deliveries.until(|| settled().is_some()).await;
+        assert_eq!(settled().unwrap().words, words);
     };
-    shown.deliveries.until(|| settled().is_some()).await;
-    assert_eq!(settled().unwrap().words, "Allowed on mac");
+    says("r1", "Allowed on mac").await;
+
+    // So does every other answer.
+    let agent = server.launcher.latest().await;
+    agent.request("r2", "Bash");
+    waiting
+        .deliveries
+        .until(|| card_of(&waiting).is_some())
+        .await;
+    let card = card_of(&waiting).unwrap();
+    theirs.deny(&card, None).await.unwrap();
+    says("r2", "Denied on mac").await;
+    let asks = async |id: &str, kind| {
+        agent.emit(AgentEvent::Request {
+            id: RequestId(id.into()),
+            call: None,
+            kind,
+        });
+        let waits = || {
+            shown.window().rows.iter().any(|row| match &row.item {
+                TranscriptItem::Plan {
+                    request,
+                    actionable,
+                    ..
+                }
+                | TranscriptItem::Questions {
+                    request,
+                    actionable,
+                    ..
+                } => request == id && *actionable,
+                _ => false,
+            })
+        };
+        shown.deliveries.until(waits).await;
+    };
+    asks("p1", RequestKind::Plan { text: "Dig".into() }).await;
+    theirs.answer_plan(&chat, "p1", true, None).await.unwrap();
+    says("p1", "Approved on mac").await;
+    let questions = vec![Question {
+        id: "q".into(),
+        prompt: "Where?".into(),
+        options: Vec::new(),
+        multiple: false,
+        free_text: true,
+    }];
+    asks("q1", RequestKind::Questions { questions }).await;
+    let answers = vec![QuestionAnswer {
+        question: "q".into(),
+        values: vec!["Here".into()],
+    }];
+    theirs.answer_questions(&chat, "q1", answers).await.unwrap();
+    says("q1", "Answered on mac").await;
 }

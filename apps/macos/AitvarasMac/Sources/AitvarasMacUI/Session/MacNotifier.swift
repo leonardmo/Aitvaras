@@ -92,7 +92,16 @@ public final class MacNotifier: NSObject, NotificationSink, UNUserNotificationCe
         post(notification, opening: NoticeTarget.of(notification))
     }
 
-    func post(_ notification: NotificationRequest, opening target: SidebarSelection?) {
+    /// For tests, which have no Notification Center.
+    @MainActor var posted: ((NotificationRequest, SidebarSelection) -> Void)?
+
+    /// About a chat of a paired device.
+    @MainActor func postForDevice(_ notification: NotificationRequest, opening target: SidebarSelection) {
+        posted?(notification, target)
+        post(notification, opening: target)
+    }
+
+    private func post(_ notification: NotificationRequest, opening target: SidebarSelection?) {
         guard let center else { return }
         let content = UNMutableNotificationContent()
         content.title = notification.title

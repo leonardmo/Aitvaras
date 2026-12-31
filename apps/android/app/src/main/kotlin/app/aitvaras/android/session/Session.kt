@@ -149,6 +149,8 @@ class Session(
 
     /** Opens a chat on [device], or without one the copy kept here. */
     fun open(device: PairedDevice?, id: String) {
+        // The user went elsewhere: a pressed notification that waits must not take them away later.
+        wanted = null
         if (chat?.id == id && chat?.device === device) return
         closeChat()
         try {

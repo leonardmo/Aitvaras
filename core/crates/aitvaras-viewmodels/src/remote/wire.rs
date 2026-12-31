@@ -1099,14 +1099,18 @@ mod tests {
             serde_json::json!({ "type": "approve", "card": "c", "forProject": false }),
             serde_json::json!({ "type": "deny", "card": "c", "reason": null }),
             serde_json::json!({ "type": "approvePair", "card": "c" }),
+            serde_json::json!({
+                "type": "answerPlan", "chat": "c", "request": "r", "approve": true, "feedback": null
+            }),
+            serde_json::json!({
+                "type": "answerQuestions", "chat": "c", "request": "r", "answers": []
+            }),
         ] {
             let plain: Action = serde_json::from_value(action.clone()).unwrap();
             let mut posing = action;
             posing["on"] = "Mac".into();
             posing["from"] = "Mac".into();
-            if let Ok(read) = serde_json::from_value::<Action>(posing) {
-                assert_eq!(read, plain);
-            }
+            assert_eq!(serde_json::from_value::<Action>(posing).unwrap(), plain);
         }
     }
 }

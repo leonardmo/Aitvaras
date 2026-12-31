@@ -133,7 +133,7 @@ public final class AppSession {
                 NSApp?.isActive == true && openChat?.id == chat && openChat?.place == .device(device)
             }),
         time: { [core] in await core.timeToNotify(owner: $0) },
-        post: { [notifier] in notifier.post($0, opening: $1) },
+        post: { [notifier] in notifier.postForDevice($0, opening: $1) },
         withdraw: { [notifier] in notifier.withdraw($0) })
     /// What a pressed notification is about, until it is here.
     @ObservationIgnored var opening: SidebarSelection?
@@ -486,16 +486,16 @@ public final class AppSession {
             liveOn: { [self] in summary(of: id, on: .device($0)) != nil })
         switch decision {
         case .stay: break
-        case .go(let next): select(next)
+        case .go(let next): show(next)
         case .recheck:
             let stale = selection
             Task {
                 try? await Task.sleep(for: .seconds(2))
                 guard selection == stale else { return }
                 if summary(of: id, on: .mac) != nil {
-                    select(.chat(id, on: .mac))
+                    show(.chat(id, on: .mac))
                 } else if mirror(id) == nil {
-                    select(.newChat(project: nil))
+                    show(.newChat(project: nil))
                 }
             }
         }
@@ -617,6 +617,13 @@ public final class AppSession {
     }
 
     public func select(_ selection: SidebarSelection) {
+        // The user went elsewhere: a pressed notification that still waits
+        // for its device must not take them away later.
+        opening = nil
+        show(selection)
+    }
+
+    private func show(_ selection: SidebarSelection) {
         guard selection != self.selection else { return }
         find.close()
         drafts.flush()
@@ -1321,7 +1328,7 @@ public final class AppSession {
         Task {
             for _ in 0..<100 {
                 if summary(of: chat, on: place) != nil {
-                    if case .chat(chat, _) = selection { select(.chat(chat, on: place)) }
+                    if case .chat(chat, _) = selection { show(.chat(chat, on: place)) }
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(100))
@@ -1546,7 +1553,7 @@ public final class AppSession {
         followAsks()
         followSelection()
         for device in gone {
-            if openChat?.place == .device(device.id) { select(.devices) }
+            if openChat?.place == .device(device.id) { show(.devices) }
             notices.forget(device.id)
             notifier.withdrawOthers(prefix: ChatNotices.prefix(device.id), keeping: [])
             Task { await device.close() }

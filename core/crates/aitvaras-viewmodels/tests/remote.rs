@@ -4463,7 +4463,7 @@ mod conversations {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn conversation_archive_while_approval_is_pending() {
-        let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+        let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
         let a = chat(&mac).await;
         let b = mac
             .core
@@ -4499,7 +4499,23 @@ mod conversations {
                     .set_chat_archived(&b.to_string(), true)
                     .await
                     .unwrap();
-                mac.core.approve_pair(&id).await.unwrap();
+                // From the other device, whose name the card keeps.
+                let theirs = server.core.on(&device(2).to_hex()).unwrap();
+                theirs.approve_pair(&id).await.unwrap();
+                let card = mac
+                    .core
+                    .store()
+                    .read(|conn| aitvaras_store::approvals::get(conn, id.parse().unwrap()))
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    matches!(
+                        &card.state,
+                        aitvaras_model::CardState::Approved { on: Some(on), .. } if !on.is_empty()
+                    ),
+                    "{:?}",
+                    card.state
+                );
             }
         );
         assert!(matches!(

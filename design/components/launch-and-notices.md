@@ -48,8 +48,9 @@ picks one.
 | **Browser page** after a sign-in | the dragon, "Signed in", "You can close this tab." |
 
 **Pressing a notification** opens its chat, also when that started the app, and one
-about a device opens the devices. A chat that is gone by then opens nothing. The
-Mac and the phone both tell about chats of every paired device they reach, not only
+about a device opens the devices. A chat that is gone by then opens nothing.
+One whose device isn't reached yet opens on the phone at once (it says so there), on
+the Mac when the device is, unless the user went elsewhere meanwhile. The Mac and the phone both tell about chats of every paired device they reach, not only
 of their own; each chat has one notification at a time.
 
 **While the user is active on another device** (D41), a notification about a chat

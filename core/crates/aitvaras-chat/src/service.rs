@@ -229,6 +229,8 @@ pub struct OpenRequest {
     pub with_parent: Option<Uuid>,
     /// What was answered, until the agent takes it.
     pub(crate) decision: Option<CardDecision>,
+    /// For an approval: whether the policy let it through.
+    pub(crate) gate: Option<Arc<ApprovalGate>>,
 }
 
 /// The Auto reviewer at work on one call through Aitvaras's gateway (D33).
@@ -3974,6 +3976,7 @@ impl ChatService {
                     reviewing,
                     with_parent,
                     decision: None,
+                    gate: pending.as_ref().map(|pending| Arc::clone(&pending.gate)),
                 });
                 // Only now: its answer may come at once, and has to find the
                 // question here.
@@ -4025,10 +4028,7 @@ impl ChatService {
                 // The agent settled it (answered, or gave up on it): a card
                 // still waiting for it goes.
                 let decision = self.settled(session, id).await;
-                if let Some(decision) = decision {
-                    let mut state = session.state.lock().await;
-                    state.transcript.decide(id, decision);
-                }
+                session.state.lock().await.transcript.decide(id, decision);
                 let (none_left, asked) = {
                     let mut live = lock(&session.live);
                     let asked = live
@@ -4697,13 +4697,15 @@ impl ChatService {
     }
 
     /// How a request the agent settled was decided. Cancels its card if the
-    /// agent gave up on it.
-    async fn settled(&self, session: &Session, id: &RequestId) -> Option<CardDecision> {
-        let (invocation, noted) = {
-            let live = lock(&session.live);
-            let open = live.open_requests.iter().find(|open| open.id == id.0)?;
-            (open.invocation, open.decision.clone())
-        };
+    /// agent gave up on it. Allowed only if somebody or the policy did:
+    /// without a trace of an answer, nobody gave one.
+    async fn settled(&self, session: &Session, id: &RequestId) -> CardDecision {
+        let open = lock(&session.live)
+            .open_requests
+            .iter()
+            .find(|open| open.id == id.0)
+            .cloned();
+        let invocation = open.as_ref().and_then(|open| open.invocation);
         let gave_up = session.cancel_approvals(Some(id));
         let card = match invocation {
             Some(invocation) => self
@@ -4713,21 +4715,24 @@ impl ChatService {
                 .flatten(),
             None => None,
         };
-        let given_up = !gave_up.is_empty();
         self.end_cancelled(gave_up).await;
         let (how, on) = match card.map(|card| card.state) {
             Some(CardState::Approved { on, .. }) => (Decided::Allowed, on),
             Some(CardState::Denied { on, .. }) => (Decided::Denied, on),
             Some(_) => (Decided::GivenUp, None),
             // Decided without asking the user, or a plan or question.
-            None if noted.is_some() => return noted,
-            None if given_up => (Decided::GivenUp, None),
-            None => {
-                invocation?;
-                (Decided::Allowed, None)
-            }
+            None => match open {
+                Some(OpenRequest {
+                    decision: Some(noted),
+                    ..
+                }) => return noted,
+                Some(OpenRequest {
+                    gate: Some(gate), ..
+                }) if gate.allowed() => (Decided::Allowed, None),
+                _ => (Decided::GivenUp, None),
+            },
         };
-        Some(CardDecision { how, on })
+        CardDecision { how, on }
     }
 
     /// Notes what a request is being answered with. The first answer

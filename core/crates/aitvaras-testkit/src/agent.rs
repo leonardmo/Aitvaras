@@ -60,6 +60,8 @@ pub struct FakeAgent {
     pub background: AtomicBool,
     /// `send` fails, and only a moment after the process ended.
     pub hangs_send: AtomicBool,
+    /// It takes no answer to its requests.
+    pub refuses_answers: AtomicBool,
     /// The next call of this method panics, once: `send`, `next_event`
     /// (with the next event) or `answer`.
     pub panics_in: Mutex<Option<&'static str>>,
@@ -98,6 +100,7 @@ impl FakeAgent {
             answered: Mutex::new(None),
             background: AtomicBool::new(false),
             hangs_send: AtomicBool::new(false),
+            refuses_answers: AtomicBool::new(false),
             panics_in: Mutex::new(None),
         })
     }
@@ -315,6 +318,9 @@ impl Agent for FakeAgent {
             return Err(AgentError::InvalidState("exited"));
         }
         self.may_panic("answer");
+        if self.refuses_answers.load(Ordering::SeqCst) {
+            return Err(AgentError::InvalidState("busy"));
+        }
         self.answers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
