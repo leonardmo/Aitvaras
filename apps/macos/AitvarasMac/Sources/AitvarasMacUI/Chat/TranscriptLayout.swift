@@ -688,6 +688,10 @@ enum TranscriptLayouts {
     ) -> RowLayout {
         let secondary = AitvarasTokens.Color.Text.secondary
         let row = NSMutableAttributedString(attributedString: RowStyle.caption(words.row, color: secondary))
+        // The caption's own line break would cut the line without "…".
+        let oneLine = NSMutableParagraphStyle()
+        oneLine.lineBreakMode = .byTruncatingTail
+        row.addAttribute(.paragraphStyle, value: oneLine, range: NSRange(location: 0, length: row.length))
         if let link = words.opens.flatMap(ChatNameLink.url), let name = words.name, actions.openChat != nil {
             row.addAttributes(
                 [.link: link, .foregroundColor: NSColor(AitvarasTokens.Color.Text.link)], range: name)

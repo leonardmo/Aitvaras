@@ -40,7 +40,7 @@ pub fn unusable(server: Uuid, model: &Model) -> Option<&'static str> {
 /// isn't known, and what to do about it.
 pub fn note(server: Uuid, model: &Model) -> Option<String> {
     let k = |tokens: u64| {
-        if tokens % 1024 == 0 {
+        if tokens.is_multiple_of(1024) {
             format!("{}k", tokens / 1024)
         } else {
             format!("{}k", tokens.div_ceil(1000))
