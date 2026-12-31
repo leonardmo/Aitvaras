@@ -1,7 +1,7 @@
 # Terminal panel
 
 Catalog: section "Terminal panel". Behavior: `docs/features/chat.md`, "Running a
-suggested command" (D39).
+suggested command" (D39, D43). On the phone: `android.md`, "Terminal".
 
 ## The Run button
 
@@ -11,7 +11,7 @@ same look, a play glyph and the device's name.
 | Chat runs on | Label |
 |---|---|
 | this Mac | Run on this Mac |
-| another device | Run on Home server |
+| another device | Run on Home server, on the Mac and on the phone |
 
 - While the command runs, the button says **Show** and opens its panel, also after
   it ended until the panel has shown that. Then it says Run Again.
@@ -39,7 +39,8 @@ coming back shows it again.
 2. **Command:** the whole command in `text.terminalCommand` on
    `surface.terminal`, never cut; above eight lines it scrolls by itself. Below it
    in the caption size where it runs: "On this Mac, in the folder website. As you,
-   outside the sandbox."
+   outside the sandbox." On another device: "On Home server, in the folder
+   website. With your rights there, outside the sandbox."
 3. **Warnings** as the strip of a card (`transcript-and-cards.md`, "Command").
 4. **Output:** the terminal, `surface.terminal`, mono at the footnote size. It
    follows the end like the chat, and a scroll back stops that. Colors are the
@@ -64,6 +65,10 @@ coming back shows it again.
 | Its output broke the terminal | exclamation dot, "Stopped: its output couldn't be shown" | Send to Chat, Run Again |
 | Stopped | pause dot, "Stopped by you" | Send to Chat, Run Again |
 | Couldn't start | exclamation dot, the reason | Run Again |
+| Its device can't be reached | crossed-out Wi-Fi, "Home server can't be reached. What runs there goes on." | Stop |
+| Stop pressed meanwhile | crossed-out Wi-Fi, "Stops as soon as Home server answers" | Stop, greyed |
+| Aitvaras quit there | exclamation dot, "Aitvaras on Home server quit, which ended the command." | Run Again |
+| Permission taken back | exclamation dot, "Home server doesn't let this Mac use it any more." | Run Again |
 
 **Before it runs** the output's place is empty and the command has the room. Run
 has no keyboard focus and isn't the default button, so a Return meant for the
@@ -86,14 +91,21 @@ The caret is a block in `text.terminalCommand`, hollow without focus. ⌘C copie
 selection, ⌘V pastes; a paste with more than one line asks first ("Paste 3
 lines?"), unless the program takes pastes as one piece. A line end after a single
 line isn't pasted, so the user presses Return. A password doesn't show,
-as in every terminal.
+as in every terminal. While the device of the command can't be reached, the
+terminal takes no keys and its caret is hollow.
+
+## When the chat runs on another device
+
+The panel is the same, and every device that may use the other one shows it. When
+the connection is lost the chat becomes its copy after a few seconds, and the panel
+stays beside it. The copy has no Run button.
 
 ## Closing
 
 Close hides the panel; what runs goes on. The chat's row in the sidebar then has
 the terminal mark ("Command running: npm start"). It opens the chat with its
-panel. A command that ended is forgotten once its panel is closed. Quitting ends
-all of them; while one runs, Aitvaras asks: "Quit and stop 1 command?" It doesn't ask when the system or an
+panel. A command that ended is forgotten once its panel is closed, on every
+device. Quitting ends all commands on this Mac, not those on other devices; while one runs, Aitvaras asks: "Quit and stop 1 command?" It doesn't ask when the system or an
 update ends it with a signal.
 
 ## Accessibility

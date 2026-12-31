@@ -14,7 +14,7 @@ let d; // the catalog's helpers, set by addPhone
 
 export const phoneGroups = [
   ['Try it', ['phone']],
-  ['Screens', ['phone-home', 'phone-start', 'phone-aitvaras', 'phone-chat', 'phone-asks', 'phone-composer', 'phone-sheets', 'phone-pages', 'phone-devices', 'phone-problems']],
+  ['Screens', ['phone-home', 'phone-start', 'phone-aitvaras', 'phone-chat', 'phone-asks', 'phone-terminal', 'phone-composer', 'phone-sheets', 'phone-pages', 'phone-devices', 'phone-problems']],
   ['Around the app', ['phone-system', 'phone-rules']],
   ['Later', ['phone-later']],
 ];
@@ -289,6 +289,16 @@ export function addPhone(helpers) {
     () => chat(samples.sync, `${user('Plan it first.')}${card('plan', 'Plan', '<ul class="steps"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>', btn('Keep planning') + btn('Approve plan', 'primary'), { sub: '3 steps' })}${resolved('Allowed: npm test')}${resolved('Answered on Mac')}`, { caption: 'Plan, and decided cards', note: 'A decided card becomes one quiet line' }),
     () => chat(samples.sync, user('Make the test wait longer.'), { caption: 'Another chat needs you', note: 'A bar below the header, in any chat', below: `<div class="ph-any">${waitingBar(1)}</div>` }),
     () => chat(samples.sync, user('Make the test wait longer.'), { caption: 'Its card, on top', note: 'The whole card. Back puts it away and answers nothing', below: `<div class="ph-any is-open">${waitingCard(card('terminal', 'Run a command', command('npm run build'), allow(false), { says: 'Build the site' }), { chat: 'Draft release notes', device: 'Mac' })}</div>` })));
+
+  const term = ({ head, time = '', cmd, risks = [], place = true, out = '', keys = '', foot = '' }) => `<div class="ph-term"><div class="ph-term-head">${head}<span class="num dim">${time}</span><button class="btn plain icon-only" aria-label="Close the terminal">${ic('x', 18)}</button></div>${place ? `${risks.length ? command(cmd, risks) : `<div class="terminal"><div class="cmd"><span class="prompt">$</span> ${cmd}</div></div>`}<div class="ph-term-place">On Home server, in the folder website. With your rights there, outside the sandbox.</div>` : ''}${out ? `<div class="terminal ph-term-out">${out}</div>` : '<span class="grow"></span>'}${keys}${foot ? `<div class="ph-term-foot">${foot}</div>` : ''}</div>`;
+  const termKeys = (held = false) => `<div class="ph-term-keys">${['Esc', 'Tab', 'Ctrl', '‹', '⌄', '⌃', '›', 'Paste'].map((k) => `<button class="${held && k === 'Ctrl' ? 'on' : ''}">${k}</button>`).join('')}</div>`;
+  const question = '<div>Need to install the following packages:</div><div>create-website@2.1.0</div><div>Ok to proceed? (y) <span class="s-caret"></span></div>';
+  section('phone-terminal', 'Terminal', 'A command an agent suggests has a Run button that names the device it runs on. Its terminal is a page over the chat, with the keys a phone’s keyboard doesn’t have.', () => set(
+    () => chat(samples.sync, `<p>The project isn’t created yet. It asks a question on the way, so run it yourself:</p><div class="s-code-block"><div class="s-code-head">bash<span class="grow"></span>${btn(`${ic('play', 14)}Run on Home server`, 'plain')}${btn('Copy', 'plain')}</div><pre>npm create website</pre></div>`, { caption: 'A suggested command' }),
+    () => phone(term({ head: `${ic('shieldAlert', 18)}<b class="risk">Run this command?</b>`, cmd: 'sudo rm -rf /opt/website-cache', risks: ['Admin rights', 'Deletes files'], foot: btn('Cancel') + btn('Run', 'primary') }), { caption: 'With a warning', note: 'The whole command shows first' }),
+    () => phone(term({ head: '<span class="spin-dot"></span><b>Running</b>', time: '0:08', cmd: 'npm create website', out: question, keys: termKeys(), foot: btn('Send to Chat', 'plain') + btn('Stop') }), { caption: 'It runs' }),
+    () => phone(`${term({ head: `<span class="spin-dot"></span><b>Running</b>${btn('Stop')}`, time: '0:12', place: false, out: question, keys: termKeys(true) })}${keyboard()}`, { caption: 'Typing', note: 'The output keeps the room; Ctrl holds for the next key', attrs: 'data-keys' }),
+    () => phone(term({ head: `${ic('wifiOff', 18)}<b>Home server can’t be reached. What runs there goes on.</b>`, time: '2:31', cmd: 'sudo apt upgrade', out: '<div>Unpacking website-tools (2.4) …</div>', foot: btn('Stop') }), { caption: 'Its device is away' })));
 
   const fileChip = (name, sub, iconName) => `<span class="ph-file">${ic(iconName, 18)}<span><b>${name}</b><span>${sub}</span></span><button aria-label="Remove">${ic('x', 14)}</button></span>`;
   section('phone-composer', 'Composer', 'One line until you type. Then it grows upward with the model, and Send turns Dusk. In a running chat Send becomes Stop.', () => set(

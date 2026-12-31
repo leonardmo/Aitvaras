@@ -32,6 +32,7 @@ and its reason. A difference that isn't here is a mistake.
 | Text | `text.*`, `chat.size` | `textTouch.*`, `chat.sizeTouch`, in sp | Read from the hand, and it grows with the system's font size. |
 | Rows and controls | `layout.rowHeight`, `control.height.*` | `layout.rowHeightTouch`, `control.touch` | A finger needs 48 dp. |
 | A failed start | a small window with Quit and Try Again | a page with Try Again | An app is left with Home or Back on a phone; no app there has a Quit button. |
+| The terminal of a suggested command | a column beside the chat | a page over it ("Terminal") | Beside the chat there is no room. |
 | The error bar | glass at the bottom of the window, with Dismiss | a dialog, with OK | The bottom of the screen belongs to the dock and the keyboard. |
 
 - **State dots of another size:** only the one on the large tile that heads a
@@ -216,6 +217,8 @@ The one entry for everything the user wants done.
   one) and Project settings.
 - **New project…** is the last row of the list.
 - **An unsent draft** shows the pencil before the time (`chat.md`, "Drafts").
+- **A running command** of the user shows the terminal mark there. It is no button of
+  its own as on the Mac, where a pointer can hit it: the chat has "Command running".
 - **Copies** of chats whose device is away are in the same list, with the copy
   mark and "Copy from Mac" as their line. Only their glyph dims; the title keeps
   full contrast. A row is there once: the chat itself while its device can be
@@ -289,10 +292,38 @@ The one entry for everything the user wants done.
   too small to press.
 - **New subchat** in the chat's menu opens the start page's composer with the
   parent's name above it; Send starts the subchat and opens it.
+- **A suggested command** has Run in the header of its code block, left of Copy
+  ("Run on Home server"). While one runs, the chip **Command running** stands under
+  the title and opens its terminal: the code block may be far up.
 - **Device away:** after four seconds the chat shows its copy, and goes back to
   the live chat by itself. In a copy, one line takes the composer's place: whose
   copy it is, and **Open on …** or **Allow…**. There is no Continue Here,
   because no agent runs on the phone.
+
+## Terminal
+
+What `terminal-panel.md` says, with the same words and states, on a page of its
+own: beside the chat there is no room.
+
+- **Place:** it slides up over the chat and the dock (`spring.snappy`), on
+  `surface.content`. Close and Android's back hide it; what runs goes on, and
+  "Command running" opens it again. No swipe closes it: a finger moves the output.
+- **Top to bottom:** head, command, where it runs, warnings, output, keys, foot. Of
+  a long command about four lines show while it runs, and it scrolls.
+- **While the keyboard is up,** only the head, the output and the keys show, so
+  that the output keeps the room, also with the phone held sideways. Stop then
+  stands in the head.
+- **Keyboard:** a command that just started opens it, and so does a tap on the output.
+  It doesn't suggest, correct or learn anything here, since what is typed may be a
+  password.
+- **Keys** a phone's keyboard doesn't have, in one row above it, each
+  `control.touch` high: Esc, Tab, Ctrl, the four arrows, Paste. Ctrl stays on for the
+  next key. In large text the row scrolls sideways. A connected keyboard works
+  as on the Mac.
+- **Copy:** a long press on the output selects text. The line ends that are there only
+  because the phone is narrow aren't copied.
+- **Turning the phone** gives the command the new width and keeps everything.
+- **Several commands** in one chat: a tap on the head lists them in a sheet.
 
 ## Composer
 
