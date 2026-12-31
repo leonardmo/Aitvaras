@@ -5003,9 +5003,10 @@ public protocol CardDeskProtocol: AnyObject, Sendable {
     
     /**
      * What the devices have now, and the chat the user looks at (`None` in
-     * a new one).
+     * a new one). `devices`: how many devices wait to join or ask to use
+     * another one, where the user can say yes here.
      */
-    func update(places: [WaitingPlace], openChat: String?)  -> WaitingView
+    func update(places: [WaitingPlace], openChat: String?, devices: UInt32)  -> WaitingView
     
     func view()  -> WaitingView
     
@@ -5121,15 +5122,17 @@ open func putAway() -> WaitingView  {
     
     /**
      * What the devices have now, and the chat the user looks at (`None` in
-     * a new one).
+     * a new one). `devices`: how many devices wait to join or ask to use
+     * another one, where the user can say yes here.
      */
-open func update(places: [WaitingPlace], openChat: String?) -> WaitingView  {
+open func update(places: [WaitingPlace], openChat: String?, devices: UInt32) -> WaitingView  {
     return try!  FfiConverterTypeWaitingView_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_aitvaras_ffi_fn_method_carddesk_update(
             self.uniffiCloneHandle(),
         FfiConverterSequenceTypeWaitingPlace.lower(places),
-        FfiConverterOptionString.lower(openChat),uniffiCallStatus
+        FfiConverterOptionString.lower(openChat),
+        FfiConverterUInt32.lower(devices),uniffiCallStatus
     )
 })
 }
@@ -9876,7 +9879,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_carddesk_put_away() != 20352) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_carddesk_update() != 1052) {
+    if (uniffi_aitvaras_ffi_checksum_method_carddesk_update() != 64916) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_carddesk_view() != 1704) {

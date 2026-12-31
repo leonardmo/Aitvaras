@@ -16,7 +16,7 @@ final class WaitingTests: XCTestCase {
                 approvals: [], proposals: [])
         }
         return WaitingModel.Source(
-            places: [WaitingPlace(device: "server", name: "Home server", canAnswer: true, chats: chats)], open: nil)
+            places: [WaitingPlace(device: "server", name: "Home server", canAnswer: true, chats: chats, approvals: [])], open: nil)
     }
 
     private func approval(_ card: String) -> TranscriptItem {
@@ -47,6 +47,21 @@ final class WaitingTests: XCTestCase {
         XCTAssertEqual(ready.turn, first.turn)
         XCTAssertTrue(model.takesAnswer(ready.turn))
         XCTAssertFalse(model.takesAnswer(ready.turn), "the second click of a double click")
+    }
+
+    /// The number on the icon is the core's, also for what no bar shows.
+    func testTheNumberCountsTheOpenChatOtherApprovalsAndDevices() {
+        let model = WaitingModel()
+        var now = source("a", "b")
+        now.open = "chat a"
+        now.places[0].approvals = ["a", "b", "of no chat"]
+        now.devices = 1
+        model.update(now)
+        XCTAssertEqual(model.view.number, 4)
+        now.places[0].canAnswer = false
+        now.devices = 0
+        model.update(now)
+        XCTAssertEqual(model.view.number, 0)
     }
 
     func testAnAnswerToACardThatWasSwappedDoesntCount() async throws {

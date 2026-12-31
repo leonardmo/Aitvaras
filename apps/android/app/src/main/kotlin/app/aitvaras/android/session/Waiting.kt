@@ -20,16 +20,16 @@ class Waiting(main: CoroutineScope, cards: () -> CardDeskInterface) {
 
     /** Every chat with a card, on each device. */
     val chats = Subchats(null, main)
-    var view by mutableStateOf(WaitingView(null, null))
+    var view by mutableStateOf(NOTHING)
         private set
 
-    /** What the cards come from, and the open chat. */
-    data class Source(val places: List<WaitingPlace>, val open: String?)
+    /** What the cards come from, the open chat, and how many devices wait for a yes that the user can give here. */
+    data class Source(val places: List<WaitingPlace>, val open: String?, val devices: Int = 0)
 
     fun update(source: Source) {
         // Nothing waits and nothing did.
-        if (view == NOTHING && source.places.all { it.chats.isEmpty() }) return
-        view = desk.update(source.places, source.open)
+        if (view == NOTHING && source.devices == 0 && source.places.all { it.chats.isEmpty() && it.approvals.isEmpty() }) return
+        view = desk.update(source.places, source.open, source.devices.toUInt())
     }
 
     fun look() {
@@ -52,13 +52,17 @@ class Waiting(main: CoroutineScope, cards: () -> CardDeskInterface) {
     fun takes(turn: ULong): Boolean = desk.answer(turn).also { look() }
 
     companion object {
-        private val NOTHING = WaitingView(null, null)
+        private val NOTHING = WaitingView(null, 0u, null)
     }
 }
 
 /** A copy has no cards of its own, so those of its chat count. */
 val Session.waitingSource
-    get() = Waiting.Source(devices.map { WaitingPlace(it.id, it.row.name, it.isCurrent, waiting.chats.rows(it)) }, chat?.takeIf { it.device != null }?.id)
+    get() = Waiting.Source(
+        devices.map { WaitingPlace(it.id, it.row.name, it.isCurrent, waiting.chats.rows(it), it.waitingCards.map { card -> card.id }) },
+        chat?.takeIf { it.device != null }?.id,
+        devicesToLetIn.size + accessAsks.size,
+    )
 
 /** The card on top, as the parent of a subchat shows it. Null once its device is gone. */
 fun Session.card(shown: WaitingShown): SubchatCard? {

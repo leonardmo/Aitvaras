@@ -12,6 +12,8 @@
 //! - Each appearance has a number of its own ([`WaitingShown::turn`]). An
 //!   answer names it, and counts once.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -38,6 +40,10 @@ pub struct WaitingPlace {
     /// It can be reached and lets this device use it (D35).
     pub can_answer: bool,
     pub chats: Vec<SubchatRow>,
+    /// The IDs of all its waiting approvals, also those of no chat. Only
+    /// [`WaitingView::number`] counts them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<String>,
 }
 
 /// One card, the same one its chat shows.
@@ -91,6 +97,9 @@ pub struct WaitingShown {
 pub struct WaitingView {
     /// "2 chats need you"; nothing when none does, or the open chat shows it.
     pub bar: Option<String>,
+    /// Everything that waits for the user's answer, for the app's icon: the
+    /// cards of every chat, the open one too, and the devices that ask.
+    pub number: u32,
     /// While the user has the cards open.
     pub shown: Option<WaitingShown>,
 }
@@ -119,9 +128,14 @@ fn undecided(proposal: &ProposalView) -> bool {
 }
 
 pub(crate) fn has_card(chat: &SubchatRow) -> bool {
-    !chat.approvals.is_empty()
-        || chat.cards.iter().any(waits)
-        || chat.proposals.iter().any(undecided)
+    cards(chat) > 0
+}
+
+/// How many cards of the chat wait for an answer.
+pub(crate) fn cards(chat: &SubchatRow) -> usize {
+    chat.approvals.len()
+        + chat.cards.iter().filter(|row| waits(row)).count()
+        + chat.proposals.iter().filter(|p| undecided(p)).count()
 }
 
 #[derive(Clone, Debug)]
@@ -136,26 +150,52 @@ struct Item {
     card: WaitingCard,
 }
 
-fn items(places: Vec<WaitingPlace>, open: Option<&str>) -> Vec<Item> {
+/// Every chat with a card that can be answered now, once.
+fn chats(places: &[WaitingPlace]) -> Vec<(Option<String>, String, SubchatRow)> {
     let mut chats: Vec<(Option<String>, String, SubchatRow)> = Vec::new();
-    for place in places.into_iter().filter(|place| place.can_answer) {
-        for chat in place.chats {
-            // The open chat shows its own cards and those of its subchats.
-            let shown = open.is_some_and(|open| {
-                chat.chat.id == open || chat.chat.parent.as_deref() == Some(open)
-            });
+    for place in places.iter().filter(|place| place.can_answer) {
+        for chat in &place.chats {
             // While a chat moves, two devices may send it.
-            if !shown
-                && !chats
-                    .iter()
-                    .any(|(_, _, known)| known.chat.id == chat.chat.id)
+            if !chats
+                .iter()
+                .any(|(_, _, known)| known.chat.id == chat.chat.id)
             {
-                chats.push((place.device.clone(), place.name.clone(), chat));
+                chats.push((place.device.clone(), place.name.clone(), chat.clone()));
             }
         }
     }
     // Chat IDs are in the order the chats were started.
     chats.sort_by(|a, b| a.2.chat.id.cmp(&b.2.chat.id));
+    chats
+}
+
+/// How many answers are waited for. An approval that a chat shows is also in
+/// its device's list, and counts once.
+fn number(places: &[WaitingPlace], chats: &[(Option<String>, String, SubchatRow)]) -> u32 {
+    let mut approvals: HashSet<&str> = places
+        .iter()
+        .filter(|place| place.can_answer)
+        .flat_map(|place| place.approvals.iter().map(String::as_str))
+        .collect();
+    let mut others = 0;
+    for (_, _, chat) in chats {
+        approvals.extend(chat.approvals.iter().map(|card| card.id.as_str()));
+        for row in chat.cards.iter().filter(|row| waits(row)) {
+            match &row.item {
+                TranscriptItem::Approval {
+                    card_id: Some(id), ..
+                } => {
+                    approvals.insert(id);
+                }
+                _ => others += 1,
+            }
+        }
+        others += chat.proposals.iter().filter(|p| undecided(p)).count();
+    }
+    u32::try_from(approvals.len() + others).unwrap_or(u32::MAX)
+}
+
+fn items(chats: Vec<(Option<String>, String, SubchatRow)>) -> Vec<Item> {
     let mut items = Vec::new();
     for (device, device_name, chat) in chats {
         let summary = chat.chat;
@@ -212,17 +252,33 @@ struct Top {
 #[derive(Debug, Default)]
 pub struct WaitingDesk {
     items: Vec<Item>,
+    number: u32,
     open_chat: Option<String>,
     top: Option<Top>,
     turns: u64,
 }
 
 impl WaitingDesk {
-    /// What the devices have now, and the chat the user looks at.
-    pub fn update(&mut self, places: Vec<WaitingPlace>, open_chat: Option<String>, now: u64) {
+    /// What the devices have now, the chat the user looks at, and how many
+    /// devices ask for something the user can answer here.
+    pub fn update(
+        &mut self,
+        places: Vec<WaitingPlace>,
+        open_chat: Option<String>,
+        devices: u32,
+        now: u64,
+    ) {
         let before = self.at();
         let moved = self.open_chat != open_chat;
-        self.items = items(places, open_chat.as_deref());
+        let mut chats = chats(&places);
+        self.number = devices.saturating_add(number(&places, &chats));
+        // The open chat shows its own cards and those of its subchats.
+        chats.retain(|(_, _, chat)| {
+            open_chat.as_deref().is_none_or(|open| {
+                chat.chat.id != open && chat.chat.parent.as_deref() != Some(open)
+            })
+        });
+        self.items = items(chats);
         self.open_chat = open_chat;
         let Some(top) = &self.top else { return };
         // Going to another chat puts the cards away.
@@ -294,7 +350,11 @@ impl WaitingDesk {
                 look_in_ms: top.armed_at.checked_sub(now).filter(|left| *left > 0),
             }
         });
-        WaitingView { bar, shown }
+        WaitingView {
+            bar,
+            number: self.number,
+            shown,
+        }
     }
 
     fn at(&self) -> Option<usize> {

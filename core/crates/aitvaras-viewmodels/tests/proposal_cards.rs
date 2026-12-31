@@ -389,7 +389,7 @@ async fn a_proposal_waits_over_other_chats_unless_the_parent_decides_it() {
                     chat: id,
                     other: ChatId(uuid::Uuid::from_u128(77)),
                     kind: AskKind::Proposal,
-                    until_ms: None,
+                    until_ms: Some(u64::from(u32::MAX) * 1_000),
                 };
                 subchats::open_ask(ctx, &ask)?;
             }

@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.semantics.selected
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
@@ -24,6 +25,7 @@ import app.aitvaras.android.ui.group
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.NonCancellable
@@ -504,6 +506,11 @@ class Session(
             return
         }
         devicesProblem = null
+        followsWaiting = main.launch {
+            launch { snapshotFlow { waitingSource }.collect(waiting::update) }
+            // The number is a notification here, so it goes with them.
+            snapshotFlow { if (notifies) waiting.view.number.toInt() else 0 }.collect(notifier::number)
+        }
         subscriptions += core.subscribeGroup(object : GroupListener {
             override fun onPatches(patches: List<GroupPatch>) = deliver {
                 val before = group.waiting
@@ -566,7 +573,10 @@ class Session(
         }
     }
 
+    private var followsWaiting: Job? = null
+
     suspend fun close() {
+        followsWaiting?.cancel()
         chat?.close()
         waiting.chats.close()
         drafts.close()

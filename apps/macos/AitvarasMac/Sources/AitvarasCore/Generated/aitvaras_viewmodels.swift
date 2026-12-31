@@ -15808,6 +15808,11 @@ public struct WaitingPlace: Equatable, Hashable {
      */
     public var canAnswer: Bool
     public var chats: [SubchatRow]
+    /**
+     * The IDs of all its waiting approvals, also those of no chat. Only
+     * [`WaitingView::number`] counts them.
+     */
+    public var approvals: [String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -15817,11 +15822,16 @@ public struct WaitingPlace: Equatable, Hashable {
          */device: String?, name: String, 
         /**
          * It can be reached and lets this device use it (D35).
-         */canAnswer: Bool, chats: [SubchatRow]) {
+         */canAnswer: Bool, chats: [SubchatRow], 
+        /**
+         * The IDs of all its waiting approvals, also those of no chat. Only
+         * [`WaitingView::number`] counts them.
+         */approvals: [String]) {
         self.device = device
         self.name = name
         self.canAnswer = canAnswer
         self.chats = chats
+        self.approvals = approvals
     }
 
     
@@ -15843,7 +15853,8 @@ public struct FfiConverterTypeWaitingPlace: FfiConverterRustBuffer {
                 device: FfiConverterOptionString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 canAnswer: FfiConverterBool.read(from: &buf), 
-                chats: FfiConverterSequenceTypeSubchatRow.read(from: &buf)
+                chats: FfiConverterSequenceTypeSubchatRow.read(from: &buf), 
+                approvals: FfiConverterSequenceString.read(from: &buf)
         )
     }
 
@@ -15852,6 +15863,7 @@ public struct FfiConverterTypeWaitingPlace: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterBool.write(value.canAnswer, into: &buf)
         FfiConverterSequenceTypeSubchatRow.write(value.chats, into: &buf)
+        FfiConverterSequenceString.write(value.approvals, into: &buf)
     }
 }
 
@@ -15990,6 +16002,11 @@ public struct WaitingView: Equatable, Hashable {
      */
     public var bar: String?
     /**
+     * Everything that waits for the user's answer, for the app's icon: the
+     * cards of every chat, the open one too, and the devices that ask.
+     */
+    public var number: UInt32
+    /**
      * While the user has the cards open.
      */
     public var shown: WaitingShown?
@@ -16001,9 +16018,14 @@ public struct WaitingView: Equatable, Hashable {
          * "2 chats need you"; nothing when none does, or the open chat shows it.
          */bar: String?, 
         /**
+         * Everything that waits for the user's answer, for the app's icon: the
+         * cards of every chat, the open one too, and the devices that ask.
+         */number: UInt32, 
+        /**
          * While the user has the cards open.
          */shown: WaitingShown?) {
         self.bar = bar
+        self.number = number
         self.shown = shown
     }
 
@@ -16024,12 +16046,14 @@ public struct FfiConverterTypeWaitingView: FfiConverterRustBuffer {
         return
             try WaitingView(
                 bar: FfiConverterOptionString.read(from: &buf), 
+                number: FfiConverterUInt32.read(from: &buf), 
                 shown: FfiConverterOptionTypeWaitingShown.read(from: &buf)
         )
     }
 
     public static func write(_ value: WaitingView, into buf: inout [UInt8]) {
         FfiConverterOptionString.write(value.bar, into: &buf)
+        FfiConverterUInt32.write(value.number, into: &buf)
         FfiConverterOptionTypeWaitingShown.write(value.shown, into: &buf)
     }
 }

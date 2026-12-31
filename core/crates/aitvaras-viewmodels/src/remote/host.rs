@@ -214,13 +214,44 @@ impl crate::SubchatsListener for Forward {
     }
 }
 
-/// What waits, for a device's screen. That a chat waits or no longer does is
-/// news of the chat list, so this one wakes no device that rests.
-struct ForwardWaiting(Arc<Forward>);
+/// What waits, for a device's screen. How many cards a chat has is news: a
+/// phone that rests shows the number on its icon. What they say isn't.
+struct ForwardWaiting {
+    to: Arc<Forward>,
+    /// The chats and their cards as last sent on.
+    told: Mutex<Vec<(String, usize)>>,
+}
 
 impl crate::SubchatsListener for ForwardWaiting {
     fn on_patches(&self, patches: Vec<crate::SubchatsPatch>) {
-        self.0.push_as(patches, false);
+        use crate::SubchatsPatch;
+        let row = |chat: &crate::SubchatRow| (chat.chat.id.clone(), crate::waiting::cards(chat));
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        let before: HashMap<_, _> = told.iter().cloned().collect();
+        let mut news = false;
+        for patch in &patches {
+            match patch {
+                SubchatsPatch::Reset { subchats } => {
+                    news = true;
+                    *told = subchats.iter().map(row).collect();
+                }
+                SubchatsPatch::Insert { index, subchat } => {
+                    let at = (*index as usize).min(told.len());
+                    told.insert(at, row(subchat));
+                }
+                SubchatsPatch::Update { index, subchat } => match told.get_mut(*index as usize) {
+                    Some(old) => *old = row(subchat),
+                    None => news = true,
+                },
+                SubchatsPatch::Remove { index } if (*index as usize) < told.len() => {
+                    told.remove(*index as usize);
+                }
+                SubchatsPatch::Remove { .. } => news = true,
+            }
+        }
+        news |= before != told.iter().cloned().collect::<HashMap<_, _>>();
+        drop(told);
+        self.to.push_as(patches, news);
     }
 }
 impl crate::settings::SettingsListener for Forward {
@@ -512,7 +543,10 @@ impl ScreenHost {
                 }
             }
             ScreenSpec::Waiting => {
-                Handle::Plain(core.subscribe_waiting(Arc::new(ForwardWaiting(forward))))
+                let told = Mutex::default();
+                Handle::Plain(
+                    core.subscribe_waiting(Arc::new(ForwardWaiting { to: forward, told })),
+                )
             }
             ScreenSpec::Subchats { parent } => match core.subscribe_subchats(&parent, forward) {
                 Ok(screen) => Handle::Plain(screen),

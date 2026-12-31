@@ -16964,6 +16964,12 @@ data class WaitingPlace (
     var `canAnswer`: kotlin.Boolean
     , 
     var `chats`: List<SubchatRow>
+    , 
+    /**
+     * The IDs of all its waiting approvals, also those of no chat. Only
+     * [`WaitingView::number`] counts them.
+     */
+    var `approvals`: List<kotlin.String>
     
 ){
     
@@ -16984,6 +16990,7 @@ public object FfiConverterTypeWaitingPlace: FfiConverterRustBuffer<WaitingPlace>
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeSubchatRow.read(buf),
+            FfiConverterSequenceString.read(buf),
         )
     }
 
@@ -16991,7 +16998,8 @@ public object FfiConverterTypeWaitingPlace: FfiConverterRustBuffer<WaitingPlace>
             FfiConverterOptionalString.allocationSize(value.`device`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterBoolean.allocationSize(value.`canAnswer`) +
-            FfiConverterSequenceTypeSubchatRow.allocationSize(value.`chats`)
+            FfiConverterSequenceTypeSubchatRow.allocationSize(value.`chats`) +
+            FfiConverterSequenceString.allocationSize(value.`approvals`)
     )
 
     override fun write(value: WaitingPlace, buf: ByteBuffer) {
@@ -16999,6 +17007,7 @@ public object FfiConverterTypeWaitingPlace: FfiConverterRustBuffer<WaitingPlace>
             FfiConverterString.write(value.`name`, buf)
             FfiConverterBoolean.write(value.`canAnswer`, buf)
             FfiConverterSequenceTypeSubchatRow.write(value.`chats`, buf)
+            FfiConverterSequenceString.write(value.`approvals`, buf)
     }
 }
 
@@ -17098,6 +17107,12 @@ data class WaitingView (
     var `bar`: kotlin.String?
     , 
     /**
+     * Everything that waits for the user's answer, for the app's icon: the
+     * cards of every chat, the open one too, and the devices that ask.
+     */
+    var `number`: kotlin.UInt
+    , 
+    /**
      * While the user has the cards open.
      */
     var `shown`: WaitingShown?
@@ -17118,17 +17133,20 @@ public object FfiConverterTypeWaitingView: FfiConverterRustBuffer<WaitingView> {
     override fun read(buf: ByteBuffer): WaitingView {
         return WaitingView(
             FfiConverterOptionalString.read(buf),
+            FfiConverterUInt.read(buf),
             FfiConverterOptionalTypeWaitingShown.read(buf),
         )
     }
 
     override fun allocationSize(value: WaitingView) = (
             FfiConverterOptionalString.allocationSize(value.`bar`) +
+            FfiConverterUInt.allocationSize(value.`number`) +
             FfiConverterOptionalTypeWaitingShown.allocationSize(value.`shown`)
     )
 
     override fun write(value: WaitingView, buf: ByteBuffer) {
             FfiConverterOptionalString.write(value.`bar`, buf)
+            FfiConverterUInt.write(value.`number`, buf)
             FfiConverterOptionalTypeWaitingShown.write(value.`shown`, buf)
     }
 }

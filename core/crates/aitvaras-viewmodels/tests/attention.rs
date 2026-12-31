@@ -595,10 +595,10 @@ async fn an_answer_to_an_ended_card_reaches_nobody() {
     );
 }
 
-/// A phone in the pocket: it still waits with its notification, and the
-/// cards for its screens don't wake it. They are there when it is used again.
+/// A phone in the pocket: it still waits with its notification, but the
+/// number on its icon follows at once, up and down.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_resting_phone_waits_too_and_its_cards_come_later() {
+async fn a_resting_phone_waits_too_and_still_counts_the_cards() {
     let Home {
         server, mac, phone, ..
     } = home().await;
@@ -611,20 +611,15 @@ async fn a_resting_phone_waits_too_and_its_cards_come_later() {
     mac.core.user_is_here();
     assert!(holds(&phone, &server).await);
 
-    let on_mac = SubchatsMirror::new();
-    let _on_mac = mac
-        .core
-        .on(&server.id())
-        .unwrap()
-        .subscribe_waiting(on_mac.clone());
     start(&server).await;
     server.launcher.latest().await.request("r1", "Bash");
-    on_mac.deliveries.until(|| card_of(&on_mac).is_some()).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(waiting.rows(), [], "nobody looks at the phone");
-    phone.core.set_resting(false);
     waiting
         .deliveries
         .until(|| card_of(&waiting).is_some())
         .await;
+    let card = card_of(&waiting).unwrap();
+    // Answered on the Mac.
+    let theirs = mac.core.on(&server.id()).unwrap();
+    theirs.approve(&card, false).await.unwrap();
+    waiting.deliveries.until(|| waiting.rows().is_empty()).await;
 }

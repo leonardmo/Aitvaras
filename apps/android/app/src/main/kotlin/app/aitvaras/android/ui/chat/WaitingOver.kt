@@ -63,8 +63,6 @@ import uniffi.aitvaras_viewmodels.WaitingShown
 @Composable
 internal fun WaitingOver(session: Session, top: () -> Int) {
     val waiting = session.waiting
-    val source = session.waitingSource
-    LaunchedEffect(source) { waiting.update(source) }
     DisposableEffect(waiting) { onDispose { waiting.close() } }
     val view = waiting.view
     val shown = view.shown

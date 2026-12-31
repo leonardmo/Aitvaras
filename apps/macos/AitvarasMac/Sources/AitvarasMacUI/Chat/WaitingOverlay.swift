@@ -30,7 +30,6 @@ struct WaitingOverlay: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.linear(duration: AitvarasTokens.Duration.fast), value: model.view.bar == nil)
-        .onChange(of: session.waitingSource, initial: true) { _, source in model.update(source) }
         .onChange(of: model.view.bar) { _, bar in
             if let bar { AccessibilityNotification.Announcement(bar).post() }
         }

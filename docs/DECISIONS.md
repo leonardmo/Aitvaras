@@ -1633,6 +1633,8 @@ Someone who works on one device isn't disturbed by the others (#700).
   claims to be in use.
 - Settled meanwhile, a notification never comes; answered elsewhere, one that
   shows disappears.
+- **The number on the icon** never waits: it disturbs nobody. It counts every answer
+  that is waited for, on all devices, and is the same everywhere.
 - **Left out:** counting any input on a Mac, also in other apps. Then a
   notification would have to be seen there instead, and Aitvaras can't tell whether
   macOS showed it (Focus, permissions).

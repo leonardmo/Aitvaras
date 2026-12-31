@@ -57,6 +57,17 @@ sidebar, and in the bar "1 chat needs you" (`transcript-and-cards.md`, "From any
 chat"). Nothing on screen says that a notification waits. News about the devices
 themselves never waits.
 
+**The number on the icon** (Dock, launcher) is how many answers are waited for:
+every approval, plan, question and proposal of any chat, and every device that
+asks to join or to use another one, where the user can say yes. It is never about
+finished chats. The core counts, and the bar "1 chat needs you" comes from the same
+list, so every device shows the same number. It counts the open chat's cards too,
+and shows while the user is active on another device, because it disturbs nobody.
+It drops as soon as something is answered anywhere and goes away at zero. What
+waits on a device that can't be reached doesn't count: it can't be answered, and
+nobody knows whether it still waits. On the Mac it needs macOS's permission for
+notifications.
+
 ## When something goes wrong inside Aitvaras
 
 An error never closes the app. It stays in the part it belongs to, and the rest

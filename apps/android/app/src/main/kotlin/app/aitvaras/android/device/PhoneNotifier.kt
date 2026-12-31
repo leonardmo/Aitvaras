@@ -28,10 +28,13 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     init {
         manager.createNotificationChannels(
             listOf(
-                NotificationChannel(NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_HIGH),
-                NotificationChannel(CHATS, "Chats", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_HIGH).apply { setShowBadge(false) },
+                NotificationChannel(CHATS, "Chats", NotificationManager.IMPORTANCE_DEFAULT).apply { setShowBadge(false) },
+                NotificationChannel(NUMBER, "Number on the icon", NotificationManager.IMPORTANCE_LOW),
             ),
         )
+        // Whether a channel counts on the icon can't be changed once it exists.
+        for (old in listOf("needs-you", "chats")) manager.deleteNotificationChannel(old)
     }
 
     /** What this phone's own core says, such as a device that waits to join. */
@@ -72,10 +75,27 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
         return { if (awake.isHeld) awake.release() }
     }
 
+    /**
+     * How many answers are waited for, on the icon where the launcher shows it. Launchers take it from a notification, so a
+     * silent one carries it. The others stay out of the count: they come late, and some are about chats that finished.
+     */
+    fun number(waiting: Int) {
+        if (waiting == 0) return manager.cancel(NUMBER, 0)
+        if (!mayPost) return
+        val tap = PendingIntent.getActivity(context, NUMBER.hashCode(), Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        manager.notify(
+            NUMBER, 0,
+            builder(NUMBER).setContentTitle(if (waiting == 1) "1 answer needed" else "$waiting answers needed").setNumber(waiting).setContentIntent(tap)
+                .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).build(),
+        )
+    }
+
+    private val mayPost get() = Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
     fun withdraw(device: String, chat: String) = manager.cancel(id(device, chat), 0)
 
     private fun show(id: String, channel: String, title: String, text: String, open: Intent?, locked: String, quietIfShown: Boolean = false) {
-        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && Build.VERSION.SDK_INT >= 33) return
+        if (!mayPost) return
         // One request code per subject, or Android would open the last chat from every notification.
         val tap = PendingIntent.getActivity(
             context, id.hashCode(), open ?: Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -93,8 +113,9 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     companion object {
         const val DEVICE = "device"
         const val CHAT = "chat"
-        private const val NEEDS_YOU = "needs-you"
-        private const val CHATS = "chats"
+        private const val NEEDS_YOU = "needs-you-2"
+        private const val CHATS = "chats-2"
+        private const val NUMBER = "number"
 
         /** A bit longer than the core lets a notification wait. */
         private const val AWAKE_MS = 130_000L

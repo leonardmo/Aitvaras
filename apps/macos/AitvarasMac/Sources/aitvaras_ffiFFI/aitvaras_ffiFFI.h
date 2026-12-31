@@ -1802,7 +1802,7 @@ RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_put_away(uint64_t ptr, RustCal
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_UPDATE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_UPDATE
-RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_update(uint64_t ptr, RustBuffer places, RustBuffer open_chat, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_update(uint64_t ptr, RustBuffer places, RustBuffer open_chat, uint32_t devices, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_VIEW

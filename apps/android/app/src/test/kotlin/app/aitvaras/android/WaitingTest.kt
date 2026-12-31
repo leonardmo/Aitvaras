@@ -16,7 +16,9 @@ import app.aitvaras.android.session.CardInputs
 import uniffi.aitvaras_viewmodels.QuestionView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import android.os.Looper
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -80,17 +82,19 @@ class WaitingTest {
 
     /** Shows what the test says and takes the answers it allows. */
     private class Desk : CardDeskInterface {
-        var view = WaitingView(null, null)
+        var view = WaitingView(null, 0u, null)
         var takes = true
         var places = emptyList<WaitingPlace>()
+        var devices = 0u
         val heard = mutableListOf<String>()
-        override fun update(places: List<WaitingPlace>, openChat: String?) = view.also {
+        override fun update(places: List<WaitingPlace>, openChat: String?, devices: UInt) = view.also {
             this.places = places
+            this.devices = devices
             heard += "update $openChat"
         }
         override fun view() = view
         override fun open() = view.also { heard += "open" }
-        override fun putAway() = WaitingView(view.bar, null).also {
+        override fun putAway() = WaitingView(view.bar, view.number, null).also {
             view = it
             heard += "close"
         }
@@ -109,7 +113,7 @@ class WaitingTest {
     private fun asks(card: String) = TranscriptRow(1u, TranscriptItem.Approval("r", card, "Bash", "", """{"command":"ls"}""", emptyList(), false, null, false, true, null, null))
 
     private fun shown(card: String, turn: ULong, armed: Boolean = true, device: String = "mac") =
-        WaitingView("1 chat needs you", WaitingShown(turn, device, "Laptop", chat("b"), WaitingCard.Row(asks(card)), "1 of 3", armed, null))
+        WaitingView("1 chat needs you", 1u, WaitingShown(turn, device, "Laptop", chat("b"), WaitingCard.Row(asks(card)), "1 of 3", armed, null))
 
     private fun devices(vararg links: Pair<String, DeviceLink>) =
         phone.devices.onPatches(listOf(DevicesPatch.Reset(links.map { (id, link) -> DeviceRow(id, id, true, link, null, false, null, true) })))
@@ -148,10 +152,32 @@ class WaitingTest {
     }
 
     @Test
+    fun theNumberFollowsWithoutAScreenAndGoesAtZero() {
+        val posted = shadowOf(context.getSystemService(NotificationManager::class.java))
+        fun number() = posted.allNotifications.filter { it.channelId == "number" }.map { it.number }
+        desk.view = WaitingView(null, 2u, null)
+        session()
+        assertEquals(emptyList<Int>(), number())
+        waits("mac", "a", "b")
+        settle()
+        assertEquals(listOf(2), number())
+        // Answered on the Mac.
+        desk.view = WaitingView(null, 0u, null)
+        waits("mac")
+        settle()
+        assertEquals(emptyList<Int>(), number())
+    }
+
+    private fun settle() {
+        Snapshot.sendApplyNotifications()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
     fun theBarOpensTheCardWithItsChatAndDevice() {
         val session = session()
         waits("mac", "b")
-        desk.view = WaitingView("1 chat needs you", null)
+        desk.view = WaitingView("1 chat needs you", 1u, null)
         show(session)
         compose.onNodeWithText("1 chat needs you").performClick()
         assertTrue("open" in desk.heard)
@@ -203,7 +229,7 @@ class WaitingTest {
         fun server(id: String, status: String) =
             ProposalServerView(id, id, status, listOf(ToolMarkView("write", ToolMarkKind.CHANGE)), false, false, emptyList(), emptyList(), false, null)
         fun proposal(turn: ULong, second: String) = WaitingView(
-            "1 chat needs you",
+            "1 chat needs you", 1u,
             WaitingShown(
                 turn, "mac", "Laptop", chat("b"),
                 WaitingCard.Proposal(ProposalView("p", 1u, "approved", false, emptyList(), emptyList(), listOf(server("one", "ready"), server("two", second)))), null, true, null,

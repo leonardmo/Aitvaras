@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -34,6 +35,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -85,6 +87,7 @@ class AitvarasApp : Application() {
         session = opened
         main.launch { rememberLook() }
         main.launch { stayConnected(opened) }
+        followStateWithoutScreen()
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 opened.inFront = true
@@ -145,6 +148,17 @@ class AitvarasApp : Application() {
         )
         // Started without a screen, as after a restart of the phone.
         if (!session.inFront) session.rest(true)
+    }
+
+    /**
+     * Compose tells what follows its state of a change only once it drew something. After a restart of the phone nothing did
+     * yet, and the number on the icon has to be right all the same.
+     */
+    private fun followStateWithoutScreen() {
+        val changed = Channel<Unit>(Channel.CONFLATED)
+        // Not Main.immediate: that would run within the write.
+        main.launch(Dispatchers.Main) { for (change in changed) Snapshot.sendApplyNotifications() }
+        Snapshot.registerGlobalWriteObserver { changed.trySend(Unit) }
     }
 
     private var resting: Job? = null

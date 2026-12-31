@@ -33,9 +33,15 @@ impl CardDesk {
     }
 
     /// What the devices have now, and the chat the user looks at (`None` in
-    /// a new one).
-    pub fn update(&self, places: Vec<WaitingPlace>, open_chat: Option<String>) -> WaitingView {
-        self.with(|desk, now| desk.update(places, open_chat, now))
+    /// a new one). `devices`: how many devices wait to join or ask to use
+    /// another one, where the user can say yes here.
+    pub fn update(
+        &self,
+        places: Vec<WaitingPlace>,
+        open_chat: Option<String>,
+        devices: u32,
+    ) -> WaitingView {
+        self.with(|desk, now| desk.update(places, open_chat, devices, now))
     }
 
     pub fn view(&self) -> WaitingView {

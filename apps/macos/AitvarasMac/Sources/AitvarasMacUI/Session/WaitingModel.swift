@@ -1,4 +1,5 @@
 import AitvarasCore
+import AppKit
 import Foundation
 import Observation
 
@@ -7,16 +8,18 @@ import Observation
 @MainActor
 @Observable
 final class WaitingModel {
-    private(set) var view = WaitingView(bar: nil, shown: nil)
+    private(set) var view = WaitingView(bar: nil, number: 0, shown: nil)
     /// Every chat with a card, on each device.
     let chats = Subchats(parent: nil)
     @ObservationIgnored private let desk = CardDesk()
     @ObservationIgnored private var look: Task<Void, Never>?
 
-    /// What the cards come from. The view hands it over when it changes.
+    /// What the cards and the number come from.
     struct Source: Equatable {
         var places: [WaitingPlace]
         var open: String?
+        /// How many devices wait for a yes that the user can give here.
+        var devices: UInt32 = 0
     }
 
     /// What the user entered in a card, also while it is put away or skipped.
@@ -38,7 +41,7 @@ final class WaitingModel {
             })
             entered = entered.filter { waiting.contains($0.key) }
         }
-        show(desk.update(places: source.places, openChat: source.open))
+        show(desk.update(places: source.places, openChat: source.open, devices: source.devices))
     }
     func open() { show(desk.open()) }
     func close() { show(desk.putAway()) }
@@ -63,14 +66,30 @@ final class WaitingModel {
 }
 
 extension AppSession {
+    /// Keeps the cards over the open chat and the number on the icon up to
+    /// date, also while no window draws, until the session closes.
+    func followWaiting() {
+        guard !isClosed else { return }
+        let source = withObservationTracking { waitingSource } onChange: { [weak self] in
+            Task { @MainActor in self?.followWaiting() }
+        }
+        waiting.update(source)
+        let number = waiting.view.number
+        NSApp?.dockTile.badgeLabel = number == 0 ? nil : "\(number)"
+    }
+
     var waitingSource: WaitingModel.Source {
+        let approvals = Dictionary(grouping: allApprovals, by: \.place)
         let places = ([.mac] + devices.map { .device($0.id) }).map { place in
             WaitingPlace(
                 device: place.deviceId, name: nameInSentence(of: place), canAnswer: !isAway(place),
-                chats: waiting.chats.rows(on: place))
+                chats: waiting.chats.rows(on: place),
+                approvals: approvals[place, default: []].map(\.card.id))
         }
         // A copy has no cards of its own.
-        return WaitingModel.Source(places: places, open: openChat.flatMap { $0.isMirror ? nil : $0.id })
+        return WaitingModel.Source(
+            places: places, open: openChat.flatMap { $0.isMirror ? nil : $0.id },
+            devices: UInt32(devicesToLetIn.count + accessAsks.count))
     }
 }
 

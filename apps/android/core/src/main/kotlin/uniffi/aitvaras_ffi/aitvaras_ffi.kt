@@ -2257,7 +2257,7 @@ internal object UniffiLib {
     ): RustBufferWaitingView.ByValue
     external fun uniffi_aitvaras_ffi_fn_method_carddesk_put_away(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferWaitingView.ByValue
-    external fun uniffi_aitvaras_ffi_fn_method_carddesk_update(`ptr`: Long,`places`: RustBuffer.ByValue,`openChat`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_aitvaras_ffi_fn_method_carddesk_update(`ptr`: Long,`places`: RustBuffer.ByValue,`openChat`: RustBuffer.ByValue,`devices`: Int,uniffi_out_err: Pointer, 
     ): RustBufferWaitingView.ByValue
     external fun uniffi_aitvaras_ffi_fn_method_carddesk_view(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferWaitingView.ByValue
@@ -3189,7 +3189,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_put_away() and 0xFFFF) != 20352) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_update() and 0xFFFF) != 1052) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_update() and 0xFFFF) != 64916) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_carddesk_view() and 0xFFFF) != 1704) {
@@ -9610,9 +9610,10 @@ public interface CardDeskInterface {
     
     /**
      * What the devices have now, and the chat the user looks at (`None` in
-     * a new one).
+     * a new one). `devices`: how many devices wait to join or ask to use
+     * another one, where the user can say yes here.
      */
-    fun `update`(`places`: List<WaitingPlace>, `openChat`: kotlin.String?): WaitingView
+    fun `update`(`places`: List<WaitingPlace>, `openChat`: kotlin.String?, `devices`: kotlin.UInt): WaitingView
     
     fun `view`(): WaitingView
     
@@ -9800,8 +9801,9 @@ open class CardDesk: Disposable, AutoCloseable, CardDeskInterface
     
     /**
      * What the devices have now, and the chat the user looks at (`None` in
-     * a new one).
-     */override fun `update`(`places`: List<WaitingPlace>, `openChat`: kotlin.String?): WaitingView {
+     * a new one). `devices`: how many devices wait to join or ask to use
+     * another one, where the user can say yes here.
+     */override fun `update`(`places`: List<WaitingPlace>, `openChat`: kotlin.String?, `devices`: kotlin.UInt): WaitingView {
             return FfiConverterTypeWaitingView.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -9809,7 +9811,8 @@ open class CardDesk: Disposable, AutoCloseable, CardDeskInterface
         it,
         
         FfiConverterSequenceTypeWaitingPlace.lower(`places`),
-        FfiConverterOptionalString.lower(`openChat`),_status)
+        FfiConverterOptionalString.lower(`openChat`),
+        FfiConverterUInt.lower(`devices`),_status)
 }
     }
     )

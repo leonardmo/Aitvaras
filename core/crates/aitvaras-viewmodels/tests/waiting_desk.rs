@@ -36,6 +36,7 @@ fn place(device: Option<&str>, chats: Vec<SubchatRow>) -> WaitingPlace {
         name: device.unwrap_or("this Mac").to_owned(),
         can_answer: true,
         chats,
+        approvals: Vec::new(),
     }
 }
 
@@ -61,12 +62,12 @@ fn the_bar_counts_chats_and_opens_the_first_card() {
     assert_eq!(desk.view(0).bar, None);
     desk.open(0);
     assert_eq!(desk.view(0).shown, None);
-    desk.update(here(vec![chat("a", None, &[("1", "x")])]), open(), 0);
+    desk.update(here(vec![chat("a", None, &[("1", "x")])]), open(), 0, 0);
     assert_eq!(desk.view(0).bar.as_deref(), Some("1 chat needs you"));
     assert_eq!(desk.view(0).shown, None, "only the user opens it");
     let two = chat("a", None, &[("1", "x"), ("2", "y")]);
     let far = place(Some("server"), vec![chat("b", None, &[("3", "z")])]);
-    desk.update(vec![place(None, vec![two]), far], open(), 0);
+    desk.update(vec![place(None, vec![two]), far], open(), 0, 0);
     assert_eq!(desk.view(0).bar.as_deref(), Some("2 chats need you"));
     desk.open(0);
     let shown = desk.view(0).shown.unwrap();
@@ -93,12 +94,12 @@ fn the_open_chat_and_its_subchats_show_their_own() {
         chat("other", Some("elsewhere"), &[("3", "x")]),
         chat("quiet", None, &[]),
     ];
-    desk.update(here(chats.clone()), open(), 0);
+    desk.update(here(chats.clone()), open(), 0, 0);
     assert_eq!(desk.view(0).bar.as_deref(), Some("1 chat needs you"));
     desk.open(0);
     assert_eq!(card(&desk, 0).unwrap().0, "3");
     // In a new chat nothing else shows them.
-    desk.update(here(chats), None, 0);
+    desk.update(here(chats), None, 0, 0);
     assert_eq!(desk.view(0).bar.as_deref(), Some("3 chats need you"));
     assert_eq!(desk.view(0).shown, None, "another chat closes the cards");
 }
@@ -108,7 +109,7 @@ fn the_open_chat_and_its_subchats_show_their_own() {
 #[test]
 fn a_card_that_just_appeared_takes_no_answer() {
     let mut desk = WaitingDesk::default();
-    desk.update(here(vec![chat("a", None, &[("1", "x")])]), open(), 0);
+    desk.update(here(vec![chat("a", None, &[("1", "x")])]), open(), 0, 0);
     desk.open(5);
     let shown = desk.view(5).shown.unwrap();
     assert!(!shown.armed);
@@ -122,12 +123,13 @@ fn a_card_that_just_appeared_takes_no_answer() {
 #[test]
 fn a_card_that_changes_is_a_new_one() {
     let mut desk = WaitingDesk::default();
-    desk.update(here(vec![chat("a", None, &[("1", "ls")])]), open(), 0);
+    desk.update(here(vec![chat("a", None, &[("1", "ls")])]), open(), 0, 0);
     desk.open(0);
     let (_, read) = card(&desk, ARMED).unwrap();
     desk.update(
         here(vec![chat("a", None, &[("1", "rm -rf /")])]),
         open(),
+        0,
         ARMED,
     );
     assert!(!desk.answer(read, ARMED));
@@ -143,12 +145,12 @@ fn a_card_that_changes_is_a_new_one() {
 fn a_new_card_never_takes_the_place_of_the_one_on_top() {
     let mut desk = WaitingDesk::default();
     let b = chat("b", None, &[("2", "x")]);
-    desk.update(here(vec![b.clone()]), open(), 0);
+    desk.update(here(vec![b.clone()]), open(), 0, 0);
     desk.open(0);
     let top = card(&desk, 0).unwrap();
     // "a" sorts before it.
     let a = chat("a", None, &[("1", "x")]);
-    desk.update(here(vec![a, b]), open(), ARMED);
+    desk.update(here(vec![a, b]), open(), 0, ARMED);
     assert_eq!(card(&desk, ARMED).unwrap(), top);
     let shown = desk.view(ARMED).shown.unwrap();
     assert_eq!(shown.count.as_deref(), Some("2 of 2"));
@@ -160,7 +162,7 @@ fn a_new_card_never_takes_the_place_of_the_one_on_top() {
 fn a_double_tap_answers_one_card() {
     let mut desk = WaitingDesk::default();
     let both = chat("a", None, &[("1", "x"), ("2", "y")]);
-    desk.update(here(vec![both]), open(), 0);
+    desk.update(here(vec![both]), open(), 0, 0);
     desk.open(0);
     let (_, turn) = card(&desk, ARMED).unwrap();
     assert!(desk.answer(turn, ARMED));
@@ -169,6 +171,7 @@ fn a_double_tap_answers_one_card() {
     desk.update(
         here(vec![chat("a", None, &[("2", "y")])]),
         open(),
+        0,
         ARMED + 150,
     );
     let (next, next_turn) = card(&desk, ARMED + 150).unwrap();
@@ -181,7 +184,7 @@ fn a_double_tap_answers_one_card() {
 #[test]
 fn an_answer_that_didnt_get_through_can_be_given_again() {
     let mut desk = WaitingDesk::default();
-    desk.update(here(vec![chat("a", None, &[("1", "x")])]), open(), 0);
+    desk.update(here(vec![chat("a", None, &[("1", "x")])]), open(), 0, 0);
     desk.open(0);
     let (_, turn) = card(&desk, ARMED).unwrap();
     assert!(desk.answer(turn, ARMED));
@@ -194,16 +197,17 @@ fn an_answer_that_didnt_get_through_can_be_given_again() {
 #[test]
 fn an_ended_card_goes_and_takes_no_answer() {
     let mut desk = WaitingDesk::default();
-    desk.update(here(vec![chat("a", None, &[("1", "x")])]), open(), 0);
+    desk.update(here(vec![chat("a", None, &[("1", "x")])]), open(), 0, 0);
     desk.open(0);
     let (_, turn) = card(&desk, ARMED).unwrap();
-    desk.update(here(vec![]), open(), ARMED);
+    desk.update(here(vec![]), open(), 0, ARMED);
     assert_eq!(desk.view(ARMED), Default::default());
     assert!(!desk.answer(turn, 2 * ARMED));
     // The same card later is another appearance, and doesn't open itself.
     desk.update(
         here(vec![chat("a", None, &[("1", "x")])]),
         open(),
+        0,
         3 * ARMED,
     );
     assert_eq!(desk.view(3 * ARMED).shown, None);
@@ -217,11 +221,11 @@ fn an_ended_card_goes_and_takes_no_answer() {
 fn a_device_that_cant_be_used_shows_nothing() {
     let mut desk = WaitingDesk::default();
     let mut far = place(Some("server"), vec![chat("a", None, &[("1", "x")])]);
-    desk.update(vec![far.clone()], open(), 0);
+    desk.update(vec![far.clone()], open(), 0, 0);
     desk.open(0);
     let (_, turn) = card(&desk, ARMED).unwrap();
     far.can_answer = false;
-    desk.update(vec![far], open(), ARMED);
+    desk.update(vec![far], open(), 0, ARMED);
     assert_eq!(desk.view(ARMED), Default::default());
     assert!(!desk.answer(turn, ARMED));
 }
@@ -231,10 +235,10 @@ fn a_device_that_cant_be_used_shows_nothing() {
 fn the_same_card_on_another_device_is_another_card() {
     let mut desk = WaitingDesk::default();
     let row = chat("a", None, &[("1", "x")]);
-    desk.update(vec![place(Some("one"), vec![row.clone()])], open(), 0);
+    desk.update(vec![place(Some("one"), vec![row.clone()])], open(), 0, 0);
     desk.open(0);
     let (_, turn) = card(&desk, ARMED).unwrap();
-    desk.update(vec![place(Some("two"), vec![row])], open(), ARMED);
+    desk.update(vec![place(Some("two"), vec![row])], open(), 0, ARMED);
     let shown = desk.view(ARMED).shown.unwrap();
     assert_eq!(shown.device.as_deref(), Some("two"));
     assert!(!desk.answer(turn, 2 * ARMED));
@@ -243,7 +247,7 @@ fn the_same_card_on_another_device_is_another_card() {
 #[test]
 fn closing_answers_nothing() {
     let mut desk = WaitingDesk::default();
-    desk.update(here(vec![chat("a", None, &[("1", "x")])]), open(), 0);
+    desk.update(here(vec![chat("a", None, &[("1", "x")])]), open(), 0, 0);
     desk.open(0);
     let (_, turn) = card(&desk, ARMED).unwrap();
     desk.close();
@@ -290,7 +294,7 @@ proptest! {
                         .iter()
                         .map(|(c, v)| chat(&format!("chat{c}"), None, &[(&c.to_string(), &v.to_string())]))
                         .collect();
-                    desk.update(here(rows), open(), now);
+                    desk.update(here(rows), open(), 0, now);
                 }
                 Step::Open => desk.open(now),
                 Step::Close => desk.close(),
@@ -317,4 +321,35 @@ proptest! {
             });
         }
     }
+}
+
+/// The icon's number: every card, also the open chat's, and the devices that
+/// ask. Only what can be answered from here counts, and a chat on its way to
+/// another device counts once.
+#[test]
+fn the_number_counts_everything_that_waits() {
+    let mut desk = WaitingDesk::default();
+    let own = vec![
+        chat("open", None, &[("1", "x"), ("2", "x")]),
+        chat("quiet", None, &[]),
+        chat("moves", None, &[("3", "x")]),
+    ];
+    let server = place(Some("server"), vec![chat("moves", None, &[("3", "x")])]);
+    let mut away = place(Some("away"), vec![chat("far", None, &[("4", "x")])]);
+    away.can_answer = false;
+    away.approvals = vec!["5".into()];
+    // The device's list has the chats' approvals too, and one of no chat.
+    let mut mine = place(None, own);
+    mine.approvals = ["1", "2", "3", "6"].map(str::to_owned).to_vec();
+    desk.update(vec![mine, server, away], open(), 2, 0);
+    assert_eq!(desk.view(0).number, 6);
+    assert_eq!(desk.view(0).bar.as_deref(), Some("1 chat needs you"));
+    // Another device is reached again.
+    let mut back = place(Some("away"), vec![]);
+    back.approvals = vec!["5".into()];
+    desk.update(vec![back], open(), 0, 0);
+    assert_eq!((desk.view(0).number, desk.view(0).bar), (1, None));
+    // Answered anywhere, and nothing is left.
+    desk.update(here(vec![chat("quiet", None, &[])]), open(), 0, 0);
+    assert_eq!(desk.view(0).number, 0);
 }
