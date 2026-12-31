@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests scripts/dictate-build.sh (D39) with a stand-in repository and compiler
+# Tests scripts/dictate-build.sh (D40) with a stand-in repository and compiler
 # in a cache of its own: nothing is downloaded or built.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -103,10 +103,17 @@ for round in 1 2 3 4 5 6 7 8 9 10; do
         PATH="$work/bin:$PATH" scripts/dictate-build.sh --source "$work/pin.json" host "$work/at-once/$run" \
             > "$work/log.$run" 2>&1 & runs+=($!)
     done
+    codes=() wrong=
     for run in 1 2 3; do
-        wait "${runs[$((run - 1))]}" && [ "$(cat "$work/at-once/$run")" = good ] \
-            || { cp "$work/log.$run" "$work/log"; bad "runs at once, round $round"; }
+        code=0; wait "${runs[$((run - 1))]}" || code=$?
+        codes+=($code)
+        [ $code -eq 0 ] && [ "$(cat "$work/at-once/$run")" = good ] || wrong=1
     done
+    if [ -n "$wrong" ]; then
+        { for run in 1 2 3; do echo "run $run: exit code ${codes[$((run - 1))]}"; cat "$work/log.$run"; done
+          ls -laR "$work/cache" | head -60; } > "$work/log" 2>&1
+        bad "runs at once, round $round"
+    fi
 done
 [ "$(ls "$work/cache")" = "$good" ] || bad "something was left in the cache"
 ok "runs at once share one source"
@@ -158,6 +165,15 @@ rm -rf "$work/cache/$good/.git/objects"
 build --cached && bad "what is left of a source was built"
 [ ! -e "$out" ] || bad "a program from what is left of a source"
 ok "a source git can't check is never built"
+
+# Git ends without a message.
+rm -rf "$work/cache"
+printf '#!/usr/bin/env bash\nexit 7\n' > "$work/bin/git"
+chmod +x "$work/bin/git"
+build && bad "a git that fails"
+grep -q "stopped at line [0-9]* with exit code 7" "$work/log" || bad "a silent end"
+rm "$work/bin/git"
+ok "no command ends it without a word"
 
 # From a good source again, so it is the compiler that fails.
 rm -rf "$work/cache"

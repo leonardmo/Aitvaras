@@ -1,4 +1,4 @@
-# The speech engine's program (docs/features/voice-and-meetings.md, D39), built
+# The speech engine's program (docs/features/voice-and-meetings.md, D40), built
 # from whisper.cpp's source at the commit in source.json:
 # scripts/dictate-build.sh. Everything in it that would download something or
 # isn't needed is off.

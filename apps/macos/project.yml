@@ -35,7 +35,7 @@ targets:
           - $(SRCROOT)/.build-rust/aitvaras-mcp
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/aitvaras-mcp
-      # The speech engine for dictation (D39). It isn't in every checkout:
+      # The speech engine for dictation (D40). It isn't in every checkout:
       # a Debug build works without, and then has no mic.
       - name: Embed speech engine
         basedOnDependencyAnalysis: false

@@ -1414,7 +1414,7 @@ background process, or a job that runs on a schedule or a trigger.
     because a certificate without an Apple team can't pass it for the app's
     own Sparkle framework (so a library planted inside the installed app
     would load); Developer ID builds keep it on. Every build may ask for the
-    microphone, for dictation (D39); that turns no protection off. The release
+    microphone, for dictation (D40); that turns no protection off. The release
     workflow checks that every nested piece is signed with the one identity
     and carries no other entitlement that weakens the runtime. Switching to
     the Developer ID changes the signing identity once, so permissions and
@@ -1633,7 +1633,7 @@ the project's remote (D31, "Git that needs more than the sandbox").
 - Changing it is security-relevant (AGENTS.md).
   → [features/agents.md](features/agents.md), "GitHub and the remote"
 
-### D39: Dictation runs on the device you speak into ✅
+### D40: Dictation runs on the device you speak into ✅
 Every composer takes speech instead of typing, with any agent.
 - **The sound never leaves the device,** also when the chat runs on another
   one. Only the text goes to the chat. Sound is in no log, sync or backup, and

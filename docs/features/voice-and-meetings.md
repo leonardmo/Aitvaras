@@ -19,7 +19,7 @@ Decisions: D5, D15, D25.
 
 ## Dictation
 
-Decision: D39. What the user sees: `design/components/composer.md`, "Dictation".
+Decision: D40. What the user sees: `design/components/composer.md`, "Dictation".
 
 - **The sound stays on the device the user speaks into,** also when the chat
   runs on another one: nothing in the remote protocol takes sound. Only the

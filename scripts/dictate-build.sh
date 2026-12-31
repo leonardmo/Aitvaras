@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds aitvaras-dictate, the speech engine's program (D39), from
+# Builds aitvaras-dictate, the speech engine's program (D40), from
 # whisper.cpp's source at the commit pinned in
 # core/crates/aitvaras-dictation/engine/source.json. Nothing prebuilt is
 # downloaded. Git names a commit by its content, so another source can't come
@@ -13,7 +13,9 @@
 # stays in the user's cache (AITVARAS_DICTATE_CACHE moves it), the build in
 # <file>.build.
 # --source <json> before the rest names another pin (for tests).
-set -euo pipefail
+set -Eeuo pipefail
+# No command ends the script without a word.
+trap 'echo "✗ Speech engine: stopped at line $LINENO with exit code $?" >&2' ERR
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 engine="$root/core/crates/aitvaras-dictation/engine"
