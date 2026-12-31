@@ -876,8 +876,8 @@ impl Context<'_> {
             },
             Row::Assistant {
                 text, commentary, ..
-            } => TranscriptItem::Assistant {
-                answer: self.markdown(
+            } => {
+                let mut answer = self.markdown(
                     seq,
                     match split_lead(text) {
                         Some((_, rest))
@@ -890,9 +890,17 @@ impl Context<'_> {
                         }
                         _ => text,
                     },
-                ),
-                commentary: *commentary,
-            },
+                );
+                // A command runs where the chat is, for now only from the
+                // app there (D39).
+                if self.files_here {
+                    answer.offer_commands();
+                }
+                TranscriptItem::Assistant {
+                    answer,
+                    commentary: *commentary,
+                }
+            }
             Row::Tool {
                 name,
                 input,

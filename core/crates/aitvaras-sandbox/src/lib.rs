@@ -35,6 +35,7 @@ mod real;
 #[cfg(target_os = "macos")]
 pub mod seatbelt;
 pub mod spawn;
+pub mod terminal;
 
 use std::path::{Path, PathBuf};
 

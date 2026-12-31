@@ -246,9 +246,10 @@ that get their height only after the chat has opened don't change that.
 
 ## Code and pictures
 
-A code block shows its language and a Copy button. A picture that can't be shown
-keeps a placeholder: its description, then the name the agent gave and why, in the
-core's words, the same on every device:
+A code block shows its language and a Copy button. A shell command the agent
+suggests also has **Run on this Mac** left of Copy (`terminal-panel.md`).
+A picture that can't be shown keeps a placeholder: its description, then the
+name the agent gave and why, in the core's words, the same on every device:
 
 | Why | Words after the name |
 |---|---|

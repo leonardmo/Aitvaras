@@ -288,7 +288,7 @@ final class MarkdownLayoutTests: XCTestCase {
         let line = "let value = 1234567890 // a line of code\n"
         let huge = "```\n" + String(repeating: line, count: 20_000) + "```"
         let parts = markdownParts(layout(huge))
-        guard case .code(let code, _, let cut) = parts[0].content else { return XCTFail() }
+        guard case .code(let code, _, let cut, _) = parts[0].content else { return XCTFail() }
         XCTAssertTrue(cut)
         XCTAssertLessThanOrEqual(code.utf8.count, 64 * 1024)
         XCTAssertGreaterThan(parts[0].height(width: 600), 1_000)

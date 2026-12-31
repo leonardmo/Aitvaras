@@ -1,5 +1,6 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
+pub mod commands;
 pub mod conversation;
 pub mod find;
 pub mod history;
@@ -145,6 +146,9 @@ pub const MAX_SEARCH_HITS: u32 = 500;
 pub struct CoreConfig {
     #[cfg(test)]
     recording_profile: Option<(aitvaras_agents::AgentKind, PathBuf)>,
+    /// The shell that runs the user's commands, in place of their own.
+    #[cfg(test)]
+    pub(crate) shell: Option<PathBuf>,
     /// The database file. Its directory must exist.
     pub db_path: PathBuf,
     /// The shortest gap between two batches to one screen. One display
@@ -241,6 +245,8 @@ impl CoreConfig {
         CoreConfig {
             #[cfg(test)]
             recording_profile: None,
+            #[cfg(test)]
+            shell: None,
             db_path: db_path.into(),
             frame: Duration::from_millis(8),
             clock: None,
@@ -285,6 +291,8 @@ pub struct Core {
     mail_ready: Arc<tokio::sync::Notify>,
     offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer, bool)>>,
     chats: Arc<ChatService>,
+    /// The commands the user runs in a terminal (D39).
+    commands: Arc<crate::commands::runs::Runs>,
     /// The MCP gateway every chat launch gets its tools through.
     pub(crate) mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
     device_secrets: Option<Arc<crate::DeviceSecrets>>,
@@ -866,9 +874,16 @@ impl Core {
                 }
             }));
         }
+        let shell = crate::commands::shell::Shell::of_the_user(&home);
+        #[cfg(test)]
+        let shell = match config.shell.clone() {
+            Some(own) => crate::commands::shell::Shell::with(Some(own), &home),
+            None => shell,
+        };
         let core = Arc::new_cyclic(|weak| Core {
             caches_dir,
             keeper: crate::code::Keeper::new(weak.clone()),
+            commands: crate::commands::runs::Runs::new(store.clone(), engine.clone(), shell),
             store,
             engine,
             chats,
@@ -1393,9 +1408,10 @@ async move {
 
     /// Whether nothing works here now, so a restart interrupts nothing. A
     /// turn that waits for the user counts as working, and so does an open
-    /// sign-in, which a restart would end without a result.
+    /// sign-in, which a restart would end without a result, and a command
+    /// the user runs (D39).
     pub fn idle(&self) -> Result<bool, CoreError> {
-        if self.sign_in_open() {
+        if self.sign_in_open() || self.commands.any_running() {
             return Ok(false);
         }
         Ok(self.store.read(|conn| {
@@ -4140,11 +4156,9 @@ async move {
         chat: &str,
         confirmed: bool,
     ) -> Result<WorktreeRemovalResult, CoreError> {
-        Ok(self
-            .chats
-            .remove_worktree(chat_id(chat)?, confirmed)
-            .await?
-            .into())
+        let chat = chat_id(chat)?;
+        let _kept = self.no_command_runs(chat)?;
+        Ok(self.chats.remove_worktree(chat, confirmed).await?.into())
     }
 
     /// Aitvaras worktrees of the project's repository that no chat owns,
@@ -4204,7 +4218,12 @@ async move {
     }
 
     pub async fn set_chat_archived(&self, chat: &str, archived: bool) -> Result<(), CoreError> {
-        Ok(self.chats.set_archived(chat_id(chat)?, archived).await?)
+        let chat = chat_id(chat)?;
+        let _kept = match archived {
+            true => Some(self.no_command_runs(chat)?),
+            false => None,
+        };
+        Ok(self.chats.set_archived(chat, archived).await?)
     }
 
     /// Sends a message. While a turn runs, it waits in the chat's queue for
@@ -4713,10 +4732,10 @@ async move {
         self.keeper.set_up(project, None).await
     }
 
-    /// Ends every agent process. Call it when the app quits; turns that
+    /// Ends every agent process and every command of the user's. Call it when the app quits; turns that
     /// were running show as stopped at the next start.
     pub async fn shutdown(&self) {
-        self.chats.shutdown().await;
+        tokio::join!(self.chats.shutdown(), self.commands.shutdown());
         // Other devices then see this one leave at once instead of
         // after their connections time out.
         if let Some(mesh) = self.link.get() {

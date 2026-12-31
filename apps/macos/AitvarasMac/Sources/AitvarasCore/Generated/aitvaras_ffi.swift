@@ -1081,6 +1081,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func eraseMemory(memoryId: String, listener: MemoryEraseListener) async throws  -> Bool
     
     /**
+     * Forgets a command that ended: its panel closed.
+     */
+    func forgetCommand(runId: String) throws 
+    
+    /**
      * Hides that on this device for this version of the CLI.
      */
     func hideOutdatedAgent(agent: ChatAgent, version: String) async throws 
@@ -1256,6 +1261,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func renameProject(projectId: String, name: String) async throws 
     
     /**
+     * The terminal's new size in characters.
+     */
+    func resizeCommand(runId: String, columns: UInt16, rows: UInt16) throws 
+    
+    /**
      * Brings a trashed or archived memory back into use.
      */
     func restoreMemory(memoryId: String) async throws 
@@ -1266,6 +1276,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func retrySignInCheck() 
     
     func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?) async throws 
+    
+    /**
+     * Starts a command an agent suggested, after the user's click (D39).
+     * Only for chats on this device.
+     */
+    func runCommand(click: RunCommand) async throws  -> CommandStart
     
     /**
      * Starts a demo tool call; returns its invocation ID.
@@ -1291,6 +1307,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Adds `entries` logged demo calls, for trying long lists.
      */
     func seedDemo(entries: UInt32) async throws 
+    
+    /**
+     * Sends a command's output to its chat. Only the user's click does.
+     */
+    func sendCommandOutput(runId: String) async throws 
     
     func sendMessage(chatId: String, text: String) async throws 
     
@@ -1475,6 +1496,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func stopChat(chatId: String) async throws 
     
+    func stopCommand(runId: String) async throws 
+    
     /**
      * Stop Waiting: forgets the devices this one paired with, here only,
      * and stops waiting for the user's OK. Refused unless it waits.
@@ -1494,6 +1517,16 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Every chat, newest activity first.
      */
     func subscribeChats(listener: ChatsListener)  -> ScreenSubscription
+    
+    /**
+     * One command's output.
+     */
+    func subscribeCommandOutput(runId: String, listener: TerminalListener) throws  -> ScreenSubscription
+    
+    /**
+     * The commands the user runs on this device.
+     */
+    func subscribeCommands(listener: CommandsListener)  -> ScreenSubscription
     
     /**
      * The paired devices and how they're reached.
@@ -1580,6 +1613,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Queue, Continue, Retry and the usage-limit options (chat.md).
      */
     func turnAction(chatId: String, action: TurnAction) async throws 
+    
+    /**
+     * Types into a running command, in the order of the calls. It goes
+     * nowhere else.
+     */
+    func typeIntoCommand(runId: String, input: TerminalInput) throws 
     
     /**
      * Takes the user's word for a server back.
@@ -2627,6 +2666,18 @@ open func eraseMemory(memoryId: String, listener: MemoryEraseListener)async thro
 }
     
     /**
+     * Forgets a command that ended: its panel closed.
+     */
+open func forgetCommand(runId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_forget_command(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(runId),uniffiCallStatus
+    )
+}
+}
+    
+    /**
      * Hides that on this device for this version of the CLI.
      */
 open func hideOutdatedAgent(agent: ChatAgent, version: String)async throws   {
@@ -3341,6 +3392,20 @@ open func renameProject(projectId: String, name: String)async throws   {
 }
     
     /**
+     * The terminal's new size in characters.
+     */
+open func resizeCommand(runId: String, columns: UInt16, rows: UInt16)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_resize_command(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(runId),
+        FfiConverterUInt16.lower(columns),
+        FfiConverterUInt16.lower(rows),uniffiCallStatus
+    )
+}
+}
+    
+    /**
      * Brings a trashed or archived memory back into use.
      */
 open func restoreMemory(memoryId: String)async throws   {
@@ -3382,6 +3447,26 @@ open func reviewProposalServer(proposal: String, server: String, picks: [Proposa
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Starts a command an agent suggested, after the user's click (D39).
+     * Only for chats on this device.
+     */
+open func runCommand(click: RunCommand)async throws  -> CommandStart  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_run_command(
+                        self.uniffiCloneHandle(),FfiConverterTypeRunCommand_lower(click)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeCommandStart_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -3474,6 +3559,25 @@ open func seedDemo(entries: UInt32)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_seed_demo(
                         self.uniffiCloneHandle(),FfiConverterUInt32.lower(entries)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sends a command's output to its chat. Only the user's click does.
+     */
+open func sendCommandOutput(runId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_send_command_output(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(runId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -4179,6 +4283,22 @@ open func stopChat(chatId: String)async throws   {
         )
 }
     
+open func stopCommand(runId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_command(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(runId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
     /**
      * Stop Waiting: forgets the devices this one paired with, here only,
      * and stops waiting for the user's OK. Refused unless it waits.
@@ -4242,6 +4362,33 @@ open func subscribeChats(listener: ChatsListener) -> ScreenSubscription  {
     uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_chats(
             self.uniffiCloneHandle(),
         FfiConverterTypeChatsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * One command's output.
+     */
+open func subscribeCommandOutput(runId: String, listener: TerminalListener)throws  -> ScreenSubscription  {
+    return try  FfiConverterTypeScreenSubscription_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_command_output(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(runId),
+        FfiConverterTypeTerminalListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The commands the user runs on this device.
+     */
+open func subscribeCommands(listener: CommandsListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_commands(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeCommandsListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -4499,6 +4646,20 @@ open func turnAction(chatId: String, action: TurnAction)async throws   {
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * Types into a running command, in the order of the calls. It goes
+     * nowhere else.
+     */
+open func typeIntoCommand(runId: String, input: TerminalInput)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_type_into_command(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(runId),
+        FfiConverterTypeTerminalInput_lower(input),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -8907,6 +9068,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() != 26714) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_forget_command() != 5504) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent() != 35833) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9024,6 +9188,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_project() != 47280) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_resize_command() != 56809) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory() != 6260) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9031,6 +9198,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server() != 11933) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_command() != 63622) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo() != 60587) {
@@ -9049,6 +9219,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_seed_demo() != 54520) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_command_output() != 61778) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message() != 5336) {
@@ -9162,6 +9335,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() != 7808) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_command() != 63884) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_waiting() != 63774) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9175,6 +9351,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_chats() != 28959) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_command_output() != 4039) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_commands() != 46594) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_devices() != 46758) {
@@ -9229,6 +9411,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_turn_action() != 14843) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_type_into_command() != 54654) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unconfirm_model_server() != 22586) {

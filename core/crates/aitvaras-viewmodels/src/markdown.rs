@@ -40,6 +40,38 @@ pub struct Markdown {
 }
 
 impl Markdown {
+    /// Marks the commands the user can run (D39).
+    pub(crate) fn offer_commands(&mut self) {
+        for block in &mut self.blocks {
+            if let MdBlockKind::Code {
+                language,
+                code,
+                cut,
+                runs,
+            } = &mut block.kind
+            {
+                *runs = crate::commands::offer::is_command(language.as_deref(), code, *cut);
+            }
+        }
+    }
+
+    /// Whether the user can run `command` from here: it is a whole block of
+    /// this text. Then the languages of the blocks that have it.
+    pub(crate) fn offers(&self, command: &str) -> Option<Vec<&str>> {
+        let languages: Vec<&str> = (self.blocks.iter())
+            .filter_map(|block| match &block.kind {
+                MdBlockKind::Code {
+                    language: Some(language),
+                    code,
+                    runs: true,
+                    ..
+                } if code == command => Some(language.as_str()),
+                _ => None,
+            })
+            .collect();
+        (!languages.is_empty()).then_some(languages)
+    }
+
     /// Parsed without a folder: no span names a file.
     pub fn parse(text: &str) -> Self {
         Self::parse_at(text, &Places::default())
@@ -131,6 +163,11 @@ pub enum MdBlockKind {
         code: String,
         /// Whether the end was cut off at [`MAX_CODE`].
         cut: bool,
+        /// A command the agent suggests, which the user can run (D39). Set
+        /// only in a stored answer of a chat on this device.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "ffi", uniffi(default))]
+        runs: bool,
     },
     /// Display math, as LaTeX. An app that can't draw it shows the source.
     Math {
@@ -517,6 +554,7 @@ impl Builder {
                         language,
                         code,
                         cut,
+                        runs: false,
                     });
                 }
             }
@@ -766,6 +804,7 @@ impl Builder {
                 language,
                 code,
                 cut,
+                runs: false,
             });
         }
         if !self.inlines.is_empty() {

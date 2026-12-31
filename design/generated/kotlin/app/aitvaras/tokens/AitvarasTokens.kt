@@ -247,6 +247,8 @@ object AitvarasTokens {
         val numberFieldWidth = 84.dp
         /** The project page's instructions field. */
         val instructionsHeight = 96.dp
+        /** The terminal panel beside the chat, before the user drags its edge. */
+        val terminalWidth = 420.dp
     }
     object Composer {
         val editorMin = 38.dp
@@ -421,6 +423,24 @@ object AitvarasTokens {
             /** Failed, inside a terminal. */
             val terminalFailed = Adaptive(ComposeColor(0xFFFF8A8D), ComposeColor(0xFFFF6B6F))
             val onNeedsYou = Adaptive(ComposeColor(0xFF1D1D1F), ComposeColor(0xFFF5F5F7))
+        }
+        object Terminal {
+            val black = Adaptive(ComposeColor(0xFF74747E), ComposeColor(0xFF74747E))
+            val red = Adaptive(ComposeColor(0xFFFF8A8D), ComposeColor(0xFFFF8A8D))
+            val green = Adaptive(ComposeColor(0xFF7ED8A0), ComposeColor(0xFF7ED8A0))
+            val yellow = Adaptive(ComposeColor(0xFFF0CE7A), ComposeColor(0xFFF0CE7A))
+            val blue = Adaptive(ComposeColor(0xFF8FB8FF), ComposeColor(0xFF8FB8FF))
+            val magenta = Adaptive(ComposeColor(0xFFD7A6FF), ComposeColor(0xFFD7A6FF))
+            val cyan = Adaptive(ComposeColor(0xFF7AD6E0), ComposeColor(0xFF7AD6E0))
+            val white = Adaptive(ComposeColor(0xFFD6D6DC), ComposeColor(0xFFD6D6DC))
+            val brightBlack = Adaptive(ComposeColor(0xFFA4A4AE), ComposeColor(0xFFA4A4AE))
+            val brightRed = Adaptive(ComposeColor(0xFFFFB0B2), ComposeColor(0xFFFFB0B2))
+            val brightGreen = Adaptive(ComposeColor(0xFFA8EBC0), ComposeColor(0xFFA8EBC0))
+            val brightYellow = Adaptive(ComposeColor(0xFFFFE3A3), ComposeColor(0xFFFFE3A3))
+            val brightBlue = Adaptive(ComposeColor(0xFFB9D2FF), ComposeColor(0xFFB9D2FF))
+            val brightMagenta = Adaptive(ComposeColor(0xFFE8CCFF), ComposeColor(0xFFE8CCFF))
+            val brightCyan = Adaptive(ComposeColor(0xFFA9EAF0), ComposeColor(0xFFA9EAF0))
+            val brightWhite = Adaptive(ComposeColor(0xFFFFFFFF), ComposeColor(0xFFFFFFFF))
         }
         object Line {
             val separator = Adaptive(ComposeColor(0x17000000), ComposeColor(0x1FFFFFFF))

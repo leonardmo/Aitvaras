@@ -245,6 +245,14 @@ pub(super) fn queue_is_mutable(
     Ok(())
 }
 
+/// A refusal in the store's own words.
+fn invalid(error: StoreError) -> ChatError {
+    match error {
+        StoreError::Invalid(message) => ChatError::Invalid(message),
+        other => other.into(),
+    }
+}
+
 impl ChatService {
     // MARK: Queue
 
@@ -267,7 +275,8 @@ impl ChatService {
                 queue_is_mutable(ctx, chat)?;
                 turns::set_held(ctx, chat, id, true)
             })
-            .await?;
+            .await
+            .map_err(invalid)?;
         self.lease_edit(chat, id);
         Ok(())
     }
@@ -350,10 +359,7 @@ impl ChatService {
                 turns::edit(ctx, chat, id, &text)
             })
             .await
-            .map_err(|error| match error {
-                StoreError::Invalid(message) => ChatError::Invalid(message),
-                other => other.into(),
-            })?;
+            .map_err(invalid)?;
         lock(&self.edit_leases).remove(&(chat, id));
         self.kick_queue(chat);
         Ok(())
