@@ -39,11 +39,13 @@ struct ChatPane: View {
                         .buttonStyle(.aitvaras(.primary))
                 }
             }
-            if displaysChanges, let changes {
-                ChangesPane(model: changes, session: session)
-                    .task(id: summary?.state) { await changes.refresh() }
-            } else {
-                chatArea
+            WithTerminal(commands: session.commands, chat: terminalChat) {
+                if displaysChanges, let changes {
+                    ChangesPane(model: changes, session: session)
+                        .task(id: summary?.state) { await changes.refresh() }
+                } else {
+                    chatArea
+                }
             }
         }
         .background(AitvarasTokens.Color.Surface.content)
@@ -58,6 +60,12 @@ struct ChatPane: View {
         .onChange(of: hasChanges) { _, available in
             if !available { clearChanges() }
         }
+    }
+
+    /// Commands run only from this Mac's own chats.
+    private var terminalChat: String? {
+        guard openMirror == nil, let chat = session.openChat, chat.place == .mac else { return nil }
+        return chat.id
     }
 
     private var displaysChanges: Bool { hasChanges && showingChanges }

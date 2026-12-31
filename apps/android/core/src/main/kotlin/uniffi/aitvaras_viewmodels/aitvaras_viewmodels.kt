@@ -726,6 +726,12 @@ internal interface UniffiCallbackInterfaceChatsListenerMethod0 : com.sun.jna.Cal
 internal interface UniffiCallbackInterfaceMirrorsListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`patches`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceCommandsListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`commands`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceTerminalListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`patches`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceMcpServersListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`patches`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -882,6 +888,44 @@ internal open class UniffiVTableCallbackInterfaceMirrorsListener(
     ): UniffiVTableCallbackInterfaceMirrorsListener(`uniffiFree`,`uniffiClone`,`onPatches`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceMirrorsListener) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `onPatches` = other.`onPatches`
+    }
+
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onCommands")
+internal open class UniffiVTableCallbackInterfaceCommandsListener(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `onCommands`: UniffiCallbackInterfaceCommandsListenerMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `onCommands`: UniffiCallbackInterfaceCommandsListenerMethod0? = null,
+    ): UniffiVTableCallbackInterfaceCommandsListener(`uniffiFree`,`uniffiClone`,`onCommands`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceCommandsListener) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `onCommands` = other.`onCommands`
+    }
+
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onPatches")
+internal open class UniffiVTableCallbackInterfaceTerminalListener(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `onPatches`: UniffiCallbackInterfaceTerminalListenerMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `onPatches`: UniffiCallbackInterfaceTerminalListenerMethod0? = null,
+    ): UniffiVTableCallbackInterfaceTerminalListener(`uniffiFree`,`uniffiClone`,`onPatches`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceTerminalListener) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `onPatches` = other.`onPatches`
@@ -1229,6 +1273,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_method_mirrorslistener_on_patches(
     ): Int
+    external fun uniffi_aitvaras_viewmodels_checksum_method_commandslistener_on_commands(
+    ): Int
+    external fun uniffi_aitvaras_viewmodels_checksum_method_terminallistener_on_patches(
+    ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_method_mcpserverslistener_on_patches(
     ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_method_mcpsigninslistener_on_sign_ins(
@@ -1283,6 +1331,7 @@ internal object UniffiLib {
         uniffiCallbackInterfaceAppInstaller.register(this)
         uniffiCallbackInterfaceApprovalsListener.register(this)
         uniffiCallbackInterfaceChatsListener.register(this)
+        uniffiCallbackInterfaceCommandsListener.register(this)
         uniffiCallbackInterfaceDeviceKeyStore.register(this)
         uniffiCallbackInterfaceDeviceListener.register(this)
         uniffiCallbackInterfaceDevicesListener.register(this)
@@ -1296,6 +1345,7 @@ internal object UniffiLib {
         uniffiCallbackInterfaceProjectsListener.register(this)
         uniffiCallbackInterfaceSettingsListener.register(this)
         uniffiCallbackInterfaceSubchatsListener.register(this)
+        uniffiCallbackInterfaceTerminalListener.register(this)
         uniffiCallbackInterfaceTranscriptListener.register(this)
         uniffiCallbackInterfaceUsageListener.register(this)
         uniffiCallbackInterfaceWebSearchListener.register(this)
@@ -1350,6 +1400,22 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_viewmodels_fn_init_callback_vtable_mirrorslistener(`vtable`: UniffiVTableCallbackInterfaceMirrorsListener,
     ): Unit
     external fun uniffi_aitvaras_viewmodels_fn_method_mirrorslistener_on_patches(`ptr`: Long,`patches`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_aitvaras_viewmodels_fn_clone_commandslistener(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_viewmodels_fn_free_commandslistener(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_aitvaras_viewmodels_fn_init_callback_vtable_commandslistener(`vtable`: UniffiVTableCallbackInterfaceCommandsListener,
+    ): Unit
+    external fun uniffi_aitvaras_viewmodels_fn_method_commandslistener_on_commands(`ptr`: Long,`commands`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_aitvaras_viewmodels_fn_clone_terminallistener(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_viewmodels_fn_free_terminallistener(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_aitvaras_viewmodels_fn_init_callback_vtable_terminallistener(`vtable`: UniffiVTableCallbackInterfaceTerminalListener,
+    ): Unit
+    external fun uniffi_aitvaras_viewmodels_fn_method_terminallistener_on_patches(`ptr`: Long,`patches`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_aitvaras_viewmodels_fn_clone_mcpserverslistener(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -1648,6 +1714,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_viewmodels_checksum_method_mirrorslistener_on_patches() and 0xFFFF) != 54131) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_viewmodels_checksum_method_commandslistener_on_commands() and 0xFFFF) != 10681) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_viewmodels_checksum_method_terminallistener_on_patches() and 0xFFFF) != 54657) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_viewmodels_checksum_method_mcpserverslistener_on_patches() and 0xFFFF) != 31473) {
@@ -1960,6 +2032,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
     }
 }
 
@@ -3678,6 +3773,330 @@ public object FfiConverterTypeChatsListener: FfiConverter<ChatsListener, Long> {
     override fun allocationSize(value: ChatsListener) = 8UL
 
     override fun write(value: ChatsListener, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+public interface CommandsListener {
+    
+    /**
+     * All commands of this device, the oldest first: at most a few dozen,
+     * so always the whole list.
+     */
+    fun `onCommands`(`commands`: List<CommandRow>)
+    
+    companion object
+}
+
+open class CommandsListenerImpl: Disposable, AutoCloseable, CommandsListener
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_aitvaras_viewmodels_fn_free_commandslistener(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_aitvaras_viewmodels_fn_clone_commandslistener(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * All commands of this device, the oldest first: at most a few dozen,
+     * so always the whole list.
+     */override fun `onCommands`(`commands`: List<CommandRow>)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_viewmodels_fn_method_commandslistener_on_commands(
+        it,
+        
+        FfiConverterSequenceTypeCommandRow.lower(`commands`),_status)
+}
+    }
+    
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceCommandsListener {
+    internal object `onCommands`: UniffiCallbackInterfaceCommandsListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`commands`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCommandsListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onCommands`(
+                    FfiConverterSequenceTypeCommandRow.lift(`commands`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeCommandsListener.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeCommandsListener.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceCommandsListener.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `onCommands`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_aitvaras_viewmodels_fn_init_callback_vtable_commandslistener(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCommandsListener: FfiConverter<CommandsListener, Long> {
+    internal val handleMap = UniffiHandleMap<CommandsListener>()
+
+    override fun lower(value: CommandsListener): Long {
+        if (value is CommandsListenerImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): CommandsListener {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return CommandsListenerImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): CommandsListener {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: CommandsListener) = 8UL
+
+    override fun write(value: CommandsListener, buf: ByteBuffer) {
         buf.putLong(lower(value))
     }
 }
@@ -7953,6 +8372,328 @@ public object FfiConverterTypeSubchatsListener: FfiConverter<SubchatsListener, L
 //
 
 
+public interface TerminalListener {
+    
+    /**
+     * A `Reset` first, then what changed, at most once per frame.
+     */
+    fun `onPatches`(`patches`: List<TerminalPatch>)
+    
+    companion object
+}
+
+open class TerminalListenerImpl: Disposable, AutoCloseable, TerminalListener
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_aitvaras_viewmodels_fn_free_terminallistener(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_aitvaras_viewmodels_fn_clone_terminallistener(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * A `Reset` first, then what changed, at most once per frame.
+     */override fun `onPatches`(`patches`: List<TerminalPatch>)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_viewmodels_fn_method_terminallistener_on_patches(
+        it,
+        
+        FfiConverterSequenceTypeTerminalPatch.lower(`patches`),_status)
+}
+    }
+    
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceTerminalListener {
+    internal object `onPatches`: UniffiCallbackInterfaceTerminalListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`patches`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeTerminalListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onPatches`(
+                    FfiConverterSequenceTypeTerminalPatch.lift(`patches`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeTerminalListener.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeTerminalListener.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceTerminalListener.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `onPatches`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_aitvaras_viewmodels_fn_init_callback_vtable_terminallistener(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalListener: FfiConverter<TerminalListener, Long> {
+    internal val handleMap = UniffiHandleMap<TerminalListener>()
+
+    override fun lower(value: TerminalListener): Long {
+        if (value is TerminalListenerImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): TerminalListener {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return TerminalListenerImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): TerminalListener {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: TerminalListener) = 8UL
+
+    override fun write(value: TerminalListener, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
 public interface TranscriptListener {
     
     fun `onPatches`(`patches`: List<TranscriptPatch>)
@@ -11175,6 +11916,91 @@ public object FfiConverterTypeCliRow: FfiConverterRustBuffer<CliRow> {
             FfiConverterString.write(value.`title`, buf)
             FfiConverterTypeSignInState.write(value.`state`, buf)
             FfiConverterOptionalString.write(value.`problem`, buf)
+    }
+}
+
+
+
+/**
+ * A command the user ran, while it runs and until its panel closes.
+ */
+data class CommandRow (
+    var `id`: kotlin.String
+    , 
+    var `chat`: kotlin.String
+    , 
+    /**
+     * The answer it is from.
+     */
+    var `seq`: kotlin.ULong
+    , 
+    var `command`: kotlin.String
+    , 
+    /**
+     * The name of the folder it runs in.
+     */
+    var `folder`: kotlin.String
+    , 
+    var `startedMs`: kotlin.ULong
+    , 
+    var `endedMs`: kotlin.ULong?
+    , 
+    /**
+     * Whether anything of it still runs.
+     */
+    var `running`: kotlin.Boolean
+    , 
+    var `state`: CommandState
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCommandRow: FfiConverterRustBuffer<CommandRow> {
+    override fun read(buf: ByteBuffer): CommandRow {
+        return CommandRow(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeCommandState.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CommandRow) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`chat`) +
+            FfiConverterULong.allocationSize(value.`seq`) +
+            FfiConverterString.allocationSize(value.`command`) +
+            FfiConverterString.allocationSize(value.`folder`) +
+            FfiConverterULong.allocationSize(value.`startedMs`) +
+            FfiConverterOptionalULong.allocationSize(value.`endedMs`) +
+            FfiConverterBoolean.allocationSize(value.`running`) +
+            FfiConverterTypeCommandState.allocationSize(value.`state`)
+    )
+
+    override fun write(value: CommandRow, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`chat`, buf)
+            FfiConverterULong.write(value.`seq`, buf)
+            FfiConverterString.write(value.`command`, buf)
+            FfiConverterString.write(value.`folder`, buf)
+            FfiConverterULong.write(value.`startedMs`, buf)
+            FfiConverterOptionalULong.write(value.`endedMs`, buf)
+            FfiConverterBoolean.write(value.`running`, buf)
+            FfiConverterTypeCommandState.write(value.`state`, buf)
     }
 }
 
@@ -15512,6 +16338,85 @@ public object FfiConverterTypeReviewingView: FfiConverterRustBuffer<ReviewingVie
 
 
 /**
+ * One click on Run.
+ */
+data class RunCommand (
+    var `chat`: kotlin.String
+    , 
+    /**
+     * The answer the command is in.
+     */
+    var `seq`: kotlin.ULong
+    , 
+    /**
+     * The command as the user saw it.
+     */
+    var `command`: kotlin.String
+    , 
+    /**
+     * A new UUID for each click. One never runs twice.
+     */
+    var `click`: kotlin.String
+    , 
+    /**
+     * The user saw the whole command with its warnings and pressed Run
+     * there.
+     */
+    var `confirmed`: kotlin.Boolean
+    , 
+    var `columns`: kotlin.UShort
+    , 
+    var `rows`: kotlin.UShort
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRunCommand: FfiConverterRustBuffer<RunCommand> {
+    override fun read(buf: ByteBuffer): RunCommand {
+        return RunCommand(
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterUShort.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RunCommand) = (
+            FfiConverterString.allocationSize(value.`chat`) +
+            FfiConverterULong.allocationSize(value.`seq`) +
+            FfiConverterString.allocationSize(value.`command`) +
+            FfiConverterString.allocationSize(value.`click`) +
+            FfiConverterBoolean.allocationSize(value.`confirmed`) +
+            FfiConverterUShort.allocationSize(value.`columns`) +
+            FfiConverterUShort.allocationSize(value.`rows`)
+    )
+
+    override fun write(value: RunCommand, buf: ByteBuffer) {
+            FfiConverterString.write(value.`chat`, buf)
+            FfiConverterULong.write(value.`seq`, buf)
+            FfiConverterString.write(value.`command`, buf)
+            FfiConverterString.write(value.`click`, buf)
+            FfiConverterBoolean.write(value.`confirmed`, buf)
+            FfiConverterUShort.write(value.`columns`, buf)
+            FfiConverterUShort.write(value.`rows`, buf)
+    }
+}
+
+
+
+/**
  * A service the user can choose, for the sheet.
  */
 data class SearchServiceChoice (
@@ -16165,6 +17070,198 @@ public object FfiConverterTypeSwitchNote: FfiConverterRustBuffer<SwitchNote> {
             FfiConverterString.write(value.`account`, buf)
             FfiConverterString.write(value.`short`, buf)
             FfiConverterString.write(value.`full`, buf)
+    }
+}
+
+
+
+/**
+ * The caret, in the screen's cells.
+ */
+data class TerminalCursor (
+    /**
+     * Counted like the lines, from the command's first.
+     */
+    var `line`: kotlin.ULong
+    , 
+    var `column`: kotlin.UShort
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalCursor: FfiConverterRustBuffer<TerminalCursor> {
+    override fun read(buf: ByteBuffer): TerminalCursor {
+        return TerminalCursor(
+            FfiConverterULong.read(buf),
+            FfiConverterUShort.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TerminalCursor) = (
+            FfiConverterULong.allocationSize(value.`line`) +
+            FfiConverterUShort.allocationSize(value.`column`)
+    )
+
+    override fun write(value: TerminalCursor, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`line`, buf)
+            FfiConverterUShort.write(value.`column`, buf)
+    }
+}
+
+
+
+data class TerminalLine (
+    var `spans`: List<TerminalSpan>
+    , 
+    /**
+     * The next line continues this one: the screen was too narrow.
+     */
+    var `wrapped`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalLine: FfiConverterRustBuffer<TerminalLine> {
+    override fun read(buf: ByteBuffer): TerminalLine {
+        return TerminalLine(
+            FfiConverterSequenceTypeTerminalSpan.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TerminalLine) = (
+            FfiConverterSequenceTypeTerminalSpan.allocationSize(value.`spans`) +
+            FfiConverterBoolean.allocationSize(value.`wrapped`)
+    )
+
+    override fun write(value: TerminalLine, buf: ByteBuffer) {
+            FfiConverterSequenceTypeTerminalSpan.write(value.`spans`, buf)
+            FfiConverterBoolean.write(value.`wrapped`, buf)
+    }
+}
+
+
+
+data class TerminalSpan (
+    var `text`: kotlin.String
+    , 
+    var `style`: TerminalStyle
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalSpan: FfiConverterRustBuffer<TerminalSpan> {
+    override fun read(buf: ByteBuffer): TerminalSpan {
+        return TerminalSpan(
+            FfiConverterString.read(buf),
+            FfiConverterTypeTerminalStyle.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TerminalSpan) = (
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterTypeTerminalStyle.allocationSize(value.`style`)
+    )
+
+    override fun write(value: TerminalSpan, buf: ByteBuffer) {
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterTypeTerminalStyle.write(value.`style`, buf)
+    }
+}
+
+
+
+data class TerminalStyle (
+    /**
+     * `None`: the terminal's own.
+     */
+    var `color`: TerminalColor?
+    , 
+    var `background`: TerminalColor?
+    , 
+    var `bold`: kotlin.Boolean
+    , 
+    var `dim`: kotlin.Boolean
+    , 
+    var `italic`: kotlin.Boolean
+    , 
+    var `underline`: kotlin.Boolean
+    , 
+    /**
+     * Color and background change places.
+     */
+    var `inverse`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalStyle: FfiConverterRustBuffer<TerminalStyle> {
+    override fun read(buf: ByteBuffer): TerminalStyle {
+        return TerminalStyle(
+            FfiConverterOptionalTypeTerminalColor.read(buf),
+            FfiConverterOptionalTypeTerminalColor.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TerminalStyle) = (
+            FfiConverterOptionalTypeTerminalColor.allocationSize(value.`color`) +
+            FfiConverterOptionalTypeTerminalColor.allocationSize(value.`background`) +
+            FfiConverterBoolean.allocationSize(value.`bold`) +
+            FfiConverterBoolean.allocationSize(value.`dim`) +
+            FfiConverterBoolean.allocationSize(value.`italic`) +
+            FfiConverterBoolean.allocationSize(value.`underline`) +
+            FfiConverterBoolean.allocationSize(value.`inverse`)
+    )
+
+    override fun write(value: TerminalStyle, buf: ByteBuffer) {
+            FfiConverterOptionalTypeTerminalColor.write(value.`color`, buf)
+            FfiConverterOptionalTypeTerminalColor.write(value.`background`, buf)
+            FfiConverterBoolean.write(value.`bold`, buf)
+            FfiConverterBoolean.write(value.`dim`, buf)
+            FfiConverterBoolean.write(value.`italic`, buf)
+            FfiConverterBoolean.write(value.`underline`, buf)
+            FfiConverterBoolean.write(value.`inverse`, buf)
     }
 }
 
@@ -18315,6 +19412,255 @@ public object FfiConverterTypeColumnAlignment: FfiConverterRustBuffer<ColumnAlig
 
 
 
+sealed class CommandStart {
+    
+    /**
+     * It runs, as `run`; maybe since an earlier click.
+     */
+    data class Runs(
+        val `run`: kotlin.String) : CommandStart()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Nothing started: the user has to see it in full first.
+     * `folder` is the name of the folder it would run in.
+     */
+    data class Asks(
+        val `warnings`: List<kotlin.String>, 
+        val `folder`: kotlin.String) : CommandStart()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCommandStart : FfiConverterRustBuffer<CommandStart>{
+    override fun read(buf: ByteBuffer): CommandStart {
+        return when(buf.getInt()) {
+            1 -> CommandStart.Runs(
+                FfiConverterString.read(buf),
+                )
+            2 -> CommandStart.Asks(
+                FfiConverterSequenceString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: CommandStart): ULong = when(value) {
+        is CommandStart.Runs -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`run`)
+            )
+        }
+        is CommandStart.Asks -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceString.allocationSize(value.`warnings`)
+                + FfiConverterString.allocationSize(value.`folder`)
+            )
+        }
+    }
+
+    override fun write(value: CommandStart, buf: ByteBuffer) {
+        when(value) {
+            is CommandStart.Runs -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`run`, buf)
+                Unit
+            }
+            is CommandStart.Asks -> {
+                buf.putInt(2)
+                FfiConverterSequenceString.write(value.`warnings`, buf)
+                FfiConverterString.write(value.`folder`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+sealed class CommandState {
+    
+    object Running : CommandState()
+    
+    
+    /**
+     * The command ended; something it started goes on.
+     */
+    object Background : CommandState()
+    
+    
+    object Stopping : CommandState()
+    
+    
+    /**
+     * It didn't end, by force neither: maybe it has admin rights.
+     */
+    object CantStop : CommandState()
+    
+    
+    /**
+     * `code` is `None` when a signal ended it.
+     */
+    data class Ended(
+        val `code`: kotlin.Int?) : CommandState()
+        
+    {
+        
+
+        companion object
+    }
+    
+    object StoppedByUser : CommandState()
+    
+    
+    /**
+     * Its output broke the terminal, so Aitvaras ended it.
+     */
+    object Unreadable : CommandState()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCommandState : FfiConverterRustBuffer<CommandState>{
+    override fun read(buf: ByteBuffer): CommandState {
+        return when(buf.getInt()) {
+            1 -> CommandState.Running
+            2 -> CommandState.Background
+            3 -> CommandState.Stopping
+            4 -> CommandState.CantStop
+            5 -> CommandState.Ended(
+                FfiConverterOptionalInt.read(buf),
+                )
+            6 -> CommandState.StoppedByUser
+            7 -> CommandState.Unreadable
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: CommandState): ULong = when(value) {
+        is CommandState.Running -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CommandState.Background -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CommandState.Stopping -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CommandState.CantStop -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CommandState.Ended -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalInt.allocationSize(value.`code`)
+            )
+        }
+        is CommandState.StoppedByUser -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CommandState.Unreadable -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: CommandState, buf: ByteBuffer) {
+        when(value) {
+            is CommandState.Running -> {
+                buf.putInt(1)
+                Unit
+            }
+            is CommandState.Background -> {
+                buf.putInt(2)
+                Unit
+            }
+            is CommandState.Stopping -> {
+                buf.putInt(3)
+                Unit
+            }
+            is CommandState.CantStop -> {
+                buf.putInt(4)
+                Unit
+            }
+            is CommandState.Ended -> {
+                buf.putInt(5)
+                FfiConverterOptionalInt.write(value.`code`, buf)
+                Unit
+            }
+            is CommandState.StoppedByUser -> {
+                buf.putInt(6)
+                Unit
+            }
+            is CommandState.Unreadable -> {
+                buf.putInt(7)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 
 
 /**
@@ -20100,7 +21446,12 @@ sealed class MdBlockKind {
         /**
          * Whether the end was cut off at [`MAX_CODE`].
          */
-        val `cut`: kotlin.Boolean) : MdBlockKind()
+        val `cut`: kotlin.Boolean, 
+        /**
+         * A command the agent suggests, which the user can run (D39). Set
+         * only in a stored answer of a chat on this device.
+         */
+        val `runs`: kotlin.Boolean = false ) : MdBlockKind()
         
     {
         
@@ -20179,6 +21530,7 @@ public object FfiConverterTypeMdBlockKind : FfiConverterRustBuffer<MdBlockKind>{
                 FfiConverterOptionalString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterBoolean.read(buf),
+                FfiConverterBoolean.read(buf),
                 )
             4 -> MdBlockKind.Math(
                 FfiConverterString.read(buf),
@@ -20221,6 +21573,7 @@ public object FfiConverterTypeMdBlockKind : FfiConverterRustBuffer<MdBlockKind>{
                 + FfiConverterOptionalString.allocationSize(value.`language`)
                 + FfiConverterString.allocationSize(value.`code`)
                 + FfiConverterBoolean.allocationSize(value.`cut`)
+                + FfiConverterBoolean.allocationSize(value.`runs`)
             )
         }
         is MdBlockKind.Math -> {
@@ -20274,6 +21627,7 @@ public object FfiConverterTypeMdBlockKind : FfiConverterRustBuffer<MdBlockKind>{
                 FfiConverterOptionalString.write(value.`language`, buf)
                 FfiConverterString.write(value.`code`, buf)
                 FfiConverterBoolean.write(value.`cut`, buf)
+                FfiConverterBoolean.write(value.`runs`, buf)
                 Unit
             }
             is MdBlockKind.Math -> {
@@ -23460,6 +24814,467 @@ public object FfiConverterTypeSubchatsPatch : FfiConverterRustBuffer<SubchatsPat
 
 
 /**
+ * One of the terminal's sixteen colors, which an app maps to its tokens, or
+ * a color as it is.
+ */
+sealed class TerminalColor {
+    
+    data class Named(
+        val `index`: kotlin.UByte) : TerminalColor()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Rgb(
+        val `red`: kotlin.UByte, 
+        val `green`: kotlin.UByte, 
+        val `blue`: kotlin.UByte) : TerminalColor()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalColor : FfiConverterRustBuffer<TerminalColor>{
+    override fun read(buf: ByteBuffer): TerminalColor {
+        return when(buf.getInt()) {
+            1 -> TerminalColor.Named(
+                FfiConverterUByte.read(buf),
+                )
+            2 -> TerminalColor.Rgb(
+                FfiConverterUByte.read(buf),
+                FfiConverterUByte.read(buf),
+                FfiConverterUByte.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: TerminalColor): ULong = when(value) {
+        is TerminalColor.Named -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUByte.allocationSize(value.`index`)
+            )
+        }
+        is TerminalColor.Rgb -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUByte.allocationSize(value.`red`)
+                + FfiConverterUByte.allocationSize(value.`green`)
+                + FfiConverterUByte.allocationSize(value.`blue`)
+            )
+        }
+    }
+
+    override fun write(value: TerminalColor, buf: ByteBuffer) {
+        when(value) {
+            is TerminalColor.Named -> {
+                buf.putInt(1)
+                FfiConverterUByte.write(value.`index`, buf)
+                Unit
+            }
+            is TerminalColor.Rgb -> {
+                buf.putInt(2)
+                FfiConverterUByte.write(value.`red`, buf)
+                FfiConverterUByte.write(value.`green`, buf)
+                FfiConverterUByte.write(value.`blue`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+sealed class TerminalInput {
+    
+    data class Text(
+        val `text`: kotlin.String) : TerminalInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Key(
+        val `key`: uniffi.aitvaras_viewmodels.TerminalKey) : TerminalInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * A character with Control held, such as `c` to interrupt.
+     */
+    data class Control(
+        val `character`: kotlin.String) : TerminalInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Paste(
+        val `text`: kotlin.String) : TerminalInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalInput : FfiConverterRustBuffer<TerminalInput>{
+    override fun read(buf: ByteBuffer): TerminalInput {
+        return when(buf.getInt()) {
+            1 -> TerminalInput.Text(
+                FfiConverterString.read(buf),
+                )
+            2 -> TerminalInput.Key(
+                FfiConverterTypeTerminalKey.read(buf),
+                )
+            3 -> TerminalInput.Control(
+                FfiConverterString.read(buf),
+                )
+            4 -> TerminalInput.Paste(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: TerminalInput): ULong = when(value) {
+        is TerminalInput.Text -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`text`)
+            )
+        }
+        is TerminalInput.Key -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeTerminalKey.allocationSize(value.`key`)
+            )
+        }
+        is TerminalInput.Control -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`character`)
+            )
+        }
+        is TerminalInput.Paste -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`text`)
+            )
+        }
+    }
+
+    override fun write(value: TerminalInput, buf: ByteBuffer) {
+        when(value) {
+            is TerminalInput.Text -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`text`, buf)
+                Unit
+            }
+            is TerminalInput.Key -> {
+                buf.putInt(2)
+                FfiConverterTypeTerminalKey.write(value.`key`, buf)
+                Unit
+            }
+            is TerminalInput.Control -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`character`, buf)
+                Unit
+            }
+            is TerminalInput.Paste -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.`text`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+enum class TerminalKey {
+    
+    ENTER,
+    TAB,
+    BACK_TAB,
+    BACKSPACE,
+    DELETE,
+    ESCAPE,
+    UP,
+    DOWN,
+    LEFT,
+    RIGHT,
+    HOME,
+    END,
+    PAGE_UP,
+    PAGE_DOWN;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalKey: FfiConverterRustBuffer<TerminalKey> {
+    override fun read(buf: ByteBuffer) = try {
+        TerminalKey.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: TerminalKey) = 4UL
+
+    override fun write(value: TerminalKey, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What a panel shows changed.
+ */
+sealed class TerminalPatch {
+    
+    /**
+     * Everything again. `first` is the number of the first line.
+     */
+    data class Reset(
+        val `first`: kotlin.ULong, 
+        val `lines`: List<uniffi.aitvaras_viewmodels.TerminalLine>, 
+        val `cursor`: uniffi.aitvaras_viewmodels.TerminalCursor?, 
+        val `takesPaste`: kotlin.Boolean) : TerminalPatch()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * These replace every line from number `from` on.
+     */
+    data class Lines(
+        val `from`: kotlin.ULong, 
+        val `lines`: List<uniffi.aitvaras_viewmodels.TerminalLine>) : TerminalPatch()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The lines before number `first` are gone.
+     */
+    data class Trim(
+        val `first`: kotlin.ULong) : TerminalPatch()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Cursor(
+        val `cursor`: uniffi.aitvaras_viewmodels.TerminalCursor?) : TerminalPatch()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The program takes a paste as one piece, so it needs no question.
+     */
+    data class TakesPaste(
+        val `takesPaste`: kotlin.Boolean) : TerminalPatch()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalPatch : FfiConverterRustBuffer<TerminalPatch>{
+    override fun read(buf: ByteBuffer): TerminalPatch {
+        return when(buf.getInt()) {
+            1 -> TerminalPatch.Reset(
+                FfiConverterULong.read(buf),
+                FfiConverterSequenceTypeTerminalLine.read(buf),
+                FfiConverterOptionalTypeTerminalCursor.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
+            2 -> TerminalPatch.Lines(
+                FfiConverterULong.read(buf),
+                FfiConverterSequenceTypeTerminalLine.read(buf),
+                )
+            3 -> TerminalPatch.Trim(
+                FfiConverterULong.read(buf),
+                )
+            4 -> TerminalPatch.Cursor(
+                FfiConverterOptionalTypeTerminalCursor.read(buf),
+                )
+            5 -> TerminalPatch.TakesPaste(
+                FfiConverterBoolean.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: TerminalPatch): ULong = when(value) {
+        is TerminalPatch.Reset -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`first`)
+                + FfiConverterSequenceTypeTerminalLine.allocationSize(value.`lines`)
+                + FfiConverterOptionalTypeTerminalCursor.allocationSize(value.`cursor`)
+                + FfiConverterBoolean.allocationSize(value.`takesPaste`)
+            )
+        }
+        is TerminalPatch.Lines -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`from`)
+                + FfiConverterSequenceTypeTerminalLine.allocationSize(value.`lines`)
+            )
+        }
+        is TerminalPatch.Trim -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`first`)
+            )
+        }
+        is TerminalPatch.Cursor -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalTypeTerminalCursor.allocationSize(value.`cursor`)
+            )
+        }
+        is TerminalPatch.TakesPaste -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`takesPaste`)
+            )
+        }
+    }
+
+    override fun write(value: TerminalPatch, buf: ByteBuffer) {
+        when(value) {
+            is TerminalPatch.Reset -> {
+                buf.putInt(1)
+                FfiConverterULong.write(value.`first`, buf)
+                FfiConverterSequenceTypeTerminalLine.write(value.`lines`, buf)
+                FfiConverterOptionalTypeTerminalCursor.write(value.`cursor`, buf)
+                FfiConverterBoolean.write(value.`takesPaste`, buf)
+                Unit
+            }
+            is TerminalPatch.Lines -> {
+                buf.putInt(2)
+                FfiConverterULong.write(value.`from`, buf)
+                FfiConverterSequenceTypeTerminalLine.write(value.`lines`, buf)
+                Unit
+            }
+            is TerminalPatch.Trim -> {
+                buf.putInt(3)
+                FfiConverterULong.write(value.`first`, buf)
+                Unit
+            }
+            is TerminalPatch.Cursor -> {
+                buf.putInt(4)
+                FfiConverterOptionalTypeTerminalCursor.write(value.`cursor`, buf)
+                Unit
+            }
+            is TerminalPatch.TakesPaste -> {
+                buf.putInt(5)
+                FfiConverterBoolean.write(value.`takesPaste`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
  * A tool's mark, as the settings screen offers it.
  */
 
@@ -25257,6 +27072,38 @@ public object FfiConverterOptionalUInt: FfiConverterRustBuffer<kotlin.UInt?> {
 /**
  * @suppress
  */
+public object FfiConverterOptionalInt: FfiConverterRustBuffer<kotlin.Int?> {
+    override fun read(buf: ByteBuffer): kotlin.Int? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Int?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Int?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterInt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
     override fun read(buf: ByteBuffer): kotlin.ULong? {
         if (buf.get().toInt() == 0) {
@@ -26121,6 +27968,38 @@ public object FfiConverterOptionalTypeStreaming: FfiConverterRustBuffer<Streamin
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeTerminalCursor: FfiConverterRustBuffer<TerminalCursor?> {
+    override fun read(buf: ByteBuffer): TerminalCursor? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeTerminalCursor.read(buf)
+    }
+
+    override fun allocationSize(value: TerminalCursor?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeTerminalCursor.allocationSize(value)
+        }
+    }
+
+    override fun write(value: TerminalCursor?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeTerminalCursor.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeTurnActivity: FfiConverterRustBuffer<TurnActivity?> {
     override fun read(buf: ByteBuffer): TurnActivity? {
         if (buf.get().toInt() == 0) {
@@ -26655,6 +28534,38 @@ public object FfiConverterOptionalTypeStuckKind: FfiConverterRustBuffer<StuckKin
         } else {
             buf.put(1)
             FfiConverterTypeStuckKind.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeTerminalColor: FfiConverterRustBuffer<TerminalColor?> {
+    override fun read(buf: ByteBuffer): TerminalColor? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeTerminalColor.read(buf)
+    }
+
+    override fun allocationSize(value: TerminalColor?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeTerminalColor.allocationSize(value)
+        }
+    }
+
+    override fun write(value: TerminalColor?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeTerminalColor.write(value, buf)
         }
     }
 }
@@ -27371,6 +29282,34 @@ public object FfiConverterSequenceTypeCliRow: FfiConverterRustBuffer<List<CliRow
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeCliRow.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeCommandRow: FfiConverterRustBuffer<List<CommandRow>> {
+    override fun read(buf: ByteBuffer): List<CommandRow> {
+        val len = buf.getInt()
+        return List<CommandRow>(len) {
+            FfiConverterTypeCommandRow.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<CommandRow>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCommandRow.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<CommandRow>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCommandRow.write(it, buf)
         }
     }
 }
@@ -28305,6 +30244,62 @@ public object FfiConverterSequenceTypeSwitchNote: FfiConverterRustBuffer<List<Sw
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeTerminalLine: FfiConverterRustBuffer<List<TerminalLine>> {
+    override fun read(buf: ByteBuffer): List<TerminalLine> {
+        val len = buf.getInt()
+        return List<TerminalLine>(len) {
+            FfiConverterTypeTerminalLine.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TerminalLine>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTerminalLine.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TerminalLine>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTerminalLine.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTerminalSpan: FfiConverterRustBuffer<List<TerminalSpan>> {
+    override fun read(buf: ByteBuffer): List<TerminalSpan> {
+        val len = buf.getInt()
+        return List<TerminalSpan>(len) {
+            FfiConverterTypeTerminalSpan.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TerminalSpan>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTerminalSpan.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TerminalSpan>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTerminalSpan.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeToolMarkView: FfiConverterRustBuffer<List<ToolMarkView>> {
     override fun read(buf: ByteBuffer): List<ToolMarkView> {
         val len = buf.getInt()
@@ -28967,6 +30962,34 @@ public object FfiConverterSequenceTypeSubchatsPatch: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeSubchatsPatch.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTerminalPatch: FfiConverterRustBuffer<List<TerminalPatch>> {
+    override fun read(buf: ByteBuffer): List<TerminalPatch> {
+        val len = buf.getInt()
+        return List<TerminalPatch>(len) {
+            FfiConverterTypeTerminalPatch.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TerminalPatch>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTerminalPatch.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TerminalPatch>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTerminalPatch.write(it, buf)
         }
     }
 }

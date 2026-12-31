@@ -56,6 +56,8 @@ import uniffi.aitvaras_viewmodels.ChatSearch
 import uniffi.aitvaras_viewmodels.ChatSignal
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.CliRow
+import uniffi.aitvaras_viewmodels.CommandStart
+import uniffi.aitvaras_viewmodels.CommandsListener
 import uniffi.aitvaras_viewmodels.CoreException
 import uniffi.aitvaras_viewmodels.DemoAction
 import uniffi.aitvaras_viewmodels.DeviceKeyStore
@@ -81,6 +83,8 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeChatSearch
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatSignal
 import uniffi.aitvaras_viewmodels.FfiConverterTypeChatsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeCliRow
+import uniffi.aitvaras_viewmodels.FfiConverterTypeCommandStart
+import uniffi.aitvaras_viewmodels.FfiConverterTypeCommandsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeCoreError
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDemoAction
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDeviceKeyStore
@@ -127,6 +131,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeProposalToolChoice
 import uniffi.aitvaras_viewmodels.FfiConverterTypePullRequestDraft
 import uniffi.aitvaras_viewmodels.FfiConverterTypeQuestionAnswer
 import uniffi.aitvaras_viewmodels.FfiConverterTypeReturnedMessage
+import uniffi.aitvaras_viewmodels.FfiConverterTypeRunCommand
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSendTiming
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSettingsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSettingsSearchHit
@@ -134,6 +139,8 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeSignInCli
 import uniffi.aitvaras_viewmodels.FfiConverterTypeStreamChange
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSubchatSignal
 import uniffi.aitvaras_viewmodels.FfiConverterTypeSubchatsListener
+import uniffi.aitvaras_viewmodels.FfiConverterTypeTerminalInput
+import uniffi.aitvaras_viewmodels.FfiConverterTypeTerminalListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTranscriptListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTurnAction
 import uniffi.aitvaras_viewmodels.FfiConverterTypeUpdateTo
@@ -182,6 +189,7 @@ import uniffi.aitvaras_viewmodels.ProposalToolChoice
 import uniffi.aitvaras_viewmodels.PullRequestDraft
 import uniffi.aitvaras_viewmodels.QuestionAnswer
 import uniffi.aitvaras_viewmodels.ReturnedMessage
+import uniffi.aitvaras_viewmodels.RunCommand
 import uniffi.aitvaras_viewmodels.SendTiming
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsSearchHit
@@ -189,6 +197,8 @@ import uniffi.aitvaras_viewmodels.SignInCli
 import uniffi.aitvaras_viewmodels.StreamChange
 import uniffi.aitvaras_viewmodels.SubchatSignal
 import uniffi.aitvaras_viewmodels.SubchatsListener
+import uniffi.aitvaras_viewmodels.TerminalInput
+import uniffi.aitvaras_viewmodels.TerminalListener
 import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.UpdateTo
@@ -216,6 +226,8 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatSearch
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatSignal
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferChatsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferCliRow
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferCommandStart
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferCommandsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferCoreError
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDemoAction
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDeviceKeyStore
@@ -262,6 +274,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProposalToolChoice
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPullRequestDraft
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferQuestionAnswer
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferReturnedMessage
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferRunCommand
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSendTiming
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSettingsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSettingsSearchHit
@@ -269,6 +282,8 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSignInCli
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferStreamChange
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSubchatSignal
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferSubchatsListener
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTerminalInput
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTerminalListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTranscriptListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTurnAction
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUpdateTo
@@ -1204,6 +1219,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_forget_command(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model(
@@ -1282,11 +1299,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_project(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_resize_command(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_sign_in_check(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_command(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo(
     ): Int
@@ -1299,6 +1320,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_settings(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_seed_demo(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_command_output(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message(
     ): Int
@@ -1374,6 +1397,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_command(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_waiting(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_activity(
@@ -1383,6 +1408,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_approvals(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_chats(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_command_output(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_commands(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_devices(
     ): Int
@@ -1419,6 +1448,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_trash_memory(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_turn_action(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_type_into_command(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_unconfirm_model_server(
     ): Int
@@ -1755,6 +1786,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`listener`: Long,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_forget_command(`ptr`: Long,`runId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_hide_outdated_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,`version`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_keep_chat_model(`ptr`: Long,`chatId`: RustBuffer.ByValue,
@@ -1833,11 +1866,15 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_rename_project(`ptr`: Long,`projectId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_resize_command(`ptr`: Long,`runId`: RustBuffer.ByValue,`columns`: Short,`rows`: Short,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_restore_memory(`ptr`: Long,`memoryId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_sign_in_check(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_review_proposal_server(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`picks`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_run_command(`ptr`: Long,`click`: RustBufferRunCommand.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_run_demo(`ptr`: Long,`action`: RustBufferDemoAction.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1850,6 +1887,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_search_settings(`ptr`: Long,`query`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_seed_demo(`ptr`: Long,`entries`: Int,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_send_command_output(`ptr`: Long,`runId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message(`ptr`: Long,`chatId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,
     ): Long
@@ -1925,6 +1964,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_command(`ptr`: Long,`runId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_waiting(`ptr`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_activity(`ptr`: Long,`window`: RustBufferWindowRequest.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
@@ -1934,6 +1975,10 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_approvals(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_chats(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_command_output(`ptr`: Long,`runId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_commands(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_devices(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -1971,6 +2016,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_turn_action(`ptr`: Long,`chatId`: RustBuffer.ByValue,`action`: RustBufferTurnAction.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_type_into_command(`ptr`: Long,`runId`: RustBuffer.ByValue,`input`: RustBufferTerminalInput.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_unconfirm_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_undo_memory_change(`ptr`: Long,`memoryId`: RustBuffer.ByValue,`changeId`: RustBuffer.ByValue,
@@ -2501,6 +2548,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() and 0xFFFF) != 26714) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_forget_command() and 0xFFFF) != 5504) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent() and 0xFFFF) != 35833) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2618,6 +2668,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_project() and 0xFFFF) != 47280) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_resize_command() and 0xFFFF) != 56809) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory() and 0xFFFF) != 6260) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2625,6 +2678,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server() and 0xFFFF) != 11933) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_command() and 0xFFFF) != 63622) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo() and 0xFFFF) != 60587) {
@@ -2643,6 +2699,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_seed_demo() and 0xFFFF) != 54520) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_command_output() and 0xFFFF) != 61778) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message() and 0xFFFF) != 5336) {
@@ -2756,6 +2815,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() and 0xFFFF) != 7808) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_command() and 0xFFFF) != 63884) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_waiting() and 0xFFFF) != 63774) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2769,6 +2831,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_chats() and 0xFFFF) != 28959) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_command_output() and 0xFFFF) != 4039) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_commands() and 0xFFFF) != 46594) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_devices() and 0xFFFF) != 46758) {
@@ -2823,6 +2891,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_turn_action() and 0xFFFF) != 14843) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_type_into_command() and 0xFFFF) != 54654) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_unconfirm_model_server() and 0xFFFF) != 22586) {
@@ -4176,6 +4247,11 @@ public interface AitvarasCoreInterface {
     suspend fun `eraseMemory`(`memoryId`: kotlin.String, `listener`: MemoryEraseListener): kotlin.Boolean
     
     /**
+     * Forgets a command that ended: its panel closed.
+     */
+    fun `forgetCommand`(`runId`: kotlin.String)
+    
+    /**
      * Hides that on this device for this version of the CLI.
      */
     suspend fun `hideOutdatedAgent`(`agent`: ChatAgent, `version`: kotlin.String)
@@ -4351,6 +4427,11 @@ public interface AitvarasCoreInterface {
     suspend fun `renameProject`(`projectId`: kotlin.String, `name`: kotlin.String)
     
     /**
+     * The terminal's new size in characters.
+     */
+    fun `resizeCommand`(`runId`: kotlin.String, `columns`: kotlin.UShort, `rows`: kotlin.UShort)
+    
+    /**
      * Brings a trashed or archived memory back into use.
      */
     suspend fun `restoreMemory`(`memoryId`: kotlin.String)
@@ -4361,6 +4442,12 @@ public interface AitvarasCoreInterface {
     fun `retrySignInCheck`()
     
     suspend fun `reviewProposalServer`(`proposal`: kotlin.String, `server`: kotlin.String, `picks`: List<ProposalToolChoice>?)
+    
+    /**
+     * Starts a command an agent suggested, after the user's click (D39).
+     * Only for chats on this device.
+     */
+    suspend fun `runCommand`(`click`: RunCommand): CommandStart
     
     /**
      * Starts a demo tool call; returns its invocation ID.
@@ -4386,6 +4473,11 @@ public interface AitvarasCoreInterface {
      * Adds `entries` logged demo calls, for trying long lists.
      */
     suspend fun `seedDemo`(`entries`: kotlin.UInt)
+    
+    /**
+     * Sends a command's output to its chat. Only the user's click does.
+     */
+    suspend fun `sendCommandOutput`(`runId`: kotlin.String)
     
     suspend fun `sendMessage`(`chatId`: kotlin.String, `text`: kotlin.String)
     
@@ -4570,6 +4662,8 @@ public interface AitvarasCoreInterface {
     
     suspend fun `stopChat`(`chatId`: kotlin.String)
     
+    suspend fun `stopCommand`(`runId`: kotlin.String)
+    
     /**
      * Stop Waiting: forgets the devices this one paired with, here only,
      * and stops waiting for the user's OK. Refused unless it waits.
@@ -4589,6 +4683,16 @@ public interface AitvarasCoreInterface {
      * Every chat, newest activity first.
      */
     fun `subscribeChats`(`listener`: ChatsListener): ScreenSubscription
+    
+    /**
+     * One command's output.
+     */
+    fun `subscribeCommandOutput`(`runId`: kotlin.String, `listener`: TerminalListener): ScreenSubscription
+    
+    /**
+     * The commands the user runs on this device.
+     */
+    fun `subscribeCommands`(`listener`: CommandsListener): ScreenSubscription
     
     /**
      * The paired devices and how they're reached.
@@ -4675,6 +4779,12 @@ public interface AitvarasCoreInterface {
      * Queue, Continue, Retry and the usage-limit options (chat.md).
      */
     suspend fun `turnAction`(`chatId`: kotlin.String, `action`: TurnAction)
+    
+    /**
+     * Types into a running command, in the order of the calls. It goes
+     * nowhere else.
+     */
+    fun `typeIntoCommand`(`runId`: kotlin.String, `input`: TerminalInput)
     
     /**
      * Takes the user's word for a server back.
@@ -6131,6 +6241,23 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Forgets a command that ended: its panel closed.
+     */
+    @Throws(CoreException::class)override fun `forgetCommand`(`runId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_forget_command(
+        it,
+        
+        FfiConverterString.lower(`runId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Hides that on this device for this version of the CLI.
      */
     @Throws(CoreException::class)
@@ -7106,6 +7233,25 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * The terminal's new size in characters.
+     */
+    @Throws(CoreException::class)override fun `resizeCommand`(`runId`: kotlin.String, `columns`: kotlin.UShort, `rows`: kotlin.UShort)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_resize_command(
+        it,
+        
+        FfiConverterString.lower(`runId`),
+        FfiConverterUShort.lower(`columns`),
+        FfiConverterUShort.lower(`rows`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Brings a trashed or archived memory back into use.
      */
     @Throws(CoreException::class)
@@ -7165,6 +7311,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Starts a command an agent suggested, after the user's click (D39).
+     * Only for chats on this device.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `runCommand`(`click`: RunCommand) : CommandStart {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_run_command(
+                uniffiHandle,
+                
+        FfiConverterTypeRunCommand.lower(`click`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation).let { RustBufferCommandStart.create(it.capacity.toULong(), it.len.toULong(), it.data) } },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeCommandStart.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -7294,6 +7466,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 uniffiHandle,
                 
         FfiConverterUInt.lower(`entries`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Sends a command's output to its chat. Only the user's click does.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendCommandOutput`(`runId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_send_command_output(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`runId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -8300,6 +8498,29 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     }
 
     
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `stopCommand`(`runId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_command(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`runId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     /**
      * Stop Waiting: forgets the devices this one paired with, here only,
      * and stops waiting for the user's OK. Refused unless it waits.
@@ -8382,6 +8603,42 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         it,
         
         FfiConverterTypeChatsListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * One command's output.
+     */
+    @Throws(CoreException::class)override fun `subscribeCommandOutput`(`runId`: kotlin.String, `listener`: TerminalListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_command_output(
+        it,
+        
+        FfiConverterString.lower(`runId`),
+        FfiConverterTypeTerminalListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The commands the user runs on this device.
+     */override fun `subscribeCommands`(`listener`: CommandsListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_commands(
+        it,
+        
+        FfiConverterTypeCommandsListener.lower(`listener`),_status)
 }
     }
     )
@@ -8727,6 +8984,25 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         CoreExceptionExternalErrorHandler,
     )
     }
+
+    
+    /**
+     * Types into a running command, in the order of the calls. It goes
+     * nowhere else.
+     */
+    @Throws(CoreException::class)override fun `typeIntoCommand`(`runId`: kotlin.String, `input`: TerminalInput)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_type_into_command(
+        it,
+        
+        FfiConverterString.lower(`runId`),
+        FfiConverterTypeTerminalInput.lower(`input`),_status)
+}
+    }
+    
+    
 
     
     /**
@@ -14868,6 +15144,14 @@ public object FfiConverterSequenceTypeSubchatSignal: FfiConverterRustBuffer<List
 
 
 
+
+
+
+
+
+
+
+
 object CoreExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<CoreException> {
     override fun lift(error_buf: RustBuffer.ByValue): CoreException =
         uniffi.aitvaras_viewmodels.CoreException.ErrorHandler.lift(
@@ -14903,6 +15187,8 @@ object OpenExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<Open
             }
         )
 }
+
+
 
 
 

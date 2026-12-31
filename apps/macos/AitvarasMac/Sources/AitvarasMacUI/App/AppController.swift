@@ -17,13 +17,20 @@ public final class AppController: NSObject, NSApplicationDelegate {
     /// Shown anyway after this long, so a slow disk never hides the app.
     private static let firstContentLimit: Duration = .seconds(3)
 
+    /// Told to quit by a signal: without the question.
+    private var quitting = false
+
     override public init() {
         super.init()
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build(settingsTarget: self)
-        QuitSignal.install()
+        QuitSignal.install { [weak self] in
+            // Nobody may be there to answer.
+            self?.quitting = true
+            NSApp.terminate(nil)
+        }
         Appearance.shared.apply()
         #if DEBUG
         if GalleryWindow.only {
@@ -103,6 +110,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
     }
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if !quitting, let question = session?.commands.quitQuestion, !confirmQuit(question) { return .terminateCancel }
         // The user is done: a crash from here on opens nothing.
         watcher?.terminate()
         guard let session else { return .terminateNow }
@@ -111,6 +119,19 @@ public final class AppController: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    private func confirmQuit(_ question: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// From the message field to the terminal beside the chat, and back.
+    @objc func switchToTerminal(_ sender: Any?) {
+        if let window { TerminalScrollView.switchFocus(in: window) }
     }
 
     @objc func findInChat(_ sender: Any?) {
@@ -215,6 +236,11 @@ enum MainMenu {
             withTitle: "Show or Hide Sidebar", action: #selector(AppController.toggleSidebar(_:)), keyEquivalent: "s")
         sidebar.keyEquivalentModifierMask = [.command, .control]
         sidebar.target = settingsTarget
+        let terminal = view.addItem(
+            withTitle: "Switch to the Terminal or Back", action: #selector(AppController.switchToTerminal(_:)),
+            keyEquivalent: "t")
+        terminal.keyEquivalentModifierMask = [.command, .control]
+        terminal.target = settingsTarget
         let appearance = view.addItem(
             withTitle: "Switch Appearance", action: #selector(AppController.switchAppearance(_:)), keyEquivalent: "l")
         appearance.keyEquivalentModifierMask = [.command, .shift]

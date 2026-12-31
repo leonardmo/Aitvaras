@@ -113,6 +113,10 @@ function pairs(get, mode) {
   list.push(['text.terminalCommand on surface.terminal', get('color.text.terminalCommand'), terminal, TEXT]);
   list.push(['prompt on surface.terminal', get('palette.dusk.light'), terminal, TEXT]);
   list.push(['green on surface.terminal', get('palette.green.light'), terminal, TEXT]);
+  // Black is a ground in most programs; as text it stays readable, no more.
+  for (const name of ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'].flatMap((n) => [n, `bright${n[0].toUpperCase()}${n.slice(1)}`]).filter((n) => n !== 'black')) {
+    list.push([`terminal.${name} on surface.terminal`, get(`color.terminal.${name}`), terminal, TEXT]);
+  }
   list.push(['text.terminalFailed on surface.terminal', get('color.text.terminalFailed'), terminal, TEXT]);
   for (const [i, s] of get('color.accent.primary').entries()) {
     list.push([`text.onAccent on accent.primary stop ${i}`, get('color.text.onAccent'), [content, s.color], TEXT]);
