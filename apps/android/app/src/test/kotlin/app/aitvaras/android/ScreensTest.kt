@@ -18,6 +18,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -38,6 +40,7 @@ import app.aitvaras.android.ui.LocalDock
 import app.aitvaras.android.ui.SendThenStop
 import app.aitvaras.android.ui.chat.KeptMessages
 import app.aitvaras.android.ui.chat.MarkdownView
+import app.aitvaras.android.ui.chat.NoteLines
 import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.cardRoom
@@ -59,6 +62,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ColumnAlignment
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
@@ -67,6 +71,7 @@ import uniffi.aitvaras_viewmodels.MdBlock
 import uniffi.aitvaras_viewmodels.MdBlockKind
 import uniffi.aitvaras_viewmodels.MdSpan
 import uniffi.aitvaras_viewmodels.QueuedMessage
+import uniffi.aitvaras_viewmodels.ServerView
 import uniffi.aitvaras_viewmodels.SettingControl
 import uniffi.aitvaras_viewmodels.SettingRow
 import uniffi.aitvaras_viewmodels.SettingScope
@@ -74,6 +79,7 @@ import uniffi.aitvaras_viewmodels.SettingSensitivity
 import uniffi.aitvaras_viewmodels.SettingsPage
 import uniffi.aitvaras_viewmodels.SettingsPatch
 import uniffi.aitvaras_viewmodels.SpanKind
+import uniffi.aitvaras_viewmodels.TranscriptLive
 import uniffi.aitvaras_viewmodels.TurnAction
 
 /** Whole screens with contents that once crashed them, or hid what matters. */
@@ -147,6 +153,27 @@ class ScreensTest {
         compose.onNodeWithText("Edit message").assertDoesNotExist()
         compose.runOnIdle { holds.getValue("a")() }
         compose.onNodeWithText("Edit message").assertExists()
+    }
+
+    /** Both stand above the field during a turn, and each button does its own. */
+    @Test
+    fun aWaitingMessageAndARunningServerStandTogether() {
+        val actions = mutableListOf<TurnAction>()
+        val live = TranscriptLive(
+            state = ChatState.RUNNING, queue = listOf(QueuedMessage("b", "Then that", false, null, fitsTurn = true)), stop = null, nextWakeupMs = null,
+            servers = listOf(ServerView(1u, "Server on port 3000", "npm run dev", 1_000_000u)),
+        )
+        compose.setContent {
+            AitvarasTheme(dark = false) {
+                NoteLines(live, { actions += it }) { Queue(it.queue, it.queuePaused, { action -> actions += action }, {}, { _, _ -> }, {}, working = true) { _, _, _ -> } }
+            }
+        }
+        val server = compose.onNodeWithText("Server on port 3000", substring = true).assertIsDisplayed().getBoundsInRoot()
+        val message = compose.onNodeWithText("Then that").assertIsDisplayed().getBoundsInRoot()
+        assertTrue(server.bottom <= message.top)
+        compose.onNodeWithContentDescription("Stop Server on port 3000").performClick()
+        compose.onNodeWithText("Send in between").performClick()
+        assertEquals(listOf(TurnAction.StopServer(1u), TurnAction.SendQueuedIntoTurn("b")), actions)
     }
 
     @Test

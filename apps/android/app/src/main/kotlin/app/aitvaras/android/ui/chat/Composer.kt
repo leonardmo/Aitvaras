@@ -86,6 +86,7 @@ import uniffi.aitvaras_viewmodels.HandoverCardView
 import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.ServerView
 import uniffi.aitvaras_viewmodels.StopActions
+import uniffi.aitvaras_viewmodels.TranscriptLive
 import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.UsageLimitOptions
 
@@ -253,14 +254,9 @@ internal fun ServerLine(server: ServerView, stop: () -> Unit) {
 /** What waits or stands still in this chat, above the field. */
 @Composable
 private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
-    val live = chat.transcript.live ?: return
     fun turn(action: TurnAction) = session.act { device.core.turnAction(chat.id, action) }
-    val handover = live.handover?.takeIf { it.card == null }
-    if (live.reviewing.isEmpty() && live.servers.isEmpty() && live.queue.isEmpty() && live.stop == null && !live.automationPaused && handover == null) return
-    Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
-        for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
-        for (one in live.servers) ServerLine(one) { turn(TurnAction.StopServer(one.id)) }
-        if (live.queue.isNotEmpty()) Queue(
+    NoteLines(chat.transcript.live ?: return, ::turn) { live ->
+        Queue(
             live.queue, live.queuePaused, ::turn, working = chat.working, card = live.handover?.card,
             // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.
             quietly = { action -> session.act(quiet = true) { device.core.turnAction(chat.id, action) } },
@@ -283,7 +279,19 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
                 }
             }
         }
-        live.stop?.let { StopRow(it, ::turn) }
+    }
+}
+
+/** Everything that stands there at once, in its order. */
+@Composable
+internal fun NoteLines(live: TranscriptLive, turn: (TurnAction) -> Unit, queue: @Composable (TranscriptLive) -> Unit) {
+    val handover = live.handover?.takeIf { it.card == null }
+    if (live.reviewing.isEmpty() && live.servers.isEmpty() && live.queue.isEmpty() && live.stop == null && !live.automationPaused && handover == null) return
+    Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
+        for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
+        for (one in live.servers) ServerLine(one) { turn(TurnAction.StopServer(one.id)) }
+        if (live.queue.isNotEmpty()) queue(live)
+        live.stop?.let { StopRow(it, turn) }
         if (live.automationPaused) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Automation paused until you resume or send a message.", Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             LineButton("Resume") { turn(TurnAction.Resume) }
