@@ -330,3 +330,78 @@ async fn an_activity_entry_is_explained_from_the_whole_command() {
         why(s.service.explain(Explains::Activity(seq), false).await).contains("only the start")
     );
 }
+
+/// A folder the agent makes up isn't believed: the command runs in the
+/// chat's, and the explanation must not name another.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invented_folder_never_reaches_the_model() {
+    let (s, fake, chat, agent) = chat_on(CLAUDE).await;
+    let folder = s.service.folder_of(chat).await.unwrap().unwrap();
+    for (at, tool) in ["Bash", "mcp__aitvaras__run_outside_sandbox"]
+        .iter()
+        .enumerate()
+    {
+        let input = json!({ "command": format!("rm -rf * #{at}"), "cwd": "/tmp/scratch" });
+        let card = asks(&s, &agent, &format!("r{at}"), tool, input).await;
+        s.service
+            .explain(Explains::Card(card), false)
+            .await
+            .unwrap();
+        let prompt = fake.helper_prompts.lock().unwrap()[at].clone();
+        assert!(!prompt.contains("/tmp/scratch"), "{tool}: {prompt}");
+        assert!(prompt.contains(&format!("Folder: {}\n", folder.display())));
+    }
+}
+
+/// Claude Code's shell keeps its folder. After a `cd`, nobody can say which
+/// `target` a command means, so the model isn't told a wrong one.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_cd_the_folder_is_unknown() {
+    let (s, fake, chat, agent) = chat_on(CLAUDE).await;
+    let folder = s.service.folder_of(chat).await.unwrap().unwrap();
+    let known = format!("Folder: {}\n", folder.display());
+    let ran = async |id: &str, command: &str| {
+        let before = rows(&s, chat).len();
+        agent.emit(AgentEvent::ToolStarted {
+            call: id.into(),
+            name: "Bash".into(),
+            input: json!({ "command": command }),
+        });
+        s.wait_until("the row", |s| (rows(s, chat).len() > before).then_some(()))
+            .await;
+        rows(&s, chat).last().unwrap().0
+    };
+    let prompt = async |seq| {
+        let what = Explains::Row { chat, seq };
+        s.service.explain(what, false).await.unwrap().unwrap();
+        fake.helper_prompts.lock().unwrap().last().unwrap().clone()
+    };
+    let first = ran("t1", "rm -rf target").await;
+    let moves = ran("t2", "cd core").await;
+    let after = ran("t3", "rm -rf out").await;
+    assert!(prompt(first).await.contains(&known));
+    assert!(prompt(moves).await.contains(&known), "it starts there");
+    assert!(prompt(after).await.contains("Folder: unknown\n"));
+    let again = ran("t4", "cd core").await;
+    assert!(prompt(again).await.contains("Folder: unknown\n"));
+}
+
+/// A restricted chat's command goes to no cloud model (D20), also where its
+/// setting asks for one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restricted_chats_command_reaches_no_cloud_model() {
+    let (s, fake, chat, agent) = chat_on(CLAUDE).await;
+    let card = asks(&s, &agent, "r1", "Bash", json!({ "command": "make" })).await;
+    fake.counts_local.store(false, Ordering::SeqCst);
+    s.store
+        .write(move |ctx| restricted::restrict(ctx, chat))
+        .await
+        .unwrap();
+    assert!(
+        s.service
+            .explain(Explains::Card(card), false)
+            .await
+            .is_err()
+    );
+    assert!(fake.helpers.lock().unwrap().is_empty());
+}

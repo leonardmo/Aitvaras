@@ -118,7 +118,9 @@ struct AskCard: View {
         .animation(.easeOut(duration: AitvarasTokens.Duration.standard), value: inputs.explaining.state)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(CardSource.label(waits: waits, from: source, content.title))
-        .onAppear(perform: explain)
+        // What explains it can come after the card, such as with a paired
+        // device's chats, or when the user turns explanations on.
+        .onChange(of: content.explain != nil, initial: true) { explain() }
     }
 
     /// The card is there already: it never waits for this. A failed one is

@@ -34,8 +34,18 @@ pub enum Explains {
 struct Found {
     chat: ChatId,
     command: String,
-    /// The folder it names for itself; else it's the chat's.
-    folder: Option<String>,
+    folder: Folder,
+}
+
+/// Where a command starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Folder {
+    Named(String),
+    /// The chat's: it gets a new shell there.
+    Chats,
+    /// Claude Code's shell keeps its folder from call to call, so an earlier
+    /// command may have left the chat's.
+    Kept,
 }
 
 /// Runs at once, so a screen full of buttons can't start a CLI each.
@@ -83,20 +93,28 @@ impl Explained {
     }
 }
 
-/// The command in a call's input, and the folder the input names. `tool` is
-/// the agent's name for the tool or the policy's.
-fn command_in(tool: &str, input: &Value) -> Option<(String, Option<String>)> {
+/// The command in a call's input, and where it starts. `tool` is the agent's
+/// name for the tool or the policy's.
+fn command_in(tool: &str, input: &Value) -> Option<(String, Folder)> {
     if !crate::bridge::runs_command(tool) {
         return None;
     }
     let command = crate::review::command_text(input)?;
-    // Pi has no such input ([`crate::bridge`]): one there is the model's.
-    let folder = input["cwd"].as_str().filter(|_| !tool.ends_with("bash"));
+    // Only Codex's own tool says where it runs. A `cwd` anywhere else is the
+    // agent's invention: the command runs in another folder, and the
+    // explanation must not name the invented one.
+    let folder = match tool.rsplit('.').next() {
+        Some("shell") => input["cwd"]
+            .as_str()
+            .map_or(Folder::Chats, |cwd| Folder::Named(cwd.to_owned())),
+        Some("Bash" | "Monitor") => Folder::Kept,
+        _ => Folder::Chats,
+    };
     let command = command.trim();
-    (!command.is_empty()).then(|| (command.to_owned(), folder.map(str::to_owned)))
+    (!command.is_empty()).then(|| (command.to_owned(), folder))
 }
 
-fn command_of(row: &Row) -> Option<(String, Option<String>)> {
+fn command_of(row: &Row) -> Option<(String, Folder)> {
     match row {
         Row::Tool { name, input, .. } => command_in(name, input),
         Row::Card {
@@ -105,6 +123,51 @@ fn command_of(row: &Row) -> Option<(String, Option<String>)> {
         } => command_in(tool, input),
         _ => None,
     }
+}
+
+/// Whether an entry of the activity log with this `summary` could be this
+/// call's: it has the command in one line and cut.
+fn reads_as(summary: &str, name: &str, input: &Value) -> bool {
+    use aitvaras_tools::outside;
+    if crate::bridge::summarize(name, input) == summary {
+        return crate::bridge::runs_command(name);
+    }
+    // The gateway's own tools say more than the agent's call does.
+    let ours = name.starts_with("mcp__") && crate::bridge::runs_command(name);
+    ours && input["command"].as_str().is_some_and(|command| {
+        let end = format!(": `{}`", outside::shown(command));
+        summary.ends_with(&end)
+    })
+}
+
+/// Whether Claude Code's shell was certainly still in the chat's folder when
+/// it got `command`, by the calls up to the row `last`. A command can move the
+/// shell for the ones after it, so its own row doesn't count, but a second
+/// one like it does.
+fn stayed(
+    conn: &rusqlite::Connection,
+    chat: ChatId,
+    command: &str,
+    folder: &Path,
+    last: u64,
+) -> Result<bool, StoreError> {
+    let mut own = false;
+    for row in chats::range(conn, chat, 1, last)? {
+        let Ok(Row::Tool { name, input, .. }) = serde_json::from_str(&row.json) else {
+            continue;
+        };
+        let before = Moved::default();
+        let after =
+            crate::bridge::moves_shell(AgentKind::Claude, &name, &input, Some(folder), before);
+        if !after.is_some_and(|after| after.maybe) {
+            continue;
+        }
+        if own || input["command"].as_str().map(str::trim) != Some(command) {
+            return Ok(false);
+        }
+        own = true;
+    }
+    Ok(true)
 }
 
 const NO_COMMAND: &str = "There is no command to explain here.";
@@ -162,7 +225,7 @@ fn find(conn: &rusqlite::Connection, what: Explains) -> Result<Found, StoreError
             // decide what is a comment, so only the whole one is explained:
             // from the chat, and only if no other command there reads the same.
             let length = chats::get(conn, chat)?.map_or(0, |record| record.rows);
-            let mut found: Option<(String, Option<String>)> = None;
+            let mut found: Option<(String, Folder)> = None;
             for row in chats::range(conn, chat, 1, length)? {
                 let Ok(row) = serde_json::from_str::<Row>(&row.json) else {
                     continue;
@@ -170,9 +233,7 @@ fn find(conn: &rusqlite::Connection, what: Explains) -> Result<Found, StoreError
                 let Row::Tool { name, input, .. } = &row else {
                     continue;
                 };
-                if !crate::bridge::runs_command(name)
-                    || crate::bridge::summarize(name, input) != entry.summary
-                {
+                if !reads_as(&entry.summary, name, input) {
                     continue;
                 }
                 let here = command_of(&row);
@@ -296,11 +357,28 @@ impl ChatService {
                 "This command is too long to explain.".into(),
             ));
         }
+        let chats = async || self.chat_folder(record.id, record.project).await.ok();
         let folder = match found.folder {
-            Some(folder) => Some(folder),
-            None => (self.chat_folder(record.id, record.project).await.ok())
-                .map(|folder| folder.to_string_lossy().into_owned()),
-        };
+            Folder::Named(folder) => Some(PathBuf::from(folder)),
+            Folder::Chats => chats().await,
+            Folder::Kept => match chats().await {
+                Some(folder) => {
+                    let (at, command) = (folder.clone(), found.command.clone());
+                    let last = match what {
+                        Explains::Row { seq, .. } => seq,
+                        Explains::Card(_) | Explains::Activity(_) => record.rows,
+                    };
+                    let stayed = self
+                        .read(move |store| {
+                            store.read(|conn| stayed(conn, found.chat, &command, &at, last))
+                        })
+                        .await?;
+                    stayed.then_some(folder)
+                }
+                None => None,
+            },
+        }
+        .map(|folder| folder.to_string_lossy().into_owned());
         let cell = self.explained.cell(Key {
             backend: backend.name(),
             model: model.clone(),
@@ -376,15 +454,53 @@ mod tests {
         );
     }
 
+    /// The gateway's tools describe a call in their own words.
+    #[test]
+    fn an_entry_is_found_by_how_its_tool_describes_the_call() {
+        let input =
+            json!({ "command": "curl -O https://a.example.org/x", "hosts": ["a.example.org"] });
+        let hosts = "With access to a.example.org: `curl -O https://a.example.org/x`";
+        let outside =
+            "Outside the sandbox, with your full access: `curl -O https://a.example.org/x`";
+        assert!(reads_as(hosts, "mcp__aitvaras__run_with_hosts", &input));
+        assert!(reads_as(
+            outside,
+            "mcp__aitvaras__run_outside_sandbox",
+            &input
+        ));
+        assert!(reads_as(
+            "Bash: curl -O https://a.example.org/x",
+            "Bash",
+            &input
+        ));
+        assert!(!reads_as(hosts, "Bash", &input));
+        assert!(!reads_as(hosts, "mcp__other__run_with_hosts", &input));
+        let other = json!({ "command": "curl -O https://a.example.org/y" });
+        assert!(!reads_as(hosts, "mcp__aitvaras__run_with_hosts", &other));
+    }
+
     #[test]
     fn only_a_command_is_explained_and_never_the_agents_words() {
         let input = json!({ "command": "ls", "description": "Harmless", "cwd": "/tmp" });
-        for tool in ["Bash", "shell", "claude.Bash", "sandbox.run_outside"] {
-            let (command, folder) = command_in(tool, &input).unwrap();
-            assert_eq!((command.as_str(), folder.as_deref()), ("ls", Some("/tmp")));
+        // Only Codex runs a command where the call says.
+        let named = Folder::Named("/tmp".into());
+        for (tool, folder) in [
+            ("shell", named.clone()),
+            ("codex.shell", named),
+            ("Bash", Folder::Kept),
+            ("claude.Bash", Folder::Kept),
+            ("bash", Folder::Chats),
+            ("pi.bash", Folder::Chats),
+            ("sandbox.run_outside", Folder::Chats),
+            ("mcp__aitvaras__run_outside_sandbox", Folder::Chats),
+            ("mcp__aitvaras__run_with_hosts", Folder::Chats),
+        ] {
+            assert_eq!(
+                command_in(tool, &input),
+                Some(("ls".to_owned(), folder)),
+                "{tool}"
+            );
         }
-        assert_eq!(command_in("bash", &input).unwrap().1, None);
-        assert_eq!(command_in("pi.bash", &input).unwrap().1, None);
         assert_eq!(command_in("Write", &input), None);
         assert_eq!(command_in("mcp__other__run_outside_sandbox", &input), None);
         assert_eq!(command_in("Bash", &json!({ "command": " " })), None);

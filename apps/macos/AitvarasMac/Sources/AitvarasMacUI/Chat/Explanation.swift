@@ -149,7 +149,7 @@ struct ExplainBlock: View {
     }
 
     private var button: some View {
-        Button("Explain") { explaining.start(ask) }.buttonStyle(.aitvaras(.secondary, size: .sm))
+        Button("Explain") { explaining.start(ask) }.buttonStyle(.aitvaras(.plain, size: .sm))
     }
 
     private func note(_ text: String) -> some View {

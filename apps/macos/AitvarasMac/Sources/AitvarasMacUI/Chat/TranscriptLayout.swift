@@ -534,7 +534,7 @@ enum TranscriptLayouts {
     ) -> [RowLayout.Part] {
         let text = AitvarasTokens.Color.Text.self
         let button = RowLayout.Part.buttons([
-            RowButton(title: "Explain", kind: .normal) { explaining.start(ask, changed: changed) }
+            RowButton(title: "Explain", kind: .plain) { explaining.start(ask, changed: changed) }
         ])
         func note(_ words: String) -> RowLayout.Part { .text(RowStyle.caption(words, color: text.secondary)) }
         return switch explaining.state {

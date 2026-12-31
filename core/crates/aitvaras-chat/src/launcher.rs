@@ -924,7 +924,9 @@ impl CliLauncher {
                 "the reviewer's folder isn't empty".into(),
             ));
         }
-        Ok(dir.path().to_path_buf())
+        // As a CLI reports it: on a Mac the temp folder is behind a link, and
+        // Pi's launch ends where the two differ.
+        (dir.path().canonicalize()).map_err(|error| LaunchError::Failed(error.to_string()))
     }
 
     /// The launch of one review run: the chat's agent, account and model,
@@ -1574,34 +1576,6 @@ mod tests {
             launcher.helper_spec(AgentKind::Pi, None).await,
             Err(LaunchError::NotInstalled(AgentKind::Pi))
         ));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
-    async fn an_explanation_on_pi_has_no_tools_either() {
-        let home = tempfile::tempdir().unwrap();
-        let mut launcher = CliLauncher::from_environment();
-        launcher.home = Some(home.path().to_owned());
-        let launcher = launcher.with_pi(std::env::current_exe().unwrap(), Arc::new(Models));
-        let (spec, model) = launcher
-            .clone()
-            .on_model("small:1b")
-            .helper_spec(AgentKind::Pi, None)
-            .await
-            .unwrap();
-        assert!(model.is_some());
-        let args = aitvaras_agents::pi::arguments(&spec, &SessionStart::New).unwrap();
-        for flag in [
-            "--no-tools",
-            "--no-context-files",
-            "--no-session",
-            "--no-extensions",
-            "--no-skills",
-        ] {
-            assert!(args.iter().any(|arg| arg == flag), "{flag}: {args:?}");
-        }
-        let gone = launcher.on_model("gone:1b");
-        assert!(gone.helper_spec(AgentKind::Pi, None).await.is_err());
     }
 
     /// The reviewer and the naming run use the chat's model (D33), never one
@@ -2547,12 +2521,40 @@ mod mode_tests {
         assert_eq!(spec.model, None, "empty: the CLI's own default");
     }
 
+    /// An explanation on Pi is as locked down as on the other CLIs, and in a
+    /// folder named as Pi reports it.
+    #[tokio::test]
+    async fn an_explanation_on_pi_has_no_tools_either() {
+        let home = tempfile::tempdir().unwrap();
+        let mut launcher = CliLauncher::from_environment();
+        launcher.home = Some(home.path().to_owned());
+        let launcher = launcher.with_pi(std::env::current_exe().unwrap(), Arc::new(Models));
+        let (spec, model) = launcher
+            .clone()
+            .on_model("small:1b")
+            .helper_spec(AgentKind::Pi, None)
+            .await
+            .unwrap();
+        assert!(model.is_some());
+        assert_eq!(spec.cwd, spec.cwd.canonicalize().unwrap());
+        let args = aitvaras_agents::pi::arguments(&spec, &SessionStart::New).unwrap();
+        for flag in [
+            "--no-tools",
+            "--no-context-files",
+            "--no-session",
+            "--no-extensions",
+            "--no-skills",
+        ] {
+            assert!(args.iter().any(|arg| arg == flag), "{flag}: {args:?}");
+        }
+        let gone = launcher.on_model("gone:1b");
+        assert!(gone.helper_spec(AgentKind::Pi, None).await.is_err());
+    }
+
     /// Where the tests' local models are.
-    #[cfg(target_os = "macos")]
     #[derive(Debug)]
     struct Models;
 
-    #[cfg(target_os = "macos")]
     #[async_trait]
     impl LocalModels for Models {
         async fn counts_as_local(&self, _model: &str) -> Option<bool> {
@@ -2583,7 +2585,6 @@ mod mode_tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     impl aitvaras_sandbox::proxy::Answers for Models {
         fn answer(
             &self,

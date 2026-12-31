@@ -343,8 +343,11 @@ A small model says in one sentence what a command does (D30). How it looks is in
 `design/components/transcript-and-cards.md`, "Cards"; here is how it runs.
 
 - **What it gets:** the command as the agent asked for it, and the folder it runs
-  in. Not the chat, the agent's reason, the warnings or any file. A command over
-  16 KB isn't explained at all, since a cut one could hide its end.
+  in. Only Codex says where a command runs; a folder any other call names is
+  ignored. Claude Code's shell keeps its folder, so once an earlier command may have
+  moved it, the folder is "unknown". Not the chat, the agent's reason, the warnings
+  or any file. A command over 16 KB isn't explained at all, since a cut one could
+  hide its end.
 - **Which model:** Settings, Chats, "Explain commands", per agent. "Small model"
   is the first one in the CLI's list with a small model's name (such as Haiku),
   else the chat's own; always at the lowest effort. For local models it's off; turned
