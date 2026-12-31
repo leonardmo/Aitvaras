@@ -22,6 +22,7 @@ pub mod allowed;
 pub mod attachment;
 pub mod capability;
 pub mod conversation;
+mod hosts;
 pub mod id;
 pub mod mcp;
 pub mod mode;
@@ -31,12 +32,14 @@ pub mod record;
 pub mod risk;
 pub mod search;
 pub mod settings;
+mod text;
 pub mod tool;
 pub mod usage;
 pub mod warning;
 
 pub use allowed::AllowedCommand;
 pub use capability::{NoNotifier, Notification, NotificationKind, Notifier};
+pub use hosts::{HOST_GRANT, granted_hosts, host_grant};
 pub use id::{ActivityId, CardId, ChatId, IdSource, InvocationId, ProjectId, RandomIds};
 pub use mcp::{
     ConnectProblem, MAX_SERVER_TOOLS, McpServerDefinition, McpTransport, Setting, SettingValue,
@@ -50,6 +53,7 @@ pub use record::{
     TOO_LONG_TO_REVIEW,
 };
 pub use risk::Risk;
+pub use text::hides;
 pub use tool::{
     ASK_REPOSITORY_TOOL, ASK_SERVER_TOOL, CONFIGURATION_PROPOSAL_TOOL, DefinitionHash, FixedCall,
     GIT_FETCH_TOOL, GIT_PUSH_TOOL, GITHUB_POST_TOOL, GITHUB_TOOL, MEMORY_TOOLS, MemoryEffect,

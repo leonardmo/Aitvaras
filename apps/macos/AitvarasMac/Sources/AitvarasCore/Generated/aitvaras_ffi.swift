@@ -958,6 +958,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func clearActivity(days: UInt32, listener: ActivityClearListener) async throws  -> UInt64?
     
     /**
+     * Deletes them. Refused while an agent works in the project.
+     */
+    func clearProjectCaches(projectId: String) async throws 
+    
+    /**
      * The link this device shows stops working.
      */
     func closePairing() 
@@ -1205,6 +1210,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * What moving a chat of this device to `device` would do.
      */
     func previewMove(chatId: String, device: String, folder: String?) async throws  -> MovePreview
+    
+    /**
+     * How much room the packages take that agents' builds downloaded in
+     * this project, on this device, in bytes.
+     */
+    func projectCacheSize(projectId: String) async throws  -> UInt64
     
     /**
      * Pulls mirrors from paired devices now.
@@ -2160,6 +2171,25 @@ open func clearActivity(days: UInt32, listener: ActivityClearListener)async thro
 }
     
     /**
+     * Deletes them. Refused while an agent works in the project.
+     */
+open func clearProjectCaches(projectId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_clear_project_caches(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * The link this device shows stops working.
      */
 open func closePairing()  {try! rustCall() {
@@ -3090,6 +3120,26 @@ open func previewMove(chatId: String, device: String, folder: String?)async thro
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeMovePreview_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * How much room the packages take that agents' builds downloaded in
+     * this project, on this device, in bytes.
+     */
+open func projectCacheSize(projectId: String)async throws  -> UInt64  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_project_cache_size(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_u64,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_u64,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterUInt64.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -8875,6 +8925,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_activity() != 10686) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_project_caches() != 23767) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_close_pairing() != 52300) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9026,6 +9079,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_preview_move() != 16091) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_project_cache_size() != 56207) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_pull_mirrors() != 51557) {

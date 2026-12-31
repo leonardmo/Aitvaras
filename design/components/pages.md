@@ -62,6 +62,16 @@ and never cut ("Folder empty. The project's code isn't on this device yet.").
 | Inside another repository | Inside another repository | none, chats can start |
 | Failed | Didn't work | Try Again |
 
+**Builds** has two rows, on the project's page only:
+
+- **Setup command**, in a project whose files are Git: "Runs once in each new
+  worktree, inside the sandbox, before the agent starts." One line, in the
+  code font; empty is none. An agent can propose one, and the card shows it
+  whole.
+- **Build caches**, on the Mac: how much the packages take that agents' builds
+  downloaded in this project on this Mac, with **Clear**. While an agent works
+  in the project, Clear says so and does nothing.
+
 **Copy Files** copies the files from the device that still has them; the
 sentence names it. Try Again repeats what was asked for: the code, or the copy.
 

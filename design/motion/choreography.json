@@ -506,7 +506,7 @@
     ]
   },
   "phone.openChat": {
-    "description": "A chat slides over the list, and the floating bar becomes its composer: one piece of glass that gets wider while the Aitvaras button becomes Send inside it. Back plays it the other way; the system's back gesture drives it with the finger.",
+    "description": "A chat slides over the list, and the floating bar becomes its composer: one piece of glass that gets wider while the Aitvaras button becomes Send inside it. Back plays it the other way; the system's back gesture and a swipe right in the chat drive it with the finger.",
     "class": "interface",
     "tracks": [
       {

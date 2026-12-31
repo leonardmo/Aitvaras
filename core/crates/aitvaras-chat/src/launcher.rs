@@ -10,7 +10,7 @@ use aitvaras_agents::{
     Agent, AgentKind, LaunchModel, PermissionPolicy, ProcessSpec, ProcessTransport, SessionStart,
     Transport, claude, codex, pi, user_shell,
 };
-use aitvaras_model::{ChatId, Mode};
+use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::Store;
 use aitvaras_store::chats::ChatRecord;
 use aitvaras_store::memory::{self, Access};
@@ -133,6 +133,21 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
             missing_tools: None,
             local: false,
         })
+    }
+
+    /// The project's setup command for a new worktree at `cwd`, ready to
+    /// start: always inside the sandbox, whatever the chat's mode, with the
+    /// project's caches and `hosts`, and without any CLI's login (D31).
+    async fn setup(
+        &self,
+        _cwd: &Path,
+        _project: ProjectId,
+        _hosts: &[String],
+        _command: &str,
+    ) -> Result<ProcessSpec, LaunchError> {
+        Err(LaunchError::Failed(
+            "Setup commands can't run on this device.".into(),
+        ))
     }
 
     /// Whether a launch in `mode` can go on with the chat's `session`. Where
@@ -570,6 +585,42 @@ impl CliLauncher {
 
 #[async_trait]
 impl Launcher for CliLauncher {
+    async fn setup(
+        &self,
+        cwd: &Path,
+        project: ProjectId,
+        hosts: &[String],
+        command: &str,
+    ) -> Result<ProcessSpec, LaunchError> {
+        let caches = match &self.caches {
+            Some(root) => crate::caches::for_project(root, project).ok(),
+            None => None,
+        };
+        let host = Host {
+            caches,
+            hosts: hosts.to_vec(),
+            ..self.host()
+        };
+        // The default mode: Full access takes no setup command outside.
+        let spec = chat_spec(cwd, LaunchMode::default(), self.profile.clone());
+        let refused = || LaunchError::Failed("The sandbox for it can't be made.".into());
+        let sandbox = sandbox::for_command(&spec, &host).ok_or_else(refused)?;
+        let shell = user_shell::read(&self.parent_env, &sandbox).await;
+        let program = PathBuf::from("/bin/sh");
+        let commands = self
+            .commands(&spec, &host, &program, &shell)
+            .ok_or_else(refused)?;
+        Ok(ProcessSpec {
+            program,
+            args: vec!["-c".into(), command.to_owned()],
+            cwd: cwd.to_owned(),
+            env: commands.env,
+            sandbox: Some(commands.sandbox),
+            pi: None,
+            model: None,
+        })
+    }
+
     async fn kept_chats(&self) -> Vec<ChatId> {
         let Some(home) = self.home.clone() else {
             return Vec::new();
@@ -2675,5 +2726,59 @@ mod mode_tests {
                 .unwrap()
                 .contains("no longer apply")
         );
+    }
+
+    /// Attack: a project's setup command looks for keys, another project's
+    /// caches, the provider and a way out. Nobody tells it the chat's mode,
+    /// so Full access can't take it outside either.
+    #[tokio::test]
+    async fn a_setup_command_is_sandboxed_and_gets_no_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (cwd, caches) = (root.join("worktree"), root.join("state/caches"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let mut launcher = CliLauncher::from_environment()
+            .with_denied(vec![root.join("state")])
+            .with_caches(caches.clone());
+        launcher.home = Some(root.clone());
+        launcher.parent_env = [
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", root.to_str().unwrap()),
+            ("OPENAI_API_KEY", "value"),
+            ("ANTHROPIC_API_KEY", "value"),
+            ("GH_TOKEN", "value"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .to_vec();
+        let other = aitvaras_model::ProjectId(uuid::Uuid::from_u128(9));
+        let others = crate::caches::for_project(&caches, other).unwrap();
+        let own = caches.join(ProjectId::GENERAL.to_string());
+        let hosts = ["files.example.org".to_owned()];
+        let command = "npm ci && echo \"$HOME\"";
+        let spec = Launcher::setup(&launcher, &cwd, ProjectId::GENERAL, &hosts, command)
+            .await
+            .unwrap();
+
+        assert_eq!(spec.args, ["-c", command]);
+        assert_eq!(spec.cwd, cwd);
+        assert!(!spec.env.iter().any(|(key, _)| key.ends_with("_KEY")
+            || key.ends_with("_TOKEN")
+            || key == "CLAUDE_CONFIG_DIR"
+            || key == "CODEX_HOME"));
+        let own_sandbox = spec.sandbox.expect("never without one");
+        assert!(own_sandbox.gateway.is_none());
+        assert!(own_sandbox.hosts.allows("files.example.org"));
+        assert!(own_sandbox.hosts.allows("registry.npmjs.org"));
+        for closed in [AgentKind::Claude, AgentKind::Codex]
+            .into_iter()
+            .flat_map(sandbox::provider_hosts)
+        {
+            let host = closed.replace('*', "a");
+            assert!(!own_sandbox.hosts.allows(&host), "{host}");
+        }
+        assert!(own_sandbox.policy.write_dirs.contains(&own));
+        assert!(own_sandbox.policy.write_dirs.contains(&cwd));
+        assert!(!own_sandbox.policy.write_dirs.contains(&others));
+        assert!(own_sandbox.policy.is_read_denied(&others.join("npm/token")));
     }
 }

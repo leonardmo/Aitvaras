@@ -303,6 +303,8 @@ pub struct Core {
     /// [`Core::idle`] looks at.
     sign_in_owners: std::sync::Mutex<BTreeSet<String>>,
     home: PathBuf,
+    /// The projects' package caches.
+    caches_dir: PathBuf,
     /// Other devices, once the app attached the mesh.
     link: OnceLock<MeshLink>,
     /// The connections to the user's servers (D39).
@@ -599,6 +601,7 @@ impl Core {
         tools.register(CreateFolderTool::new(store.clone(), home.clone()));
         tools.register(SetFolderTool::new(store.clone()));
         tools.register(crate::settings::SetSettingTool::new(store.clone()));
+        tools.register(crate::caches::ClearCachesTool::new(caches_dir.clone()));
         tools.register(crate::permissions::RemoveGrantTool::new(store.clone()));
         tools.register(crate::permissions::AllowCommandTool::new(
             store.clone(),
@@ -866,6 +869,7 @@ impl Core {
             }));
         }
         let core = Arc::new_cyclic(|weak| Core {
+            caches_dir,
             keeper: crate::code::Keeper::new(weak.clone()),
             store,
             engine,
@@ -4169,6 +4173,29 @@ async move {
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect())
+    }
+
+    /// How much room the packages take that agents' builds downloaded in
+    /// this project, on this device, in bytes.
+    pub async fn project_cache_size(&self, project: &str) -> Result<u64, CoreError> {
+        let (root, project) = (self.caches_dir.clone(), project_id(project)?);
+        tokio::task::spawn_blocking(move || aitvaras_chat::caches::size(&root, project))
+            .await
+            .map_err(|error| CoreError::from(Caught::from(error)))
+    }
+
+    /// Deletes them; the next build downloads what it needs again. Refused
+    /// while an agent works in the project.
+    pub async fn clear_project_caches(&self, project: &str) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        self.chats.release_caches(project).await?;
+        self.user_call(
+            crate::caches::CLEAR_CACHES_TOOL,
+            serde_json::json!({ "project": project }),
+            Some(project),
+            None,
+        )
+        .await
     }
 
     /// Where the project's chat worktrees go on this device (`None`: the

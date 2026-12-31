@@ -10,6 +10,10 @@ use serde_json::Value;
 
 const MAX: usize = 200;
 
+/// The row of a project's setup command in a new worktree. Aitvaras runs
+/// it, not the agent.
+pub const SETUP_TOOL: &str = "worktree_setup";
+
 /// What a call says about itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tense {
@@ -95,6 +99,15 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
             "Work on a server",
             "Working on a server",
             "Worked on a server",
+        ],
+        &["command"],
+    ),
+    (
+        &[SETUP_TOOL],
+        [
+            "Set up the worktree",
+            "Setting up the worktree",
+            "Set up the worktree",
         ],
         &["command"],
     ),

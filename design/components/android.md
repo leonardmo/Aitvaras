@@ -49,7 +49,8 @@ and then it has an issue.
 - **The Mac's window, folded onto one screen.** The sidebar is the back layer:
   the backdrop gradient over the whole screen, under `surface.sidebarTint`.
   A chat is an opaque sheet (`surface.content`) that slides over it. Swiping it
-  away, or Android's predictive back, shows the list again underneath.
+  to the right, or Android's predictive back, shows the list again underneath
+  ("Gestures").
 - **The dock** floats at the bottom, as the Mac's folded sidebar does: a glass
   capsule, 60 dp high, 12 dp from the edges, with four places (**Chats**,
   **Memory**, **Activity**, **Settings**) as icons without labels. A long press
@@ -88,6 +89,58 @@ and then it has an issue.
   setting for Reduce Motion does.
 - **System icons** are Material Symbols Outlined, the same family as the chat
   glyphs.
+
+## Gestures
+
+Every gesture the app has. A swipe that leads somewhere is only a faster way: a
+visible button or menu entry does the same, for screen readers too. What a long
+press opens, TalkBack offers as an action. A swipe never deletes, approves,
+answers or sends anything.
+
+| Gesture | Where | What it does | The same without it |
+|---|---|---|---|
+| Swipe right | anywhere in a chat | goes back to what the chat was opened from: all projects, or the project's page, the search | the round back button in the header |
+| Android's back gesture | from the screen's edge, everywhere | the last step back; in a chat the page follows it (predictive back) | the back button, Close |
+| Swipe up and down | lists, chats | scrolls | |
+| Swipe sideways | code, tables and other wide content; the row of tool calls in the activity panel; the projects on the start page | scrolls it | |
+| Swipe down | a sheet | closes it | a tap outside, Back |
+| Long press | a chat, a project | opens its menu | a chat's: a tap on the name in its header; a project's: TalkBack's action |
+| Long press, then drag | a project's name | puts the project in another place | the entries for it in the project's menu |
+| Long press | text | selects it, as everywhere on Android | |
+| Long press | Send during a turn | the other ways to send | TalkBack's action |
+| Long press | a place in the dock | shows its name | the title of the place |
+
+**Swiping right in a chat** drives `phone.openChat` with the finger, exactly as
+Android's back gesture does: the sheet follows, and the composer turns back into
+the bar on the way.
+
+- It goes back when it is let go beyond a third of the screen's width, or with
+  a flick to the right: fast enough to cross the screen within a second. Let go
+  earlier, or with a flick back to the left, the chat slides back into place and
+  nothing has happened.
+- What was typed stays, as with the back button.
+- With animations off it still follows the finger, and jumps to its end when let
+  go.
+
+**When two gestures overlap,** the place where the finger comes down decides,
+and it stays decided until the finger is lifted:
+
+1. In the zone at the screen's edge that Android keeps for its back gesture, only
+   that one counts. With the three-button navigation there is no such zone.
+2. On something that scrolls sideways, the swipe scrolls it, also when it is
+   already at its start. Code or a table that fits the screen has nothing to
+   scroll, so there the swipe goes back.
+3. In a text field and anywhere on the dock, there is no swipe back: a finger
+   there places the cursor, selects or presses.
+4. A finger that rests as long as a long press selects text or opens a menu; a
+   drag after it belongs to that.
+5. Up or down wins over sideways: the swipe back starts only once the finger has
+   gone twice as far to the right as scrolling needs, without having gone far
+   enough up or down to scroll.
+6. A swipe that starts on a button or a link goes back and doesn't press it.
+
+Not on the Mac: its sidebar stands beside the chat, so there is nothing to go
+back to.
 
 ## Start page (the Aitvaras button)
 
@@ -196,7 +249,7 @@ The one entry for everything the user wants done.
   selects text inside one message, not across rows as on the Mac; Copy message
   is in the row's menu.
 - **Wide content** (tables, code) scrolls sideways inside its own block, never
-  the page.
+  the page, and a swipe there never leaves the chat ("Gestures").
 - **A command the user ran** shows the last 12 lines of a long output, as on the
   Mac, where selecting the row opens it. Here **Show all** below it does, and so
   does a match of Find.
@@ -303,6 +356,8 @@ The one entry for everything the user wants done.
 - A device without a folder for the project says so in a new chat, with
   **Choose Folder…**.
 - **Worktree folder** is set on the device it belongs to, not on the phone.
+- **Builds** has only Setup command, for a Git project. Build caches belong to
+  a device that runs agents, so their size and Clear are on the Mac.
 
 ## Settings
 

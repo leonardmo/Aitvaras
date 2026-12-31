@@ -435,15 +435,18 @@ struct SettingControlRow: View {
 }
 
 /// A text setting: changes when the field is submitted or left.
-private struct SettingTextField: View {
+struct SettingTextField: View {
     let row: SettingRow
     let maxLength: Int
+    /// A command, which has to read exactly as it is.
+    var mono = false
     let change: (String, String?) -> Void
     @State private var text = ""
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField(row.id == SettingIds.name ? "From System Settings" : "Agent's default", text: $text)
+        TextField(placeholder, text: $text)
+            .font(mono ? .system(size: AitvarasTokens.Text.footnote).monospaced() : nil)
             .textFieldStyle(.roundedBorder)
             .frame(width: 200)
             .focused($focused)
@@ -453,6 +456,14 @@ private struct SettingTextField: View {
             }
             .onChange(of: focused) { _, now in if !now { commit() } }
             .onSubmit(commit)
+    }
+
+    private var placeholder: String {
+        switch row.id {
+        case SettingIds.name: "From System Settings"
+        case SettingIds.projectSetup: "None"
+        default: "Agent's default"
+        }
     }
 
     private func commit() {
