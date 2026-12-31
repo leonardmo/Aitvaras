@@ -109,11 +109,12 @@ data class RequestContent(
         /**
          * [title] names the tool when nothing better is known; [detail] is
          * its input as JSON, which can be cut off at the end. [hosts]: what
-         * this one command would reach, as the core says.
+         * this one command would reach, and [command]: that it is a shell
+         * command, as the core says.
          */
         fun of(
             tool: String, summary: String, detail: String, warnings: List<String>, blocked: String? = null, title: String? = null,
-            hosts: List<String> = emptyList(),
+            hosts: List<String> = emptyList(), command: Boolean = false,
         ): RequestContent {
             val plain = withoutAgent(tool)
             val name = plainName(plain)
@@ -123,7 +124,7 @@ data class RequestContent(
             val input = parse(detail)
             val stopped = blocked?.let(::visible)?.takeIf { it.isNotEmpty() }
 
-            val line = if (outside || withHosts || lower in shells) input?.let { commandLine(it["command"] ?: it["cmd"]) } else null
+            val line = if (outside || withHosts || command || lower in shells) input?.let { commandLine(it["command"] ?: it["cmd"]) } else null
             if (input != null && line != null) {
                 val rest = input.toMutableMap()
                 rest.remove("command")
@@ -139,7 +140,7 @@ data class RequestContent(
                 }
                 return RequestContent(
                     symbol = if (outside) R.drawable.sym_gpp_maybe else if (withHosts) R.drawable.sym_language else R.drawable.sym_terminal,
-                    title = if (outside) OUTSIDE_TITLE else if (withHosts) plain else "Run a command",
+                    title = if (outside) OUTSIDE_TITLE else if (withHosts || lower !in shells) plain else "Run a command",
                     said = said, command = visible(line), detail = lines(rest), warnings = warnings,
                     alwaysRisky = outside, stopped = stopped,
                     always = when (hosts.size) {
@@ -170,7 +171,7 @@ data class RequestContent(
         }
 
         /** Whether [tool] runs a command, as an agent calls it. */
-        fun runsCommand(tool: String) = tool.lowercase() in shells || tool in outsideTools || tool == "mcp__aitvaras__run_with_hosts"
+        fun runsCommand(tool: String) = tool.lowercase() in shells || tool in outsideTools || tool == "mcp__aitvaras__run_with_hosts" || tool == "mcp__aitvaras__run_with_ports"
 
         /** The Activity screen's titles say who asks: "Bash (Claude Code)". */
         private fun withoutAgent(title: String) = title.removeSuffix(" (Claude Code)").removeSuffix(" (Codex)")

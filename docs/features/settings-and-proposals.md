@@ -190,7 +190,8 @@ is tracked in #123.
   notification can say why it came now.
 - **On this device** (its own page only, never another device's): notifications
   on or off, and their sound. Nothing is posted for the chat the user is
-  looking at. Agents can't propose turning them off.
+  looking at. Agents can't propose turning them off. When the system itself
+  keeps them back, the page says so and opens the system's settings.
 - **For held and urgent notifications** (from the Swift app, each a test when
   built):
   - A system alert about mail or another outside message holds no content, only

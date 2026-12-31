@@ -321,6 +321,10 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   when no turn runs), edit and delete. After a stopped turn it says it is
   paused. A message sent into the running turn comes first, with an arrow glyph
   instead of the clock and "Waiting for the agent's next step" after its text.
+- **Running server:** one caption line per server the agent started, also
+  while no turn runs: a server glyph, "Server on port 3000", its command (cut
+  first when there is no room) and the time it runs ("4:12"), then **Stop** as a
+  plain text button. The line goes when the server ends.
 - **Usage limit:** when it resets, Move to another device, Continue with another
   agent, a switch to continue then, a switch to keep this Mac awake.
 - **First local model:** one quiet line with **Got It**, from the first time the

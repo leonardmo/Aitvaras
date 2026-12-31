@@ -75,7 +75,8 @@ struct HeadWords: Equatable {
 extension RequestContent {
     /// Whether `tool` runs a command, as an agent calls it.
     static func runsCommand(_ tool: String) -> Bool {
-        shells.contains(tool.lowercased()) || outside.contains(tool) || tool == "mcp__aitvaras__run_with_hosts"
+        shells.contains(tool.lowercased()) || outside.contains(tool)
+            || ["mcp__aitvaras__run_with_hosts", "mcp__aitvaras__run_with_ports"].contains(tool)
     }
 
     /// `state` is nil where nothing explains this request.

@@ -180,13 +180,18 @@ pub(crate) fn is_command(kind: AgentKind, tool: &str) -> bool {
 
 /// Whether `tool`, as an agent or the policy names it, runs a command (D30).
 pub fn runs_command(tool: &str) -> bool {
-    use aitvaras_tools::{network, outside};
+    use aitvaras_tools::{network, outside, ports};
     let ours = tool.strip_prefix("mcp__").and_then(|t| t.split_once("__"));
     if let Some((server, name)) = ours {
         return server == GATEWAY_SERVER
-            && [RUN_OUTSIDE_TOOL, network::RUN_WITH_HOSTS].contains(&name);
+            && [
+                RUN_OUTSIDE_TOOL,
+                network::RUN_WITH_HOSTS,
+                aitvaras_model::RUN_WITH_PORTS_TOOL,
+            ]
+            .contains(&name);
     }
-    tool == outside::POLICY_NAME
+    [outside::POLICY_NAME, ports::POLICY_NAME].contains(&tool)
         || !network::hosts_in(tool).is_empty()
         || aitvaras_model::AllowedCommand::from_tool(tool).is_some()
         || AgentKind::ALL.iter().any(|kind| {

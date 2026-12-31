@@ -85,6 +85,11 @@ pub struct ApprovalCardView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub hosts: Vec<String>,
+    /// It asks for one shell command, whatever its title says, so the card
+    /// shows and explains it as one (D30). From the policy's name, too.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub command: bool,
     /// For a post on GitHub or a push: shown in place of `detail`, with
     /// `title` saying what happens ("Comment on pull request 12").
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +247,7 @@ impl ApprovalCardView {
             blocked: blocked(card),
             unreviewed: unreviewed(card),
             hosts: aitvaras_tools::network::hosts_in(&card.tool),
+            command: aitvaras_chat::runs_command(&card.tool),
             created_ms: card.created_ms,
             chat: card
                 .provenance
@@ -404,5 +410,24 @@ mod tests {
         assert_eq!(hosts("network.host.a.example.org"), ["a.example.org"]);
         assert!(hosts("fake__run").is_empty());
         assert!(hosts("network.host.a__run").is_empty());
+    }
+
+    #[test]
+    fn a_card_is_a_commands_by_the_policys_name_not_the_title() {
+        let command = |tool: &str| ApprovalCardView::new(&card(tool), &HashMap::new()).command;
+        for tool in [
+            "network.port",
+            "network.host.a.example.org",
+            "sandbox.run_outside",
+        ] {
+            assert!(command(tool), "{tool}");
+        }
+        for tool in [
+            "network.stop_server",
+            "mcp.fake.run_with_ports",
+            "fake__run",
+        ] {
+            assert!(!command(tool), "{tool}");
+        }
     }
 }

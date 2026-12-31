@@ -473,6 +473,8 @@ mod tests {
             "Bash",
             &input
         ));
+        let ports = "Start a server with port 3000: `curl -O https://a.example.org/x`";
+        assert!(reads_as(ports, "mcp__aitvaras__run_with_ports", &input));
         assert!(!reads_as(hosts, "Bash", &input));
         assert!(!reads_as(hosts, "mcp__other__run_with_hosts", &input));
         let other = json!({ "command": "curl -O https://a.example.org/y" });
@@ -494,6 +496,8 @@ mod tests {
             ("sandbox.run_outside", Folder::Chats),
             ("mcp__aitvaras__run_outside_sandbox", Folder::Chats),
             ("mcp__aitvaras__run_with_hosts", Folder::Chats),
+            ("mcp__aitvaras__run_with_ports", Folder::Chats),
+            ("network.port", Folder::Chats),
             // A host can end like a tool.
             ("network.host.x.shell", Folder::Chats),
         ] {

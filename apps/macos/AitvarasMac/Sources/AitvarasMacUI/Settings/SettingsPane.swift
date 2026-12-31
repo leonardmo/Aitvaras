@@ -354,10 +354,21 @@ struct RegistryGroups: View {
     let rows: [SettingRow]
     var disabled = false
     var change: ((String, String?) -> Void)?
+    /// What macOS allows, for the group with the notification settings.
+    var notifications = NotificationAccess.allowed
+
+    func notice(in group: String) -> (label: String, hint: String)? {
+        rows.contains { $0.group == group && $0.id == SettingIds.notifications } ? notifications.notice : nil
+    }
 
     var body: some View {
         ForEach(groups, id: \.self) { group in
             SettingsGroup(title: group) {
+                if let notice = notice(in: group) {
+                    SettingsRow(label: notice.label, hint: notice.hint) {
+                        Button("Open System Settings…") { NotificationAccess.openSystemSettings() }
+                    }
+                }
                 ForEach(rows.filter { $0.group == group && $0.control.hasRow }, id: \.id) { row in
                     SettingControlRow(
                         row: row, highlighted: model.highlighted == row.id, explainModels: model.explainModels,

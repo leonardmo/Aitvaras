@@ -10003,6 +10003,12 @@ data class ApprovalCardView (
     var `hosts`: List<kotlin.String> = listOf() 
     , 
     /**
+     * It asks for one shell command, whatever its title says, so the card
+     * shows and explains it as one (D30). From the policy's name, too.
+     */
+    var `command`: kotlin.Boolean = false 
+    , 
+    /**
      * For a post on GitHub or a push: shown in place of `detail`, with
      * `title` saying what happens ("Comment on pull request 12").
      */
@@ -10045,6 +10051,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypePublishView.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -10065,6 +10072,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterOptionalString.allocationSize(value.`blocked`) +
             FfiConverterOptionalString.allocationSize(value.`unreviewed`) +
             FfiConverterSequenceString.allocationSize(value.`hosts`) +
+            FfiConverterBoolean.allocationSize(value.`command`) +
             FfiConverterOptionalTypePublishView.allocationSize(value.`publish`) +
             FfiConverterULong.allocationSize(value.`createdMs`) +
             FfiConverterOptionalString.allocationSize(value.`chat`)
@@ -10084,6 +10092,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterOptionalString.write(value.`blocked`, buf)
             FfiConverterOptionalString.write(value.`unreviewed`, buf)
             FfiConverterSequenceString.write(value.`hosts`, buf)
+            FfiConverterBoolean.write(value.`command`, buf)
             FfiConverterOptionalTypePublishView.write(value.`publish`, buf)
             FfiConverterULong.write(value.`createdMs`, buf)
             FfiConverterOptionalString.write(value.`chat`, buf)
@@ -15676,6 +15685,63 @@ public object FfiConverterTypeServerModel: FfiConverterRustBuffer<ServerModel> {
 
 
 /**
+ * A server the chat's agent started (`run_with_ports`, D31).
+ */
+data class ServerView (
+    /**
+     * For [`crate::TurnAction::StopServer`].
+     */
+    var `id`: kotlin.ULong
+    , 
+    /**
+     * "Server on port 3000".
+     */
+    var `title`: kotlin.String
+    , 
+    var `command`: kotlin.String
+    , 
+    var `startedMs`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeServerView: FfiConverterRustBuffer<ServerView> {
+    override fun read(buf: ByteBuffer): ServerView {
+        return ServerView(
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ServerView) = (
+            FfiConverterULong.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`command`) +
+            FfiConverterULong.allocationSize(value.`startedMs`)
+    )
+
+    override fun write(value: ServerView, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`id`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`command`, buf)
+            FfiConverterULong.write(value.`startedMs`, buf)
+    }
+}
+
+
+
+/**
  * One setting on a page.
  */
 data class SettingRow (
@@ -16315,6 +16381,11 @@ data class TranscriptLive (
     var `reviewing`: List<ToolReviewView> = listOf() 
     , 
     /**
+     * Servers its agent started that run now (D31), oldest first.
+     */
+    var `servers`: List<ServerView> = listOf() 
+    , 
+    /**
      * A switch to another agent waits for the next message (#282): what
      * it will catch up on, and the over-budget card while a message
      * waits for it.
@@ -16359,6 +16430,7 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterOptionalTypeStopActions.read(buf),
             FfiConverterOptionalULong.read(buf),
             FfiConverterSequenceTypeToolReviewView.read(buf),
+            FfiConverterSequenceTypeServerView.read(buf),
             FfiConverterOptionalTypeHandoverView.read(buf),
             FfiConverterSequenceTypeBackendSessionView.read(buf),
             FfiConverterOptionalULong.read(buf),
@@ -16377,6 +16449,7 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterOptionalTypeStopActions.allocationSize(value.`stop`) +
             FfiConverterOptionalULong.allocationSize(value.`nextWakeupMs`) +
             FfiConverterSequenceTypeToolReviewView.allocationSize(value.`reviewing`) +
+            FfiConverterSequenceTypeServerView.allocationSize(value.`servers`) +
             FfiConverterOptionalTypeHandoverView.allocationSize(value.`handover`) +
             FfiConverterSequenceTypeBackendSessionView.allocationSize(value.`sessions`) +
             FfiConverterOptionalULong.allocationSize(value.`quietSinceMs`)
@@ -16394,6 +16467,7 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterOptionalTypeStopActions.write(value.`stop`, buf)
             FfiConverterOptionalULong.write(value.`nextWakeupMs`, buf)
             FfiConverterSequenceTypeToolReviewView.write(value.`reviewing`, buf)
+            FfiConverterSequenceTypeServerView.write(value.`servers`, buf)
             FfiConverterOptionalTypeHandoverView.write(value.`handover`, buf)
             FfiConverterSequenceTypeBackendSessionView.write(value.`sessions`, buf)
             FfiConverterOptionalULong.write(value.`quietSinceMs`, buf)
@@ -24604,6 +24678,18 @@ sealed class TurnAction {
         companion object
     }
     
+    /**
+     * Ends a server the agent started ([`crate::ServerView`]).
+     */
+    data class StopServer(
+        val `id`: kotlin.ULong) : TurnAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -24656,6 +24742,9 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
                 )
             13 -> TurnAction.SendQueuedNow(
                 FfiConverterString.read(buf),
+                )
+            14 -> TurnAction.StopServer(
+                FfiConverterULong.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -24753,6 +24842,13 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
                 + FfiConverterString.allocationSize(value.`id`)
             )
         }
+        is TurnAction.StopServer -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`id`)
+            )
+        }
     }
 
     override fun write(value: TurnAction, buf: ByteBuffer) {
@@ -24820,6 +24916,11 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
             is TurnAction.SendQueuedNow -> {
                 buf.putInt(13)
                 FfiConverterString.write(value.`id`, buf)
+                Unit
+            }
+            is TurnAction.StopServer -> {
+                buf.putInt(14)
+                FfiConverterULong.write(value.`id`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -28225,6 +28326,34 @@ public object FfiConverterSequenceTypeServerModel: FfiConverterRustBuffer<List<S
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeServerModel.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeServerView: FfiConverterRustBuffer<List<ServerView>> {
+    override fun read(buf: ByteBuffer): List<ServerView> {
+        val len = buf.getInt()
+        return List<ServerView>(len) {
+            FfiConverterTypeServerView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ServerView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeServerView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ServerView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeServerView.write(it, buf)
         }
     }
 }

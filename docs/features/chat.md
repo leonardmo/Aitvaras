@@ -347,6 +347,10 @@ issues from that app that are still wanted.
     of what such a call does. Reads run, and a tool marked destructive or
     always asking gets its card without a review. The agents' other native
     tools ask as before.
+  - A command that needs a port comes through the gateway's `run_with_ports`
+    (D31). In Auto the reviewer judges it like any other; D30's fixed list is
+    a card. In Ask each is a card, without "Always allow". Servers that run
+    stand above the composer with **Stop**.
   - A command that needs a host the sandbox keeps closed comes through the
     gateway's `run_with_hosts` (D31). In Auto the reviewer judges command and
     hosts together; sending data, running a download and D30's fixed list are

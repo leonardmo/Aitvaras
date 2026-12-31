@@ -1758,12 +1758,14 @@ fn tool_view(item: &Value) -> (String, Value) {
 }
 
 /// Whether `tool` (as `mcp__<server>__<tool>`) is the gateway's
-/// `run_outside_sandbox` or `run_with_hosts`.
+/// `run_outside_sandbox`, `run_with_hosts` or `run_with_ports`.
 pub(crate) fn widens_sandbox(tool: &str) -> bool {
-    use crate::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL};
+    use crate::launch::{
+        GATEWAY_SERVER, RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL, RUN_WITH_PORTS_TOOL,
+    };
     matches!(
         tool.strip_prefix(&format!("mcp__{GATEWAY_SERVER}__")),
-        Some(RUN_OUTSIDE_TOOL | RUN_WITH_HOSTS_TOOL)
+        Some(RUN_OUTSIDE_TOOL | RUN_WITH_HOSTS_TOOL | RUN_WITH_PORTS_TOOL)
     )
 }
 
