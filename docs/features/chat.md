@@ -1408,6 +1408,8 @@ are deferred.
   project's own repository (D38;
   [agents.md](agents.md#mcp-gateway), "GitHub and the remote"). They comment, review
   and push the chat's branch there, too, when the user asked for it.
+- **Agents work on the user's servers** through Aitvaras, after one card for the server
+  (D42; [areas.md](areas.md#servers)). The chat says so above its composer, with End.
 - **Pull/merge requests** go through the installed, signed-in `gh` or `glab`.
   Aitvaras stores no forge tokens. Creating one previews title, description,
   base and draft, and needs confirmation.
