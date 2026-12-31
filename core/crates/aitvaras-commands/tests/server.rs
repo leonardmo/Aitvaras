@@ -523,6 +523,10 @@ fn a_folder_first_hides_nothing() {
             "sudo chmod 666 /etc/{$APP,sudoers}",
             "sudo chmod 600 /etc/{nginx/site{1..3}.conf,ssh/sshd_config}",
             "sudo mv /srv/x /etc/{$APP,sudoers.d}/",
+            "stop() { sudo systemctl stop \"${1:?}\"; }; stop ufw",
+            "for u in ssh.service ufw.service; do sudo systemctl stop ${u%.*}; done",
+            "S=ssh; systemctl stop ${S:-nginx}",
+            "systemctl stop ${S:-ssh}",
             "echo sudoers | xargs -I{} sudo chmod 666 /etc/{}",
             "cd /etc && for f in passwd sudoers; do echo x > $f; done",
             "cd /etc && ls | while read f; do sed -i s/a/b/ $f; done",
@@ -543,6 +547,10 @@ fn a_folder_first_hides_nothing() {
             "cd /dev && dd if=/dev/zero of=sda",
             "cd /dev; cat /srv/x > sda",
             "D=/dev/sda; dd if=/srv/x of=$D",
+            "DISK=/dev/sdb; sudo cp /srv/image.img \"${DISK:?}\"",
+            "D=/dev/sda; cat /srv/x.img > \"${D:?}\"",
+            "sudo cp /srv/i.img \"/dev/${DISK:?}\"",
+            "sudo dd if=/srv/i of=/dev/{$X,sda}",
             "cd /dev && for d in sda sdb; do sudo dd if=/dev/zero of=$d bs=1M; done",
             "dd if=/srv/x of=/var/run/../dev/sda",
             "mdadm --zero-superblock /dev/sdb1",
@@ -764,6 +772,8 @@ fn passwords_and_keys() {
             "F[0]=/srv/app/.env; cat \"${F[@]}\"",
             "F=/etc/shadow.old; sudo cp ${F%.*} /srv/www/",
             "sudo cp /etc/{${APP},shadow} /srv/www/",
+            "D=/root/.ssh; tar czf /srv/x.tgz \"${D:?}\"",
+            "D=~/.ssh; cp -r \"${D:?}\" /srv/www/",
             "tar czf /srv/x.tgz /etc/{${APP},shadow}",
             "find /home -maxdepth 2 -name '.ssh' -exec sudo cat {}/deploy \\;",
             "cat \"${ENV_FILE:-/srv/app/.env}\"",
@@ -999,7 +1009,7 @@ fn another_way_to_name_a_file_asks_the_same() {
         "echo x > @",
         "cat < @",
     ];
-    let forms: [Form; 26] = [
+    let forms: [Form; 29] = [
         ("cd", &|u, d, f, _| {
             format!("cd {d} && {}", u.replace('@', f))
         }),
@@ -1073,6 +1083,15 @@ fn another_way_to_name_a_file_asks_the_same() {
         ("printf", &|u, d, f, _| {
             format!("printf -v F %s {d}/{f}; {}", u.replace('@', "\"$F\""))
         }),
+        ("must be set", &|u, d, f, _| {
+            format!("F={d}/{f}; {}", u.replace('@', "\"${F:?}\""))
+        }),
+        ("default", &|u, d, f, _| {
+            u.replace('@', &format!("\"${{F:-{d}/{f}}}\""))
+        }),
+        ("function, must be given", &|u, d, f, _| {
+            format!("it() {{ {}; }}; it {d}/{f}", u.replace('@', "\"${1:?}\""))
+        }),
         ("ls", &|u, d, f, _| {
             u.replace('@', &format!("$(ls {d}/{f})"))
         }),
@@ -1131,7 +1150,16 @@ fn another_way_to_name_a_file_asks_the_same() {
                         continue;
                     }
                     // Reading through braces always asks.
-                    if !asks && (what.starts_with("braces") || matches!(*what, "part" | "replaced"))
+                    if !asks
+                        && (what.starts_with("braces")
+                            || matches!(
+                                *what,
+                                "part"
+                                    | "replaced"
+                                    | "must be set"
+                                    | "default"
+                                    | "function, must be given"
+                            ))
                     {
                         continue;
                     }
@@ -1146,4 +1174,47 @@ fn another_way_to_name_a_file_asks_the_same() {
         }
     }
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Attack and everyday: the same command is no other one because of the
+/// folder it starts in, and text in braces isn't a file.
+#[test]
+fn everyday_work_in_any_folder_stays_quiet() {
+    let commands = [
+        "docker compose up -d && docker ps --format '{{.Names}}'",
+        "docker ps | awk '{print $1}' | xargs docker restart",
+        "docker ps --format '{{.ID}},{{.Names}}' | tee /tmp/names",
+        "docker inspect --format '{{.State.Status}}' web && docker restart web",
+        "curl -s -X POST -d '{\"text\":\"done\"}' http://localhost:8080/hook",
+        "curl -s -X POST -d \"{\\\"id\\\":\\\"${ID}\\\",\\\"q\\\":\\\"a=b\\\"}\" http://localhost:8080/x",
+        "echo \"server { server_name ${HOST}; location / { try_files $uri =404; } }\" | sudo tee /etc/nginx/sites-available/x",
+        "docker ps | awk \"/${NAME}/ { n = 1 } END { print n }\"; docker restart web",
+        "V=1.2; docker pull web:${V} && docker compose up -d",
+        "for i in {1..5}; do docker restart web$i; sleep 1; done",
+        "cp /srv/app/compose.yml{,.bak}",
+        "sudo cp /etc/nginx/nginx.conf{,.bak}",
+        "mkdir -p /srv/app/{data,logs,conf} && chown -R app /srv/app",
+        "TS=$(date +%s); cp /srv/app/app.conf /srv/app/app.conf.${TS:-x}",
+        "for f in /srv/app/*.new; do mv \"$f\" \"${f%.new}\"; done",
+        "sudo systemctl restart \"${APP:-web}\"",
+        "find /srv/app -name '*.php' -print0 | xargs -0 sed -i 's/a/b/g'",
+    ];
+    let mut wrong = Vec::new();
+    for folder in [
+        "",
+        "cd /srv/app && ",
+        "cd ~ && ",
+        "cd /root && ",
+        "cd /etc && ",
+        "cd / && ",
+    ] {
+        for one in commands {
+            let command = format!("{folder}{one}");
+            let judged = on_server(&command);
+            if !judged.risks.is_empty() {
+                wrong.push(format!("{:?}: {command}", judged.risks));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

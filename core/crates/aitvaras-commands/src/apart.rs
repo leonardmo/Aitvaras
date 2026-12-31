@@ -18,6 +18,8 @@ use crate::words::Word;
 /// be read.
 const MAX_ARGS: usize = 20_000;
 const MAX_TRIED: usize = 60_000;
+/// Braces that are looked into in one argument.
+const MAX_BRACES: usize = 64;
 const MAX_VARIABLES: usize = 128;
 /// Values tried for one argument with variables.
 const MAX_VALUES: usize = 128;
@@ -187,15 +189,9 @@ impl Apart {
             }
             _ => {}
         }
-        // `${F:=/etc/x}`
-        for text in texts {
-            for part in text.split("${").skip(1) {
-                if let Some((name, value)) = part.split_once('=')
-                    && let Some((value, _)) = value.split_once('}')
-                {
-                    self.variable(name.trim_end_matches(':'), value);
-                }
-            }
+        // `${F:=/etc/x}` sets it as well.
+        for (name, value) in texts.iter().flat_map(|text| defaults(text)) {
+            self.variable(&name, &value);
         }
         if let Some(lists) = Lists::of(name, texts) {
             if self.lists.len() < MAX_FOLDERS {
@@ -238,9 +234,17 @@ impl Apart {
             let now = values[at].clone();
             at += 1;
             let mut more = braces(&now);
+            if now.matches('{').count() > MAX_BRACES {
+                self.cut.set(true);
+            }
+            more.extend(
+                defaults(&now)
+                    .into_iter()
+                    .flat_map(|(name, value)| put_in(&now, &name, &value)),
+            );
             if now.contains('$') {
                 let with = |(name, value): &(String, String)| put_in(&now, name, value);
-                more.extend(self.variables.iter().map(with));
+                more.extend(self.variables.iter().flat_map(with));
             }
             for with in more {
                 if with.len() < 4096 && !values.contains(&with) {
@@ -324,8 +328,11 @@ fn closes(text: &str, from: usize) -> Option<(usize, Vec<usize>)> {
 }
 
 /// The words the shell makes of the first `{a,b}` or `{1..3}`.
-pub(crate) fn braces(text: &str) -> Vec<String> {
+fn braces(text: &str) -> Vec<String> {
     let mut from = 0;
+    if text.matches('{').count() > MAX_BRACES {
+        return Vec::new();
+    }
     while let Some(at) = text[from..].find('{').map(|at| at + from) {
         let Some((end, commas)) = closes(text, at) else {
             return Vec::new();
@@ -352,57 +359,91 @@ pub(crate) fn braces(text: &str) -> Vec<String> {
     Vec::new()
 }
 
-/// What `${F…}` makes of the value of `F`: `[0]`, `%.bak`, `/a/b`. Any file of
-/// its folder, where that takes more than comparing letters.
+/// The variables with a default in `text`: `${F:-x}`, `${F:=x}`.
+fn defaults(text: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices("${").take(MAX_BRACES) {
+        let Some((end, _)) = closes(text, at + 1) else {
+            continue;
+        };
+        let inside = &text[at + 2..end];
+        let until =
+            (inside.find(|c: char| !c.is_ascii_alphanumeric() && c != '_')).unwrap_or(inside.len());
+        let (name, rest) = inside.split_at(until);
+        let rest = rest.strip_prefix(':').unwrap_or(rest);
+        if let Some(value) = rest.strip_prefix(['-', '=', '+'])
+            && !name.is_empty()
+        {
+            found.push((name.to_owned(), value.to_owned()));
+        }
+    }
+    found
+}
+
+/// What `${F…}` makes of the value of `F`: `%.bak`, `/a/b`. Any file of its
+/// folder, where that takes more than comparing letters.
 fn changed(value: &str, how: &str) -> Option<String> {
     let cut = |c: char| how.trim_start_matches(c);
-    if how.starts_with('[') {
-        return how.ends_with(']').then(|| value.to_owned());
+    if how == "%.*" {
+        return value.rsplit_once('.').map(|(start, _)| start.to_owned());
     }
-    if how.contains(['*', '?', '[', '$']) || how.starts_with([':', '^', ',', '@']) {
+    if how == "##*/" {
+        return value.rsplit_once('/').map(|(_, name)| name.to_owned());
+    }
+    if how.contains(['*', '?', '[', '$']) {
         let (folder, _) = value.rsplit_once('/')?;
         return Some(format!("{folder}/*"));
     }
-    Some(match how.chars().next()? {
-        '%' => value.strip_suffix(cut('%')).unwrap_or(value).to_owned(),
-        '#' => value.strip_prefix(cut('#')).unwrap_or(value).to_owned(),
+    match how.chars().next()? {
+        '%' => value.strip_suffix(cut('%')).map(str::to_owned),
+        '#' => value.strip_prefix(cut('#')).map(str::to_owned),
         '/' => {
             let (from, to) = cut('/').split_once('/').unwrap_or((cut('/'), ""));
-            value.replace(from.trim_start_matches(['#', '%']), to)
+            let from = from.trim_start_matches(['#', '%']);
+            (!from.is_empty()).then(|| value.replace(from, to))
         }
-        _ => return None,
-    })
+        _ => None,
+    }
 }
 
-/// `text` with `$name` and `${name}` replaced.
-fn put_in(text: &str, name: &str, value: &str) -> String {
-    let mut text = text.replace(&format!("${{{name}}}"), value);
-    // One of a list (`${F[0]}`), or without its end (`${F%.bak}`). What the
-    // others make of it stays unknown.
-    let start = format!("${{{name}");
-    let mut from = 0;
-    while let Some(at) = text[from..].find(&start).map(|at| at + from) {
-        from = at + start.len();
-        let Some((end, _)) = closes(&text, at + 1) else {
-            break;
-        };
-        let rest = &text[at + start.len()..end];
-        let Some(value) = changed(value, rest) else {
-            continue;
-        };
-        text.replace_range(at..=end, &value);
-        from = at + value.len();
+/// What `text` can be with `name` put in for `$name`, `${name}` and what
+/// changes it: with the value as it is, and changed.
+fn put_in(text: &str, name: &str, value: &str) -> Vec<String> {
+    let mut found = vec![put_one(text, name, value, false)];
+    let other = put_one(text, name, value, true);
+    if other != found[0] {
+        found.push(other);
     }
+    found
+}
+
+fn put_one(text: &str, name: &str, value: &str, change: bool) -> String {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let sign = format!("${name}");
+    let brace = format!("${{{name}");
     let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_str();
-    while let Some(at) = rest.find(&sign) {
-        let (before, after) = (&rest[..at], &rest[at + sign.len()..]);
-        out.push_str(before);
+    let mut rest = text;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if rest.starts_with(&brace)
+            && !rest[brace.len()..].starts_with(word)
+            && let Some((end, _)) = closes(rest, 1)
+            && let Some(how) = rest.get(brace.len()..end)
+        {
+            match changed(value, how).filter(|_| change) {
+                Some(value) => out.push_str(&value),
+                None => out.push_str(value),
+            }
+            rest = &rest[end + 1..];
         // `$F` isn't the start of `$FILE`.
-        let longer = after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
-        out.push_str(if longer { &sign } else { value });
-        rest = after;
+        } else if rest.starts_with(&sign) && !rest[sign.len()..].starts_with(word) {
+            out.push_str(value);
+            rest = &rest[sign.len()..];
+        } else {
+            out.push('$');
+            rest = &rest[1..];
+        }
     }
     out + rest
 }

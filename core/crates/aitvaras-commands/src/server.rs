@@ -1031,14 +1031,41 @@ pub(crate) fn without_names(text: &str) -> String {
 }
 
 /// How a path begins that goes on with an expansion nothing here writes out,
-/// and so can be any file from there.
-fn open_end(path: &str) -> Option<String> {
-    if !path.contains('{') || !crate::apart::braces(path).is_empty() {
+/// and so can be any file from there: `/etc/${F:-x}`, `/etc/{$X`.
+fn open_end(path: &str, folder: Option<&str>) -> Option<String> {
+    if !path.contains('{') || path.contains(char::is_whitespace) {
         return None;
     }
-    let path = without_names(&path.replace("{}", "*"));
-    let at = path.find("${").or(path.find('{'))?;
-    (path.starts_with('/') && !path[..at].contains(['*', '$'])).then(|| path[..at].to_owned())
+    let path = without_names(path);
+    let name = |c: char| c.is_alphanumeric() || c == '_';
+    let at = path.match_indices('{').map(|(at, _)| at).find_map(|at| {
+        let after = &path[at + 1..];
+        if path[..at].ends_with('$') {
+            // One that is all of the path has its values tried, or none known.
+            return (at > 1 && after.starts_with(name)).then(|| at - 1);
+        }
+        // `{{.Name}}` and the like is only text.
+        // The grammar cuts `{$X,b}` in two after the variable.
+        let open = !after.contains('}') && after.contains([',', '$']);
+        open.then_some(at)
+    })?;
+    let start = &path[..at];
+    if start.contains(['*', '$']) {
+        return None;
+    }
+    let slash = start.is_empty() || start.ends_with('/');
+    let start = resolved(start, folder);
+    let start = if slash {
+        format!("{}/", start.trim_end_matches('/'))
+    } else {
+        start
+    };
+    // From `/` on it says nothing.
+    (start.len() > 1 && start.starts_with('/')).then_some(start)
+}
+
+fn could_be(path: &str, folder: Option<&str>, files: &[&str]) -> bool {
+    open_end(path, folder).is_some_and(|start| files.iter().any(|file| file.starts_with(&start)))
 }
 
 /// Whether everything in a folder may be a key.
@@ -1789,12 +1816,16 @@ pub(crate) const SECURITY_FILES: &[&str] = &[
 ];
 
 pub(crate) fn is_security_file(path: &str, folder: Option<&str>) -> bool {
+    if could_be(path, folder, SECURITY_FILES)
+        || open_end(path, folder).is_some_and(|start| start.ends_with("/.ssh/"))
+    {
+        return true;
+    }
     let path = resolved(path, folder);
     let keys = path.rsplit_once("/.ssh/");
     SECURITY_FILES.iter().any(|file| path.contains(file))
         || may_be(&path, SECURITY_FILES)
         || keys.is_some_and(|(_, name)| fits(name, "authorized_keys"))
-        || open_end(&path).is_some_and(|start| start.ends_with("/.ssh/"))
 }
 
 const SECURITY_SERVICES: &[&str] = &[
@@ -2396,9 +2427,6 @@ pub(crate) fn holds(folder: &str, files: &[&str]) -> bool {
 
 /// Whether a pattern can stand for one of `files`, or a folder above it.
 pub(crate) fn may_be(pattern: &str, files: &[&str]) -> bool {
-    if let Some(start) = open_end(pattern) {
-        return files.iter().any(|file| file.starts_with(&start));
-    }
     let pattern = &pattern.replace("{}", "*");
     pattern.starts_with('/')
         && pattern.contains(['*', '?', '['])
@@ -2435,7 +2463,8 @@ fn copies_secrets(name: &str, texts: &[&str], folder: Option<&str>) -> bool {
         let path = resolved(arg, folder);
         Some(at) != last
             // Further down, `reveals` knows which files matter (`.ssh/*.pub`).
-            && (SYSTEM_SECRETS.iter().any(|secret| {
+            && (could_be(arg, folder, SYSTEM_SECRETS)
+                || SYSTEM_SECRETS.iter().any(|secret| {
                 path.split('/').count() <= secret.split('/').count() && may_be(&path, &[secret])
             })
                 || packs && path.starts_with('/') && holds(&path, SYSTEM_SECRETS))
@@ -2457,13 +2486,10 @@ fn is_scratch(path: &str) -> bool {
 }
 
 fn is_disk(path: &str, folder: Option<&str>) -> bool {
-    let disk = |path: &str| {
-        DISKS.iter().any(|disk| path.starts_with(disk))
-            || open_end(path).is_some_and(|start| {
-                start.len() > 4 && DISKS.iter().any(|disk| disk.starts_with(&start))
-            })
-    };
-    disk(&resolved(path, folder)) || behind_link(path).is_some_and(|path| disk(&path))
+    let disk = |path: &str| DISKS.iter().any(|disk| path.starts_with(disk));
+    could_be(path, folder, DISKS)
+        || disk(&resolved(path, folder))
+        || behind_link(path).is_some_and(|path| disk(&path))
 }
 
 /// What a path is when `..` leads out through a link: `/var/run/../dev/sda`
