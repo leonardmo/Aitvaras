@@ -57,7 +57,7 @@ fetched() { [ "$(cat "$source/.git/HEAD" 2>/dev/null)" = "$commit" ]; }
 if ! fetched; then
     if [ -n "$cached" ]; then
         rm -f "$out"
-        echo "The speech engine is missing: this build has no dictation. To add it (about 30 MB of source from GitHub): make dictate" >&2
+        echo "The speech engine is missing: this build has no dictation. To add it (about 30 MB of source from GitHub): make $([ "$target" = android-aarch64 ] && echo dictate-android || echo dictate)" >&2
         exit 3
     fi
     # Two worktrees may do this at once: one fetches, the others wait.
@@ -121,6 +121,9 @@ case "$target" in
         # Keep in step with minSdk in apps/android/gradle/libs.versions.toml.
         options+=("-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a
             -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_static
+            # Without the names of its functions it is a tenth of the size.
+            -DCMAKE_EXE_LINKER_FLAGS=-s
+            # What it needs of the processor is in SpeechEngine.kt too: other phones get no mic.
             -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16)
         ;;
     host) ;;

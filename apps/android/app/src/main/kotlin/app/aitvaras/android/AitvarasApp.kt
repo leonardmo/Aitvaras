@@ -20,9 +20,11 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import app.aitvaras.android.device.Crashes
 import app.aitvaras.android.device.KeystoreBox
 import app.aitvaras.android.device.KeystoreKeyStore
+import app.aitvaras.android.device.PhoneMicrophone
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.Reopen
 import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.device.SpeechEngine
 import app.aitvaras.android.device.StayConnected
 import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
@@ -45,11 +47,18 @@ import kotlinx.coroutines.launch
 class AitvarasApp : Application() {
     val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + contained { session?.lastError = it })
 
+    /** Set from outside only by tests. */
     var session by mutableStateOf<Session?>(null)
-        private set
+        internal set
 
     /** Opens the core, and knows why it didn't. */
-    val start = Start(main, { Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this), SharedFiles(this), main) }, ::opened)
+    val start = Start(
+        main,
+        {
+            Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this), SharedFiles(this), PhoneMicrophone(this), SpeechEngine.of(applicationInfo.nativeLibraryDir), main)
+        },
+        ::opened,
+    )
 
     private val crashes by lazy { Crashes(this) }
 

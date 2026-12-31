@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.text.TextRange
 import app.aitvaras.android.device.SharedFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +45,28 @@ class Draft(val place: DraftPlace, val attachments: Attachments) {
     /** Something here isn't sent yet. */
     val waits get() = text.isNotBlank() || attachments.ready.isNotEmpty()
 
+    /** What is selected in the field; null before it was used. */
+    var selected: TextRange? = null
+
+    /** Where the cursor goes once the field shows what was put in. */
+    private var caret: Int? = null
+
+    /** Puts dictated text at the cursor, or over what is selected, with a space where two words would touch. */
+    fun insert(dictated: String) {
+        val place = selected?.takeIf { it.max <= text.length } ?: TextRange(text.length)
+        val left = text.substring(0, place.min)
+        val right = text.substring(place.max)
+        val before = if (left.isEmpty() || left.last().isWhitespace() || left.last() in OPENS) "" else " "
+        val after = if (right.firstOrNull()?.isLetterOrDigit() == true) " " else ""
+        val end = left.length + before.length + dictated.length + after.length
+        caret = end
+        selected = TextRange(end)
+        text = left + before + dictated + after + right
+    }
+
+    /** Where the field puts the cursor when its text was changed from outside; null is the end. */
+    fun takeCaret(): Int? = caret.also { caret = null }
+
     /** Puts [before] in front of what is written, so neither is lost. */
     fun prepend(before: String) {
         text = Session.putBack(before, text)
@@ -57,6 +80,11 @@ class Draft(val place: DraftPlace, val attachments: Attachments) {
             val nothing = Kept("", emptyList(), null)
         }
     }
+
+    private companion object {
+        /** No space after these. */
+        const val OPENS = "([{\"„“‚‘"
+    }
 }
 
 /** Every draft on this phone. The core keeps them; they are saved shortly after each change, on leaving a chat and the app. */
@@ -69,6 +97,13 @@ class Drafts(private val core: AitvarasCore, private val files: SharedFiles, pri
     /** One read or write after the other, so an older text never lands on a newer one. */
     private val order = Mutex()
     private var watching: Job? = null
+
+    /** The last write, and whose last one failed. */
+    private var last: Job? = null
+    private val failed = mutableSetOf<DraftPlace>()
+
+    /** What was written in one goes on in the other. */
+    var moved: (from: Draft, to: Draft) -> Unit = { _, _ -> }
     private var failing = false
 
     /** The chats with something unsent, for the pencil in the lists. */
@@ -90,6 +125,7 @@ class Drafts(private val core: AitvarasCore, private val files: SharedFiles, pri
         to.prepend(from.text)
         to.attachments.takeFrom(from.attachments)
         from.text = ""
+        moved(from, to)
     }
 
     /** Reads what was unsent when the app ended, and from then on saves what changes. */
@@ -123,16 +159,25 @@ class Drafts(private val core: AitvarasCore, private val files: SharedFiles, pri
         val changed = all.values.map { it.place to it.kept }.filter { (place, kept) -> if (place in saved) saved[place] != kept else kept != Draft.Kept.nothing }
         if (changed.isEmpty()) return
         saved += changed
-        main.launch { order.withLock { for ((place, kept) in changed) save(place, kept) } }
+        last = main.launch { order.withLock { for ((place, kept) in changed) save(place, kept) } }
+    }
+
+    /** Saves what [draft] has now. False if that failed; it is tried again later. What changes meanwhile is saved after it, as always. */
+    suspend fun save(draft: Draft): Boolean {
+        flush()
+        last?.join()
+        return draft.place !in failed
     }
 
     private suspend fun save(place: DraftPlace, kept: Draft.Kept) {
         try {
             core.saveDraft(place, kept.text, kept.files, kept.pick)
+            failed -= place
             failing = false
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            failed += place
             if (saved[place] === kept) saved[place] = null
             // Once, not with every key.
             if (!failing) report(error)

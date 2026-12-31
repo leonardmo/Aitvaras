@@ -348,9 +348,27 @@ The one entry for everything the user wants done.
   device's page (`composer.md`, "Pickers").
 - Return makes a new line; Send is the button.
 - **The mic** stands right before Send, in every composer (`composer.md`,
-  "Dictation"). While it records, the ✕, the sound wave and the time take the
-  field's place, the model and the usage make room, and Send is Send also in a
-  running chat. The screen stays on meanwhile. A tap is all there is, no holding.
+  "Dictation"). While it records, the composer is open as while writing, the ✕,
+  the sound wave and the time take the field's place, and Send is Send also in a
+  running chat. The screen stays on meanwhile. The keyboard closes and is back
+  with the text if it was there before. A tap is all there is, no holding.
+- **The microphone** is asked for at the first press, once the speech model is
+  there. After a no, the line has **Open Settings**, which opens Aitvaras in
+  Android's settings.
+- **A phone whose processor can't run the speech engine** (older than ARMv8.2
+  with dot product instructions) has no mic and no Dictation in its settings,
+  like a copy of Aitvaras without the engine.
+- **A call or another app that takes the microphone:** the recording is
+  "interrupted" and stays. When a call covers Aitvaras with its own screen, that
+  is leaving the app, and what was said becomes text. If the other one had the
+  microphone first, the line says "Another app is using the microphone."
+- **Leaving the app or turning the screen off** ends a recording like the mic.
+  Android's own question and the notification shade don't. If Android ends or
+  pauses Aitvaras before the text is there, the recording waits with **Try
+  Again**.
+- **"1 chat needs you" and its card** stand above the composer and never cover
+  it, so the ✕, the mic and Send stay in reach. Back closes the card first, then
+  leaves the chat, which ends the recording.
 - **Attach** offers Photos, Camera and Files. Every file in the composer is a
   chip with its name, kind and size, pictures too. HEIC pictures become JPEG,
   because agents don't read HEIC. A file opens in the app the user has for it.

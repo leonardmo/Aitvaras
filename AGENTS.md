@@ -52,6 +52,7 @@ Use `make` targets so every agent runs the same thing:
 | `make bindings-android` | Builds the core for Android (needs the NDK) and regenerates its Kotlin bindings (commit them). |
 | `make test-android` | The Android app's unit and layout tests (`apps/android`), on the JVM. |
 | `make app-android` | Builds the Android app (debug). |
+| `make dictate-android` | The same speech engine for the Android app (needs the NDK and CMake). Without it `make app-android` builds an app without dictation and says so. |
 | `make check` | privacy + rules + Pi's download check + core + bindings-check + design. Run it before every commit. |
 | `make disk` / `make disk-clean` | Build size and state of every worktree / remove merged worktrees and idle builds (see "Clean up" below). |
 
