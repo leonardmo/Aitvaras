@@ -56,6 +56,7 @@ import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Usage
+import app.aitvaras.android.session.WaitingWay
 import app.aitvaras.android.session.clock
 import app.aitvaras.android.session.note
 import app.aitvaras.android.session.ways
@@ -66,6 +67,7 @@ import app.aitvaras.android.ui.Dock
 import app.aitvaras.android.ui.IconAction
 import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.Motion
+import app.aitvaras.android.ui.SendThenStop
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.WellField
@@ -258,7 +260,7 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
         for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
         for (one in live.servers) ServerLine(one) { turn(TurnAction.StopServer(one.id)) }
         if (live.queue.isNotEmpty()) Queue(
-            live.queue, live.queuePaused, ::turn, automationPaused = live.automationPaused, working = chat.working,
+            live.queue, live.queuePaused, ::turn, working = chat.working, card = live.handover?.card != null,
             // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.
             quietly = { action -> session.act(quiet = true) { device.core.turnAction(chat.id, action) } },
             // The editor opens once the message is held: the agent may have it already, and then the error says so.
@@ -345,18 +347,19 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
 @Composable
 internal fun Queue(
     queue: List<QueuedMessage>, paused: Boolean, turn: (TurnAction) -> Unit, quietly: (TurnAction) -> Unit, hold: (String, () -> Unit) -> Unit, keep: (String) -> Unit,
-    archived: Boolean = false, automationPaused: Boolean = false, working: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
+    archived: Boolean = false, working: Boolean = false, card: Boolean = false, save: (QueuedMessage, String, finished: (Boolean) -> Unit) -> Unit,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
     val left = remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { left.value = true } }
-    if (paused) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
+    val presses = remember { SendThenStop() }
+    if (paused && !working) QuietLine(R.drawable.sym_pause, "Paused. Send one now, or send a message to go on.", wraps = true)
     for (message in queue) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Symbol(if (message.intoTurn) R.drawable.sym_subdirectory_arrow_right else R.drawable.sym_schedule, tint = T.Color.Text.tertiary(), size = T.Icon.frameMd)
             Column(Modifier.weight(1f).padding(horizontal = T.Space.sm)) {
                 Text(message.text.lineSequence().firstOrNull().orEmpty(), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
-                val note = message.note(working, automationPaused, archived)
+                val note = message.note(working, paused, card, archived)
                 if (note != null) Text(note, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
             }
             if (message.waitingOn == null) {
@@ -369,9 +372,12 @@ internal fun Queue(
             }
             IconAction(R.drawable.sym_close, "Delete") { turn(TurnAction.DeleteQueued(message.id)) }
         }
-        val ways = message.ways(working)
+        val ways = message.ways(working, card)
         if (ways.isNotEmpty()) FlowRow(Modifier.padding(start = T.Icon.frameMd + T.Space.sm), horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
-            for (way in ways) AitvarasButton(way.title, small = true) { turn(way.action(message.id)) }
+            for (way in ways) AitvarasButton(way.title, small = true) {
+                if (way == WaitingWay.InBetween) presses.sent()
+                if (way != WaitingWay.Interrupt || presses.mayStop()) turn(way.action(message.id))
+            }
         }
     }
     editing?.let { message ->

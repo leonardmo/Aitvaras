@@ -16342,8 +16342,9 @@ data class TranscriptLive (
     var `proposals`: List<ProposalView> = listOf() 
     , 
     /**
-     * The queue waits for the user (a turn stopped or failed): their next
-     * message, Send now, Continue or Retry resumes it.
+     * The queue waits for the user (a turn stopped or failed), also while a
+     * turn runs that the agent or Continue started: their next message or
+     * "Send now" resumes it.
      */
     var `queuePaused`: kotlin.Boolean = false 
     , 

@@ -288,8 +288,9 @@ class SharedTurnsTest {
                 "a", "Hi", said.optBoolean("held"), said.text("waitingOn"), said.optBoolean("undelivered"), said.optBoolean("intoTurn"), said.optBoolean("fitsTurn"),
             )
             val working = case.getBoolean("working")
-            assertEquals(name, case.text("note"), message.note(working, case.optBoolean("paused")))
-            assertEquals(name, case.getJSONArray("buttons").map { it as String }, message.ways(working).map { it.title })
+            val card = case.optBoolean("card")
+            assertEquals(name, case.text("note"), message.note(working, case.optBoolean("paused"), card))
+            assertEquals(name, case.getJSONArray("buttons").map { it as String }, message.ways(working, card).map { it.title })
         }
     }
 

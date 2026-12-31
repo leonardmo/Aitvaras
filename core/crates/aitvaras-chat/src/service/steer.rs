@@ -110,7 +110,8 @@ impl ChatService {
                     return Ok(());
                 }
                 if turns::join_turn(ctx, chat, id)?
-                    && chats::get(ctx.conn(), chat)?.is_some_and(|r| r.automation_paused)
+                    && (turns::queue_paused(ctx.conn(), chat)?
+                        || chats::get(ctx.conn(), chat)?.is_some_and(|r| r.automation_paused))
                 {
                     // The user's own message lets the chat go on, as any other.
                     turns::pause_automation(ctx, chat, false)?;

@@ -493,6 +493,50 @@ async fn a_click_in_a_continued_turn_lifts_the_pause() {
     assert!(!s.chat(chat).automation_paused);
 }
 
+/// The agent starts a turn of its own in a failed or interrupted chat, whose
+/// queue is paused. What the user sends or clicks then goes out all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_in_the_agents_own_turn_resumes_the_queue() {
+    use aitvaras_agents::{FailureKind, TurnOrigin, WakeReason};
+    for outcome in [
+        TurnOutcome::Failed(FailureKind::Provider),
+        TurnOutcome::Interrupted,
+    ] {
+        for clicked in [false, true] {
+            let fake = Arc::new(FakeLauncher::default());
+            let s = setup(fake.clone()).await;
+            let (chat, agent) = running(&s, &fake).await;
+            let old = send(&s, chat, "old", SendTiming::AfterTurn).await;
+            agent.emit(turn_ended(outcome.clone()));
+            let paused = |s: &Setup| {
+                s.store
+                    .read(|c| aitvaras_store::turns::queue_paused(c, chat))
+                    .unwrap()
+            };
+            s.wait_until("the end", |s| {
+                (!s.chat(chat).status.is_active()).then_some(())
+            })
+            .await;
+            agent.emit(AgentEvent::TurnStarted {
+                origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+            });
+            wait_status(&s, chat, ChatStatus::Running).await;
+            s.wait_until("the pause", |s| paused(s).then_some(())).await;
+            if clicked {
+                // Given, and not read before the turn ends.
+                in_between(&s, chat, old).await.unwrap();
+                wait_given(&agent, &["old"]).await;
+            } else {
+                send(&s, chat, "please", SendTiming::AfterTurn).await;
+            }
+            assert!(!paused(&s));
+            agent.end_turn();
+            wait_sent(&agent, 2).await;
+            assert_eq!(agent.sent()[1], "old");
+        }
+    }
+}
+
 /// The agent asks while a message waits: the card stays open, and neither
 /// the message nor its click answers it.
 #[tokio::test(flavor = "multi_thread")]

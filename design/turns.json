@@ -286,7 +286,8 @@
   "waiting": [
     {"name": "Sent while the agent works", "working": true, "message": {"fitsTurn": true}, "note": "Sends when the turn is done", "buttons": ["Send in between", "Interrupt now"]},
     {"name": "One the running turn can't take", "working": true, "message": {}, "note": "Sends when the turn is done", "buttons": ["Interrupt now"]},
-    {"name": "Left from a stopped turn, while Continue's runs", "working": true, "paused": true, "message": {"fitsTurn": true}, "note": "Paused until you send it", "buttons": ["Send in between", "Interrupt now"]},
+    {"name": "Left from a stopped or failed turn, while one runs that the user didn't send", "working": true, "paused": true, "message": {"fitsTurn": true}, "note": "Paused until you send it", "buttons": ["Send in between", "Interrupt now"]},
+    {"name": "Behind the card about a catch-up that is over budget", "working": true, "card": true, "message": {}, "note": "Waits for your answer", "buttons": []},
     {"name": "Sent in between, and not read yet", "working": true, "message": {"intoTurn": true}, "note": "Waiting for the agent's next step", "buttons": ["Interrupt now"]},
     {"name": "After a stopped or failed turn", "working": false, "message": {}, "note": null, "buttons": ["Send now"]},
     {"name": "While it is edited", "working": true, "message": {"held": true, "fitsTurn": true}, "note": "Editing", "buttons": []},

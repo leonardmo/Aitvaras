@@ -111,9 +111,8 @@ struct QueueStrip: View {
     let session: AppSession
     let queue: [QueuedMessage]
     var paused = false
-    /// The chat's automation is paused, also while a turn runs that Continue
-    /// began: nothing here goes out by itself.
-    var automationPaused = false
+    /// The handover card is up, and everything here waits for its answer.
+    var card = false
     /// A turn runs: each message waits for its end.
     var working = false
     /// The chat is archived: its device takes no messages until it isn't.
@@ -125,7 +124,7 @@ struct QueueStrip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
-            if paused {
+            if paused, !working {
                 Label(Self.pausedText, systemImage: "pause.circle")
                     .font(.caption)
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
@@ -166,7 +165,7 @@ struct QueueStrip: View {
                     Text(message.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
                         .foregroundStyle(AitvarasTokens.Color.Text.primary)
                     if let note = message.note(
-                        working: working, paused: automationPaused, archived: archived,
+                        working: working, paused: paused, card: card, archived: archived,
                         blocked: session.blockedDevices.contains { $0.name == message.waitingOn }) {
                         Text(verbatim: note)
                             .font(.caption)
@@ -176,7 +175,7 @@ struct QueueStrip: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                ForEach(message.ways(working: working), id: \.self) { way in
+                ForEach(message.ways(working: working, card: card), id: \.self) { way in
                     Button(way.rawValue) { act(way.action(message.id)) }
                         .buttonStyle(.aitvaras(.secondary, size: .sm))
                         .help(way.help)
@@ -255,7 +254,9 @@ enum WaitingWay: String {
 
 /// The cases are in design/turns.json, "waiting".
 extension QueuedMessage {
-    func note(working: Bool, paused: Bool = false, archived: Bool = false, blocked: Bool = false) -> String? {
+    func note(
+        working: Bool, paused: Bool = false, card: Bool = false, archived: Bool = false, blocked: Bool = false
+    ) -> String? {
         // Its device answered that it can't take it any more.
         if undelivered { return "Not delivered: the project was deleted" }
         if let waitingOn {
@@ -265,12 +266,13 @@ extension QueuedMessage {
                 : blocked ? "Queued until you allow this Mac on \(waitingOn)" : "Queued, delivers when \(waitingOn) is online"
         }
         if held { return "Editing" }
+        if card { return "Waits for your answer" }
         if intoTurn { return "Waiting for the agent's next step" }
         return !working ? nil : paused ? "Paused until you send it" : "Sends when the turn is done"
     }
 
-    func ways(working: Bool) -> [WaitingWay] {
-        if waitingOn != nil || undelivered || held { return [] }
+    func ways(working: Bool, card: Bool = false) -> [WaitingWay] {
+        if waitingOn != nil || undelivered || held || card { return [] }
         if !working { return [.now] }
         return fitsTurn ? [.inBetween, .interrupt] : [.interrupt]
     }

@@ -825,7 +825,7 @@ struct Composer: View {
             }
             if let queue = live?.queue, !queue.isEmpty {
                 QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false,
-                    automationPaused: live?.automationPaused ?? false, working: isWorking,
+                    card: live?.handover?.card != nil, working: isWorking,
                     edit: queueEdit)
             }
             if let chat = session.openChat {

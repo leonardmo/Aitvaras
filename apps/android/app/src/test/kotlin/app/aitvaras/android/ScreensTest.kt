@@ -1,5 +1,6 @@
 package app.aitvaras.android
 
+import android.os.SystemClock
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertCountEquals
@@ -135,6 +136,10 @@ class ScreensTest {
         compose.onAllNodes(hasText("Waiting for the agent's next step")).assertCountEquals(1)
         compose.onNodeWithText("Sends when the turn is done").assertExists()
         compose.onNodeWithText("Send in between").performClick()
+        // The second press of a double tap: "Interrupt now" is in that place by then.
+        compose.onAllNodes(hasText("Interrupt now"))[1].performClick()
+        assertEquals(listOf<TurnAction>(TurnAction.SendQueuedIntoTurn("b")), actions)
+        SystemClock.sleep(600)
         compose.onAllNodes(hasText("Interrupt now"))[1].performClick()
         assertEquals(listOf(TurnAction.SendQueuedIntoTurn("b"), TurnAction.SendQueuedNow("b")), actions)
         // No editor for a message the agent may already have.
