@@ -343,6 +343,7 @@ private struct ProjectGroups: View {
                 last = await session.newChatModel(in: project.id)
             }
             .onDisappear { own?.close() }
+        BuildsGroup(session: session, project: project, setup: project.storage == .git ? own?.setup : nil)
         servers
         links
         grants
@@ -717,5 +718,49 @@ private struct FilesGroup<Worktrees: View>: View {
             set: {
                 setMirrors(ProjectHeaderMirrors.setting(toggling: id, in: selected ?? [], on: $0))
             }))
+    }
+}
+
+/// What agents' builds need here (pages.md, "Builds").
+private struct BuildsGroup: View {
+    let session: AppSession
+    let project: ProjectRow
+    /// `nil` where chats have no worktrees.
+    let setup: SettingRow?
+    @State private var bytes: UInt64?
+    @State private var clearing = false
+
+    var body: some View {
+        SettingsGroup(title: "Builds") {
+            if let setup, case .text(let maxLength) = setup.control {
+                SettingsRow(label: setup.name, hint: setup.hint) {
+                    SettingTextField(row: setup, maxLength: Int(maxLength), mono: true) { id, json in
+                        session.settings.set(id, json, project: project.id)
+                    }
+                }
+            }
+            SettingsRow(label: "Build caches", hint: Self.hint(bytes)) {
+                Button("Clear") {
+                    clearing = true
+                    Task {
+                        await session.clearCaches(of: project.id)
+                        clearing = false
+                    }
+                }
+                .buttonStyle(.aitvaras(.secondary, size: .sm))
+                .disabled(clearing || (bytes ?? 0) == 0)
+                .help("The next build downloads what it needs again")
+            }
+        }
+        .task(id: clearing) {
+            guard !clearing else { return }
+            bytes = try? await session.core.projectCacheSize(projectId: project.id)
+        }
+    }
+
+    static func hint(_ bytes: UInt64?) -> String {
+        guard let bytes else { return "" }
+        guard bytes > 0 else { return "Empty" }
+        return "\(Int64(clamping: bytes).formatted(.byteCount(style: .file))) on this Mac"
     }
 }
