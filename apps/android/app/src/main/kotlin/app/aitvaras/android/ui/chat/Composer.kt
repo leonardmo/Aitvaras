@@ -344,12 +344,13 @@ private fun InsteadLine(session: Session, chat: OpenChat, why: DockFace.Instead.
     val name = copy.ownerName.ifEmpty { owner?.row?.name ?: "Another device" }
     Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 18.dp)
     Text(
-        if (owner?.row?.link == DeviceLink.UPDATE_NEEDED) "A copy. ${owner.awayWords}."
-        else when (owner?.reach) {
+        "A copy. " + when {
+            owner == null -> "$name is offline."
             // Its list says a moment after the connection whether it still has the chat.
-            Reach.CURRENT -> if (owner.chats.hasLoaded) "A copy. $name runs this chat." else "A copy. Getting the chat from $name…"
-            Reach.NOT_ALLOWED -> "A copy. $name doesn't allow this phone."
-            else -> if (owner?.row?.syncsThrough == null) "A copy. $name is offline." else "A copy. $name is offline, or this phone can't reach it."
+            owner.isCurrent -> if (owner.chats.hasLoaded) "$name runs this chat." else "Getting the chat from $name…"
+            owner.row.link == DeviceLink.OFFLINE -> if (owner.row.syncsThrough == null) "$name is offline." else "$name is offline, or this phone can't reach it."
+            owner.row.link == DeviceLink.CONNECTING -> owner.awayWords
+            else -> "${owner.awayWords}."
         },
         Modifier.weight(1f), color = T.Color.Text.primary(),
         style = TypeRole.Body.style(),

@@ -77,6 +77,14 @@ final class MirrorRowsTests: XCTestCase {
             RowMarks(device: "Laptop", copy: true, reach: .notAllowed).help(title: "a"),
             "Copy from Laptop, which doesn't allow this Mac")
         XCTAssertEqual(RowMarks(device: "Laptop", reach: .offline).help(title: "a"), "On Laptop, offline")
+        XCTAssertEqual(
+            RowMarks(device: "Laptop", reach: .offline, link: .connecting).help(title: "a"), "On Laptop, connecting")
+        XCTAssertEqual(
+            RowMarks(device: "Laptop", copy: true, reach: .offline, link: .updateNeeded).help(title: "a"),
+            "Copy from Laptop, which needs an update")
+        XCTAssertEqual(
+            RowMarks(device: "Laptop", reach: .offline, link: .updateNeeded, newer: true).help(title: "a"),
+            "On Laptop, but this Mac needs an update")
         XCTAssertFalse(RowMarks(device: "Laptop", reach: .current).away)
         XCTAssertEqual(RowMarks(draft: true).help(title: "a"), "a")
 

@@ -122,6 +122,8 @@ class SubchatTest {
         assertEquals(listOf("b2", "b1"), open.subchats.rows.map { it.id })
         devices(DeviceLink.OFFLINE)
         assertEquals("Run 12 of 20, server is offline", open.subchats.rows.first().step)
+        devices(DeviceLink.UPDATE_NEEDED)
+        assertEquals("Run 12 of 20, server needs an update", open.subchats.rows.first().step)
         // No longer paired: nothing of it stays.
         devices(null)
         assertEquals(listOf("b1"), open.subchats.rows.map { it.id })

@@ -157,9 +157,10 @@ extension AppSession {
             try? await Task.sleep(for: .milliseconds(20))
         }
         // Gone on to something else meanwhile, the user stays there.
-        let stillThere = selection == .newProject
+        // So does another project they began.
+        guard projectDraft === draft else { return }
         projectDraft = nil
-        if stillThere { select(.newChat(project: id)) }
+        if selection == .newProject { select(.newChat(project: id)) }
     }
 
     /// The project's settings for "New chats start with".

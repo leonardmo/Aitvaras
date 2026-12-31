@@ -1,5 +1,7 @@
 package app.aitvaras.android
 
+import uniffi.aitvaras_viewmodels.MirrorsPatch
+import uniffi.aitvaras_viewmodels.MirroredChat
 import uniffi.aitvaras_viewmodels.TranscriptPatch
 import uniffi.aitvaras_viewmodels.TranscriptLive
 import uniffi.aitvaras_viewmodels.NewChatsRunOn
@@ -145,10 +147,10 @@ class ChatListTest {
 
     @Test
     fun theMenuGreysWhatTheChatCantDoNow() {
-        val session = session(chat("a", ChatState.RUNNING))
+        val session = session(chat("a", ChatState.RUNNING).copy(restricted = true))
         compose.setContent { AitvarasTheme(dark = false) { ChatMenu(session, session.devices.first(), session.devices.first().chat("a")!!) {} } }
-        for (off in listOf("Archive", "Delete…")) compose.onNodeWithText(off).assertIsNotEnabled()
-        compose.onAllNodes(hasText("Once this turn has ended")).assertCountEquals(2)
+        for (off in listOf("Allow cloud models…", "Archive", "Delete…")) compose.onNodeWithText(off).assertIsNotEnabled()
+        compose.onAllNodes(hasText("Once this turn has ended")).assertCountEquals(3)
         for (on in listOf("Rename", "Choose glyph", "Move to…", "New subchat")) compose.onNodeWithText(on).assertIsEnabled()
         // Its device goes away while the menu is open.
         compose.runOnIdle { devices("mac" to DeviceLink.OFFLINE, "server" to DeviceLink.ONLINE) }
@@ -189,6 +191,24 @@ class ChatListTest {
         compose.runOnIdle { phone.remotes["mac"]!!.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(chat("a"))))) }
         compose.onNodeWithText("This chat is archived.").assertExists()
         assertEquals(DockFace.Write(face.chat), DockFace.of(session))
+    }
+
+    @Test
+    fun aCopySaysWhyItsDeviceIsAway() {
+        val session = session()
+        phone.mirrors!!.onPatches(listOf(MirrorsPatch.Reset(listOf(MirroredChat(chat("a"), "mac", "mac", null)))))
+        session.open(null, "a")
+        compose.setContent { AitvarasTheme(dark = false) { InsteadOfComposer(session, session.chat!!, Why.Copy) } }
+        fun says(text: String) = compose.onNodeWithText("A copy. $text").assertExists()
+        says("mac runs this chat.")
+        for ((link, text) in listOf(DeviceLink.CONNECTING to "Connecting to mac…", DeviceLink.OFFLINE to "mac is offline.", DeviceLink.UPDATE_NEEDED to "mac needs an update.")) {
+            compose.runOnIdle { devices("mac" to link) }
+            says(text)
+        }
+        compose.runOnIdle { phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "mac", true, DeviceLink.UPDATE_NEEDED, null, true, null, true))))) }
+        says("This phone needs an update to sync with mac.")
+        compose.runOnIdle { phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "mac", true, DeviceLink.ONLINE, null, false, null, false))))) }
+        says("mac doesn't allow this phone.")
     }
 
     @Test

@@ -148,15 +148,17 @@ struct SidebarView: View {
     private func marks(_ placed: PlacedChat) -> RowMarks {
         let draft = session.drafts.chats.contains(placed.chat.id)
         if let mirror = placed.mirror {
+            let owner = session.device(mirror.owner)?.row
             return RowMarks(
                 device: session.ownerName(of: mirror), copy: true, reach: session.reach(owner: mirror.owner),
-                draft: draft)
+                link: owner?.link ?? .offline, newer: owner?.newer == true, draft: draft)
         }
         guard let device = placed.place.deviceId.flatMap({ session.device($0) }) else {
             return RowMarks(
                 draft: draft, command: session.commands.running(in: placed.chat.id).map { CommandPanel<EmptyView>.oneLine($0.command) })
         }
-        return RowMarks(device: device.name, reach: device.reach, draft: draft)
+        return RowMarks(
+            device: device.name, reach: device.reach, link: device.row.link, newer: device.row.newer, draft: draft)
     }
 
 }

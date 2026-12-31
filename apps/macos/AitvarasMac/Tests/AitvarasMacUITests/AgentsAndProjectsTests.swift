@@ -345,6 +345,36 @@ final class AgentsAndProjectsTests: XCTestCase {
         XCTAssertNil(session.lastError, "nothing to clear is fine")
     }
 
+    func testACreatedProjectLeavesTheUserWhereTheyWent() async throws {
+        session.startNewProject()
+        let draft = try XCTUnwrap(session.projectDraft)
+        draft.name = "Garden"
+        draft.macFolder = .existing(try folder("garden"))
+        let creating = Task { await session.create(draft) }
+        while !draft.creating { await Task.yield() }
+        session.select(.settings)
+        await creating.value
+        XCTAssertTrue(session.projects.rows.contains { $0.name == "Garden" })
+        XCTAssertEqual(session.selection, .settings)
+        XCTAssertNil(session.projectDraft)
+    }
+
+    func testAProjectBegunDuringCreationIsKept() async throws {
+        session.startNewProject()
+        let first = try XCTUnwrap(session.projectDraft)
+        first.name = "Garden"
+        first.macFolder = .existing(try folder("garden"))
+        let creating = Task { await session.create(first) }
+        while !first.creating { await Task.yield() }
+        session.cancelNewProject()
+        session.startNewProject()
+        let second = try XCTUnwrap(session.projectDraft)
+        second.name = "Kitchen"
+        await creating.value
+        XCTAssertTrue(session.projectDraft === second)
+        XCTAssertEqual(session.selection, .newProject)
+    }
+
     func testAFolderThatIsGoneCreatesNothingAndKeepsTheForm() async throws {
         session.startNewProject()
         let draft = try XCTUnwrap(session.projectDraft)

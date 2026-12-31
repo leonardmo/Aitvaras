@@ -185,7 +185,9 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     override fun subscribeGroup(listener: GroupListener) = SilentSubscription()
     override fun subscribeMcpServers(listener: McpServersListener) = SilentSubscription()
     override fun subscribeMemories(filter: MemoryFilter, listener: MemoryListener) = MemoryScreenSubscription(NoHandle)
-    override fun subscribeMirrors(listener: MirrorsListener) = SilentSubscription()
+    var mirrors: MirrorsListener? = null
+    override fun subscribeMirrors(listener: MirrorsListener) = SilentSubscription().also { mirrors = listener }
+    override fun subscribeMirrorTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow()
     override fun subscribePermissions(listener: PermissionsListener) = SilentSubscription()
     override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription().also { projects = listener }
     override fun subscribeSettings(projectId: String?, listener: SettingsListener) = SilentSubscription().also { settings = listener }

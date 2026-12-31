@@ -21,15 +21,9 @@ extension AppSession {
         guard let subchats else { return [] }
         return Subchats.merged(subchats.places.flatMap { place in
             subchats.rows(on: place).map { row in
-                PlacedSubchat(place: place, row: row, away: awayNote(place))
+                PlacedSubchat(place: place, row: row, away: place.deviceId.flatMap(device)?.awayNote)
             }
         })
-    }
-
-    /// "Home server is offline".
-    private func awayNote(_ place: Place) -> String? {
-        guard let device = place.deviceId.flatMap({ device($0) }) else { return nil }
-        return device.row.awayNote(device.reach)
     }
 
     func isAway(_ place: Place) -> Bool {

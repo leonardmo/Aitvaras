@@ -24,7 +24,8 @@ device is offline; its composer says whose copy it is (`composer.md`).
 
 The line in the composer's place says whose copy it is and why the live chat
 isn't here: that device is offline, connecting, doesn't allow this one, or one
-side needs an update. A subchat's note and the sidebar use the same words.
+side needs an update. A subchat's note uses the same words, and the sidebar's
+tooltip names the same reason.
 
 ## Folder picker
 
