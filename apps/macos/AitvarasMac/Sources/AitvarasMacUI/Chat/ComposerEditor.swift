@@ -135,7 +135,7 @@ struct ComposerEditor: NSViewRepresentable {
     }
 }
 
-private final class PastingTextView: NSTextView {
+final class PastingTextView: NSTextView {
     weak var coordinator: ComposerEditor.Coordinator?
 
     override func paste(_ sender: Any?) {

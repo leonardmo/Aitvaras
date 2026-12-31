@@ -308,6 +308,8 @@ struct TranscriptActions {
     var allowProposalAgain: ((_ id: String, _ revision: UInt32) -> Void)?
     /// Opens another chat, such as the subchat a note is about.
     var openChat: ((String) -> Void)?
+    /// The Run button of a command in an answer; `nil` where nothing can run.
+    var offer: ((_ seq: UInt64, _ command: String) -> RunOffer?)?
 }
 
 @MainActor
@@ -349,7 +351,8 @@ enum TranscriptLayouts {
                 style: .bubble,
                 parts: parts)
         case .assistant(let answer, let commentary):
-            return RowLayout(parts: MarkdownLayouts.parts(answer, color: commentary ? text.secondary : text.primary))
+            return RowLayout(parts: MarkdownLayouts.parts(
+                answer, color: commentary ? text.secondary : text.primary, offer: { actions.offer?(seq, $0) }))
         case .tool(
             let name, let summary, let state, let reason, let output, let outputCut, let warnings, let flagged,
             let memory, let files, let label, let proposal

@@ -10,7 +10,7 @@ export const navGroups = [
   ['Start here', ['inventory']],
   ['Starting up', ['launch', 'empty']],
   ['Window', ['shell', 'rows', 'subchats', 'header', 'notices']],
-  ['Chat', ['transcript', 'messages', 'composer', 'composer-states', 'attachments', 'cards', 'activity']],
+  ['Chat', ['transcript', 'messages', 'composer', 'composer-states', 'attachments', 'cards', 'activity', 'terminal-panel']],
   ['Work', ['changes', 'moving', 'folders']],
   ['Pages', ['activity-page', 'memory', 'project']],
   ['Settings', ['settings', 'signin']],
@@ -18,7 +18,7 @@ export const navGroups = [
   ['After the first build', ['aitvaras']],
 ];
 
-const ui = { page: 'mac', changes: 'diff', launch: 'update', move: 'sheet' };
+const ui = { page: 'mac', changes: 'diff', launch: 'update', move: 'sheet', terminal: 'runs' };
 let d; // the catalog's helpers, set by addSurfaces
 
 // A press on something marked data-ui="key:value" switches that sample.
@@ -173,6 +173,22 @@ const settingsWindow = (page = ui.page) => {
   return out;
 };
 
+// ---------- terminal panel ----------
+
+const termPanel = () => {
+  const states = {
+    asks: { head: [ic('shieldAlert', 15), 'Run this command?'], cmd: 'sudo rm -rf /opt/website-cache', risk: 'Admin rights, Deletes files, Works outside the project folder', out: '', foot: btn('Cancel') + btn('Run', 'primary'), cls: 'bad' },
+    runs: { head: ['<span class="spin-dot"></span>', 'Running'], time: '0:08', cmd: 'npm create website', out: '<div>Need to install the following packages:</div><div>create-website@2.1.0</div><div>Ok to proceed? (y) <span class="s-caret"></span></div>', foot: btn('Send to Chat', 'plain') + btn('Stop') },
+    ended: { head: [ic('exclamation', 15), 'Ended with code 1'], cmd: 'npm test', out: '<div class="ok">✓ renders the start page</div><div class="bad">✗ saves the form</div><div class="dim">1 passed, 1 failed</div>', foot: btn('Run Again') + btn('Send to Chat', 'primary') },
+  };
+  const s = states[ui.terminal];
+  return `<aside class="s-term ${s.cls ?? ''}"><div class="s-term-head">${s.head[0]}<b>${s.head[1]}</b><span class="dim">${s.time ?? ''}</span><span class="grow"></span><button class="btn plain icon-only sm" title="Close">${ic('x', 13)}</button></div>
+    <div class="terminal"><div class="cmd"><span class="prompt">$</span> ${s.cmd}</div></div><div class="s-term-place">On this Mac, in the folder website. As you, outside the sandbox.</div>${s.risk ? warn(s.risk) : ''}
+    ${s.out ? `<div class="terminal s-term-out">${s.out}</div>` : '<span class="grow"></span>'}<div class="s-term-foot">${s.foot}</div></aside>`;
+};
+const runBlock = (cmd, label = 'Run on this Mac') => `<div class="s-code-block"><div class="s-code-head">bash<span class="grow"></span>${btn(`${ic('play', 12)}${label}`, 'plain')}<button class="btn plain icon-only sm" title="Copy">${ic('copy', 13)}</button></div><pre>${cmd}</pre></div>`;
+const terminalView = () => mainWindow(`${header(`${d.glyph('globe')}Set up the website<span class="grow"></span>`)}<div class="s-beside"><div class="column"><p>The project isn’t created yet. It asks a question on the way, so run it yourself:</p>${runBlock({ asks: 'sudo rm -rf /opt/website-cache', runs: 'npm create website', ended: 'npm test' }[ui.terminal], ui.terminal === 'runs' ? 'Show' : ui.terminal === 'ended' ? 'Run again' : 'Run on this Mac')}</div>${termPanel()}</div>`, { height: 460 });
+
 // ---------- changes ----------
 
 const fileRow = (path, change, { on = false, dir = '', cls = '' } = {}) => `<div class="s-file ${on ? 'on' : ''}"><span class="s-change ${cls}" title="${change}">${{ Modified: 'M', Added: 'A', New: 'N', Deleted: 'D', Conflict: '!', Renamed: 'R' }[change]}</span><span class="title">${path}<span class="dim"> ${dir}</span></span></div>`;
@@ -244,6 +260,7 @@ const inventory = [
     ['Approval, plan and question cards', C, 'cards', 'in the app'],
     ['Outside the sandbox, network, Auto reviewer, push, proposals, memory, sensitive memories', N, 'cards', 'partly in the app; #233, #224'],
     ['Activity panel', C, 'activity', '#176'],
+    ['Terminal panel and Run on a suggested command', N, 'terminal-panel', '#692'],
   ]],
   ['Work', [
     ['Changes: files, diff, commit, push, pull request', N, 'changes', '#235'],
@@ -386,6 +403,10 @@ export function addSurfaces(helpers) {
     ${lbl('In a copy of a chat the files stay on their device')}<div class="column"><div class="user-msg"><div>${fileChip('Screenshot.png', 'On Home server', false)}</div></div></div>
   </div>`));
 
+  section('terminal-panel', 'Terminal panel', 'A shell command the agent suggests has a Run button. It opens a terminal beside the chat, where the user can type. Only the user’s click starts it, and the agent sees the output only when the user sends it. A command with a warning, or a long one, needs a second click in the panel.', () => h`
+    <div class="row" style="margin-bottom:10px">${uiSeg('terminal', [['asks', 'With a warning'], ['runs', 'Running'], ['ended', 'Ended']])}</div>
+    ${one(() => terminalView())}
+    ${two(() => h`${lbl('On another device')}${runBlock('systemctl status website', 'Run on Home server')}${lbl('Any other code')}<div class="s-code-block"><div class="s-code-head">rust<span class="grow"></span><button class="btn plain icon-only sm" title="Copy">${ic('copy', 13)}</button></div><pre>sync.until(Event::Merged).await?;</pre></div>`)}`);
   section('changes', 'Changes and worktrees', 'A chat’s files, next to the chat. Pick a file to see its diff; commit at the bottom. Commit is the one main button until everything is committed, then Create Pull Request is. Push and pull request each show a card before anything leaves the Mac.', () => h`
     <div class="row" style="margin-bottom:10px">${uiSeg('changes', [['diff', 'Files'], ['conflict', 'Conflicts'], ['push', 'Committed'], ['refused', 'Can’t push'], ['clean', 'No changes']])}</div>
     ${one(() => changesView())}

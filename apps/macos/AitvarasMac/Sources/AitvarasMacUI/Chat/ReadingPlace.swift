@@ -67,7 +67,7 @@ extension RowLayout {
             switch part.content {
             case .text(let text) where text.length > 0:
                 (text, part.contentWidth(width), part.spaceBefore)
-            case .code(let code, _, _) where !code.isEmpty:
+            case .code(let code, _, _, _) where !code.isEmpty:
                 (MarkdownPart.codeText(code), part.contentWidth(width) - 2 * MarkdownPart.codePadding,
                  part.spaceBefore + MarkdownPart.codeHeader + MarkdownPart.codePadding)
             default: nil

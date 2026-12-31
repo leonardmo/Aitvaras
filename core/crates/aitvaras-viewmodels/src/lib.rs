@@ -29,6 +29,7 @@ mod caches;
 pub mod changes;
 pub mod chats;
 pub mod code;
+pub mod commands;
 mod core;
 pub mod demo;
 mod diff;
@@ -68,6 +69,7 @@ pub mod usage;
 pub mod web_search;
 mod window;
 
+pub use crate::core::commands::{CommandStart, RunCommand};
 pub use crate::core::conversation::MessageTool;
 pub use crate::core::dictation::{
     DictationListener, DictationProblem, DictationRecording, DictationStage, DictationView,
@@ -109,6 +111,10 @@ pub use chats::{
     MirrorsPatch, NewerModel,
 };
 pub use code::{ProjectSetup, SetupState};
+pub use commands::{
+    CommandRow, CommandState, CommandsListener, TerminalColor, TerminalCursor, TerminalInput,
+    TerminalKey, TerminalLine, TerminalListener, TerminalPatch, TerminalSpan, TerminalStyle,
+};
 pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;
 pub use error::CoreError;

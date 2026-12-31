@@ -129,6 +129,7 @@ their own status, marks and menu, the oldest first. There is one level.
 | shield with an exclamation mark, in `risk.text` | Full access is on; the tooltip says until when, or "no time limit" |
 | lock | only local models may read the chat ("Restricted chats" in `local-models.md`) |
 | two arrows | moving |
+| terminal | a command the user started still runs (`terminal-panel.md`) |
 | cup | keeps this Mac awake until a usage limit resets |
 
 **Inline editing.** Rename and New project turn the row into a text field.
