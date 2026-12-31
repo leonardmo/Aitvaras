@@ -65,6 +65,9 @@ pub fn open_store_at(dir: &Path, ids: Arc<SequentialIds>, clock: Arc<ManualClock
 }
 
 pub async fn setup(launcher: Arc<dyn Launcher>) -> Setup {
+    aitvaras_sandbox::set_test_helper(std::path::Path::new(env!(
+        "CARGO_BIN_EXE_aitvaras-chat-sandbox-helper"
+    )));
     let dir = tempfile::tempdir().unwrap();
     let ids = SequentialIds::new();
     let clock = ManualClock::new();

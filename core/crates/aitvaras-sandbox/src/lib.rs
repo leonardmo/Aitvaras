@@ -133,6 +133,10 @@ pub fn helper() -> Result<PathBuf, SandboxError> {
     }
     let exe = std::env::current_exe()
         .map_err(|e| SandboxError::Unavailable(format!("can't find Aitvaras's own binary: {e}")))?;
+    #[cfg(feature = "testing")]
+    if let Some(path) = crates_test_helper(&exe) {
+        return Ok(path);
+    }
     let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
     // Next to the binary. Development builds also look one folder up,
     // where Cargo puts it for test executables in `deps`; a release looks
@@ -153,6 +157,17 @@ pub fn helper() -> Result<PathBuf, SandboxError> {
                 exe.display()
             ))
         })
+}
+
+/// The helper of the crate whose own tests `exe` is (`aitvaras_chat-<hash>`):
+/// those can't name it, but Cargo built it (`aitvaras-chat-sandbox-helper`)
+/// somewhere above.
+#[cfg(all(feature = "testing", target_os = "linux"))]
+fn crates_test_helper(exe: &Path) -> Option<PathBuf> {
+    let (name, _) = exe.file_name()?.to_str()?.rsplit_once('-')?;
+    let helper = format!("{}-sandbox-helper", name.replace('_', "-"));
+    let mut above = exe.ancestors().map(|dir| dir.join(&helper));
+    above.find(|path| path.is_file())
 }
 
 #[cfg(feature = "testing")]
