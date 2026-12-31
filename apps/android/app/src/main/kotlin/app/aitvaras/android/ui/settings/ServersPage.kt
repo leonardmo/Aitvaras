@@ -1,8 +1,11 @@
 package app.aitvaras.android.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,7 +28,6 @@ import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.EmptyState
 import app.aitvaras.android.ui.Group
 import app.aitvaras.android.ui.GroupNote
-import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.Option
@@ -38,42 +40,164 @@ import app.aitvaras.android.ui.chat.QuietLine
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.tokens.AitvarasTokens as T
+import java.net.URI
 import kotlinx.coroutines.CancellationException
 import uniffi.aitvaras_viewmodels.McpServerKind
 import uniffi.aitvaras_viewmodels.McpServerRow
+import uniffi.aitvaras_viewmodels.McpToolRow
+import uniffi.aitvaras_viewmodels.ToolMarkKind
 
-/** All devices > MCP servers (mcp-servers.md): each server, where it's on, and Remove. */
+/** All devices > MCP servers (mcp-servers.md): the list, and one server's page. */
 @Composable
 fun ServersPage(session: Session, back: () -> Unit) {
-    var removing by remember { mutableStateOf<McpServerRow?>(null) }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
+    session.servers.rows.firstOrNull { it.id == opened }?.let { server ->
+        BackHandler { opened = null }
+        key(server.id) { ServerPage(session, server) { opened = it } }
+        return
+    }
     SubPage("MCP servers", back) {
         if (session.servers.rows.isEmpty()) item(key = "empty") { EmptyState("No servers yet", "Add one by its web address, or ask an agent to set one up.") }
-        for (server in session.servers.rows) item(key = "server ${server.id}") {
-            Group(title = server.name) {
-                ListRow(server.target, kind(server), symbol = R.drawable.sym_extension) { LineButton("Remove…") { removing = server } }
-                for (project in server.projects) key(project.projectId) {
-                    SwitchRow(project.projectName, "", project.on) { session.act { session.core.setMcpServerOn(server.id, project.projectId, it) } }
+        else item(key = "servers") {
+            Group {
+                for (server in session.servers.rows) key(server.id) {
+                    ListRow(server.name, "${server.target}\n${ServerWords.places(server)}", symbol = R.drawable.sym_extension, onClick = { opened = server.id }) { Next() }
                 }
             }
         }
         item(key = "add") { Group { ListRow("Add server…", symbol = R.drawable.sym_add, onClick = { adding = true }) } }
         // A phone runs no chats, so it connects to no server itself.
-        if (session.servers.rows.any { it.kind == McpServerKind.HTTP }) item(key = "note") {
-            GroupNote("Each device that runs chats connects to a server by itself. If one wants a sign-in or a key, open Settings, MCP servers on that device.")
-        }
+        if (session.servers.rows.any { it.kind == McpServerKind.HTTP }) item(key = "note") { GroupNote(ServerWords.ELSEWHERE) }
     }
     if (adding) Sheet("Add a server", { adding = false }) { AddServer(session) { adding = false } }
-    removing?.let { server ->
-        Ask(
-            "Remove ${server.name}?", { removing = null },
-            confirm = {
-                AitvarasButton("Remove", kind = ButtonKind.DestructiveConfirm) {
-                    removing = null
-                    session.act { session.core.deleteMcpServer(server.id) }
+}
+
+/** One server: its address, its keys by name, where it's on, what its tools count as, and Remove. */
+@Composable
+internal fun ServerPage(session: Session, server: McpServerRow, open: (String?) -> Unit) {
+    var editing by remember { mutableStateOf(false) }
+    var marking by remember { mutableStateOf<McpToolRow?>(null) }
+    var removing by remember { mutableStateOf(false) }
+    var showsAll by rememberSaveable { mutableStateOf(false) }
+    val web = server.kind == McpServerKind.HTTP
+    SubPage(server.name, { open(null) }) {
+        item(key = "server") {
+            Group(title = "Server") {
+                ListRow(server.target, ServerWords.kind(server), mono = !web, onClick = { editing = true }.takeIf { web }) { if (web) Next("Edit…") }
+                for (name in server.secretSettings) ListRow(name, "Each device keeps its own, and never shows it", symbol = R.drawable.sym_lock)
+            }
+        }
+        item(key = "projects") {
+            Group(title = "Projects") {
+                for (project in server.projects) key(project.projectId) {
+                    SwitchRow(project.projectName, "", project.on) { session.act { session.core.setMcpServerOn(server.id, project.projectId, it) } }
                 }
-            },
-        ) { AskText("Agents can no longer use it on any of your devices.") }
+            }
+        }
+        if (server.marks.isNotEmpty()) item(key = "tools") {
+            Group(title = "Tools") {
+                for (tool in if (showsAll) server.marks else server.marks.take(SHOWN)) key(tool.tool) {
+                    ListRow(tool.tool, onClick = { marking = tool }) { Next(ServerWords.mark(tool.mark)) }
+                }
+                if (server.marks.size > SHOWN) ListRow(if (showsAll) "Show less" else "Show all ${server.marks.size} tools", onClick = { showsAll = !showsAll })
+            }
+        }
+        item(key = "note") { GroupNote(listOfNotNull(ServerWords.MARKS.takeIf { server.marks.isNotEmpty() }, ServerWords.NO_TOOLS.takeIf { server.marks.isEmpty() }, ServerWords.ELSEWHERE.takeIf { web }).joinToString("\n\n")) }
+        item(key = "remove") { Box(Modifier.padding(top = T.Space.xl)) { AitvarasButton("Remove Server…", Modifier.fillMaxWidth(), ButtonKind.Destructive) { removing = true } } }
+    }
+    if (editing) Sheet("Change the address", { editing = false }) { EditAddress(session, server) { editing = false; if (it != null) open(it) } }
+    marking?.let { tool ->
+        Sheet(tool.tool, { marking = null }) {
+            OptionList(ToolMarkKind.entries.map { Option(it, ServerWords.mark(it), ServerWords.means(it)) }, tool.mark) {
+                marking = null
+                session.act { session.core.setMcpToolMark(server.id, tool.tool, it, tool.definition) }
+            }
+        }
+    }
+    if (removing) Ask(
+        "Remove ${server.name}?", { removing = false },
+        confirm = {
+            AitvarasButton("Remove", kind = ButtonKind.DestructiveConfirm) {
+                removing = false
+                session.act { session.core.deleteMcpServer(server.id) }
+                open(null)
+            }
+        },
+    ) { AskText("Agents can no longer use it on any of your devices.") }
+}
+
+/** [close] gets the server's id: a new one for another host, none after an error. */
+@Composable
+private fun EditAddress(session: Session, server: McpServerRow, close: (String?) -> Unit) {
+    var address by remember { mutableStateOf(TextFieldValue(server.target)) }
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    fun save() {
+        busy = true
+        problem = null
+        session.act {
+            try {
+                close(session.core.setMcpServerAddress(server.id, address.text.trim()))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                problem = error.words()
+            } finally {
+                busy = false
+            }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
+        AskText(ServerWords.addressNote(server.target, address.text.trim()))
+        WellField(address, "Address", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)) { address = it }
+        problem?.let { QuietLine(R.drawable.sym_error, it, wraps = true, tint = T.Color.State.failed()) }
+        AitvarasButton(
+            if (busy) "Saving…" else "Save", Modifier.fillMaxWidth(), ButtonKind.Primary,
+            enabled = !busy && address.text.isNotBlank() && address.text.trim() != server.target, onClick = ::save,
+        )
+    }
+}
+
+/** How many tools show before "Show all". */
+private const val SHOWN = 8
+
+internal object ServerWords {
+    const val MARKS = "Ask runs reads by itself. Auto also runs changes. Critical tools always ask, except in Full access."
+    const val NO_TOOLS = "This phone doesn't connect to servers, so it shows a tool once you set what it counts as on a computer."
+    const val ELSEWHERE = "Each device that runs chats connects to a server by itself. If one wants a sign-in or a key, open Settings, MCP servers on that device."
+
+    fun kind(server: McpServerRow) = listOfNotNull(if (server.kind == McpServerKind.HTTP) "Web address" else "Command", "not encrypted".takeIf { server.unencrypted }).joinToString()
+
+    fun places(server: McpServerRow): String {
+        val on = server.projects.filter { it.on }
+        return when {
+            on.isEmpty() -> "Off everywhere"
+            on.size == server.projects.size -> "On in all projects"
+            on.size == 1 -> "On in ${on[0].projectName}"
+            else -> "On in ${on.size} projects"
+        }
+    }
+
+    fun mark(kind: ToolMarkKind) = when (kind) {
+        ToolMarkKind.READ -> "Reads"
+        ToolMarkKind.CHANGE -> "Changes"
+        ToolMarkKind.CRITICAL -> "Critical"
+    }
+
+    fun means(kind: ToolMarkKind) = when (kind) {
+        ToolMarkKind.READ -> "Runs without asking"
+        ToolMarkKind.CHANGE -> "Asks in Ask, runs in Auto"
+        ToolMarkKind.CRITICAL -> "Asks, except in Full access"
+    }
+
+    fun addressNote(old: String, new: String) =
+        if (moves(old, new)) "This is another host. It doesn't get the key or sign-in of the old one: each device connects anew."
+        else "On the same host, its key stays. The name can't change: agents call its tools by it."
+
+    fun moves(old: String, new: String): Boolean {
+        val places = listOf(old, new).map { text -> runCatching { URI(text) }.getOrNull()?.takeIf { it.host != null }?.let { Triple(it.scheme?.lowercase(), it.host.lowercase(), it.port) } }
+        return places[0] != null && places[1] != null && places[0] != places[1]
     }
 }
 
@@ -124,10 +248,3 @@ internal fun AddServer(session: Session, close: () -> Unit) {
         )
     }
 }
-
-private fun kind(server: McpServerRow) = listOfNotNull(
-    if (server.kind == McpServerKind.HTTP) "URL" else "Command",
-    "not encrypted".takeIf { server.unencrypted },
-    "one device only".takeIf { server.runsLocallyOnly },
-    server.secretSettings.takeIf { it.isNotEmpty() }?.let { "secrets: ${it.joinToString(", ")}" },
-).joinToString(", ")

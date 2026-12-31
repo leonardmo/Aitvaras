@@ -258,12 +258,51 @@ public final class SettingsModel {
     }
 
     /// Adds a hosted server, on in one project or in all, and connects it.
-    func addServer(name: String, address: String, project: String?) async throws {
+    func addServer(name: String, address: String, project: String?) async throws -> String {
         let server = try await core.addMcpServer(input: McpServerInput(
             name: name, kind: .http, target: address, args: [], settings: [], runsLocallyOnly: false,
             allProjects: project == nil))
         if let project { try await core.setMcpServerOn(serverId: server, projectId: project, on: true) }
         connect(server)
+        return server
+    }
+
+    /// Its tools: those it listed when this Mac last connected, else those
+    /// the user marked. A mark set since then is in the row first.
+    func tools(of server: McpServerRow) -> [McpToolRow] {
+        guard case .connected(let listed) = connections[server.id] else { return server.marks }
+        let marks = Dictionary(server.marks.map { ($0.tool, $0) }, uniquingKeysWith: { _, last in last })
+        return listed.map { tool in
+            if let mark = marks[tool.tool], mark.definition == tool.definition { mark } else { tool }
+        }
+    }
+
+    /// For tests, whose servers don't answer.
+    func show(connected tools: [McpToolRow], to server: String) {
+        connections[server] = .connected(tools: tools)
+    }
+
+    func mark(_ tool: McpToolRow, as mark: ToolMarkKind, of server: McpServerRow) {
+        Task {
+            do {
+                try await core.setMcpToolMark(
+                    serverId: server.id, tool: tool.tool, mark: mark, definition: tool.definition)
+            } catch { report(error) }
+        }
+    }
+
+    /// Returns the server's ID: a new one for another host.
+    func changeAddress(of server: McpServerRow, to address: String) async throws -> String {
+        let id = try await core.setMcpServerAddress(serverId: server.id, address: address)
+        connections[server.id] = nil
+        serverProblems[server.id] = nil
+        connect(id)
+        return id
+    }
+
+    func replaceSecret(_ name: String, of server: McpServerRow, with value: String) async throws {
+        try await core.replaceMcpSecret(serverId: server.id, setting: name, value: value)
+        if server.kind == .http { connect(server.id) }
     }
 
     public func search(_ query: String) -> [SettingsSearchHit] {

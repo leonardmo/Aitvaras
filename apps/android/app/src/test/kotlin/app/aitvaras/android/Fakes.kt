@@ -5,6 +5,7 @@ import app.aitvaras.android.device.MicrophoneException
 import app.aitvaras.android.device.MicrophoneProblem
 import java.util.Collections
 import kotlinx.coroutines.CompletableDeferred
+import uniffi.aitvaras_viewmodels.ToolMarkKind
 import uniffi.aitvaras_ffi.ActivityClearListener
 import uniffi.aitvaras_ffi.AitvarasCore
 import uniffi.aitvaras_ffi.CardDeskInterface
@@ -195,6 +196,20 @@ internal class SilentCore : AitvarasCore(NoHandle) {
         serverProblem?.let { throw it }
         servers += input
         return input.name
+    }
+    val marked = mutableListOf<List<Any>>()
+    override suspend fun setMcpToolMark(serverId: String, tool: String, mark: ToolMarkKind, definition: String) {
+        marked += listOf(serverId, tool, mark, definition)
+    }
+    val readdressed = mutableListOf<Pair<String, String>>()
+    override suspend fun setMcpServerAddress(serverId: String, address: String): String {
+        serverProblem?.let { throw it }
+        readdressed += serverId to address
+        return "new"
+    }
+    val removed = mutableListOf<String>()
+    override suspend fun deleteMcpServer(serverId: String) {
+        removed += serverId
     }
     override suspend fun setMcpServerOn(serverId: String, projectId: String, on: Boolean) {
         switched += Triple(serverId, projectId, on)

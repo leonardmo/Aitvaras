@@ -28,6 +28,7 @@
     "McpSignIn.serverId": "A phone runs no chats, so it signs in to no server itself (mcp-servers.md, \"On a phone\")",
     "McpSignIn.status": "A phone runs no chats, so it signs in to no server itself (mcp-servers.md, \"On a phone\")",
     "McpSignIn.url": "A phone runs no chats, so it signs in to no server itself (mcp-servers.md, \"On a phone\")",
+    "McpToolRow.changed": "Only a device that connects to the server knows its tools now, and a phone connects to none (mcp-servers.md, \"On a phone\")",
     "MdSpan.file": "A link to a file on the device that runs the chat, which the phone can't open",
     "NetworkView": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
     "NewChatDefaultsView.elsewhere": "Set only on a device with agents of its own; the phone has none, so its default is the account as it was used (settings-and-proposals.md)",

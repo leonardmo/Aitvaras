@@ -508,8 +508,7 @@ async fn settings_has_the_same_limit() {
     });
     let server = server.await.unwrap();
     let connect = || s.core.connect_mcp_server(&server);
-    let connected = McpConnection::Connected { tools: 1000 };
-    assert_eq!(connect().await.unwrap(), connected);
+    assert_eq!(tools_in(connect().await.unwrap()), 1000);
     s.world.change(|b| b.more_tools = 1000);
     assert_eq!(
         connect().await.unwrap(),
@@ -1024,10 +1023,7 @@ async fn settings_connects_a_server_the_user_added() {
     come_back(&s.world.sign_in_on(&s.page().await)).await;
     s.sign_in(|sign_in| sign_in.status == McpSignInStatus::SignedIn)
         .await;
-    assert_eq!(
-        connect().await.unwrap(),
-        McpConnection::Connected { tools: 1 }
-    );
+    assert_eq!(tools_in(connect().await.unwrap()), 1);
 
     s.core.sign_out_of_mcp_server(&server).await.unwrap();
     s.world.change(|b| b.no_metadata = true);
@@ -1977,4 +1973,141 @@ async fn a_key_saved_before_another_one_failed_goes_too() {
         .await
         .unwrap();
     assert!(s.secrets.get(id, "X-A-Key").unwrap().is_empty());
+}
+
+/// How many tools a connection that worked found.
+fn tools_in(connection: McpConnection) -> usize {
+    match connection {
+        McpConnection::Connected { tools } => tools.len(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn web(name: &str, target: &str) -> McpServerInput {
+    McpServerInput {
+        name: name.into(),
+        kind: McpServerKind::Http,
+        target: target.into(),
+        args: vec![],
+        settings: vec![],
+        runs_locally_only: false,
+        all_projects: true,
+    }
+}
+
+/// A server's page: what is changed there is in the activity log, a new key
+/// takes the old one's place, and no key is shown or logged.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_servers_page_changes_it_and_keeps_its_key() {
+    let s = setup().await;
+    let id = s.core.add_mcp_server(web("tracker", UNREACHABLE)).await;
+    let id = id.unwrap();
+    let key = |id: &str| s.secrets.get(id.parse().unwrap(), "Authorization");
+    s.core
+        .set_mcp_server_key(&id, "first-key".into())
+        .await
+        .unwrap();
+    let same = s
+        .core
+        .set_mcp_server_address(&id, "https://127.0.0.1:9/v2".into())
+        .await
+        .unwrap();
+    assert_eq!(same, id);
+    assert_eq!(key(&id).unwrap().as_str(), "Bearer first-key");
+
+    let replace = |setting: &str, value: &str| {
+        let (setting, value) = (setting.to_owned(), value.to_owned());
+        let (core, id) = (s.core.clone(), id.clone());
+        async move { core.replace_mcp_secret(&id, &setting, value).await }
+    };
+    replace("Authorization", "second-key").await.unwrap();
+    assert_eq!(key(&id).unwrap().as_str(), "Bearer second-key");
+    assert!(replace("Authorization", " ").await.is_err());
+    assert!(replace("X-Other", "third-key").await.is_err());
+    assert_eq!(key(&id).unwrap().as_str(), "Bearer second-key");
+
+    // Attack: the key never follows the server to another host.
+    let other = s
+        .core
+        .set_mcp_server_address(&id, "https://127.0.0.2:9/mcp".into())
+        .await
+        .unwrap();
+    assert_ne!(other, id);
+    assert!(key(&other).is_none());
+    until(s.core.store(), "the old key is gone", || {
+        key(&id).is_none_or(|key| key.is_empty())
+    })
+    .await;
+    assert_eq!(
+        s.core.connect_mcp_server(&other).await.unwrap(),
+        McpConnection::NeedsKey { problem: None }
+    );
+    let log = s.log();
+    assert_eq!(
+        log.iter().filter(|tool| *tool == "mcp.set_address").count(),
+        2
+    );
+    assert!(log.iter().any(|tool| tool == "mcp.set_key"));
+    for key in ["first-key", "second-key", "third-key"] {
+        assert!(!s.on_disk(key) && !s.logged().contains(key), "{key}");
+    }
+}
+
+/// Attack: the token of a browser sign-in stays with the host it is for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_never_follows_a_server_to_another_host() {
+    let s = setup().await;
+    let id = s.core.add_mcp_server(web("tracker", &s.world.url())).await;
+    let id = id.unwrap();
+    s.core.connect_mcp_server(&id).await.unwrap();
+    come_back(&s.world.sign_in_on(&s.page().await)).await;
+    s.sign_in(|sign_in| sign_in.status == McpSignInStatus::SignedIn)
+        .await;
+    let elsewhere = World::start().await;
+    elsewhere.change(|b| b.valid = vec![String::new()]);
+    let other = s
+        .core
+        .set_mcp_server_address(&id, elsewhere.url())
+        .await
+        .unwrap();
+    let connected = s.core.connect_mcp_server(&other).await.unwrap();
+    assert!(matches!(connected, McpConnection::Connected { .. }));
+    let seen = elsewhere.mcp.all();
+    assert!(!seen.is_empty());
+    assert!(seen.iter().all(|request| request.bearer().is_none()));
+}
+
+/// The page shows what applies to a call. The user's mark counts for the
+/// tool they saw, and critical also for a later version of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tools_mark_is_for_the_version_the_user_saw() {
+    let s = setup().await;
+    s.world.change(|b| b.valid = vec![String::new()]);
+    let id = s.core.add_mcp_server(web("tracker", &s.world.url())).await;
+    let id = id.unwrap();
+    let tool = async || {
+        let connected = s.core.connect_mcp_server(&id).await.unwrap();
+        let McpConnection::Connected { mut tools } = connected else {
+            panic!("{connected:?}");
+        };
+        tools.remove(0)
+    };
+    let before = tool().await;
+    assert!(!before.changed);
+    let mark = |mark, definition: &str| {
+        s.core
+            .set_mcp_tool_mark(&id, &before.tool, mark, definition.to_owned())
+    };
+    mark(ToolMarkKind::Read, &before.definition).await.unwrap();
+    let now = tool().await;
+    assert_eq!((now.mark, now.changed), (ToolMarkKind::Read, false));
+    // The server changed the tool since.
+    mark(ToolMarkKind::Read, "older").await.unwrap();
+    let now = tool().await;
+    assert_ne!(now.mark, ToolMarkKind::Read);
+    assert!(now.changed);
+    mark(ToolMarkKind::Critical, "older").await.unwrap();
+    let now = tool().await;
+    assert_eq!((now.mark, now.changed), (ToolMarkKind::Critical, true));
+    assert_eq!(s.log().iter().filter(|t| *t == "mcp.set_mark").count(), 3);
 }

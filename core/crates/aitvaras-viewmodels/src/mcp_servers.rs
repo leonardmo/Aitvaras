@@ -3,10 +3,11 @@
 //! marks. Secret values never reach this screen; it only says which
 //! settings are secret.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use aitvaras_model::{McpServerDefinition, McpTransport, Risk, SettingValue};
+use aitvaras_model::{McpServerDefinition, McpTransport, Risk, SettingValue, StoredMark};
+use aitvaras_policy::marks::current_mark;
 use aitvaras_store::mcp::{self, McpServerRecord};
 use aitvaras_store::{Change, Store, StoreError, ops};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,16 @@ pub enum ToolMarkKind {
     Critical,
 }
 
+impl From<ToolMarkKind> for Risk {
+    fn from(mark: ToolMarkKind) -> Self {
+        match mark {
+            ToolMarkKind::Read => Risk::Read,
+            ToolMarkKind::Change => Risk::ReversibleWrite,
+            ToolMarkKind::Critical => Risk::Confirmable,
+        }
+    }
+}
+
 impl From<Risk> for ToolMarkKind {
     fn from(risk: Risk) -> Self {
         match risk {
@@ -53,6 +64,50 @@ impl From<Risk> for ToolMarkKind {
 pub struct ToolMarkView {
     pub tool: String,
     pub mark: ToolMarkKind,
+}
+
+/// One tool on a server's page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct McpToolRow {
+    pub tool: String,
+    /// What applies now.
+    pub mark: ToolMarkKind,
+    /// The server changed the tool since the user marked it.
+    pub changed: bool,
+    /// Which version of the tool this is. A new mark counts for it only.
+    pub definition: String,
+}
+
+/// The tools a server just listed, sorted by name, with what applies to
+/// each: the same as for a call (`Gateway`).
+pub(crate) fn listed_tools(
+    server: &McpServerRecord,
+    listed: Vec<(String, StoredMark)>,
+    marks: &BTreeMap<String, StoredMark>,
+) -> Vec<McpToolRow> {
+    let mut rows: Vec<_> = listed
+        .into_iter()
+        .map(|(tool, starting)| {
+            let stored = marks.get(&tool);
+            let hash = starting.definition_hash;
+            let known = stored.is_some_and(|mark| mark.definition_hash == hash);
+            let mark = if server.reviewed_definition && !known {
+                Risk::Confirmable
+            } else {
+                current_mark(starting.risk, &hash, stored)
+            };
+            McpToolRow {
+                mark: mark.into(),
+                changed: stored.is_some() && !known,
+                definition: hash.0,
+                tool,
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| a.tool.cmp(&b.tool));
+    rows
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,16 +139,16 @@ pub struct McpServerRow {
     /// Names of the settings (environment variables or headers) kept in
     /// the secret store.
     pub secret_settings: Vec<String>,
-    /// The user's marks, by tool name. Tools without a mark use the one
-    /// their annotations give.
-    pub marks: Vec<ToolMarkView>,
+    /// The tools the user marked, by name. Those without a mark use the one
+    /// their annotations give; only a device that connects knows them.
+    pub marks: Vec<McpToolRow>,
 }
 
 impl McpServerRow {
     fn new(
         server: &McpServerRecord,
         projects: Vec<McpProjectSwitch>,
-        marks: Vec<ToolMarkView>,
+        marks: Vec<McpToolRow>,
     ) -> Self {
         let definition = &server.definition;
         let (kind, target, settings) = match &definition.transport {
@@ -234,9 +289,11 @@ pub(crate) fn load(store: &Store) -> Result<Vec<McpServerRow>, StoreError> {
                 .collect();
             let marks = mcp::tool_marks(conn, server.id)?
                 .into_iter()
-                .map(|(tool, mark)| ToolMarkView {
+                .map(|(tool, mark)| McpToolRow {
                     tool,
                     mark: mark.risk.into(),
+                    changed: false,
+                    definition: mark.definition_hash.0,
                 })
                 .collect();
             rows.push(McpServerRow::new(&server, switches, marks));

@@ -116,16 +116,16 @@ const settingsPages = {
     ${group('New chats start with', row('Model', 'A project you’ve used before starts with its last choice', popup('Claude, Opus, Medium')), row('Mode', '', popup('Auto')))}
     ${group('While a chat runs', row('Full access ends after', 'Then the chat goes back to its earlier mode', popup('60 minutes')), row('Continue when a usage limit resets', 'Once, for a chat the limit stopped', sw(true)))}`,
   mcp: () => `<h3>MCP servers</h3><p class="s-sub">Set a server up once; every agent on every device can use it.</p>
-    ${group('', row('Calendar', 'Runs on each device, all projects', sw(true) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('calendar') }),
-      row('Issue tracker', 'mcp.example.com, 2 projects', sw(true) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('globe') }),
-      row('Photo library', 'Home server only, unencrypted, home network', sw(false) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('image') }))}
+    ${group('', row('Issue tracker', 'https://mcp.example.com/mcp<br>On in 2 projects', `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('globe') }),
+      row('Calendar', 'calendar-mcp --read-only<br>On in all projects', `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('calendar') }),
+      row('Photo library', 'http://192.0.2.20/mcp<br>Off everywhere', `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('image') }))}
     <div class="row"><button class="btn secondary sm" data-ui="page:mcp-add">Add server…</button><span class="label">or ask an agent to set one up</span></div>`,
-  'mcp-one': () => `<button class="btn plain sm s-back" data-ui="page:mcp">${ic('chevronLeft', 14)}MCP servers</button><h3>Calendar</h3>
-    ${group('', row('Command', '<code>calendar-mcp --read-only</code>', btn('Edit…')), row('Secrets', 'CALENDAR_TOKEN is set on this device', btn('Replace…')), row('Runs only on this device’s data', 'Stays on when Aitvaras is set to local only', sw(true)))}
-    ${group('Projects', row('All projects', '', sw(false)), row('Garden planner', '', sw(true)), row('Website', '', sw(false)))}
-    ${group('Tools', row('list_events', '', popup('Reads')), row('add_event', '', popup('Changes')), row('delete_event', '', popup('Critical')))}
-    <p class="label">Ask runs reads alone. Auto also runs changes. Critical tools always ask, except in Full access.</p>
-    ${btn('Remove server…', 'destructive')}`,
+  'mcp-one': () => `<button class="btn plain sm s-back" data-ui="page:mcp">${ic('chevronLeft', 14)}MCP servers</button><h3>Issue tracker</h3>
+    ${group('Server', row('https://mcp.example.com/mcp', 'Web address', btn('Edit…')), row('Authorization', 'Each device keeps its own, and never shows it', btn('Replace…')), row('On this Mac', 'Connected, 3 tools', btn('Check Again')))}
+    ${group('Projects', row('Garden planner', '', sw(true)), row('Website', '', sw(false)))}
+    ${group('Tools', row('close_issue', '', popup('Critical')), row('create_issue', 'The server changed it since you set this', popup('Changes')), row('find_issues', '', popup('Reads')))}
+    <p class="label">Ask runs reads by itself. Auto also runs changes. Critical tools always ask, except in Full access.</p>
+    ${btn('Remove Server…', 'destructive')}`,
   'mcp-add': () => `<h3>MCP servers</h3>${sheet('Add a server', `<div class="s-form"><span>Name</span>${field('Issue tracker')}<span>Kind</span>${seg(['Web address', 'Command'], 0)}<span>Address</span>${field('https://mcp.example.com')}<span>Header</span><span class="row" style="gap:6px;flex-wrap:nowrap">${field('Authorization')}${field('•••••••••••')}</span><span>Projects</span>${popup('All projects')}</div><div class="label" style="margin-top:8px">Secret values go to the Keychain. Agents never see them.</div>`, btn('Cancel', 'secondary', { size: '' }).replace('<button', '<button data-ui="page:mcp"') + btn('Add Server', 'primary', { size: '' }), { width: 440 })}`,
   permissions: () => `<h3>Permissions</h3><p class="s-sub">What you allowed for good. Removing one means you’re asked again.</p>
     ${group('Website', row('Claude Code: Bash', 'Allowed 3 days ago', btn('Remove', 'plain')), row('Issue tracker: create_issue', 'Allowed 2 weeks ago', btn('Remove', 'plain')))}
@@ -277,7 +277,7 @@ const inventory = [
   ['Settings', [
     ['Settings: chats, permissions, appearance, search', N, 'settings', '#232'],
     ['Devices: this Mac, a server, an offline phone, pairing, unpair', N, 'settings', 'in the app, moves here'],
-    ['MCP servers: list, one server, add', N, 'settings', 'core only'],
+    ['MCP servers: list, one server, add', N, 'settings', 'in the app'],
     ['Signing in an agent', N, 'signin', 'in the app'],
   ]],
 ];

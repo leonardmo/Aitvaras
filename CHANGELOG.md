@@ -16,6 +16,9 @@ Notable changes per release. The format follows
   opens the chat.
 - **Search on the Mac** finds chats by their title and shows the text around a match.
 - A project can be renamed from its menu on the Mac.
+- **A page for each MCP server** in Settings, on the Mac and the phone: change its
+  address and keep its key, replace a key (on the Mac), and set each tool to Reads, Changes or
+  Critical. A server that moves to another host never gets the old key or sign-in.
 
 ### Changed
 
@@ -24,6 +27,7 @@ Notable changes per release. The format follows
 - An answered plan is one line; Show opens its text.
 - Devices in the Mac's Settings show their state and how many chats run.
 - The dialog that deletes a memory for good says which one.
+- A tool you marked Critical stays Critical when its server changes it.
 
 ## [0.3.1] - 2026-12-31
 

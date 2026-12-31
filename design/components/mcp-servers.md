@@ -3,13 +3,42 @@
 Catalog: section "Settings", pages MCP servers and Add server. In
 Settings under "All devices", since a server is set up once for all of them.
 
-- **List:** icon tile, name, where it runs and for which projects in secondary
-  text ("unencrypted, home network" where that is so), an on/off switch, and a
-  chevron to its page. Add server… below.
-- **One server** (the only step deeper in Settings): command or address with
-  Edit…; secrets by name, never their value, with Replace…; a switch for
-  servers that only use this device's data, so they stay on in local only; the
-  projects; and each tool as Reads, Changes or Critical. Remove server… last.
+- **List:** one row per server with its name, its address or command, and where it
+  is on in secondary text ("On in all projects", "On in Website", "On in 2
+  projects", "Off everywhere"), and a chevron to its page. Add server… stands
+  beside the title on the Mac and below the list on the phone. The row has no
+  switch: a server is on or off in each project, and its page has those.
+- **One server** (the only step deeper in Settings), from top to bottom:
+  - **Its address** with Edit…, "not encrypted" where that is so. A command has
+    no Edit…: a changed one comes through an agent's proposal, whose card shows
+    exactly what will run. The name can't change, because agents call its tools by
+    it and every mark and Always allow hangs on that.
+  - **A new address on the same host** keeps the server, its key, projects and
+    marks, on every device. A browser sign-in is for one address, so another path
+    can ask for it again.
+  - **Another host** (or port, or without encryption) is a new server under the
+    old name: on in the same projects, and what was Critical stays Critical. One
+    from an agent's proposal still counts each tool nobody marked as Critical. No device
+    sends it the old key or sign-in; each connects anew. The sheet says so
+    while the address is typed. A server that only one device has can't change
+    hosts: remove it and add the new one.
+  - **Secrets by name**, never their value, each with Replace…. The new value goes
+    to that device's secret store; the other devices keep theirs.
+  - **This device's connection**, with the steps of the connect card.
+  - **The projects**, each with its switch.
+  - **Each tool** as Reads, Changes or Critical, up to eight, then "Show all 312
+    tools". It shows what applies to a call now. Unlike on a card, where a tool nobody
+    has used yet can only be made stricter, the user may also choose a looser one
+    here. A mark is for the tool as it was then: if the server changes it, the row
+    says "The server changed it since you set this", a Read asks like a Change until it is
+    set again (like Critical on a server that came through an agent's proposal), and
+    Critical stays Critical. One line below says what the modes do
+    with the three.
+  - **Remove server…** last, with a question.
+  - What is changed here is in the activity log, without any value.
+  - A switch for servers that only use this device's data, which stay on in local
+    only, comes with the local-only switch itself (#516). Until then it would do
+    nothing, so no app shows it.
 - **Add:** a sheet with name, web address and project. Connect tries it; a
   sign-in, a key or a problem then shows in the server's own group, with the
   steps of the chat's card. A server that runs as a command comes through an
@@ -54,7 +83,11 @@ Settings under "All devices", since a server is set up once for all of them.
     symbol, and Try Again.
 - **On a phone** Settings adds, switches and removes servers, but doesn't connect to
   them: a phone runs no chats, so a sign-in or key there would serve nothing. The page
-  says that each device that runs chats connects by itself, and where to sign in.
+  says that each device that runs chats connects by itself, and where to sign in. A server's
+  page there names its secrets without Replace…, for the same reason, and lists the
+  tools somebody marked, on any device: only a device that connects knows the others.
+- **The Linux server** has no pages. What is changed on another device's page applies
+  there too, except for a new key: that is entered on the card in one of its chats.
 - **A project's own list** (`ListedServersCard`): the names, where they come from,
   Not Now and Review. Review puts one card per server in the chat.
 - Agents add servers through a proposal card (`transcript-and-cards.md`).

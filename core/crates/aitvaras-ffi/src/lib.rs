@@ -1807,6 +1807,43 @@ impl AitvarasCore {
             .await
     }
 
+    /// Returns the server's ID: a new one for another host.
+    pub async fn set_mcp_server_address(
+        &self,
+        server_id: String,
+        address: String,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_mcp_server_address(&server_id, address).await })
+            .await
+    }
+
+    pub async fn replace_mcp_secret(
+        &self,
+        server_id: String,
+        setting: String,
+        value: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.replace_mcp_secret(&server_id, &setting, value).await })
+            .await
+    }
+
+    pub async fn set_mcp_tool_mark(
+        &self,
+        server_id: String,
+        tool: String,
+        mark: aitvaras_viewmodels::ToolMarkKind,
+        definition: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.set_mcp_tool_mark(&server_id, &tool, mark, definition)
+                .await
+        })
+        .await
+    }
+
     pub async fn set_mcp_server_key(
         &self,
         server_id: String,
