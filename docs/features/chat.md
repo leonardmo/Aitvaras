@@ -895,7 +895,7 @@ that of the project used last.
 
 An agent often ends with a command the user should run: with `sudo`, with a
 password, or with their own login. Run does that without opening a terminal
-(D39, #692). How it looks: [terminal-panel.md](../../design/components/terminal-panel.md).
+(D39, D43). How it looks: [terminal-panel.md](../../design/components/terminal-panel.md).
 
 **Which commands have the button.** A code block marked `bash`, `sh`, `zsh`,
 `shell` or `fish` in a finished answer of the chat's agent. Not:
@@ -947,8 +947,27 @@ without control codes, and an `@` in it brings no file. In a restricted chat it 
 local models like everything else there. The Auto reviewer (D33) doesn't get
 it as the user's words: it only learns that output was sent.
 
-**Built for** chats on the Mac in the Mac app. Android, and chats on another
-device, follow in #692.
+**A chat on another device** (D43). The device that has the chat does all of the
+above; the Mac or the phone in the user's hand only shows it.
+
+- The device looks up again, for each click, key, Stop and Send, whether the other
+  one may use it (D35) and has a screen.
+- Every such device gets the same list of commands. A terminal that opens gets
+  about the last 1 MB of the output, always with its end, then what is new, at most
+  twenty times a second and never more than the connection takes. The terminal used
+  last decides how wide the lines are. A paste is at most 256 KB there.
+- Without a connection the terminal says so. The command goes on; what is typed is
+  dropped; Stop waits. If Aitvaras on this device quits before Stop arrived, the
+  command goes on and still shows with Stop.
+- An answer to a click can get lost. The same command pressed again within an hour
+  is then the same click, so it opens the command that runs instead of starting
+  it twice. When the command turns up in the list first, the terminal shows it.
+- If Aitvaras on the other device quits, that ends its commands. The terminal of
+  one that ran then says that its end is unknown: it may also have finished and
+  been closed on another device meanwhile.
+- On a server installed before this, `sudo` in a command says that "no new
+  privileges" is set, until the service has its new unit file
+  ([deploy/README.md](../../deploy/README.md)).
 
 ## Compaction and context
 

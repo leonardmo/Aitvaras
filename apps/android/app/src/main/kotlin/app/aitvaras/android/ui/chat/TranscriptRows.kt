@@ -50,6 +50,7 @@ import app.aitvaras.android.session.Explain
 import app.aitvaras.android.session.Explained
 import app.aitvaras.android.session.Explaining
 import app.aitvaras.android.session.PanelMemory
+import app.aitvaras.android.session.RunOffer
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.DotState
 import app.aitvaras.android.ui.StateDot
@@ -106,6 +107,9 @@ interface RowActions {
     fun explainCard(card: String): Explain? = null
     fun explainRow(seq: ULong): Explain? = null
 
+    /** What runs a command the agent suggests in row [seq] (D43); none in a copy. */
+    fun offer(seq: ULong, command: String): RunOffer? = null
+
     /** How the chat's running turn shows its panel. */
     val panels: PanelMemory
 }
@@ -118,7 +122,7 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
         is TranscriptItem.User -> UserBubble(seq, item, actions)
         is TranscriptItem.Handed -> Handed(HandedWords(item), found, actions)
         is TranscriptItem.Assistant -> SelectionContainer {
-            MarkdownView(item.answer.blocks, if (item.commentary) T.Color.Text.secondary() else T.Color.Text.primary())
+            MarkdownView(item.answer.blocks, if (item.commentary) T.Color.Text.secondary() else T.Color.Text.primary()) { actions.offer(seq, it) }
         }
         is TranscriptItem.Tool -> {
             val (proposal, memory) = item.proposal to item.memory

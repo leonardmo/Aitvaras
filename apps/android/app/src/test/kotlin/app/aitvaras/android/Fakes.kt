@@ -22,6 +22,12 @@ import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatDraft
 import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatsListener
+import uniffi.aitvaras_viewmodels.CommandStart
+import uniffi.aitvaras_viewmodels.CommandStop
+import uniffi.aitvaras_viewmodels.CommandsListener
+import uniffi.aitvaras_viewmodels.RunCommand
+import uniffi.aitvaras_viewmodels.TerminalInput
+import uniffi.aitvaras_viewmodels.TerminalListener
 import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceListener
 import uniffi.aitvaras_viewmodels.DevicesListener
@@ -160,6 +166,27 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     override fun subscribeDevice(listener: DeviceListener) = SilentSubscription().also { details = listener }
     override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription().also { projects = listener }
     override fun subscribeSettings(listener: SettingsListener) = SilentSubscription()
+
+    /** The commands there: each click, and what the device answers. */
+    val clicks = mutableListOf<RunCommand>()
+    var answer: (RunCommand) -> CommandStart = { CommandStart.Runs("r1") }
+    var commands: CommandsListener? = null
+    var terminal: TerminalListener? = null
+    val typed = mutableListOf<TerminalInput>()
+    val sizes = mutableListOf<Pair<Int, Int>>()
+    val stopped = mutableListOf<String>()
+    var stop = CommandStop.ASKED
+    val forgotten = mutableListOf<String>()
+    val outputs = mutableListOf<String>()
+    override suspend fun runCommand(click: RunCommand) = answer(click).also { clicks += click }
+    override fun subscribeCommands(listener: CommandsListener) = SilentSubscription().also { commands = listener }
+    override fun subscribeCommandOutput(runId: String, listener: TerminalListener) = SilentSubscription().also { terminal = listener }
+    val typedInto = mutableListOf<String>()
+    override fun typeIntoCommand(runId: String, input: TerminalInput) { typed += input; typedInto += runId }
+    override fun resizeCommand(runId: String, columns: UShort, rows: UShort) { sizes += columns.toInt() to rows.toInt() }
+    override suspend fun stopCommand(runId: String) = stop.also { stopped += runId }
+    override fun forgetCommand(runId: String) { forgotten += runId }
+    override suspend fun sendCommandOutput(runId: String) { outputs += runId }
 }
 
 /** A core with nothing in it, whose devices the test names. */

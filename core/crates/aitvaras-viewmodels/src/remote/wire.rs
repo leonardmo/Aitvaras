@@ -527,6 +527,10 @@ pub enum ScreenSpec {
     Transcript {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         conversations: bool,
+        /// The viewer can run suggested commands there (D43), so it gets
+        /// the button. An older one would run them on itself.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        commands: bool,
         /// Whether the app knows messages the user didn't type
         /// (`TranscriptItem::Handed`); an older one gets them as text.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -543,6 +547,12 @@ pub enum ScreenSpec {
     Waiting,
     /// The device's own settings (#232); the others reach it by sync.
     Settings,
+    /// The commands the user runs there (D43).
+    Commands,
+    /// One command's output.
+    CommandOutput {
+        run: String,
+    },
 }
 
 /// The user's answer in the dialog that asks before a chat is deleted (D46).
@@ -562,6 +572,10 @@ pub struct Confirmed {
     rename_all_fields = "camelCase"
 )]
 pub enum Action {
+    /// The user runs a suggested command there (D43).
+    Command {
+        action: super::commands::CommandAction,
+    },
     /// Stops the chat and all of its subchats (#595).
     StopAll {
         chat: String,
@@ -1012,6 +1026,10 @@ pub enum Reply {
         text: Option<String>,
     },
     Done,
+    /// The answer to a click on Run (D43).
+    Command {
+        start: crate::CommandStart,
+    },
     /// [`Action::StopAll`]: the devices it couldn't reach.
     Stopped {
         unreachable: Vec<String>,

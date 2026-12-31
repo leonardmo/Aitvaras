@@ -401,7 +401,10 @@ impl AitvarasCore {
         called(|| self.core.resize_command(&run_id, columns, rows))
     }
 
-    pub async fn stop_command(&self, run_id: String) -> Result<(), CoreError> {
+    pub async fn stop_command(
+        &self,
+        run_id: String,
+    ) -> Result<aitvaras_viewmodels::CommandStop, CoreError> {
         let core = self.core.clone();
         self.run(async move { core.stop_command(&run_id).await })
             .await
@@ -2635,6 +2638,72 @@ impl RemoteCore {
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.approve(&card_id, for_project).await })
+            .await
+    }
+
+    /// Runs a command an agent suggested in a chat there, on that device,
+    /// after the user's click (D43).
+    pub async fn run_command(
+        &self,
+        click: aitvaras_viewmodels::RunCommand,
+    ) -> Result<aitvaras_viewmodels::CommandStart, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.run_command(click).await }).await
+    }
+
+    /// The commands the user runs on that device.
+    pub fn subscribe_commands(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::CommandsListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || self.remote.subscribe_commands(listener))
+    }
+
+    /// One command's output, at least its end.
+    pub fn subscribe_command_output(
+        &self,
+        run_id: String,
+        listener: Arc<dyn aitvaras_viewmodels::TerminalListener>,
+    ) -> Result<Arc<ScreenSubscription>, CoreError> {
+        let _guard = self.runtime.enter();
+        let subscription = called(|| self.remote.subscribe_command_output(&run_id, listener))?;
+        Ok(ScreenSubscription::start(&self.runtime, || subscription))
+    }
+
+    /// Types into a command there, in the order of the calls. An error is
+    /// about what was typed before, too: it may not have arrived.
+    pub fn type_into_command(
+        &self,
+        run_id: String,
+        input: aitvaras_viewmodels::TerminalInput,
+    ) -> Result<(), CoreError> {
+        called(|| self.remote.type_into_command(&run_id, input))
+    }
+
+    /// The terminal's new size in characters.
+    pub fn resize_command(&self, run_id: String, columns: u16, rows: u16) -> Result<(), CoreError> {
+        called(|| self.remote.resize_command(&run_id, columns, rows))
+    }
+
+    /// Also when that device can't be reached: then it gets the Stop later.
+    pub async fn stop_command(
+        &self,
+        run_id: String,
+    ) -> Result<aitvaras_viewmodels::CommandStop, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.stop_command(&run_id).await }).await
+    }
+
+    /// Forgets a command that ended: its panel closed.
+    pub fn forget_command(&self, run_id: String) -> Result<(), CoreError> {
+        called(|| self.remote.forget_command(&run_id))
+    }
+
+    /// Sends a command's output to its chat there. Only the user's click
+    /// does.
+    pub async fn send_command_output(&self, run_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.send_command_output(&run_id).await })
             .await
     }
 

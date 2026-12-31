@@ -212,6 +212,19 @@ class Session(
 
     fun copy(chat: String): MirroredChat? = copies.rows.firstOrNull { it.chat.id == chat }
 
+    /** The commands of the device that has a chat, also for a copy of it. */
+    fun commandsOf(device: String): Commands? = devices.firstOrNull { it.id == device }?.commands
+
+    val OpenChat.commands: Commands? get() = device?.commands ?: copy(id)?.let { commandsOf(it.owner) }
+
+    /** The terminal of the open chat, while one shows. A copy starts none, but keeps what its device ran when it went away. */
+    val terminal: Triple<Commands, String, CommandPanel>?
+        get() {
+            val chat = chat ?: return null
+            val commands = chat.commands ?: return null
+            return commands.panels[chat.id]?.let { Triple(commands, chat.id, it) }
+        }
+
     /** Every chat this phone can show, newest first. */
     val allChats: List<ChatOnDevice>
         get() = mergedChats(devices.map { DeviceChats(it.id, it.row.name, it.chats.rows, it.reach, it.awayWords) }, copies.rows)
@@ -587,7 +600,7 @@ class Session(
             known[row.id]?.also { it.row = row }
                 ?: runCatching { PairedDevice(core.device(row.id), row, main, { before, now ->
                     if (before == null) notifier.withdrawEndedAsks(row.id, now) else for (asker in before - now) notifier.withdrawAsk(row.id, asker)
-                }, ::tell) }
+                }, { lastError = it.words() }, ::tell) }
                     .onFailure { lastError = (it as? Exception)?.words() }
                     .getOrNull()
         }
@@ -715,10 +728,20 @@ data class AccessRequest(val device: PairedDevice, val row: AccessRow, val asked
 class PairedDevice(
     val core: RemoteCore, row: DeviceRow, private val main: CoroutineScope,
     /** Who asked before, null for the device's first page, and who asks now. */
-    private val asksChanged: (Set<String>?, Set<String>) -> Unit = { _, _ -> }, private val tell: (PairedDevice, ChatNews) -> Unit,
+    private val asksChanged: (Set<String>?, Set<String>) -> Unit = { _, _ -> }, private val report: (Exception) -> Unit = {},
+    private val tell: (PairedDevice, ChatNews) -> Unit,
 ) {
-    var row by mutableStateOf(row)
+    private var shownRow by mutableStateOf(row)
+    var row: DeviceRow
+        get() = shownRow
+        set(new) {
+            shownRow = new
+            commands.follow(new.name, reach)
+        }
     val id get() = row.id
+
+    /** What the user runs there from its chats (D43). */
+    val commands = Commands(core, main, row.name) { report(it) }
     val chats = KeyedList<ChatSummary>()
     val approvals = KeyedList<ApprovalCardView>()
     val settings = KeyedList<SettingRow>()
@@ -785,6 +808,7 @@ class PairedDevice(
                 main.launch {
                     val before = details?.let { asks.map { it.first.device }.toSet() }
                     for (patch in patches) if (patch is DevicePatch.Reset) details = patch.details
+                    commands.follow(row.name, reach)
                     // Answered, here or on another device, or it ended.
                     val now = asks.map { it.first.device }.toSet()
                     if (details != null && before != now) asksChanged(before, now)
@@ -818,7 +842,12 @@ class PairedDevice(
         }),
     )
 
+    init {
+        commands.follow(row.name, reach)
+    }
+
     suspend fun close() {
+        commands.close()
         for (subscription in subscriptions) subscription.end()
     }
 }

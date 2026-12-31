@@ -12,6 +12,12 @@ Notable changes per release. The format follows
 - **Choose the account a subchat runs on:** the start card has a row for each of your
   accounts and names the one it will use. Agents see each account by your name for it,
   with its own limits, and can propose one.
+- **Run suggested commands on another device:** the Run button now also works in a
+  chat on another Mac or on a server, from the Mac and from the phone. The command
+  runs on the device that has the chat, with your rights there and only after your
+  click, and the phone has the terminal too. If the connection is lost, the command
+  goes on and Stop still reaches it. Servers that are already installed need the new
+  service file for `sudo` in such a command (`deploy/README.md`).
 
 ### Fixed
 

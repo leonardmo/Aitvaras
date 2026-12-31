@@ -3,6 +3,41 @@ import AppKit
 import XCTest
 @testable import AitvarasMacUI
 
+/// Answers like Claude Code, signed in, and says back what the user wrote. So
+/// a chat gets the command a test wants, without anyone's login.
+private let echoingClaude = #"""
+    #!/usr/bin/perl
+    use strict; use warnings; use JSON::PP; $| = 1;
+    my $first = join " ", grep { defined } @ARGV[0, 1];
+    if ($first eq "--version") { print "2.1.400 (Claude Code)\n"; exit 0 }
+    if ($first eq "auth status") { print "{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}\n"; exit 0 }
+    exit 2 unless grep { $_ eq "stream-json" } @ARGV;
+    my ($json, $n, $session) = (JSON::PP->new->utf8, 0, "00000000-0000-4000-8000-000000000002");
+    sub out { print $json->encode({ session_id => $session, @_ }), "\n" }
+    # It ends when its stdin closes, or by itself.
+    alarm 600;
+    while (my $line = <STDIN>) {
+        my $in = eval { $json->decode($line) } or next;
+        if ($in->{type} eq "control_request") {
+            my $kind = $in->{request}{subtype};
+            my $answer = $kind eq "mcp_status" ? { mcpServers => [] } : {};
+            out(type => "control_response", response => { subtype => "success", request_id => $in->{request_id}, response => $answer });
+        } elsif ($in->{type} eq "user") {
+            my $said = $in->{message}{content};
+            $said = join "\n", map { $_->{text} // "" } @$said if ref $said;
+            $n++;
+            out(type => "system", subtype => "init", apiKeySource => "none", tools => [], skills => [], slash_commands => [],
+                mcp_servers => [], model => "claude-haiku-5-5", claude_code_version => "2.1.400");
+            out(%$in, isReplay => JSON::PP::true, parent_tool_use_id => undef);
+            out(type => "assistant", parent_tool_use_id => undef, uuid => "00000000-0000-4000-8000-1$n",
+                message => { id => "msg_$n", role => "assistant", type => "message", model => "claude-haiku-5-5",
+                    content => [{ type => "text", text => $said }], usage => { input_tokens => 1, output_tokens => 1 } });
+            out(type => "result", subtype => "success", is_error => JSON::PP::false, num_turns => 1, result => $said,
+                stop_reason => "end_turn", duration_ms => 1, usage => { input_tokens => 1, output_tokens => 1 });
+        }
+    }
+    """#
+
 /// The app's session against a real `aitvarasd` process: pairing by link,
 /// the server's screens, its folder picker, and a restart. Opt-in, because
 /// it needs the server binary: `AITVARASD_BIN=core/target/debug/aitvarasd`.
@@ -28,16 +63,29 @@ final class ServerPairingTests: XCTestCase {
             try FileManager.default.createDirectory(
                 at: directory.appendingPathComponent(sub), withIntermediateDirectories: true)
         }
-        let log = directory.appendingPathComponent("server.log")
-        FileManager.default.createFile(atPath: log.path, contents: nil)
+        // An agent that needs no login, for the tests that have an answer.
+        let bin = directory.appendingPathComponent("home/bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let claude = bin.appendingPathComponent("claude")
+        try Data(echoingClaude.utf8).write(to: claude)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        FileManager.default.createFile(
+            atPath: directory.appendingPathComponent("server.log").path, contents: nil)
+        try startServer()
+    }
+
+    private func startServer() throws {
+        let home = directory.appendingPathComponent("home").path
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
         var environment = ProcessInfo.processInfo.environment
-        environment["HOME"] = directory.appendingPathComponent("home").path
+        environment["HOME"] = home
+        environment["PATH"] = "\(home)/bin:/usr/bin:/bin"
         environment["AITVARASD_STATE_DIR"] = directory.appendingPathComponent("state").path
         environment["NO_COLOR"] = "1"
         process.environment = environment
-        let handle = try FileHandle(forWritingTo: log)
+        let handle = try FileHandle(forWritingTo: directory.appendingPathComponent("server.log"))
+        try handle.seekToEnd()
         process.standardOutput = handle
         process.standardError = handle
         try process.run()
@@ -189,6 +237,70 @@ final class ServerPairingTests: XCTestCase {
         // Unpairing removes it.
         again.unpair(try XCTUnwrap(again.devices.first))
         try await until("the server gone") { again.devices.isEmpty }
+    }
+
+    /// A command an agent suggests in a chat on the server runs there from
+    /// this Mac (D43): the click, the keys, the output, Stop, and what the
+    /// panel says when the server goes away and comes back.
+    func testSuggestedCommandsRunOnTheServer() async throws {
+        let session = try await open()
+        self.session = session
+        await connect(session, MemoryKeyStore())
+        let paired = await session.pair(link: try await pairingLink())
+        XCTAssertEqual(paired, .paired, session.lastError ?? "")
+        try await until("the switch") { session.devices.first?.details?.access.isEmpty == false }
+        let server = try XCTUnwrap(session.devices.first)
+        let place = Place.device(server.id)
+        let row = try XCTUnwrap(server.details?.access.first { $0.device == session.deviceId })
+        await session.setAccess(row, allowed: true, on: place)
+        try await until("the server allowed") { server.takesChats }
+        session.createProject(named: "Garden")
+        try await until("the project") { session.projects.rows.count == 2 }
+        let garden = session.projects.rows[1].id
+        try await until("the project on the server") { server.projects.rows.contains { $0.id == garden } }
+        session.createDefaultFolder(for: garden, on: server)
+        try await until("the folder") { server.folder(for: garden) != nil }
+
+        let asks = "printf 'Name? '; read name; echo \"Hello $name from $(basename \"$PWD\")\""
+        let long = "sleep 300"
+        let started = await session.startChat(
+            in: garden, on: place, agent: .claudeCode, text: "```bash\n\(asks)\n```\n\n```bash\n\(long)\n```")
+        XCTAssertTrue(started, session.lastError ?? "")
+        guard case .chat(let chat, on: place) = session.selection else { return XCTFail("\(session.selection)") }
+        let open = try XCTUnwrap(session.openChat)
+        // The offers are those of the rows on the screen, as the buttons use them.
+        func offer(_ command: String) -> RunOffer? {
+            guard let row = open.transcript.window.rows.last(where: { "\($0)".contains("runs: true") }) else { return nil }
+            return session.transcriptActions(open.target, chat: chat).offer?(row.seq, command)
+        }
+        try await until("the answer") { offer(asks) != nil }
+        let run = try XCTUnwrap(offer(asks))
+        XCTAssertEqual(run.commands.title(for: run.command), "Run on \(server.row.name)")
+        let commands = run.commands
+        func now(_ text: String) -> CommandRow? { commands.rows.last { $0.chat == chat && $0.command == text } }
+
+        commands.press(run.command)
+        try await until("it runs") { now(asks)?.running == true }
+        let output = try XCTUnwrap(commands.output(of: try XCTUnwrap(now(asks)).id))
+        try await until("its question") { output.text.string.contains("Name?") }
+        commands.type(.text(text: "Alex"), into: try XCTUnwrap(now(asks)).id)
+        commands.type(.key(key: .enter), into: try XCTUnwrap(now(asks)).id)
+        try await until("its end") { now(asks)?.state == .ended(code: 0) }
+        try await until("its output") { output.text.string.contains("Hello Alex from Garden") }
+
+        // The server quits: the panel says so, and why the command is gone.
+        try await Task.sleep(for: .seconds(1))
+        commands.press(SuggestedCommand(chat: chat, seq: run.command.seq, command: long))
+        try await until("the long one") { now(long)?.running == true }
+        self.server?.terminate()
+        self.server?.waitUntilExit()
+        try await until("the server away") { commands.head(now(long) ?? now(asks)!).isAway }
+        try startServer()
+        try await until("why it ended", timeout: .seconds(60)) {
+            if case .failed(_, let reason)? = commands.panels[chat] { return reason.contains("unknown how this ended") }
+            return false
+        }
+        XCTAssertNil(session.lastError)
     }
 
     /// A repository without a remote, put on the server with New Project:
