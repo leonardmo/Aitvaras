@@ -9,9 +9,9 @@ use aitvaras_agents::{AgentEvent, RequestId, RequestKind, ToolStatus};
 use aitvaras_model::ProjectId;
 use aitvaras_viewmodels::markdown::Markdown;
 use aitvaras_viewmodels::{
-    ChatAgent, ChatState, DemoAction, QueuedMessage, ReviewStage, ReviewingView, StopActions,
-    StreamChange, Streaming, ToolReviewView, TranscriptItem, TranscriptLive, TranscriptPatch,
-    TurnAction, UsageLimitOptions, WindowRequest,
+    ChatAgent, ChatState, DemoAction, QueuedMessage, ReviewStage, ReviewingView, ServerView,
+    StopActions, StreamChange, Streaming, ToolReviewView, TranscriptItem, TranscriptLive,
+    TranscriptPatch, TurnAction, UsageLimitOptions, WindowRequest,
 };
 use common::chat::{ChatsMirror, TranscriptMirror, open_chats};
 use common::{ActivityMirror, ApprovalsMirror, ProjectsMirror, open};
@@ -265,6 +265,12 @@ async fn chat_patches_as_json() {
                         started_ms: 1_796_086_800_000,
                     },
                 }],
+                servers: vec![ServerView {
+                    id: 1,
+                    title: "Server on port 3000".into(),
+                    command: "npm run dev".into(),
+                    started_ms: 1_796_086_800_000,
+                }],
                 handover: Some(aitvaras_viewmodels::HandoverView {
                     from: ChatAgent::ClaudeCode,
                     to: ChatAgent::Codex,
@@ -314,6 +320,7 @@ async fn chat_patches_as_json() {
                     }),
                 }),
                 next_wakeup_ms: Some(1_796_087_000_000),
+                servers: Vec::new(),
                 reviewing: Vec::new(),
             },
         },

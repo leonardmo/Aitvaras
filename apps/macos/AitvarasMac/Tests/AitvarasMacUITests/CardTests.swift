@@ -210,6 +210,12 @@ final class CardTests: XCTestCase {
         }
     }
 
+    /// D31: a server the agent started shows how long it runs.
+    func testARunningServerCountsUp() {
+        let server = ServerView(id: 1, title: "Server on port 3000", command: "npm run dev", startedMs: 1_000_000)
+        XCTAssertEqual(ServerStrip.time(server, at: Date(timeIntervalSince1970: 1_064)), "1:04")
+    }
+
     /// D33: while the reviewer judges a call its row names the wait, with
     /// the stage and a clock; a block is a card with the reason and no
     /// "Always allow".

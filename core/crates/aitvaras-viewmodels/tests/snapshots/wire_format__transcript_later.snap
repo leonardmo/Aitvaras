@@ -272,6 +272,14 @@ expression: later
           }
         }
       ],
+      "servers": [
+        {
+          "id": 1,
+          "title": "Server on port 3000",
+          "command": "npm run dev",
+          "startedMs": 1796086800000
+        }
+      ],
       "handover": {
         "from": "claudeCode",
         "to": "codex",

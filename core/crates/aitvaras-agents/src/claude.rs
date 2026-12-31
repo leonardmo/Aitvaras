@@ -28,7 +28,8 @@ use crate::event::{
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{
     GATEWAY_SERVER, GATEWAY_TOOL_TIMEOUT, Gateway, LaunchSpec, McpOrigin, McpReach,
-    RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL, SET_CHAT_TITLE_TOOL, SET_STEPS_TOOL,
+    RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL, RUN_WITH_PORTS_TOOL, SET_CHAT_TITLE_TOOL,
+    SET_STEPS_TOOL,
 };
 use crate::link::{Link, Out, Protocol};
 use crate::steps;
@@ -131,7 +132,7 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
         // Deny wins over any allow rule in the user's or project's
         // settings, so the adapter's own check (`lockdown_allows`) isn't
         // the only one that keeps it out of the Aitvaras chat (D31).
-        for tool in [RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL] {
+        for tool in [RUN_OUTSIDE_TOOL, RUN_WITH_HOSTS_TOOL, RUN_WITH_PORTS_TOOL] {
             deny.push(format!("mcp__{GATEWAY_SERVER}__{tool}"));
         }
     }
@@ -1782,13 +1783,13 @@ impl Protocol for ClaudeProtocol {
 const LOCKDOWN_REASON: &str = "Not available in the Aitvaras chat.";
 
 /// Tools the lockdown lets through: Aitvaras's MCP tools (the gateway
-/// applies its own policy) and web search. Never `run_outside_sandbox` or
-/// `run_with_hosts`, even if the gateway listed them (D31).
+/// applies its own policy) and web search. Never `run_outside_sandbox`,
+/// `run_with_hosts` or `run_with_ports`, even if the gateway listed them (D31).
 fn lockdown_allows(tool: &str) -> bool {
     let gateway = format!("mcp__{GATEWAY_SERVER}__");
     if matches!(
         tool.strip_prefix(&gateway),
-        Some(RUN_OUTSIDE_TOOL | RUN_WITH_HOSTS_TOOL)
+        Some(RUN_OUTSIDE_TOOL | RUN_WITH_HOSTS_TOOL | RUN_WITH_PORTS_TOOL)
     ) {
         return false;
     }
