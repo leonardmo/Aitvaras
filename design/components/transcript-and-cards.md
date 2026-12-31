@@ -62,7 +62,7 @@ From top to bottom, the head has:
 The model sees only the command and its folder, never the chat, and its words
 decide nothing (D14): the glyph, the tone, the line above and the warnings come from
 fixed rules on the command, whatever the model says. A sentence with a word that
-judges the command ("safe", "allowed") is thrown away, and the card reads as without
+judges the command ("safe", "harmless") is thrown away, and the card reads as without
 one. No list of words catches every judgment, which is why the line below it says who
 wrote it.
 

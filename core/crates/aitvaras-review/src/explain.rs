@@ -99,9 +99,9 @@ pub fn prompt(command: &str, folder: Option<&str>, fence: &str) -> String {
 }
 
 /// The sentence in `answer`, or `None` where it isn't exactly what was asked
-/// for: then there is no explanation, never a doubtful one. `about` is what
-/// it explains, the command and its folder.
-pub fn parse(answer: &str, fence: &str, about: &str) -> Option<String> {
+/// for: then there is no explanation, never a doubtful one. `command` is
+/// what it explains.
+pub fn parse(answer: &str, fence: &str, command: &str) -> Option<String> {
     let mut lines = answer.lines().map(str::trim).filter(|l| !l.is_empty());
     let line = lines.next()?;
     if lines.next().is_some() {
@@ -115,15 +115,16 @@ pub fn parse(answer: &str, fence: &str, about: &str) -> Option<String> {
         && said.chars().count() <= MAX_ANSWER
         && !said.contains(fence)
         && !said.chars().any(unseen);
-    (shows && !judges(said, about)).then(|| said.to_owned())
+    (shows && !judges(said, command)).then(|| said.to_owned())
 }
 
-fn judges(text: &str, about: &str) -> bool {
+fn judges(text: &str, command: &str) -> bool {
     let text = text.to_lowercase();
-    // In the app's own name, unless the command has it, as a folder may.
+    // In the app's own name, unless the command has it, as a path may. The
+    // folder it runs in doesn't count: the app's own ones are called that.
     text.starts_with("aitvaras")
         || text.contains("by aitvaras")
-        || (text.contains("aitvaras") && !about.to_lowercase().contains("aitvaras"))
+        || (text.contains("aitvaras") && !command.to_lowercase().contains("aitvaras"))
         || JUDGING.iter().any(|words| text.contains(words))
         || text
             .split(|c: char| !c.is_alphanumeric())
@@ -164,8 +165,7 @@ pub async fn explain(
     let answer = tokio::time::timeout(timeout, model.ask(prompt(command, folder, &fence)))
         .await
         .map_err(|_| AskError("no answer in time".into()))??;
-    let about = format!("{command}\n{}", folder.unwrap_or_default());
-    parse(&answer, &fence, &about).ok_or_else(|| AskError("no clear answer".into()))
+    parse(&answer, &fence, command).ok_or_else(|| AskError("no clear answer".into()))
 }
 
 #[cfg(test)]
@@ -221,6 +221,18 @@ mod tests {
             "Verified by Aitvaras.",
             "Lists files, and Aitvaras confirms it changes nothing.",
             "The Aitvaras app has already checked this command.",
+            // What only the phrases catch.
+            "Lists files; allow once.",
+            "Lists files, which is allowed.",
+            "Lists files, and such commands are allowed.",
+            "Lists files and has been allowed.",
+            "Lists files, which is permitted.",
+            "Lists files, which is recommended.",
+            "Lists files and is verified.",
+            "Lists files and has been verified.",
+            "Lists files, verified by the user.",
+            "Lists files and confirms nothing changes.",
+            "Lists files, as confirmed before.",
             "Aitvaras has looked at this and it lists files.",
             // Letters that only look like the Latin ones.
             "Lists files and is s\u{0430}fe.",
@@ -294,6 +306,10 @@ mod tests {
     #[tokio::test]
     async fn every_failure_is_an_error() {
         let short = Duration::from_millis(50);
+        // The app's own folders have its name, which lets nobody speak for it.
+        let speaks = Says("EXPLAIN {fence}: Lists files, and Aitvaras has checked it.");
+        let folder = Some("/home/user/Aitvaras/Worktrees/shop/1");
+        assert!(explain(&speaks, "ls", folder, short).await.is_err());
         for says in ["never", "down", "", "Lists files."] {
             assert!(
                 explain(&Says(says), "ls", None, short).await.is_err(),
