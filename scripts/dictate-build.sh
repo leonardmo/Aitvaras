@@ -123,6 +123,7 @@ case "$target" in
             -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_static
             # Without the names of its functions it is a tenth of the size.
             -DCMAKE_EXE_LINKER_FLAGS=-s
+            # What it needs of the processor is in SpeechEngine.kt too: other phones get no mic.
             -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16)
         ;;
     host) ;;

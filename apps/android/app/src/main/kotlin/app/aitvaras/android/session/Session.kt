@@ -159,7 +159,7 @@ class Session(
     /** Messages that aren't sent yet. */
     val drafts = Drafts(core, files, main) { lastError = it.words() }
 
-    val dictation = Dictation(core, microphone, drafts, main, ::userIsHereNow) { lastError = it.words() }
+    val dictation = Dictation(core, microphone, drafts, main, ::userSpeaks) { lastError = it.words() }
 
     private val cardInputs = mutableMapOf<Pair<String, String>, CardInputs>()
 
@@ -439,6 +439,11 @@ class Session(
 
     fun userIsHereNow() = userIsHere()
 
+    /** Into this phone. Not once they left: the microphone hears a little more until the app is off the screen. */
+    private fun userSpeaks() {
+        if (toldHere != 0L) userIsHere()
+    }
+
     /** Another app is in front, or the screen is dark. */
     fun userLeft() {
         toldHere = 0L
@@ -622,12 +627,12 @@ class Session(
         fun putBack(text: String, draft: String) = if (text.isEmpty() || draft.isEmpty()) text + draft else "$text\n$draft"
 
         /** Opens the core. It blocks while the database migrates, so it runs off the main thread. */
-        suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, microphone: Microphone, speechEngine: File, main: CoroutineScope): Session {
+        suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, microphone: Microphone, speechEngine: File?, main: CoroutineScope): Session {
             val core = withContext(Dispatchers.IO) {
                 database.parentFile?.mkdirs()
                 files.clear()
                 // No agents on the phone until the Android spike (#110).
-                AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false, speechEngine = speechEngine.path), notifier)
+                AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false, speechEngine = speechEngine?.path), notifier)
             }
             return over(core) { Session(core, notifier, files, main, microphone = microphone) }.also { it.drafts.begin() }
         }

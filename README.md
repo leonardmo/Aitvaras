@@ -158,7 +158,8 @@ you choose it.
 
 Aitvaras is a personal project in active development. The Mac app and the
 server reached their first versions in December 2026. The Android app requires
-Android 13 or later on a 64-bit ARM device.
+Android 13 or later on a 64-bit ARM device; dictation also needs a processor
+with ARMv8.2's dot product instructions.
 
 | | |
 | --- | --- |

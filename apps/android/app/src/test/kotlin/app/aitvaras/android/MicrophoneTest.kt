@@ -4,6 +4,7 @@ import app.aitvaras.android.device.MicrophoneException
 import app.aitvaras.android.device.MicrophoneProblem
 import app.aitvaras.android.device.PhoneMicrophone
 import app.aitvaras.android.device.SoundInput
+import app.aitvaras.android.device.SpeechEngine
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Collections
@@ -169,5 +170,17 @@ class MicrophoneTest {
         assertEquals(1f, PhoneMicrophone.level(tone(800, 1.0)))
         // A sine at a tenth is at -23 dB.
         assertEquals(0.675f, PhoneMicrophone.level(tone(800, 0.1)), 0.02f)
+    }
+
+    /** The engine would die at its first sum there, after a download of 669 MB. */
+    @Test
+    fun anOldProcessorHasNoEngine() {
+        fun core(features: String) = "processor\t: 0\nFeatures\t: $features\nCPU part\t: 0xd05\n\n"
+        val old = core("fp asimd evtstrm aes pmull sha1 sha2 crc32 cpuid")
+        val new = core("fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp")
+        assertTrue(SpeechEngine.runsOn(new + new))
+        assertFalse(SpeechEngine.runsOn(old))
+        assertFalse("every core may run it", SpeechEngine.runsOn(new + old))
+        assertTrue("it is tried", SpeechEngine.runsOn(""))
     }
 }
