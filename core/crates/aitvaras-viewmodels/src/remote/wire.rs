@@ -745,6 +745,18 @@ pub enum Action {
     ApprovePair {
         card: String,
     },
+    /// The answers on a card for servers, by their names.
+    ApproveServers {
+        card: String,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+    },
+    /// Ends a chat's work on one of the user's servers.
+    EndServer {
+        chat: String,
+        server: String,
+    },
     /// Says what a command there does (D30). It names the command; its text
     /// is the owner's.
     Explain {

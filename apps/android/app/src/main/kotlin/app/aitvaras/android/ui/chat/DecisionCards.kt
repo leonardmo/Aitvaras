@@ -323,7 +323,7 @@ internal fun FromSubchat(session: Session, card: SubchatCard, overChat: Boolean 
 
 /** A row on a card that opens something. */
 @Composable
-private fun WellRow(label: String, hint: String, open: () -> Unit) = well { ListRow(label, hint, onClick = open) { Next() } }
+internal fun WellRow(label: String, hint: String, open: () -> Unit) = well { ListRow(label, hint, onClick = open) { Next() } }
 
 @Composable
 private fun well(content: @Composable () -> Unit) = Box(Modifier.clip(RoundedCornerShape(T.Radius.smTouch)).background(T.Color.Surface.cardWell())) { content() }

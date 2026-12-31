@@ -18,6 +18,8 @@ struct RequestContent: Equatable {
     /// What goes out in the user's name: each text whole, and where it
     /// belongs, such as a line of a file.
     var texts: [Sent] = []
+    /// The card about the user's servers, for its answers.
+    var server: ServerAskView?
     var warnings: [String] = []
     /// Dangerous even without a warning.
     var alwaysRisky = false
@@ -108,6 +110,35 @@ struct RequestContent: Equatable {
         content.texts = publish.texts.map { Sent(label: Self.visible($0.label), text: Self.visible($0.text)) }
         return content
     }
+
+    /// One of the user's servers, or one command there (D42), in the core's
+    /// words instead of the input's.
+    func onServer(_ server: ServerAskView?, title: String) -> RequestContent {
+        guard let server else { return self }
+        var content = self
+        let warns = server.confirm?.warns == true
+        content.symbol = warns ? "exclamationmark.triangle" : "server.rack"
+        content.alwaysRisky = warns
+        content.server = server
+        content.title = Self.visible(title)
+        content.reason = server.place.isEmpty ? nil : Self.visible(server.place)
+        content.said = nil
+        content.command = server.command.map(Self.visible)
+        content.detail = nil
+        content.texts = server.lines.map { Sent(label: Self.visible($0.label), text: Self.visible($0.text)) }
+        if let reason = server.reason {
+            content.texts.append(Sent(label: Self.serverReason, text: Self.visible(reason)))
+        }
+        if !server.keys.isEmpty {
+            let label = warns ? "The key now" : server.asks.count > 1 ? "The servers' keys" : "The server's key"
+            content.texts.append(
+                Sent(label: label, text: server.keys.map(Self.visible).joined(separator: "\n")))
+        }
+        return content
+    }
+
+    /// Over the agent's reason on a server's card: nobody has checked it (D19).
+    static let serverReason = "Why, in the agent's words, not checked"
 
     /// The same request, whose "Always allow" stores only `command`.
     func allowing(_ command: String?) -> RequestContent {

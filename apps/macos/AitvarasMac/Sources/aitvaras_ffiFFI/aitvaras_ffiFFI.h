@@ -453,6 +453,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_device(uint64_t ptr,
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(uint64_t ptr, RustBuffer card_id
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_SERVERS
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_servers(uint64_t ptr, RustBuffer card_id, RustBuffer look, RustBuffer change, int8_t always
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_BEGIN_DICTATION
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_BEGIN_DICTATION
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_begin_dictation(uint64_t ptr, RustBuffer place
@@ -626,6 +631,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(uint64_t ptr, Ru
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_END_FULL_ACCESS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_END_FULL_ACCESS
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_end_full_access(uint64_t ptr, RustBuffer chat_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_END_SERVER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_END_SERVER
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_end_server(uint64_t ptr, RustBuffer chat_id, RustBuffer server
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ENTER_SERVER_KEY
@@ -1494,6 +1504,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_approve(uint64_t ptr, RustBuff
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(uint64_t ptr, RustBuffer card_id
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_SERVERS
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_approve_servers(uint64_t ptr, RustBuffer card_id, RustBuffer look, RustBuffer change, int8_t always
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ASK_ACCESS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ASK_ACCESS
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_ask_access(uint64_t ptr
@@ -1547,6 +1562,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_deny(uint64_t ptr, RustBuffer 
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_END_FULL_ACCESS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_END_FULL_ACCESS
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_end_full_access(uint64_t ptr, RustBuffer chat_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_END_SERVER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_END_SERVER
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_end_server(uint64_t ptr, RustBuffer chat_id, RustBuffer server
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ENTER_SERVER_KEY
@@ -2334,6 +2354,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_SERVERS
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_servers(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_BEGIN_DICTATION
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_BEGIN_DICTATION
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_begin_dictation(void
@@ -2541,6 +2567,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_END_FULL_ACCESS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_END_FULL_ACCESS
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_END_SERVER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_END_SERVER
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_server(void
     
 );
 #endif
@@ -3468,6 +3500,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_SERVERS
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_approve_servers(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ASK_ACCESS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ASK_ACCESS
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_ask_access(void
@@ -3531,6 +3569,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_deny(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_END_FULL_ACCESS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_END_FULL_ACCESS
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_END_SERVER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_END_SERVER
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_end_server(void
     
 );
 #endif

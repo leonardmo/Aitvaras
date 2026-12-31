@@ -125,6 +125,10 @@ A **well** is `surface.cardWell`, `radius.sm`.
 |---|---|
 | Approval | Always allow in this project (plain; left out where it asks every time), Deny (secondary), Allow once (primary) |
 | Comment, review or push: what happens as the headline ("Comment on pull request 12", "Push wait-for-merge"), where and "in your name" below it, then the texts or the new commits | Deny (secondary), Allow once (primary) |
+| Server: "Work on your server “home”?", who and where below it, then one well for each kind of yes, one for what it can't do and when it ends, the agent's reason, and the server's key | Don't allow (secondary), Only look (secondary), Look and change (primary); when the agent asks only to look, Only look is the primary one and stands last; above them the checkbox "Always in this project" |
+| Several servers: "Work on these servers?", the same wells, then one row per server: its name, who and where, and a menu with Not, Only look and Look and change, set to what the agent asked for | Don't allow (secondary), Allow (primary; greyed while every row says Not) |
+| Whose server it is: "Is “home” your server?", who and where, how to check, the key | Don't connect (secondary), Yes, it's mine (primary) |
+| A server's changed identity: the same with the risk color and the warning glyph, the key before and the key now | Connect anyway (secondary), Don't connect (primary) |
 | Plan: the steps as a pending step list | Keep planning (secondary), Approve plan (primary) |
 | Question: options, and "Something else…" | Answer (primary) |
 | Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
@@ -215,6 +219,16 @@ project's repository", "May give a bot an order", "Changes what GitHub Actions
 runs", "Aitvaras can't tell whether this branch is protected"; or, below Full
 access, "An agent wrote this chat's task, not you". The title of an issue or pull
 request is not shown: somebody else wrote it. The cases are in `design/turns.json`, "publishes".
+
+**One of the user's servers** (`docs/features/areas.md`): the core writes the card
+from what it looked up. The glyph is a server. The agent's reason is a well under
+"Why, in the agent's words, not checked", never the headline: what the yes means
+comes first. When the chat may look already, the headline is "Change things on your
+server “home”?". A single command that still asks is "Run this on “home”?" with the
+command in its terminal, cut like any other, and what it does as the risk strip:
+Deny, Allow once. A server's identity is always a card of its own. Its two labels come from the
+core. None of these cards has an explanation by a small model yet.
+The cases are in `design/turns.json`, "servers".
 
 **Ask every time** (no Always allow): outside the sandbox, a comment or review, push, opening a pull
 request, deleting a chat, anything the Auto reviewer stopped, sensitive memories
