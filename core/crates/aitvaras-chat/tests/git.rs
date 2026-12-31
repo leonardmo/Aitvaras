@@ -362,45 +362,39 @@ async fn commit_runs_the_users_hooks() {
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn what_git_runs_has_none_of_aitvarass_grants() {
+    use aitvaras_sandbox::spawn::{WAITING_SCRIPT, waiting_shares_our_grants};
     use std::os::unix::fs::PermissionsExt;
     let f = fixture();
     let script = f.root.join("outside.sh");
-    let waits = "#!/bin/sh\necho $$ > \"$0.pid\"\nwhile ! [ -e \"$0.go\" ]; do sleep 0.02; done\ncat 2>/dev/null </dev/stdin\nexit 0\n";
+    let waits = format!("#!/bin/sh\n{WAITING_SCRIPT}/bin/cat 2>/dev/null\nexit 0\n");
     let hook = f.repo.join(".git/hooks/pre-commit");
     for path in [&script, &hook] {
-        std::fs::write(path, waits).unwrap();
+        std::fs::write(path, &waits).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let git = Git::new();
     let locked = git.open_main(&f.repo).await.unwrap();
-    let look = async |path: &std::path::Path| {
-        let file = |end: &str| std::path::PathBuf::from(format!("{}.{end}", path.display()));
-        let start = std::time::Instant::now();
-        let pid = loop {
-            let said = std::fs::read_to_string(file("pid")).unwrap_or_default();
-            if let Ok(pid) = said.trim().parse::<u32>() {
-                break pid;
-            }
-            assert!(start.elapsed().as_secs() < 10, "{path:?} never ran");
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        };
-        assert!(!aitvaras_sandbox::spawn::shares_our_grants(pid), "{path:?}");
-        std::fs::write(file("go"), "").unwrap();
+    let look = |path: &std::path::Path| {
+        let path = path.to_owned();
+        std::thread::spawn(move || waiting_shares_our_grants(&path))
     };
     std::fs::write(f.repo.join("README.md"), "changed\n").unwrap();
-    let commit = locked.commit(&f.repo, "With a hook", &[], Some(&[]));
-    let (done, ()) = tokio::join!(commit, look(&hook));
+    let looked = look(&hook);
+    let done = locked.commit(&f.repo, "With a hook", &[], Some(&[])).await;
     assert!(matches!(done.unwrap().1, HookPolicy::Run(_)));
+    assert!(!looked.join().unwrap());
 
     std::fs::write(f.repo.join(".gitattributes"), "*.md filter=own\n").unwrap();
     let clean = script.display().to_string();
     sh(&f.repo, &["config", "filter.own.clean", &clean]);
     std::fs::write(f.repo.join("README.md"), "changed twice\n").unwrap();
-    let (done, ()) = tokio::join!(
-        locked.commit(&f.repo, "With a filter", &[], Some(&[])),
-        look(&script)
-    );
-    done.unwrap();
+    std::fs::remove_file(&hook).unwrap();
+    let looked = look(&script);
+    (locked
+        .commit(&f.repo, "With a filter", &[], Some(&[]))
+        .await)
+        .unwrap();
+    assert!(!looked.join().unwrap());
 }
 
 #[tokio::test]

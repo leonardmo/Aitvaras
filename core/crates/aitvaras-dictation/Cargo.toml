@@ -27,6 +27,7 @@ testing = []
 # Turns on `testing` for this crate's own tests, whichever crates are tested.
 aitvaras-dictation = { path = ".", features = ["testing"] }
 aitvaras-models = { workspace = true, features = ["testing"] }
+aitvaras-sandbox = { workspace = true, features = ["testing"] }
 aitvaras-testkit.workspace = true
 sha2.workspace = true
 tempfile.workspace = true

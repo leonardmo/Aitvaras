@@ -198,3 +198,19 @@ async fn an_ignored_signal_works_in_the_probe() {
     let state = probe(AgentKind::Claude, Some(&fake.path()), &[]).await;
     assert!(matches!(state, SetupState::Ready { .. }), "{state:?}");
 }
+
+/// Attack: a CLI that is only asked for its version acts as Aitvaras.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_version_check_has_none_of_aitvarass_grants() {
+    use aitvaras_sandbox::spawn::{WAITING_SCRIPT, waiting_shares_our_grants};
+    let fake = Fake::new(
+        "grants",
+        &format!("{WAITING_SCRIPT}echo 'codex-cli 0.172.0'"),
+    );
+    let at = fake.path();
+    let look = std::thread::spawn(move || waiting_shares_our_grants(&at));
+    let version = aitvaras_agents::probe::version(&fake.path(), &[]).await;
+    assert!(version.is_some());
+    assert!(!look.join().expect("it ran"));
+}

@@ -117,17 +117,62 @@ async fn nothing_a_command_started_outlives_it() {
                 }
             }
             for (pid, whose) in pids.into_iter().zip(["other", "apple"]) {
-                // One of Apple's own that a command outside the sandbox left
-                // behind when it killed its own shell can't be told any more.
-                if (sandboxed, end, whose) == (false, "itself", "apple") {
-                    let _ = std::process::Command::new("/bin/kill")
-                        .args(["-9", &pid.to_string()])
-                        .status();
-                    continue;
-                }
                 assert!(!lives(pid), "{whose} after {what}");
             }
         }
+    }
+}
+
+/// The shell that stays with a command outside the sandbox changes nothing the
+/// command does or says.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_outside_behaves_as_without_a_watcher() {
+    let place = place();
+    for (script, out, err, code) in [
+        ("cat; echo e >&2; exit 3", "in\n", "e\n", 3),
+        // Signals to its own group, a common way to clean up.
+        (
+            "trap '' TERM; kill 0; sleep 0.3; echo cleaned",
+            "cleaned\n",
+            "",
+            0,
+        ),
+        ("trap 'kill 0' EXIT; echo ok", "ok\n", "", 0),
+        (
+            "trap 'echo asked; exit 4' TERM; kill -- -$$",
+            "asked\n",
+            "",
+            4,
+        ),
+        ("kill -9 0", "", "", 137),
+        ("kill -SEGV $$", "", "", 139),
+        (
+            "(sleep 0.5; kill -CONT 0) & kill -STOP $$; echo on",
+            "on\n",
+            "",
+            0,
+        ),
+        ("exec >&- 2>&-; sleep 0.2; exit 5", "", "", 5),
+        ("exec /usr/bin/true", "", "", 0),
+        (
+            "echo \"$BASH_ENV\"; (echo x >&3) 2>/dev/null || echo closed",
+            "set\nclosed\n",
+            "",
+            0,
+        ),
+    ] {
+        let mut command = place.command(script, false);
+        command.env.push(("BASH_ENV".into(), "set".into()));
+        let mut child = spawn(&command).unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        // One that is over already takes no input.
+        let _ = tokio::io::AsyncWriteExt::write_all(&mut stdin, b"in\n").await;
+        drop(stdin);
+        let mut stderr = child.stderr.take().unwrap();
+        let mut said = String::new();
+        let (stdout, _) = tokio::join!(output(&mut child), stderr.read_to_string(&mut said));
+        assert_eq!((stdout.as_str(), said.as_str()), (out, err), "{script}");
+        assert_eq!(child.wait().await.unwrap().code(), Some(code), "{script}");
     }
 }
 

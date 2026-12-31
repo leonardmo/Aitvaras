@@ -1271,3 +1271,18 @@ async fn a_fetch_is_logged_with_its_repository_and_nothing_it_printed() {
     assert!(!w.tool(GITHUB_TOOL).is_logged());
     assert!(w.tool(GIT_FETCH_TOOL).is_logged());
 }
+
+/// Attack: `gh`, or an extension it runs, acts as Aitvaras, microphone
+/// included.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn gh_has_none_of_aitvarass_grants() {
+    use aitvaras_sandbox::spawn::{WAITING_SCRIPT, waiting_shares_our_grants};
+    let w = world(OWN).await;
+    let gh = w.root.join("gh");
+    std::fs::write(&gh, format!("#!/bin/sh\n{WAITING_SCRIPT}exit 1\n")).unwrap();
+    let look = std::thread::spawn(move || waiting_shares_our_grants(&gh));
+    let asked = w.read(json!({ "what": "pull_request", "number": 7 })).await;
+    assert!(asked.is_err());
+    assert!(!look.join().unwrap());
+}

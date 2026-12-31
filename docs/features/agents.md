@@ -142,7 +142,8 @@ Every agent process starts through one place (`ProcessSpec` in
   together", with its gaps). `spawn::Own` says how a command's processes are
   recognised: by group, by the sandbox's mark, or by a word in the
   environment (`AITVARAS_COMMAND`, `aitvaras-sandbox/src/carried.rs`), where a
-  shell of Aitvaras's stays as the group's leader until the rest is gone.
+  shell of Aitvaras's starts the command in a group of its own and stays until
+  the rest is gone.
 - **One command outside:** the gateway tool `run_outside_sandbox` (D31)
   runs `/bin/sh -c <command>` in the project folder after the user
   approves it, with a short environment (path, home, locale), a timeout

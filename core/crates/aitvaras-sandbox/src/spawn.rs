@@ -285,6 +285,32 @@ pub fn shares_our_grants(pid: u32) -> bool {
     ours.is_none() || by(pid).is_none_or(|by| Some(by) == ours)
 }
 
+/// For the same tests: what a stand-in for such a program runs, so that
+/// [`waiting_shares_our_grants`] can look at it. Once looked at, the same
+/// script doesn't wait again.
+#[cfg(all(target_os = "macos", any(test, feature = "testing")))]
+pub const WAITING_SCRIPT: &str = r#"left=1000
+[ -e "$0.go" ] || echo $$ > "$0.pid"
+while ! [ -e "$0.go" ] && [ $((left -= 1)) -gt 0 ]; do /bin/sleep 0.02; done
+"#;
+
+/// Waits until the script at `path` runs [`WAITING_SCRIPT`], lets it go on,
+/// and says what [`shares_our_grants`] says of it. Blocks.
+#[cfg(all(target_os = "macos", any(test, feature = "testing")))]
+pub fn waiting_shares_our_grants(path: &std::path::Path) -> bool {
+    let file = |end: &str| PathBuf::from(format!("{}.{end}", path.display()));
+    for _ in 0..1000 {
+        let said = std::fs::read_to_string(file("pid")).unwrap_or_default();
+        if let Ok(pid) = said.trim().parse() {
+            let shares = shares_our_grants(pid);
+            std::fs::write(file("go"), "").expect("the script's folder");
+            return shares;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("{} never ran", path.display());
+}
+
 /// For the same tests: a shell script that prints the name of each signal
 /// of [`ignore_signals`] that is still ignored in it, on one line, and
 /// nothing else (dash reports each killed command on stderr).
@@ -848,15 +874,25 @@ pub(crate) mod platform {
     /// Runs `"$@"`, says on 3 how it ended, and then stays until it is killed
     /// or Aitvaras is gone: once it ends itself, macOS no longer says which of
     /// its own programs the command started.
-    const KEPT: &str = r#""$@" 3>&- 4<&-
+    ///
+    /// The command leads a group of its own (`set -m`), so a signal it sends
+    /// to its group doesn't end this shell. What this shell has to say about
+    /// it isn't the command's output. Job control is off again for `wait`,
+    /// which would otherwise return when the command is only paused.
+    const KEPT: &str = r#"exec 5>&2 2>/dev/null
+set -m
+"$@" 2>&5 5>&- 3>&- 4<&- &
+set +m
+wait $!
 echo "$?" >&3
 read -r _ <&4"#;
 
     /// `command` inside [`KEPT`], with the word its processes carry.
     fn kept(command: &Command, word: &str) -> Command {
         let mut kept = command.clone();
-        kept.program = PathBuf::from("/bin/sh");
-        kept.args = ["-c", KEPT, "sh"].map(str::to_owned).to_vec();
+        kept.program = PathBuf::from("/bin/bash");
+        // `-p`: nothing in the environment runs in this shell.
+        kept.args = ["-p", "-c", KEPT, "bash"].map(str::to_owned).to_vec();
         kept.args
             .push(command.program.to_string_lossy().into_owned());
         kept.args.extend(command.args.iter().cloned());

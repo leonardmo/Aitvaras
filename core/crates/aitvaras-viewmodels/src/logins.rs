@@ -1237,6 +1237,25 @@ mod tests {
         (dir, logins)
     }
 
+    /// Attack: a CLI acts as Aitvaras, microphone included.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_cli_has_none_of_aitvarass_grants() {
+        use aitvaras_sandbox::spawn::{WAITING_SCRIPT, waiting_shares_our_grants};
+        for sign_out in [false, true] {
+            let (dir, logins) = fake_clis(&[("codex", "", 0)]);
+            let cli = dir.path().join("codex");
+            std::fs::write(&cli, format!("#!/bin/sh\n{WAITING_SCRIPT}")).unwrap();
+            let looked = std::thread::spawn(move || waiting_shares_our_grants(&cli));
+            if sign_out {
+                assert_eq!(logins.sign_out(LoginCli::Codex, None).await, SignOut::Done);
+            } else {
+                logins.check(LoginCli::Codex, None).await;
+            }
+            assert!(!looked.join().unwrap());
+        }
+    }
+
     #[tokio::test]
     async fn an_api_key_login_is_never_shown_as_signed_in() {
         let (_dir, logins) = fake_clis(&[

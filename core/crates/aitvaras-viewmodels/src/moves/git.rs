@@ -965,6 +965,32 @@ mod tests {
         assert!(out.status.success(), "{args:?}");
     }
 
+    /// Attack: what a repository's settings name acts as Aitvaras.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_moves_git_has_none_of_aitvarass_grants() {
+        use aitvaras_sandbox::spawn::{WAITING_SCRIPT, waiting_shares_our_grants};
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().canonicalize().unwrap().join("repo");
+        let filter = dir.path().join("filter");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(&filter, format!("#!/bin/sh\n{WAITING_SCRIPT}/bin/cat\n")).unwrap();
+        std::fs::set_permissions(&filter, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(repo.join("a.txt"), "a").unwrap();
+        std::fs::write(repo.join(".gitattributes"), "*.txt filter=own\n").unwrap();
+        sh(&repo, &["init", "-q", "-b", "main"]);
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-q", "-m", "first"]);
+        let clean = filter.display().to_string();
+        sh(&repo, &["config", "filter.own.clean", &clean]);
+        // As long as before, so that git has to compare what is in it.
+        std::fs::write(repo.join("a.txt"), "b").unwrap();
+        let look = std::thread::spawn(move || waiting_shares_our_grants(&filter));
+        assert_eq!(inspect(&repo).await, Folder::Repo { clean: false });
+        assert!(!look.join().unwrap());
+    }
+
     /// Linux has names that aren't text; the Mac refuses them.
     #[cfg(target_os = "linux")]
     #[tokio::test]
