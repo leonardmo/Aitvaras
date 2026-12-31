@@ -179,6 +179,16 @@ impl Upstream {
         self.has_ended() || self.outdated.load(Ordering::Relaxed)
     }
 
+    /// Whether it ended by itself within `retry` of its start. One that
+    /// crashes at every start would otherwise start again with each call, and
+    /// with each list it announces. Until then its tools stay listed, and a
+    /// call says that it stopped.
+    fn crashed_early(&self, retry: Duration) -> bool {
+        self.service.peer().is_transport_closed()
+            && !self.outdated.load(Ordering::Relaxed)
+            && self.started.elapsed() < retry
+    }
+
     /// Whether the server is gone: ended by Aitvaras, or by itself, which
     /// only the connection knows.
     fn has_ended(&self) -> bool {
@@ -504,20 +514,9 @@ impl Upstreams {
         if let Some(upstream) = state.upstream.as_ref()
             && upstream.definition == record.definition
             && upstream.secrets == environment.digest
-            && !upstream.is_closed()
+            && (!upstream.is_closed() || upstream.crashed_early(self.timeouts.retry))
         {
             return Ok(upstream.clone());
-        }
-        // One that crashes at every start would otherwise start again with
-        // each call, and with each list it announces.
-        if let Some(upstream) = state.upstream.as_ref()
-            && upstream.definition == record.definition
-            && upstream.secrets == environment.digest
-            && upstream.service.peer().is_transport_closed()
-            && !upstream.outdated.load(Ordering::Relaxed)
-            && upstream.started.elapsed() < self.timeouts.retry
-        {
-            return Err(UpstreamError::Closed);
         }
         if let Some(failure) = &state.failure
             && failure.definition == record.definition

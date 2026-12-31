@@ -4173,7 +4173,12 @@ fn kill(pid: u32) {
 /// One that crashes right after its start isn't started with every call.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_ends_right_after_its_start_waits() {
-    let s = setup().await;
+    let s = setup_with(vec![Setting {
+        name: "API_KEY".into(),
+        value: SettingValue::Secret,
+    }])
+    .await;
+    s.secrets.set(s.server, "API_KEY", "mistyped");
     let agent = s.connect(Mode::Ask).await;
     let echo = async || call(&agent.client, "fake__echo", json!({"text": "hi"})).await;
     assert_eq!(text(&echo().await), "hi");
@@ -4181,9 +4186,21 @@ async fn a_server_that_ends_right_after_its_start_waits() {
     // The first may still be answered; then its end is known.
     while echo().await.is_error != Some(true) {}
     for _ in 0..20 {
-        assert_eq!(echo().await.is_error, Some(true));
+        let answer = echo().await;
+        assert_eq!(answer.is_error, Some(true));
+        assert!(text(&answer).contains("stopped"), "{}", text(&answer));
+    }
+    // Its tools stay listed, also for a chat that starts only now.
+    let late = s.connect(Mode::Ask).await;
+    for client in [&agent.client, &late.client] {
+        assert!(names(client).await.contains(&"fake__echo".to_owned()));
     }
     assert_eq!(pids(s.workdir.path()).len(), 1, "not started again");
+
+    // What the user changes doesn't wait: it may be what was wrong.
+    s.secrets.set(s.server, "API_KEY", "corrected");
+    assert_eq!(text(&echo().await), "hi");
+    assert_eq!(pids(s.workdir.path()).len(), 2);
 }
 
 /// A server that ends by itself starts again with the next call.
