@@ -249,7 +249,7 @@ extension RowLayout {
                 var fields: [Field]
                 switch part.content {
                 case .text(let text): fields = [Field(text: text)]
-                case .code(let code, _, _): fields = [Field(text: MarkdownPart.codeText(code))]
+                case .code(let code, _, _, _): fields = [Field(text: MarkdownPart.codeText(code))]
                 case .math(let tex, nil): fields = [Field(text: MarkdownPart.mathSource(tex))]
                 case .math(let tex, _): fields = [Field(text: MarkdownPart.formula(tex))]
                 case .table(let table):

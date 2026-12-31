@@ -248,6 +248,8 @@ public enum AitvarasTokens {
         public static let numberFieldWidth: CGFloat = 84
         /// The project page's instructions field.
         public static let instructionsHeight: CGFloat = 96
+        /// The terminal panel beside the chat, before the user drags its edge.
+        public static let terminalWidth: CGFloat = 420
     }
     public enum Composer {
         public static let editorMin: CGFloat = 38
@@ -424,6 +426,24 @@ public enum AitvarasTokens {
             /// Failed, inside a terminal.
             public static let terminalFailed = SwiftUI.Color.token(light: (1, 0.5412, 0.5529, 1), dark: (1, 0.4196, 0.4353, 1))
             public static let onNeedsYou = SwiftUI.Color.token(light: (0.1137, 0.1137, 0.1216, 1), dark: (0.9608, 0.9608, 0.9686, 1))
+        }
+        public enum Terminal {
+            public static let black = SwiftUI.Color.token(0.4549, 0.4549, 0.4941, 1)
+            public static let red = SwiftUI.Color.token(1, 0.5412, 0.5529, 1)
+            public static let green = SwiftUI.Color.token(0.4941, 0.8471, 0.6275, 1)
+            public static let yellow = SwiftUI.Color.token(0.9412, 0.8078, 0.4784, 1)
+            public static let blue = SwiftUI.Color.token(0.5608, 0.7216, 1, 1)
+            public static let magenta = SwiftUI.Color.token(0.8431, 0.651, 1, 1)
+            public static let cyan = SwiftUI.Color.token(0.4784, 0.8392, 0.8784, 1)
+            public static let white = SwiftUI.Color.token(0.8392, 0.8392, 0.8627, 1)
+            public static let brightBlack = SwiftUI.Color.token(0.6431, 0.6431, 0.6824, 1)
+            public static let brightRed = SwiftUI.Color.token(1, 0.6902, 0.698, 1)
+            public static let brightGreen = SwiftUI.Color.token(0.6588, 0.9216, 0.7529, 1)
+            public static let brightYellow = SwiftUI.Color.token(1, 0.8902, 0.6392, 1)
+            public static let brightBlue = SwiftUI.Color.token(0.7255, 0.8235, 1, 1)
+            public static let brightMagenta = SwiftUI.Color.token(0.9098, 0.8, 1, 1)
+            public static let brightCyan = SwiftUI.Color.token(0.6627, 0.9176, 0.9412, 1)
+            public static let brightWhite = SwiftUI.Color.token(1, 1, 1, 1)
         }
         public enum Line {
             public static let separator = SwiftUI.Color.token(light: (0, 0, 0, 0.09), dark: (1, 1, 1, 0.12))

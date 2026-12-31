@@ -87,6 +87,57 @@
         "$value": "{palette.neutral.paper}"
       }
     },
+    "terminal": {
+      "$description": "The sixteen colors a command can name in its output, on surface.terminal.",
+      "black": {
+        "$value": "#74747E"
+      },
+      "red": {
+        "$value": "#FF8A8D"
+      },
+      "green": {
+        "$value": "#7ED8A0"
+      },
+      "yellow": {
+        "$value": "#F0CE7A"
+      },
+      "blue": {
+        "$value": "#8FB8FF"
+      },
+      "magenta": {
+        "$value": "#D7A6FF"
+      },
+      "cyan": {
+        "$value": "#7AD6E0"
+      },
+      "white": {
+        "$value": "#D6D6DC"
+      },
+      "brightBlack": {
+        "$value": "#A4A4AE"
+      },
+      "brightRed": {
+        "$value": "#FFB0B2"
+      },
+      "brightGreen": {
+        "$value": "#A8EBC0"
+      },
+      "brightYellow": {
+        "$value": "#FFE3A3"
+      },
+      "brightBlue": {
+        "$value": "#B9D2FF"
+      },
+      "brightMagenta": {
+        "$value": "#E8CCFF"
+      },
+      "brightCyan": {
+        "$value": "#A9EAF0"
+      },
+      "brightWhite": {
+        "$value": "#FFFFFF"
+      }
+    },
     "line": {
       "separator": {
         "$value": "rgba(255, 255, 255, 0.12)"

@@ -73,6 +73,8 @@ final class Appearance {
     /// The user's choice; a narrow window folds the sidebar anyway.
     var sidebarShown = true
     var sidebarWidth = AitvarasTokens.Layout.sidebarWidth
+    /// The terminal panel's width, dragged by the user.
+    private(set) var terminalWidth: CGFloat
     /// The folded sidebar is open over the content.
     var peeking = false
     @ObservationIgnored private var peekTask: Task<Void, Never>?
@@ -112,8 +114,16 @@ final class Appearance {
         backdrop = defaults.string(forKey: "appearance.backdrop").flatMap(Backdrop.init) ?? .dusk
         let saved = defaults.stringArray(forKey: "appearance.backdropColors") ?? []
         customColors = saved.count == 2 && saved.allSatisfy { Color(hex: $0) != nil } ? saved : ["8296FF", "C49EFF"]
+        let terminal = CGFloat(defaults.double(forKey: "terminal.width"))
+        terminalWidth = terminal > 0 ? terminal : AitvarasTokens.Layout.terminalWidth
         let size = defaults.double(forKey: "appearance.chatTextSize")
         storedChatSize = size > 0 ? Self.clampedChatSize(CGFloat(size)) : AitvarasTokens.Chat.size
+    }
+
+    /// Kept on this Mac only, like the window's size.
+    func setTerminalWidth(_ width: CGFloat) {
+        terminalWidth = min(max(width, AitvarasTokens.Layout.sidebarWidthMin), 3 * AitvarasTokens.Layout.terminalWidth)
+        defaults.set(Double(terminalWidth), forKey: "terminal.width")
     }
 
     /// Applies values that came from the core without sending them back.
