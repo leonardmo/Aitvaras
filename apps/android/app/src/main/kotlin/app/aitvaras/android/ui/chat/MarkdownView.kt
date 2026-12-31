@@ -302,7 +302,7 @@ private fun inline(formula: Formula, font: TextUnit, color: Color, density: Dens
 @Composable
 private fun MathBlock(tex: String, color: Color) {
     val density = LocalDensity.current
-    val size = with(density) { (T.Chat.sizeTouch.value * 1.1f).sp.toPx() }
+    val size = with(density) { chatText().fontSize.toPx() }
     val formula = remember(tex, size) { Formula.of(tex, size, display = true) } ?: return CodeBlock(tex)
     if (formula.width > WIDEST || formula.ascent + formula.descent > WIDEST) return CodeBlock(tex)
     Box(Modifier.fillMaxWidth().scrollsSideways().semantics { contentDescription = tex }) {
