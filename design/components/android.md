@@ -340,7 +340,9 @@ own: beside the chat there is no room.
 - **Keys** a phone's keyboard doesn't have, in one row above it, each
   `control.touch` high: Esc, Tab, Ctrl, the four arrows, Paste. Ctrl stays on for the
   next key. In large text the row scrolls sideways. A connected keyboard works
-  as on the Mac.
+  as on the Mac: Tab reaches the page's buttons, except Run and Run Again. When the
+  command ends or its device goes away, the page takes the focus from the output, so
+  a stray Return presses nothing.
 - **Copy:** a long press on the output selects text. The line ends that are there only
   because the phone is narrow aren't copied.
 - **Turning the phone** gives the command the new width and keeps everything.

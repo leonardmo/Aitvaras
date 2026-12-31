@@ -35,6 +35,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,15 +44,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
@@ -114,6 +125,28 @@ import uniffi.aitvaras_viewmodels.TerminalStyle
 @Composable
 fun TerminalPage(commands: Commands, chat: String, panel: CommandPanel) {
     val close = { commands.close(chat) }
+    val page = remember { FocusRequester() }
+    LaunchedEffect(panel) { page.requestFocus() }
+    CompositionLocalProvider(LocalTerminalFocus provides page) {
+        Box(
+            // With a connected keyboard Back would only leave the field or the button.
+            Modifier.onKeyEvent {
+                if (it.key != Key.Back) return@onKeyEvent false
+                if (it.type == KeyEventType.KeyUp) close()
+                true
+            }.focusRequester(page).focusTarget(),
+        ) { Panel(commands, chat, panel, close) }
+    }
+}
+
+/** The page itself. It has the focus whenever the output doesn't: Tab goes on from there, and a stray Return presses nothing. */
+private val LocalTerminalFocus = staticCompositionLocalOf<FocusRequester?> { null }
+
+/** For a button that starts a command: only a tap does (terminal-panel.md). */
+private val NO_KEYS = Modifier.focusProperties { canFocus = false }
+
+@Composable
+private fun Panel(commands: Commands, chat: String, panel: CommandPanel, close: () -> Unit) {
     when (panel) {
         is CommandPanel.Asks -> TerminalFrame(
             TerminalHead.asks(panel.warnings.isNotEmpty()), panel.command.command, commands.device, panel.folder, panel.warnings, close = close, run = { commands.confirm(chat) },
@@ -203,11 +236,11 @@ internal fun TerminalFrame(
         Box(if (asks && output == null) Modifier else Modifier.weight(1f)) { output?.invoke() }
         if (!typing) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(T.Space.sm, Alignment.End)) {
             val sendButton = @Composable { kind: ButtonKind -> AitvarasButton(if (sent) "Sent" else "Send to Chat", kind = kind, enabled = !sent, onClick = send) }
-            val againButton = @Composable { AitvarasButton("Run Again", onClick = again) }
+            val againButton = @Composable { AitvarasButton("Run Again", NO_KEYS, onClick = again) }
             when (head.foot) {
                 TerminalHead.Foot.Confirm -> {
                     AitvarasButton("Cancel", onClick = close)
-                    AitvarasButton("Run", kind = ButtonKind.Primary, onClick = run)
+                    AitvarasButton("Run", NO_KEYS, kind = ButtonKind.Primary, onClick = run)
                 }
                 TerminalHead.Foot.Stop, TerminalHead.Foot.Stopping -> {
                     // Nothing but Stop can be kept for a device that doesn't answer.
@@ -285,10 +318,15 @@ private fun TerminalText(
         send(input)
     }
     val keys = remember(output) { TerminalKeys(give) }
+    val page = LocalTerminalFocus.current
     LaunchedEffect(view, takesKeys) {
         val shown = view ?: return@LaunchedEffect
         shown.keys = keys.takeIf { takesKeys }
-        if (takesKeys && takesFocus()) shown.showKeyboard() else if (!takesKeys && focused) shown.hideKeyboard()
+        if (takesKeys && takesFocus()) shown.showKeyboard() else if (!takesKeys && focused) {
+            shown.hideKeyboard()
+            // Left to Android, the focus goes to some button, and the next Return presses it.
+            page?.requestFocus()
+        }
     }
     Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         Box(Modifier.weight(1f).fillMaxWidth().clip(WELL).background(T.Color.Surface.terminal())) {

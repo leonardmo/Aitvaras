@@ -2,6 +2,7 @@ package app.aitvaras.android
 
 import android.Manifest
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -36,16 +38,21 @@ import app.aitvaras.android.device.MicrophoneProblem
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.device.askWhileShown
+import app.aitvaras.android.session.CommandPanel
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.SuggestedCommand
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.Dock
 import app.aitvaras.android.ui.DockState
 import app.aitvaras.android.ui.LocalDock
 import app.aitvaras.android.ui.Member
+import app.aitvaras.android.ui.chat.TerminalKeyView
 import app.aitvaras.android.ui.chat.WaitingOver
+import app.aitvaras.android.ui.chats.Reach
 import app.aitvaras.android.ui.rememberBlurSource
 import app.aitvaras.android.ui.settings.DictationGroup
 import java.io.File
+import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +68,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 import uniffi.aitvaras_ffi.CardDeskInterface
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
@@ -375,6 +383,83 @@ class DictationScreenTest {
         answer.performSemanticsAction(SemanticsActions.RequestFocus)
         compose.mainClock.advanceTimeBy(100)
         answer.assertIsFocused()
+    }
+
+    private fun keyView(): View {
+        fun find(view: View): View? = view.takeIf { it is TerminalKeyView } ?: (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        return find(compose.activity.window.decorView)!!
+    }
+
+    /** A connected keyboard's key, long enough after the last change that no double press is meant. */
+    private fun press(code: Int) {
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnUiThread { for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) compose.activity.dispatchKeyEvent(KeyEvent(action, code)) }
+        compose.mainClock.advanceTimeBy(1_000)
+    }
+
+    private fun typing(): Session {
+        val session = session()
+        session.opened("a")
+        showApp(session)
+        session.opensTerminal()
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.runOnUiThread { keyView().requestFocus() }
+        compose.mainClock.advanceTimeBy(100)
+        press(KeyEvent.KEYCODE_Y)
+        assertTrue("the command has the keys", keyView().hasFocus())
+        return session
+    }
+
+    /** Return was meant for the command that just ended, or whose device just went away. */
+    @Test
+    fun aStrayReturnStartsAndStopsNothing() {
+        val session = typing()
+        val commands = session.devices.first().commands
+        val changes = listOf(
+            { commands.show(listOf(command.copy(state = CommandState.Ended(0), running = false, endedMs = 2uL))) },
+            { commands.follow("Laptop", Reach.OFFLINE) },
+        )
+        for (change in changes) {
+            compose.runOnUiThread { commands.show(listOf(command)) }
+            compose.mainClock.advanceTimeBy(500)
+            compose.runOnUiThread { keyView().requestFocus() }
+            press(KeyEvent.KEYCODE_Y)
+            assertTrue(keyView().hasFocus())
+            compose.runOnUiThread { change() }
+            repeat(3) { press(KeyEvent.KEYCODE_ENTER) }
+            assertEquals(emptyList<Any>(), mac.clicks)
+            assertEquals(emptyList<Any>(), mac.stopped)
+        }
+    }
+
+    /** Tab reaches every other button, but only a tap starts a command. */
+    @Test
+    fun noKeyReachesTheButtonsThatStart() {
+        val session = typing()
+        val commands = session.devices.first().commands
+        val asks = SuggestedCommand("a", 4uL, "sudo true")
+        for ((change, name) in listOf(
+            { commands.show(listOf(command.copy(state = CommandState.Ended(0), running = false, endedMs = 2uL))) } to "Run Again",
+            { commands.panels["a"] = CommandPanel.Asks(asks, listOf("Admin rights"), "website") } to "Run",
+        )) {
+            compose.runOnUiThread { change() }
+            compose.mainClock.advanceTimeBy(500)
+            val start = compose.onNode(hasText(name) and hasClickAction())
+            start.assertExists()
+            repeat(8) {
+                press(KeyEvent.KEYCODE_TAB)
+                start.assertIsNotFocused()
+            }
+        }
+    }
+
+    @Test
+    fun backHidesTheTerminalAtOnceAlsoWhileTyping() {
+        val session = typing()
+        press(KeyEvent.KEYCODE_BACK)
+        assertEquals(null, session.terminal)
+        assertEquals("the chat stays", "a", session.chat?.id)
     }
 
     @Test
