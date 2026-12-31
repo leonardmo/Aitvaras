@@ -74,15 +74,18 @@ impl Apart {
 
     pub(crate) fn variable(&mut self, name: &str, value: &str) {
         // `F=(a b)`.
-        if let Some(list) = value.strip_prefix('(').and_then(|v| v.strip_suffix(')')) {
-            for value in list.split_whitespace().take(MAX_VARIABLES + 1) {
-                self.variable(name, value.trim_matches(['"', '\'']));
+        let list = value.strip_prefix('(').and_then(|v| v.strip_suffix(')'));
+        let values: Vec<&str> = match list {
+            Some(list) => (list.split_whitespace())
+                .map(|value| value.trim_matches(['"', '\'']))
+                .collect(),
+            None => vec![value],
+        };
+        for value in values {
+            if self.variables.len() >= MAX_VARIABLES {
+                self.too_much = true;
+                return;
             }
-            return;
-        }
-        if self.variables.len() >= MAX_VARIABLES {
-            self.too_much = true;
-        } else {
             self.variables.push((name.to_owned(), value.to_owned()));
         }
     }
@@ -345,7 +348,8 @@ impl Lists {
                 .any(|pattern| fits(pattern, name) || inside.iter().any(|n| fits(pattern, n)));
         let above = file.rsplit_once('/').map_or("", |(above, _)| above);
         named
-            && self.roots.iter().any(|root| {
+            // What a relative one is, the folders the command goes to say.
+            && self.roots.iter().filter(|root| root.starts_with('/')).any(|root| {
                 let root = root.trim_end_matches('/');
                 root.ends_with(file)
                     || may_be(root, &[file])
@@ -472,7 +476,7 @@ impl Scan<'_> {
         }
         self.copied_to(apart, starts, name, &whole, tried);
         if apart.xargs.contains(name) || texts.iter().any(|text| apart.is_fed(text)) {
-            self.listed(apart, Some(name), false, tried);
+            self.listed(apart, Some((name, whole.as_slice())), false, tried);
         }
     }
 
@@ -517,9 +521,15 @@ impl Scan<'_> {
 
     /// The rules about files for whatever another program lists for this one:
     /// a program, or a file it reads or writes.
-    fn listed(&mut self, apart: &Apart, name: Option<&str>, writes: bool, tried: &mut usize) {
+    fn listed(
+        &mut self,
+        apart: &Apart,
+        program: Option<(&str, &[&str])>,
+        writes: bool,
+        tried: &mut usize,
+    ) {
         for lists in &apart.lists {
-            *tried += lists.roots.len() + 1;
+            *tried += lists.roots.len() * (lists.names.len() + 1) + 1;
             if *tried > MAX_TRIED {
                 self.risk(ServerRisk::Unreadable);
                 return;
@@ -527,6 +537,15 @@ impl Scan<'_> {
             let mut files: Vec<String> = Vec::new();
             if lists.names.is_empty() {
                 files.extend(lists.roots.iter().cloned());
+            }
+            // In a folder that is protected itself, by the whole path.
+            for root in &lists.roots {
+                let protected = is_security_file(root, None)
+                    || SYSTEM_SECRETS.iter().any(|secret| root.contains(secret));
+                if protected {
+                    let root = root.trim_end_matches('/');
+                    files.extend(lists.names.iter().map(|name| format!("{root}/{name}")));
+                }
             }
             // By their own name, wherever they are.
             files.extend((lists.names.iter()).filter_map(|pattern| {
@@ -547,8 +566,20 @@ impl Scan<'_> {
                 files.push(format!("{secret}{key}"));
             }
             for file in files {
-                match name {
-                    Some(name) => self.files(name, &[file.as_str()], None),
+                match program {
+                    // Among its own arguments: the first one of `grep` is a
+                    // pattern, the last one of `cp` where it goes.
+                    Some((name, texts)) => {
+                        *tried += texts.len();
+                        if *tried > MAX_TRIED {
+                            self.risk(ServerRisk::Unreadable);
+                            return;
+                        }
+                        let mut with = texts.to_vec();
+                        let last = !matches!(name, "cp" | "mv" | "scp" | "rsync" | "install");
+                        with.insert(if last { with.len() } else { 0 }, &file);
+                        self.files(name, &with, None);
+                    }
                     None if writes => self.writes(&file, None),
                     None => self.reads(&file, None),
                 }

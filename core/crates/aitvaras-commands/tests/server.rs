@@ -505,6 +505,15 @@ fn a_folder_first_hides_nothing() {
             "while read f; do sed -i s/a/b/ $f; done <<< /etc/ssh/sshd_config",
             "F=(/etc/ssh/sshd_config /etc/sudoers); sed -i s/a/b/ ${F[0]}",
             "S=ssh; systemctl stop $S",
+            "find /etc/ssh/sshd_config.d -name '*.conf' | xargs sed -i s/no/yes/",
+            "sudo find /etc/ssh/sshd_config.d -name '*.conf' -exec chmod 666 {} \\;",
+            "find /etc/ufw -name '*.rules' | xargs sed -i s/a/b/",
+            "find /etc/ssh/sshd_config.d -name '*.conf' | while read f; do sudo sed -i s/a/b/ $f; done",
+            "sudo sed -i s/no/yes/ $(find /etc/sudoers.d -name '90-*')",
+            "find /etc/sudoers.d -name '90-*' -exec sed -i s/a/b/ {} +",
+            "find /etc/{ssh,pam.d} -type f | xargs sed -i s/a/b/",
+            "cd /etc && for f in passwd sudoers; do echo x > $f; done",
+            "cd /etc && ls | while read f; do sed -i s/a/b/ $f; done",
             "for s in web ufw; do sudo systemctl stop $s; done",
             "cp -t /etc /srv/passwd",
             "install -m 600 /srv/x/authorized_keys ~/.ssh",
@@ -554,6 +563,15 @@ fn a_folder_first_hides_nothing() {
             "cd /srv/app && find . -name '*.php' | xargs chmod 644",
             "find /var/log \\( -name '*.log' -o -name '*.gz' \\) | while read f; do gzip $f; done",
             "find ~/.ssh -name '*.pub' | xargs cat",
+            "cp ~/.ssh/*.pub /srv/x",
+            "cd /srv/app && find . -name '*.py' -exec sed -i s/a/b/ {} +",
+            "cd /srv/app && find . -type f -exec chmod 644 {} +",
+            "cd /srv/app && find . | xargs chown www-data:www-data",
+            "cd /srv/app && ls -la && docker restart $(docker ps -q)",
+            "ls -la; kill $(cat /srv/app/app.pid)",
+            "cd /srv/app && ls | while read f; do gzip $f; done",
+            "cd /srv/app && rg -l foo | xargs sed -i s/foo/bar/",
+            "chmod 644 /etc/{nginx,app}/site.conf",
             "echo done; ls /srv | while read f; do mkdir /srv/new/$f; done",
             "F=/srv/app/app.conf; sed -i s/a/b/ $F",
             "tar xzf /srv/x.tar.gz -C /srv/app",
@@ -694,6 +712,10 @@ fn passwords_and_keys() {
             "find ~/.ssh -type f | while read f; do base64 < \"$f\"; done",
             "cat $(find ~/.ssh -type f)",
             "find ~/.ssh -type f | xargs cat",
+            "find /etc -type f | xargs grep -h x",
+            "find . -type f -exec cat {} +",
+            "find ~/.ssh -type f -exec sed -n p {} \\;",
+            "find ~/.ssh -name deploy -exec cp {} /srv/www/ \\;",
             "find /srv -name .env | xargs cat",
             "ls -d /srv/app/.env | xargs cat",
             "cd /etc && for f in passwd group shadow; do sudo cp -p $f $f.bak; done",
@@ -842,6 +864,8 @@ fn what_cant_be_read() {
     let folders: String = (0..32).map(|n| format!("cd /a{n}; ")).collect();
     let places = folders.clone();
     let folders = format!("{folders}docker run -i {}", "sh ".repeat(4000));
+    let nested = format!("F={}{}", "(".repeat(8000), ")".repeat(8000));
+    on_server(&nested);
     let more: String = (0..40).map(|n| format!("cd /a{n}; ")).collect();
     let values: String = (0..60).map(|n| format!("F={n}; ")).collect();
     let values = format!("{values}cp {}", "$F ".repeat(4000));

@@ -961,7 +961,8 @@ fn reveals(given: &str, folder: Option<&str>) -> bool {
     }
     let mut above = String::new();
     let mut in_ssh = false;
-    for part in path.split('/').filter(|part| !part.is_empty()) {
+    // `{}` is what `find` found, which has its own rules.
+    for part in (path.split('/')).filter(|part| !matches!(*part, "" | "{}")) {
         // Everything in `.ssh` but what holds no key.
         if in_ssh
             && !(part.starts_with("known_hosts") || part == "config" || part == "authorized_keys")
@@ -2311,14 +2312,28 @@ pub(crate) fn holds(folder: &str, files: &[&str]) -> bool {
     files.iter().any(below)
 }
 
+/// Whether `{ssh,pam.d}` can stand for `name`. One that goes on after a `/`
+/// can be anything.
+fn in_braces(part: &str, name: &str) -> bool {
+    let Some((before, rest)) = part.split_once('{') else {
+        return false;
+    };
+    match rest.split_once('}') {
+        Some((names, after)) if !rest.contains('{') => names
+            .split(',')
+            .any(|one| fits(&format!("{before}{one}{after}"), name)),
+        _ => true,
+    }
+}
+
 /// Whether a pattern can stand for one of `files`, or a folder above it.
 pub(crate) fn may_be(pattern: &str, files: &[&str]) -> bool {
     pattern.starts_with('/')
-        && pattern.contains(['*', '?', '['])
+        && pattern.contains(['*', '?', '[', '{'])
         && files.iter().any(|file| {
             pattern.split('/').zip(file.split('/')).all(|(part, name)| {
                 let hidden = name.starts_with('.') && !part.starts_with('.');
-                part.contains('[') || !hidden && fits(part, name)
+                part.contains('[') || in_braces(part, name) || !hidden && fits(part, name)
             })
         })
 }
@@ -2347,7 +2362,10 @@ fn copies_secrets(name: &str, texts: &[&str], folder: Option<&str>) -> bool {
     texts.iter().enumerate().any(|(at, arg)| {
         let path = resolved(arg, folder);
         Some(at) != last
-            && (may_be(&path, SYSTEM_SECRETS)
+            // Further down, `reveals` knows which files matter (`.ssh/*.pub`).
+            && (SYSTEM_SECRETS.iter().any(|secret| {
+                path.split('/').count() <= secret.split('/').count() && may_be(&path, &[secret])
+            })
                 || packs && path.starts_with('/') && holds(&path, SYSTEM_SECRETS))
     })
 }
