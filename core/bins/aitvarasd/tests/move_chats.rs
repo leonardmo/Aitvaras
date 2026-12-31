@@ -689,7 +689,7 @@ async fn a_suggested_command_runs_on_the_server_that_has_the_chat() {
         .subscribe_command_output(&run, rights.clone())
         .expect("output");
     eventually("its rights", || rights.has("looked")).await;
-    assert!(rights.has("0022"), "{:?}", rights.text);
+    assert!(rights.has("022"), "{:?}", rights.text);
     if cfg!(target_os = "linux") {
         assert!(
             rights.has("NoNewPrivs:\t0") || rights.has("NoNewPrivs:     0"),

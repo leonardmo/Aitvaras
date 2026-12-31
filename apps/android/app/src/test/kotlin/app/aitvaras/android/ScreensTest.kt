@@ -46,6 +46,7 @@ import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.cardRoom
 import app.aitvaras.android.ui.chat.shortened
 import app.aitvaras.android.ui.settings.outOfReach
+import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -234,7 +235,19 @@ class ScreensTest {
         assertTrue(mac.outOfReach!!.startsWith("It's off or asleep, or this phone can't reach it."))
         // The row doesn't say whether it's a Mac or a phone, so the advice does.
         assertTrue(mac.outOfReach!!.contains("For a Mac that's awake"))
-        assertEquals("nothing syncs: it is offline", null, mac.copy(syncsThrough = null).outOfReach)
+    }
+
+    /** The page of a device whose rows are off says why, and which side has to be updated. */
+    @Test
+    fun aDevicePageSaysWhyNothingCanBeChanged() {
+        val mac = DeviceRow("1", "Mac", true, DeviceLink.OFFLINE, null, false, null, null)
+        assertEquals("Its settings can be changed when it's back.", mac.outOfReach)
+        assertEquals(null, mac.copy(link = DeviceLink.ONLINE).outOfReach)
+        assertEquals(null, mac.copy(link = DeviceLink.CONNECTING).outOfReach)
+        val old = mac.copy(link = DeviceLink.UPDATE_NEEDED, newer = false)
+        assertEquals("Needs an update" to "Mac runs an older version and syncs nothing until it's updated there.", old.status to old.outOfReach)
+        val new = old.copy(newer = true)
+        assertEquals("This phone needs an update" to "Mac runs a newer version. Update this phone to sync with it.", new.status to new.outOfReach)
     }
 
     /** After a restart the Keystore can be busy: that must not switch "Stay connected" off, which nothing but the open app would undo. */

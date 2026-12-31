@@ -246,7 +246,7 @@ private struct NewProjectGroups: View {
                     Button("Remove") { draft.leaveOut(device.id) }
                 }
             }
-            .onChange(of: session.devices.map(\.id), initial: true) { _, paired in draft.keepOnly(paired: paired) }
+            .onChange(of: session.devices.map(\.id), initial: true) { _, paired in draft.keepOnly(paired: paired, thisMac: session.deviceId) }
             let others = session.devices.filter { $0.takesChats && !draft.deviceFolders.keys.contains($0.id) }
             if !others.isEmpty {
                 SettingsRow(label: "Another device", hint: "Chats can run on every device with a folder.") {

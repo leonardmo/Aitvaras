@@ -45,17 +45,17 @@ fun SearchHits(session: Session, finder: ChatFinder) {
         hits("Chats", titles, false, { AnnotatedString(it.line) }) { session.open(it) }
         hits("Messages", messages, true, { row ->
             finder.hits[row.chat.id]?.preview?.takeIf { it.isNotBlank() }?.let { marked(around(it, query), query, mark) } ?: AnnotatedString(row.deviceName)
-        }) { row ->
+        }, { finder.hits[it.chat.id]?.count?.toInt() }) { row ->
             session.open(row)
             session.chat?.find(finder.query, finder.options, finder.hits[row.chat.id]?.rows?.firstOrNull())
         }
     }
 }
 
-private fun LazyListScope.hits(title: String, rows: List<ChatOnDevice>, plain: Boolean, line: (ChatOnDevice) -> AnnotatedString, open: (ChatOnDevice) -> Unit) {
+private fun LazyListScope.hits(title: String, rows: List<ChatOnDevice>, plain: Boolean, line: (ChatOnDevice) -> AnnotatedString, matches: (ChatOnDevice) -> Int? = { null }, open: (ChatOnDevice) -> Unit) {
     if (rows.isEmpty()) return
     item(key = title) { GroupTitle(title, Modifier.animateItem()) }
-    items(rows, key = { "$title ${it.device} ${it.chat.id}" }) { row -> ChatRow(row, Modifier.animateItem(), line(row), plain) { open(row) } }
+    items(rows, key = { "$title ${it.device} ${it.chat.id}" }) { row -> ChatRow(row, Modifier.animateItem(), line(row), plain, matches = matches(row)) { open(row) } }
 }
 
 /** [text] on one line, starting shortly before the first place that matches [query], so that it is in view. */

@@ -326,6 +326,40 @@ final class JoiningTests: XCTestCase {
         XCTAssertEqual(row(.online, through: nil).status, "Online")
     }
 
+    func testAnOutdatedPairNamesTheSideThatHasToUpdate() {
+        XCTAssertEqual(row(.updateNeeded).updateNotice, "Server needs an update")
+        XCTAssertEqual(row(.updateNeeded, newer: true).updateNotice, "This Mac needs an update to sync with Server")
+    }
+
+    func testAChatThatLoadsSaysWhatItWaitsFor() {
+        func text(_ link: DeviceLink, mayUse: Bool? = true, newer: Bool = false) -> String {
+            row(link, newer: newer).loading(DeviceReach(link: link, mayUse: mayUse))
+        }
+        XCTAssertEqual(text(.online), "Getting the chat from Server…")
+        XCTAssertEqual(text(.connecting), "Connecting to Server…")
+        XCTAssertEqual(text(.offline), "Server can't be reached now. The chat comes when it's back.")
+        XCTAssertEqual(text(.online, mayUse: false), "Server doesn't allow this Mac.")
+        XCTAssertEqual(text(.updateNeeded), "Server needs an update.")
+        XCTAssertEqual(text(.updateNeeded, newer: true), "This Mac needs an update to sync with Server.")
+    }
+
+    func testACopySaysWhyItsDeviceIsAway() {
+        func text(_ link: DeviceLink, mayUse: Bool? = true, newer: Bool = false) -> String {
+            row(link, newer: newer).copyNote(DeviceReach(link: link, mayUse: mayUse))
+        }
+        XCTAssertEqual(text(.online), "A copy. Server runs this chat.")
+        XCTAssertEqual(text(.offline), "A copy. Server is offline.")
+        XCTAssertEqual(text(.connecting), "A copy. Connecting to Server…")
+        XCTAssertEqual(text(.online, mayUse: false), "A copy. Server doesn't allow this Mac.")
+        XCTAssertEqual(text(.updateNeeded), "A copy. Server needs an update.")
+        XCTAssertEqual(text(.updateNeeded, newer: true), "A copy. This Mac needs an update to sync with Server.")
+        XCTAssertEqual(row(.offline).named("Attic").copyNote(.offline), "A copy. Attic is offline.")
+    }
+
+    private func row(_ link: DeviceLink, newer: Bool = false) -> DeviceRow {
+        DeviceRow(id: "id", name: "Server", hasScreen: false, link: link, appVersion: nil, newer: newer, syncsThrough: nil)
+    }
+
     // MARK: The user check and the link
 
     func testTheFakeCheckWorksOnlyInAnIsolatedProfile() async {

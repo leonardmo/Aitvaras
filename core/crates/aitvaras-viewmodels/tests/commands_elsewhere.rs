@@ -760,7 +760,7 @@ async fn every_device_that_may_use_it_can_stop_it() {
 /// same lines as one on the device itself, at least the last ones.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn much_output_arrives_with_its_end() {
-    let command = "for i in $(seq 1 6000); do printf '\\033[31m%s\\033[0m%s\\033[1mx\\033[0m\\n' \
+    let command = "for i in $(seq 1 4500); do printf '\\033[31m%s\\033[0m%s\\033[1mx\\033[0m\\n' \
                    \"$i\" \"$(printf '%040d' $i)\"; done; echo done; read -r a";
     let command = command.replace(
         "$(printf '%040d' $i)",
@@ -783,6 +783,10 @@ async fn much_output_arrives_with_its_end() {
     let _late = remote.subscribe_command_output(&run, late.clone()).unwrap();
     late.until("done").await;
     let all = here.text();
+    let size = serde_json::to_vec(&*here.lines.lock().unwrap())
+        .unwrap()
+        .len();
+    assert!(size > 1024 * 1024, "over the limit: {size}");
     for panel in [&there, &late] {
         let shown = panel.text();
         assert!(shown.len() > 1000, "{}", shown.len());

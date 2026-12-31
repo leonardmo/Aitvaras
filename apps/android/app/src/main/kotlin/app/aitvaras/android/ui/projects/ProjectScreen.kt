@@ -55,7 +55,6 @@ import app.aitvaras.android.ui.chat.agentTitle
 import app.aitvaras.android.ui.chat.hint
 import app.aitvaras.android.ui.chat.runs
 import app.aitvaras.android.ui.chat.title
-import app.aitvaras.android.ui.chats.ChatRow
 import app.aitvaras.android.ui.chats.icon
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.settings.status
@@ -100,7 +99,6 @@ private fun LazyListScope.groups(session: Session, project: ProjectRow, own: Pro
     item(key = "folders") { Folders(session, project) }
     item(key = "new chats") { StartGroup(session, project, own) }
     if (project.storage == ProjectStorage.Git) item(key = "builds") { Builds(session, project, own) }
-    item(key = "archived") { Archived(session, project) }
     if (!project.isGeneral) item(key = "files") { Files(session, project) }
     item(key = "servers") {
         val servers = session.servers.rows.mapNotNull { server -> server.projects.firstOrNull { it.projectId == project.id }?.let { server to it.on } }
@@ -216,19 +214,6 @@ private fun Builds(session: Session, project: ProjectRow, own: ProjectSettings) 
     }
     if (editing) TextDialog("Setup command", own.setup, 1000, "None", close = { editing = false }) {
         session.act { session.core.setSetting(ProjectStart.SETUP, project.id, SettingValues.quoted(it)) }
-    }
-}
-
-@Composable
-private fun Archived(session: Session, project: ProjectRow) {
-    val chats = session.allChats.filter { it.chat.archived && it.chat.projectId == project.id }.sortedByDescending { it.chat.updatedMs }
-    var open by remember { mutableStateOf(false) }
-    Group { ListRow("Archived chats", onClick = if (chats.isEmpty()) null else ({ open = true })) { if (chats.isEmpty()) Text("0", color = T.Color.Text.secondary(), style = TypeRole.Body.style()) else Next("${chats.size}") } }
-    if (open) Sheet("Archived chats", { open = false }) {
-        for (row in chats) ChatRow(row, draft = row.chat.id in session.drafts.chats, runs = session.commandsOf(row.device)?.running(row.chat.id) != null) {
-            open = false
-            session.open(row)
-        }
     }
 }
 

@@ -35,8 +35,10 @@ import uniffi.aitvaras_viewmodels.MemoryFilter
 import uniffi.aitvaras_viewmodels.MemoryListener
 import uniffi.aitvaras_viewmodels.MirrorsListener
 import uniffi.aitvaras_viewmodels.NewChatDefaultsView
+import uniffi.aitvaras_viewmodels.NewProject
 import uniffi.aitvaras_viewmodels.OutdatedAgent
 import uniffi.aitvaras_viewmodels.PermissionsListener
+import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.UpdateTo
@@ -151,6 +153,18 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     var defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.ASK)
     val remembered = mutableListOf<Pair<String, String>>()
 
+    override fun deviceId(): String? = "this-phone"
+
+    var projectProblem: Exception? = null
+    var projectWait: CompletableDeferred<Unit>? = null
+    var created = 0
+    override suspend fun createProjectWith(project: NewProject): ProjectRow {
+        projectWait?.await()
+        projectProblem?.let { throw it }
+        created++
+        return ProjectRow(project.name, project.name, false, null, null, null, null, null)
+    }
+
     /** Each project put in the place of another. */
     val moved = mutableListOf<Pair<String, String>>()
     override suspend fun moveProject(projectId: String, target: String) {
@@ -197,7 +211,9 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     override fun subscribeGroup(listener: GroupListener) = SilentSubscription()
     override fun subscribeMcpServers(listener: McpServersListener) = SilentSubscription()
     override fun subscribeMemories(filter: MemoryFilter, listener: MemoryListener) = MemoryScreenSubscription(NoHandle)
-    override fun subscribeMirrors(listener: MirrorsListener) = SilentSubscription()
+    var mirrors: MirrorsListener? = null
+    override fun subscribeMirrors(listener: MirrorsListener) = SilentSubscription().also { mirrors = listener }
+    override fun subscribeMirrorTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow()
     override fun subscribePermissions(listener: PermissionsListener) = SilentSubscription()
     override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription().also { projects = listener }
     override fun subscribeSettings(projectId: String?, listener: SettingsListener) = SilentSubscription().also { settings = listener }

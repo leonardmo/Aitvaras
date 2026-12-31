@@ -14,7 +14,7 @@ const out = join(root, '../apps/android/app/src/main/res/drawable');
 const source = 'https://raw.githubusercontent.com/google/material-design-icons/master/symbols/android';
 const interfaceIcons = `
   add all_inclusive archive arrow_downward arrow_forward arrow_upward attach_file auto_awesome back_hand bolt cancel check
-  check_circle chevron_left chevron_right close close_fullscreen cloud content_copy
+  check_circle chevron_left chevron_right close close_fullscreen cloud coffee content_copy
   create_new_folder delete description devices dns edit edit_square error expand_less expand_more
   fingerprint folder fork_right gpp_maybe help history hourglass_empty image info link lock memory
   open_in_full pause photo_camera picture_as_pdf priority_high qr_code_2 schedule search settings
