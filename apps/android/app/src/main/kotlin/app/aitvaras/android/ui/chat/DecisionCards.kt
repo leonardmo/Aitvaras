@@ -367,7 +367,8 @@ private const val MOST_TOOLS = 8
 
 @Composable
 private fun ServerReview(session: Session, core: RemoteCore, proposal: String, server: ProposalServerView) {
-    val marks = remember { mutableStateMapOf<String, ToolMarkKind>() }
+    // They outlive the card, for these tools as they are now: others never take them over.
+    val marks = session.cardInputs(proposal, "${server.id} ${server.tools}").marks
     var choosing by remember { mutableStateOf<String?>(null) }
     var all by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }

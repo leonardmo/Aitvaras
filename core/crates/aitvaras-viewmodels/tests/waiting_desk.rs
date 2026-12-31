@@ -181,6 +181,30 @@ fn a_double_tap_answers_one_card() {
     assert!(desk.answer(next_turn, 3 * ARMED));
 }
 
+/// The servers of an accepted proposal each have their own buttons.
+#[test]
+fn a_step_on_one_server_locks_the_others_only_for_a_double_click() {
+    let mut desk = WaitingDesk::default();
+    let mut waiting = chat("a", None, &[]);
+    let server = |id: &str| {
+        json!({
+            "id": id, "name": id, "status": "waiting", "tools": [], "hosted": false,
+            "needsSignIn": false, "keys": [], "otherKeys": [], "hasKey": false, "problem": null,
+        })
+    };
+    let proposal = json!({
+        "id": "p", "revision": 1, "status": "approved", "mayRepeat": false, "changes": [],
+        "fields": [], "servers": [server("one"), server("two")],
+    });
+    waiting.proposals = vec![serde_json::from_value(proposal).unwrap()];
+    desk.update(here(vec![waiting]), open(), 0, 0);
+    desk.open(0);
+    let turn = desk.view(ARMED).shown.unwrap().turn;
+    assert!(desk.answer(turn, ARMED));
+    assert!(!desk.answer(turn, ARMED + 300), "a double click");
+    assert!(desk.answer(turn, 2 * ARMED), "the other server");
+}
+
 #[test]
 fn an_answer_that_didnt_get_through_can_be_given_again() {
     let mut desk = WaitingDesk::default();

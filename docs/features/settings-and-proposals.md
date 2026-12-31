@@ -191,7 +191,8 @@ is tracked in #123.
 - **The device in use comes first** (D39, #700). While the user is active in
   Aitvaras on one device, that one shows what came up, and the others wait up to
   two minutes for a reaction. They notify sooner when the user leaves it. Built
-  for chats that need the user and for finished, failed and stopped ones.
+  on the phone for chats that need the user and for finished, failed and stopped
+  ones; on the Mac so far for approvals and for its own chats that got no further.
 - **From any chat:** a bar in the open chat says "1 chat needs you" and opens the
   full card on top of it (`design/components/transcript-and-cards.md`, "From any
   chat").

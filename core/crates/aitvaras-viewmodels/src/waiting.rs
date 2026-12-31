@@ -70,6 +70,15 @@ pub enum WaitingCard {
     },
 }
 
+impl WaitingCard {
+    /// Servers of an accepted proposal are finished in several steps, each on
+    /// its own, and Reject stays usable meanwhile (mcp-servers.md, "Declining
+    /// later"). So an answer there locks out only a double click.
+    fn has_steps(&self) -> bool {
+        matches!(self, WaitingCard::Proposal { proposal } if proposal.status == "approved")
+    }
+}
+
 /// The card on top.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -324,7 +333,12 @@ impl WaitingDesk {
         if top.turn != turn || now < top.armed_at {
             return false;
         }
-        top.armed_at = now.saturating_add(RETRY_MS);
+        let steps = self
+            .items
+            .iter()
+            .find(|item| item.key == top.key)
+            .is_some_and(|item| item.card.has_steps());
+        top.armed_at = now.saturating_add(if steps { ARM_MS } else { RETRY_MS });
         true
     }
 

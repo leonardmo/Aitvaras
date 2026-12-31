@@ -407,6 +407,8 @@ async fn a_failed_chat_that_the_user_continued_is_no_news() {
         chat
     };
     let continued = gives_up().await;
+    let deleted = gives_up().await;
+    let archived = gives_up().await;
     let left = gives_up().await;
     assert_eq!(mac.notified(), [] as [String; 0], "the phone shows it");
     let remote = phone.core.on(&mac.id()).unwrap();
@@ -415,6 +417,13 @@ async fn a_failed_chat_that_the_user_continued_is_no_news() {
         .deliveries
         .until(|| is(&continued, ChatState::Running))
         .await;
+    let card = mac.core.delete_chat(&deleted).await.unwrap();
+    mac.core.approve(&card, false).await.unwrap();
+    chats
+        .deliveries
+        .until(|| chats.get(&deleted).is_none())
+        .await;
+    mac.core.set_chat_archived(&archived, true).await.unwrap();
     phone.core.user_left();
     // The other one is still where it was.
     until(|| async { !mac.notified().is_empty() }).await;

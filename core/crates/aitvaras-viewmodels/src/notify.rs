@@ -61,12 +61,18 @@ impl Halted {
         })
     }
 
-    /// Whether the chat went on since, or was stopped. One that failed
-    /// instead is still news, and so is one that can't be read.
+    /// Whether the chat went on since, was stopped, archived or deleted. One
+    /// that failed instead is still news, and so is one that can't be read.
     fn over(&self, store: &Store, core: &Weak<Core>) -> bool {
-        now(store, core, self.chat).is_some_and(|(stuck, status)| {
-            !stuck && status != ChatStatus::Failed && (self.stuck || status != self.status)
-        })
+        match store.read(|conn| chats::get(conn, self.chat)) {
+            Ok(Some(record)) if !record.archived => {
+                now(store, core, self.chat).is_some_and(|(stuck, status)| {
+                    !stuck && status != ChatStatus::Failed && (self.stuck || status != self.status)
+                })
+            }
+            Ok(_) => true,
+            Err(_) => false,
+        }
     }
 }
 

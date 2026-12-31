@@ -11,6 +11,9 @@ final class CardInputs {
     var picks: [String: Set<String>] = [:]
     /// Typed answers by question.
     var typed: [String: String] = [:]
+    /// What a server's tools may do, where the user changed it, by the server
+    /// and the tools it showed.
+    var marks: [String: [String: ToolMarkKind]] = [:]
     /// The user answered; the core hasn't said so yet.
     private(set) var sent = false
     /// A long command and its reason show whole.

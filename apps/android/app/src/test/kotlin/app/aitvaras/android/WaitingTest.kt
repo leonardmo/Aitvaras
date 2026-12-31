@@ -48,6 +48,11 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import android.app.NotificationManager
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
+import app.aitvaras.android.ui.Ask
+import app.aitvaras.android.ui.Sheet
 import uniffi.aitvaras_ffi.CardDeskInterface
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
@@ -245,6 +250,33 @@ class WaitingTest {
         compose.runOnIdle { session.waiting.look() }
         compose.onNodeWithText("Try Again").assertExists()
         compose.onNodeWithText("Critical").assertExists()
+        // Closed and opened again: the tool must not fall back to the looser mark.
+        val open = desk.view
+        compose.runOnIdle { session.waiting.close() }
+        compose.onNodeWithText("Try Again").assertDoesNotExist()
+        desk.view = open
+        compose.runOnIdle { session.waiting.look() }
+        compose.onNodeWithText("Critical").assertExists()
+    }
+
+    /** Sheets and dialogs are windows of their own, which the activity hears nothing of. */
+    @Test
+    fun aTouchInASheetOrADialogCountsAsBeingHere() {
+        var here = 0
+        val asks = mutableStateOf(false)
+        compose.setContent {
+            CompositionLocalProvider(LocalUserIsHere provides { here++ }) {
+                if (asks.value) Ask("Sure?", {}, confirm = {}) { Text("In the dialog") } else Sheet("Menu", {}) { Text("In the sheet") }
+            }
+        }
+        for ((text, dialog) in listOf("In the sheet" to false, "In the dialog" to true)) {
+            compose.runOnIdle {
+                asks.value = dialog
+                here = 0
+            }
+            compose.onNodeWithText(text).performTouchInput { click() }
+            compose.runOnIdle { assertTrue(text, here > 0) }
+        }
     }
 
     @Test

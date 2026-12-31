@@ -256,7 +256,7 @@ struct ConfigurationProposalCard: View {
     }
 }
 
-private struct ConfigurationServerReview: View {
+struct ConfigurationServerReview: View {
     let proposal: String
     let server: ProposalServerView
     /// Neither is there in the gallery.
@@ -264,7 +264,8 @@ private struct ConfigurationServerReview: View {
     let settings: SettingsModel?
     let device: String
     @Environment(\.cardTakesAnswer) private var takesAnswer
-    @State private var choices: [String: ToolMarkKind] = [:]
+    @Environment(\.cardInputs) private var kept
+    @State private var own = CardInputs()
     @State private var showsAll = false
     @State private var error: String?
     @State private var working = false
@@ -279,9 +280,19 @@ private struct ConfigurationServerReview: View {
             }
         }
         .onChange(of: server.status) {
-            choices.removeAll()
+            choices = [:]
             error = nil
         }
+    }
+
+    /// Marks for these tools as they are now: others never take them over.
+    private var choices: [String: ToolMarkKind] {
+        get { (kept ?? own).marks[Self.key(server)] ?? [:] }
+        nonmutating set { (kept ?? own).marks[Self.key(server)] = newValue }
+    }
+
+    static func key(_ server: ProposalServerView) -> String {
+        "\(server.id) \(server.tools.map { "\($0.tool) \($0.mark)" })"
     }
 
     private var step: ConnectStep {

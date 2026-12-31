@@ -17,6 +17,8 @@ extension EnvironmentValues {
     /// Set around a subchat's card: every card's head names the subchat.
     @Entry var cardSource: CardSource?
     @Entry var cardTakesAnswer = CardGate()
+    /// What the user entered, where it outlives the card's view.
+    @Entry var cardInputs: CardInputs?
 }
 
 /// Asked right before a card sends an answer; it sends nothing on a no. Set
@@ -130,6 +132,7 @@ struct SubchatCardBox: View {
                     }
                 }
             }
+            .environment(\.cardInputs, inputs)
             .environment(\.cardSource, CardSource(
                 glyph: subchat.row.chat.glyph, title: subchat.row.chat.title, overChat: overChat
             ) {

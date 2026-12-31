@@ -508,8 +508,7 @@ class Session(
         devicesProblem = null
         followsWaiting = main.launch {
             launch { snapshotFlow { waitingSource }.collect { waiting.update(it) } }
-            // The number is a notification here, so it goes with them.
-            snapshotFlow { if (notifies) waiting.view.number.toInt() else 0 }.collect(notifier::number)
+            snapshotFlow { number }.collect(notifier::number)
         }
         subscriptions += core.subscribeGroup(object : GroupListener {
             override fun onPatches(patches: List<GroupPatch>) = deliver {
@@ -574,6 +573,11 @@ class Session(
     }
 
     private var followsWaiting: Job? = null
+
+    /** On the icon. It is a notification on a phone, so it goes with them. */
+    private val number get() = if (notifies) waiting.view.number.toInt() else 0
+
+    fun showNumber() = notifier.number(number)
 
     suspend fun close() {
         followsWaiting?.cancel()

@@ -73,7 +73,10 @@ class MainActivity : FragmentActivity() {
         super.onTopResumedActivityChanged(isTopResumedActivity)
         inFront = isTopResumedActivity
         val session = (application as AitvarasApp).session ?: return
-        if (isTopResumedActivity) session.userIsHere() else session.userLeft()
+        if (!isTopResumedActivity) return session.userLeft()
+        session.userIsHere()
+        // The user may just have allowed notifications.
+        session.showNumber()
     }
 
     private fun openFrom(intent: Intent) {

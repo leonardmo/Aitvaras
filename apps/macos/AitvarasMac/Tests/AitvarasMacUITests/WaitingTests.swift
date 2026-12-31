@@ -131,12 +131,14 @@ final class WaitingTests: XCTestCase {
         model.open()
         let shown = try XCTUnwrap(model.view.shown)
         model.inputs(for: SubchatCard(shown)).typed["q"] = "A long answer"
+        model.inputs(for: SubchatCard(shown)).marks["server"] = ["write": .critical]
         model.next()
         let second = try XCTUnwrap(model.view.shown)
         XCTAssertNil(model.inputs(for: SubchatCard(second)).typed["q"], "another card")
         model.close()
         model.update(source("b", "a"))
         XCTAssertEqual(model.inputs(for: SubchatCard(shown)).typed["q"], "A long answer")
+        XCTAssertEqual(model.inputs(for: SubchatCard(shown)).marks["server"], ["write": .critical])
         // Answered elsewhere: nothing is kept for a card that is gone.
         model.update(source("b"))
         XCTAssertNil(model.inputs(for: SubchatCard(shown)).typed["q"])
