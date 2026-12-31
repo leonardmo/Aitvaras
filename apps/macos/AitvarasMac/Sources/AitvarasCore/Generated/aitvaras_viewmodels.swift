@@ -17810,13 +17810,20 @@ public struct WorkerCard: Equatable, Hashable {
      * The user changed the agent's task before the start.
      */
     public var edited: Bool
+    /**
+     * The account the chat was on then, which the notes compare with.
+     */
+    public var parentAccount: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: String, creator: String, project: String, reason: String, choices: [WorkerChoice], edit: WorkerEdit, state: WorkerState, allowAuto: Bool, 
         /**
          * The user changed the agent's task before the start.
-         */edited: Bool = false) {
+         */edited: Bool = false, 
+        /**
+         * The account the chat was on then, which the notes compare with.
+         */parentAccount: String? = nil) {
         self.id = id
         self.creator = creator
         self.project = project
@@ -17826,6 +17833,7 @@ public struct WorkerCard: Equatable, Hashable {
         self.state = state
         self.allowAuto = allowAuto
         self.edited = edited
+        self.parentAccount = parentAccount
     }
 
     
@@ -17852,7 +17860,8 @@ public struct FfiConverterTypeWorkerCard: FfiConverterRustBuffer {
                 edit: FfiConverterTypeWorkerEdit.read(from: &buf), 
                 state: FfiConverterTypeWorkerState.read(from: &buf), 
                 allowAuto: FfiConverterBool.read(from: &buf), 
-                edited: FfiConverterBool.read(from: &buf)
+                edited: FfiConverterBool.read(from: &buf), 
+                parentAccount: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -17866,6 +17875,7 @@ public struct FfiConverterTypeWorkerCard: FfiConverterRustBuffer {
         FfiConverterTypeWorkerState.write(value.state, into: &buf)
         FfiConverterBool.write(value.allowAuto, into: &buf)
         FfiConverterBool.write(value.edited, into: &buf)
+        FfiConverterOptionString.write(value.parentAccount, into: &buf)
     }
 }
 

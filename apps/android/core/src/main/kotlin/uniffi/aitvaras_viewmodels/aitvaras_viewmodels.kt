@@ -19078,6 +19078,11 @@ data class WorkerCard (
      * The user changed the agent's task before the start.
      */
     var `edited`: kotlin.Boolean = false 
+    , 
+    /**
+     * The account the chat was on then, which the notes compare with.
+     */
+    var `parentAccount`: kotlin.String? = null 
     
 ){
     
@@ -19103,6 +19108,7 @@ public object FfiConverterTypeWorkerCard: FfiConverterRustBuffer<WorkerCard> {
             FfiConverterTypeWorkerState.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -19115,7 +19121,8 @@ public object FfiConverterTypeWorkerCard: FfiConverterRustBuffer<WorkerCard> {
             FfiConverterTypeWorkerEdit.allocationSize(value.`edit`) +
             FfiConverterTypeWorkerState.allocationSize(value.`state`) +
             FfiConverterBoolean.allocationSize(value.`allowAuto`) +
-            FfiConverterBoolean.allocationSize(value.`edited`)
+            FfiConverterBoolean.allocationSize(value.`edited`) +
+            FfiConverterOptionalString.allocationSize(value.`parentAccount`)
     )
 
     override fun write(value: WorkerCard, buf: ByteBuffer) {
@@ -19128,6 +19135,7 @@ public object FfiConverterTypeWorkerCard: FfiConverterRustBuffer<WorkerCard> {
             FfiConverterTypeWorkerState.write(value.`state`, buf)
             FfiConverterBoolean.write(value.`allowAuto`, buf)
             FfiConverterBoolean.write(value.`edited`, buf)
+            FfiConverterOptionalString.write(value.`parentAccount`, buf)
     }
 }
 
