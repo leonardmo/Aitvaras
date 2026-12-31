@@ -1,5 +1,7 @@
 package app.aitvaras.android.ui.chat
 
+import app.aitvaras.android.ui.DockFace
+import uniffi.aitvaras_viewmodels.DeviceLink
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -306,29 +308,34 @@ internal fun NoteLines(live: TranscriptLive, turn: (TurnAction) -> Unit, queue: 
 
 /** In place of the composer: whose copy this is and what leads to the chat itself, or that the chat is archived. */
 @Composable
-fun InsteadOfComposer(session: Session, chat: OpenChat) = Column(Modifier.fillMaxWidth()) {
+fun InsteadOfComposer(session: Session, chat: OpenChat, why: DockFace.Instead.Why) = Column(Modifier.fillMaxWidth()) {
     val device = chat.device
-    if (device != null) KeptMessages(chat.transcript.live?.queue.orEmpty()) { session.act { device.core.turnAction(chat.id, it) } }
-    InsteadLine(session, chat)
+    if (device != null) KeptMessages(chat.transcript.live?.queue.orEmpty(), why == DockFace.Instead.Why.Archived) { session.act { device.core.turnAction(chat.id, it) } }
+    InsteadLine(session, chat, why)
 }
 
-/** The messages this phone keeps for an archived chat, which has no composer: their text is nowhere else, and they can be deleted. */
+/** The messages this phone keeps for an archived or moving chat, which has no composer: their text is nowhere else, and they can be deleted. */
 @Composable
-internal fun KeptMessages(queue: List<QueuedMessage>, turn: (TurnAction) -> Unit) {
+internal fun KeptMessages(queue: List<QueuedMessage>, archived: Boolean = true, turn: (TurnAction) -> Unit) {
     val kept = queue.filter { it.waitingOn != null }
     if (kept.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         // These can't be edited, so nothing is kept or saved.
-        Queue(kept, false, turn, {}, { _, _ -> }, {}, archived = true) { _, _, _ -> }
+        Queue(kept, false, turn, {}, { _, _ -> }, {}, archived) { _, _, _ -> }
     }
 }
 
 @Composable
-private fun InsteadLine(session: Session, chat: OpenChat) = Row(
+private fun InsteadLine(session: Session, chat: OpenChat, why: DockFace.Instead.Why) = Row(
     Modifier.fillMaxWidth().heightIn(min = Dock.height).padding(start = 20.dp, end = T.Space.md, top = T.Space.s, bottom = T.Space.s),
     horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
 ) {
     val device = chat.device
+    if (why == DockFace.Instead.Why.Moving) {
+        Symbol(R.drawable.sym_swap_horiz, tint = T.Color.Text.secondary(), size = T.Icon.frameMd)
+        Text("Moving to another device…", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
+        return@Row
+    }
     if (device != null) {
         Symbol(R.drawable.sym_archive, tint = T.Color.Text.secondary(), size = 18.dp)
         Text("This chat is archived.", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
@@ -340,11 +347,13 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
     val name = copy.ownerName.ifEmpty { owner?.row?.name ?: "Another device" }
     Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 18.dp)
     Text(
-        when (owner?.reach) {
+        "A copy. " + when {
+            owner == null -> "$name is offline."
             // Its list says a moment after the connection whether it still has the chat.
-            Reach.CURRENT -> if (owner.chats.hasLoaded) "A copy. $name runs this chat." else "A copy. Getting the chat from $name…"
-            Reach.NOT_ALLOWED -> "A copy. $name doesn't allow this phone."
-            else -> if (owner?.row?.syncsThrough == null) "A copy. $name is offline." else "A copy. $name is offline, or this phone can't reach it."
+            owner.isCurrent -> if (owner.chats.hasLoaded) "$name runs this chat." else "Getting the chat from $name…"
+            owner.row.link == DeviceLink.OFFLINE -> if (owner.row.syncsThrough == null) "$name is offline." else "$name is offline, or this phone can't reach it."
+            owner.row.link == DeviceLink.CONNECTING -> owner.awayWords
+            else -> "${owner.awayWords}."
         },
         Modifier.weight(1f), color = T.Color.Text.primary(),
         style = TypeRole.Body.style(),

@@ -117,6 +117,8 @@ public final class PairedDevice {
     var reach: DeviceReach { DeviceReach(link: row.link, mayUse: row.mayUse ?? details?.mayUse) }
     /// Its chats and cards here are what it shows now, not what it sent last.
     var isCurrent: Bool { reach == .current }
+    /// Why this Mac sees nothing new of it, while it doesn't.
+    var awayNote: String? { row.awayNote(reach) }
     /// Its waiting cards, as far as this Mac may see them.
     public var waitingCards: [ApprovalCardView] {
         DeviceReach.waiting(approvals.rows, mayUse: row.mayUse ?? details?.mayUse)

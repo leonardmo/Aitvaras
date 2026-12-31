@@ -1,5 +1,10 @@
 package app.aitvaras.android.ui.chats
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import uniffi.aitvaras_viewmodels.ChatMode
+import java.util.Date
+import android.text.format.DateFormat
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.sizeIn
 import uniffi.aitvaras_viewmodels.ProjectStatus
@@ -85,15 +90,17 @@ import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.android.ui.angled
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.DeviceLink
 
 /** The Mac's sidebar as the first screen (android.md, "Chats"). */
 @Composable
 fun ChatsScreen(session: Session) {
-    val folders = chatFolders(session.projects.rows, session.allChats.filterNot { it.chat.archived })
+    val folders = chatFolders(session.projects.rows, session.allChats)
     val folded = rememberChatSet(ChatSet.FOLDED)
     var closed by rememberSaveable { mutableStateOf(listOf<String>()) }
     var everything by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var archives by rememberSaveable { mutableStateOf(listOf<String>()) }
     var menu by remember { mutableStateOf<ChatOnDevice?>(null) }
     var projectMenu by remember { mutableStateOf<String?>(null) }
     val notices = notices(session)
@@ -106,7 +113,7 @@ fun ChatsScreen(session: Session) {
         val (moved, target) = (order.dragged ?: return) to (order.target(filed) ?: return)
         session.act { session.core.moveProject(moved, target) }
     }
-    val nothing = session.devices.all { it.chats.hasLoaded || !it.isOnline } && folders.size <= 1 && folders.all { it.chats.isEmpty() }
+    val nothing = session.devices.all { it.chats.hasLoaded || !it.isOnline } && folders.size <= 1 && folders.all { it.chats.isEmpty() && it.archived.isEmpty() }
     fun toggled(list: List<String>, id: String) = if (id in list) list - id else list + id
     PlacePage("Chats", { IconAction(R.drawable.sym_search, "Search chats", onClick = session::startSearch) }, list) {
         items(notices, key = { "notice ${it.key}" }) { NoticeRow(it) }
@@ -120,27 +127,34 @@ fun ChatsScreen(session: Session) {
                 listOf(ListedChat(node.row, fold)) + if (fold?.closed == true) emptyList() else node.subchats.map { ListedChat(it, below = true) }
             }
             val more = open && recent.size < all.size
+            val archive = open && folder.archived.isNotEmpty()
+            val archived = if (archive && folder.id in archives) folder.archived else emptyList()
             item(key = ProjectOrder.headKey(folder.id)) {
                 val heading = if (folder.id.isEmpty()) Modifier else Modifier.projectHeading(folder.id, order, folder.id != general, { projectMenu = folder.id }, ::drop)
                 // Held, it goes where the finger is, without catching up.
                 val place = if (order.dragged == folder.id) Modifier.held(folder.id, order) else Modifier.animateItem()
-                FolderRow(folder, open, place.boxSlice(first = true, last = rows.isEmpty()), heading, { session.startNewChat(folder.id) }) {
+                FolderRow(folder, if (open) null else folder.status(session.projectStatus), open, place.boxSlice(first = true, last = rows.isEmpty() && !archive), heading, { session.startNewChat(folder.id) }) {
                     closed = toggled(closed, folder.id)
                 }
             }
             itemsIndexed(rows, key = { _, it -> "chat ${it.row.device} ${it.row.chat.id}" }) { index, (row, fold, below) ->
                 ChatRow(
-                    row, Modifier.animateItem().boxSlice(last = index == rows.lastIndex && !more), start = if (below) SUBCHAT_INDENT else CHAT_INDENT, menu = if (row.copy) null else ({ menu = row }),
+                    row, Modifier.animateItem().boxSlice(last = index == rows.lastIndex && !more && !archive), start = if (below) SUBCHAT_INDENT else CHAT_INDENT, menu = if (row.copy) null else ({ menu = row }),
                     draft = row.chat.id in session.drafts.chats, fold = fold, toggleFold = { folded.toggle(row.chat.id) },
                 ) { session.open(row) }
             }
             if (more) item(key = "more ${folder.id}") {
                 val everyOne = folder.id in everything
-                Box(
-                    Modifier.animateItem().boxSlice(last = true).fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg)).clickable(role = Role.Button) { everything = toggled(everything, folder.id) }
-                        .heightIn(min = T.Control.touch).padding(start = NAME_INDENT, end = T.Space.md),
-                    contentAlignment = Alignment.CenterStart,
-                ) { Text(if (everyOne) "Show less" else "Show more", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
+                QuietRow(if (everyOne) "Show less" else "Show more", Modifier.animateItem().boxSlice(last = !archive)) { everything = toggled(everything, folder.id) }
+            }
+            if (archive) item(key = "archive ${folder.id}") {
+                QuietRow("Archived (${folder.archived.size})", Modifier.animateItem().boxSlice(last = archived.isEmpty()), open = archived.isNotEmpty()) { archives = toggled(archives, folder.id) }
+            }
+            itemsIndexed(archived, key = { _, it -> "chat ${it.device} ${it.chat.id}" }) { index, row ->
+                ChatRow(
+                    row, Modifier.animateItem().boxSlice(last = index == archived.lastIndex), start = CHAT_INDENT, menu = if (row.copy) null else ({ menu = row }),
+                    draft = row.chat.id in session.drafts.chats,
+                ) { session.open(row) }
             }
             item(key = "end ${folder.id}") {
                 Box(Modifier.fillMaxWidth().height(T.Space.sm), contentAlignment = Alignment.Center) {
@@ -193,8 +207,23 @@ private fun Modifier.boxSlice(first: Boolean = false, last: Boolean = false): Mo
         .padding(start = inset, end = inset, top = if (first) inset else 0.dp, bottom = if (last) inset else T.Space.xxs)
 }
 
+/** A quiet line at the end of a box. One that folds says whether it is [open]. */
 @Composable
-private fun FolderRow(folder: ChatFolder, open: Boolean, modifier: Modifier, heading: Modifier, new: () -> Unit, toggle: () -> Unit) {
+private fun QuietRow(text: String, modifier: Modifier, open: Boolean? = null, press: () -> Unit) = Row(
+    modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg)).clickable(role = Role.Button, onClick = press)
+        .semantics { if (open != null) stateDescription = if (open) "Open" else "Closed" }.heightIn(min = T.Control.touch).padding(start = NAME_INDENT, end = T.Space.md),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(text, Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+    if (open != null) {
+        val turn by animateFloatAsState(if (open) 90f else 0f, Motion.snappy(), label = "chevron")
+        Symbol(R.drawable.sym_chevron_right, Modifier.rotate(turn), tint = T.Color.Text.secondary(), size = T.Icon.frameSm)
+    }
+}
+
+/** A project's heading. Closed, its icon has the most urgent [status] of its chats, as a chat's glyph has its state. */
+@Composable
+internal fun FolderRow(folder: ChatFolder, status: ProjectStatus?, open: Boolean, modifier: Modifier, heading: Modifier, new: () -> Unit, toggle: () -> Unit) {
     val turn by animateFloatAsState(if (open) 90f else 0f, Motion.snappy(), label = "chevron")
     val filed = folder.id.isNotEmpty()
     Row(
@@ -204,14 +233,16 @@ private fun FolderRow(folder: ChatFolder, open: Boolean, modifier: Modifier, hea
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
-            Symbol(folder.glyph.drawable)
+            Box {
+                Symbol(folder.glyph.drawable)
+                if (status != null) StateDot(status.kind.dot, Modifier.align(Alignment.BottomEnd).offset(T.Space.xxs, T.Space.xxs), label = status.text)
+            }
             Text(
                 folder.name, Modifier.weight(1f, fill = false), color = T.Color.Text.primary(), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = TypeRole.Row.style(T.FontWeight.semibold),
             )
             ActiveCount(folder.running, folder.waiting)
         }
-        if (!open) folder.ended?.let { StateDot(it, Modifier.padding(start = T.Space.sm)) }
         if (filed) IconAction(R.drawable.sym_add, "New chat in ${folder.name}", tint = T.Color.Text.secondary(), size = 19.dp, onClick = new)
         else Spacer(Modifier.width(T.Space.sm))
         Symbol(R.drawable.sym_chevron_right, Modifier.rotate(turn), tint = T.Color.Text.secondary(), size = 18.dp)
@@ -223,7 +254,7 @@ val ChatOnDevice.line: String
     get() = when {
         copy -> "Copy from $deviceName"
         notAllowed -> "$deviceName doesn't allow this phone"
-        !online -> "$deviceName is offline"
+        !online -> away ?: "$deviceName is offline"
         chat.state == ChatState.MOVING -> "Moving from $deviceName"
         else -> when (chat.dot) {
             DotState.Running -> "Running on $deviceName"
@@ -236,11 +267,14 @@ val ChatOnDevice.line: String
         }
     }
 
+/** A mark at the end of a chat's row. */
+private val MARK = 14.dp
+
 /** One chat: its glyph with the state, title, one line, and how long ago (android.md, "Chats"). A [plain] one, a message's hit, has no state. Titles keep full contrast in every state; only the glyph of a copy dims. */
 @Composable
 fun ChatRow(
     row: ChatOnDevice, modifier: Modifier = Modifier, line: AnnotatedString = AnnotatedString(row.line), plain: Boolean = false, start: Dp = T.Space.md,
-    menu: (() -> Unit)? = null, draft: Boolean = false, fold: SubchatFold? = null, toggleFold: () -> Unit = {}, onClick: () -> Unit,
+    menu: (() -> Unit)? = null, draft: Boolean = false, matches: Int? = null, fold: SubchatFold? = null, toggleFold: () -> Unit = {}, onClick: () -> Unit,
 ) {
     // Large text needs the room; nothing is cut then.
     val lines = if (LocalDensity.current.fontScale > 1.3f) 3 else 1
@@ -267,13 +301,29 @@ fun ChatRow(
             // What a tooltip says on the Mac.
             Text(folded?.let { AnnotatedString(it.text) } ?: line, color = quiet, maxLines = lines, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
         }
-        if (draft) Symbol(R.drawable.sym_edit, label = "Unsent draft", tint = quiet, size = 14.dp)
-        if (row.chat.restricted) Symbol(R.drawable.sym_lock, Modifier.semantics { contentDescription = RestrictedChat.LABEL }, tint = quiet, size = 14.dp)
-        if (row.copy) Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 14.dp)
+        if (draft) Symbol(R.drawable.sym_edit, label = "Unsent draft", tint = quiet, size = MARK)
+        if (row.chat.mode == ChatMode.FULL_ACCESS && !row.copy) {
+            val time = DateFormat.getTimeFormat(LocalContext.current)
+            Symbol(R.drawable.sym_gpp_maybe, label = row.chat.fullAccess { time.format(Date(it)) }, tint = T.Color.Risk.text(), size = MARK)
+        }
+        if (row.chat.restricted) Symbol(R.drawable.sym_lock, Modifier.semantics { contentDescription = RestrictedChat.LABEL }, tint = quiet, size = MARK)
+        // The line below the title says what these two mark.
+        if (row.isLive && row.chat.state == ChatState.MOVING) Symbol(R.drawable.sym_swap_horiz, tint = quiet, size = MARK)
+        if (row.copy) Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = MARK)
+        if (row.chat.keepAwake && !row.copy) Symbol(R.drawable.sym_coffee, label = "Keeps ${row.deviceName} awake until the chat continues", tint = quiet, size = MARK)
+        if (matches != null) Text(
+            "$matches", Modifier.background(T.Color.Fill.secondary(), CircleShape).padding(horizontal = T.Space.s)
+                .clearAndSetSemantics { contentDescription = if (matches == 1) "1 matching message" else "$matches matching messages" },
+            color = T.Color.Text.secondary(), style = TypeRole.Caption.style(T.FontWeight.semibold),
+        )
         Text(shortAge(row.chat.updatedMs), color = quiet, style = TypeRole.Footnote.style())
         if (fold != null) FoldButton(fold.closed, if (fold.closed) "${fold.count}" else null, "Subchats of ${row.chat.title}", quiet, toggleFold)
     }
 }
+
+/** "Full access until 14:30". */
+internal fun ChatSummary.fullAccess(time: (Long) -> String): String =
+    fullAccessEndsMs?.takeIf { !fullAccessOpen }?.let { "Full access until ${time(it.toLong())}" } ?: "Full access, no time limit"
 
 /** A chevron that opens what stands below it; closed, with how much that is. */
 @Composable
@@ -323,7 +373,7 @@ private fun notices(session: Session): List<Notice> {
 /** Only of a device whose chats are in the list: that another phone is off says nothing. */
 private fun PairedDevice.trouble(copies: Boolean) = when (row.link) {
     DeviceLink.OFFLINE -> (if (row.syncsThrough == null) "${row.name} is offline" else "Can't reach ${row.name}").takeIf { copies || chats.rows.isNotEmpty() || row.hasScreen == false }
-    DeviceLink.UPDATE_NEEDED -> "${row.name} needs an update"
+    DeviceLink.UPDATE_NEEDED -> awayWords
     else -> null
 }
 

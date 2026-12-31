@@ -182,7 +182,7 @@ issues from that app that are still wanted.
 
   A collapsed project shows its chats' most urgent state as one circle at its
   icon: needs you, failed, not responding, running, finished but not seen. The
-  core decides the order (Android follows with #555). The Chat tab gets a
+  core decides the order. The Chat tab gets a
   badge when any chat needs the user.
 - **Archive** moves a chat into a collapsed "Archived (n)" row at the end of
   its project. Archive is available between turns, and the open chat stays

@@ -450,10 +450,10 @@ class SharedSamplesTest {
     private fun session(core: SilentCore): Session {
         val context = RuntimeEnvironment.getApplication()
         shadowOf(context).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES")
-        return Session(core, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined)) { _, subchats ->
+        return Session(core, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, subchats ->
             // The core's answer, which a test on the JVM can't ask for.
             subchats.firstOrNull { it.signal.state == ChatState.NEEDS_YOU }?.let { ProjectStatus(ProjectStatusKind.NEEDS_YOU, "Subchat needs you: ${it.title}") }
-        }
+        })
     }
 
     private val chatList by lazy {
