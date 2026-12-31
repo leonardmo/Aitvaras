@@ -145,6 +145,21 @@ final class SettingsTests: XCTestCase {
         if let project { XCTAssertNil(settings.open(project)) }
     }
 
+    /// General has no builds: the setup command is on a project with a repository.
+    func testSearchOpensTheProjectThatHasTheSetting() async throws {
+        let mode = try XCTUnwrap(session.settings.search("full access").first { $0.page == .project })
+        let setup = try XCTUnwrap(session.settings.search("setup command").first { $0.page == .project })
+        XCTAssertEqual(session.project(for: mode)?.id, session.generalProjectId)
+        XCTAssertNil(session.project(for: setup))
+        let garden = try await session.core.createProject(name: "Garden").id
+        try await session.core.setProjectStorage(projectId: garden, storage: .git)
+        let session = try XCTUnwrap(session)
+        for _ in 0..<100 where session.project(for: setup) == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(session.project(for: setup)?.id, garden)
+        XCTAssertEqual(session.place(of: setup), "Garden › Builds")
+        XCTAssertEqual(session.place(of: mode), mode.place)
+    }
+
     func testThisMacsLookIsTheCores() async throws {
         let settings = session.settings
         Appearance.shared.mode = .dark

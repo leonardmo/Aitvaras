@@ -61,6 +61,7 @@ import app.aitvaras.android.ui.chat.symbol
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
+import app.aitvaras.android.ui.pairing.Mark
 import app.aitvaras.android.ui.projects.FolderSheet
 import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.android.ui.systemTop
@@ -125,9 +126,11 @@ private fun ColumnScope.Options(session: Session, chat: NewChat) {
         chat.parent?.let {
             Text("Subchat of ${it.chat.title}", color = T.Color.Text.secondary(), textAlign = TextAlign.Center, style = TypeRole.Body.style(T.FontWeight.medium))
         }
+        Mark(64)
         Text(if (chat.parent == null) "What should happen in ${chat.project.name}?" else "What should the subchat do?", color = T.Color.Text.primary(), textAlign = TextAlign.Center, style = TypeRole.Title2.style(T.FontWeight.bold))
         chat.problem?.let { Text(it, color = T.Color.Text.secondary(), textAlign = TextAlign.Center, style = TypeRole.Body.style()) }
-        if (device != null && device.takesChats && !chat.hasFolder(device)) AitvarasButton("Choose Folder…", small = true) { picking = device }
+        if (device != null && chat.needsAgent) AitvarasButton("Add Agent…", small = true) { session.addAgent(device) }
+        else if (device != null && device.takesChats && !chat.hasFolder(device)) AitvarasButton("Choose Folder…", small = true) { picking = device }
         else if (device != null && device.isOnline && device.isBlocked) AitvarasButton("Allow…", small = true) { session.showDevice(device) }
     }
     Group {
