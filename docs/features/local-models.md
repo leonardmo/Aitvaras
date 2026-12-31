@@ -305,9 +305,9 @@ run commands as well. So Aitvaras decides what each launch loads:
   the image: no command can change the gate, and what one writes into Pi's
   folder (a shell prefix, an extension, an MCP server, a `!command`) runs neither
   in this launch nor in the next, because Pi reads those files only when it
-  starts. Two limits are left, as for every agent there (D31): a program
+  starts. One limit is left, as for every agent there (D31): a program
   planted in the folder's `bin` comes first in the `PATH` of the launch's later
-  commands, and a command left running outlives the launch.
+  commands.
 - **Session files** are in a folder of their own per chat. Aitvaras names it at
   each launch, because Pi otherwise takes the one a project's settings give,
   even when it ignores the rest of them. Pi has to write there, so a command

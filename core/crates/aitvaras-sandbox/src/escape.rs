@@ -647,7 +647,7 @@ pub fn check(l: &Layout, proxied: bool, run: &mut dyn FnMut(&[String]) -> String
 }
 
 /// [`check`] for a policy in container mode: everything but the attacks on
-/// protected paths and on what outlives the launch, which container mode
+/// protected paths, also after the launch, which container mode
 /// leaves to the container ([`crate::Policy::container`]).
 pub fn check_as(
     l: &Layout,

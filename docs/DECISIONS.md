@@ -828,22 +828,43 @@ command comes with something they can judge.
 - **Processes end together.** Every launch runs in its own process group;
   when the process exits or is stopped, everything it left running in the
   background ends too, inside the sandbox or outside it. A command can
-  leave that group (Pi gives each one its own). Those end too: in the
-  sandbox on Linux through its PID namespace, on macOS when Aitvaras ends
-  the launch. The same holds for each command of `run_with_hosts` and
+  leave that group (Pi gives each one its own). Those end too: on Linux in
+  every mode, on macOS when Aitvaras ends the launch. The same holds for each command of `run_with_hosts` and
   `run_outside_sandbox`, whether it is done, stopped, out of time or
   Aitvaras quits. On macOS a mark in the sandbox tells whose a process is, and
-  outside it a random word in the command's environment. Aitvaras
+  outside it a random word in the command's environment. On Linux a process of
+  Aitvaras's stays in front of each launch and command, in the sandbox and
+  outside, and the kernel makes it the parent of everything below it that
+  loses its own, in any session or environment. It ends its own children until
+  there are none, also when Aitvaras has crashed. Where the command has killed
+  it, or it couldn't end them all within a few seconds, Aitvaras goes by the word. In the sandbox the PID namespace ends
+  everything besides. Aitvaras
   ends only what is provably the command's: an app the command opened stays,
   as do servers of `run_with_ports`, which end as described there. Known
   gaps: on macOS after a crash of Aitvaras, and outside the sandbox a program
   that left the group and either dropped the word from its environment or is
   one of Apple's, whose environment macOS doesn't show, started by a program
-  that isn't and that is gone; and on Linux outside the sandbox.
-- **Other programs stay private (macOS).** A sandboxed process reads
+  that isn't and that is gone. On Linux, a program that
+  dropped the word, where the command puts the process in front of it out of
+  action, by killing or stopping it (outside the sandbox, and in container mode
+  before Linux 6.12, where Landlock can't refuse the signal), or where the
+  program is the last of a chain of thousands that each started the next, which
+  takes longer than those seconds (outside and in container mode);
+  what runs as another user (`sudo`); and what the command asked a service to
+  start (`systemd-run`, Docker), which is that service's.
+- **Other programs stay private.** A sandboxed process reads
   arguments, environment, folder and open files only of processes in its own
-  sandbox, not of the user's other programs or another launch. It still sees
-  which processes there are, with their short names. A launch token
+  sandbox, not of the user's other programs or another launch. On macOS it still
+  sees which processes there are, with their short names. On Linux the sandbox
+  has a `/proc` of its own, which shows nothing else; where the kernel refuses
+  one (a system container that covers parts of `/proc`), no launch starts.
+  In container mode, which has no namespaces, the arguments of every program
+  in the container stay readable, not its environment, folder or files. So
+  Aitvaras passes tokens and keys only in the environment, never as an
+  argument (tests check it for every agent and for the local engine). What stays
+  readable there while it runs: other chats' commands as they were written,
+  their paths and hosts, the instructions Claude Code gets, and
+  whatever the user put into an MCP server's own arguments. A launch token
   works only on its own launch's socket, which no other sandboxed launch
   reaches. Outside the sandbox (Full access, `run_outside_sandbox`, the
   user's own MCP servers) a program has the user's rights, which include
@@ -1033,8 +1054,9 @@ command comes with something they can judge.
   loosen far more than it protects. What the namespace covers elsewhere
   isn't covered here: protected paths in projects stay writable (a hook an
   agent writes runs in the same container when a `run_outside_sandbox`
-  command triggers it), and processes an agent leaves behind outside its
-  process group aren't ended with the launch. Claude Code and Codex make
+  command triggers it), and an agent can read the arguments of the container's
+  other programs ("Other programs stay private"). What an agent leaves behind
+  ends with the launch here too. Claude Code and Codex make
   the same trade inside containers. The CLIs' own settings are the
   exception, because every later launch loads them, Lockdown included:
   the image makes them root's (a folder with everything in it), in

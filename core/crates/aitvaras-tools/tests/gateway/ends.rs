@@ -1,4 +1,4 @@
-//! macOS: what a command started ends with it (D31).
+//! What a command started ends with it (D31).
 
 use std::time::{Duration, Instant};
 
@@ -6,8 +6,31 @@ use super::*;
 
 const TOOLS: [&str; 2] = ["run_outside_sandbox", "run_with_hosts"];
 
+/// The files of what [`leaves`] starts.
+#[cfg(target_os = "macos")]
+const FILES: [&str; 2] = ["apple", "other"];
+#[cfg(target_os = "linux")]
+const FILES: [&str; 2] = ["session", "bare"];
+
+/// Two programs in sessions of their own, one without the command's
+/// environment. Each keeps adding its number to a file: in the sandbox that is
+/// another number than outside.
+#[cfg(target_os = "linux")]
+fn leaves() -> String {
+    let own = |how: &str, file: &str| {
+        let script = format!("while sleep 0.01; do echo $$ >>{file}; done");
+        format!("( {how} setsid /bin/sh -c '{script}' >/dev/null 2>&1 & ); ")
+    };
+    format!(
+        "{}{}while ! [ -s session ] || ! [ -s bare ]; do sleep 0.05; done; ",
+        own("", "session"),
+        own("env -i", "bare"),
+    )
+}
+
 /// Two programs in sessions of their own, one of Apple's and one that isn't.
 /// Each writes its number into a file.
+#[cfg(target_os = "macos")]
 fn leaves() -> String {
     let exe = std::env::current_exe().unwrap();
     let own = |file: &str, then: &str| {
@@ -28,6 +51,7 @@ fn leaves() -> String {
 }
 
 /// Not a test: a program that isn't Apple's.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_program_that_stays() {
     if std::env::var_os("STAYS").is_some() {
@@ -35,25 +59,28 @@ fn a_program_that_stays() {
     }
 }
 
-fn lives(pid: u32) -> bool {
-    let args = ["-o", "stat=", "-p", &pid.to_string()];
+#[cfg(target_os = "linux")]
+fn lives(file: &std::path::Path) -> bool {
+    let size = || std::fs::metadata(file).unwrap().len();
+    let before = size();
+    std::thread::sleep(Duration::from_millis(150));
+    size() != before
+}
+
+#[cfg(target_os = "macos")]
+fn lives(file: &std::path::Path) -> bool {
+    let pid = std::fs::read_to_string(file).unwrap();
+    let args = ["-o", "stat=", "-p", pid.trim()];
     let state = std::process::Command::new("/bin/ps").args(args).output();
     let state = String::from_utf8(state.unwrap().stdout).unwrap();
     // One that was killed is listed for a moment longer, as exiting.
     !state.trim().is_empty() && !state.contains(['E', 'Z'])
 }
 
-async fn number(path: &std::path::Path) -> u32 {
+async fn runs(file: &std::path::Path) {
     let start = Instant::now();
-    loop {
-        if let Ok(pid) = std::fs::read_to_string(path)
-            .unwrap_or_default()
-            .trim()
-            .parse()
-        {
-            return pid;
-        }
-        assert!(start.elapsed() < Duration::from_secs(10), "{path:?}");
+    while std::fs::read(file).unwrap_or_default().is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(10), "{file:?}");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
@@ -79,9 +106,9 @@ async fn nothing_outlives_a_command() {
             let pending = spawn_call(&agent.client, tool, input);
             let card = s.pending_card().await;
             (s.engine.approve(card.id, ApprovalScope::Once).await).unwrap();
-            let mut pids = Vec::new();
-            for file in ["apple", "other"] {
-                pids.push(number(&s.workdir.path().join(file)).await);
+            let files = FILES.map(|file| s.workdir.path().join(file));
+            for file in &files {
+                runs(file).await;
             }
             let what = format!("{tool}, {end}");
             let registration = agent.registration.as_ref().unwrap();
@@ -104,12 +131,12 @@ async fn nothing_outlives_a_command() {
             }
             // Without a wait where the caller was told that it is over.
             let start = Instant::now();
-            while end == "gone" && pids.iter().any(|pid| lives(*pid)) {
+            while end == "gone" && files.iter().any(|file| lives(file)) {
                 assert!(start.elapsed() < Duration::from_secs(5), "{what}");
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            for pid in pids {
-                assert!(!lives(pid), "{what}");
+            for file in &files {
+                assert!(!lives(file), "{what}");
             }
         }
     }

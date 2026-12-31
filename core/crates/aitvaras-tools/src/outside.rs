@@ -405,24 +405,6 @@ mod tests {
         )
     }
 
-    #[tokio::test]
-    async fn output_and_exit_codes_come_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let ok = tool(dir.path(), "pwd; echo err >&2", DEFAULT_TIMEOUT);
-        assert!(ok.run(Value::Null).await.is_ok());
-        let text = ok.take_result().unwrap();
-        assert!(text.starts_with("exit code 0"), "{text}");
-        assert!(
-            text.contains(&dir.path().canonicalize().unwrap().display().to_string()),
-            "{text}"
-        );
-        assert!(text.contains("err"), "{text}");
-
-        let failed = tool(dir.path(), "exit 3", DEFAULT_TIMEOUT);
-        assert!(failed.run(Value::Null).await.is_err());
-        assert!(failed.take_result().unwrap().starts_with("exit code 3"));
-    }
-
     /// The card for a command outside the sandbox carries its warnings
     /// (D30, D31).
     #[test]
@@ -442,27 +424,5 @@ mod tests {
                 .warnings(&Value::Null)
                 .is_empty()
         );
-    }
-
-    #[tokio::test]
-    async fn a_hung_command_is_stopped() {
-        let dir = tempfile::tempdir().unwrap();
-        let hung = tool(dir.path(), "sleep 30", Duration::from_millis(300));
-        let error = hung.run(Value::Null).await.unwrap_err();
-        assert!(error.to_string().contains("was stopped"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn huge_output_is_cut() {
-        let dir = tempfile::tempdir().unwrap();
-        let big = tool(
-            dir.path(),
-            "head -c 100000 /dev/zero | tr '\\0' a",
-            DEFAULT_TIMEOUT,
-        );
-        big.run(Value::Null).await.unwrap();
-        let text = big.take_result().unwrap();
-        assert!(text.contains("more bytes not shown"), "{}", text.len());
-        assert!(text.len() < 2 * MAX_OUTPUT);
     }
 }

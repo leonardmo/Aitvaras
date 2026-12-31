@@ -35,6 +35,8 @@ fn main() {
         _ => {}
     }
     let key = std::env::var("LLAMA_API_KEY").unwrap_or_default();
+    // Other programs can read arguments (D31).
+    assert!(!key.is_empty() && !args.iter().any(|arg| arg.contains(&key)));
     let listener = TcpListener::bind(format!("{host}:{port}")).expect("its port");
     // Ends by itself should a test ever leave it behind.
     std::thread::spawn(|| {
