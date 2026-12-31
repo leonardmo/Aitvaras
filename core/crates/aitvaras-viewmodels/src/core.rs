@@ -4239,7 +4239,7 @@ async move {
         text: &str,
         attachments: &[String],
     ) -> Result<(), CoreError> {
-        self.send_message_at(chat, text, attachments, SendTiming::default())
+        self.send_message_at(chat, text, attachments, SendTiming::AfterTurn)
             .await
     }
 
@@ -5964,7 +5964,7 @@ impl RemoteDevice {
     /// Sends a message, or keeps it here while the device is offline
     /// ("Queued, delivers when ‹device› is online").
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
-        self.send_message_at(chat, text, &[], SendTiming::default())
+        self.send_message_at(chat, text, &[], SendTiming::AfterTurn)
             .await
     }
 
@@ -5985,7 +5985,7 @@ impl RemoteDevice {
         text: &str,
         attachments: &[String],
     ) -> Result<(), CoreError> {
-        self.send_message_at(chat, text, attachments, SendTiming::default())
+        self.send_message_at(chat, text, attachments, SendTiming::AfterTurn)
             .await
     }
 

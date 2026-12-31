@@ -3,11 +3,8 @@ package app.aitvaras.android
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertCountEquals
-import app.aitvaras.android.session.TurnSend
-import app.aitvaras.android.ui.SendSheet
 import app.aitvaras.android.ui.chat.Queue
 import app.aitvaras.android.ui.chat.TranscriptRowView
-import uniffi.aitvaras_viewmodels.SendTiming
 import uniffi.aitvaras_viewmodels.TranscriptItem
 import uniffi.aitvaras_viewmodels.TranscriptRow
 import androidx.compose.foundation.layout.Box
@@ -130,14 +127,16 @@ class ScreensTest {
     }
 
     @Test
-    fun aMessageForTheRunningTurnSaysWhatItWaitsFor() {
+    fun aWaitingMessageGoesInBetweenOrInterruptsWithOneTap() {
         val holds = mutableMapOf<String, () -> Unit>()
         val actions = mutableListOf<TurnAction>()
-        val queue = listOf(QueuedMessage("a", "Also this", false, null, intoTurn = true), QueuedMessage("b", "Then that", false, null))
+        val queue = listOf(QueuedMessage("a", "Also this", false, null, intoTurn = true), QueuedMessage("b", "Then that", false, null, fitsTurn = true))
         compose.setContent { AitvarasTheme(dark = false) { Column { Queue(queue, false, { actions += it }, {}, { id, done -> holds[id] = done }, {}, working = true) { _, _, _ -> } } } }
         compose.onAllNodes(hasText("Waiting for the agent's next step")).assertCountEquals(1)
-        compose.onAllNodes(hasContentDescription("Stop and send"))[1].performClick()
-        assertEquals(listOf<TurnAction>(TurnAction.SendQueuedNow("b")), actions)
+        compose.onNodeWithText("Sends when the turn is done").assertExists()
+        compose.onNodeWithText("Send in between").performClick()
+        compose.onAllNodes(hasText("Interrupt now"))[1].performClick()
+        assertEquals(listOf(TurnAction.SendQueuedIntoTurn("b"), TurnAction.SendQueuedNow("b")), actions)
         // No editor for a message the agent may already have.
         compose.onAllNodes(hasContentDescription("Edit"))[0].performClick()
         compose.onNodeWithText("Edit message").assertDoesNotExist()
@@ -159,22 +158,6 @@ class ScreensTest {
         compose.waitForIdle()
         held!!()
         assertEquals(listOf<TurnAction>(TurnAction.ReleaseQueued("a")), quiet)
-    }
-
-    @Test
-    fun holdingSendOffersTheOtherWays() {
-        assertEquals("Message the agent while it works", TurnSend(true).hint)
-        assertEquals(listOf(SendTiming.AFTER_TURN, SendTiming.STOP_TURN), TurnSend(true).others.map { it.second })
-        // An agent that takes nothing during a turn: Send queues, and only stopping is another way.
-        assertEquals("Queue", TurnSend(false).label)
-        assertEquals("Queue a message for after this turn", TurnSend(false).hint)
-        assertEquals(listOf(SendTiming.STOP_TURN), TurnSend(false).others.map { it.second })
-
-        val chosen = mutableListOf<SendTiming>()
-        compose.setContent { AitvarasTheme(dark = false) { SendSheet(TurnSend(true).others, {}) { chosen += it } } }
-        compose.onNodeWithText("Send after this turn").performClick()
-        compose.onNodeWithText("Stop and send").assertExists()
-        assertEquals(listOf(SendTiming.AFTER_TURN), chosen)
     }
 
     @Test

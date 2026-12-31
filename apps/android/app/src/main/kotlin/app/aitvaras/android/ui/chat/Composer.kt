@@ -1,6 +1,8 @@
 package app.aitvaras.android.ui.chat
 
 import app.aitvaras.android.ui.chats.rememberChatSet
+import app.aitvaras.android.session.note
+import app.aitvaras.android.session.ways
 import app.aitvaras.android.session.ChatSet
 import androidx.compose.ui.util.lerp
 import app.aitvaras.android.ui.LineButton
@@ -115,7 +117,7 @@ fun Composer(session: Session, chat: OpenChat) {
             { it.device?.let { on -> session.act { on.core.markChatSeen(it.id) } } },
         ) { session.stopAll(device, chat.id) }
         Writer(
-            chat.draft, { chat.draft = it }, chat.turnSend?.hint ?: "Message", chat.attachments, { AttachButton(session, chat.attachments) },
+            chat.draft, { chat.draft = it }, if (chat.working) "Message for after this turn" else "Message", chat.attachments, { AttachButton(session, chat.attachments) },
             { settings?.let { ModelChip(it) { choosing = true } } },
         ) {
             UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context)
@@ -244,7 +246,7 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
         if (live.queue.isNotEmpty()) Queue(
-            live.queue, live.queuePaused, ::turn, working = chat.turnSend != null,
+            live.queue, live.queuePaused, ::turn, working = chat.working,
             // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.
             quietly = { action -> session.act(quiet = true) { device.core.turnAction(chat.id, action) } },
             // The editor opens once the message is held: the agent may have it already, and then the error says so.
@@ -342,12 +344,10 @@ internal fun Queue(
             Symbol(if (message.intoTurn) R.drawable.sym_subdirectory_arrow_right else R.drawable.sym_schedule, tint = T.Color.Text.tertiary(), size = T.Icon.frameMd)
             Column(Modifier.weight(1f).padding(horizontal = T.Space.sm)) {
                 Text(message.text.lineSequence().firstOrNull().orEmpty(), color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
-                val note = if (message.undelivered) "Not delivered: the project was deleted"
-                else message.waitingOn?.let { if (archived) "Queued until you unarchive this chat" else "Queued, delivers when $it is online" } ?: if (message.held) "Editing" else if (message.intoTurn) "Waiting for the agent's next step" else null
+                val note = message.note(working, archived)
                 if (note != null) Text(note, color = T.Color.Text.secondary(), style = TypeRole.Caption.style())
             }
             if (message.waitingOn == null) {
-                if (!message.held) IconAction(R.drawable.sym_bolt, if (working) "Stop and send" else "Send now") { turn(TurnAction.SendQueuedNow(message.id)) }
                 IconAction(R.drawable.sym_edit, "Edit") {
                     hold(message.id) {
                         // Nobody edits it any more, and it would stop the ones behind it.
@@ -356,6 +356,10 @@ internal fun Queue(
                 }
             }
             IconAction(R.drawable.sym_close, "Delete") { turn(TurnAction.DeleteQueued(message.id)) }
+        }
+        val ways = message.ways(working)
+        if (ways.isNotEmpty()) FlowRow(Modifier.padding(start = T.Icon.frameMd + T.Space.sm), horizontalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+            for (way in ways) AitvarasButton(way.title, small = true) { turn(way.action(message.id)) }
         }
     }
     editing?.let { message ->

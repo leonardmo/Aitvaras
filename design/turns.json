@@ -282,5 +282,14 @@
     {"name": "Started, with its title", "state": "started", "subchat": "Check the migration", "title": "Started: Check the migration", "button": "Open", "waits": false},
     {"name": "Started, and not in the list yet", "state": "started", "title": "Started a subchat", "button": "Open", "waits": false},
     {"name": "It couldn't start", "state": "failed", "title": "Couldn't start. Its device, agent or model may no longer be available", "button": "Dismiss", "waits": false}
+  ],
+  "waiting": [
+    {"name": "Sent while the agent works", "working": true, "message": {"fitsTurn": true}, "note": "Sends when the turn is done", "buttons": ["Send in between", "Interrupt now"]},
+    {"name": "One the running turn can't take", "working": true, "message": {}, "note": "Sends when the turn is done", "buttons": ["Interrupt now"]},
+    {"name": "Sent in between, and not read yet", "working": true, "message": {"intoTurn": true}, "note": "Waiting for the agent's next step", "buttons": ["Interrupt now"]},
+    {"name": "After a stopped or failed turn", "working": false, "message": {}, "note": null, "buttons": ["Send now"]},
+    {"name": "While it is edited", "working": true, "message": {"held": true, "fitsTurn": true}, "note": "Editing", "buttons": []},
+    {"name": "Kept while its device is offline", "working": true, "message": {"waitingOn": "Home server"}, "note": "Queued, delivers when Home server is online", "buttons": []},
+    {"name": "Its project was deleted", "working": false, "message": {"waitingOn": "Home server", "undelivered": true}, "note": "Not delivered: the project was deleted", "buttons": []}
   ]
 }

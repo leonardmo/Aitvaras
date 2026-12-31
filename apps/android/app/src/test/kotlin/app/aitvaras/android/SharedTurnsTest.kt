@@ -27,7 +27,9 @@ import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.session.cardCount
 import app.aitvaras.android.session.offersStop
 import app.aitvaras.android.session.place
+import app.aitvaras.android.session.note
 import app.aitvaras.android.session.waits
+import app.aitvaras.android.session.ways
 import app.aitvaras.android.ui.chat.countedBelow
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -50,6 +52,7 @@ import uniffi.aitvaras_viewmodels.Markdown
 import uniffi.aitvaras_viewmodels.MarkerTone
 import uniffi.aitvaras_viewmodels.ProposalServerView
 import uniffi.aitvaras_viewmodels.ProposalView
+import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.StuckKind
 import uniffi.aitvaras_viewmodels.ToolRowState
 import uniffi.aitvaras_viewmodels.TranscriptItem
@@ -271,6 +274,22 @@ class SharedTurnsTest {
             assertEquals(name, case.getString("title"), start.title)
             assertEquals(name, case.text("button"), start.action?.title)
             assertEquals(name, case.getBoolean("waits"), start.waits)
+        }
+    }
+
+    @Test
+    fun aWaitingMessageSaysTheSame() {
+        val waiting = cases.getJSONArray("waiting").map { it as JSONObject }
+        assertTrue(waiting.isNotEmpty())
+        for (case in waiting) {
+            val name = case.getString("name")
+            val said = case.getJSONObject("message")
+            val message = QueuedMessage(
+                "a", "Hi", said.optBoolean("held"), said.text("waitingOn"), said.optBoolean("undelivered"), said.optBoolean("intoTurn"), said.optBoolean("fitsTurn"),
+            )
+            val working = case.getBoolean("working")
+            assertEquals(name, case.text("note"), message.note(working))
+            assertEquals(name, case.getJSONArray("buttons").map { it as String }, message.ways(working).map { it.title })
         }
     }
 

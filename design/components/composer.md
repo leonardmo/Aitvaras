@@ -300,27 +300,33 @@ Context: the share used, what Aitvaras added, and Compact Now.
 
 `docs/features/chat.md`, "A message into the running turn".
 
-- **Return and Send** give the message to the running agent. The empty editor
-  says "Message the agent while it works".
-- **The second choice** is a small menu at Send, as long as a turn runs and
-  there is text: "Send after this turn" (Mac also ⌥Return) and "Stop and send".
-  On the Mac it opens from a chevron beside Send and with a right-click on it, on
-  the phone by holding Send.
-- **An agent that takes no message during a turn,** or a message that is for
-  the next one because another agent, model or the sandbox was picked, or because
-  the chat became restricted during a turn that runs on a cloud model or has web
-  access without the user's yes: the empty editor says "Queue a
-  message for after this turn", Send queues, and the menu has only "Stop and
-  send".
+- **Return and Send** put the message above the editor, where it waits for the
+  turn's end. The empty editor says "Message for after this turn". There is no
+  other way to send: what else can happen is on the waiting message.
+- **The waiting message** has the clock, its first line, below it "Sends when the
+  turn is done", and two buttons with words, always visible, one click each:
+  - **Send in between:** the agent reads it after its current step, without
+    stopping. From then on the message has an arrow glyph instead of the clock
+    and says "Waiting for the agent's next step", and this button is gone.
+  - **Interrupt now:** stops the turn and sends it right away.
+
+  Edit and Delete are icons after them. On the phone the two buttons stand below
+  the text, and Edit and Delete beside it.
+- The cases are in `design/turns.json`, "waiting".
+- **Without "Send in between":** a message the running turn can't take. Its agent
+  takes none during a turn, it starts with `/`, or it is for the next turn
+  because another agent, model or the sandbox was picked, or because the chat
+  became restricted during a turn that runs on a cloud model or has web access
+  without the user's yes.
 
 ## On top of the editor
 
 Attached to the panel's top, under the grip, so it is where the user acts next:
 
-- **Queue:** one line per waiting message with "Stop and send" ("Send now"
-  when no turn runs), edit and delete. After a stopped turn it says it is
-  paused. A message sent into the running turn comes first, with an arrow glyph
-  instead of the clock and "Waiting for the agent's next step" after its text.
+- **Queue:** the waiting messages, in the order they go out ("Sending during a
+  turn"). When no turn runs, one has "Send now" instead of the two buttons.
+  After a stopped turn the queue says it is paused. A message sent in between
+  comes first.
 - **Usage limit:** when it resets, Move to another device, Continue with another
   agent, a switch to continue then, a switch to keep this Mac awake.
 - **First local model:** one quiet line with **Got It**, from the first time the

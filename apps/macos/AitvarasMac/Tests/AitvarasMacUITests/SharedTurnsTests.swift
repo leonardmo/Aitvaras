@@ -21,6 +21,22 @@ final class SharedTurnsTests: XCTestCase {
         let subchatList: [SubchatList]
         let strip: [Strip]
         let starts: [Start]
+        let waiting: [Waiting]
+    }
+
+    private struct Waiting: Decodable {
+        struct Message: Decodable {
+            let held: Bool?
+            let waitingOn: String?
+            let undelivered: Bool?
+            let intoTurn: Bool?
+            let fitsTurn: Bool?
+        }
+        let name: String
+        let working: Bool
+        let message: Message
+        let note: String?
+        let buttons: [String]
     }
 
     private struct Publish: Decodable {
@@ -404,6 +420,21 @@ final class SharedTurnsTests: XCTestCase {
             XCTAssertEqual(card.action?.rawValue, start.button, start.name)
             XCTAssertEqual(card.waits, start.waits, start.name)
         }
+    }
+
+    func testAWaitingMessageSaysTheSame() throws {
+        let waiting = try cases().waiting
+        XCTAssertFalse(waiting.isEmpty)
+        for one in waiting {
+            let said = one.message
+            let message = QueuedMessage(
+                id: "a", text: "Hi", held: said.held ?? false, waitingOn: said.waitingOn, undelivered: said.undelivered ?? false,
+                intoTurn: said.intoTurn ?? false, fitsTurn: said.fitsTurn ?? false)
+            XCTAssertEqual(message.note(working: one.working), one.note, one.name)
+            XCTAssertEqual(message.ways(working: one.working).map(\.rawValue), one.buttons, one.name)
+        }
+        XCTAssertEqual(WaitingWay.inBetween.action("a"), .sendQueuedIntoTurn(id: "a"))
+        XCTAssertEqual(WaitingWay.interrupt.action("a"), .sendQueuedNow(id: "a"))
     }
 
     private func line(_ fact: TurnSummary.Fact) -> String {

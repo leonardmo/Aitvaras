@@ -467,11 +467,6 @@ pub struct TranscriptLive {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub automation_paused: bool,
-    /// The running turn takes a message without stopping. An older peer says
-    /// no: there it waits for the turn's end.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ffi", uniffi(default))]
-    pub takes_messages: bool,
     /// What the stopped row offers, while there is one.
     pub stop: Option<StopActions>,
     /// When the agent's next wake-up is due (Unix ms).
@@ -1522,16 +1517,9 @@ impl Screen for TranscriptScreen {
             let turn_flow::Loaded {
                 queue,
                 queue_paused,
-                takes_messages,
                 stop,
                 next_wakeup_ms,
-            } = turn_flow::load(
-                conn,
-                record.as_ref(),
-                record
-                    .as_ref()
-                    .is_some_and(|r| self.service.takes_messages(r)),
-            )?;
+            } = turn_flow::load(conn, record.as_ref(), Some(&self.service))?;
             let next_live = TranscriptLive {
                 state: ChatState::new(status, unseen),
                 context: ContextGauge::from_live(&live),
@@ -1551,7 +1539,6 @@ impl Screen for TranscriptScreen {
                 },
                 automation_paused: record.as_ref().is_some_and(|r| r.automation_paused),
                 queue_paused,
-                takes_messages,
                 stop,
                 next_wakeup_ms,
                 reviewing: ToolReviewView::from_live(&live),

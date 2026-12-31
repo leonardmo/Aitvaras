@@ -214,7 +214,8 @@ expression: later
           "held": false,
           "waitingOn": "server",
           "undelivered": true,
-          "intoTurn": true
+          "intoTurn": true,
+          "fitsTurn": true
         }
       ],
       "proposals": [
@@ -260,7 +261,6 @@ expression: later
         }
       ],
       "queuePaused": false,
-      "takesMessages": true,
       "stop": null,
       "nextWakeupMs": null,
       "reviewing": [

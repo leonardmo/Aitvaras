@@ -1110,14 +1110,11 @@ public final class AppSession {
     }
 
     /// Sends a message to `chat`, also when another one is open by now.
-    /// `timing` says what it does while a turn runs there.
-    func send(
-        _ text: String, attachments: [String], to chat: OpenChat, timing: SendTiming = .intoTurn
-    ) async -> Bool {
+    func send(_ text: String, attachments: [String], to chat: OpenChat) async -> Bool {
         // The reply streams into view: back to the bottom, following (T2).
         chat.transcript.jumpToLatest()
         do {
-            try await chat.target.send(chat: chat.id, text: text, attachments: attachments, timing: timing)
+            try await chat.target.send(chat: chat.id, text: text, attachments: attachments)
             return true
         } catch {
             lastError = Self.describe(error)

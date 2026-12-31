@@ -427,9 +427,11 @@ issues from that app that are still wanted.
     In chats Aitvaras started and in subchats it stays inside, and with Pi too, unless
     the user makes that separate choice (never in a subchat)
     ([local-models.md](local-models.md), "Full access").
-- **A message into the running turn.** While a turn runs, Send (Return)
-  gives the message to the agent without stopping it. The agent reads it at
-  its next step, usually after the tool call that runs.
+- **A message into the running turn.** While a turn runs, Send (Return) queues
+  the message (the queue below): it reaches nobody until the turn is done.
+  "Send in between" on the waiting message gives it to the agent without
+  stopping it. The agent reads it at its next step, usually after the tool call
+  that runs.
   - It waits above the composer as "Waiting for the agent's next step". Once
     the agent has it, it moves into the transcript, marked "Delivered", and
     the turn's work goes on below it.
@@ -438,10 +440,11 @@ issues from that app that are still wanted.
     leaves the queue in the same write that puts it into the transcript, so
     it is never lost and never sent twice. After a stop, a failure or a
     restart it waits in the paused queue like the others.
-  - "Send after this turn" is the second choice (the queue below). "Stop and
-    send" stops the turn first, for when the agent goes the wrong way.
-  - It never answers an open approval card, question or plan. The card stays,
-    and the agent reads the message after the answer.
+  - A click that comes as the turn ends changes nothing: the message goes out
+    next, or waits in the paused queue.
+  - It never answers an open approval card, question or plan, and neither does a
+    message that waits for the turn's end. The card stays, and the agent reads
+    the message after the answer.
   - Edit, Save and Delete take it back from the agent first. Claude Code gives it
     back until it reads it. Codex and Pi don't: there the app says that the
     agent already has the message.
@@ -454,10 +457,9 @@ issues from that app that are still wanted.
     without the user's yes to that
     ([local-models.md](local-models.md), "Restricted chats"), and
     messages for an agent that takes none during a turn. A message sent into
-    the turn before the chat became restricted goes in after a yes; one sent
-    between that and the yes stays after the turn. The old model or the
-    process outside the sandbox never gets what was sent for the next one. In
-    all but the first case the composer says that it queues.
+    the turn before the chat became restricted goes in after a yes. The old
+    model or the process outside the sandbox never gets what was sent for the
+    next one. Such a message has no "Send in between".
   - What the agents do (tested live with Claude Code 2.1.358, Codex 0.172.0,
     and Pi 1.11.0 with a scripted model): Claude Code reads it after the running tool call. While it only
     writes text, it finishes that answer and reads the message right after,
@@ -465,9 +467,9 @@ issues from that app that are still wanted.
     writing and starts it again. Pi reads it after the running tool call or
     before it would end the turn. What Codex hasn't read when its turn ends
     it drops, so sending it again doesn't repeat it.
-- **Queue.** "Send after this turn" queues the message, pinned above the
-  composer with "Stop and send".
-  - "Stop and send" stops the running turn and sends that message as the next
+- **Queue.** A message sent during a turn waits, pinned above the composer:
+  "Sends when the turn is done".
+  - "Interrupt now" stops the running turn and sends that message as the next
     one. Without a running turn the button is "Send now".
   - Queued messages go out in order as separate turns, also in the
     background.
@@ -491,8 +493,8 @@ issues from that app that are still wanted.
     can run that one turn while automation remains paused.
   - For a chat that runs on another device, messages queue there. While that
     device is offline they wait here as "Queued, delivers when ‹device› is
-    online" and go out in order once it's back, into a running turn or after
-    it, as the user chose. Each carries its ID, so a
+    online" and go out in order once it's back, after a turn that runs there.
+    Each carries its ID, so a
     resend after a lost answer never sends twice. Only Delete works on a
     message waiting here. A message the other device would refuse (over
     the size limit) isn't kept, so it can't hold up the ones behind it. If

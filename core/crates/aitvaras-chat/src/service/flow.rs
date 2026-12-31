@@ -234,7 +234,10 @@ impl TurnStart {
     }
 }
 
-fn queue_is_mutable(ctx: &aitvaras_store::WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
+pub(super) fn queue_is_mutable(
+    ctx: &aitvaras_store::WriteCtx<'_>,
+    chat: ChatId,
+) -> Result<(), StoreError> {
     let chat = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
     if chat.status == ChatStatus::Moving {
         return Err(StoreError::Refused("the chat is moving to another device"));

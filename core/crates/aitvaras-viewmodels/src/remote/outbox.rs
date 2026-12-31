@@ -200,7 +200,8 @@ impl RemoteClient {
             | TurnAction::ReleaseQueued { id }
             | TurnAction::SaveQueued { id, .. }
             | TurnAction::DeleteQueued { id }
-            | TurnAction::SendQueuedNow { id } => id.parse::<uuid::Uuid>().ok()?,
+            | TurnAction::SendQueuedNow { id }
+            | TurnAction::SendQueuedIntoTurn { id } => id.parse::<uuid::Uuid>().ok()?,
             _ => return None,
         };
         let kept = match waiting(self.store(), device, Some(chat)).await {
@@ -311,7 +312,6 @@ impl MergeState {
             proposals: Vec::new(),
             queue_paused: false,
             automation_paused: false,
-            takes_messages: false,
             stop: None,
             next_wakeup_ms: None,
             reviewing: Vec::new(),
@@ -390,6 +390,7 @@ impl KeptMerge {
                 waiting_on: Some(name.clone()),
                 undelivered: k.undelivered,
                 into_turn: false,
+                fits_turn: false,
             })
             .collect();
         let mut state = lock(&self.state);
@@ -421,13 +422,13 @@ mod tests {
                     waiting_on: None,
                     undelivered: false,
                     into_turn: false,
+                    fits_turn: false,
                 })
                 .collect(),
             workers: Vec::new(),
             proposals: Vec::new(),
             queue_paused: false,
             automation_paused: false,
-            takes_messages: false,
             stop: None,
             next_wakeup_ms: None,
             reviewing: Vec::new(),

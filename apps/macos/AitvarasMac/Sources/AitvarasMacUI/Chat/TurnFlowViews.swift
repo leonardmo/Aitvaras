@@ -59,7 +59,7 @@ struct KeptMessages: View {
 
 /// Messages the agent doesn't have yet, pinned above the composer (chat.md,
 /// "A message into the running turn" and "Queue"). They go out in order; each
-/// can be sent now, edited or deleted while it waits. Editing holds it and everything behind it.
+/// can be sent in between, interrupt the turn, be edited or deleted while it waits. Editing holds it and everything behind it.
 /// The hold is a lease in the core: the editor renews it while it is open
 /// and gives it back when it goes away (#463).
 /// After a stop or failure the queue waits for the user, and says so.
@@ -67,7 +67,7 @@ struct QueueStrip: View {
     let session: AppSession
     let queue: [QueuedMessage]
     var paused = false
-    /// A turn runs, which "Send now" stops.
+    /// A turn runs: each message waits for its end.
     var working = false
     /// The chat is archived: its device takes no messages until it isn't.
     var archived = false
@@ -115,37 +115,25 @@ struct QueueStrip: View {
                     .disabled(edit.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Cancel") { act(.releaseQueued(id: message.id)) { edit.finish(message.id) } }
             } else {
-                Text(message.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
-                    .foregroundStyle(AitvarasTokens.Color.Text.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if message.undelivered {
-                    // Its device answered that it can't take it any more.
-                    Text("Not delivered: the project was deleted")
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                        .lineLimit(1)
-                } else if let device = message.waitingOn {
-                    // Kept on this Mac while the chat's device is offline or
-                    // doesn't allow this Mac: only Delete works until then.
-                    let blocked = session.blockedDevices.contains { $0.name == device }
-                    Text(archived ? "Queued until you unarchive this chat"
-                        : blocked ? "Queued until you allow this Mac on \(device)" : "Queued, delivers when \(device) is online")
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                        .lineLimit(1)
-                } else if message.held {
-                    Text("Editing")
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                } else {
-                    if message.intoTurn {
-                        Text("Waiting for the agent's next step")
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(message.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
+                        .foregroundStyle(AitvarasTokens.Color.Text.primary)
+                    if let note = message.note(
+                        working: working, archived: archived,
+                        blocked: session.blockedDevices.contains { $0.name == message.waitingOn }) {
+                        Text(verbatim: note)
+                            .font(.caption)
                             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                            .lineLimit(1)
                     }
-                    Button { act(.sendQueuedNow(id: message.id)) } label: {
-                        Label(working ? "Stop and send" : "Send now", systemImage: "bolt")
-                    }
-                    .help(working ? "Stop the running turn and send this message" : "Send this message now")
+                }
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(message.ways(working: working), id: \.self) { way in
+                    Button(way.rawValue) { act(way.action(message.id)) }
+                        .buttonStyle(.aitvaras(.secondary, size: .sm))
+                        .help(way.help)
+                        .fixedSize()
                 }
                 if message.waitingOn == nil {
                     Button {
@@ -195,6 +183,49 @@ struct QueueStrip: View {
             if await session.turn(action) { done() }
             busy = false
         }
+    }
+}
+
+/// How a waiting message goes out before its time (composer.md, "Sending
+/// during a turn").
+enum WaitingWay: String {
+    case inBetween = "Send in between"
+    case interrupt = "Interrupt now"
+    case now = "Send now"
+
+    func action(_ id: String) -> TurnAction {
+        self == .inBetween ? .sendQueuedIntoTurn(id: id) : .sendQueuedNow(id: id)
+    }
+
+    var help: String {
+        switch self {
+        case .inBetween: "The agent reads it after its current step, without stopping"
+        case .interrupt: "Stop the running turn and send this message"
+        case .now: "Send this message now"
+        }
+    }
+}
+
+/// The cases are in design/turns.json, "waiting".
+extension QueuedMessage {
+    func note(working: Bool, archived: Bool = false, blocked: Bool = false) -> String? {
+        // Its device answered that it can't take it any more.
+        if undelivered { return "Not delivered: the project was deleted" }
+        if let waitingOn {
+            // Kept on this Mac while the chat's device is offline or doesn't
+            // allow this Mac: only Delete works until then.
+            return archived ? "Queued until you unarchive this chat"
+                : blocked ? "Queued until you allow this Mac on \(waitingOn)" : "Queued, delivers when \(waitingOn) is online"
+        }
+        if held { return "Editing" }
+        if intoTurn { return "Waiting for the agent's next step" }
+        return working ? "Sends when the turn is done" : nil
+    }
+
+    func ways(working: Bool) -> [WaitingWay] {
+        if waitingOn != nil || undelivered || held { return [] }
+        if !working { return [.now] }
+        return fitsTurn ? [.inBetween, .interrupt] : [.interrupt]
     }
 }
 

@@ -25,12 +25,14 @@ const RESET_MARGIN_MS: u64 = 30_000;
 #[serde(rename_all = "camelCase")]
 pub enum SendTiming {
     /// The agent gets it at its next step, without stopping. One that can't
-    /// gets it after the turn.
+    /// gets it after the turn. The default only on the wire, where it is
+    /// left out; the apps send [`SendTiming::AfterTurn`].
     #[default]
     IntoTurn,
-    /// "Send after this turn".
+    /// Waits for the turn's end, as every message does unless the user
+    /// chooses otherwise.
     AfterTurn,
-    /// "Stop and send". Kept for a device that is offline, it stops nothing
+    /// The turn stops for it. Kept for a device that is offline, it stops nothing
     /// once it arrives.
     StopTurn,
 }
@@ -74,6 +76,11 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub into_turn: bool,
+    /// The running turn can take it: "Send in between". Not once it is
+    /// `into_turn`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub fits_turn: bool,
 }
 
 /// What the stopped row offers. Present only while the chat's last row is
@@ -189,6 +196,10 @@ pub enum TurnAction {
     SendQueuedNow {
         id: String,
     },
+    /// Gives this message to the running turn, without stopping it.
+    SendQueuedIntoTurn {
+        id: String,
+    },
 }
 
 /// The chat's queue, stop actions and next wake-up.
@@ -196,31 +207,31 @@ pub enum TurnAction {
 pub(crate) struct Loaded {
     pub(crate) queue: Vec<QueuedMessage>,
     pub(crate) queue_paused: bool,
-    pub(crate) takes_messages: bool,
     pub(crate) stop: Option<StopActions>,
     pub(crate) next_wakeup_ms: Option<u64>,
 }
 
-/// `takes_messages`: whether the running turn takes one
-/// ([`aitvaras_chat::ChatService::takes_messages`]).
+/// `service`: says what the running turn can take; without it, nothing.
 pub(crate) fn load(
     conn: &Connection,
     record: Option<&ChatRecord>,
-    takes_messages: bool,
+    service: Option<&aitvaras_chat::ChatService>,
 ) -> Result<Loaded, StoreError> {
     let Some(record) = record else {
         return Ok(Loaded::default());
     };
     let chat = record.id;
+    let takes = |text: &str| service.is_some_and(|service| service.takes(record, text));
     let queue = turns::queue(conn, chat)?
         .into_iter()
         .map(|q| QueuedMessage {
+            fits_turn: !q.into_turn && takes(&q.text),
             id: q.id.to_string(),
             text: q.text,
             held: q.held,
             waiting_on: None,
             undelivered: false,
-            into_turn: q.into_turn && takes_messages,
+            into_turn: q.into_turn && takes(""),
         })
         .collect();
     // Stopped or failed, or idle after a turn the agent started there.
@@ -238,7 +249,6 @@ pub(crate) fn load(
     Ok(Loaded {
         queue,
         queue_paused,
-        takes_messages,
         stop,
         next_wakeup_ms: next_wakeup,
     })
@@ -367,6 +377,9 @@ impl Core {
             }
             TurnAction::SendQueuedNow { id } => {
                 service.send_queued_now(chat, queued_id(&id)?).await?;
+            }
+            TurnAction::SendQueuedIntoTurn { id } => {
+                service.send_queued_into_turn(chat, queued_id(&id)?).await?;
             }
         }
         Ok(())

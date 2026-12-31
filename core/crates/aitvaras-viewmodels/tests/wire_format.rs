@@ -203,7 +203,6 @@ async fn chat_patches_as_json() {
         TranscriptPatch::Live {
             live: TranscriptLive {
                 quiet_since_ms: None,
-                takes_messages: true,
                 state: ChatState::Running,
                 context: Some(aitvaras_viewmodels::ContextGauge {
                     used_tokens: Some(71_000),
@@ -220,6 +219,7 @@ async fn chat_patches_as_json() {
                     waiting_on: Some("server".into()),
                     undelivered: true,
                     into_turn: true,
+                    fits_turn: true,
                 }],
                 workers: Vec::new(),
                 proposals: vec![aitvaras_viewmodels::proposals::ProposalView {
@@ -292,7 +292,6 @@ async fn chat_patches_as_json() {
         TranscriptPatch::Live {
             live: TranscriptLive {
                 quiet_since_ms: None,
-                takes_messages: false,
                 state: ChatState::Stopped,
                 context: None,
                 queue: Vec::new(),

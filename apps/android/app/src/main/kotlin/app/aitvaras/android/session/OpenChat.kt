@@ -61,7 +61,8 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
     /** A message is on its way; the field keeps its text until it arrived. */
     val sending get() = id in session.sending
 
-    fun send(timing: SendTiming = SendTiming.INTO_TURN) {
+    /** While a turn runs, the message waits for its end. */
+    fun send() {
         val core = device?.core ?: return
         val text = draft.trim()
         val files = attachments.ready.map { it.id }
@@ -69,7 +70,7 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
         session.sending[id] = Unit
         session.act {
             try {
-                core.sendMessageWith(id, text, files, timing)
+                core.sendMessageWith(id, text, files, SendTiming.AFTER_TURN)
                 attachments.sent(files.toSet())
                 // What was typed meanwhile stays.
                 if (draft.trim() == text) draft = ""
@@ -80,8 +81,8 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
         }
     }
 
-    /** Null without a running turn: Send starts one. */
-    val turnSend get() = transcript.live?.takeIf { it.state == ChatState.RUNNING || it.state == ChatState.NEEDS_YOU }?.let { TurnSend(it.takesMessages) }
+    /** A turn runs, also while it waits for the user. */
+    val working get() = transcript.live?.state.let { it == ChatState.RUNNING || it == ChatState.NEEDS_YOU }
 
     val summary: ChatSummary? get() = if (device != null) device.chat(id) else session.copy(id)?.chat
 

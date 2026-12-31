@@ -374,6 +374,101 @@ async fn a_new_message_can_stop_the_turn() {
     assert_eq!(queued(&s, chat), ["later"]);
 }
 
+async fn in_between(s: &Setup, chat: ChatId, id: Uuid) -> Result<(), ChatError> {
+    s.service.send_queued_into_turn(chat, id).await
+}
+
+/// "Send in between": until the click the agent has nothing, and then only
+/// what was clicked, in the order of the clicks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_message_goes_in_between_with_one_click() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    let mut ids = Vec::new();
+    for text in ["one", "two", "three"] {
+        ids.push(send(&s, chat, text, SendTiming::AfterTurn).await);
+    }
+    assert!(given(&agent).is_empty());
+    in_between(&s, chat, ids[2]).await.unwrap();
+    wait_given(&agent, &["three"]).await;
+    in_between(&s, chat, ids[0]).await.unwrap();
+    wait_given(&agent, &["three", "one"]).await;
+    assert_eq!(queued(&s, chat), ["three", "one", "two"]);
+    // A second click changes nothing.
+    in_between(&s, chat, ids[2]).await.unwrap();
+
+    agent.read_steered();
+    agent.read_steered();
+    wait_users(
+        &s,
+        chat,
+        &[user("first", false), user("three", true), user("one", true)],
+    )
+    .await;
+    assert_eq!(queued(&s, chat), ["two"]);
+    // Read by now: nothing is left to do.
+    in_between(&s, chat, ids[2]).await.unwrap();
+    agent.end_turn();
+    wait_sent(&agent, 2).await;
+    assert_eq!(agent.sent(), ["first", "two"]);
+}
+
+/// What the running turn can't take keeps waiting, and the click says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_doesnt_fit_the_turn_is_refused_in_between() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    let command = send(&s, chat, "/review", SendTiming::AfterTurn).await;
+    let edited = send(&s, chat, "edited", SendTiming::AfterTurn).await;
+    s.service.hold_queued(chat, edited).await.unwrap();
+    for id in [command, edited] {
+        let refused = in_between(&s, chat, id).await;
+        assert!(matches!(refused, Err(ChatError::Invalid(_))), "{refused:?}");
+    }
+    assert!(given(&agent).is_empty());
+    assert_eq!(queued(&s, chat), ["/review", "edited"]);
+}
+
+/// The turn stopped before the click arrived: the message stays paused, and
+/// the next turn doesn't get it in between.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_after_the_turn_puts_nothing_into_a_later_one() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    let id = send(&s, chat, "waits", SendTiming::AfterTurn).await;
+    s.service.stop(chat).await.unwrap();
+    wait_status(&s, chat, ChatStatus::Stopped).await;
+    in_between(&s, chat, id).await.unwrap();
+    let queue = s.service.queue(chat).await.unwrap();
+    assert!(queue.iter().all(|message| !message.into_turn));
+    assert_eq!(queued(&s, chat), ["waits"]);
+    assert!(given(&agent).is_empty());
+    assert_eq!(agent.sent(), ["first"]);
+}
+
+/// The agent asks while a message waits: the card stays open, and neither
+/// the message nor its click answers it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_message_never_answers_the_agent() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    agent.request("r1", "Bash");
+    s.wait_until("the card", |s| {
+        (s.service.live(chat).open_requests.len() == 1).then_some(())
+    })
+    .await;
+    let id = send(&s, chat, "yes, do it", SendTiming::AfterTurn).await;
+    assert!(given(&agent).is_empty());
+    in_between(&s, chat, id).await.unwrap();
+    wait_given(&agent, &["yes, do it"]).await;
+    assert_eq!(s.service.live(chat).open_requests.len(), 1);
+    assert!(agent.answers().is_empty());
+}
+
 /// Each message is sent close to the moment the agent reads another one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_message_being_read_is_never_given_again() {

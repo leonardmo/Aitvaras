@@ -15378,6 +15378,12 @@ data class QueuedMessage (
      * For the running turn: the agent gets it at its next step.
      */
     var `intoTurn`: kotlin.Boolean = false 
+    , 
+    /**
+     * The running turn can take it: "Send in between". Not once it is
+     * `into_turn`.
+     */
+    var `fitsTurn`: kotlin.Boolean = false 
     
 ){
     
@@ -15400,6 +15406,7 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -15409,7 +15416,8 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterBoolean.allocationSize(value.`held`) +
             FfiConverterOptionalString.allocationSize(value.`waitingOn`) +
             FfiConverterBoolean.allocationSize(value.`undelivered`) +
-            FfiConverterBoolean.allocationSize(value.`intoTurn`)
+            FfiConverterBoolean.allocationSize(value.`intoTurn`) +
+            FfiConverterBoolean.allocationSize(value.`fitsTurn`)
     )
 
     override fun write(value: QueuedMessage, buf: ByteBuffer) {
@@ -15419,6 +15427,7 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterOptionalString.write(value.`waitingOn`, buf)
             FfiConverterBoolean.write(value.`undelivered`, buf)
             FfiConverterBoolean.write(value.`intoTurn`, buf)
+            FfiConverterBoolean.write(value.`fitsTurn`, buf)
     }
 }
 
@@ -16284,12 +16293,6 @@ data class TranscriptLive (
     var `automationPaused`: kotlin.Boolean = false 
     , 
     /**
-     * The running turn takes a message without stopping. An older peer says
-     * no: there it waits for the turn's end.
-     */
-    var `takesMessages`: kotlin.Boolean = false 
-    , 
-    /**
      * What the stopped row offers, while there is one.
      */
     var `stop`: StopActions?
@@ -16346,7 +16349,6 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterSequenceTypeProposalView.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
-            FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeStopActions.read(buf),
             FfiConverterOptionalULong.read(buf),
             FfiConverterSequenceTypeToolReviewView.read(buf),
@@ -16364,7 +16366,6 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterSequenceTypeProposalView.allocationSize(value.`proposals`) +
             FfiConverterBoolean.allocationSize(value.`queuePaused`) +
             FfiConverterBoolean.allocationSize(value.`automationPaused`) +
-            FfiConverterBoolean.allocationSize(value.`takesMessages`) +
             FfiConverterOptionalTypeStopActions.allocationSize(value.`stop`) +
             FfiConverterOptionalULong.allocationSize(value.`nextWakeupMs`) +
             FfiConverterSequenceTypeToolReviewView.allocationSize(value.`reviewing`) +
@@ -16381,7 +16382,6 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterSequenceTypeProposalView.write(value.`proposals`, buf)
             FfiConverterBoolean.write(value.`queuePaused`, buf)
             FfiConverterBoolean.write(value.`automationPaused`, buf)
-            FfiConverterBoolean.write(value.`takesMessages`, buf)
             FfiConverterOptionalTypeStopActions.write(value.`stop`, buf)
             FfiConverterOptionalULong.write(value.`nextWakeupMs`, buf)
             FfiConverterSequenceTypeToolReviewView.write(value.`reviewing`, buf)
@@ -22421,15 +22421,17 @@ enum class SendTiming {
     
     /**
      * The agent gets it at its next step, without stopping. One that can't
-     * gets it after the turn.
+     * gets it after the turn. The default only on the wire, where it is
+     * left out; the apps send [`SendTiming::AfterTurn`].
      */
     INTO_TURN,
     /**
-     * "Send after this turn".
+     * Waits for the turn's end, as every message does unless the user
+     * chooses otherwise.
      */
     AFTER_TURN,
     /**
-     * "Stop and send". Kept for a device that is offline, it stops nothing
+     * The turn stops for it. Kept for a device that is offline, it stops nothing
      * once it arrives.
      */
     STOP_TURN;
@@ -24470,6 +24472,18 @@ sealed class TurnAction {
         companion object
     }
     
+    /**
+     * Gives this message to the running turn, without stopping it.
+     */
+    data class SendQueuedIntoTurn(
+        val `id`: kotlin.String) : TurnAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -24521,6 +24535,9 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
                 FfiConverterString.read(buf),
                 )
             13 -> TurnAction.SendQueuedNow(
+                FfiConverterString.read(buf),
+                )
+            14 -> TurnAction.SendQueuedIntoTurn(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -24619,6 +24636,13 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
                 + FfiConverterString.allocationSize(value.`id`)
             )
         }
+        is TurnAction.SendQueuedIntoTurn -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`id`)
+            )
+        }
     }
 
     override fun write(value: TurnAction, buf: ByteBuffer) {
@@ -24685,6 +24709,11 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
             }
             is TurnAction.SendQueuedNow -> {
                 buf.putInt(13)
+                FfiConverterString.write(value.`id`, buf)
+                Unit
+            }
+            is TurnAction.SendQueuedIntoTurn -> {
+                buf.putInt(14)
                 FfiConverterString.write(value.`id`, buf)
                 Unit
             }
