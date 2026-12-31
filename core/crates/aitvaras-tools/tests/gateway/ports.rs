@@ -21,6 +21,12 @@ fn reachable(port: u16) -> bool {
     TcpStream::connect(("127.0.0.1", port)).is_ok()
 }
 
+/// Unlike asking again and again with [`reachable`], this fills no server's
+/// queue, which would then look gone.
+fn closed(port: u16) -> bool {
+    !aitvaras_sandbox::ports::in_use(port).unwrap()
+}
+
 async fn eventually(what: &str, done: impl Fn() -> bool) {
     let start = Instant::now();
     while !done() {
@@ -153,7 +159,7 @@ async fn a_server_is_its_chats_alone_and_can_be_stopped() {
     serve(&agent, port).await;
     let registration = agent.registration.as_ref().unwrap();
     assert!(registration.stop_server(registration.servers()[0].id));
-    eventually("the server ends", || !reachable(port)).await;
+    eventually("the server ends", || closed(port)).await;
     let said = text(&call(&agent.client, SERVERS, json!({ "id": 2 })).await);
     assert!(said.contains("the user stopped it"), "{said}");
     eventually("it isn't listed", || registration.servers().is_empty()).await;
@@ -198,7 +204,7 @@ async fn servers_end_with_the_launch_and_with_their_command() {
 
     serve(&agent, port).await;
     drop(agent.registration.take());
-    eventually("the server ends", || !reachable(port)).await;
+    eventually("the server ends", || closed(port)).await;
 }
 
 /// Attack: a port of another program, of the system, of a database or a
@@ -266,7 +272,7 @@ async fn a_server_for_the_network_is_stopped() {
         let input = command(open, json!({ "ports": [port], "server": true }));
         let said = text(&call(&agent.client, RUN, input).await);
         if said.contains("keeps running") {
-            eventually("it is stopped", || !reachable(port)).await;
+            eventually("it is stopped", || closed(port)).await;
         }
         let servers = agent.registration.as_ref().unwrap();
         eventually("it is stopped", || servers.servers().is_empty()).await;
@@ -328,7 +334,7 @@ fn a_lost_runtime_ends_its_servers() {
     });
     runtime.shutdown_timeout(Duration::from_secs(5));
     let start = Instant::now();
-    while reachable(port) {
+    while !closed(port) {
         assert!(start.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -503,7 +509,7 @@ async fn a_program_not_from_apple_serves_too() {
         "{said}"
     );
     drop(agent);
-    eventually("it ends with the launch", || !reachable(port)).await;
+    eventually("it ends with the launch", || closed(port)).await;
 }
 
 /// Attack: a server that left its group and answers for itself, so that
@@ -529,7 +535,7 @@ async fn a_server_that_got_away_ends_with_its_command() {
     let port = agent.registration.as_ref().unwrap().servers()[0].ports[0];
     assert!(reachable(port));
     drop(agent);
-    eventually("it ends with the launch", || !reachable(port)).await;
+    eventually("it ends with the launch", || closed(port)).await;
 }
 
 /// Tests that start and end servers all the time aren't another program.

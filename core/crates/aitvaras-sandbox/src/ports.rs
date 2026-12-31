@@ -251,7 +251,12 @@ mod tests {
                 drop(open.accept().unwrap());
             }
             drop(open);
-            assert!(!in_use(port).unwrap(), "{place}");
+            // A program another test starts at this moment may have got it along.
+            let closed = (0..100).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                !in_use(port).unwrap()
+            });
+            assert!(closed, "{place}");
         }
     }
 }
