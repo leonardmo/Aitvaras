@@ -1,5 +1,15 @@
 package app.aitvaras.android
 
+import uniffi.aitvaras_viewmodels.TranscriptPatch
+import uniffi.aitvaras_viewmodels.TranscriptLive
+import uniffi.aitvaras_viewmodels.NewChatsRunOn
+import uniffi.aitvaras_viewmodels.ProjectMirrors
+import kotlinx.coroutines.CompletableDeferred
+import androidx.compose.runtime.snapshots.Snapshot
+import app.aitvaras.android.ui.chats.line
+import app.aitvaras.android.ui.chat.loading
+import app.aitvaras.android.ui.chat.ChatScreen
+import app.aitvaras.android.ui.DockFace.Instead.Why
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
@@ -160,8 +170,8 @@ class ChatListTest {
         val session = session(chat("a", ChatState.MOVING))
         session.open(session.devices.first(), "a")
         val open = session.chat!!
-        assertEquals(DockFace.Instead(open), DockFace.of(session))
-        compose.setContent { AitvarasTheme(dark = false) { InsteadOfComposer(session, open) } }
+        assertEquals(DockFace.Instead(open, Why.Moving), DockFace.of(session))
+        compose.setContent { AitvarasTheme(dark = false) { InsteadOfComposer(session, open, Why.Moving) } }
         compose.onNodeWithText("Moving to another device…").assertExists()
         compose.onNodeWithText("Unarchive").assertDoesNotExist()
         // The move failed: the composer is back.
@@ -169,18 +179,59 @@ class ChatListTest {
         assertEquals(DockFace.Write(open), DockFace.of(session))
     }
 
+    /** The line still fades out after Unarchive, and must not turn into another one. */
     @Test
-    fun aSlowChatSaysThatItLoads() {
-        var reached by mutableStateOf(true)
+    fun anUnarchivedChatNeverSaysThatItMoves() {
+        val session = session(chat("a").copy(archived = true))
+        session.open(session.devices.first(), "a")
+        val face = DockFace.of(session) as DockFace.Instead
+        compose.setContent { AitvarasTheme(dark = false) { InsteadOfComposer(session, face.chat, face.why) } }
+        compose.runOnIdle { phone.remotes["mac"]!!.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(chat("a"))))) }
+        compose.onNodeWithText("This chat is archived.").assertExists()
+        assertEquals(DockFace.Write(face.chat), DockFace.of(session))
+    }
+
+    @Test
+    fun aSlowChatSaysWhatItWaitsFor() {
+        val session = session(chat("a"))
+        val mac = session.devices.first()
+        session.open(mac, "a")
         compose.mainClock.autoAdvance = false
-        compose.setContent { AitvarasTheme(dark = false) { Box(Modifier) { LoadingChat("Mac", reached) } } }
-        compose.mainClock.advanceTimeBy(300)
-        compose.onNodeWithText("Getting the chat from Mac…").assertDoesNotExist()
-        compose.mainClock.advanceTimeBy(400)
-        compose.onNodeWithText("Getting the chat from Mac…").assertExists()
-        reached = false
+        compose.setContent { AitvarasTheme(dark = false) { CompositionLocalProvider(LocalDock provides DockState()) { ChatScreen(session, session.chat!!) } } }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Getting the chat from mac…").assertExists()
+        val live = TranscriptLive(state = ChatState.SEEN, queue = emptyList(), stop = null, nextWakeupMs = null)
+        compose.runOnUiThread {
+            phone.remotes["mac"]!!.transcripts["a"]!!.onPatches(listOf(TranscriptPatch.Reset(emptyList(), 0uL, 0uL, live, null)))
+            Snapshot.sendApplyNotifications()
+        }
         compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithText("Mac can't be reached now. The chat comes when it's back.").assertExists()
+        compose.onNodeWithText("Getting the chat from mac…").assertDoesNotExist()
+        devices("mac" to DeviceLink.CONNECTING)
+        assertEquals("Connecting to mac…", mac.loading)
+        devices("mac" to DeviceLink.OFFLINE)
+        assertEquals("mac can't be reached now. The chat comes when it's back.", mac.loading)
+        devices("mac" to DeviceLink.UPDATE_NEEDED)
+        assertEquals("mac needs an update.", mac.loading)
+        phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "mac", true, DeviceLink.ONLINE, null, false, null, false)))))
+        assertEquals("mac doesn't allow this phone.", mac.loading)
+        // The list says the same, instead of calling each of them offline.
+        devices("mac" to DeviceLink.CONNECTING)
+        assertEquals("Connecting to mac…", session.allChats.single().line)
+    }
+
+    @Test
+    fun aChatThatIsThereAtOnceSaysNothing() {
+        var comes by mutableStateOf(true)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { AitvarasTheme(dark = false) { Box(Modifier) { LoadingChat("Getting it", comes) } } }
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("Getting it").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithText("Getting it").assertExists()
+        comes = false
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithText("Getting it").assertExists()
     }
 
     @Test
@@ -191,6 +242,8 @@ class ChatListTest {
         val draft = actions.draft!!
         draft.name = "Greenhouse"
         draft.setFolder("server", "/srv/greenhouse", true)
+        draft.mirrors = ProjectMirrors.Selected(listOf("server"))
+        draft.runsOn = NewChatsRunOn.Device("server")
         actions.closeNew()
         assertNull(actions.draft)
         // Unpaired meanwhile: its folder would be asked for on a device that isn't there.
@@ -198,6 +251,8 @@ class ChatListTest {
         actions.startNew()
         assertSame(draft, actions.draft)
         assertEquals("Greenhouse" to setOf("mac"), draft.name to draft.folders.keys)
+        assertEquals("not on all devices", ProjectMirrors.Off, draft.mirrors)
+        assertEquals(NewChatsRunOn.ThisDevice, draft.runsOn)
         // With no folder left it starts on the first device again.
         draft.leaveOut("mac")
         actions.closeNew()
@@ -224,5 +279,24 @@ class ChatListTest {
         actions.startNew()
         assertNotSame(draft, actions.draft)
         assertTrue(actions.draft!!.name.isEmpty())
+    }
+
+    /** The user went on to something else while the device was slow. */
+    @Test
+    fun aProjectCreatedAfterItsSheetClosedOpensNothing() {
+        val session = session()
+        val actions = session.projectActions
+        actions.startNew()
+        val draft = actions.draft!!
+        draft.name = "Greenhouse"
+        phone.projectWait = CompletableDeferred()
+        actions.create(draft)
+        actions.closeNew()
+        phone.projectWait!!.complete(Unit)
+        // Its row never comes here, so the app stops waiting for it by itself.
+        compose.waitUntil(5_000) { actions.startNew(); actions.draft !== draft }
+        assertNull(session.newChat)
+        assertTrue("a second tap on Create makes no second project", draft.creating)
+        assertEquals(1, phone.created)
     }
 }

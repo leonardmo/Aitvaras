@@ -54,8 +54,7 @@ fun ChatMenu(session: Session, device: PairedDevice, chat: ChatSummary, close: (
             ChatGlyph(AitvarasGlyph.of(chat.glyph).drawable, chat.dot)
             Column(Modifier.weight(1f)) {
                 Text(chat.title, color = T.Color.Text.primary(), maxLines = 2, overflow = TextOverflow.Ellipsis, style = TypeRole.Row.style(T.FontWeight.medium))
-                val row = ChatOnDevice(device.id, device.row.name, chat, online = device.isCurrent, notAllowed = device.reach == Reach.NOT_ALLOWED)
-                Text(if (row.online) session.whereabouts(chat, device.row.name) else row.line, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                Text(if (device.isCurrent) session.whereabouts(chat, device.row.name) else device.awayWords, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
         }
         when (asking) {
@@ -113,7 +112,7 @@ private fun Menu(session: Session, device: PairedDevice, chat: ChatSummary, clos
             close()
             session.startNewSubchat(device, chat)
         }
-        if (ChatNode(ChatOnDevice(device.id, device.row.name, chat), session.allChats.filter { it.chat.parent == chat.id }).runs) MenuRow("Stop all", R.drawable.sym_cancel) {
+        if (ChatNode(ChatOnDevice(device.id, device.row.name, chat), session.allChats.filter { it.chat.parent == chat.id }).runs) MenuRow("Stop all", R.drawable.sym_cancel, enabled = device.isCurrent) {
             close()
             session.stopAll(device, chat.id)
         }

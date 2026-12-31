@@ -302,7 +302,8 @@ The one entry for everything the user wants done.
 
 - **While a chat loads:** its first rows come from its device, over a slow
   connection after seconds. After half a second the page says "Getting the chat from
-  Mac…" over the bar of "Opening Aitvaras…", or that the device can't be reached.
+  Mac…" over the bar of "Opening Aitvaras…", or why nothing comes: the device
+  can't be reached, doesn't allow this phone, or one side needs an update.
 - **While it moves** the line "Moving to another device…" takes the composer's
   place (`moving-and-folders.md`), without a button.
 

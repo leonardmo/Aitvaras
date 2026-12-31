@@ -36,7 +36,7 @@ enum class Reach {
     }
 }
 
-data class DeviceChats(val id: String, val name: String, val chats: List<ChatSummary>, val reach: Reach = Reach.CURRENT) {
+data class DeviceChats(val id: String, val name: String, val chats: List<ChatSummary>, val reach: Reach = Reach.CURRENT, val away: String? = null) {
     /** Its rows are what it shows now. */
     val online get() = reach == Reach.CURRENT
 }
@@ -46,6 +46,8 @@ data class ChatOnDevice(
     val device: String, val deviceName: String, val chat: ChatSummary, val copy: Boolean = false, val online: Boolean = true,
     /** Its device is online but doesn't let this phone in (D35). */
     val notAllowed: Boolean = false,
+    /** Why it can't be reached, when that isn't just that it is offline. */
+    val away: String? = null,
 ) {
     /** What it says is so now. */
     val isLive get() = online && !copy
@@ -120,7 +122,7 @@ data class ChatFolder(
  * kept on this phone, also over an offline device's last known row.
  */
 fun mergedChats(devices: List<DeviceChats>, copies: List<MirroredChat>): List<ChatOnDevice> {
-    val live = devices.flatMap { device -> device.chats.map { ChatOnDevice(device.id, device.name, it, online = device.online, notAllowed = device.reach == Reach.NOT_ALLOWED) } }
+    val live = devices.flatMap { device -> device.chats.map { ChatOnDevice(device.id, device.name, it, online = device.online, notAllowed = device.reach == Reach.NOT_ALLOWED, away = device.away) } }
     val shownLive = live.filter { it.online }.map { it.chat.id }.toSet()
     val copied = copies.map { it.chat.id }.toSet()
     val names = devices.associate { it.id to it.name }

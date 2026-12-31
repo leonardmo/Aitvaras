@@ -128,8 +128,12 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     val remembered = mutableListOf<Pair<String, String>>()
 
     var projectProblem: Exception? = null
+    var projectWait: CompletableDeferred<Unit>? = null
+    var created = 0
     override suspend fun createProjectWith(project: NewProject): ProjectRow {
+        projectWait?.await()
         projectProblem?.let { throw it }
+        created++
         return ProjectRow(project.name, project.name, false, null, null, null, null, null)
     }
 

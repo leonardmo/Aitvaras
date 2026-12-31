@@ -51,7 +51,7 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
         val first = session.devices.firstOrNull { it.takesChats }?.id
         val new = kept ?: ProjectDraft(first).also { kept = it }
         // Unpaired since, or paired only now.
-        for (gone in new.folders.keys - session.devices.map { it.id }.toSet()) new.leaveOut(gone)
+        new.keepOnly(session.devices.map { it.id }.toSet())
         if (new.folders.isEmpty() && first != null) new.setFolder(first, null, false)
         draft = new
     }
@@ -73,10 +73,11 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
             val core = session.core
             val id = try {
                 core.createProjectWith(NewProject(new.name.trim(), "", NewProjectFolder.Elsewhere, first)).id
-            } finally {
+            } catch (error: Throwable) {
                 new.creating = false
+                throw error
             }
-            // The project is there from here on: what fails now can be set again on its page.
+            // The project is there from here on, and Create stays off, so that there is only one: what fails now can be set again on its page.
             val files = new.files
             var filesSet = false
             try {

@@ -1,5 +1,6 @@
 package app.aitvaras.android.ui.chat
 
+import app.aitvaras.android.ui.DockFace
 import uniffi.aitvaras_viewmodels.DeviceLink
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -304,10 +305,10 @@ internal fun NoteLines(live: TranscriptLive, turn: (TurnAction) -> Unit, queue: 
 
 /** In place of the composer: whose copy this is and what leads to the chat itself, or that the chat is archived. */
 @Composable
-fun InsteadOfComposer(session: Session, chat: OpenChat) = Column(Modifier.fillMaxWidth()) {
+fun InsteadOfComposer(session: Session, chat: OpenChat, why: DockFace.Instead.Why) = Column(Modifier.fillMaxWidth()) {
     val device = chat.device
-    if (device != null) KeptMessages(chat.transcript.live?.queue.orEmpty(), chat.summary?.archived == true) { session.act { device.core.turnAction(chat.id, it) } }
-    InsteadLine(session, chat)
+    if (device != null) KeptMessages(chat.transcript.live?.queue.orEmpty(), why == DockFace.Instead.Why.Archived) { session.act { device.core.turnAction(chat.id, it) } }
+    InsteadLine(session, chat, why)
 }
 
 /** The messages this phone keeps for an archived or moving chat, which has no composer: their text is nowhere else, and they can be deleted. */
@@ -322,12 +323,12 @@ internal fun KeptMessages(queue: List<QueuedMessage>, archived: Boolean = true, 
 }
 
 @Composable
-private fun InsteadLine(session: Session, chat: OpenChat) = Row(
+private fun InsteadLine(session: Session, chat: OpenChat, why: DockFace.Instead.Why) = Row(
     Modifier.fillMaxWidth().heightIn(min = Dock.height).padding(start = 20.dp, end = T.Space.md, top = T.Space.s, bottom = T.Space.s),
     horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
 ) {
     val device = chat.device
-    if (device != null && chat.summary?.archived != true) {
+    if (why == DockFace.Instead.Why.Moving) {
         Symbol(R.drawable.sym_swap_horiz, tint = T.Color.Text.secondary(), size = T.Icon.frameMd)
         Text("Moving to another device…", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
         return@Row

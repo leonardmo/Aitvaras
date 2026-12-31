@@ -254,7 +254,7 @@ val ChatOnDevice.line: String
     get() = when {
         copy -> "Copy from $deviceName"
         notAllowed -> "$deviceName doesn't allow this phone"
-        !online -> "$deviceName is offline"
+        !online -> away ?: "$deviceName is offline"
         chat.state == ChatState.MOVING -> "Moving from $deviceName"
         else -> when (chat.dot) {
             DotState.Running -> "Running on $deviceName"
@@ -373,7 +373,7 @@ private fun notices(session: Session): List<Notice> {
 /** Only of a device whose chats are in the list: that another phone is off says nothing. */
 private fun PairedDevice.trouble(copies: Boolean) = when (row.link) {
     DeviceLink.OFFLINE -> (if (row.syncsThrough == null) "${row.name} is offline" else "Can't reach ${row.name}").takeIf { copies || chats.rows.isNotEmpty() || row.hasScreen == false }
-    DeviceLink.UPDATE_NEEDED -> if (row.newer) "This phone needs an update to sync with ${row.name}" else "${row.name} needs an update"
+    DeviceLink.UPDATE_NEEDED -> awayWords
     else -> null
 }
 
