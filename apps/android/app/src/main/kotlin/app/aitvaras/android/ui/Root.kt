@@ -19,6 +19,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -46,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.coerceAtLeast
@@ -155,7 +158,9 @@ internal fun Member(session: Session) {
     val drag = remember(session) { ChatDrag(session, dock, away, scope) { Behind.of(session) is Behind.Of } }
     val starts = remember { SwipeStarts() }
     CompositionLocalProvider(LocalDock provides dock, LocalSwipeStarts provides starts, LocalUserIsHere provides session::userIsHereNow) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        // What is typed over the terminal, maybe a password, never reaches a field or a button under it.
+        val under = Modifier.focusProperties { onEnter = { if (session.terminal != null) cancelFocusChange() } }.focusGroup()
+        BoxWithConstraints(Modifier.fillMaxSize().then(under)) {
             val width = with(LocalDensity.current) { maxWidth.toPx() }
             // A cutout at the side of a phone held sideways stays free.
             val sides = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -173,8 +178,7 @@ internal fun Member(session: Session) {
                         .pointerInput(Unit) {}.then(sides),
                 ) { ChatScreen(session, shown) }
             }
-            // What is typed over the terminal, maybe a password, never reaches the message under it.
-            Box(sides.focusProperties { canFocus = session.terminal == null }) { Dock(session, source, dock) }
+            Box(sides) { Dock(session, source, dock) }
         }
         BackHandlers(session, drag)
         Terminal(session)
@@ -189,6 +193,12 @@ private fun Terminal(session: Session) {
     val open = session.terminal
     var last by remember { mutableStateOf(open) }
     if (open != null) last = open
+    val focus = LocalFocusManager.current
+    // Before the page is there, which may take the keyboard itself.
+    DisposableEffect(open != null) {
+        if (open != null) focus.clearFocus(force = true)
+        onDispose {}
+    }
     AnimatedVisibility(open != null, enter = slideInVertically(Motion.snappy()) { it }, exit = slideOutVertically(Motion.snappy()) { it }) {
         last?.let { (commands, chat, panel) -> key(commands, chat) { TerminalPage(commands, chat, panel) } }
     }

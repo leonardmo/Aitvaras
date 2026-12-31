@@ -72,6 +72,7 @@ import uniffi.aitvaras_viewmodels.DictationView
 import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsPatch
+import uniffi.aitvaras_viewmodels.QuestionView
 import uniffi.aitvaras_viewmodels.SpeechModel
 import uniffi.aitvaras_viewmodels.SpeechModelState
 import uniffi.aitvaras_viewmodels.TranscriptItem
@@ -337,6 +338,32 @@ class DictationScreenTest {
         field.performClick()
         compose.mainClock.advanceTimeBy(500)
         field.assertIsFocused()
+    }
+
+    /** The same for a field in the chat, and for what a connected keyboard would press. */
+    @Test
+    fun nothingInTheChatKeepsTheKeyboardUnderTheTerminal() {
+        val session = session()
+        session.opened("a")
+        val live = TranscriptLive(state = ChatState.RUNNING, queue = emptyList(), stop = null, nextWakeupMs = null)
+        val question = TranscriptItem.Questions("q", listOf(QuestionView("q", "Which color?", emptyList(), false, true)), false, true)
+        mac.transcripts["a"]!!.onPatches(listOf(TranscriptPatch.Reset(listOf(TranscriptRow(1uL, question)), 1uL, 0uL, live, null)))
+        showApp(session)
+        val answer = compose.onNode(hasSetTextAction() and hasContentDescription("Your own answer"))
+        answer.performTextInput("Red")
+        answer.assertIsFocused()
+        session.opensTerminal()
+        compose.mainClock.advanceTimeBy(1_500)
+        answer.assertIsNotFocused()
+        answer.performSemanticsAction(SemanticsActions.RequestFocus)
+        button("Back").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.mainClock.advanceTimeBy(100)
+        answer.assertIsNotFocused()
+        button("Back").assertIsNotFocused()
+        session.closesTerminal()
+        answer.performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.mainClock.advanceTimeBy(100)
+        answer.assertIsFocused()
     }
 
     @Test
