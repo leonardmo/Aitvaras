@@ -23,8 +23,10 @@ struct MicButton: View {
 
 /// The editor's place while the user speaks or it becomes text.
 struct DictationStrip: View {
-    /// `nil` once the recording has ended.
-    let since: Date?
+    /// False once the recording has ended.
+    let records: Bool
+    /// `nil` while macOS asks for the microphone.
+    var since: Date?
     var levels: [Float] = []
     let discard: () -> Void
     /// Esc first puts away what lies over the chat. False: nothing did.
@@ -51,13 +53,13 @@ struct DictationStrip: View {
                 Image(systemName: "xmark").font(.system(size: AitvarasTokens.Text.body))
             }
             .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
-            .keyboardShortcut(since == nil ? nil : KeyboardShortcut.cancelAction)
+            .keyboardShortcut(records ? KeyboardShortcut.cancelAction : nil)
             .help("Discard recording")
             .accessibilityLabel("Discard recording")
-            if let since {
+            if records {
                 SoundWave(levels: levels)
-                TimelineView(.periodic(from: since, by: 1)) { time in
-                    Text(verbatim: TurnPanelModel.minutes(time.date.timeIntervalSince(since)))
+                TimelineView(.periodic(from: since ?? .now, by: 1)) { time in
+                    Text(verbatim: TurnPanelModel.minutes(since.map(time.date.timeIntervalSince) ?? 0))
                         .font(.aitvaras(.footnote))
                         .monospacedDigit()
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
@@ -72,7 +74,7 @@ struct DictationStrip: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            if since != nil {
+            if records {
                 Button("Send") { unlessTypedElsewhere(send) }
                     .keyboardShortcut(.defaultAction)
                     .hidden()

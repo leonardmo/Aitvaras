@@ -266,10 +266,12 @@ impl Repo {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
-        let mut child = command.spawn().map_err(|e| GitError::Failed {
-            command: "check-ignore".into(),
-            message: e.to_string(),
-        })?;
+        let mut child = super::disclaimed(&mut command)
+            .and_then(|()| command.spawn())
+            .map_err(|e| GitError::Failed {
+                command: "check-ignore".into(),
+                message: e.to_string(),
+            })?;
         if let Some(mut stdin) = child.stdin.take() {
             let input = matching.join("\0") + "\0";
             stdin

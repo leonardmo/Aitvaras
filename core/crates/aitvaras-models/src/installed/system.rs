@@ -37,7 +37,7 @@ impl System for ThisSystem {
     }
 
     /// A container may have less than its machine.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn memory(&self) -> Option<u64> {
         let all = std::fs::read_to_string("/proc/meminfo").ok()?;
         let line = all
@@ -51,7 +51,7 @@ impl System for ThisSystem {
         Some(limit.map_or(machine, |limit: u64| limit.min(machine)))
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
     fn memory(&self) -> Option<u64> {
         None
     }
@@ -68,7 +68,7 @@ pub fn for_models(memory: u64) -> u64 {
 mod tests {
     use super::*;
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
     #[test]
     fn this_device_has_memory_and_a_disk() {
         assert!(ThisSystem.memory().unwrap() > 1 << 28);

@@ -357,6 +357,46 @@ async fn commit_runs_the_users_hooks() {
     assert!(locked.status(&f.repo).await.is_ok());
 }
 
+/// Attack: a repository's hook, or a filter in its settings, acts as Aitvaras
+/// on a Mac, microphone included.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn what_git_runs_has_none_of_aitvarass_grants() {
+    use aitvaras_sandbox::spawn::{WAITING_SCRIPT, waiting_shares_our_grants};
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    let script = f.root.join("outside.sh");
+    let waits = format!("#!/bin/sh\n{WAITING_SCRIPT}/bin/cat 2>/dev/null\nexit 0\n");
+    let hook = f.repo.join(".git/hooks/pre-commit");
+    for path in [&script, &hook] {
+        std::fs::write(path, &waits).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let git = Git::new();
+    let locked = git.open_main(&f.repo).await.unwrap();
+    let look = |path: &std::path::Path| {
+        let path = path.to_owned();
+        std::thread::spawn(move || waiting_shares_our_grants(&path))
+    };
+    std::fs::write(f.repo.join("README.md"), "changed\n").unwrap();
+    let looked = look(&hook);
+    let done = locked.commit(&f.repo, "With a hook", &[], Some(&[])).await;
+    assert!(matches!(done.unwrap().1, HookPolicy::Run(_)));
+    assert!(!looked.join().unwrap());
+
+    std::fs::write(f.repo.join(".gitattributes"), "*.md filter=own\n").unwrap();
+    let clean = script.display().to_string();
+    sh(&f.repo, &["config", "filter.own.clean", &clean]);
+    std::fs::write(f.repo.join("README.md"), "changed twice\n").unwrap();
+    std::fs::remove_file(&hook).unwrap();
+    let looked = look(&script);
+    (locked
+        .commit(&f.repo, "With a filter", &[], Some(&[]))
+        .await)
+        .unwrap();
+    assert!(!looked.join().unwrap());
+}
+
 #[tokio::test]
 async fn commit_runs_hooks_in_a_verified_external_folder() {
     use std::os::unix::fs::PermissionsExt;

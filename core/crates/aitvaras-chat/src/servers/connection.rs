@@ -186,7 +186,7 @@ impl Connections {
         let alias = format!("aitvaras-{}", &id[..8]);
         let files = Files(vec![known.clone()]);
         write_private(&known, &known_lines(&alias, keys)).map_err(broken)?;
-        let mut command = self.ssh().meet(name, found, &alias, &known, strict);
+        let command = self.ssh().meet(name, found, &alias, &known, strict);
         let out = tokio::select! {
             () = self.all.cancelled() => return Err("Aitvaras quits.".into()),
             out = tokio::time::timeout(MEET, command.output()) => out,

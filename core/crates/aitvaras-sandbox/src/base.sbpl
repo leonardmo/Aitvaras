@@ -21,7 +21,11 @@
 (allow process-fork)
 (allow signal (target same-sandbox))
 
-; process-info
+; process-info: only of processes in this very sandbox, not of another chat's
+; or the user's. macOS leaves this open unless it is denied by name, and with it
+; every process's arguments and environment (the sysctl kern.procargs2, which
+; also has to stay out of the list below).
+(deny process-info*)
 (allow process-info* (target same-sandbox))
 
 (allow file-write-data

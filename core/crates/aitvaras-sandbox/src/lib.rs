@@ -17,6 +17,9 @@
 //! the sandbox: `sandbox-exec` with a Seatbelt profile on macOS, the
 //! `aitvaras-sandbox` helper (Landlock and seccomp) on Linux.
 
+#[cfg(target_os = "macos")]
+mod carried;
+pub mod disclaim;
 #[cfg(feature = "testing")]
 pub mod escape;
 #[cfg(target_os = "linux")]

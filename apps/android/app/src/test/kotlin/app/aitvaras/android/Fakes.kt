@@ -1,5 +1,9 @@
 package app.aitvaras.android
 
+import app.aitvaras.android.device.Microphone
+import app.aitvaras.android.device.MicrophoneException
+import app.aitvaras.android.device.MicrophoneProblem
+import java.util.Collections
 import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.SubchatsListener
 import kotlinx.coroutines.CompletableDeferred
@@ -21,6 +25,7 @@ import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceListener
 import uniffi.aitvaras_viewmodels.DevicesListener
+import uniffi.aitvaras_viewmodels.DictationListener
 import uniffi.aitvaras_viewmodels.DraftPick
 import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.GroupListener
@@ -34,6 +39,7 @@ import uniffi.aitvaras_viewmodels.OutdatedAgent
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsListener
+import uniffi.aitvaras_viewmodels.SendTiming
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.UpdateTo
 import uniffi.aitvaras_viewmodels.WindowRequest
@@ -96,6 +102,14 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     var waiting: SubchatsListener? = null
     override fun subscribeWaiting(listener: SubchatsListener) = SilentSubscription().also { waiting = listener }
 
+    /** Each message sent, with its chat; sending takes this long. */
+    val messages = mutableListOf<Pair<String, String>>()
+    var sends = CompletableDeferred(Unit)
+    override suspend fun sendMessageWith(chatId: String, text: String, attachments: List<String>, timing: SendTiming) {
+        messages += chatId to text
+        sends.await()
+    }
+
     /** Each card the user said no to. */
     val denied = mutableListOf<String>()
     override suspend fun deny(cardId: String, reason: String?) { denied += cardId }
@@ -120,6 +134,7 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     lateinit var devices: DevicesListener
     lateinit var settings: SettingsListener
     lateinit var projects: ProjectsListener
+    lateinit var dictation: DictationListener
     val remote = SilentRemote()
 
     /** Devices with a fake of their own. */
@@ -165,6 +180,37 @@ internal class SilentCore : AitvarasCore(NoHandle) {
         val files = attachments.map { AttachmentView(it, it, AttachmentKind.FILE, "", 1uL, null, null, null, null, null) }
         if (text.isBlank() && files.isEmpty()) drafts -= place else drafts[place] = ChatDraft(place, text, files, pick)
     }
+    /** What dictation asked for. `append` comes from the microphone's thread. */
+    val dictated: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    var appendProblem: Exception? = null
+
+    /** False once the longest recording is reached. */
+    var goesOn = true
+
+    /** These take this long. */
+    var beginWait: CompletableDeferred<Unit>? = null
+    var discardWait: CompletableDeferred<Unit>? = null
+    override suspend fun beginDictation(place: DraftPlace): String {
+        dictated += "begin"
+        beginWait?.await()
+        return "r1"
+    }
+    override fun appendDictation(id: String, sound: ByteArray): Boolean {
+        appendProblem?.let { throw it }
+        dictated += "append ${sound.size}"
+        return goesOn
+    }
+    override suspend fun finishDictation(id: String, send: Boolean) { dictated += "finish $id $send" }
+    override suspend fun interruptDictation(id: String) { dictated += "interrupt $id" }
+    override suspend fun retryDictation(id: String) { dictated += "retry $id" }
+    override suspend fun discardDictation(id: String) {
+        discardWait?.await()
+        dictated += "discard $id"
+    }
+    override suspend fun downloadSpeechModel() { dictated += "download" }
+    override suspend fun pauseSpeechModel() { dictated += "pause" }
+    override suspend fun removeSpeechModel() { dictated += "remove" }
+
     /** What the user did here, as the core heard it: "here" or "left". */
     val presence = mutableListOf<String>()
     override fun userIsHere() { presence += "here" }
@@ -182,6 +228,7 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     override fun device(device: String): RemoteCore = remotes[device] ?: remote
     override fun subscribeActivity(window: WindowRequest, listener: ActivityListener) = WindowScreenSubscription(NoHandle)
     override fun subscribeDevices(listener: DevicesListener) = SilentSubscription().also { devices = listener }
+    override fun subscribeDictation(listener: DictationListener) = SilentSubscription().also { dictation = listener }
     override fun subscribeGroup(listener: GroupListener) = SilentSubscription()
     override fun subscribeMcpServers(listener: McpServersListener) = SilentSubscription()
     override fun subscribeMemories(filter: MemoryFilter, listener: MemoryListener) = MemoryScreenSubscription(NoHandle)
@@ -207,4 +254,34 @@ internal object NoCards : CardDeskInterface {
     override fun putAway() = nothing
     override fun next() = nothing
     override fun answer(turn: ULong) = false
+}
+
+/** Never records: the test says what it hears. */
+internal class FakeMicrophone : Microphone {
+    /** It can't start, for this reason. */
+    var problem: MicrophoneProblem? = null
+    var stopWait: CompletableDeferred<Unit>? = null
+    var listens = false
+        private set
+    var starts = 0
+        private set
+    private var sound: ((ByteArray, List<Float>) -> Unit)? = null
+    private var ended: ((MicrophoneProblem) -> Unit)? = null
+
+    override suspend fun start(sound: (ByteArray, List<Float>) -> Unit, ended: (MicrophoneProblem) -> Unit) {
+        problem?.let { throw MicrophoneException(it) }
+        check(!listens) { "started twice" }
+        listens = true
+        starts++
+        this.sound = sound
+        this.ended = ended
+    }
+
+    override suspend fun stop() {
+        stopWait?.await()
+        listens = false
+    }
+
+    fun say(bytes: Int = 2, vararg loud: Float) = sound!!(ByteArray(bytes), loud.toList())
+    fun end(problem: MicrophoneProblem) = ended!!(problem)
 }

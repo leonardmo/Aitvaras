@@ -345,7 +345,8 @@ speech engine has none.
   The line is in every composer until the model is there; then "You can dictate
   now." for four seconds.
 - **Recording:** the editor's place shows, left to right, the ✕ ("Discard
-  recording"), the sound wave and the time in tabular digits ("0:12"). The text
+  recording"), the sound wave and the time in tabular digits ("0:12"), which stands
+  at 0:00 until the microphone listens, also while the system asks for it. The text
   written before is hidden, not gone. The editor keeps its height. The mic
   becomes a secondary button, "Stop and insert text"; Send is active, also with
   no text yet. The row's other controls stay as they are.
@@ -374,7 +375,9 @@ speech engine has none.
   Try Again until the model is there; a damaged one is deleted first. Trying again never sends: the text goes into the message.
 - **No microphone:** "Aitvaras isn't allowed to use the microphone." with **Open
   Settings**; "No microphone found."; "The microphone delivers no sound." when
-  nothing came for two seconds, also after a second start.
+  nothing came for two seconds, also after a second start. On the phone also
+  "Another app is using the microphone.": Android gives it to one at a time, the
+  Mac to all.
 - **One recording at a time.** Leaving the chat, or the app on the phone, while
   it records is like pressing the mic: nobody is recorded where they don't see
   it. After 30 minutes a recording ends the same way.

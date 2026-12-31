@@ -37,7 +37,8 @@ dist/
 # A worktree whose builds scripts/clean-worktrees.sh must keep
 .keep-builds
 
-# Android app: Gradle's output, the core's library (scripts/core-android.sh)
+# Android app: Gradle's output, the core's library (scripts/core-android.sh), the speech engine
+/apps/android/.build-rust/
 /apps/android/.gradle/
 /apps/android/.kotlin/
 /apps/android/**/build/

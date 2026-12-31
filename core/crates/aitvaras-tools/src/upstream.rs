@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use aitvaras_model::{
     ConnectProblem, MAX_SERVER_TOOLS, McpServerDefinition, McpTransport, SettingValue,
 };
+use aitvaras_sandbox::disclaim::{self, disclaim};
 use aitvaras_store::mcp::McpServerRecord;
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
@@ -778,6 +779,8 @@ fn stdio_transport(
     for (name, value) in &environment.vars {
         cmd.env(name, value.as_str());
     }
+    disclaim(cmd.as_std_mut(), disclaim::Environment::Cleared)
+        .map_err(|error| UpstreamError::Start(error.to_string()))?;
     TokioChildProcess::builder(cmd)
         .stderr(Stdio::null())
         .spawn()
@@ -1024,6 +1027,40 @@ mod tests {
         assert!(message.is_none());
         let ignored = std::fs::read_to_string(dir.path().join("ignored")).expect("it ran");
         assert_eq!(ignored, "", "still ignored");
+    }
+
+    /// Attack: a server the user added acts as Aitvaras, microphone included.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_tool_server_has_none_of_aitvarass_grants() {
+        let dir = tempfile::tempdir().expect("folder");
+        let key = Key {
+            server: Uuid::nil(),
+            cwd: dir.path().to_path_buf(),
+        };
+        let environment = Environment {
+            account: None,
+            session: None,
+            vars: Vec::new(),
+            credentials: Vec::new(),
+            digest: [0; 32],
+        };
+        let args = ["-c".to_owned(), "sleep 60 & wait".to_owned()];
+        let transport = stdio_transport("sh", &args, &key, &environment).expect("it starts");
+        let pid = transport.id().expect("it runs");
+        assert!(!aitvaras_sandbox::spawn::shares_our_grants(pid));
+        // The test tells the difference.
+        let mut plain = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .expect("sleep");
+        assert!(aitvaras_sandbox::spawn::shares_our_grants(plain.id()));
+        plain.kill().expect("it ends");
+        plain.wait().expect("it ended");
+        assert!(matches!(
+            stdio_transport("no-such-server", &[], &key, &environment),
+            Err(UpstreamError::Start(_))
+        ));
     }
 
     #[test]

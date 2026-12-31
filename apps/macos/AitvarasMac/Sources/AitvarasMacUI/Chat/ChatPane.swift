@@ -972,12 +972,12 @@ struct Composer: View {
             case .text: editor
             case .recording(let since):
                 DictationStrip(
-                    since: since, levels: dictation.levels, discard: { dictation.discard(in: draft.place) },
+                    records: true, since: since, levels: dictation.levels, discard: { dictation.discard(in: draft.place) },
                     escape: { session.waiting.escape() }, send: { send() })
                     .frame(height: editorHeight)
                     .onAppear { dictatedIn = draft.place }
             case .transcribing:
-                DictationStrip(since: nil, discard: { dictation.discard(in: draft.place) })
+                DictationStrip(records: false, discard: { dictation.discard(in: draft.place) })
                     .frame(height: editorHeight)
                     .onAppear { dictatedIn = draft.place }
             }

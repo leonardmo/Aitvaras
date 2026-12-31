@@ -1,5 +1,15 @@
 package app.aitvaras.android
 
+import androidx.compose.foundation.layout.Box
+import app.aitvaras.android.session.Dictation
+import app.aitvaras.android.ui.chat.DictationLine
+import app.aitvaras.android.ui.chat.DictationStrip
+import app.aitvaras.android.ui.chat.MicButton
+import app.aitvaras.android.ui.chat.Voice
+import app.aitvaras.android.ui.settings.SpeechModelRow
+import app.aitvaras.tokens.AitvarasTokens as T
+import uniffi.aitvaras_viewmodels.SpeechModel
+import uniffi.aitvaras_viewmodels.SpeechModelState
 import app.aitvaras.android.ui.settings.AccessAskCardView
 import app.aitvaras.android.ui.settings.AccessGroup
 import uniffi.aitvaras_viewmodels.AccessLine
@@ -256,6 +266,27 @@ class LayoutTest {
     }
 
     /** A page of its own height, so it isn't one of [Everything]. */
+    /** composer.md, "Dictation": the lines with their buttons, the strip in the field's place and the model in Settings. */
+    @Test
+    fun dictationFitsAtTwiceTheTextSize() {
+        fun model(state: SpeechModelState) = SpeechModel("Parakeet v3", 668_757_119uL, state)
+        fun voice(field: Dictation.Field) = Voice(field, { listOf(0.2f, 0.8f) }, true, null, {}) {}
+        show(2f) {
+            for (field in listOf(Dictation.Field.Recording(0), Dictation.Field.Transcribing("r"))) {
+                Box(Modifier.width(300.dp).height(T.Control.touch)) { DictationStrip(voice(field)) }
+                MicButton(voice(field))
+            }
+            DictationLine("Speech model: 210 of 669 MB. Too little free space.") { LineButton("Resume") {} }
+            DictationLine("Aitvaras closed before this recording was text (0:42).") {
+                LineButton("Try Again") {}
+                LineButton("Delete") {}
+            }
+            for (state in listOf(SpeechModelState.Missing, SpeechModelState.Downloading(1uL), SpeechModelState.Paused(1uL, null), SpeechModelState.Ready)) SpeechModelRow(model(state), {}, {}, {}, {})
+        }
+        assertEquals(emptyList<String>(), cutOff())
+        assertTargets()
+    }
+
     @Test
     fun aFailedStartFitsAtTwiceTheTextSize() {
         val problem = StartProblem("Aitvaras couldn't back up your data", "Your data couldn't be backed up, so it wasn't updated. Nothing was changed.", "database disk image is malformed: page_of_a_table_with_a_very_long_name")

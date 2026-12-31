@@ -4,14 +4,16 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
+use aitvaras_sandbox::disclaim::{Environment, disclaim};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 use super::config::{self, Roots};
 
@@ -30,6 +32,32 @@ pub struct Ssh {
     env: Vec<(String, String)>,
     /// A server on this device is fine: tests have no other.
     here: bool,
+}
+
+/// `ssh`, ready to start. It runs the programs its settings name, somebody
+/// else's code, so none of the ways to start it leaves it Aitvaras's macOS
+/// privacy grants (D31).
+#[derive(Debug)]
+pub(super) struct Program(Command);
+
+impl Program {
+    /// Right before the start: what changes after it has no effect.
+    fn disclaimed(mut self) -> io::Result<Command> {
+        disclaim(self.0.as_std_mut(), Environment::Cleared)?;
+        Ok(self.0)
+    }
+
+    pub(super) fn spawn(self) -> io::Result<Child> {
+        self.disclaimed()?.spawn()
+    }
+
+    pub(super) async fn output(self) -> io::Result<Output> {
+        self.disclaimed()?.output().await
+    }
+
+    pub(super) async fn status(self) -> io::Result<ExitStatus> {
+        self.disclaimed()?.status().await
+    }
 }
 
 impl Default for Ssh {
@@ -419,7 +447,7 @@ impl Ssh {
         alias: &str,
         known: &Path,
         socket: &Path,
-    ) -> Command {
+    ) -> Program {
         let mut command = self.careful(found, alias, known);
         command.arg("-o").arg(path_option("ControlPath", socket));
         for option in ["ControlMaster=yes", "StrictHostKeyChecking=yes"] {
@@ -429,7 +457,7 @@ impl Ssh {
             command.args(["-o", option]);
         }
         command.args(["-N", "-T", name]);
-        command
+        Program(command)
     }
 
     /// Asks the server who it is and leaves before any sign-in: no key, no
@@ -442,7 +470,7 @@ impl Ssh {
         alias: &str,
         known: &Path,
         strict: bool,
-    ) -> Command {
+    ) -> Program {
         let mut command = self.careful(found, alias, known);
         let checking = if strict { "yes" } else { "accept-new" };
         command.args(["-o", &format!("StrictHostKeyChecking={checking}")]);
@@ -463,7 +491,7 @@ impl Ssh {
         }
         // Only a server that lets everybody in gets this far.
         command.args(["-T", name, "exit"]);
-        command
+        Program(command)
     }
 
     /// The user's settings without anything that reaches back here.
@@ -521,18 +549,18 @@ impl Ssh {
     }
 
     /// One command there.
-    pub(super) fn run(&self, socket: &Path, command: &str) -> Command {
+    pub(super) fn run(&self, socket: &Path, command: &str) -> Program {
         let mut ssh = self.through(socket);
         ssh.arg("server")
             .arg(format!("exec /bin/sh -c {}", quoted(command)));
-        ssh
+        Program(ssh)
     }
 
     /// Ends the connection.
-    pub(super) fn end(&self, socket: &Path) -> Command {
+    pub(super) fn end(&self, socket: &Path) -> Program {
         let mut ssh = self.through(socket);
         ssh.args(["-O", "exit", "server"]);
-        ssh
+        Program(ssh)
     }
 }
 
@@ -573,8 +601,8 @@ fn quoted(command: &str) -> String {
 }
 
 /// What `command` prints, if it succeeds in time.
-async fn output(mut command: Command) -> Option<String> {
-    let out = tokio::time::timeout(LOOK_UP, command.output())
+async fn output(command: Command) -> Option<String> {
+    let out = tokio::time::timeout(LOOK_UP, Program(command).output())
         .await
         .ok()?
         .ok()?;
@@ -679,6 +707,30 @@ mod tests {
             &long,
         ] {
             assert!(!is_name(bad), "{bad:?}");
+        }
+    }
+
+    /// Attack: a program from the SSH settings acts as Aitvaras.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn every_way_to_start_ssh_leaves_the_grants_behind() {
+        use aitvaras_sandbox::spawn::{WAITING_SCRIPT, waiting_shares_our_grants};
+        use std::os::unix::fs::PermissionsExt as _;
+        for way in ["spawn", "output", "status"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("ssh");
+            std::fs::write(&path, format!("#!/bin/sh\n{WAITING_SCRIPT}")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let ssh = Ssh::at(path.clone(), dir.path().join("config"), Vec::new());
+            let program = ssh.run(Path::new("/nowhere"), "true");
+            let look = std::thread::spawn(move || waiting_shares_our_grants(&path));
+            let status = match way {
+                "spawn" => program.spawn().unwrap().wait().await,
+                "output" => program.output().await.map(|out| out.status),
+                _ => program.status().await,
+            };
+            assert!(status.unwrap().success());
+            assert!(!look.join().unwrap(), "{way}");
         }
     }
 

@@ -30,8 +30,9 @@ final class Dictation {
     /// The recording that runs.
     struct Running: Equatable {
         let place: DraftPlace
-        /// The press, then when the microphone began to listen.
-        var began: Date
+        /// When the microphone began to listen; `nil` while macOS asks for it
+        /// or it starts.
+        var began: Date?
         /// Which press began it: another may have come while macOS asked.
         let press = UUID()
         /// `nil` until the core and the microphone are ready.
@@ -102,7 +103,7 @@ final class Dictation {
     // MARK: What a composer shows
 
     enum Field: Equatable {
-        case text, recording(since: Date), transcribing(id: String)
+        case text, recording(since: Date?), transcribing(id: String)
     }
 
     /// Without the speech engine in this copy there is no mic.
@@ -150,7 +151,7 @@ final class Dictation {
 
     func start(in draft: Draft) async {
         guard running == nil, !closed else { return }
-        let new = Running(place: draft.place, began: .now)
+        let new = Running(place: draft.place)
         running = new
         (levels, note) = ([], nil)
         await inTurn { await self.begin(new.press, in: draft) }.value

@@ -22,10 +22,11 @@
 //!
 //! An agent can run its commands in groups of their own (Pi does). On
 //! Linux the sandbox ends those (its PID namespace). On macOS
-//! [`Child::kill`] and dropping it find them: the disclaimed process is
-//! responsible for everything it started, whatever group, session or
-//! parent that has now. One that exits by itself takes only its group
-//! along, because macOS forgets the rest at that moment.
+//! [`Child::kill`] and dropping it find most of them: the disclaimed process
+//! is responsible for what it started, whatever group, session or parent
+//! that has now. One that exits by itself takes only its group along, because
+//! macOS forgets the rest at that moment, and a program that isn't Apple's can
+//! be responsible for itself. [`Own`] closes both for a command.
 //!
 //! Every program starts with each signal at its default and none blocked:
 //! one this process ignores would otherwise stay ignored in the agent and
@@ -50,6 +51,31 @@ pub struct Command {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    pub own: Own,
+}
+
+/// How to know, on macOS, what the command started, wherever it went. All of
+/// it ends with the command, however that ends. On Linux this changes nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Own {
+    /// What is in its group; when it is killed, also what macOS holds it
+    /// responsible for.
+    #[default]
+    Group,
+    /// Everything in the sandbox with this [`crate::Policy::mark`].
+    Sandbox(String),
+    /// Everything that inherited this random word, which the command gets in
+    /// its environment. For one outside the sandbox.
+    Environment(String),
+}
+
+impl Own {
+    /// A word nobody can guess, for either.
+    pub fn word() -> io::Result<String> {
+        let mut word = [0; 16];
+        getrandom::fill(&mut word).map_err(|e| io::Error::other(e.to_string()))?;
+        Ok(word.iter().map(|byte| format!("{byte:02x}")).collect())
+    }
 }
 
 /// A started process. Dropping it kills it like [`Child::kill`].
@@ -86,7 +112,7 @@ impl Child {
     /// it started, then waits for it.
     pub async fn kill(&mut self) -> io::Result<ExitStatus> {
         if self.try_wait()?.is_none() {
-            platform::kill(self.id());
+            self.inner.kill();
         }
         self.wait().await
     }
@@ -250,6 +276,41 @@ pub fn default_broken_pipes() {
     }
 }
 
+/// For tests of every spawn path (macOS): whether `pid` acts under the same
+/// privacy grants as this process.
+#[cfg(all(target_os = "macos", any(test, feature = "testing")))]
+pub fn shares_our_grants(pid: u32) -> bool {
+    let by = |pid: u32| platform::responsible(libc::pid_t::try_from(pid).unwrap_or(-1));
+    let ours = by(std::process::id());
+    ours.is_none() || by(pid).is_none_or(|by| Some(by) == ours)
+}
+
+/// For the same tests: what a stand-in for such a program runs, so that
+/// [`waiting_shares_our_grants`] can look at it. Once looked at, the same
+/// script doesn't wait again.
+#[cfg(all(target_os = "macos", any(test, feature = "testing")))]
+pub const WAITING_SCRIPT: &str = r#"left=1000
+[ -e "$0.go" ] || echo $$ > "$0.pid"
+while ! [ -e "$0.go" ] && [ $((left -= 1)) -gt 0 ]; do /bin/sleep 0.02; done
+"#;
+
+/// Waits until the script at `path` runs [`WAITING_SCRIPT`], lets it go on,
+/// and says what [`shares_our_grants`] says of it. Blocks.
+#[cfg(all(target_os = "macos", any(test, feature = "testing")))]
+pub fn waiting_shares_our_grants(path: &std::path::Path) -> bool {
+    let file = |end: &str| PathBuf::from(format!("{}.{end}", path.display()));
+    for _ in 0..1000 {
+        let said = std::fs::read_to_string(file("pid")).unwrap_or_default();
+        if let Ok(pid) = said.trim().parse() {
+            let shares = shares_our_grants(pid);
+            std::fs::write(file("go"), "").expect("the script's folder");
+            return shares;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("{} never ran", path.display());
+}
+
 /// For the same tests: a shell script that prints the name of each signal
 /// of [`ignore_signals`] that is still ignored in it, on one line, and
 /// nothing else (dash reports each killed command on stderr).
@@ -260,6 +321,23 @@ pub const IGNORED_SCRIPT: &str = "{ for s in HUP INT QUIT PIPE TERM USR1; do \
 /// Starts `command`. On macOS, disclaimed (see the module docs).
 pub fn spawn(command: &Command) -> io::Result<Child> {
     platform::spawn(command)
+}
+
+/// Ends what a command left behind ([`Own`]), as far as it can be told. Blocks
+/// for a moment while there is any.
+#[cfg(target_os = "macos")]
+fn end_rest(own: &Own) {
+    for _ in 0..50 {
+        let found = match own {
+            Own::Group => false,
+            Own::Sandbox(mark) => kill_marked(mark),
+            Own::Environment(word) => platform::kill_all(&crate::carried::started(None, word)),
+        };
+        if !found {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -282,6 +360,10 @@ mod platform {
     }
 
     impl Inner {
+        pub(super) fn kill(&self) {
+            kill_group(self.id());
+        }
+
         pub(super) fn id(&self) -> u32 {
             self.pid
         }
@@ -308,8 +390,6 @@ mod platform {
             }
         }
     }
-
-    pub(super) use super::kill_group as kill;
 
     pub(super) fn spawn(command: &Command) -> io::Result<Child> {
         let mut child = tokio::process::Command::new(&command.program);
@@ -364,6 +444,10 @@ mod platform {
     pub(super) enum Inner {}
 
     impl Inner {
+        pub(super) fn kill(&self) {
+            match *self {}
+        }
+
         pub(super) fn id(&self) -> u32 {
             match *self {}
         }
@@ -376,8 +460,6 @@ mod platform {
             match *self {}
         }
     }
-
-    pub(super) fn kill(_pid: u32) {}
 
     pub(super) fn spawn(_command: &Command) -> io::Result<Child> {
         Err(io::Error::new(
@@ -408,10 +490,16 @@ pub(crate) mod platform {
     #[derive(Debug)]
     pub(super) struct Inner {
         pid: u32,
+        own: Own,
+        group: Option<Group>,
         status: watch::Receiver<Option<ExitStatus>>,
     }
 
     impl Inner {
+        pub(super) fn kill(&self) {
+            kill(self.pid, &self.own, self.group);
+        }
+
         pub(super) fn id(&self) -> u32 {
             self.pid
         }
@@ -433,18 +521,76 @@ pub(crate) mod platform {
     impl Drop for Inner {
         fn drop(&mut self) {
             if self.status.borrow().is_none() {
-                kill(self.pid);
+                self.kill();
             }
         }
     }
 
     type Responsible = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
 
-    /// Kills the running child `pid`, its group and everything it started
-    /// that left the group. The child is stopped first, so it starts
+    /// The group a command inside [`KEPT`] leads.
+    #[derive(Clone, Copy, Debug)]
+    struct Group {
+        id: libc::pid_t,
+        /// macOS's number for the leader, which it never gives out again.
+        leader: Option<u64>,
+    }
+
+    impl Group {
+        fn of(id: libc::pid_t) -> Self {
+            Self {
+                id,
+                leader: unique(id),
+            }
+        }
+
+        /// Signals the group, if it is still the command's: the shell that
+        /// stays with it reaps the leader, and then its number can be somebody
+        /// else's once the group is empty.
+        fn signal(self, signal: c_int) {
+            let now = unique(self.id);
+            if now.is_some() && now != self.leader {
+                return;
+            }
+            // SAFETY: `getpgid` takes a plain integer.
+            let member = |pid: &libc::pid_t| unsafe { libc::getpgid(*pid) } == self.id;
+            let mut members = all_pids().into_iter().filter(member);
+            if self.id > 1 && members.any(crate::carried::descends) {
+                // SAFETY: `kill` takes plain integers.
+                unsafe {
+                    libc::kill(-self.id, signal);
+                }
+            }
+        }
+    }
+
+    /// `p_uniqueid` of a running process.
+    fn unique(pid: libc::pid_t) -> Option<u64> {
+        /// `struct proc_uniqidentifierinfo` of `<sys/proc_info.h>`: the
+        /// program's UUID, this process's number, its parent's and three
+        /// more.
+        type Unique = [u64; 7];
+        const PROC_PIDUNIQIDENTIFIERINFO: c_int = 17;
+        let mut found: Unique = [0; 7];
+        let size = std::mem::size_of::<Unique>() as c_int;
+        // SAFETY: `found` is `size` bytes of plain numbers to fill.
+        let filled = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                PROC_PIDUNIQIDENTIFIERINFO,
+                0,
+                found.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        (filled == size && found[2] != 0).then_some(found[2])
+    }
+
+    /// Kills the running child `pid`, its groups and everything it started
+    /// that left them. The child is stopped first, so it starts
     /// nothing new meanwhile, and dies last: until then the others name it
     /// as responsible.
-    pub(super) fn kill(pid: u32) {
+    fn kill(pid: u32, own: &Own, group: Option<Group>) {
         if let Ok(root) = libc::pid_t::try_from(pid)
             && root > 1
         {
@@ -453,24 +599,39 @@ pub(crate) mod platform {
             unsafe {
                 libc::kill(-root, libc::SIGSTOP);
             }
+            if let Some(group) = group {
+                group.signal(libc::SIGSTOP);
+            }
             // Again until nothing is left: one of them may have started
             // another before it died.
             for _ in 0..50 {
-                let started = started_by(root);
-                if started.is_empty() {
+                let started = match own {
+                    Own::Environment(word) => crate::carried::started(Some(root), word),
+                    Own::Group | Own::Sandbox(_) => started_by(root),
+                };
+                if !kill_all(&started) {
                     break;
-                }
-                for other in started {
-                    // SAFETY: `kill` takes plain integers. The process was
-                    // named as this launch's a moment ago.
-                    unsafe {
-                        libc::kill(other, libc::SIGKILL);
-                    }
                 }
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
+        if let Some(group) = group {
+            group.signal(libc::SIGKILL);
+        }
         kill_group(pid);
+        end_rest(own);
+    }
+
+    /// Kills processes that were found to be a command's a moment ago, and
+    /// says whether there were any.
+    pub(super) fn kill_all(found: &[libc::pid_t]) -> bool {
+        for pid in found {
+            // SAFETY: `kill` takes plain integers and has no memory effects.
+            unsafe {
+                libc::kill(*pid, libc::SIGKILL);
+            }
+        }
+        !found.is_empty()
     }
 
     /// The two names that [`crate::Policy::mark`] allows and denies.
@@ -532,7 +693,7 @@ pub(crate) mod platform {
         }
     }
 
-    fn all_pids() -> Vec<libc::pid_t> {
+    pub(crate) fn all_pids() -> Vec<libc::pid_t> {
         let mut pids: Vec<libc::pid_t> = vec![0; 32_768];
         let bytes = c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(0);
         // SAFETY: `pids` is a buffer of `bytes` bytes for the call to fill.
@@ -543,6 +704,13 @@ pub(crate) mod platform {
 
     /// The living processes `root` is responsible for, besides itself.
     fn started_by(root: libc::pid_t) -> Vec<libc::pid_t> {
+        let mut pids = all_pids();
+        pids.retain(|pid| *pid > 1 && *pid != root && responsible(*pid) == Some(root));
+        pids
+    }
+
+    /// Who macOS holds responsible for `pid`. `None` if it doesn't say.
+    pub(crate) fn responsible(pid: libc::pid_t) -> Option<libc::pid_t> {
         // SAFETY: looking up a symbol by a NUL-terminated name has no
         // effects; a null result is handled.
         let symbol = unsafe {
@@ -552,19 +720,16 @@ pub(crate) mod platform {
             )
         };
         if symbol.is_null() {
-            return Vec::new();
+            return None;
         }
         // SAFETY: the symbol is libSystem's
-        // `pid_t responsibility_get_pid_responsible_for_pid(pid_t)`.
-        let responsible: Responsible =
-            unsafe { std::mem::transmute::<*mut libc::c_void, Responsible>(symbol) };
-        let mut pids = all_pids();
-        // SAFETY: the function takes and returns a plain integer.
-        pids.retain(|pid| *pid > 1 && *pid != root && unsafe { responsible(*pid) } == root);
-        pids
+        // `pid_t responsibility_get_pid_responsible_for_pid(pid_t)`, which
+        // takes and returns a plain integer.
+        let by = unsafe { std::mem::transmute::<*mut libc::c_void, Responsible>(symbol)(pid) };
+        (by > 0).then_some(by)
     }
 
-    fn cstring(bytes: &[u8]) -> io::Result<CString> {
+    pub(crate) fn cstring(bytes: &[u8]) -> io::Result<CString> {
         CString::new(bytes)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a NUL byte in the command"))
     }
@@ -579,19 +744,41 @@ pub(crate) mod platform {
         // SAFETY: `pipe` succeeded, so both are open descriptors this code
         // now owns, each exactly once.
         let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-        for fd in [&read, &write] {
-            // SAFETY: `fd` is open; F_SETFD with FD_CLOEXEC only sets a flag.
-            if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+        let above = |fd: &OwnedFd| {
+            // Above the numbers the child gets them as, so that putting one in
+            // its place never closes another.
+            // SAFETY: `fd` is open; this makes a new descriptor.
+            let new = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 10) };
+            if new < 0 {
                 return Err(io::Error::last_os_error());
             }
-        }
-        Ok((read, write))
+            // SAFETY: `new` is open, and only this owns it.
+            Ok(unsafe { OwnedFd::from_raw_fd(new) })
+        };
+        Ok((above(&read)?, above(&write)?))
     }
 
     /// Owns the spawn attribute objects and destroys them.
-    struct Attrs {
-        attr: libc::posix_spawnattr_t,
+    pub(crate) struct Attrs {
+        pub(crate) attr: libc::posix_spawnattr_t,
         actions: libc::posix_spawn_file_actions_t,
+    }
+
+    impl Attrs {
+        pub(crate) fn new() -> io::Result<Self> {
+            // SAFETY: zeroed is a valid placeholder for these opaque pointer
+            // types; they are initialized right after, before any other use.
+            unsafe {
+                let mut attr: libc::posix_spawnattr_t = std::mem::zeroed();
+                let mut actions: libc::posix_spawn_file_actions_t = std::mem::zeroed();
+                check(libc::posix_spawnattr_init(&mut attr))?;
+                if let Err(error) = check(libc::posix_spawn_file_actions_init(&mut actions)) {
+                    libc::posix_spawnattr_destroy(&mut attr);
+                    return Err(error);
+                }
+                Ok(Self { attr, actions })
+            }
+        }
     }
 
     impl Drop for Attrs {
@@ -605,7 +792,7 @@ pub(crate) mod platform {
         }
     }
 
-    fn check(code: c_int) -> io::Result<()> {
+    pub(crate) fn check(code: c_int) -> io::Result<()> {
         if code == 0 {
             Ok(())
         } else {
@@ -613,10 +800,34 @@ pub(crate) mod platform {
         }
     }
 
+    /// Makes what starts with `attrs` responsible for itself.
+    pub(crate) fn set_disclaimed(attrs: &mut Attrs) -> io::Result<()> {
+        // SAFETY: looking up a symbol by a NUL-terminated name has no
+        // effects; a null result is handled.
+        let symbol = unsafe {
+            libc::dlsym(
+                libc::RTLD_DEFAULT,
+                c"responsibility_spawnattrs_setdisclaim".as_ptr(),
+            )
+        };
+        if symbol.is_null() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this macOS can't start programs without Aitvaras's privacy permissions",
+            ));
+        }
+        // SAFETY: the symbol is libSystem's
+        // `int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t *, int)`.
+        let disclaim: Disclaim =
+            unsafe { std::mem::transmute::<*mut libc::c_void, Disclaim>(symbol) };
+        // SAFETY: the attributes are initialized and owned by `attrs`.
+        check(unsafe { disclaim(&mut attrs.attr, 1) })
+    }
+
     /// What the started process has as its input and output.
     pub(crate) enum Stdio<'a> {
-        /// Three descriptors, in a process group of its own.
-        Pipes([&'a OwnedFd; 3]),
+        /// These descriptors from 0 on, in a process group of its own.
+        Pipes(&'a [&'a OwnedFd]),
         /// This terminal, which the process controls, in a session of its
         /// own.
         Terminal(&'a std::path::Path),
@@ -639,42 +850,13 @@ pub(crate) mod platform {
         let mut envp: Vec<*const c_char> = envp_owned.iter().map(|s| s.as_ptr()).collect();
         envp.push(std::ptr::null());
 
-        // SAFETY: looking up a symbol by a NUL-terminated name has no
-        // effects; a null result is handled.
-        let symbol = unsafe {
-            libc::dlsym(
-                libc::RTLD_DEFAULT,
-                c"responsibility_spawnattrs_setdisclaim".as_ptr(),
-            )
-        };
-        if symbol.is_null() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "this macOS can't start agents without Aitvaras's privacy permissions",
-            ));
-        }
-        // SAFETY: the symbol is libSystem's
-        // `int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t *, int)`.
-        let disclaim: Disclaim =
-            unsafe { std::mem::transmute::<*mut libc::c_void, Disclaim>(symbol) };
-
         let terminal = match stdio {
             Stdio::Terminal(path) => Some(cstring(path.as_os_str().as_bytes())?),
             Stdio::Pipes(_) => None,
         };
 
-        // SAFETY: zeroed is a valid placeholder for these opaque pointer
-        // types; they are initialized right after, before any other use.
-        let mut attrs = unsafe {
-            let mut attr: libc::posix_spawnattr_t = std::mem::zeroed();
-            let mut actions: libc::posix_spawn_file_actions_t = std::mem::zeroed();
-            check(libc::posix_spawnattr_init(&mut attr))?;
-            if let Err(error) = check(libc::posix_spawn_file_actions_init(&mut actions)) {
-                libc::posix_spawnattr_destroy(&mut attr);
-                return Err(error);
-            }
-            Attrs { attr, actions }
-        };
+        let mut attrs = Attrs::new()?;
+        set_disclaimed(&mut attrs)?;
         let mut pid: libc::pid_t = 0;
         // SAFETY: every pointer passed below is valid for the call: the
         // attribute objects are initialized and owned by `attrs`, the
@@ -703,12 +885,11 @@ pub(crate) mod platform {
             libc::sigdelset(&mut set, libc::SIGKILL);
             libc::sigdelset(&mut set, libc::SIGSTOP);
             check(libc::posix_spawnattr_setsigdefault(&mut attrs.attr, &set))?;
-            check(disclaim(&mut attrs.attr, 1))?;
 
             let actions = &mut attrs.actions;
             match (stdio, &terminal) {
                 (Stdio::Pipes(fds), _) => {
-                    for (to, from) in (0..).zip(fds) {
+                    for (to, from) in (0..).zip(*fds) {
                         check(libc::posix_spawn_file_actions_adddup2(
                             actions,
                             from.as_raw_fd(),
@@ -749,24 +930,86 @@ pub(crate) mod platform {
         Ok(pid)
     }
 
+    /// Runs `"$@"`, says on 3 its number and then how it ended, and then stays until it is killed
+    /// or Aitvaras is gone: once it ends itself, macOS no longer says which of
+    /// its own programs the command started.
+    ///
+    /// The command leads a group of its own (`set -m`), so a signal it sends
+    /// to its group doesn't end this shell. What this shell has to say about
+    /// it isn't the command's output.
+    const KEPT: &str = r#"exec 5>&2 2>/dev/null
+set -m
+"$@" 2>&5 5>&- 3>&- 4<&- &
+echo "$!" >&3
+wait $!
+echo "$?" >&3
+read -r _ <&4"#;
+
+    /// `command` inside [`KEPT`], with the word its processes carry.
+    fn kept(command: &Command, word: &str) -> Command {
+        let mut kept = command.clone();
+        kept.program = PathBuf::from("/bin/bash");
+        // `-p`: nothing in the environment runs in this shell.
+        kept.args = ["-p", "-c", KEPT, "bash"].map(str::to_owned).to_vec();
+        kept.args
+            .push(command.program.to_string_lossy().into_owned());
+        kept.args.extend(command.args.iter().cloned());
+        let name = crate::carried::WORD_ENV;
+        kept.env.retain(|(key, _)| key != name);
+        kept.env.push((name.to_owned(), word.to_owned()));
+        kept
+    }
+
     pub(super) fn spawn(command: &Command) -> io::Result<Child> {
         let (stdin_read, stdin_write) = pipe_pair()?;
         let (stdout_read, stdout_write) = pipe_pair()?;
         let (stderr_read, stderr_write) = pipe_pair()?;
-        let pid = launch(
-            command,
-            &Stdio::Pipes([&stdin_read, &stdout_write, &stderr_write]),
-        )?;
+        let own = command.own.clone();
+        let mut group = None;
+        let (pid, kept) = if let Own::Environment(word) = &own {
+            let (said, says) = pipe_pair()?;
+            let (waits, stay) = pipe_pair()?;
+            let pid = launch(
+                &self::kept(command, word),
+                &Stdio::Pipes(&[&stdin_read, &stdout_write, &stderr_write, &says, &waits]),
+            )?;
+            drop((says, waits));
+            // Its first line comes at once, or none, when it is gone.
+            let mut said = std::io::BufReader::new(std::fs::File::from(said));
+            let mut line = String::new();
+            let _ = std::io::BufRead::read_line(&mut said, &mut line);
+            group = line.trim_end().parse().ok().map(Group::of);
+            (pid, Some((said, stay)))
+        } else {
+            let pipes = [&stdin_read, &stdout_write, &stderr_write];
+            (launch(command, &Stdio::Pipes(&pipes))?, None)
+        };
         drop((stdin_read, stdout_write, stderr_write));
         let pid_u32 = u32::try_from(pid).map_err(|_| io::Error::other("bad pid"))?;
 
         let (sender, status) = watch::channel(None);
+        let ending = own.clone();
         std::thread::Builder::new()
             .name(format!("aitvaras-wait-{pid}"))
             .spawn(move || {
-                // Exited but not yet reaped: the rest of its group goes.
+                let mut ended = None;
+                if let Some((mut said, _stay)) = kept {
+                    // Nothing, when it was killed.
+                    let mut line = String::new();
+                    let _ = std::io::BufRead::read_line(&mut said, &mut line);
+                    ended = line.trim_end().parse::<u8>().ok();
+                    if ended.is_some() {
+                        kill(pid_u32, &ending, group);
+                    }
+                }
+                // Exited but not yet reaped: the rest of its group goes, and
+                // what left that.
                 if wait_unreaped(pid_u32) {
                     kill_group(pid_u32);
+                    if let Some(group) = group {
+                        group.signal(libc::SIGKILL);
+                    }
+                    end_rest(&ending);
                 }
                 let mut raw: c_int = 0;
                 loop {
@@ -774,6 +1017,7 @@ pub(crate) mod platform {
                     // our own child.
                     let reaped = unsafe { libc::waitpid(pid, &mut raw, 0) };
                     if reaped == pid {
+                        let raw = ended.map_or(raw, |code| c_int::from(code) << 8);
                         let _ = sender.send(Some(ExitStatus::from_raw(raw)));
                         return;
                     }
@@ -791,6 +1035,8 @@ pub(crate) mod platform {
             stderr: Some(Box::new(pipe::Receiver::from_owned_fd(stderr_read)?)),
             inner: Inner {
                 pid: pid_u32,
+                own,
+                group,
                 status,
             },
         })
@@ -813,6 +1059,7 @@ mod tests {
                 ("PATH".into(), "/usr/bin:/bin".into()),
                 ("ONLY".into(), "this".into()),
             ],
+            own: Own::Group,
         }
     }
 

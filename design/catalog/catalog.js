@@ -718,7 +718,7 @@ function render() {
 }
 
 addSurfaces({ h, section, panes, icon, glyph, badgeHtml, dotGlyph, chatRow, chats, sidebar, composer, dragon, state, workingPill, transcriptBody, glyphIcon: (n, s) => icon(`glyph:${n}`, { size: s }) });
-addPhone({ section, panes, icon, badgeHtml, state, polish: (el) => { wrapLabels(el); snapWidths(el); centerIcons(el); scheduleCheck(); } });
+addPhone({ section, panes, icon, badgeHtml, soundWave, state, polish: (el) => { wrapLabels(el); snapWidths(el); centerIcons(el); scheduleCheck(); } });
 {
   const order = [...navGroups, ...phoneGroups].flatMap(([, ids]) => ids);
   sections.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
