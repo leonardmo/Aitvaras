@@ -356,8 +356,12 @@ mod platform {
 
     use tokio::sync::watch;
 
-    /// How long [`crate::keep`] may take to end everything, a little more than
-    /// it gives itself.
+    /// How long [`crate::keep`] gives what it killed to be gone, in
+    /// milliseconds. Only a process that hangs in the kernel needs more, or
+    /// thousands that each started the next.
+    const ENDING_MS: u32 = 5000;
+
+    /// How long Aitvaras waits for that, a little more.
     const ENDING: Duration = Duration::from_secs(7);
 
     /// How long a drop waits for that, which holds up its thread.
@@ -484,7 +488,7 @@ mod platform {
         if let Some([alive, _]) = &pipe {
             let alive = alive.as_raw_fd();
             child
-                .args(["--keep", &alive.to_string(), "--"])
+                .args(["--keep", &alive.to_string(), &ENDING_MS.to_string(), "--"])
                 .arg(&command.program);
             let stays_open = move || {
                 // SAFETY: only `fcntl`, on a descriptor the child inherits.

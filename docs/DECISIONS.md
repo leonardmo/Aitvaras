@@ -844,9 +844,12 @@ command comes with something they can judge.
   gaps: on macOS after a crash of Aitvaras, and outside the sandbox a program
   that left the group and either dropped the word from its environment or is
   one of Apple's, whose environment macOS doesn't show, started by a program
-  that isn't and that is gone. On Linux, a command that kills the process in
-  front of it, with a program that dropped the word (outside the sandbox, and in
-  container mode before Linux 6.12, where Landlock can't refuse the signal);
+  that isn't and that is gone. On Linux, a program that
+  dropped the word, where the command puts the process in front of it out of
+  action, by killing or stopping it (outside the sandbox, and in container mode
+  before Linux 6.12, where Landlock can't refuse the signal), or where the
+  program is the last of a chain of thousands that each started the next, which
+  takes longer than those seconds (outside and in container mode);
   what runs as another user (`sudo`); and what the command asked a service to
   start (`systemd-run`, Docker), which is that service's.
 - **Other programs stay private.** A sandboxed process reads

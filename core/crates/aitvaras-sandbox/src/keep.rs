@@ -1,5 +1,5 @@
-//! Linux: the helper's second job, `aitvaras-sandbox --keep <fd> -- <program>
-//! [args…]`. It stays in front of a command that [`crate::spawn`] starts and
+//! Linux: the helper's second job, `aitvaras-sandbox --keep <fd> <ms> --
+//! <program> [args…]`. It stays in front of a command that [`crate::spawn`] starts and
 //! ends with everything the command started.
 //!
 //! It asks the kernel to be the parent of every process below it that loses
@@ -12,21 +12,18 @@
 //! It ends them when the command has ended, and when the pipe `<fd>` closes:
 //! Aitvaras holds the other end, and lets go of it to stop the command or by
 //! being gone itself. If this process is killed, or kills itself because it
-//! couldn't end everything in time, the word in the environment says what to
+//! couldn't end everything within `<ms>`, the word in the environment says what to
 //! end ([`crate::carried`]).
 //!
 //! The command can take away what this process may use (`prlimit`). So
-//! everything it needs to end its children is open before the command starts.
+//! everything it needs to end its children is open before the command starts,
+//! and it doesn't use `poll`, which fails under such a limit.
 
 use std::ffi::OsString;
 use std::os::fd::RawFd;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
-
-/// How long what was killed may take to be gone. Only a process that hangs in
-/// the kernel needs more.
-const ENDING: Duration = Duration::from_secs(5);
 
 /// What Aitvaras or the system may send this process: it goes to the command.
 const FORWARDED: [libc::c_int; 6] = [
@@ -43,6 +40,7 @@ const FORWARDED: [libc::c_int; 6] = [
 #[allow(unsafe_code)]
 pub(crate) fn keep(
     alive: RawFd,
+    ending: Duration,
     program: &OsString,
     args: &[OsString],
 ) -> Result<ExitCode, String> {
@@ -68,21 +66,19 @@ pub(crate) fn keep(
         return Err(last("can't wait for the command"));
     }
     let processes = Processes::open().map_err(|error| format!("no /proc: {error}"))?;
+    let events = wait_for([alive, signals]).map_err(|_| last("can't wait for the command"))?;
     let child = start(program, args)?;
     let mut status = None;
     'runs: loop {
-        let wait = |fd| libc::pollfd {
-            fd,
-            events: libc::POLLIN,
-            revents: 0,
+        let mut event = libc::epoll_event { events: 0, u64: 0 };
+        // SAFETY: a valid struct for the call to fill.
+        let ready = unsafe { libc::epoll_wait(events, &mut event, 1, -1) };
+        let ended = match ready {
+            1 => event.u64 == 0,
+            _ => std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted,
         };
-        let mut fds = [wait(alive), wait(signals)];
-        // SAFETY: two valid structs for the call to fill.
-        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
-        if ready < 0 {
-            continue;
-        }
-        if fds[0].revents != 0 {
+        // Aitvaras let go, or there is no way to tell any more.
+        if ended {
             break;
         }
         while let Some(signal) = next(signals) {
@@ -102,22 +98,22 @@ pub(crate) fn keep(
     }
     let start = Instant::now();
     loop {
-        match reap() {
-            Children::Ended(pid, ended) => {
-                if pid == child {
-                    status = Some(ended);
-                }
-                continue;
-            }
-            Children::None => break,
-            Children::Run => {}
+        let children = reap();
+        if matches!(children, Children::None) {
+            break;
         }
-        if start.elapsed() > ENDING {
+        if start.elapsed() > ending {
             // Aitvaras has to know that something may be left.
             // SAFETY: plain integers; this process ends here.
             unsafe {
                 libc::kill(libc::getpid(), libc::SIGKILL);
             }
+        }
+        if let Children::Ended(pid, ended) = children {
+            if pid == child {
+                status = Some(ended);
+            }
+            continue;
         }
         if !processes.end_children() {
             break;
@@ -129,6 +125,25 @@ pub(crate) fn keep(
         false => 128 + libc::WTERMSIG(status),
     });
     Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+}
+
+/// A descriptor to wait for `fds` with, each known by its place.
+#[allow(unsafe_code)]
+fn wait_for(fds: [RawFd; 2]) -> std::io::Result<RawFd> {
+    // SAFETY: plain syscalls; `event` outlives the one that reads it.
+    unsafe {
+        let events = libc::epoll_create1(libc::EPOLL_CLOEXEC);
+        for (place, fd) in (0..).zip(fds) {
+            let mut event = libc::epoll_event {
+                events: libc::EPOLLIN as u32,
+                u64: place,
+            };
+            if libc::epoll_ctl(events, libc::EPOLL_CTL_ADD, fd, &mut event) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(events)
+    }
 }
 
 /// Starts the command in a group of its own, so that a signal it sends to its

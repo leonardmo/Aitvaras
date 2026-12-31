@@ -91,12 +91,15 @@ pub fn helper_main() -> std::process::ExitCode {
     use std::os::unix::process::CommandExt;
 
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    if let [flag, fd, dashes, program, rest @ ..] = args.as_slice()
+    if let [flag, fd, ending, dashes, program, rest @ ..] = args.as_slice()
         && flag == "--keep"
         && dashes == "--"
         && let Some(fd) = fd.to_str().and_then(|fd| fd.parse().ok())
+        && let Some(ending) = ending.to_str().and_then(|ms| ms.parse().ok())
     {
-        return crate::keep::keep(fd, program, rest).unwrap_or_else(|error| helper_fail(&error));
+        let ending = std::time::Duration::from_millis(ending);
+        return crate::keep::keep(fd, ending, program, rest)
+            .unwrap_or_else(|error| helper_fail(&error));
     }
     let (policy, command) = match args.as_slice() {
         [flag, json, dashes, program, rest @ ..] if flag == "--policy" && dashes == "--" => {

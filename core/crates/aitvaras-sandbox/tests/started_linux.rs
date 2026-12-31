@@ -164,7 +164,11 @@ async fn nothing_a_command_started_outlives_it() {
                     "failed" => "echo said; exit 3",
                     "group" => "kill -9 0",
                     // Whatever watches the command can open nothing any more.
-                    "limits" => "prlimit --pid $PPID --nofile=0:0 2>/dev/null; echo said",
+                    // What ends then wakes it up.
+                    "limits" => {
+                        "prlimit --pid $PPID --nofile=0:0 2>/dev/null; \
+                         ( sleep 0.1 & ); sleep 0.3; echo said"
+                    }
                     "parent" => "kill -9 $PPID; sleep 0.2",
                     _ => "sleep 60",
                 };
@@ -392,6 +396,27 @@ async fn a_long_chain_ends_too() {
         child.wait().await.unwrap();
         assert!(!place.lives("chain"), "{walls:?}");
     }
+}
+
+/// A watcher that can't end everything in time says so by its own end, and
+/// Aitvaras goes by the word then.
+#[test]
+fn a_watcher_that_gives_up_shows_it() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let ends = |script: &str| {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_aitvaras-sandbox"))
+            .args(["--keep", "0", "0", "--", "/bin/sh", "-c", script])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take();
+        let status = child.wait().unwrap();
+        drop(stdin);
+        (status.code(), status.signal())
+    };
+    assert_eq!(ends("exit 3"), (Some(3), None));
+    assert_eq!(ends("sleep 1 & exit 3"), (None, Some(libc::SIGKILL)));
 }
 
 /// Attack: a sandboxed command takes from Aitvaras what it needs to work.
