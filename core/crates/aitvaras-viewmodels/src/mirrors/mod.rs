@@ -1190,28 +1190,46 @@ fn buried(conn: &rusqlite::Connection, chat: ChatId, line: &[String]) -> Result<
     }))
 }
 
-/// Deletes one of this device's chats after the user approves its card.
-pub(crate) async fn delete_chat(
+/// Deletes one of this device's chats: the user answered the dialog that
+/// asked for it (D46), so there is no card. `stop`: they saw that it works and
+/// chose to stop it.
+pub(crate) async fn delete_confirmed(
     core: &Arc<Core>,
     chat: ChatId,
+    stop: bool,
     requested_by: Option<DeviceId>,
-) -> Result<String, CoreError> {
-    let store = core.store().clone();
-    let record = {
-        let reader = store.clone();
-        tokio::task::spawn_blocking(move || reader.read(|conn| chats::get(conn, chat)))
-            .await
-            .map_err(|error| CoreError::from(Caught::from(error)))??
-            .ok_or_else(|| CoreError::not_found("chat"))?
-    };
-    if record.status.is_active() {
+) -> Result<(), CoreError> {
+    let mut call = deletion(core, chat, stop, requested_by).await?;
+    if stop {
+        call.input["stop"] = true.into();
+    }
+    let invocation = InvocationId::new(core.store().ids().as_ref());
+    match core.engine().invoke_confirmed(invocation, call).await {
+        Ok(CallResult::Succeeded(_)) => Ok(()),
+        Ok(other) => Err(invalid(other.message_for_agent())),
+        Err(error) => Err(invalid(error.to_string())),
+    }
+}
+
+/// The call that deletes `chat`, as the user's.
+async fn deletion(
+    core: &Arc<Core>,
+    chat: ChatId,
+    stops: bool,
+    requested_by: Option<DeviceId>,
+) -> Result<ToolCall, CoreError> {
+    let reader = core.store().clone();
+    let record = tokio::task::spawn_blocking(move || reader.read(|conn| chats::get(conn, chat)))
+        .await
+        .map_err(|error| CoreError::from(Caught::from(error)))??
+        .ok_or_else(|| CoreError::not_found("chat"))?;
+    if record.status.is_active() && !stops {
         return Err(invalid("Stop the chat's turn first."));
     }
     if record.status == ChatStatus::Moving {
         return Err(invalid("The chat is moving to another device."));
     }
-    let invocation = InvocationId::new(store.ids().as_ref());
-    let call = ToolCall {
+    Ok(ToolCall {
         tool: DELETE_TOOL.to_owned(),
         input: serde_json::json!({ "chat": chat.to_string(), "title": record.title }),
         project: Some(record.project),
@@ -1228,7 +1246,19 @@ pub(crate) async fn delete_chat(
         // Deleting can't be undone: it always asks.
         chat_mode: false,
         mode: Mode::Ask,
-    };
+    })
+}
+
+/// Asks with a card before it deletes one of this device's chats: for an app
+/// from before the dialog. Returns the card.
+pub(crate) async fn delete_chat(
+    core: &Arc<Core>,
+    chat: ChatId,
+    requested_by: Option<DeviceId>,
+) -> Result<String, CoreError> {
+    let store = core.store().clone();
+    let call = deletion(core, chat, false, requested_by).await?;
+    let invocation = InvocationId::new(store.ids().as_ref());
     let mut changes = store.subscribe();
     let engine = core.engine().clone();
     let task = tokio::spawn(async move { engine.invoke(invocation, call).await });
@@ -1674,6 +1704,8 @@ impl Tool for ChatTool {
                 .ok_or_else(|| ToolError::Failed("The app is closing.".into()))?;
             let done = if self.definition.name == LIFT_TOOL {
                 service.lift_restriction(chat).await
+            } else if input.get("stop").and_then(|v| v.as_bool()) == Some(true) {
+                service.stop_and_delete(chat).await
             } else {
                 service.delete(chat).await
             };

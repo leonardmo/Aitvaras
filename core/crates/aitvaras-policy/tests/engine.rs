@@ -2050,22 +2050,76 @@ async fn a_click_runs_one_critical_call_and_is_logged_as_the_users() {
     assert!(matches!(r, Err(PolicyError::UnknownTool(_))));
 }
 
+/// The user's answer in a dialog that asked the tool's question (D46): no card,
+/// one entry as the user's, and only for that one call.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dialogs_answer_stands_for_the_card_of_one_call() {
+    let mut definition = FakeTool::new("chat.delete", Risk::Confirmable)
+        .definition()
+        .clone();
+    definition.always_asks = true;
+    let tool = FakeTool::with_definition(definition);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let id = s.invocation();
+    let done = s
+        .engine
+        .invoke_confirmed(id, s.call("chat.delete"))
+        .await
+        .unwrap();
+    assert!(matches!(done, CallResult::Succeeded(_)));
+    let user = DecidedBy::User {
+        scope: ApprovalScope::Once,
+    };
+    let entries = s.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].outcome, Outcome::Succeeded { decided_by: user });
+    let cards = s.store.read(approvals::pending).unwrap();
+    assert!(cards.is_empty(), "nobody is asked twice");
+    let again = s.engine.invoke_confirmed(id, s.call("chat.delete")).await;
+    assert!(matches!(again.unwrap(), CallResult::Denied { .. }));
+
+    // Attack: an agent's call, or one nobody clicked, never gets there.
+    for change in NOT_THE_USER {
+        let mut call = s.call("chat.delete");
+        change(&mut call);
+        let r = s.engine.invoke_confirmed(s.invocation(), call).await;
+        assert!(matches!(r.unwrap(), CallResult::Denied { .. }));
+    }
+    assert_eq!(tool.runs(), 1);
+    // The agent's own call waits on its card, in every mode, also after the
+    // user confirmed one.
+    for mode in [Mode::Ask, Mode::Auto] {
+        let mut call = s.call("chat.delete");
+        call.provenance.trigger = Trigger::Agent;
+        call.provenance.agent = Some("claude".into());
+        call.chat_mode = true;
+        call.mode = mode;
+        let asked = s.spawn(s.invocation(), call);
+        let card = s.pending_card().await;
+        assert_eq!(tool.runs(), 1);
+        s.engine.deny(card.id, None).await.unwrap();
+        let answer = asked.await.unwrap().unwrap();
+        assert!(matches!(answer, CallResult::Denied { .. }));
+    }
+}
+
+const NOT_THE_USER: [fn(&mut ToolCall); 6] = [
+    |call| call.provenance.trigger = Trigger::Agent,
+    |call| call.provenance.trigger = Trigger::Schedule,
+    |call| call.provenance.trigger = Trigger::Event,
+    |call| call.provenance.agent = Some("claude".into()),
+    |call| call.chat_mode = true,
+    |call| {
+        call.mode = Mode::FullAccess;
+        call.chat_mode = true;
+    },
+];
+
 #[tokio::test(flavor = "multi_thread")]
 async fn no_agent_can_click() {
     let run = FakeTool::new("terminal.run", Risk::Confirmable);
     let s = setup(&[]).await;
-    let calls: [fn(&mut ToolCall); 6] = [
-        |call| call.provenance.trigger = Trigger::Agent,
-        |call| call.provenance.trigger = Trigger::Schedule,
-        |call| call.provenance.trigger = Trigger::Event,
-        |call| call.provenance.agent = Some("claude".into()),
-        |call| call.chat_mode = true,
-        |call| {
-            call.mode = Mode::FullAccess;
-            call.chat_mode = true;
-        },
-    ];
-    for change in calls {
+    for change in NOT_THE_USER {
         let mut call = s.call("terminal.run");
         change(&mut call);
         let r = s

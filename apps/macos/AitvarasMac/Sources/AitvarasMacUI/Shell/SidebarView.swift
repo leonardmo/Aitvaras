@@ -76,7 +76,7 @@ struct SidebarView: View {
             newProject: { appearance.endPeek(); session.startNewProject() },
             rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
             archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
-            delete: { chat in Task { await session.delete(chat) } },
+            delete: { session.chatDeletion = $0 },
             setGlyph: { session.setGlyph($1.rawValue, for: $0.chat.id, on: $0.place) },
             setIcon: { session.setIcon($1, for: $0.id) },
             moveProject: { session.moveProject($0, to: $1) },
@@ -611,6 +611,9 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             Button("Continue Here", systemImage: "arrow.turn.down.right") { actions.continueHere(mirror) }
                 .disabled(
                     !model.projects.contains { $0.id == placed.chat.projectId } || model.marks(placed).notAllowed)
+            Divider()
+            // The dialog says that its device has to be back for that.
+            Button("Delete…", systemImage: "trash", role: .destructive) { actions.delete(placed) }
         } else {
             let busy = [.running, .needsYou, .moving].contains(chat.state)
             if chat.parent == nil, !chat.archived {
@@ -648,7 +651,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             .disabled(busy)
             Divider()
             Button("Delete…", systemImage: "trash", role: .destructive) { actions.delete(placed) }
-                .disabled(busy)
+                .disabled(chat.state == .moving)
         }
     }
 }

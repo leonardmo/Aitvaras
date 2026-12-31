@@ -1039,7 +1039,15 @@ impl ScreenHost {
                 core.lift_restriction_for(&chat, Some(&from)).await?;
                 Reply::Done
             }
-            Action::DeleteChat { chat } => Reply::Created {
+            Action::DeleteChat {
+                chat,
+                confirmed: Some(answer),
+            } => {
+                core.delete_chat_confirmed_for(&chat, answer.stop, from)
+                    .await?;
+                Reply::Done
+            }
+            Action::DeleteChat { chat, .. } => Reply::Created {
                 id: core.delete_chat_for(&chat, from).await?,
             },
             Action::MoveChat { chat, to, options } => Reply::Moved {

@@ -1743,3 +1743,22 @@ Someone who works on one device isn't disturbed by the others (#700).
   notification would have to be seen there instead, and Aitvaras can't tell whether
   macOS showed it (Focus, permissions).
 → [features/settings-and-proposals.md](features/settings-and-proposals.md), "Home and attention"
+
+### D46: The user's answer in a dialog stands for the card ✅
+Deleting a chat showed a card on Activity after the user had already chosen
+Delete: they left what they were doing to answer their own click.
+- **One question, where the user is.** When the user does something that can't be
+  undone, a dialog there asks once. Its answer is what the approval card would have
+  been (D14), so no card follows.
+- **Still policy.** The call passes the core's policy on the device that owns the
+  chat, and the activity log says that the user decided it and from which device.
+- **Only the user, for one call.** The core takes such an answer only for a call the
+  user made: never one with an agent, a schedule or an event behind it, or one in a
+  chat's mode. It gives no grant, and the same answer sent twice counts once.
+- **An agent's request keeps its card,** in every mode and always, because the
+  user hasn't been asked yet.
+- **Another device's answer counts** as every other action from there does: only from
+  a paired device that may use this one (D35).
+- **Now for deleting a chat.** Other actions that ask twice can follow; each is
+  named here first. Changing this is security-relevant (AGENTS.md).
+  → [features/chat.md](features/chat.md), "Sidebar"
