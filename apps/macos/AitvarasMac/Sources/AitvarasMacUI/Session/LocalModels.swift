@@ -55,9 +55,13 @@ struct LocalModels {
         return server.models.isEmpty ? "No models" : nil
     }
 
-    /// What a row ends in: why it can't run a chat, or how it stands.
+    /// Under a model's name: why no chat can run on it, or that its size has
+    /// to be found out, and what to do. An older device says only why.
+    static func note(_ model: ServerModel) -> String? { model.note ?? model.unusable }
+
+    /// What a row ends in: how the model stands, where nothing is under it.
     static func ending(_ model: ServerModel) -> String {
-        if let unusable = model.unusable { return unusable }
+        if note(model) != nil { return "" }
         if model.running == false { return "Not running" }
         // Servers are given powers of two: 32768 is "32k" to everyone.
         return model.contextTokens.map { $0 % 1024 == 0 && $0 < 1 << 20 ? "\($0 / 1024)k" : ContextSizes.text($0) } ?? ""
@@ -315,7 +319,7 @@ extension AppSession {
     }
 
     func newChoice(_ pick: NewChatPick, in project: String?, on place: Place) -> ModelChoice {
-        newChoice(pick, standard: newChatDefault(for: project), on: place)
+        newChoice(pick, standard: newChatDefault(for: project, on: place), on: place)
     }
 
     /// A new chat's agent, model and effort on `place`: the user's pick, else

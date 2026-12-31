@@ -426,6 +426,32 @@ async fn a_launch_has_only_a_few_requests_waiting() {
     assert!(early.await.is_err(), "the others wait");
 }
 
+/// A model whose size nobody knows is loaded and checked, like one that
+/// doesn't run.
+#[tokio::test]
+async fn a_model_without_a_size_is_loaded_and_checked() {
+    let device = Device::new().await;
+    let server = &device.server;
+    let ran = || {
+        let asked = server.asked();
+        asked.iter().filter(|one| one.contains("/generate")).count()
+    };
+    let without = aitvaras_testkit::model_server::ollama_model_without_size(SMALL, "d");
+    server.ollama(&json!([without]), &json!([]));
+    server.shows_answer(SMALL, 500, "");
+    server.answer_json("/api/generate", &json!({"done": true}));
+    server.loads(&json!([running(SMALL, 40_000)]));
+    let route = device.route(SMALL).await.unwrap();
+    assert_eq!((route.context_tokens(), ran()), (40_000, 1));
+    server.answer_json("/api/ps", &json!({"models": []}));
+    server.loads(&json!([running(SMALL, 8_192)]));
+    let small = device.route(SMALL).await;
+    assert!(
+        matches!(small, Err(NoModel::SmallContext { has: 8_192, .. })),
+        "{small:?}"
+    );
+}
+
 /// The context is what the model runs with, so it is loaded to learn it.
 #[tokio::test]
 async fn the_context_is_known_before_the_launch() {

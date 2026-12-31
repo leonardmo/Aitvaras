@@ -10,6 +10,7 @@
 //! - [`servers`]: this device's list, kept up to date while someone looks.
 //! - [`endpoint`]: one model for one launch, at an address of its own.
 //! - [`installed`]: the engine Aitvaras installs and runs itself, and its models.
+//! - `sizes`: context sizes a server's list leaves out.
 //! - `queue`: one line per model, the user's chats first.
 //!
 //! Whatever a server answers is outside content (D19): it is read narrowly,
@@ -22,6 +23,7 @@ pub mod place;
 pub mod probe;
 mod queue;
 pub mod servers;
+mod sizes;
 pub mod trust;
 
 pub use endpoint::{ModelRoute, NoModel, Wanted};
