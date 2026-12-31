@@ -86,6 +86,7 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
                 filesSet = true
                 if (new.runsOn != NewChatsRunOn.ThisDevice) core.setProjectRunsOn(id, new.runsOn)
                 if (new.mirrors != ProjectMirrors.AllDevices) core.setProjectMirrors(id, new.mirrors)
+                for (server in session.servers.rows) new.servers[server.id]?.takeIf { it != server.allProjects }?.let { core.setMcpServerOn(server.id, id, it) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

@@ -204,6 +204,12 @@ final class ServerPairingTests: XCTestCase {
         let server = try XCTUnwrap(session.devices.first)
         let place = Place.device(server.id)
         let row = try XCTUnwrap(server.details?.access.first { $0.device == session.deviceId })
+        XCTAssertFalse(server.takesChats)
+        XCTAssertFalse(session.needsAgent(on: place), "it doesn't let this Mac in, which is no missing agent")
+        let there = try await session.core.createProject(name: "There").id
+        try await session.core.setProjectStorage(projectId: there, storage: .oneDevice(device: server.id))
+        try await until("its row") { session.projects.rows.first { $0.id == there }?.storage == .oneDevice(device: server.id) }
+        XCTAssertFalse(session.needsFolder(there), "nor a missing folder")
         await session.setAccess(row, allowed: true, on: place)
         try await until("the server allowed") { server.takesChats }
 
