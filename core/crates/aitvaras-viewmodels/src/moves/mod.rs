@@ -917,12 +917,12 @@ impl Mover {
             })
             .await?;
         let id = Uuid::new_v4();
-        let frozen = core.chats().freeze(chat, id, &to.to_hex()).await?;
-        // One that started after the first look.
-        if let Err(error) = core.no_command_runs(chat) {
-            let _ = core.chats().unfreeze(id).await;
-            return Err(error);
-        }
+        let frozen = {
+            // Looked at again: one may have started since. Once the chat
+            // is frozen, none does.
+            let _kept = core.no_command_runs(chat)?;
+            core.chats().freeze(chat, id, &to.to_hex()).await?
+        };
         match self
             .hand_over(
                 &core,

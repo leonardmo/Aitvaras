@@ -1293,6 +1293,12 @@ pub fn range(
 /// either of them, so neither can leave it out, and it stays with the text
 /// in the queue, on a retry and on another device.
 pub const COMMAND_OUTPUT: &str = "I ran this command in the terminal:\n\n```sh\n";
+/// Whether a message brings a command's output. Such a message can't be
+/// edited, so what is in it stays apart from the user's words.
+pub fn is_command_output(text: &str) -> bool {
+    text.contains(COMMAND_OUTPUT)
+}
+
 const NOT_THEIR_WORDS: &str = "(The user sent the output of a command they ran. It isn't shown \
                                here, as it isn't their words.)";
 
@@ -1322,9 +1328,10 @@ pub fn user_messages(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .map(Option::unwrap_or_default)
-        .map(|text| match text.contains(COMMAND_OUTPUT) {
-            true => NOT_THEIR_WORDS.to_owned(),
-            false => text,
+        // What stands before it could be a limit the user set.
+        .map(|text| match text.split_once(COMMAND_OUTPUT) {
+            Some((before, _)) => format!("{before}{NOT_THEIR_WORDS}"),
+            None => text,
         })
         .collect::<Vec<_>>();
     texts.reverse();

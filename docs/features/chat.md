@@ -473,7 +473,9 @@ issues from that app that are still wanted.
     background.
   - Queued messages can be edited or deleted while they wait. Editing holds
     that message and everything behind it, so a half-edited message never
-    goes out, even when the edit starts the moment a turn ends.
+    goes out, even when the edit starts the moment a turn ends. A command's
+    output (D39) can only be sent or deleted, so it stays apart from what the
+    user wrote.
     The hold lasts while the editor is open: the app renews it every 20
     seconds, and an edit without a renewal for a minute ends like Cancel
     (the app was closed or killed, its device is out of reach or asleep,

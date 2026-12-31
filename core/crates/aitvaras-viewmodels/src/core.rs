@@ -146,6 +146,9 @@ pub const MAX_SEARCH_HITS: u32 = 500;
 pub struct CoreConfig {
     #[cfg(test)]
     recording_profile: Option<(aitvaras_agents::AgentKind, PathBuf)>,
+    /// The shell that runs the user's commands, in place of their own.
+    #[cfg(test)]
+    pub(crate) shell: Option<PathBuf>,
     /// The database file. Its directory must exist.
     pub db_path: PathBuf,
     /// The shortest gap between two batches to one screen. One display
@@ -242,6 +245,8 @@ impl CoreConfig {
         CoreConfig {
             #[cfg(test)]
             recording_profile: None,
+            #[cfg(test)]
+            shell: None,
             db_path: db_path.into(),
             frame: Duration::from_millis(8),
             clock: None,
@@ -869,14 +874,16 @@ impl Core {
                 }
             }));
         }
+        let shell = crate::commands::shell::Shell::of_the_user(&home);
+        #[cfg(test)]
+        let shell = match config.shell.clone() {
+            Some(own) => crate::commands::shell::Shell::with(Some(own), &home),
+            None => shell,
+        };
         let core = Arc::new_cyclic(|weak| Core {
             caches_dir,
             keeper: crate::code::Keeper::new(weak.clone()),
-            commands: crate::commands::runs::Runs::new(
-                store.clone(),
-                engine.clone(),
-                crate::commands::shell::Shell::of_the_user(&home),
-            ),
+            commands: crate::commands::runs::Runs::new(store.clone(), engine.clone(), shell),
             store,
             engine,
             chats,
@@ -4150,7 +4157,7 @@ async move {
         confirmed: bool,
     ) -> Result<WorktreeRemovalResult, CoreError> {
         let chat = chat_id(chat)?;
-        self.no_command_runs(chat)?;
+        let _kept = self.no_command_runs(chat)?;
         Ok(self.chats.remove_worktree(chat, confirmed).await?.into())
     }
 
@@ -4212,9 +4219,10 @@ async move {
 
     pub async fn set_chat_archived(&self, chat: &str, archived: bool) -> Result<(), CoreError> {
         let chat = chat_id(chat)?;
-        if archived {
-            self.no_command_runs(chat)?;
-        }
+        let _kept = match archived {
+            true => Some(self.no_command_runs(chat)?),
+            false => None,
+        };
         Ok(self.chats.set_archived(chat, archived).await?)
     }
 

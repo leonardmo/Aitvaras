@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::{Core, CoreError, chat_id};
 use crate::commands::offer;
-use crate::commands::runs::Start;
+use crate::commands::runs::{KeptOut, Start};
 use crate::commands::{CommandsListener, TerminalInput, TerminalListener, screen};
 use crate::markdown::Markdown;
 use crate::subscription::Subscription;
@@ -130,14 +130,16 @@ impl Core {
     }
 
     /// Refuses what would hide a chat with a running command or take its
-    /// folder away.
-    pub(crate) fn no_command_runs(&self, chat: aitvaras_model::ChatId) -> Result<(), CoreError> {
-        if !self.commands.holds(chat) {
-            return Ok(());
-        }
-        Err(CoreError::Invalid {
-            message: STILL_RUNS.into(),
-        })
+    /// folder away. While the answer is kept, none starts there.
+    pub(crate) fn no_command_runs(
+        &self,
+        chat: aitvaras_model::ChatId,
+    ) -> Result<KeptOut, CoreError> {
+        self.commands
+            .keep_out(chat)
+            .ok_or_else(|| CoreError::Invalid {
+                message: STILL_RUNS.into(),
+            })
     }
 
     /// Asks a running command to end, and ends it by force if it doesn't.
@@ -517,6 +519,64 @@ mod tests {
             .unwrap();
         assert!(matches!(asks, CommandStart::Asks { .. }));
         assert_eq!(s.lines(), 0);
+    }
+
+    /// Nor when the block says nothing, but the user's shell is fish.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fish_login_shell_needs_the_second_click() {
+        let mut s = setup(&["echo x >> ran"]).await;
+        let fish = s.dir.path().join("fish");
+        std::fs::write(&fish, "").unwrap();
+        s.core.shutdown().await;
+        let mut config = CoreConfig::new(s.dir.path().join("core.sqlite"));
+        config.agents = AgentSource::Disabled;
+        config.home = Some(s.dir.path().to_path_buf());
+        config.shell = Some(fish);
+        s.core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+        let asks = s.core.run_command(s.click(1, "echo x >> ran")).await;
+        assert!(matches!(asks.unwrap(), CommandStart::Asks { .. }));
+    }
+
+    /// A Move and a click at the same moment: one of them is refused, and
+    /// the Move never ends a command that it then waits for.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_starting_command_and_a_move_keep_each_other_out() {
+        let s = setup(&["sleep 300"]).await;
+        let kept = s.core.no_command_runs(s.chat).unwrap();
+        assert!(s.core.run_command(s.click(1, "sleep 300")).await.is_err());
+        drop(kept);
+        // The start waits for the database, before there is a run.
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (busy, is_busy) = tokio::sync::oneshot::channel();
+        let store = s.core.store.clone();
+        let blocked = tokio::spawn(async move {
+            store
+                .write(move |_| {
+                    let _ = busy.send(());
+                    let _ = wait.recv();
+                    Ok(())
+                })
+                .await
+        });
+        is_busy.await.unwrap();
+        let (core, click) = (s.core.clone(), s.click(1, "sleep 300"));
+        let start = tokio::spawn(async move { core.run_command(click).await });
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !s.core.commands.starts_in(s.chat) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the start holds the chat");
+        assert_eq!(s.core.commands.read(|runs| runs.len()), 0, "none runs yet");
+        assert!(s.core.no_command_runs(s.chat).is_err());
+        go.send(()).unwrap();
+        blocked.await.unwrap().unwrap();
+        let run = started(start.await.unwrap().unwrap());
+        assert!(s.core.no_command_runs(s.chat).is_err());
+        s.core.stop_command(&run.to_string()).await.unwrap();
+        s.ended(run).await;
+        assert!(s.core.no_command_runs(s.chat).is_ok());
     }
 
     /// Nothing runs on unnoticed, and a command keeps its folder.

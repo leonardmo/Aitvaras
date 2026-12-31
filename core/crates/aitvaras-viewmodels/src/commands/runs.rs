@@ -130,13 +130,40 @@ pub(crate) struct Runs {
     changed: watch::Sender<()>,
 }
 
+/// The chat couldn't be read.
+#[derive(Debug)]
+struct Unread;
+
+/// Whether a running command has to end. One read that failed says nothing
+/// about the chat, and the command may be halfway through something.
+fn is_closed(answer: &Result<Option<&'static str>, Unread>) -> bool {
+    matches!(answer, Ok(Some(_)))
+}
+
 #[derive(Default)]
 struct List {
     runs: Vec<Run>,
     /// The chat of the command that starts now.
     starting: Option<ChatId>,
+    /// Chats that are being archived or moved, or lose their worktree.
+    kept_out: Vec<ChatId>,
     /// Aitvaras quits: nothing starts any more.
     closed: bool,
+}
+
+/// While it lives, no command starts in the chat.
+pub(crate) struct KeptOut {
+    runs: Arc<Runs>,
+    chat: ChatId,
+}
+
+impl Drop for KeptOut {
+    fn drop(&mut self) {
+        let mut list = self.runs.list();
+        if let Some(at) = list.kept_out.iter().position(|chat| *chat == self.chat) {
+            list.kept_out.swap_remove(at);
+        }
+    }
 }
 
 impl Runs {
@@ -169,11 +196,24 @@ impl Runs {
         look(&self.list().runs)
     }
 
-    /// Whether a command of the chat runs or starts, so the chat and its
-    /// folder have to stay.
-    pub(crate) fn holds(&self, chat: ChatId) -> bool {
-        let list = self.list();
-        list.starting == Some(chat) || list.runs.iter().any(|r| r.chat == chat && r.state.runs())
+    /// Keeps commands out of the chat. `None` while one runs or starts
+    /// there, so the chat and its folder have to stay.
+    pub(crate) fn keep_out(self: &Arc<Self>, chat: ChatId) -> Option<KeptOut> {
+        let mut list = self.list();
+        if list.starting == Some(chat) || list.runs.iter().any(|r| r.chat == chat && r.state.runs())
+        {
+            return None;
+        }
+        list.kept_out.push(chat);
+        Some(KeptOut {
+            runs: self.clone(),
+            chat,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn starts_in(&self, chat: ChatId) -> bool {
+        self.list().starting == Some(chat)
     }
 
     pub(crate) fn any_running(&self) -> bool {
@@ -212,17 +252,24 @@ impl Runs {
                 ));
             }
         }
-        // Held first, then looked at: a Move marks the chat first and looks
-        // for a command afterwards, so one of the two sees the other.
-        self.list().starting = Some(start.chat);
+        // Under one lock with `keep_out`, so one of the two sees the other.
+        {
+            let mut list = self.list();
+            if list.kept_out.contains(&start.chat) {
+                return Err(invalid("This chat is being archived or moved. Try again."));
+            }
+            list.starting = Some(start.chat);
+        }
         let started = self.launch(start).await;
         self.list().starting = None;
         started
     }
 
     async fn launch(self: &Arc<Self>, start: Start) -> Result<Uuid, CoreError> {
-        if let Some(reason) = self.closed_to_commands(start.chat).await {
-            return Err(invalid(reason));
+        match self.closed_to_commands(start.chat).await {
+            Ok(None) => {}
+            Ok(Some(reason)) => return Err(invalid(reason)),
+            Err(Unread) => return Err(invalid("The chat can't be read.")),
         }
         let Start {
             click,
@@ -306,18 +353,20 @@ impl Runs {
 
     /// Why no command may run in a chat: nobody would see it, or its files
     /// are on their way to another device.
-    async fn closed_to_commands(&self, chat: ChatId) -> Option<&'static str> {
+    async fn closed_to_commands(&self, chat: ChatId) -> Result<Option<&'static str>, Unread> {
         let store = self.store.clone();
         let read = move || store.read(|conn| chats::get(conn, chat));
-        match tokio::task::spawn_blocking(read).await {
-            Ok(Ok(Some(chat))) if chat.archived => Some("Unarchive this chat to run its commands."),
-            Ok(Ok(Some(chat))) if chat.status == ChatStatus::Moving => {
+        let Ok(Ok(chat)) = tokio::task::spawn_blocking(read).await else {
+            return Err(Unread);
+        };
+        Ok(match chat {
+            Some(chat) if chat.archived => Some("Unarchive this chat to run its commands."),
+            Some(chat) if chat.status == ChatStatus::Moving => {
                 Some("This chat is moving to another device.")
             }
-            Ok(Ok(Some(_))) => None,
-            Ok(Ok(None)) => Some("This chat is gone."),
-            _ => Some("The chat can't be read."),
-        }
+            Some(_) => None,
+            None => Some("This chat is gone."),
+        })
     }
 
     /// Follows a command to its end, and ends it when its chat is closed to
@@ -333,7 +382,7 @@ impl Runs {
         let runs = self.clone();
         tokio::spawn(async move {
             // Archived or deleted while it started.
-            let mut gone = runs.closed_to_commands(chat).await.is_some();
+            let mut gone = is_closed(&runs.closed_to_commands(chat).await);
             if gone {
                 runs.stop(id);
             }
@@ -367,7 +416,7 @@ impl Runs {
                     change = changes.recv(), if !gone => {
                         gone = match change {
                             Ok(Change::Chats) | Err(RecvError::Lagged(_)) => {
-                                runs.closed_to_commands(chat).await.is_some()
+                                is_closed(&runs.closed_to_commands(chat).await)
                             }
                             Ok(_) => false,
                             Err(RecvError::Closed) => true,
@@ -586,5 +635,17 @@ impl Tool for RunTool {
             summary: "Started".to_owned(),
             detail: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_that_failed_ends_no_command() {
+        assert!(!is_closed(&Err(Unread)));
+        assert!(!is_closed(&Ok(None)));
+        assert!(is_closed(&Ok(Some("This chat is gone."))));
     }
 }

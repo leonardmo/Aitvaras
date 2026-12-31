@@ -29,7 +29,10 @@ pub(crate) struct Shell {
 impl Shell {
     /// `SHELL` when this knows how to start it, else the system's.
     pub(crate) fn of_the_user(home: &Path) -> Self {
-        let own = std::env::var_os("SHELL").map(PathBuf::from);
+        Self::with(std::env::var_os("SHELL").map(PathBuf::from), home)
+    }
+
+    pub(crate) fn with(own: Option<PathBuf>, home: &Path) -> Self {
         Self::new(own, home, |name| std::env::var(name).ok())
     }
 
