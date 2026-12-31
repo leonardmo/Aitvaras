@@ -165,7 +165,7 @@ export function compare(found, read, fields, baseline) {
       const type = gap.split('.')[0];
       const key = gap in entries ? gap : type in entries && whole(type) ? type : null;
       if (key) used.add(key);
-      else problems.push(`${apps[app].name} never reads ${gap}, which another app shows. Show it there too, or add "${gap}" under "${app}" in ${paths.baseline} with its issue ("#123") or the reason it doesn't apply.`);
+      else problems.push(`${apps[app].name} never reads ${gap}, which another app shows. Show it there too, or add "${gap}" under "${app}" in ${paths.baseline} with the reason it doesn't apply there; an issue for later is refused (AGENTS.md, "One design, every app").`);
     }
     for (const [key, why] of Object.entries(entries)) {
       if (!used.has(key) && !open(key)) {

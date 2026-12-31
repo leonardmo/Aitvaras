@@ -21,10 +21,16 @@ PHONE = "design/components/android.md"
 failed = False
 
 
-def expect(wanted, files, body="", about=""):
+SPECS = {PHONE: "# Android\n\n## Chat\n\nText about Drafts.\n"}
+MERGED = {"704": [MAC], "693": ["core/crates/aitvaras-chat/src/lib.rs"]}
+# What rule 2 asks for, so that the cases below are about rule 1 alone.
+ALL = "\nMac: built and tested\nAndroid: built and tested\nServer: not affected, app only\n"
+
+
+def expect(wanted, files, body="", about="", platforms=ALL):
     """`wanted`: what each problem must contain, in order; [] passes."""
     global failed
-    got = check.problems(files, body)
+    got = check.problems(files, body.removesuffix("\n") + platforms, lambda path: SPECS.get(path, ""), lambda number: MERGED.get(number, []))
     ok = len(got) == len(wanted) and all(w in g for w, g in zip(wanted, got))
     names = ", ".join(os.path.basename(f) for f in files)
     print(f"  {'ok   ' if ok else 'WRONG'} {about or names} {'→ ' + ' | '.join(wanted) if wanted else 'passes'}")
@@ -65,26 +71,63 @@ expect([], ["apps/android/app/src/main/kotlin/app/aitvaras/android/session/Sessi
 # The lines that answer it.
 expect([], [MAC], "No visible change: splits a file in two")
 expect([], [SPEC], "What and why\r\n\r\nno visible change: fixes a typo\r\n", "Windows line endings, lower case")
-expect([NO_SPEC], [MAC], "Not on Android: #534")
-expect([], [MAC], "Not on Android: #534\nSpec unchanged: the spec says it already")
-expect([], [MAC, SPEC], "- **Not on Android:** the phone has no window")
-expect([], [MAC, SPEC], "Not on Android: https://github.com/example/example/issues/12")
-expect([], [MAC, SPEC], "Not on Android: <https://github.com/example/example/issues/12>")
-expect([NO_MAC], [SPEC], "Not on Android: #534")
-expect([], [ANDROID, SPEC], "Not on Mac: #535")
-expect([NO_ANDROID], [MAC, SPEC], "Not on Mac: #535", "the line of the wrong app")
+ON_PURPOSE = f'Not on Android: on purpose, {PHONE}, "Chat"'
+expect([NO_SPEC], [MAC], ON_PURPOSE)
+expect([], [MAC], f"{ON_PURPOSE}\nSpec unchanged: the spec says it already")
+expect([], [MAC, SPEC], f'- **Not on Android:** on purpose, `{PHONE}`, "Chat"')
+expect([NO_MAC], [SPEC], ON_PURPOSE)
+expect([NO_ANDROID], [MAC, SPEC], "Not on Android: #534", "an issue is no answer")
+expect([NO_ANDROID], [MAC, SPEC], "Not on Android: not built yet, see https://github.com/example/example/issues/12", "nor is its address")
+expect([NO_ANDROID], [MAC, SPEC], "Not on Android: the phone has no window", "a reason that isn't in the spec")
+expect([NO_ANDROID], [MAC, SPEC], f'Not on Android: on purpose, {PHONE}, "Drafts"', "a heading that doesn't exist")
+expect([NO_ANDROID], [MAC, SPEC], 'Not on Android: on purpose, design/components/none.md, "Chat"', "a spec that doesn't exist")
+expect([NO_ANDROID], [MAC, SPEC], f'Not on Android: later, {PHONE}, "Chat"', "a promise beside a real heading")
+expect([NO_ANDROID], [MAC, SPEC], ON_PURPOSE.replace("Android", "Mac", 1), "the line of the wrong app")
 expect([NO_ANDROID], [MAC, SPEC], "Not on Android:", "no reason")
-expect([NO_ANDROID], [MAC, SPEC], "Not on Android: later", "one word is no reason")
-expect([NO_ANDROID], [MAC, SPEC], "Not on Android: <#issue or the reason>", "a placeholder")
-expect([NO_ANDROID], [MAC, SPEC], "This is Not on Android: #534", "inside a sentence")
-expect([NO_ANDROID, NO_SPEC], [MAC], "<!--\nNo visible change: a refactor\nNot on Android: #1\n-->", "the template's hint")
-expect([NO_ANDROID, NO_SPEC], [MAC], "<!-- No visible change: a refactor", "a comment that never ends")
+expect([NO_ANDROID], [MAC, SPEC], "Not on Android: <on purpose, the spec section>", "a placeholder")
+expect([NO_ANDROID], [MAC, SPEC], f"This is {ON_PURPOSE}", "inside a sentence")
+expect([], [ANDROID, SPEC], "Already on Mac: #704", "the other half of a merged PR")
+expect([NO_MAC], [ANDROID, SPEC], "Already on Mac: #693", "a merged PR without that app's UI")
+expect([NO_MAC], [ANDROID, SPEC], "Already on Mac: #999", "a PR that isn't merged")
+expect([], [MAC, SPEC], "Fix on Mac only: Android never cut the text off")
+expect([NO_ANDROID], [MAC, SPEC], "Fix on Mac only: Android follows later", "a fix that waits")
+expect([NO_ANDROID], [MAC, SPEC], "Fix on Android only: the Mac is right", "a fix in the wrong app")
+expect([NO_MAC, NO_ANDROID], [SPEC], "Fix on Mac only: the Mac was wrong", "a spec change is no fix in one app")
+expect([NO_ANDROID, NO_SPEC], [MAC], f"<!--\nNo visible change: a refactor\n{ON_PURPOSE}\n-->", "the template's hint")
+expect([NO_ANDROID, NO_SPEC], [MAC], "Text\n<!-- hint -->\n<!-- No visible change: a refactor -->", "a hint after another")
 expect([], [MAC], "<!-- hint -->\nNo visible change: a refactor\n<!-- hint -->", "between two hints")
+
+# Every platform has its line when the product's code changes.
+CORE = "core/crates/aitvaras-chat/src/service.rs"
+WORDS = ["No word on Mac", "No word on Android", "No word on Server"]
+expect([], [CORE])
+expect(WORDS, [CORE], platforms="", about="the core without a word")
+expect(WORDS, [CORE], "<!--" + ALL + "-->", "the lines in a comment", "")
+expect(WORDS[2:], [CORE], "Mac: tested by hand\nAndroid: unit tests pass", "the server forgotten", "")
+for no in ("later", "in a follow-up", "not built yet", "the next PR", "done", "<what was built>", "TODO test it"):
+    expect(WORDS[1:2], [CORE], f"Mac: tested by hand\nAndroid: {no}\nServer: the same code", f'"{no}" is no answer', "")
+expect([], [CORE], "Mac: tested by hand\nAndroid: tests pass, not tried on a real phone\nServer: the same code", "saying what wasn't tried is fine", "")
+expect([], [CORE], "No visible change: splits a file in two", platforms="", about="a refactor of the core")
+for quiet in ("core/crates/aitvaras-chat/tests/chat.rs", "core/Cargo.lock", "scripts/check-rules.sh",
+              "apps/macos/AitvarasMac/Sources/AitvarasCore/Generated/aitvaras_ffi.swift",
+              "apps/macos/AitvarasMac/Sources/AitvarasMacUI/Gallery/CardSections.swift"):
+    expect([], [quiet], platforms="")
+
+# New gaps in the baseline of the core's state.
+for wanted, before, after, about in (
+        (0, {"android": {"A.b": "#1"}}, {"android": {"A.b": "#1"}}, "a known gap"),
+        (1, {"android": {"A.b": "#1"}}, {"android": {"A.b": "#1", "A.c": "#2"}}, "a new gap with an issue"),
+        (1, {}, {"mac": {"A.b": "waits for #2"}}, "a new app's gap"),
+        (0, {}, {"android": {"A.b": "The phone has no window"}}, "a new gap with a reason")):
+    ok = len(check.postponed(before, after)) == wanted
+    failed = failed or not ok
+    print(f"  {'ok   ' if ok else 'WRONG'} baseline: {about}")
+
 template = os.path.join(os.path.dirname(SCRIPT), "..", ".github", "PULL_REQUEST_TEMPLATE.md")
 with open(template, encoding="utf-8") as file:
     text = file.read()
-    expect([NO_ANDROID, NO_SPEC], [MAC], text, "the untouched PR template")
-    expect([NO_ANDROID, NO_SPEC], [MAC], re.sub("<!--|-->", "", text), "its hints, uncommented but not filled in")
+    expect([NO_ANDROID, NO_SPEC, *WORDS], [MAC], text, "the untouched PR template", "")
+    expect([NO_ANDROID, NO_SPEC, *WORDS], [MAC], re.sub("<!--|-->", "", text), "its hints, uncommented but not filled in", "")
 
 # The script itself, in a throwaway repository.
 with tempfile.TemporaryDirectory() as root:
@@ -134,6 +177,24 @@ with tempfile.TemporaryDirectory() as root:
     write("apps/macos/AitvarasMac/Sources/AitvarasMacUI/Chat/Café.swift")
     git("add", "-A")
     git("commit", "-qm", "A file name with an accent")
+    run(1, "an issue doesn't settle it", NO_ANDROID, PR_BODY="Not on Android: #1" + ALL, PR_HEAD="accent")
+    git("switch", "-q", "main")
+    git("mv", MAC, MAC.replace("TurnPanel", "Panel"))
+    git("commit", "-qm", "Rename the panel (#7)")
+    git("commit", "-q", "--allow-empty", "-m", "Revert (#7) in words only")
+    git("switch", "-qc", "phone")
+    write(ANDROID)
+    write(PHONE)
+    git("add", "-A")
+    git("commit", "-qm", "The phone's half")
+    run(0, "the merged half is found in the history", PR_BODY="Already on Mac: #7" + ALL, PR_HEAD="phone")
+    run(1, "a number that never merged isn't", NO_MAC, PR_BODY="Already on Mac: #70" + ALL, PR_HEAD="phone")
+    write("design/core-state-baseline.json")
+    with open(os.path.join(root, "design/core-state-baseline.json"), "w", encoding="utf-8") as out:
+        out.write('{"android": {"A.b": "#9"}}')
+    git("add", "-A")
+    git("commit", "-qm", "A gap")
+    run(1, "a new gap with an issue fails, also as a refactor", "waits for #9", PR_BODY="No visible change: a refactor", PR_HEAD="phone")
     run(1, "a name with an accent counts", NO_ANDROID, PR_HEAD="accent")
     run(1, "an unknown base fails", "can't be read", PR_BASE="nowhere")
 

@@ -51,6 +51,22 @@ meet in this code today:
 
 When the diff touches two items of one pair, check the pair explicitly.
 
+## Every platform: Mac, Android and the server
+
+Check this for every PR that changes what the user can see or do. CI only sees
+that the lines are there ("Every platform"); whether they are true is yours.
+
+- Look for the feature in each app's code and in a chat that runs on the
+  server. If one lacks it, and no section of the spec gives a reason that
+  holds, that is a **Must fix**, also when an issue exists or the description
+  admits it.
+- "On purpose": does the section really speak about this feature, and is it a
+  property of the platform? "Not built yet" in other words is no reason. A
+  reason that this PR adds is listed in the report, for the maintainer.
+- "No visible change" and "Fix on … only": does the diff bear them out?
+- `Mac:`, `Android:` and `Server:` name what was tested. Compare them with the
+  tests in the diff.
+
 ## A. Tool lockdown and permission decisions
 
 Files: `core/crates/aitvaras-agents/src/{claude,codex,agent}.rs`

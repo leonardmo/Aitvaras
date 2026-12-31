@@ -112,22 +112,26 @@ reaches every app:
 1. Change the spec (`design/components/`), then the catalog, then the apps.
    A difference between platforms is written into the spec, never decided in
    an app's code.
-2. Build it in every app in the same PR, or open an issue for the app that
-   doesn't get it yet.
-3. When a PR leaves an app or the spec out, say so in the description, each on
-   a line of its own (CI: "Both apps or an issue",
-   `scripts/check-both-apps.py`):
+2. **Every feature is built for every platform: Mac, Android and the Linux
+   server, in the same PR.** An issue for the missing one is not enough, and
+   nobody parks it for later, also not the agent that plans the work. Only the
+   maintainer can allow a gap. Work too large for one PR starts with the core
+   alone, and the apps then come together.
+3. The description says for every platform what was built and tested there, or
+   why it doesn't apply. When an app or the spec is left out, it says why, each
+   on a line of its own (CI: "Every platform", `scripts/check-both-apps.py`):
 
    ```
-   Not on Android: #123            (not built yet; also: Not on Mac)
+   Mac: <what was built and tested>      (also: Android, Server)
    Not on Android: on purpose, design/components/android.md, "Chat"
+   Already on Mac: #123            (merged; this PR is the missing half)
+   Fix on Mac only: <why the other app doesn't have the problem>
    Spec unchanged: <reason>        (such as a fix back to what the spec says)
-   No visible change: <what>       (a refactor; covers both of the above)
+   No visible change: <what>       (a refactor; covers all of the above)
    ```
 
-   "Not built yet" always names an issue. "Different on purpose" names the
-   place in the spec that says so and why; if the spec doesn't, add it there
-   first.
+   "On purpose" names the heading in the spec that says so and why; if the
+   spec doesn't, add it there first and point the maintainer to it.
 
 The transcript is the strictest case: the same chat shows the same rows, panels
 and words on every device. Its cases are in `design/turns.json`, which every
@@ -137,7 +141,8 @@ a case there.
 `make design` finds what the compiler can't: new hard-coded values, and state
 of the core that one app shows and another never reads
 (`docs/features/design-system.md`, "Checks"). An entry in
-`design/core-state-baseline.json` needs an issue or a reason, too.
+`design/core-state-baseline.json` needs a reason; a new one can't wait for an
+issue.
 
 ## Public repository hygiene
 
@@ -300,7 +305,7 @@ grade, and review ends when nothing graded Must fix is left:
 
 | Grade | When | Effect |
 |---|---|---|
-| Must fix | Certain, in the diff, with a concrete case someone will realistically hit: a hard rule broken, data lost or leaked, private data committed, a crash or hang, build or tests broken. | Blocks the PR. |
+| Must fix | Certain, in the diff, with a concrete case someone will realistically hit: a hard rule broken, data lost or leaked, private data committed, a crash or hang, build or tests broken, a feature missing on a platform without a reason in the spec. | Blocks the PR. |
 | Should fix | Real but unlikely or small, or not certain. | The author decides once; never raised again. |
 | Question | Needs information the reviewer doesn't have. | The author answers. |
 | Dropped | Style, "could be cleaner", "might", inputs nothing produces, anything lint or `make check` catches. | Not reported. |
@@ -337,6 +342,8 @@ grade, and review ends when nothing graded Must fix is left:
 - `make check` passes locally and CI is green.
 - `review-pr` covers the PR's current code, and no finding graded Must fix is
   open.
+- It works on Mac, Android and the server ("One design, every app"). A feature
+  that one of them lacks isn't done, and nobody reports it as done.
 - New behavior has tests, including the failure path (engine down, garbage
   output, duplicate input, bogus IDs). A pipeline test that covers only the
   happy path is incomplete.
