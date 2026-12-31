@@ -329,7 +329,7 @@ enum TranscriptLayouts {
 
     static func layout(
         _ item: TranscriptItem, actions: TranscriptActions, inputs: CardInputs = CardInputs(), seq: UInt64 = 0,
-        expanded: Bool = false, resized: @escaping @MainActor () -> Void = {}, toggle: @escaping @MainActor () -> Void = {}
+        expanded: Bool = false, toggle: @escaping @MainActor () -> Void = {}, resized: @escaping @MainActor () -> Void = {}
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
         switch item {

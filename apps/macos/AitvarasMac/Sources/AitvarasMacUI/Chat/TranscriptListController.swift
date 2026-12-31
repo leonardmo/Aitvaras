@@ -597,13 +597,13 @@ public final class TranscriptListController: NSObject {
                 : TranscriptLayouts.layout(
                     entry.item, actions: actions, inputs: inputs(for: entry.seq), seq: entry.seq,
                     expanded: selected || expandedMessages.contains(entry.seq),
-                    resized: { [weak self] in self?.explained(entry.seq) }
-                ) { [weak self] in
-                    guard let self, let index = window.index(of: entry.seq) else { return }
-                    expandedMessages.formSymmetricDifference([entry.seq])
-                    rowResized(index)
-                    tableView.reloadData(forRowIndexes: [index], columnIndexes: [0])
-                }
+                    toggle: { [weak self] in
+                        guard let self, let index = window.index(of: entry.seq) else { return }
+                        expandedMessages.formSymmetricDifference([entry.seq])
+                        rowResized(index)
+                        tableView.reloadData(forRowIndexes: [index], columnIndexes: [0])
+                    },
+                    resized: { [weak self] in self?.explained(entry.seq) })
             if selected, !findPreview.isEmpty {
                 // Some hits are in a long argument, a panel lead or a
                 // reasoning summary that the ordinary row abbreviates.
