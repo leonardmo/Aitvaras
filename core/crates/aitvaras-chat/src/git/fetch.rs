@@ -469,7 +469,10 @@ fn in_own(own: &Path) -> tokio::process::Command {
     git
 }
 
-async fn with_input(mut command: tokio::process::Command, input: String) -> Result<(), GitError> {
+pub(super) async fn with_input(
+    mut command: tokio::process::Command,
+    input: String,
+) -> Result<(), GitError> {
     use tokio::io::AsyncWriteExt;
     command
         .stdin(std::process::Stdio::piped())

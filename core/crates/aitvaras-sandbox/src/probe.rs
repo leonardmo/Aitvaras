@@ -137,6 +137,15 @@ pub fn probe_main() {
                     .map_err(|e| e.to_string())
             }));
         }
+        // Starts a program and leaves at once.
+        "starts" => {
+            let started = Command::new(arg(1)).args(&args[2..]).spawn();
+            report(
+                started
+                    .map(|_| "left".to_owned())
+                    .map_err(|e| e.to_string()),
+            );
+        }
         "stay" => {
             let _ = std::fs::write(arg(1), std::process::id().to_string());
             std::thread::sleep(Duration::from_secs(60));

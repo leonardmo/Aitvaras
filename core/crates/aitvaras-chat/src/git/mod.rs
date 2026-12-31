@@ -357,6 +357,29 @@ fn literal(path: &str) -> Result<String, GitError> {
 mod tests {
     use super::*;
 
+    /// Attack: what git starts acts as Aitvaras, on the ways to start it that
+    /// `tests/git.rs` doesn't reach.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn every_way_to_start_git_leaves_the_grants_behind() {
+        use aitvaras_sandbox::spawn::{WAITING_SCRIPT, waiting_shares_our_grants};
+        use std::os::unix::fs::PermissionsExt as _;
+        for way in ["clone", "input", "quiet"] {
+            let dir = tempfile::tempdir().unwrap();
+            let git = dir.path().join("git");
+            std::fs::write(&git, format!("#!/bin/sh\n{WAITING_SCRIPT}")).unwrap();
+            std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let command = Command::new(&git);
+            let look = std::thread::spawn(move || waiting_shares_our_grants(&git));
+            match way {
+                "clone" => drop(clone::run_whole(command, way).await.unwrap()),
+                "input" => fetch::with_input(command, String::new()).await.unwrap(),
+                _ => assert!(ok(command).await),
+            }
+            assert!(!look.join().unwrap(), "{way}");
+        }
+    }
+
     /// Git itself lists the variables that belong to one repository. The
     /// `GIT_CONFIG…` ones are the user's own settings, like `~/.gitconfig`,
     /// and stay; Aitvaras's `-c` options win over them.

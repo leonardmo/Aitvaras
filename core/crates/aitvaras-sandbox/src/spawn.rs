@@ -112,7 +112,7 @@ impl Child {
     /// it started, then waits for it.
     pub async fn kill(&mut self) -> io::Result<ExitStatus> {
         if self.try_wait()?.is_none() {
-            platform::kill(self.id(), self.inner.own());
+            self.inner.kill();
         }
         self.wait().await
     }
@@ -360,8 +360,8 @@ mod platform {
     }
 
     impl Inner {
-        pub(super) fn own(&self) -> &Own {
-            &Own::Group
+        pub(super) fn kill(&self) {
+            kill_group(self.id());
         }
 
         pub(super) fn id(&self) -> u32 {
@@ -389,10 +389,6 @@ mod platform {
                 kill_group(self.pid);
             }
         }
-    }
-
-    pub(super) fn kill(pid: u32, _own: &Own) {
-        kill_group(pid);
     }
 
     pub(super) fn spawn(command: &Command) -> io::Result<Child> {
@@ -448,7 +444,7 @@ mod platform {
     pub(super) enum Inner {}
 
     impl Inner {
-        pub(super) fn own(&self) -> &Own {
+        pub(super) fn kill(&self) {
             match *self {}
         }
 
@@ -464,8 +460,6 @@ mod platform {
             match *self {}
         }
     }
-
-    pub(super) fn kill(_pid: u32, _own: &Own) {}
 
     pub(super) fn spawn(_command: &Command) -> io::Result<Child> {
         Err(io::Error::new(
@@ -497,12 +491,13 @@ pub(crate) mod platform {
     pub(super) struct Inner {
         pid: u32,
         own: Own,
+        group: Option<Group>,
         status: watch::Receiver<Option<ExitStatus>>,
     }
 
     impl Inner {
-        pub(super) fn own(&self) -> &Own {
-            &self.own
+        pub(super) fn kill(&self) {
+            kill(self.pid, &self.own, self.group);
         }
 
         pub(super) fn id(&self) -> u32 {
@@ -526,18 +521,76 @@ pub(crate) mod platform {
     impl Drop for Inner {
         fn drop(&mut self) {
             if self.status.borrow().is_none() {
-                kill(self.pid, &self.own);
+                self.kill();
             }
         }
     }
 
     type Responsible = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
 
-    /// Kills the running child `pid`, its group and everything it started
-    /// that left the group. The child is stopped first, so it starts
+    /// The group a command inside [`KEPT`] leads.
+    #[derive(Clone, Copy, Debug)]
+    struct Group {
+        id: libc::pid_t,
+        /// macOS's number for the leader, which it never gives out again.
+        leader: Option<u64>,
+    }
+
+    impl Group {
+        fn of(id: libc::pid_t) -> Self {
+            Self {
+                id,
+                leader: unique(id),
+            }
+        }
+
+        /// Signals the group, if it is still the command's: the shell that
+        /// stays with it reaps the leader, and then its number can be somebody
+        /// else's once the group is empty.
+        fn signal(self, signal: c_int) {
+            let now = unique(self.id);
+            if now.is_some() && now != self.leader {
+                return;
+            }
+            // SAFETY: `getpgid` takes a plain integer.
+            let member = |pid: &libc::pid_t| unsafe { libc::getpgid(*pid) } == self.id;
+            let mut members = all_pids().into_iter().filter(member);
+            if self.id > 1 && members.any(crate::carried::descends) {
+                // SAFETY: `kill` takes plain integers.
+                unsafe {
+                    libc::kill(-self.id, signal);
+                }
+            }
+        }
+    }
+
+    /// `p_uniqueid` of a running process.
+    fn unique(pid: libc::pid_t) -> Option<u64> {
+        /// `struct proc_uniqidentifierinfo` of `<sys/proc_info.h>`: the
+        /// program's UUID, this process's number, its parent's and three
+        /// more.
+        type Unique = [u64; 7];
+        const PROC_PIDUNIQIDENTIFIERINFO: c_int = 17;
+        let mut found: Unique = [0; 7];
+        let size = std::mem::size_of::<Unique>() as c_int;
+        // SAFETY: `found` is `size` bytes of plain numbers to fill.
+        let filled = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                PROC_PIDUNIQIDENTIFIERINFO,
+                0,
+                found.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        (filled == size && found[2] != 0).then_some(found[2])
+    }
+
+    /// Kills the running child `pid`, its groups and everything it started
+    /// that left them. The child is stopped first, so it starts
     /// nothing new meanwhile, and dies last: until then the others name it
     /// as responsible.
-    pub(super) fn kill(pid: u32, own: &Own) {
+    fn kill(pid: u32, own: &Own, group: Option<Group>) {
         if let Ok(root) = libc::pid_t::try_from(pid)
             && root > 1
         {
@@ -545,6 +598,9 @@ pub(crate) mod platform {
             // child's, which hasn't been reaped.
             unsafe {
                 libc::kill(-root, libc::SIGSTOP);
+            }
+            if let Some(group) = group {
+                group.signal(libc::SIGSTOP);
             }
             // Again until nothing is left: one of them may have started
             // another before it died.
@@ -558,6 +614,9 @@ pub(crate) mod platform {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
+        }
+        if let Some(group) = group {
+            group.signal(libc::SIGKILL);
         }
         kill_group(pid);
         end_rest(own);
@@ -871,18 +930,17 @@ pub(crate) mod platform {
         Ok(pid)
     }
 
-    /// Runs `"$@"`, says on 3 how it ended, and then stays until it is killed
+    /// Runs `"$@"`, says on 3 its number and then how it ended, and then stays until it is killed
     /// or Aitvaras is gone: once it ends itself, macOS no longer says which of
     /// its own programs the command started.
     ///
     /// The command leads a group of its own (`set -m`), so a signal it sends
     /// to its group doesn't end this shell. What this shell has to say about
-    /// it isn't the command's output. Job control is off again for `wait`,
-    /// which would otherwise return when the command is only paused.
+    /// it isn't the command's output.
     const KEPT: &str = r#"exec 5>&2 2>/dev/null
 set -m
 "$@" 2>&5 5>&- 3>&- 4<&- &
-set +m
+echo "$!" >&3
 wait $!
 echo "$?" >&3
 read -r _ <&4"#;
@@ -907,6 +965,7 @@ read -r _ <&4"#;
         let (stdout_read, stdout_write) = pipe_pair()?;
         let (stderr_read, stderr_write) = pipe_pair()?;
         let own = command.own.clone();
+        let mut group = None;
         let (pid, kept) = if let Own::Environment(word) = &own {
             let (said, says) = pipe_pair()?;
             let (waits, stay) = pipe_pair()?;
@@ -914,6 +973,12 @@ read -r _ <&4"#;
                 &self::kept(command, word),
                 &Stdio::Pipes(&[&stdin_read, &stdout_write, &stderr_write, &says, &waits]),
             )?;
+            drop((says, waits));
+            // Its first line comes at once, or none, when it is gone.
+            let mut said = std::io::BufReader::new(std::fs::File::from(said));
+            let mut line = String::new();
+            let _ = std::io::BufRead::read_line(&mut said, &mut line);
+            group = line.trim_end().parse().ok().map(Group::of);
             (pid, Some((said, stay)))
         } else {
             let pipes = [&stdin_read, &stdout_write, &stderr_write];
@@ -928,20 +993,22 @@ read -r _ <&4"#;
             .name(format!("aitvaras-wait-{pid}"))
             .spawn(move || {
                 let mut ended = None;
-                if let Some((said, _stay)) = kept {
+                if let Some((mut said, _stay)) = kept {
                     // Nothing, when it was killed.
                     let mut line = String::new();
-                    let mut said = std::io::BufReader::new(std::fs::File::from(said));
                     let _ = std::io::BufRead::read_line(&mut said, &mut line);
                     ended = line.trim_end().parse::<u8>().ok();
                     if ended.is_some() {
-                        kill(pid_u32, &ending);
+                        kill(pid_u32, &ending, group);
                     }
                 }
                 // Exited but not yet reaped: the rest of its group goes, and
                 // what left that.
                 if wait_unreaped(pid_u32) {
                     kill_group(pid_u32);
+                    if let Some(group) = group {
+                        group.signal(libc::SIGKILL);
+                    }
                     end_rest(&ending);
                 }
                 let mut raw: c_int = 0;
@@ -969,6 +1036,7 @@ read -r _ <&4"#;
             inner: Inner {
                 pid: pid_u32,
                 own,
+                group,
                 status,
             },
         })

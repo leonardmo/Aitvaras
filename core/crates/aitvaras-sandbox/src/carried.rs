@@ -28,7 +28,7 @@ pub(crate) const WORD_ENV: &str = "AITVARAS_COMMAND";
 pub(crate) fn started(root: Option<pid_t>, word: &str) -> Vec<pid_t> {
     let wanted = format!("{WORD_ENV}={word}");
     let mut buffer = vec![0; argument_space()];
-    let ours = coalition(pid_t::try_from(std::process::id()).unwrap_or(0));
+    let ours = our_coalition();
     // Only what descends from Aitvaras: anything else, or anything macOS says
     // nothing about, isn't provably the command's.
     let responsible: HashMap<pid_t, pid_t> = (crate::spawn::platform::all_pids().into_iter())
@@ -51,6 +51,16 @@ pub(crate) fn started(root: Option<pid_t>, word: &str) -> Vec<pid_t> {
         found.extend(more);
     }
     found.into_iter().collect()
+}
+
+/// Whether `pid` descends from Aitvaras, and isn't an app it opened.
+pub(crate) fn descends(pid: pid_t) -> bool {
+    let ours = our_coalition();
+    ours.is_some() && coalition(pid) == ours
+}
+
+fn our_coalition() -> Option<u64> {
+    coalition(pid_t::try_from(std::process::id()).unwrap_or(0))
 }
 
 /// The coalition `pid` is in. macOS puts every app and service it starts in

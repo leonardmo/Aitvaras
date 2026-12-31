@@ -123,6 +123,33 @@ async fn nothing_a_command_started_outlives_it() {
     }
 }
 
+/// Attack: a program that dropped the command's environment, but stayed in its
+/// group, outlives it.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_in_a_commands_group_outlives_it() {
+    let leave = [
+        // Without the word, and not Apple's.
+        format!("/usr/bin/env -i '{PROBE}' stay number >/dev/null 2>&1 &"),
+        // With it, but Apple's and started by one that isn't and that is
+        // gone: macOS doesn't show its environment.
+        format!("'{PROBE}' starts /bin/sh -c 'echo $$ > number; exec sleep 60' >/dev/null 2>&1 &"),
+    ];
+    for leave in leave {
+        for end in ["true", "kill -9 $PPID", "kill -9 0", "sleep 60"] {
+            let place = place();
+            let script = format!("{leave} while ! [ -s number ]; do sleep 0.05; done; {end}");
+            let mut child = spawn(&place.command(&script, false)).unwrap();
+            let pid = place.number("number").await;
+            if end == "sleep 60" {
+                child.kill().await.unwrap();
+            } else {
+                child.wait().await.unwrap();
+            }
+            assert!(!lives(pid), "{script}");
+        }
+    }
+}
+
 /// The shell that stays with a command outside the sandbox changes nothing the
 /// command does or says.
 #[tokio::test(flavor = "multi_thread")]
@@ -154,15 +181,14 @@ async fn a_command_outside_behaves_as_without_a_watcher() {
         ),
         ("exec >&- 2>&-; sleep 0.2; exit 5", "", "", 5),
         ("exec /usr/bin/true", "", "", 0),
-        (
-            "echo \"$BASH_ENV\"; (echo x >&3) 2>/dev/null || echo closed",
-            "set\nclosed\n",
-            "",
-            0,
-        ),
+        ("(echo x >&3) 2>/dev/null || echo closed", "closed\n", "", 0),
     ] {
         let mut command = place.command(script, false);
-        command.env.push(("BASH_ENV".into(), "set".into()));
+        // The shell that stays runs nothing the environment names.
+        let hidden = place.dir.join("hidden");
+        std::fs::write(&hidden, "echo ran > ran\n").unwrap();
+        let hidden = hidden.display().to_string();
+        command.env.push(("BASH_ENV".into(), hidden));
         let mut child = spawn(&command).unwrap();
         let mut stdin = child.stdin.take().unwrap();
         // One that is over already takes no input.
@@ -173,6 +199,7 @@ async fn a_command_outside_behaves_as_without_a_watcher() {
         let (stdout, _) = tokio::join!(output(&mut child), stderr.read_to_string(&mut said));
         assert_eq!((stdout.as_str(), said.as_str()), (out, err), "{script}");
         assert_eq!(child.wait().await.unwrap().code(), Some(code), "{script}");
+        assert!(!place.dir.join("ran").exists());
     }
 }
 
