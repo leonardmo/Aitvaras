@@ -4715,12 +4715,25 @@ async move {
         approve: bool,
         feedback: Option<String>,
     ) -> Result<(), CoreError> {
+        self.answer_plan_on(chat, request, approve, feedback, None)
+            .await
+    }
+
+    /// `on` names the other device the user answered on.
+    pub(crate) async fn answer_plan_on(
+        &self,
+        chat: &str,
+        request: &str,
+        approve: bool,
+        feedback: Option<String>,
+        on: Option<String>,
+    ) -> Result<(), CoreError> {
         let feedback = feedback
             .map(|f| f.trim().to_owned())
             .filter(|f| !f.is_empty());
         Ok(self
             .chats
-            .answer_plan(chat_id(chat)?, request, approve, feedback)
+            .answer_plan_on(chat_id(chat)?, request, approve, feedback, on)
             .await?)
     }
 
@@ -4732,13 +4745,23 @@ async move {
         request: &str,
         answers: Vec<QuestionAnswer>,
     ) -> Result<(), CoreError> {
+        self.answer_questions_on(chat, request, answers, None).await
+    }
+
+    pub(crate) async fn answer_questions_on(
+        &self,
+        chat: &str,
+        request: &str,
+        answers: Vec<QuestionAnswer>,
+        on: Option<String>,
+    ) -> Result<(), CoreError> {
         let answers: BTreeMap<String, Vec<String>> = answers
             .into_iter()
             .map(|answer| (answer.question, answer.values))
             .collect();
         Ok(self
             .chats
-            .answer_questions(chat_id(chat)?, request, answers)
+            .answer_questions_on(chat_id(chat)?, request, answers, on)
             .await?)
     }
 
@@ -5048,27 +5071,54 @@ async move {
     }
 
     pub async fn approve_pair(&self, card: &str) -> Result<(), CoreError> {
+        self.approve_pair_on(card, None).await
+    }
+
+    pub(crate) async fn approve_pair_on(
+        &self,
+        card: &str,
+        on: Option<String>,
+    ) -> Result<(), CoreError> {
         Ok(self
             .engine
-            .approve(card_id(card)?, ApprovalScope::Pair)
+            .approve_on(card_id(card)?, ApprovalScope::Pair, on)
             .await?)
     }
 
     /// "Allow once" (`for_project` false) or "Always allow in this project".
     pub async fn approve(&self, card: &str, for_project: bool) -> Result<(), CoreError> {
+        self.approve_on(card, for_project, None).await
+    }
+
+    /// `on` names the other device the user answered on.
+    pub(crate) async fn approve_on(
+        &self,
+        card: &str,
+        for_project: bool,
+        on: Option<String>,
+    ) -> Result<(), CoreError> {
         let scope = if for_project {
             ApprovalScope::Project
         } else {
             ApprovalScope::Once
         };
-        Ok(self.engine.approve(card_id(card)?, scope).await?)
+        Ok(self.engine.approve_on(card_id(card)?, scope, on).await?)
     }
 
     pub async fn deny(&self, card: &str, reason: Option<String>) -> Result<(), CoreError> {
+        self.deny_on(card, reason, None).await
+    }
+
+    pub(crate) async fn deny_on(
+        &self,
+        card: &str,
+        reason: Option<String>,
+        on: Option<String>,
+    ) -> Result<(), CoreError> {
         let reason = reason
             .map(|r| r.trim().to_owned())
             .filter(|r| !r.is_empty());
-        Ok(self.engine.deny(card_id(card)?, reason).await?)
+        Ok(self.engine.deny_on(card_id(card)?, reason, on).await?)
     }
 
     /// What a command does, in one sentence of the agent's small model

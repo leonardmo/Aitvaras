@@ -14,10 +14,12 @@ use aitvaras_peer::{PeerClient, PeerHost, StatusReport};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::{
     AgentSource, AttentionPace, ChatAgent, ChatState, Core, CoreConfig, DeviceRole, MeshSetup,
-    TranscriptItem,
+    TranscriptItem, WindowRequest,
 };
-use common::chat::{ChatsMirror, FakeLauncher, SubchatsMirror};
+use common::chat::{ChatsMirror, FakeLauncher, SubchatsMirror, TranscriptMirror};
 use tokio::time::Instant;
+
+const TAIL: WindowRequest = WindowRequest::Tail { rows: 50 };
 
 /// Far longer than a test takes.
 const LONG: Duration = Duration::from_secs(600);
@@ -620,7 +622,7 @@ async fn a_resting_phone_waits_too_and_still_counts_the_cards() {
     mac.core.user_is_here();
     assert!(holds(&phone, &server).await);
 
-    start(&server).await;
+    let chat = start(&server).await;
     server.launcher.latest().await.request("r1", "Bash");
     waiting
         .deliveries
@@ -631,4 +633,15 @@ async fn a_resting_phone_waits_too_and_still_counts_the_cards() {
     let theirs = mac.core.on(&server.id()).unwrap();
     theirs.approve(&card, false).await.unwrap();
     waiting.deliveries.until(|| waiting.rows().is_empty()).await;
+    // The chat says where, by the name the server knows the Mac by.
+    let shown = TranscriptMirror::new();
+    let _shown = theirs.subscribe_transcript(&chat, TAIL, shown.clone());
+    let settled = || {
+        shown.window().rows.iter().find_map(|row| match &row.item {
+            TranscriptItem::Approval { settled, .. } => settled.clone(),
+            _ => None,
+        })
+    };
+    shown.deliveries.until(|| settled().is_some()).await;
+    assert_eq!(settled().unwrap().words, "Allowed on mac");
 }

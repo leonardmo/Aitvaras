@@ -121,6 +121,10 @@ pub enum Row {
         call: Option<String>,
         kind: RequestKind,
         answered: bool,
+        /// How it was settled; `None` while it waits, and in rows from
+        /// before this was kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decision: Option<CardDecision>,
         /// What the command it asks for deserves a second look for (D30).
         #[serde(
             default,
@@ -130,6 +134,29 @@ pub enum Row {
         warnings: Vec<CommandWarning>,
     },
     Marker(Marker),
+}
+
+/// What became of a request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardDecision {
+    pub how: Decided,
+    /// The other device the user answered on, by its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Decided {
+    /// The call ran, or the plan was approved.
+    Allowed,
+    /// The call didn't run, or the plan goes back to the agent.
+    Denied,
+    /// Questions got their answers.
+    Answered,
+    /// The agent stopped waiting before anyone decided.
+    GivenUp,
 }
 
 /// The name of the tool row that keeps the agent's step list. Its input is
@@ -444,6 +471,21 @@ impl Transcript {
         true
     }
 
+    /// Notes how the latest card for `id` was settled.
+    pub fn decide(&mut self, id: &RequestId, how: CardDecision) {
+        for (index, row) in self.rows.iter_mut().enumerate().rev() {
+            if let Row::Card {
+                request, decision, ..
+            } = row
+                && request == id
+            {
+                *decision = Some(how);
+                self.changed.insert(index);
+                return;
+            }
+        }
+    }
+
     /// Puts a command's warnings (D30) on the rows `event` just made.
     pub fn warn(&mut self, event: &AgentEvent, found: &[CommandWarning]) {
         let (id, for_call) = match event {
@@ -630,6 +672,7 @@ impl Transcript {
                         other => other.clone(),
                     },
                     answered: false,
+                    decision: None,
                     warnings: Vec::new(),
                 });
             }

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use aitvaras_agents::transcript::{Marker, Row, ToolState};
+use aitvaras_agents::transcript::{CardDecision, Decided, Marker, Row, ToolState};
 use aitvaras_agents::{
     AgentEvent, AgentKind, Answer, CompactTrigger, FailureKind, RequestKind, RetryCause,
     SessionStart, TurnOutcome, Usage,
@@ -627,6 +627,7 @@ async fn approval_allowed(kind: AgentKind) {
             .iter()
             .any(|r| matches!(r, Row::Card { answered: true, .. }))
     );
+    assert_eq!(decisions(&s, chat)[0], decided(Decided::Allowed));
     assert!(s.service.live(chat).open_requests.is_empty());
     assert_eq!(launcher.problems(), Vec::<String>::new());
 }
@@ -636,6 +637,21 @@ async fn ask_mode_approvals_go_through_the_policy() {
     approval_allowed(CLAUDE).await;
     approval_allowed(CODEX).await;
     approval_allowed(AgentKind::Pi).await;
+}
+
+/// How the chat's requests were settled, oldest first.
+fn decisions(s: &common::Setup, chat: ChatId) -> Vec<Option<CardDecision>> {
+    s.rows(chat)
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::Card { decision, .. } => Some(decision),
+            _ => None,
+        })
+        .collect()
+}
+
+fn decided(how: Decided) -> Option<CardDecision> {
+    Some(CardDecision { how, on: None })
 }
 
 async fn approval_denied(kind: AgentKind) {
@@ -668,6 +684,7 @@ async fn approval_denied(kind: AgentKind) {
     let record = s.finish_turn(chat, Some("Not now.")).await;
     assert_eq!(record.status, ChatStatus::Idle);
     assert!(matches!(s.entries()[0].outcome, Outcome::Denied { .. }));
+    assert_eq!(decisions(&s, chat)[0], decided(Decided::Denied));
     assert_eq!(launcher.problems(), Vec::<String>::new());
 }
 
@@ -708,11 +725,16 @@ async fn a_plan_is_approved_from_its_card() {
     assert!(matches!(kind, RequestKind::Plan { .. }));
     assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou);
     s.service
-        .answer_plan(chat, &request, true, None)
+        .answer_plan_on(chat, &request, true, None, Some("Phone".into()))
         .await
         .unwrap();
     let record = s.finish_turn(chat, None).await;
     assert_eq!(record.status, ChatStatus::Idle);
+    let on_the_phone = CardDecision {
+        how: Decided::Allowed,
+        on: Some("Phone".into()),
+    };
+    assert_eq!(decisions(&s, chat)[0], Some(on_the_phone));
     assert_eq!(launcher.problems(), Vec::<String>::new());
 }
 
