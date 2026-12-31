@@ -23,29 +23,42 @@ class Waiting(main: CoroutineScope, cards: () -> CardDeskInterface) {
     var view by mutableStateOf(NOTHING)
         private set
 
+    /** The card just went: a tap still meant for it must not reach the chat behind, where Allow may be in the same place. */
+    var rests by mutableStateOf(false)
+        private set
+
+    fun rested() {
+        rests = false
+    }
+
+    private fun show(now: WaitingView) {
+        if (view.shown != null && now.shown == null) rests = true
+        view = now
+    }
+
     /** What the cards come from, the open chat, and how many devices wait for a yes that the user can give here. */
     data class Source(val places: List<WaitingPlace>, val open: String?, val devices: Int = 0)
 
     fun update(source: Source) {
         // Nothing waits and nothing did.
         if (view == NOTHING && source.devices == 0 && source.places.all { it.chats.isEmpty() && it.approvals.isEmpty() }) return
-        view = desk.update(source.places, source.open, source.devices.toUInt())
+        show(desk.update(source.places, source.open, source.devices.toUInt()))
     }
 
     fun look() {
-        view = desk.view()
+        show(desk.view())
     }
 
     fun open() {
-        view = desk.open()
+        show(desk.open())
     }
 
     fun close() {
-        if (view.shown != null) view = desk.putAway()
+        if (view.shown != null) show(desk.putAway())
     }
 
     fun next() {
-        view = desk.next()
+        show(desk.next())
     }
 
     /** Whether an answer to the card that appeared as [turn] counts. */

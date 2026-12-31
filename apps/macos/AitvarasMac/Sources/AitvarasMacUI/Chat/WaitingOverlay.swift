@@ -23,9 +23,17 @@ struct WaitingOverlay: View {
                     .accessibilityHidden(true)
                 WaitingPanel(shown: shown, session: session)
                     .id(SubchatCard(shown).identity)
-            } else if let bar = model.view.bar {
-                WaitingBar(text: bar) { model.open() }
-                    .transition(.opacity)
+            } else {
+                if model.rests {
+                    Color.clear
+                        .contentShape(.rect)
+                        .onTapGesture {}
+                        .accessibilityHidden(true)
+                }
+                if let bar = model.view.bar {
+                    WaitingBar(text: bar) { model.open() }
+                        .transition(.opacity)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

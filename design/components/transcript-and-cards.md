@@ -211,6 +211,8 @@ A chat that needs the user can be answered without leaving the open one (#700).
   goes the same way.
 - **Nothing is answered by accident.** A card that appears, or whose content
   changes, takes no answer for 0.8 seconds: its buttons look and act disabled.
+  For as long after the last card went, the chat behind takes no click, so the second
+  half of a double one starts nothing there.
   Each card takes one answer. Only an accepted configuration change whose servers
   need more steps takes one per step. What the user entered in it stays, as in its chat, also
   when it is skipped or closed. Only keys typed into it are not kept then.

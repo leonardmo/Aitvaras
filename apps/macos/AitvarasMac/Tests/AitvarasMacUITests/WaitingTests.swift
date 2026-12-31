@@ -49,6 +49,21 @@ final class WaitingTests: XCTestCase {
         XCTAssertFalse(model.takesAnswer(ready.turn), "the second click of a double click")
     }
 
+    /// The second click of a double click on Allow finds no button of the chat behind.
+    func testTheChatBehindTakesNoClickRightAfterACard() async throws {
+        let model = WaitingModel()
+        model.update(source("a"))
+        XCTAssertFalse(model.rests)
+        model.open()
+        XCTAssertFalse(model.rests)
+        // Answered: the last card goes.
+        model.update(source())
+        XCTAssertNil(model.view.shown)
+        XCTAssertTrue(model.rests)
+        for _ in 0..<200 where model.rests { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertFalse(model.rests)
+    }
+
     /// The number on the icon is the core's, also for what no bar shows.
     func testTheNumberCountsTheOpenChatOtherApprovalsAndDevices() {
         let model = WaitingModel()

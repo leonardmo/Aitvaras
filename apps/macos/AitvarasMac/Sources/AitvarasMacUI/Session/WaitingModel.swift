@@ -9,10 +9,15 @@ import Observation
 @Observable
 final class WaitingModel {
     private(set) var view = WaitingView(bar: nil, number: 0, shown: nil)
+    /// The card just went: a click still meant for it must not reach the chat
+    /// behind, where Allow or Run may be in the same place.
+    private(set) var rests = false
+    static let rest = Duration.milliseconds(800)
     /// Every chat with a card, on each device.
     let chats = Subchats(parent: nil)
     @ObservationIgnored private let desk = CardDesk()
     @ObservationIgnored private var look: Task<Void, Never>?
+    @ObservationIgnored private var resting: Task<Void, Never>?
 
     /// What the cards and the number come from.
     struct Source: Equatable {
@@ -54,6 +59,14 @@ final class WaitingModel {
     }
 
     private func show(_ now: WaitingView) {
+        if view.shown != nil, now.shown == nil {
+            rests = true
+            resting?.cancel()
+            resting = Task { [weak self] in
+                try? await Task.sleep(for: Self.rest)
+                if !Task.isCancelled { self?.rests = false }
+            }
+        }
         if now != view { view = now }
         look?.cancel()
         look = nil

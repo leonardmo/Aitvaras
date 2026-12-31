@@ -71,6 +71,11 @@ internal fun WaitingOver(session: Session, top: () -> Int) {
         delay(wait.toLong())
         waiting.look()
     }
+    LaunchedEffect(waiting.rests) {
+        if (!waiting.rests) return@LaunchedEffect
+        delay(REST)
+        waiting.rested()
+    }
     val dock = LocalDock.current
     val room = Modifier.fillMaxWidth().layout { measurable, constraints ->
         val gap = T.Space.sm.roundToPx()
@@ -84,13 +89,17 @@ internal fun WaitingOver(session: Session, top: () -> Int) {
         // A tap beside the card puts it away.
         Box(Modifier.fillMaxSize().background(behind).pointerInput(waiting) { detectTapGestures { waiting.close() } })
         Box(room) { Panel(session, shown) }
-    } else view.bar?.let { bar ->
-        Box(room, contentAlignment = Alignment.TopCenter) { WaitingBar(bar, waiting::open) }
+    } else {
+        if (waiting.rests) Box(Modifier.fillMaxSize().pointerInput(waiting) { detectTapGestures {} })
+        view.bar?.let { bar -> Box(room, contentAlignment = Alignment.TopCenter) { WaitingBar(bar, waiting::open) } }
     }
 }
 
 /** How much the page behind an open card is covered: it still shows at 40%, as on the Mac. */
 private const val COVERS = 0.6f
+
+/** How long the chat behind takes no tap once a card went, in milliseconds. */
+private const val REST = 800L
 
 @Composable
 internal fun WaitingBar(text: String, open: () -> Unit) = Row(

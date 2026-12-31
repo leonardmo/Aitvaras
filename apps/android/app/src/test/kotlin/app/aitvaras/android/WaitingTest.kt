@@ -48,8 +48,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import android.app.NotificationManager
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.Sheet
@@ -208,6 +210,35 @@ class WaitingTest {
         assertTrue("answer 7" in desk.heard)
         assertEquals(listOf("c"), phone.remotes["mac"]!!.denied)
         assertTrue(phone.remotes["server"]!!.denied.isEmpty())
+    }
+
+    /** The second half of a double tap on Allow finds no button of the chat behind. */
+    @Test
+    fun theChatBehindTakesNoTapRightAfterACard() {
+        val session = session()
+        waits("mac", "b")
+        desk.view = shown("c", 1uL)
+        var tapped = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalDock provides DockState()) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().clickable { tapped++ }) { Text("Behind") }
+                    WaitingOver(session) { 0 }
+                }
+            }
+        }
+        compose.onNodeWithText("Deny").assertExists()
+        compose.mainClock.autoAdvance = false
+        desk.view = WaitingView(null, 0u, null)
+        compose.runOnUiThread { session.waiting.look() }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals(0, tapped)
+        compose.mainClock.advanceTimeBy(800)
+        compose.onRoot().performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals(1, tapped)
     }
 
     /** It appeared or changed under the finger, or a second tap came after the answer. */
