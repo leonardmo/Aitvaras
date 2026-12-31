@@ -30,7 +30,8 @@ final class Dictation {
     /// The recording that runs.
     struct Running: Equatable {
         let place: DraftPlace
-        let began: Date
+        /// The press, then when the microphone began to listen.
+        var began: Date
         /// Which press began it: another may have come while macOS asked.
         let press = UUID()
         /// `nil` until the core and the microphone are ready.
@@ -73,6 +74,8 @@ final class Dictation {
     @ObservationIgnored private var turn: Task<Void, Never>?
     /// The last text on its way into the saved drafts.
     @ObservationIgnored private var saving: Task<Void, Never>?
+    /// The last recording on its way out.
+    @ObservationIgnored private var discarding: Task<Void, Never>?
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var hiding: Task<Void, Never>?
 
@@ -209,7 +212,8 @@ final class Dictation {
             }
         }
         // Ended while the microphone started.
-        if running?.id != id { await microphone.stop() }
+        guard running?.id == id else { return await microphone.stop() }
+        running?.began = .now
     }
 
     private func heard(_ more: [Float], in id: String) {
@@ -221,8 +225,13 @@ final class Dictation {
     /// the message goes out.
     func stop(send: Send? = nil) {
         guard var ending = running, !ending.ending else { return }
-        // Nothing was recorded yet.
-        guard let id = ending.id else { return running = nil }
+        // Nothing was recorded yet: Send sends what is written.
+        guard let id = ending.id else {
+            running = nil
+            let draft = drafts[ending.place].current
+            if let send, draft.hasText || !draft.ready.isEmpty { draft.send(send) }
+            return
+        }
         ending.ending = true
         running = ending
         sends[id] = send
@@ -267,7 +276,15 @@ final class Dictation {
             await run { try await core.discardDictation(id: id) }
         }
         // Its last sound is still being saved.
-        if running?.id == id { inTurn(work) } else { Task { await work() } }
+        guard running?.id != id else {
+            inTurn(work)
+            return
+        }
+        let before = discarding
+        discarding = Task {
+            await before?.value
+            await work()
+        }
     }
 
     func retry(_ id: String) { Task { await run { try await core.retryDictation(id: id) } } }
@@ -292,7 +309,16 @@ final class Dictation {
             await microphone.stop()
             await written()
         }
+        // What the user discarded goes. Not while macOS still asks for the
+        // microphone: that can take as long as it wants.
+        var over = turn == nil
+        Task {
+            await turn?.value
+            over = true
+        }
+        for _ in 0..<40 where !over { try? await Task.sleep(for: .milliseconds(50)) }
         await saving?.value
+        await discarding?.value
     }
 
     // MARK: What comes back

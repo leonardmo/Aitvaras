@@ -188,9 +188,51 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(draft.text, "said")
         await until("the message is being saved") { saves.waiting }
         XCTAssertFalse(core.calls.contains("discard r1"))
+        // The user goes on writing meanwhile.
+        draft.text += " and typed"
         saves.hold = false
         await until("the recording goes") { core.calls.contains("discard r1") }
         XCTAssertEqual(saves.texts, ["said"])
+        await drafts.close()
+        XCTAssertEqual(saves.texts, ["said", "said and typed"])
+    }
+
+    /// As for a subchat of a chat on a local model: saving picks the model.
+    func testTheSoundGoesAlsoWhenSavingChangesTheMessage() async {
+        drafts.kept = { draft in
+            draft.choose(.mode(.ask), on: .mac, onPi: false)
+            return draft.pick
+        }
+        show(.ready, [recording(.text(text: "said", send: false))])
+        await until("the recording goes") { core.calls.contains("discard r1") }
+    }
+
+    /// The recording the user threw away doesn't come back.
+    func testQuittingWaitsForWhatWasDiscarded() async {
+        await dictation.start(in: drafts[chat])
+        microphone.stopsSlowly = true
+        dictation.discard(in: chat)
+        await dictation.close()
+        XCTAssertEqual(core.calls, ["begin", "discard r1"])
+    }
+
+    /// Return while macOS asks for the microphone.
+    func testSendBeforeItListensSendsWhatIsWritten() async {
+        let draft = drafts[chat]
+        draft.text = "Typed"
+        microphone.asks = true
+        dictation.press(in: draft)
+        await until("macOS asks") { microphone.asked == 1 }
+        var sent: [String] = []
+        dictation.stop(send: { message, _ in
+            sent.append(message)
+            return true
+        })
+        await until("it is sent") { sent == ["Typed"] && draft.text.isEmpty }
+        microphone.asks = false
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertNil(dictation.running)
+        XCTAssertEqual(core.calls, [])
     }
 
     func testTheSoundStaysWhenItsTextCannotBeSaved() async {
@@ -433,6 +475,31 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(Double(crossings) / Double(samples.count) * 16_000, 440, accuracy: 4)
         samples.withUnsafeBufferPointer { XCTAssertGreaterThan(SoundConverter.levels($0)[5], 0.9) }
         [Int16](repeating: 0, count: 800).withUnsafeBufferPointer { XCTAssertEqual(SoundConverter.levels($0), [0]) }
+    }
+
+    /// The microphone can be on any input of an interface.
+    func testEveryChannelIsHeard() throws {
+        let stereo = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let interleaved = try XCTUnwrap(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true))
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 4))
+        let four = AVAudioFormat(standardFormatWithSampleRate: 48_000, channelLayout: layout)
+        for format in [stereo, interleaved, four] {
+            for channel in 0..<Int(format.channelCount) {
+                let converter = try XCTUnwrap(SoundConverter(from: format))
+                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 9600))
+                buffer.frameLength = 9600
+                let samples = try XCTUnwrap(buffer.floatChannelData)
+                for frame in 0..<9600 {
+                    for other in 0..<Int(format.channelCount) {
+                        samples[other][frame * buffer.stride] =
+                            other == channel ? 0.5 * sin(2 * .pi * 440 * Float(frame) / 48_000) : 0
+                    }
+                }
+                let levels = try XCTUnwrap(converter.convert(buffer)).1
+                XCTAssertGreaterThan(try XCTUnwrap(levels.dropFirst().first), 0.5, "\(format), channel \(channel)")
+            }
+        }
     }
 }
 

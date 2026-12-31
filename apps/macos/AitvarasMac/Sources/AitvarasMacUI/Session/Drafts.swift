@@ -154,6 +154,8 @@ final class Drafts {
     private(set) var chats: Set<String> = []
     @ObservationIgnored private var all: [DraftPlace: Draft] = [:]
     @ObservationIgnored private var unsaved: Set<DraftPlace> = []
+    /// Whose last save failed.
+    @ObservationIgnored private var failed: Set<DraftPlace> = []
     @ObservationIgnored private var timer: Task<Void, Never>?
     /// The last read or write of the core. Each waits for the one before,
     /// so an older text never lands on a newer one.
@@ -246,20 +248,25 @@ final class Drafts {
             for draft in changed {
                 do {
                     try await save(draft.place, draft.text, draft.ready, draft.stored(kept(draft)))
+                    failed.remove(draft.place)
                 } catch {
                     // Tried again with the next change, and on quitting.
                     unsaved.insert(draft.place)
+                    failed.insert(draft.place)
                     report(error)
                 }
             }
         }
     }
 
-    /// Saves `draft` now. False if that failed; it is tried again later.
+    /// Saves what `draft` has now. False if that failed; it is tried again
+    /// later. What changes meanwhile is saved after it, as always.
     func save(_ draft: Draft) async -> Bool {
         flush()
         await last?.value
-        return !unsaved.contains(draft.current.place)
+        // It moved into its chat meanwhile, which isn't saved yet.
+        if draft.current !== draft { return await save(draft.current) }
+        return !failed.contains(draft.place)
     }
 
     /// Returns once everything is saved.

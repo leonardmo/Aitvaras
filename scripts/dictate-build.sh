@@ -10,7 +10,8 @@
 #                                                       source, say so and exit 3
 #
 # <target> is macos-aarch64, android-aarch64 (needs the NDK) or host. The source
-# and the build stay in the user's cache (AITVARAS_DICTATE_CACHE moves it).
+# stays in the user's cache (AITVARAS_DICTATE_CACHE moves it), the build in
+# <file>.build.
 # --source <json> before the rest names another pin (for tests).
 set -euo pipefail
 
@@ -53,18 +54,24 @@ if [ "$(git -C "$source" rev-parse --verify -q HEAD 2>/dev/null)" != "$commit" ]
         echo "The speech engine is missing: this build has no dictation. To add it (about 30 MB of source from GitHub): make dictate" >&2
         exit 3
     fi
-    rm -rf "$source" "$source.part"
-    mkdir -p "$source.part"
-    git -C "$source.part" init -q
-    git -C "$source.part" fetch -q --depth 1 "https://github.com/$repository" "$commit" \
+    # Two worktrees may do this at once.
+    mkdir -p "$cache"
+    part=$(mktemp -d "$cache/part.XXXXXX")
+    trap 'rm -rf "$part"' EXIT
+    git -C "$part" init -q
+    git -C "$part" fetch -q --depth 1 "https://github.com/$repository" "$commit" \
         || die "can't fetch $repository $version"
-    git -C "$source.part" checkout -q --detach "$commit"
-    mv "$source.part" "$source"
+    git -C "$part" checkout -q --detach "$commit"
+    rm -rf "$source"
+    mv "$part" "$source"
 fi
 # As it was committed, whatever happened to the folder since.
-git -C "$source" reset -q --hard "$commit"
-git -C "$source" clean -fdxq
+if [ -n "$(GIT_OPTIONAL_LOCKS=0 git -C "$source" status --porcelain --ignored)" ]; then
+    git -C "$source" reset -q --hard "$commit"
+    git -C "$source" clean -fdxq
+fi
 
+command -v cmake >/dev/null || die "CMake is missing (brew install cmake)"
 options=(-DCMAKE_BUILD_TYPE=Release "-DWHISPER_SOURCE=$source")
 case "$target" in
     macos-aarch64)
@@ -88,7 +95,9 @@ case "$target" in
     *) die "unknown target $target" ;;
 esac
 
-build="$cache/build-$target-$commit"
+# Next to what it makes, so each worktree has its own: CMake ties a build to
+# the folder of engine/, and it goes with the worktree.
+build="$out.build/$target-$commit"
 mkdir -p "$build"
 log="$build/build.log"
 { cmake -S "$engine" -B "$build" "${options[@]}" \

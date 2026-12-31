@@ -30,6 +30,9 @@ set -eu
 if [ "$1" = --build ]; then
     cp "$2/source" "$2/aitvaras-dictate"
 else
+    # As the real one: a build folder belongs to one source folder.
+    [ ! -e "$4/of" ] || [ "$(cat "$4/of")" = "$2" ] || { echo "error: made from another folder"; exit 1; }
+    echo "$2" > "$4/of"
     for arg in "$@"; do case "$arg" in -DWHISPER_SOURCE=*) cat "${arg#*=}"/* > "$4/source" ;; esac; done
 fi
 CMAKE
@@ -65,6 +68,13 @@ echo changed > "$work/cache/$good/engine.txt"
 echo planted > "$work/cache/$good/more.txt"
 build --cached && [ "$(cat "$out")" = good ] || bad "a changed source was built"
 ok "a source changed since is put back first"
+
+mkdir -p "$work/other/core/crates/aitvaras-dictation" "$work/other/scripts"
+cp scripts/dictate-build.sh "$work/other/scripts/"
+cp -R core/crates/aitvaras-dictation/engine "$work/other/core/crates/aitvaras-dictation/"
+PATH="$work/bin:$PATH" "$work/other/scripts/dictate-build.sh" --source "$work/pin.json" --cached host \
+    "$work/other/out" > "$work/log" 2>&1 && build --cached || bad "two worktrees with one cache"
+ok "two worktrees build from one cache"
 
 touch "$BROKEN"
 build && bad "a broken build passed"

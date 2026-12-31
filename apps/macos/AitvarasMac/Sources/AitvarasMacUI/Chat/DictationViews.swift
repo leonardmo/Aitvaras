@@ -30,9 +30,16 @@ struct DictationStrip: View {
     /// Return, as in the editor.
     var send: () -> Void = {}
 
+    /// Return or Esc for another field, such as Find in Chat, isn't for the
+    /// recording.
+    private func unlessTypedElsewhere(_ action: () -> Void) {
+        let typed = NSApp.currentEvent?.type == .keyDown && NSApp.keyWindow?.firstResponder is NSTextView
+        if !typed { action() }
+    }
+
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
-            Button(action: discard) {
+            Button { unlessTypedElsewhere(discard) } label: {
                 Image(systemName: "xmark").font(.system(size: AitvarasTokens.Text.body))
             }
             .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
@@ -58,7 +65,7 @@ struct DictationStrip: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             if since != nil {
-                Button("Send", action: send)
+                Button("Send") { unlessTypedElsewhere(send) }
                     .keyboardShortcut(.defaultAction)
                     .hidden()
                     .accessibilityHidden(true)
@@ -188,7 +195,7 @@ enum DictationWords {
 
     static func explanation(_ model: SpeechModel) -> String {
         "Dictation needs a speech model of \(size(model.size)) on this device. It is downloaded once. "
-            + "What you say never leaves this device.\n\n"
+            + "The recording never leaves this device.\n\n"
             + "\(model.name) by NVIDIA, licensed under CC BY 4.0, converted by ggml-org."
     }
 

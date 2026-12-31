@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aitvaras_dictation::engine::Engine;
+use aitvaras_dictation::engine::{Engine, EngineError};
 use aitvaras_dictation::*;
 use aitvaras_models::installed::{Downloader, ModelFile, Sha256Hex, System};
 use aitvaras_testkit::file_server::FakeFileServer;
@@ -362,6 +362,22 @@ async fn a_removed_model_is_gone() {
     assert_eq!(dictation.state().await.unwrap().model, ModelState::Missing);
     let left = std::fs::read_dir(device.dir.path().join("dictation/model")).unwrap();
     assert_eq!(left.count(), 0);
+}
+
+#[tokio::test]
+async fn an_engine_that_never_answers_is_given_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sound");
+    std::fs::write(&file, [0; 32]).unwrap();
+    let engine = Engine {
+        program: env!("CARGO_BIN_EXE_aitvaras-dictate-fake").into(),
+        args: vec!["never-answers".to_owned()],
+        private: vec![],
+        loading: Duration::from_secs(20),
+    };
+    let loaded = engine.load(&file).await.unwrap();
+    let answer = loaded.transcribe(&file, Duration::from_millis(200)).await;
+    assert_eq!(answer, Err(EngineError::Slow));
 }
 
 /// A script in the engine's place tries what a broken into engine would.

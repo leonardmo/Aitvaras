@@ -18,6 +18,9 @@
 ^core/crates/aitvaras-sandbox/
 # The engine Aitvaras downloads and runs, and its models (#518)
 ^core/crates/aitvaras-models/(engine|src/installed)/
+# The speech engine: its source's pin, its build and its sandbox (D39)
+^core/crates/aitvaras-dictation/(model\.json$|engine/|src/engine\.rs$)
+^scripts/(test-)?dictate-build\.sh$
 # The headless peer that listens on the network
 (^|/)aitvarasd/
 ^deploy/

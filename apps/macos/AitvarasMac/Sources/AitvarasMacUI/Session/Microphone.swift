@@ -141,20 +141,41 @@ final class SoundConverter: @unchecked Sendable {
 
     private let converter: AVAudioConverter
     private let format: AVAudioFormat
+    /// The input with its channels in one.
+    private let single: AVAudioFormat
     private let ratio: Double
 
     init?(from input: AVAudioFormat) {
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Self.rate, channels: 1, interleaved: true),
-              let converter = AVAudioConverter(from: input, to: format)
+        guard input.commonFormat == .pcmFormatFloat32,
+              let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Self.rate, channels: 1, interleaved: true),
+              let single = AVAudioFormat(standardFormatWithSampleRate: input.sampleRate, channels: 1),
+              let converter = AVAudioConverter(from: single, to: format)
         else { return nil }
-        (self.converter, self.format, ratio) = (converter, format, Self.rate / input.sampleRate)
+        (self.converter, self.format, self.single, ratio) = (converter, format, single, Self.rate / input.sampleRate)
+    }
+
+    /// Every channel counts: a microphone may be on any input of an
+    /// interface, and the system's converter leaves some out.
+    private func mixed(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let output = AVAudioPCMBuffer(pcmFormat: single, frameCapacity: buffer.frameCapacity),
+              let from = buffer.floatChannelData, let to = output.floatChannelData?[0]
+        else { return nil }
+        let (channels, frames) = (Int(buffer.format.channelCount), Int(buffer.frameLength))
+        output.frameLength = buffer.frameLength
+        for frame in 0..<frames {
+            var sum: Float = 0
+            for channel in 0..<channels { sum += from[channel][frame * buffer.stride] }
+            to[frame] = sum / Float(channels)
+        }
+        return output
     }
 
     func convert(_ buffer: AVAudioPCMBuffer) -> (Data, [Float])? {
         let room = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 64
-        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: room) else { return nil }
+        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: room), let mixed = mixed(buffer)
+        else { return nil }
         nonisolated(unsafe) var given = false
-        nonisolated(unsafe) let input = buffer
+        nonisolated(unsafe) let input = mixed
         var error: NSError?
         converter.convert(to: output, error: &error) { _, status in
             // Kept open: the next buffer goes on where this one ends.
