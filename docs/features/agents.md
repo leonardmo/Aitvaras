@@ -542,7 +542,7 @@ A small model says in one sentence what a command does (D30). How it looks is in
     step is refused whole, and the last one stays.
   - A subagent's list isn't shown. The Aitvaras chat and background jobs don't
     have the tool.
-- **The user's servers (D42).** `aitvaras_ask_server` asks once for a server, and
+- **The user's servers (D42).** `aitvaras_ask_server` asks once for the servers a task needs, and
   `aitvaras_server` then runs one command there. Aitvaras makes the connection, sorts
   each command and decides what still asks. See [areas.md](areas.md#servers).
 - **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is

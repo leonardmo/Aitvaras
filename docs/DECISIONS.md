@@ -1038,7 +1038,7 @@ command comes with something they can judge.
   sandbox blocks Apple Events, LaunchServices and launchd jobs. An agent
   that needs those uses Aitvaras's tools through the gateway, with their
   approvals.
-- **Leaving it is visible.** On a server the user approved for the chat, Aitvaras
+- **Leaving it is visible.** On a server the user approved, Aitvaras
   runs an agent's commands itself (D42). For anything else an agent can ask to run one command outside
   the sandbox (`run_outside_sandbox`): that always shows a card with its
   warnings (D30), in every mode, Full access included, can't be granted
@@ -1090,7 +1090,8 @@ reviewer judges intent, and a short fixed list (D30) always asks.
 - **What it reviews in Auto:** shell commands that aren't known reads (the
   parser in `aitvaras-commands` knows `ls`, `grep`, `git status` and the
   like, and Aitvaras answers those itself, D14), the gateway's git tools (D31), changes on
-  a server the user approved for the chat (D42), and other changes through the
+  a server the user approved (D42, by a narrower question: only what is dangerous or
+  leaves the server), and other changes through the
   gateway and MCP tools. Reads and edits in the project don't wait for
   it.
 - **Web research runs without it.** Searches and visits to ordinary web
@@ -1722,21 +1723,29 @@ Someone who works on one device isn't disturbed by the others (#700).
   macOS showed it (Focus, permissions).
 → [features/settings-and-proposals.md](features/settings-and-proposals.md), "Home and attention"
 
-### D42: One yes for an area, not for every command 🔍
+### D42: One yes for an area, not for every command
 A card for every command is easy to allow without reading, and drives people to Full
-access. A card should be rare, worth denying and understandable. So the user approves a place once per chat instead.
+access. A card should be rare, worth denying and understandable. So the user approves a place once instead.
 - **An area is a place Aitvaras can hold a chat to by itself.** The agent says what to do
   there and Aitvaras does it. It never rests on what the agent calls a step. Servers over SSH are the first.
-- **One card per server and chat:** Don't allow, Only look, or Look and change. It lasts
-  until the user ends it or the chat is archived, and no other chat gets it.
-- **With the user's own `ssh`, settings and key agent (D13),** and bound to the server's
-  host key. An unknown or changed key is refused, never accepted by a click.
-- **After the yes:** looking runs. In Auto the reviewer decides about changes (D33); in Ask,
-  without a reviewer and in a chat whose task an agent wrote, each change is a card.
-  Full access asks nothing.
+- **One card for a task:** the agent names all servers it needs, and each has its own answer:
+  not, Only look, or Look and change. It lasts until the user ends it or the chat is
+  archived, and no other chat gets it. **Always in this project** covers the project's
+  chats on that device, until the user removes it in Settings.
+- **With the user's own `ssh`, settings and keys (D13),** and bound to the server's host key.
+- **Whose server it is, is a question of its own to the user,** in every mode, Full access
+  included, never the reviewer's or an agent's: for a server this device doesn't know, and as a
+  warning for one whose key changed. A changed key ends every yes for that server. A confirmed
+  key goes to Aitvaras's own list, not to `known_hosts`: there it would count for every program on the
+  device, and Settings couldn't take it back.
+- **After the yes:** looking runs. In Auto the reviewer stops only what is dangerous or leaves
+  the server, not what the user didn't ask for in so many words (D33); in Ask and without a
+  reviewer each change is a card. Full access asks nothing. It is the same in a chat whose task an agent
+  wrote: the reviewer looks for nobody's permission there, so a task can't claim one.
 - **A fixed list always asks below Full access,** whatever the reviewer says: deleting data, wiping disks,
-  restarting, security settings, reading passwords and keys, sending data away, going on to
-  another machine, and commands Aitvaras can't read to the end.
+  restarting the machine, security settings, reading passwords and keys, sending data away, going on to
+  another machine. Ordinary work isn't on it: restarting a service, removing a container that can be
+  created again, temporary files. What the fixed rules can't read to the end, the reviewer reads whole.
 - **Every step is a line in the chat and in the activity log,** also one that only looks.
 - `run_outside_sandbox` (D31) doesn't change.
 - Changing it is security-relevant (AGENTS.md).

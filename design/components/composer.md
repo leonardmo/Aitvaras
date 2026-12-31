@@ -410,7 +410,8 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
 - **Servers:** while the chat may work on the user's servers
   (`docs/features/areas.md`), one quiet line for each: a server glyph, "home: look and
   change" or "home: only look", and **End** (plain). End closes it at once,
-  without a question, because the agent can only ask again.
+  without a question, because the agent can only ask again. It ends it for this chat only, also
+  when the project always allows the server.
 - **Catch-up:** while a switch to another agent is pending, one quiet line
   (secondary text, no buttons): "Codex catches up on 212 messages (about 80k
   tokens) with your next message", and ", more than it takes at once" when

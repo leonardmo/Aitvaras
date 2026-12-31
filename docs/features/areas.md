@@ -16,34 +16,85 @@ An area is only ever something Aitvaras can enforce itself:
   one place: for a server, its host key.
 - **What the agent calls a step doesn't count.** Aitvaras sorts it by fixed rules, and
   what they don't understand is never sorted as harmless.
-- **It belongs to one chat on one device,** and the user can end it at any time.
+- **It belongs to one device,** and to one chat unless the user says "Always in this
+  project". The user can end it at any time.
 
 Servers over SSH are the first area. Others can follow (a connected phone, a folder
 outside the project), each with its own rules in this file.
 
 ## Servers
 
-### The card
+### The cards
 
-When an agent first needs a server, it asks with `aitvaras_ask_server`, and the user
-sees one card:
+When an agent needs servers, it asks with `aitvaras_ask_server` for all that the task
+needs, up to eight, and the user sees one card:
 
 > **Work on your server "home"?**
 > alex@home.example.net
 > - **Only look:** runs a short list of commands that only read, also with admin
 >   rights. It can see almost everything there, private files included.
 > - **Look and change:** can change everything there, also with admin rights.
->   Deleting, restarting, passwords and a few other things still ask.
+>   Deleting data, restarting the machine, passwords and a few other things still ask.
 > - Nothing on this computer can be changed from there. It ends with this chat, or
 >   when you end it.
 >
+> ☐ Always in this project
+>
 > Don't allow · Only look · Look and change
 
+For several servers ("Work on these servers?") each has a line of its own with who and
+where, and its own answer: Not, Only look, Look and change. What the agent asked for is
+selected, never more, and Allow sends the answers.
+
 The core writes all of it from what it looked up. The agent's own reason shows under
-it, marked as the agent's words, and then the server's fingerprint.
+it, marked as the agent's words, and then the server's fingerprint. An answer from a
+place that shows no choice, such as a notification, is Only look.
 
 A chat that may only look asks again when it needs to change something: the same
-card, saying that it may look already.
+card, saying that it may look already. What the chat has already isn't asked for again.
+
+**An agent that asks again and again.** What the user turned down, or more than that, is
+refused without a card until they write in the chat again. After three such answers so
+is every question for a server. In a chat an agent started nobody's message counts, so
+there it stays refused until Aitvaras starts again.
+
+### Always in this project
+
+It covers the project's chats on this device, subchats included, for that server and with
+that kind of yes. It is an ordinary grant (D14): Settings → Permissions lists it on
+every device, with Remove. It is bound to the server's key, address and user, so a change of
+any of them ends it, and a server whose key changed starts with none. A chat that uses
+it shows the server like any other. End there takes it from that chat only.
+
+There is none for a command or a script: the same text can do something else on a server
+tomorrow, because the files it calls may have changed, and Aitvaras can't check them there.
+
+### Whose server it is
+
+Before the card above, Aitvaras asks the server for its host key. That needs no sign-in, and none
+is tried. If the key is known, nothing shows. Otherwise the user gets a card
+about that alone, in every mode, Full access included. No reviewer, no grant and no agent
+can answer it, and it allows nothing else.
+
+- **A server this device doesn't know:** "Is “home” your server?", with who and where, how
+  to compare the fingerprint, and the fingerprint. If the device knows the same key under another
+  name, it says so. Don't connect · Yes, it's mine.
+- **Another key than before:** a warning, "The identity of “home” has changed", with the
+  key before and the key now. It says that this is normal after a reinstall and that someone could
+  be in between. **Don't connect** is the primary button. Every yes for that server ends as
+  soon as Aitvaras sees the other key, in every chat and project, whatever the user answers.
+- **A name that is neither in the SSH settings nor known** may be the agent's invention, and
+  even looking it up can tell somebody something. So first: "Contact “new.example.net” for
+  the first time?". Then the card above.
+
+A server that this device knows under another name or address is no new server: if it shows
+another key there, the card is the warning. Aitvaras can tell by its network address, not when it is
+reached through a jump host, and not when `known_hosts` keeps its names unreadable.
+
+**Where a confirmed key goes:** to Aitvaras's own list, as a grant that Settings →
+Permissions shows with Remove, for this device only. Not to `known_hosts`: there it would count for every program
+of the user, and Aitvaras would write to a file that it only reads. For an address in Aitvaras's list
+that entry counts, for every other the user's `known_hosts` does.
 
 ### What runs without a card
 
@@ -53,10 +104,13 @@ card, saying that it may look already.
 | Changing, after "Look and change" | a card | the reviewer decides (D33) | runs |
 | On the fixed list below | a card | a card | runs, and is logged |
 
+- **The reviewer's question is narrower here.** The user said yes to the server, so it doesn't
+  look for their words about each step. It stops what is dangerous or leaves the server: data,
+  the machine itself, security, passwords, other places, and what it can't read. What the
+  chat's messages forbid it stops, too. What they allow doesn't count, because an agent may have
+  written them. Posting and pushing (D38) keep their own, stricter question.
 - **Without a reviewer** (Pi, or the reviewer turned off) every change is a card.
-- **In a chat whose task an agent wrote** (a subchat an agent proposed) every change
-  is a card below Full access, as for GitHub (D38): the reviewer would take that task for the
-  user's words.
+- **A subchat** gets its own card for the server, and then works like any other chat.
 - **Full access** has no card for the area either, and leaves none behind. End still closes the
   connection.
 
@@ -74,39 +128,48 @@ program there really does.
 
 A fixed list, whatever the reviewer says and also after "Look and change":
 
-- deleting data: files, volumes, databases, snapshots, containers with their data;
+- deleting data: files, volumes, databases, snapshots. Not temporary files, and not containers,
+  images and networks, which can be created again;
 - wiping or formatting a disk;
-- shutting down or restarting the server;
+- shutting down or restarting the machine. Not a service or a container;
 - changing security settings: users, passwords, permissions of admin rights, SSH,
   firewall, encryption;
 - reading passwords and keys, also in an area that may only look: known files and folders,
   a program's variables, and searches for words such as "password". A password in an ordinary
   settings file, or found by another word, isn't recognized;
-- sending data somewhere, and going on to another machine;
-- **a command Aitvaras can't read to the end:** text that is decoded or downloaded and then run,
-  a program whose name is put together while it runs, a script fed into an
-  interpreter.
+- sending data somewhere, and going on to another machine.
 
-The card says which of these it is, in plain words ("Restarts the server"), with the
+**A command the fixed rules can't read to the end** (text that is decoded or downloaded and
+then run, a program whose name is put together while it runs, a script fed into an
+interpreter) goes to the reviewer with its whole text. It is a card only if the reviewer
+can't read it either, or finds one of the above in it.
+
+The card says which of these it is, in plain words ("Restarts or shuts down the machine"), with the
 command below. Allow once runs that one command. Like D30's rules the list is a
 seatbelt: a script that is already on the server can do anything, and only its name is seen.
 
 ### How Aitvaras connects
 
-- With the user's own `ssh`, their settings in `~/.ssh/config` and their key agent.
-  Aitvaras never reads a key and never asks for a password (D13).
+- **With whatever the user's own `ssh` uses:** their settings in `~/.ssh/config`, ordinary key files
+  in `~/.ssh`, or a key agent. Aitvaras never reads a key and never asks for a passphrase or
+  password (D13). A key with a passphrase has to be unlocked by the user: when the server doesn't
+  accept the sign-in, the message says how (`ssh-add` in a terminal; on a Linux server also `IdentityAgent` in the SSH settings, because a service doesn't see a terminal's key agent). Whose key signs in is part of the yes. Today there is
+  one value, the user's own; keys that belong to agents would be another.
 - **One connection per area.** Aitvaras opens it when it is first needed and runs every
-  command through it, so a key agent that asks for a fingerprint does it once. The
+  command through it, so a key agent that asks for a fingerprint does it once per connection. The
   connection's socket is in a folder no sandbox reaches. It closes with the area, after 30 minutes
   without a command, and when Aitvaras quits. One that a crash left open is ended at the next start.
 - **The agent gives a name and a command, nothing else.** The name is a plain host name or one from the
   user's settings, written as it is there: no user, no port, no option. Aitvaras turns off forwarding of
   ports, agent and display, local commands and connection sharing, whatever the settings say.
-- **The host key decides.** Only a server the user has connected to before is offered. The
+- **After sleep or on another network** the old connection is dead. `ssh` notices after about
+  45 seconds without an answer, and a command that ran meanwhile fails with "The connection to home
+  ended". The next command signs in again, so a key agent may ask for a fingerprint once more. If nobody
+  answers it within 90 seconds, the agent is told that the key may wait to be unlocked. The yes stays.
+- **The host key decides.** The
   yes is bound to the keys known for it then, to its address and to the user there.
   The connection accepts those keys only. If the address or the user changes, or none of those keys is known any more, the
-  area ends and the agent hears why. A key that is added later isn't accepted, but ends nothing. Aitvaras never adds or replaces a key: for a new
-  server the user connects once themself.
+  area ends and the agent hears why. A key that is added later isn't accepted, but ends nothing.
 - **Not this computer.** A name that leads back to the device the chat runs on is refused.
 - **Settings an agent can write are refused.** `ssh` runs programs its settings name. If one of
   its settings files lies in a project's folder, Aitvaras doesn't connect.
@@ -126,10 +189,10 @@ seatbelt: a script that is already on the server can do anything, and only its n
 
 When the user ends it, when the chat is archived, deleted or moved to another device, and when the
 server's key, address or user changes. A restart of Aitvaras keeps it and
-connects again. It is kept on the device that runs the chat and never synced.
+connects again. It counts on the device that runs the chat.
 
-- **No other chat gets it.** A subchat, a fork and a chat it writes to ask for
-  themselves.
+- **No other chat gets it,** unless the user said "Always in this project". A subchat, a
+  fork and a chat it writes to ask for themselves.
 - What a server prints is outside text (D19). It goes to the agent behind the usual note, and
   never ends, widens or answers anything.
 
