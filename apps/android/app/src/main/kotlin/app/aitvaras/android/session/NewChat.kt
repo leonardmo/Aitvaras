@@ -44,7 +44,8 @@ class NewChat(
         }
 
     /** The project's draft. The session keeps it, also when the user looks at something else first. */
-    private var written by mutableStateOf(session.drafts[parent?.place ?: project.newChatPlace])
+    internal var written by mutableStateOf(session.drafts[parent?.place ?: project.newChatPlace])
+        private set
     var draft
         get() = written.text
         set(text) {
@@ -214,7 +215,10 @@ class NewChat(
     val needsAgent get() = localOn == null && device?.needsAgent == true
 
     /** Files that are still being added go along, so it waits for them. */
-    val canStart get() = written.waits && !attachments.adding && !starting && (known || touched) && problem == null
+    val canStart get() = written.waits && canStartOnceWritten
+
+    /** Everything but the message itself is there. */
+    val canStartOnceWritten get() = !attachments.adding && !starting && (known || touched) && problem == null
 
     /** It says that it has none. One that is away or doesn't let this phone in says nothing. */
     private fun lacksFolder(device: PairedDevice) = !hasFolder(device) && device.project(project.id) != null
@@ -338,8 +342,12 @@ class NewChat(
     val goesOn get() = written.waits && session.devices.any { it === device }
 
     fun start() {
-        val text = draft.trim()
-        val target = device ?: return
+        if (canStart) starter()?.invoke(written)
+    }
+
+    /** Starts it with everything chosen now, once its message is complete. */
+    internal fun starter(): SendMessage? {
+        val target = device ?: return null
         // As it was at Start: the user may choose other things while it starts.
         val chosen = Chosen(project.id, agent, shownModel, effort, mode)
         val account = account
@@ -347,9 +355,12 @@ class NewChat(
         val asChosen = agent == chosenAgent && shownModel == model
         val ownFolder = worktree
         val open = fullAccessOpen
-        val files = attachments.ready.map { it.id }
-        if (!canStart) return
-        val sent = written
+        return { sent -> if (sent.waits && !sent.attachments.adding && !starting) start(sent, target, chosen, account, asChosen, ownFolder, open) }
+    }
+
+    private fun start(sent: Draft, target: PairedDevice, chosen: Chosen, account: String?, asChosen: Boolean, ownFolder: Boolean, open: Boolean) {
+        val text = sent.text.trim()
+        val files = sent.attachments.ready.map { it.id }
         sent.starting = true
         session.startingChat = true
         session.act {

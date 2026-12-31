@@ -126,6 +126,7 @@ fun SettingsScreen(session: Session, page: String?) {
         CHATS -> RegistryPage(session, "Chats", listOf(SettingsPage.CHATS), leave)
         PERMISSIONS -> Permissions(session, leave)
         PHONE -> RegistryPage(session, "This phone", listOf(SettingsPage.DEVICE, SettingsPage.APPEARANCE), leave) {
+            session.dictation.view?.model?.let { model -> item(key = "dictation") { DictationGroup(session.dictation, model) } }
             item(key = "activity") { ActivityRetention(session.activityClearing, session.markedSetting == SettingsSearch.ACTIVITY) }
             item(key = "version") { Group(title = "Version") { ListRow("Aitvaras") { Text(BuildConfig.VERSION_NAME, color = T.Color.Text.secondary(), style = TypeRole.Body.style()) } } }
         }

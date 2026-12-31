@@ -29,6 +29,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // Unpacked at the installation: the speech engine is a program of its own, and Android starts none from inside the package.
+    packaging.jniLibs.useLegacyPackaging = true
     sourceSets["main"].kotlin.directories.add("../../../design/generated/kotlin")
     testOptions.unitTests.isIncludeAndroidResources = true
     // The states every app draws (SharedSamplesTest).

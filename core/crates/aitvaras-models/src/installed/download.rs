@@ -74,7 +74,7 @@ pub struct Downloader {
 }
 
 impl Downloader {
-    pub fn new() -> reqwest::Result<Self> {
+    pub fn new() -> io::Result<Self> {
         Ok(Self {
             client: client(true)?,
             github: "https://github.com".into(),
@@ -96,7 +96,7 @@ impl Downloader {
 
     /// For the CLIs' own sources (#637). A redirect ends the download, but
     /// for the one GitHub makes from a release's file to its file server.
-    pub fn for_copies() -> reqwest::Result<Self> {
+    pub fn for_copies() -> io::Result<Self> {
         Ok(Self {
             client: client_with(true, reqwest::redirect::Policy::custom(github_files))?,
             github: String::new(),
@@ -338,7 +338,7 @@ fn is_github_file(from: &reqwest::Url, to: &reqwest::Url) -> bool {
         && to.host_str() == Some("release-assets.githubusercontent.com")
 }
 
-fn client(https_only: bool) -> reqwest::Result<reqwest::Client> {
+fn client(https_only: bool) -> io::Result<reqwest::Client> {
     // Both hosts send downloads on to their file servers.
     client_with(https_only, reqwest::redirect::Policy::limited(5))
 }
@@ -346,15 +346,17 @@ fn client(https_only: bool) -> reqwest::Result<reqwest::Client> {
 fn client_with(
     https_only: bool,
     redirects: reqwest::redirect::Policy,
-) -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+) -> io::Result<reqwest::Client> {
+    let client = reqwest::Client::builder()
         .connect_timeout(CONNECT)
         .read_timeout(SILENCE)
         .redirect(redirects)
         .https_only(https_only)
         .referer(false)
-        .user_agent("aitvaras")
-        .build()
+        .user_agent("aitvaras");
+    #[cfg(target_os = "android")]
+    let client = client.tls_certs_only(super::roots::of_the_system()?);
+    client.build().map_err(io::Error::other)
 }
 
 /// Where a file is while it isn't whole.

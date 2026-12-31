@@ -30,6 +30,7 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.ChatFinder
+import app.aitvaras.android.session.Dictation
 import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.Place
@@ -147,13 +149,37 @@ private fun sendOf(face: DockFace, session: Session): DockSend? = when (face) {
     is DockFace.Write -> {
         val chat = face.chat
         val files = chat.attachments
+        val can = !files.adding && !chat.sending
+        val voice = session.dictation.field(chat.written.place)
         DockSend(
-            (chat.draft.isNotBlank() || files.ready.isNotEmpty()) && !files.adding && !chat.sending, chat.transcript.live?.state?.runs == true, chat::send,
+            sends(voice, can && (chat.draft.isNotBlank() || files.ready.isNotEmpty()), can), chat.transcript.live?.state?.runs == true,
+            { if (voice is Dictation.Field.Recording) session.dictation.stop(chat::send) else chat.send() },
         ) { chat.device?.let { device -> session.act { device.core.stopChat(chat.id) } } }
     }
-    is DockFace.Start -> DockSend(face.chat.canStart, false, { face.chat.start() })
+    is DockFace.Start -> {
+        val chat = face.chat
+        val voice = session.dictation.field(chat.written.place)
+        DockSend(sends(voice, chat.canStart, chat.canStartOnceWritten), false, {
+            if (voice is Dictation.Field.Recording) chat.starter()?.let(session.dictation::stop) else chat.start()
+        })
+    }
     else -> null
 }
+
+/** While the user speaks the message needs nothing written, and until that is text it isn't whole. */
+private fun sends(voice: Dictation.Field, written: Boolean, speaking: Boolean) = when (voice) {
+    Dictation.Field.Text -> written
+    is Dictation.Field.Recording -> speaking
+    is Dictation.Field.Transcribing -> false
+}
+
+/** The message whose field is on the screen, where the user sees that they are recorded. */
+private val DockFace.composer
+    get() = when (this) {
+        is DockFace.Write -> chat.written.place
+        is DockFace.Start -> chat.written.place
+        else -> null
+    }
 
 /** The faces on screen: the current one, and those that still fade out. */
 private class Faces {
@@ -181,6 +207,12 @@ fun Dock(session: Session, source: BlurSource, state: DockState) {
     val face = DockFace.of(session)
     val current = if (face == DockFace.None) DockFace.Bar else face
     val wideNow = current != DockFace.Bar
+    val composer = face.composer
+    DisposableEffect(composer) {
+        session.dictation.shows(composer)
+        onDispose {}
+    }
+    DisposableEffect(session) { onDispose { session.dictation.shows(null) } }
     LaunchedEffect(wideNow) { state.wide.animateTo(if (wideNow) 1f else 0f, Motion.snappy()) }
     val away by animateFloatAsState(if (face == DockFace.None) 1f else 0f, Motion.snappy(), label = "away")
     val ime = WindowInsets.ime

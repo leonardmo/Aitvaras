@@ -27,6 +27,7 @@ For something new on the screen, look first at how the Mac shows it.
 ## Commands
 
 - `make bindings-android` builds the core and its bindings (needs the NDK).
+- `make dictate-android` builds the speech engine; without it the app has no mic.
 - `make test-android`, `make app-android`.
 - `AITVARAS_ANDROID_BUILD_DIR` and `CARGO_TARGET_DIR` move the build output
   elsewhere.
