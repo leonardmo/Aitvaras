@@ -49,6 +49,18 @@ picks one.
 
 A problem of one chat shows in that chat, never here.
 
+**When the system keeps notifications back,** Settings says so in the first row
+of the Notifications group on this device's own page, with a button to the
+system's page for the app. The row goes away once they are allowed.
+
+| | Row | Button |
+|---|---|---|
+| Mac, not allowed | "macOS doesn't allow notifications" | Open System Settings… |
+| Mac, no banners or no number on the icon | "macOS shows no banners", "macOS hides the number on the icon" | Open System Settings… |
+| Mac, the question never came | "macOS didn't ask about notifications", with macOS's reason | Open System Settings… |
+| Phone, not allowed | "Android doesn't allow notifications" | Open settings |
+| Phone, only the channel **Needs you** is off | "“Needs you” is off in Android" | Open settings |
+
 ## When something goes wrong inside Aitvaras
 
 An error never closes the app. It stays in the part it belongs to, and the rest

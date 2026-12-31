@@ -26,6 +26,8 @@
 //! - [`page`]: `aitvaras_open_page`, a public web page as text. Which
 //!   addresses need the reviewer is in [`address`].
 //! - [`search`]: `aitvaras_web_search`, with the service the user set up.
+//! - [`ports`]: `run_with_ports`, one command with ports of this device,
+//!   such as a dev server (D31).
 //! - [`network`]: `run_with_hosts`, one command with hosts the sandbox
 //!   doesn't reach, in a sandbox and a proxy of its own (D31).
 //! - [`outside`]: `run_outside_sandbox`, one command outside Aitvaras's
@@ -43,6 +45,7 @@ pub mod oauth;
 pub mod outside;
 pub mod own;
 pub mod page;
+pub mod ports;
 mod problem;
 pub mod search;
 pub mod secrets;

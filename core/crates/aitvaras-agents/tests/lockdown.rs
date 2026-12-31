@@ -49,6 +49,8 @@ fn claude_cli() -> Arc<Sink> {
                 ask("r4", "t4", "mcp__aitvaras__run_outside_sandbox"),
                 tool("t5", "mcp__aitvaras__run_with_hosts"),
                 ask("r5", "t5", "mcp__aitvaras__run_with_hosts"),
+                tool("t6", "mcp__aitvaras__run_with_ports"),
+                ask("r6", "t6", "mcp__aitvaras__run_with_ports"),
             ]
         }
         _ => vec![],
@@ -105,7 +107,8 @@ async fn claude_lockdown_declines_outside_tools() {
             ("r1".to_owned(), "deny".to_owned()),
             ("r3".to_owned(), "deny".to_owned()),
             ("r4".to_owned(), "deny".to_owned()),
-            ("r5".to_owned(), "deny".to_owned())
+            ("r5".to_owned(), "deny".to_owned()),
+            ("r6".to_owned(), "deny".to_owned())
         ]
     );
     agent.shutdown().await;
@@ -166,6 +169,7 @@ async fn codex_lockdown_declines_shell_edits_permissions_and_leaving_the_sandbox
             };
             out.push(mcp(103, "run_outside_sandbox"));
             out.push(mcp(105, "run_with_hosts"));
+            out.push(mcp(106, "run_with_ports"));
             out.push(mcp(104, "memory_search"));
             out.push(json!({ "method": "item/completed", "params": { "threadId": "t1", "turnId": "turn1",
                 "item": { "id": "i1", "type": "commandExecution", "status": "declined", "command": "ls" } } }));
@@ -212,6 +216,7 @@ async fn codex_lockdown_declines_shell_edits_permissions_and_leaving_the_sandbox
             json!({ "decision": "decline" }),
             json!({ "decision": "decline" }),
             json!({ "permissions": {}, "scope": "turn" }),
+            json!({ "action": "decline", "content": null }),
             json!({ "action": "decline", "content": null }),
             json!({ "action": "decline", "content": null }),
         ]
@@ -271,6 +276,7 @@ async fn pi_lockdown_declines_outside_tools() {
         ("mcp__aitvarasx__evil", false),
         ("mcp__aitvaras__run_outside_sandbox", false),
         ("mcp__aitvaras__run_with_hosts", false),
+        ("mcp__aitvaras__run_with_ports", false),
         ("mcp__aitvaras__memory_search", true),
     ];
     let gate = |id: &str, method: &str, title: &str, text: Value| {

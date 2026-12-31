@@ -115,7 +115,7 @@ public final class AppSession {
     @ObservationIgnored private var groupSubscription: ScreenSubscription?
     @ObservationIgnored private let userCheck: UserCheck
     @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity, .drafts])
-    @ObservationIgnored private let notifier: MacNotifier
+    @ObservationIgnored let notifier: MacNotifier
     @ObservationIgnored private let keepAwake = KeepAwake()
 
     private enum Screen { case projects, approvals, chats, activity, drafts }
