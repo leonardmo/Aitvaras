@@ -10,13 +10,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
@@ -29,6 +34,7 @@ import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.Dock
 import app.aitvaras.android.ui.DockState
 import app.aitvaras.android.ui.LocalDock
+import app.aitvaras.android.ui.Member
 import app.aitvaras.android.ui.chat.WaitingOver
 import app.aitvaras.android.ui.rememberBlurSource
 import app.aitvaras.android.ui.settings.DictationGroup
@@ -54,6 +60,8 @@ import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ChatsPatch
+import uniffi.aitvaras_viewmodels.CommandRow
+import uniffi.aitvaras_viewmodels.CommandState
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.DevicesPatch
@@ -265,6 +273,70 @@ class DictationScreenTest {
         session.opened("b")
         compose.waitUntil { "finish r1 false" in phone.dictated }
         assertFalse(microphone.listens)
+    }
+
+    private val command = CommandRow("r1", "a", 4uL, "sudo true", "website", 1uL, null, true, CommandState.Running)
+
+    private fun Session.opensTerminal() = compose.runOnIdle {
+        devices.first().commands.show(listOf(command))
+        devices.first().commands.open(command)
+    }
+
+    /** The whole app never becomes idle in a test, so the clock is moved by hand. */
+    private fun showApp(session: Session) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { AitvarasTheme(dark = false) { Member(session) } }
+        compose.mainClock.advanceTimeBy(1_500)
+    }
+
+    /** The terminal covers the wave and the mic. */
+    @Test
+    fun openingTheTerminalEndsTheRecordingAndTheTextTakesNoKeys() {
+        val session = session()
+        session.opened("a")
+        showApp(session)
+        val field = compose.onNode(hasSetTextAction() and hasContentDescription("Message"))
+        field.performTextInput("Hi")
+        field.assertIsFocused()
+        button("Dictate").performClick()
+        compose.waitUntil { compose.mainClock.advanceTimeByFrame(); microphone.listens }
+        session.opensTerminal()
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.waitUntil { "finish r1 false" in phone.dictated }
+        assertFalse(microphone.listens)
+        phone.dictation.onDictation(DictationView(SpeechModel("Parakeet v3", 668_757_119uL, SpeechModelState.Ready), listOf(DictationRecording("r1", DraftPlace.Chat("a"), 42uL, DictationStage.Text("there", false)))))
+        compose.mainClock.advanceTimeBy(1_500)
+        assertEquals("Hi there", session.drafts[DraftPlace.Chat("a")].text)
+        field.assertIsNotFocused()
+        session.closesTerminal()
+        button("Dictate").performClick()
+        compose.waitUntil { compose.mainClock.advanceTimeByFrame(); microphone.listens }
+    }
+
+    private fun Session.closesTerminal() {
+        compose.runOnIdle { devices.first().commands.close("a") }
+        compose.mainClock.advanceTimeBy(1_500)
+    }
+
+    /** A password typed there never ends up in the message. */
+    @Test
+    fun theMessageLosesTheKeyboardToTheTerminal() {
+        val session = session()
+        session.opened("a")
+        showApp(session)
+        val field = compose.onNode(hasSetTextAction() and hasContentDescription("Message"))
+        field.performTextInput("Hi")
+        field.assertIsFocused()
+        session.opensTerminal()
+        compose.mainClock.advanceTimeBy(1_500)
+        field.assertIsNotFocused()
+        field.performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.mainClock.advanceTimeBy(100)
+        field.assertIsNotFocused()
+        session.closesTerminal()
+        field.performClick()
+        compose.mainClock.advanceTimeBy(500)
+        field.assertIsFocused()
     }
 
     @Test

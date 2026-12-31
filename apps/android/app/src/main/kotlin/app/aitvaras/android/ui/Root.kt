@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -172,7 +173,8 @@ internal fun Member(session: Session) {
                         .pointerInput(Unit) {}.then(sides),
                 ) { ChatScreen(session, shown) }
             }
-            Box(sides) { Dock(session, source, dock) }
+            // What is typed over the terminal, maybe a password, never reaches the message under it.
+            Box(sides.focusProperties { canFocus = session.terminal == null }) { Dock(session, source, dock) }
         }
         BackHandlers(session, drag)
         Terminal(session)

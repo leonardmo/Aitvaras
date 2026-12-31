@@ -320,6 +320,8 @@ own: beside the chat there is no room.
 - **Place:** it slides up over the chat and the dock (`spring.snappy`), on
   `surface.content`. Close and Android's back hide it; what runs goes on, and
   "Command running" opens it again. No swipe closes it: a finger moves the output.
+  The message under it loses the keyboard, and a recording ends as when the user
+  leaves the chat (`composer.md`, "One recording at a time").
 - **Top to bottom:** head, command, where it runs, warnings, output, keys, foot. Of
   a long command about four lines show while it runs, and it scrolls.
 - **While the keyboard is up,** only the head, the output and the keys show, so
