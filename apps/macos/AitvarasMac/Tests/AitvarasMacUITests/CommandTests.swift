@@ -252,6 +252,8 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(server.head(row()).title, "Stops as soon as Home server answers")
         XCTAssertEqual(server.head(row()).foot, .stop(enabled: false))
         server.follow(device: "Home server", reach: .current)
+        server.show([row("r1", .cantStop)])
+        XCTAssertFalse(server.head(row("r1", .cantStop)).isAway, "it got the Stop")
         let stopped = row("r1", .stoppedByUser, running: false)
         server.show([stopped])
         XCTAssertEqual(server.head(stopped).title, "Stopped by you")
@@ -259,7 +261,7 @@ final class CommandTests: XCTestCase {
 
     func testARunningCommandThatIsGoneSaysWhy() async {
         for (reach, reason) in [
-            (DeviceReach.current, "Aitvaras on Home server quit, which ended the command."),
+            (DeviceReach.current, "It's unknown how this ended: Aitvaras on Home server quit, or the terminal was closed on another device."),
             (.notAllowed, "Home server doesn't let this Mac use it any more."),
         ] {
             let server = onServer()

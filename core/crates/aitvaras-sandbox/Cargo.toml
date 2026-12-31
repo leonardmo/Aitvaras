@@ -43,8 +43,9 @@ rustix = { version = "1", features = ["event", "fs", "pty", "termios"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"
-# Opens a path only when no link is on its way (openat2).
-rustix = { version = "1", features = ["fs"] }
+# Opens a path only when no link is on its way (openat2), and
+# `no_new_privs` (`terminal`).
+rustix = { version = "1", features = ["fs", "thread"] }
 serde_json.workspace = true
 seccompiler = "0.5"
 

@@ -193,6 +193,9 @@ class CommandsTest {
         assertEquals("Stops as soon as Home server answers", commands.head(row()).title)
         assertEquals(TerminalHead.Foot.Stopping, commands.head(row()).foot)
         commands.follow("Home server", Reach.CURRENT)
+        val cant = row(CommandState.CantStop)
+        commands.show(listOf(cant))
+        assertEquals("it got the Stop", TerminalHead.of(CommandState.CantStop), commands.head(cant))
         val stopped = row(CommandState.StoppedByUser, running = false)
         commands.show(listOf(stopped))
         assertEquals("Stopped by you", commands.head(stopped).title)
@@ -200,7 +203,7 @@ class CommandsTest {
 
     @Test
     fun aRunningCommandThatIsGoneSaysWhy() {
-        for ((reach, reason) in listOf(Reach.CURRENT to "Aitvaras on Home server quit, which ended the command.", Reach.NOT_ALLOWED to "Home server doesn't let this phone use it any more.")) {
+        for ((reach, reason) in listOf(Reach.CURRENT to "It's unknown how this ended: Aitvaras on Home server quit, or the terminal was closed on another device.", Reach.NOT_ALLOWED to "Home server doesn't let this phone use it any more.")) {
             commands.show(listOf(row()))
             commands.open(row())
             if (reach == Reach.CURRENT) commands.show(emptyList()) else commands.follow("Home server", reach)

@@ -114,6 +114,17 @@ impl std::fmt::Debug for Terminal {
     }
 }
 
+/// Linux: from now on nothing this process starts can gain rights (`sudo`,
+/// setuid), except the user's commands in a [`Terminal`]. For a server, which
+/// starts agents in Full access and MCP servers as well (D43).
+///
+/// `no_new_privs` belongs to a thread and what it starts, and can't be taken
+/// back. So one thread is set aside before, which starts the terminals. Call it
+/// first thing in `main`: threads that are there already keep their rights.
+pub fn keep_rights_for_terminals() -> io::Result<()> {
+    platform::keep_rights()
+}
+
 impl Terminal {
     /// Starts `command` in a new terminal.
     pub fn start(command: &UserCommand, size: Size) -> io::Result<(Self, mpsc::Receiver<Event>)> {
@@ -410,13 +421,55 @@ mod platform {
     }
 
     #[cfg(target_os = "macos")]
+    pub(super) fn keep_rights() -> io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    type Start = (
+        Command,
+        std::path::PathBuf,
+        std_mpsc::SyncSender<io::Result<libc::pid_t>>,
+    );
+
+    /// The thread that keeps its rights, once there is one.
+    #[cfg(target_os = "linux")]
+    static STARTER: std::sync::OnceLock<std_mpsc::Sender<Start>> = std::sync::OnceLock::new();
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn keep_rights() -> io::Result<()> {
+        let (starter, starts) = std_mpsc::channel::<Start>();
+        if STARTER.set(starter).is_ok() {
+            thread("start", move || {
+                for (command, path, started) in starts {
+                    let _ = started.send(launch_here(&command, &path));
+                }
+            })?;
+        }
+        Ok(rustix::thread::set_no_new_privs(true)?)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn launch(command: &Command, path: &std::path::Path) -> io::Result<libc::pid_t> {
+        let Some(starter) = STARTER.get() else {
+            return launch_here(command, path);
+        };
+        let gone = || io::Error::other("the thread that starts terminals is gone");
+        let (started, start) = std_mpsc::sync_channel(1);
+        starter
+            .send((command.clone(), path.to_owned(), started))
+            .map_err(|_| gone())?;
+        start.recv().map_err(|_| gone())?
+    }
+
+    #[cfg(target_os = "macos")]
     pub(super) fn launch(command: &Command, path: &std::path::Path) -> io::Result<libc::pid_t> {
         use crate::spawn::platform::{Stdio, launch};
         launch(command, &Stdio::Terminal(path))
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn launch(command: &Command, path: &std::path::Path) -> io::Result<libc::pid_t> {
+    fn launch_here(command: &Command, path: &std::path::Path) -> io::Result<libc::pid_t> {
         use std::os::unix::fs::OpenOptionsExt;
         use std::os::unix::process::CommandExt;
 
@@ -453,6 +506,10 @@ mod platform {
                 if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
                     return Err(io::Error::last_os_error());
                 }
+                // A login's: the server's own keeps its files to itself, but
+                // what the user makes here others may have to read. A shell's
+                // profile can still say otherwise.
+                libc::umask(0o022);
             }
             Ok(())
         };
@@ -479,6 +536,10 @@ mod platform {
 
     pub(super) fn reap(_session: u32) -> ExitStatus {
         ExitStatus::default()
+    }
+
+    pub(super) fn keep_rights() -> io::Result<()> {
+        Ok(())
     }
 
     pub(super) fn launch(_command: &Command, _path: &std::path::Path) -> io::Result<libc::pid_t> {

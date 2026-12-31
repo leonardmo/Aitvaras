@@ -104,8 +104,8 @@ class Commands(
             val was = before[panel.id]
             if (row == null && was != null) {
                 // Its chat is gone, it made room for newer ones, or it was closed on another device.
-                // One that still ran went with the other device's Aitvaras.
-                if (was.running) panels[chat] = CommandPanel.Failed(was.suggested, "Aitvaras on $device quit, which ended the command.") else panels.remove(chat)
+                // When this phone last heard of it, it still ran: it may have finished meanwhile.
+                if (was.running) panels[chat] = CommandPanel.Failed(was.suggested, "It's unknown how this ended: Aitvaras on $device quit, or the terminal was closed on another device.") else panels.remove(chat)
                 changed[chat] = now()
             } else if (row != null && !row.running) {
                 if (was?.running == true) changed[chat] = now()
@@ -113,7 +113,8 @@ class Commands(
             }
         }
         seen = seen intersect known.keys
-        waits = waits.filter { known[it]?.running == true }.toSet()
+        // It got the Stop, also when that didn't end it.
+        waits = waits.filter { id -> known[id]?.let { it.running && it.state != CommandState.Stopping && it.state != CommandState.CantStop } == true }.toSet()
     }
 
     fun row(id: String) = rows.firstOrNull { it.id == id }

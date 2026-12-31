@@ -398,6 +398,11 @@ fn main() -> ExitCode {
             other => fail(other),
         },
         Command::Run => {
+            // Before there is any other thread.
+            if let Err(error) = aitvaras_sandbox::terminal::keep_rights_for_terminals() {
+                eprintln!("can't give up the right to more rights: {error}");
+                return ExitCode::FAILURE;
+            }
             init_logging(&cli.log_level);
             aitvaras_contain::install(|line| tracing::error!("{line}"));
             let exe = match std::env::current_exe().and_then(|p| p.canonicalize()) {

@@ -99,11 +99,11 @@ final class Commands {
             guard case .run(let id) = panel else { continue }
             if !known.contains(id), let gone = before[id] {
                 // Its chat is gone, it made room for newer ones, or it was
-                // closed on another device. One that still ran went with
-                // the other device's Aitvaras.
-                let quit = gone.running ? device : nil
-                panels[chat] = quit.map {
-                    .failed(SuggestedCommand(gone), reason: "Aitvaras on \($0) quit, which ended the command.")
+                // closed on another device. When this one last heard of it, it
+                // still ran: it may have finished meanwhile.
+                let unknown = gone.running ? device : nil
+                panels[chat] = unknown.map {
+                    .failed(SuggestedCommand(gone), reason: "It's unknown how this ended: Aitvaras on \($0) quit, or the terminal was closed on another device.")
                 }
                 changed[chat] = now()
             } else if let row = row(id), !row.running {
@@ -112,7 +112,8 @@ final class Commands {
             }
         }
         seen.formIntersection(known)
-        waits = waits.filter { row($0)?.running == true }
+        // It got the Stop, also when that didn't end it.
+        waits = waits.filter { row($0).map { $0.running && $0.state != .stopping && $0.state != .cantStop } ?? false }
     }
 
     func row(_ id: String) -> CommandRow? { rows.first { $0.id == id } }

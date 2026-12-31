@@ -67,7 +67,7 @@ coming back shows it again.
 | Couldn't start | exclamation dot, the reason | Run Again |
 | Its device can't be reached | crossed-out Wi-Fi, "Home server can't be reached. What runs there goes on." | Stop |
 | Stop pressed meanwhile | crossed-out Wi-Fi, "Stops as soon as Home server answers" | Stop, greyed |
-| Aitvaras quit there | exclamation dot, "Aitvaras on Home server quit, which ended the command." | Run Again |
+| It ran, and is gone from its device's list | exclamation dot, "It's unknown how this ended: Aitvaras on Home server quit, or the terminal was closed on another device." | Run Again |
 | Permission taken back | exclamation dot, "Home server doesn't let this Mac use it any more." | Run Again |
 
 **Before it runs** the output's place is empty and the command has the room. Run

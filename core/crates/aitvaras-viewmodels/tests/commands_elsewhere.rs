@@ -46,6 +46,8 @@ struct Wire {
     seen: Mutex<Vec<Vec<u8>>>,
     /// Requests for a command go in, their answers don't come out.
     deaf: AtomicBool,
+    /// Like `deaf`, but the asking side waits for as long as this is on.
+    held: AtomicBool,
 }
 
 impl Wire {
@@ -87,6 +89,16 @@ async fn peer(net: &MemoryNetwork, n: u64, role: DeviceRole) -> Peer {
             if command && seen.deaf.load(Ordering::SeqCst) {
                 // Held until the asking side gives up.
                 drop(incoming);
+                continue;
+            }
+            if command && seen.held.load(Ordering::SeqCst) {
+                let seen = seen.clone();
+                tokio::spawn(async move {
+                    while seen.held.load(Ordering::SeqCst) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    drop(incoming);
+                });
                 continue;
             }
             if forward.send(incoming).await.is_err() {
@@ -526,17 +538,25 @@ async fn a_device_that_may_not_use_it_gets_nothing() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_revoked_devices_commands_end() {
     for remove in [false, true] {
-        let s = setup(&["sleep 300", "sleep 301"]).await;
+        let talks = "while read -r a; do echo \"got $a\"; done";
+        let s = setup(&["sleep 300", talks]).await;
         let here = s.on_server();
         let run = s.run(1, "sleep 300").await;
-        let own = started(
-            s.server
-                .core
-                .run_command(s.click(2, "sleep 301"))
-                .await
-                .unwrap(),
-        );
+        let own = started(s.server.core.run_command(s.click(2, talks)).await.unwrap());
         here.until(&run, CommandState::Running).await;
+        let (seen, theirs) = (Panel::new(), Panel::new());
+        let core = &s.server.core;
+        let _seen = core.subscribe_command_output(&own, seen.clone()).unwrap();
+        let _theirs = s
+            .remote()
+            .subscribe_command_output(&own, theirs.clone())
+            .unwrap();
+        let say = |word: &str| {
+            core.type_into_command(&own, text(word)).unwrap();
+            core.type_into_command(&own, ENTER).unwrap();
+        };
+        say("before");
+        theirs.until("got before").await;
         if remove {
             s.server.core.unpair(&s.mac.id.to_hex()).await.unwrap();
         } else {
@@ -550,6 +570,13 @@ async fn a_revoked_devices_commands_end() {
             s.remote().type_into_command(&own, text("x")).is_ok(),
             "sent"
         );
+        // More than one frame apart, so the first would have been sent.
+        say("after");
+        seen.until("got after").await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        say("later");
+        seen.until("got later").await;
+        assert!(!theirs.text().concat().contains("after"), "still sees it");
         s.server.core.shutdown().await;
     }
 }
@@ -646,6 +673,61 @@ async fn a_stop_without_a_connection_arrives_later_and_keys_dont() {
     s.net.set_online(s.server.id, true);
     here.until(&run, CommandState::StoppedByUser).await;
     assert_eq!(s.lines(), 0, "nothing was typed");
+}
+
+/// What waited behind a key that got no answer is dropped with it, and what
+/// is typed after the user heard of that arrives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn keys_behind_a_lost_one_are_dropped() {
+    let command = "read -r a; echo $a >> ran";
+    let s = setup(&[command]).await;
+    let here = s.on_server();
+    let run = s.run(1, command).await;
+    let (remote, wire) = (s.remote(), &s.server.wire);
+    wire.held.store(true, Ordering::SeqCst);
+    remote.type_into_command(&run, text("lost")).unwrap();
+    while wire.with(r#""type":"type""#).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    remote.type_into_command(&run, text("behind")).unwrap();
+    wire.held.store(false, Ordering::SeqCst);
+    while remote.type_into_command(&run, text("behind")).is_ok() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Ctrl with a letter that has no such key takes nothing else with it.
+    let odd = TerminalInput::Control {
+        character: "ü".into(),
+    };
+    for input in [text("ne"), odd, text("w"), ENTER] {
+        remote.type_into_command(&run, input).unwrap();
+    }
+    here.until(&run, CommandState::Ended { code: Some(0) })
+        .await;
+    assert_eq!(std::fs::read_to_string(s.ran()).unwrap(), "new\n");
+}
+
+/// The answer to a click got lost, but the app saw the command in the list:
+/// pressing again after its end is a new click.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_click_seen_in_the_list_is_answered() {
+    let s = setup(&["echo x >> ran"]).await;
+    let remote = s.remote();
+    let lists = Lists::of(|listener| remote.subscribe_commands(listener));
+    lists
+        .deliveries
+        .until(|| lists.rows.lock().unwrap().is_some())
+        .await;
+    s.server.wire.deaf.store(true, Ordering::SeqCst);
+    let lost = remote.run_command(s.click(1, "echo x >> ran")).await;
+    assert!(matches!(lost, Err(CoreError::Unreachable { .. })));
+    s.server.wire.deaf.store(false, Ordering::SeqCst);
+    let click = s.server.wire.with(r#""type":"run""#).remove(0);
+    let first = send_again(&s.mac, &s.server, click).await.unwrap();
+    let first = first["start"]["run"].as_str().unwrap().to_owned();
+    lists
+        .until(&first, CommandState::Ended { code: Some(0) })
+        .await;
+    assert_ne!(s.run(1, "echo x >> ran").await, first);
 }
 
 /// Another of the user's devices sees the command and can stop it.

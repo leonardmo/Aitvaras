@@ -28,7 +28,9 @@ use super::host::send;
 use super::wire::{Action, AppMessage, Reply, ScreenSpec};
 use crate::commands::output::{Shown, TerminalLine, TerminalPatch};
 use crate::commands::runs::{Runs, Screen};
-use crate::commands::{CommandRow, CommandsListener, TerminalInput, TerminalListener, screen};
+use crate::commands::{
+    CommandRow, CommandsListener, TerminalInput, TerminalListener, keys, screen,
+};
 use crate::core::commands::{CommandStart, CommandStop, RunCommand, run_id, size};
 use crate::core::{Core, RemoteDevice, unexpected};
 use crate::error::CoreError;
@@ -161,7 +163,10 @@ pub(super) async fn act(
                 runs.resize(id, size(columns, rows));
             }
             for input in &inputs {
-                runs.write(id, input)?;
+                // A key that means nothing to a terminal takes no other with it.
+                if keys::known(input) {
+                    runs.write(id, input)?;
+                }
             }
         }
         CommandAction::Stop { run } => {
@@ -499,6 +504,18 @@ impl RemoteClient {
         }
     }
 
+    /// A command in the list is an answer to its click: the next press is a
+    /// new one.
+    fn heard_of(&self, device: DeviceId, commands: &[CommandRow]) {
+        lock(&self.away).clicks.retain(|(on, ..), (click, _)| {
+            let click = Uuid::parse_str(click).ok();
+            *on != device
+                || !commands
+                    .iter()
+                    .any(|row| Uuid::parse_str(&row.id).ok() == click)
+        });
+    }
+
     async fn stop_until_heard(client: Weak<Self>, device: DeviceId, run: String) {
         let mut wait = STOP_AGAIN;
         loop {
@@ -629,6 +646,7 @@ impl RemoteDevice {
     pub fn subscribe_commands(&self, listener: Arc<dyn CommandsListener>) -> Subscription {
         let _guard = self.runtime.enter();
         let coming = std::sync::Mutex::new(Vec::new());
+        let (client, device) = (Arc::downgrade(&self.client), self.device());
         self.client.subscribe(
             self.device(),
             ScreenSpec::Commands,
@@ -644,6 +662,9 @@ impl RemoteDevice {
                     if part.last {
                         let commands = std::mem::take(&mut *coming);
                         drop(coming);
+                        if let Some(client) = client.upgrade() {
+                            client.heard_of(device, &commands);
+                        }
                         listener.on_commands(commands);
                     }
                 }

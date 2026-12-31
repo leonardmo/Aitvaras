@@ -610,8 +610,10 @@ impl Terminal {
 async fn a_suggested_command_runs_on_the_server_that_has_the_chat() {
     const ASKS: &str = "printf 'Name? '; read name; echo \"Hello $name from $(basename \"$PWD\")\"";
     const LONG: &str = "sleep 300";
+    // The user's own rights: `sudo` works, and others can read new files.
+    const RIGHTS: &str = "umask; grep NoNewPrivs: /proc/self/status; echo looked";
     let env = Env::new();
-    let _server = env.start();
+    let server = env.start();
     let mac = mac().await;
     let (device, remote, project) = paired(&env, &mac).await;
     storage(&env, &mac, &project, ProjectStorage::LinkedFolder).await;
@@ -628,7 +630,9 @@ async fn a_suggested_command_runs_on_the_server_that_has_the_chat() {
         .set_project_folder(&project, path(&there))
         .await
         .expect("server folder");
-    let answer = format!("Run this:\n\n```bash\n{ASKS}\n```\n\n```bash\n{LONG}\n```\n");
+    let answer = format!(
+        "Run this:\n\n```bash\n{ASKS}\n```\n\n```bash\n{LONG}\n```\n\n```bash\n{RIGHTS}\n```\n"
+    );
     let chat = chat_with(&mac, &project, &answer).await;
     moved(&env, &mac, &chat, &device).await;
 
@@ -649,7 +653,14 @@ async fn a_suggested_command_runs_on_the_server_that_has_the_chat() {
     let _output = remote
         .subscribe_command_output(&run, terminal.clone())
         .expect("output");
-    eventually("its question", || terminal.has("Name?")).await;
+    let asked = tokio::time::timeout(WAIT, async {
+        while !terminal.has("Name?") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    if asked.await.is_err() {
+        panic!("no question: {:?} {:?}", terminal.state(), terminal.text);
+    }
     for input in [
         TerminalInput::Text {
             text: "Alex".into(),
@@ -665,6 +676,30 @@ async fn a_suggested_command_runs_on_the_server_that_has_the_chat() {
         terminal.state() == Some(CommandState::Ended { code: Some(0) })
     })
     .await;
+
+    // It looks outside the project's folder.
+    let mut sure = click(5, RIGHTS);
+    sure.confirmed = true;
+    let start = remote.run_command(sure).await.expect("run");
+    let CommandStart::Runs { run } = start else {
+        panic!("it asked: {start:?}")
+    };
+    let rights = Arc::new(Terminal::default());
+    let _rights = remote
+        .subscribe_command_output(&run, rights.clone())
+        .expect("output");
+    eventually("its rights", || rights.has("looked")).await;
+    assert!(rights.has("0022"), "{:?}", rights.text);
+    if cfg!(target_os = "linux") {
+        assert!(
+            rights.has("NoNewPrivs:\t0") || rights.has("NoNewPrivs:     0"),
+            "{:?}",
+            rights.text
+        );
+        // The server itself, and with it everything else it starts.
+        let status = std::fs::read_to_string(format!("/proc/{}/status", server.child.id()));
+        assert!(status.expect("status").contains("NoNewPrivs:\t1"));
+    }
 
     // Stop ends one that would run on.
     let CommandStart::Runs { run } = remote.run_command(click(2, LONG)).await.expect("run") else {

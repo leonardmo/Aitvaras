@@ -297,7 +297,7 @@ final class ServerPairingTests: XCTestCase {
         try await until("the server away") { commands.head(now(long) ?? now(asks)!).isAway }
         try startServer()
         try await until("why it ended", timeout: .seconds(60)) {
-            if case .failed(_, let reason)? = commands.panels[chat] { return reason.contains("quit, which ended") }
+            if case .failed(_, let reason)? = commands.panels[chat] { return reason.contains("unknown how this ended") }
             return false
         }
         XCTAssertNil(session.lastError)

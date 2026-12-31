@@ -1746,9 +1746,12 @@ suggested command of a chat on a Mac or on the server (#692).
   keys.
 - **Logged (D14)** on the device that runs it, with the device the click came
   from. Never the output, and never what was typed.
-- **The server's systemd unit no longer sets `NoNewPrivileges`,** which would
-  stop `sudo` in the user's own commands. The agents' sandbox (D31) sets it by
-  itself and refuses to start without it. An agent with Full access runs with the user's
-  rights there, as on a Mac.
+- **On a server only these commands can gain rights (`sudo`).** The systemd unit
+  no longer sets `NoNewPrivileges`, which would stop them too. `aitvarasd` sets
+  it by itself at its start, for all but the one thread that starts them. So
+  agents, also with Full access, and MCP servers still can't use `sudo` there.
+- **What it runs in:** the user's own shell, or bash on a server whose service has
+  none set. New files get a login's usual rights (umask 022), not the service's
+  own strict ones.
 - Changing it is security-relevant (AGENTS.md).
   → [features/chat.md](features/chat.md), "Running a suggested command"

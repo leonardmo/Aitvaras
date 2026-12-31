@@ -73,6 +73,15 @@ pub(crate) fn encode(input: &TerminalInput, mode: InputMode) -> Option<Vec<u8>> 
     (!bytes.is_empty()).then_some(bytes)
 }
 
+/// Whether a terminal can take it at all.
+pub(crate) fn known(input: &TerminalInput) -> bool {
+    let mode = InputMode {
+        application_cursor: false,
+        bracketed_paste: false,
+    };
+    encode(input, mode).is_some()
+}
+
 /// Text without control characters: a paste can't press a key, or end
 /// itself early and go on as if typed. A line end is Return.
 fn plain(text: &str) -> Vec<u8> {
