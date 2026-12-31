@@ -377,6 +377,26 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "approveServers",
+      "card": "a",
+      "look": [
+        "home"
+      ],
+      "change": [],
+      "always": true
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "endServer",
+      "chat": "c",
+      "server": "home"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "setLeavesSandbox",
       "chat": "c",
       "leaves": true

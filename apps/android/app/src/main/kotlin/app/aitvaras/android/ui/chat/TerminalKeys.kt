@@ -14,8 +14,8 @@ import androidx.compose.runtime.setValue
 import uniffi.aitvaras_viewmodels.TerminalInput
 import uniffi.aitvaras_viewmodels.TerminalKey
 
-/** Where typed keys go: Ctrl of the key row holds for the next one. */
-class TerminalKeys(private val send: (TerminalInput) -> Unit) {
+/** Where typed keys go: Ctrl of the key row holds for the next one. [paste] gets what no key types: text with line ends. */
+class TerminalKeys(private val paste: (String) -> Unit, private val send: (TerminalInput) -> Unit) {
     var control by mutableStateOf(false)
 
     fun key(key: TerminalKey) {
@@ -23,14 +23,16 @@ class TerminalKeys(private val send: (TerminalInput) -> Unit) {
         send(TerminalInput.Key(key))
     }
 
-    /** What the keyboard typed. A line end is the Enter key. */
+    /** What the keyboard typed, or put in from its own clipboard. Only a line end of its own is the Enter key. */
     fun text(text: String) {
         val held = control
         control = false
-        if (held && text.length == 1 && text != "\n") return send(TerminalInput.Control(text))
-        for ((index, part) in text.split('\n').withIndex()) {
-            if (index > 0) send(TerminalInput.Key(TerminalKey.ENTER))
-            if (part.isNotEmpty()) send(TerminalInput.Text(part))
+        when {
+            text.isEmpty() -> {}
+            text == "\n" -> send(TerminalInput.Key(TerminalKey.ENTER))
+            text.any { it == '\n' || it == '\r' } -> paste(text)
+            held && text.length == 1 -> send(TerminalInput.Control(text))
+            else -> send(TerminalInput.Text(text))
         }
     }
 

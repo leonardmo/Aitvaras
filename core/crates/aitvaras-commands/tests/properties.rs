@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use aitvaras_commands::{Place, always_asks, is_read, warnings};
+use aitvaras_commands::{Place, always_asks, is_read, on_server, warnings};
 use aitvaras_model::CommandWarning;
 use proptest::prelude::*;
 
@@ -13,6 +13,7 @@ proptest! {
     fn any_text_is_judged(command in "(?s).{0,400}") {
         let place = Place::new(Path::new("/home/user/project"));
         prop_assert_eq!(warnings(&command, &place), warnings(&command, &place));
+        on_server(&command);
     }
 
     #[test]
@@ -20,9 +21,12 @@ proptest! {
         "rm", "sudo", "sh", "-c", "curl", "|", "&&", ";", "(", ")", "{", "}", "'", "\"", "`",
         "$(", "${", "<<EOF\n", "\nEOF\n", "<(", ">", "~", "/", "..", "\\", "é", "\n", " ", " ",
         "find", "-exec", "git", "push", "env", "-S", "xargs", "cd", "eval", "[[", "]]", "if",
-        "then", "fi", "#", "=", "*", "&",
+        "then", "fi", "#", "=", "*", "&", "F", "F=", ":=", ":-", "%", "%.*", "[0]", ",", "{}", "$F",
+        "for F in ", "; do ", "; done", "set -- ", "printf -v ", "/etc/", "ssh",
     ]), 0..60)) {
-        warnings(&parts.concat(), &Place::new(Path::new("/home/user/project")));
+        let command = parts.concat();
+        warnings(&command, &Place::new(Path::new("/home/user/project")));
+        on_server(&command);
     }
 
     /// What counts as a read (D14) never deletes, downloads, rewrites git,

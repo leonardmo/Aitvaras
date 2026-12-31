@@ -8,6 +8,7 @@ use tree_sitter::{Node, Parser};
 
 use crate::place::Place;
 use crate::reads;
+use crate::server::ServerRisk;
 use crate::ssh;
 use crate::unclear;
 use crate::words::{self, Known, Word, children, descendants, program, stripped, text};
@@ -18,6 +19,8 @@ const MAX_DEPTH: usize = 16;
 /// How many programs are looked at. No real command comes close; input
 /// made to be slow stops here.
 const MAX_PROGRAMS: usize = 3000;
+/// And words of programs on a server, all together.
+const MAX_WORDS: usize = 100_000;
 
 /// How much text of glued lines is read again, in bytes.
 const MAX_GLUED: usize = 4 * crate::MAX_COMMAND;
@@ -45,6 +48,22 @@ pub(crate) struct Scan<'a> {
     pub(crate) always_asks: bool,
     depth: usize,
     programs: usize,
+    /// For a command on one of the user's servers (`server.rs`).
+    pub(crate) server: Option<OnServer>,
+}
+
+/// What a scan for a server found.
+#[derive(Debug, Default)]
+pub(crate) struct OnServer {
+    pub(crate) risks: BTreeSet<ServerRisk>,
+    /// A database's own program runs somewhere in it.
+    pub(crate) database: bool,
+    /// It names a file that is run later: a script, or a schedule.
+    pub(crate) script: bool,
+    /// The words of all its programs.
+    words: usize,
+    /// What it names in parts, put together at the end (`apart.rs`).
+    pub(crate) apart: crate::apart::Apart,
 }
 
 /// What a scan found in one command.
@@ -86,7 +105,25 @@ impl<'a> Scan<'a> {
             always_asks: false,
             depth: 0,
             programs: 0,
+            server: None,
         }
+    }
+
+    /// Scans a command that runs on a server.
+    pub(crate) fn run_on_server(mut self, command: &str) -> OnServer {
+        if let Some(server) = &mut self.server {
+            server.script = [".sh", "cron", "/bin/", "rc.local"]
+                .iter()
+                .any(|sign| command.contains(sign));
+        }
+        self.script(command);
+        self.glued_lines();
+        self.put_together();
+        // Whatever was left out there could be anything.
+        if self.programs > MAX_PROGRAMS {
+            self.risk(ServerRisk::Unreadable);
+        }
+        self.server.take().unwrap_or_default()
     }
 
     /// What the command does: its warnings, the folder the shell is in
@@ -186,12 +223,21 @@ impl<'a> Scan<'a> {
         if self.elsewhere && warning == CommandWarning::OutsideProject {
             return;
         }
+        match warning {
+            CommandWarning::DeletesFiles => self.risk(ServerRisk::DeletesData),
+            CommandWarning::RunsDownload | CommandWarning::Unclear => {
+                self.risk(ServerRisk::Unreadable);
+            }
+            CommandWarning::SendsData => self.risk(ServerRisk::SendsData),
+            _ => {}
+        }
         self.found.insert(warning);
     }
 
     /// Scans shell code.
     pub(crate) fn script(&mut self, source: &str) {
         if self.depth >= MAX_DEPTH {
+            self.risk(ServerRisk::Unreadable);
             return;
         }
         let mut parser = Parser::new();
@@ -211,6 +257,9 @@ impl<'a> Scan<'a> {
         let Some(tree) = parser.parse(&ascii, None) else {
             return;
         };
+        if self.server.is_some() && tree.root_node().has_error() {
+            self.risk(ServerRisk::Unreadable);
+        }
         if unclear::is_unclear(tree.root_node(), source, self.in_glued) {
             self.unclear();
         }
@@ -255,10 +304,32 @@ impl<'a> Scan<'a> {
                 }
                 self.command(&words);
             }
+            "variable_assignment" | "for_statement" => self.variable(node, source),
+            "function_definition" => {
+                if let (Some(name), Some(server)) =
+                    (node.child_by_field_name("name"), &mut self.server)
+                {
+                    server.apart.function(text(name, source));
+                }
+            }
+            // `read f <<< /etc/x`.
+            "herestring_redirect" => {
+                let given = self.herestring(node, source);
+                if let Some(server) = &mut self.server {
+                    server.apart.program("echo", &[&given]);
+                }
+            }
             "pipeline" => self.pipeline(node, source),
             "file_redirect" => self.redirect(node, source),
             "redirected_statement" => self.redirected(node, source),
             "heredoc_redirect" => {
+                let body = children(node)
+                    .into_iter()
+                    .find(|child| child.kind() == "heredoc_body")
+                    .map(|body| text(body, source));
+                if let Some(body) = body {
+                    self.server_script(body);
+                }
                 // `cat <<EOF | sh`: the rest of the line is in here.
                 let body = children(node)
                     .into_iter()
@@ -273,6 +344,27 @@ impl<'a> Scan<'a> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// `F=/etc/x`, and what `for f in …` goes through.
+    fn variable(&mut self, node: Node<'_>, source: &str) {
+        if self.server.is_none() {
+            return;
+        }
+        let field = if node.kind() == "for_statement" {
+            "variable"
+        } else {
+            "name"
+        };
+        let mut cursor = node.walk();
+        let values: Vec<String> = (node.children_by_field_name("value", &mut cursor))
+            .map(|value| words::word(value, source, &self.known()).text)
+            .collect();
+        if let (Some(name), Some(server)) = (node.child_by_field_name(field), &mut self.server) {
+            for value in values {
+                server.apart.variable(text(name, source), &value);
+            }
         }
     }
 
@@ -297,13 +389,28 @@ impl<'a> Scan<'a> {
     pub(crate) fn command(&mut self, words: &[Word]) {
         self.programs += 1;
         if self.depth > MAX_DEPTH || self.programs > MAX_PROGRAMS {
+            self.risk(ServerRisk::Unreadable);
             return;
+        }
+        if let Some(server) = &mut self.server {
+            server.words += words.len();
+            // Each `sh` of `docker run sh sh sh …` may start the rest.
+            if server.words > MAX_WORDS {
+                self.programs = MAX_PROGRAMS + 1;
+                self.risk(ServerRisk::Unreadable);
+                return;
+            }
+            server.apart.folder_options(words);
         }
         let command = stripped(words);
         if command.admin {
             self.warn(CommandWarning::AdminRights);
         }
         let Some((name, args)) = command.words.split_first() else {
+            // `env` alone prints every variable.
+            if words.iter().any(|word| program(word) == "env") {
+                self.risk(ServerRisk::Secrets);
+            }
             return;
         };
         if command.split {
@@ -315,9 +422,9 @@ impl<'a> Scan<'a> {
         if name.downloaded || (name.text.contains('/') && self.was_downloaded(name)) {
             self.warn(CommandWarning::RunsDownload);
         }
-        let name = program(name);
         self.depth += 1;
-        self.rules(name, args, command.fed);
+        self.server_rules(name, args, command.fed);
+        self.rules(program(name), args, command.fed);
         self.depth -= 1;
     }
 
@@ -418,6 +525,11 @@ impl<'a> Scan<'a> {
             self.warn(CommandWarning::SendsData);
         } else if destination.kind() != "process_substitution" {
             self.path(&file);
+            if text(node, source).contains('>') {
+                self.server_writes(&file);
+            } else {
+                self.server_reads(&file);
+            }
         }
     }
 

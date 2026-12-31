@@ -90,7 +90,8 @@ at once. Then every key goes to the command, except the app's shortcuts with ⌘
 The caret is a block in `text.terminalCommand`, hollow without focus. ⌘C copies the
 selection, ⌘V pastes; a paste with more than one line asks first ("Paste 3
 lines?"), unless the program takes pastes as one piece. A line end after a single
-line isn't pasted, so the user presses Return. A password doesn't show,
+line isn't pasted, so the user presses Return. Text with line ends that a keyboard or
+another tool puts in at once is a paste too. A password doesn't show,
 as in every terminal. While the device of the command can't be reached, the
 terminal takes no keys and its caret is hollow.
 

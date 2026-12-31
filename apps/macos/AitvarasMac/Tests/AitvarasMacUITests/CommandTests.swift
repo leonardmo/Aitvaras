@@ -599,10 +599,16 @@ final class TerminalTests: XCTestCase {
         paste("ls\nrm -r x\r\nend")
         XCTAssertEqual(asked, [3])
         XCTAssertEqual(sent.count, 1)
+        // The same when another tool types it at once.
+        view.insertText("ls\nrm -r x\n", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(asked, [3, 2])
+        XCTAssertEqual(sent.count, 1)
+        view.insertText("pwd\r\n", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(sent.last, .paste(text: "pwd"))
         output.apply([.takesPaste(takesPaste: true)])
         paste("a\nb")
         XCTAssertEqual(sent.last, .paste(text: "a\nb"))
-        XCTAssertEqual(asked, [3])
+        XCTAssertEqual(asked, [3, 2])
     }
 
     // MARK: Following
