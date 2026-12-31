@@ -50,7 +50,8 @@ pub struct Timeouts {
     /// Answering `tools/list` (all pages).
     pub list: Duration,
     /// How long a failed start is remembered: listings in that time get
-    /// its error at once instead of starting the server again.
+    /// its error at once instead of starting the server again. A server that
+    /// ended by itself this soon after its start waits as long.
     pub retry: Duration,
 }
 
@@ -156,6 +157,7 @@ pub(crate) struct Upstream {
     /// again. Calls that run on it go on.
     outdated: AtomicBool,
     list_timeout: Duration,
+    started: Instant,
     service: RunningService<RoleClient, Client>,
     tools: RwLock<Vec<McpTool>>,
 }
@@ -506,6 +508,17 @@ impl Upstreams {
         {
             return Ok(upstream.clone());
         }
+        // One that crashes at every start would otherwise start again with
+        // each call, and with each list it announces.
+        if let Some(upstream) = state.upstream.as_ref()
+            && upstream.definition == record.definition
+            && upstream.secrets == environment.digest
+            && upstream.service.peer().is_transport_closed()
+            && !upstream.outdated.load(Ordering::Relaxed)
+            && upstream.started.elapsed() < self.timeouts.retry
+        {
+            return Err(UpstreamError::Closed);
+        }
         if let Some(failure) = &state.failure
             && failure.definition == record.definition
             && failure.secrets == environment.digest
@@ -729,6 +742,7 @@ async fn start(
         secrets: environment.digest,
         credentials: environment.credentials,
         list_timeout: timeouts.list,
+        started: Instant::now(),
         service,
         tools: RwLock::new(Vec::new()),
     })
@@ -917,8 +931,11 @@ mod tests {
         assert!(tokio::time::timeout(hour, &mut lost).await.is_err());
         ended.set(true);
         assert_eq!(lost.await, None);
-        // An answer counts, also when the connection ended behind it.
-        assert_eq!(answered(async { 1 }, || true).await, Some(1));
+        // An answer that arrived just before the end counts.
+        let (sender, answer) = tokio::sync::oneshot::channel();
+        let sender = std::cell::Cell::new(Some(sender));
+        let ends = || sender.take().is_some_and(|sender| sender.send(1).is_ok());
+        assert_eq!(answered(answer, ends).await, Some(Ok(1)));
     }
 
     #[test]

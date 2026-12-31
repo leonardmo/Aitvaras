@@ -4163,18 +4163,41 @@ async fn the_step_list_is_checked_and_leaves_no_trace() {
     assert!(!matches!(&answer, Some(Ok(result)) if result.is_error != Some(true)));
 }
 
-/// A server that ends by itself starts again with the next call.
+fn kill(pid: u32) {
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+    assert!(killed.unwrap().success());
+}
+
+/// One that crashes right after its start isn't started with every call.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_server_that_ended_by_itself_starts_again() {
+async fn a_server_that_ends_right_after_its_start_waits() {
     let s = setup().await;
     let agent = s.connect(Mode::Ask).await;
     let echo = async || call(&agent.client, "fake__echo", json!({"text": "hi"})).await;
     assert_eq!(text(&echo().await), "hi");
-    let first = pids(s.workdir.path())[0];
-    let killed = std::process::Command::new("kill")
-        .args(["-KILL", &first.to_string()])
-        .status();
-    assert!(killed.unwrap().success());
+    kill(pids(s.workdir.path())[0]);
+    // The first may still be answered; then its end is known.
+    while echo().await.is_error != Some(true) {}
+    for _ in 0..20 {
+        assert_eq!(echo().await.is_error, Some(true));
+    }
+    assert_eq!(pids(s.workdir.path()).len(), 1, "not started again");
+}
+
+/// A server that ends by itself starts again with the next call.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_ended_by_itself_starts_again() {
+    let timeouts = Timeouts {
+        retry: Duration::ZERO,
+        ..Timeouts::default()
+    };
+    let s = setup_full(&[], Vec::new(), timeouts).await;
+    let agent = s.connect(Mode::Ask).await;
+    let echo = async || call(&agent.client, "fake__echo", json!({"text": "hi"})).await;
+    assert_eq!(text(&echo().await), "hi");
+    kill(pids(s.workdir.path())[0]);
     // Until its end is noticed a call fails, and says so.
     let mut answer = echo().await;
     while answer.is_error == Some(true) && pids(s.workdir.path()).len() == 1 {
