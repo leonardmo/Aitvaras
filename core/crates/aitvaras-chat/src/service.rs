@@ -63,6 +63,7 @@ mod overlap;
 mod pulse;
 mod reconnect;
 mod restricted;
+mod setup;
 mod steer;
 pub use restricted::{SENSITIVE_TOOL, SensitiveQuestion};
 mod worktrees;
@@ -365,6 +366,10 @@ struct Session {
     /// Ends the wait for a model of the launch that runs now
     /// ([`ChatLaunch::stopped`]).
     launch_stopped: Mutex<CancellationToken>,
+    /// Ends the project's setup command, when it runs now.
+    setup_stopped: Mutex<CancellationToken>,
+    /// Held while it runs, so it runs once at a time.
+    setting_up: tokio::sync::Mutex<()>,
     /// Held while the agent starts, so one chat never starts two.
     launching: tokio::sync::Mutex<()>,
     /// Held from Send's status check until the turn is marked running, so
@@ -795,6 +800,7 @@ impl Session {
     fn cancel_turn(&self) -> u64 {
         let stopped = self.turn.fetch_add(1, Ordering::SeqCst) + 1;
         lock(&self.launch_stopped).cancel();
+        lock(&self.setup_stopped).cancel();
         stopped
     }
 }
@@ -1024,6 +1030,22 @@ impl ChatService {
     pub async fn folder_of(&self, chat: ChatId) -> Result<Option<PathBuf>, ChatError> {
         let record = self.record(chat).await?;
         Ok(self.chat_folder(record.id, record.project).await.ok())
+    }
+
+    /// [`Self::folder_of`] as part of a screen's read. It doesn't look
+    /// whether the folder is still there.
+    pub fn folder_in(
+        &self,
+        conn: &rusqlite::Connection,
+        chat: ChatId,
+        project: ProjectId,
+    ) -> Result<Option<PathBuf>, StoreError> {
+        if let Some(worktree) = aitvaras_store::worktrees::get(conn, chat)? {
+            return Ok(Some(worktree.path.into()));
+        }
+        let folder = chats::folder(conn, project)?.map(PathBuf::from);
+        Ok(folder
+            .or_else(|| (project == ProjectId::GENERAL).then(|| general_folder(&self.workspace))))
     }
 
     /// Tells the service about its device. Once; later calls are ignored.
@@ -2763,7 +2785,12 @@ impl ChatService {
     pub async fn shutdown(&self) {
         self.closing.cancel();
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).drain().map(|(_, s)| s).collect();
+        // A setup command has no other owner: it would outlive the app.
+        for session in &sessions {
+            session.cancel_turn();
+        }
         for session in sessions {
+            drop(session.setting_up.lock().await);
             lock(&session.hook_token).take();
             session.flag_reviews.close();
             session.naming_ended.cancel();
@@ -2793,6 +2820,24 @@ impl ChatService {
         mut turn_input: TurnInput,
         turn: u64,
     ) {
+        // Not under `launching`: it can take minutes, and a new mode or the
+        // archive waits for that lock.
+        if session.agent().is_none() {
+            let _setting_up = session.setting_up.lock().await;
+            // Quitting ends it too, also in a chat that `shutdown` didn't
+            // see yet.
+            let stopped = self.closing.child_token();
+            // Before the check: a Stop from here on finds it.
+            *lock(&session.setup_stopped) = stopped.clone();
+            let over = || !session.is_current(turn) || self.closing.is_cancelled();
+            if over() {
+                return;
+            }
+            self.set_up_worktree(&session, &record, stopped).await;
+            if over() {
+                return;
+            }
+        }
         let agent = {
             // A turn sent while an earlier (stopped) one still starts the
             // agent waits here and then uses that agent.
@@ -4884,6 +4929,8 @@ impl ChatService {
             flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
             naming: tokio::sync::Mutex::new(()),
             launch_stopped: Mutex::new(CancellationToken::new()),
+            setup_stopped: Mutex::new(CancellationToken::new()),
+            setting_up: tokio::sync::Mutex::new(()),
             naming_ended: CancellationToken::new(),
             title_offered: AtomicBool::new(false),
             own_wakeups: Mutex::new(HashSet::new()),

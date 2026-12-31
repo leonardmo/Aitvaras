@@ -323,6 +323,23 @@ final class AgentsAndProjectsTests: XCTestCase {
         own.close()
     }
 
+    func testAProjectsSetupCommandAndBuildCaches() async throws {
+        let id = try await session.core.createProject(name: "Garden").id
+        let own = ProjectSettings(project: id, core: session.core)
+        try await until("its row") { own.setup != nil }
+        XCTAssertEqual(own.setup?.valueJson, "\"\"", "shown while there is none")
+        guard case .text(let length)? = own.setup?.control else { return XCTFail("a line of text") }
+        XCTAssertEqual(length, 1000)
+        session.settings.set(SettingIds.projectSetup, SettingJSON.quoted("npm ci && make"), project: id)
+        try await until("the command") { own.setup.flatMap { SettingJSON.string($0.valueJson) } == "npm ci && make" }
+        own.close()
+
+        let bytes = try await session.core.projectCacheSize(projectId: id)
+        XCTAssertEqual(bytes, 0)
+        await session.clearCaches(of: id)
+        XCTAssertNil(session.lastError, "nothing to clear is fine")
+    }
+
     func testAFolderThatIsGoneCreatesNothingAndKeepsTheForm() async throws {
         session.startNewProject()
         let draft = try XCTUnwrap(session.projectDraft)

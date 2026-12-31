@@ -759,6 +759,21 @@ impl AitvarasCore {
             .await
     }
 
+    /// How much room the packages take that agents' builds downloaded in
+    /// this project, on this device, in bytes.
+    pub async fn project_cache_size(&self, project_id: String) -> Result<u64, CoreError> {
+        let core = Arc::clone(&self.core);
+        self.run(async move { core.project_cache_size(&project_id).await })
+            .await
+    }
+
+    /// Deletes them. Refused while an agent works in the project.
+    pub async fn clear_project_caches(&self, project_id: String) -> Result<(), CoreError> {
+        let core = Arc::clone(&self.core);
+        self.run(async move { core.clear_project_caches(&project_id).await })
+            .await
+    }
+
     pub async fn unowned_worktrees(&self, project_id: String) -> Result<Vec<String>, CoreError> {
         let core = self.core.clone();
         self.run(async move { core.unowned_worktrees(&project_id).await })

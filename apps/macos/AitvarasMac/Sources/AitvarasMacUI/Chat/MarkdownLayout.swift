@@ -156,8 +156,8 @@ enum MarkdownLayouts {
             case .remote(let url):
                 // A badge goes where its link goes, not to the picture.
                 .text(imageNote(alt: alt, detail: link ?? url, link: link ?? url))
-            case .unavailable(let reference):
-                .text(imageNote(alt: alt, detail: "\(reference) isn't in this chat's folder or can't be read", link: nil))
+            case .unavailable(let reference, let note):
+                .text(imageNote(alt: alt, detail: "\(reference) \(note)", link: nil))
             }
         case .rule:
             .rule

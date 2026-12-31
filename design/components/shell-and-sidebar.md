@@ -69,7 +69,9 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
    put in order come after the others, by name. The order is the same on every
    device and in every list of projects.
 4. **Bottom icon row:** Memory, Activity, spacer, appearance (sun/moon), New
-   project, Settings. Plain icon buttons with tooltips. Every icon button in the sidebar, the
+   project, Settings. Settings is a cogwheel (`gear` in `design/glyphs.json`)
+   here, in the folded sidebar, in a project's menu and in a new chat's header,
+   on every platform. Plain icon buttons with tooltips. Every icon button in the sidebar, the
    header's two included, is `control.heightMd` with the same glyph size. Memory, Activity and
    Settings are toggles: the open one, pressed again, leads back to the chat
    that was open last (a new chat when there is none). The row stays where it
@@ -147,6 +149,15 @@ title there as a link, "in Fix flaky sync test". A chat with its own
 worktree shows its branch as a neutral chip. **Outside the sandbox** is a chip
 in the risk color, shown as long as it applies. A chat of a git project has the
 Chat / Changes switch at the right (`changes-and-worktrees.md`).
+
+**A click on the title renames the chat.** Under the pointer the title gets the
+hover fill of a plain button and the tooltip "Rename". The click turns it into the
+text field of the sidebar ("Inline editing"), with the whole name selected: Return
+keeps the text, Escape drops it, and so does a click elsewhere. An empty name or
+the same one changes nothing. It is the menu's Rename: the agent doesn't name the
+chat any more. A copy, and a chat that moves, can't be renamed. Screen readers
+hear a heading that is a button, with "Rename" as its hint. On the phone:
+`android.md`, "Chat".
 
 **Local models only** is a neutral chip with a lock, the same words and glyph as
 the tag of a sensitive memory, shown while a chat is restricted

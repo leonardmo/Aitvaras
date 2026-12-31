@@ -362,6 +362,9 @@ pub struct FakeLauncher {
     pub modes: Mutex<Vec<aitvaras_chat::LaunchMode>>,
     /// The hosts of its project each chat started with (D31).
     pub hosts: Mutex<Vec<Vec<String>>>,
+    /// The folder, hosts and command of each project setup, which runs
+    /// without a sandbox here.
+    pub setups: Mutex<Vec<(std::path::PathBuf, Vec<String>, String)>>,
     /// The folder each agent started in.
     pub cwds: Mutex<Vec<std::path::PathBuf>>,
     /// What the reviewer answers. Every review run is a fresh fake agent
@@ -467,6 +470,28 @@ impl Launcher for FakeLauncher {
             return models.counts_as_local(model).await;
         }
         Some(backend.kind == AgentKind::Pi && self.counts_local.load(Ordering::SeqCst))
+    }
+
+    async fn setup(
+        &self,
+        cwd: &Path,
+        _project: aitvaras_model::ProjectId,
+        hosts: &[String],
+        command: &str,
+    ) -> Result<aitvaras_agents::ProcessSpec, LaunchError> {
+        self.setups
+            .lock()
+            .unwrap()
+            .push((cwd.into(), hosts.to_vec(), command.into()));
+        Ok(aitvaras_agents::ProcessSpec {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), command.into()],
+            cwd: cwd.into(),
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            sandbox: None,
+            pi: None,
+            model: None,
+        })
     }
 
     async fn launch_chat(

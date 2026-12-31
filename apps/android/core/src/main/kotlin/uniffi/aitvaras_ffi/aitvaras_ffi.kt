@@ -1165,6 +1165,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_activity(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_project_caches(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_close_pairing(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_commit_changes(
@@ -1266,6 +1268,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_paste_login_code(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_preview_move(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_project_cache_size(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_pull_mirrors(
     ): Int
@@ -1728,6 +1732,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_clear_activity(`ptr`: Long,`days`: Int,`listener`: Long,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_clear_project_caches(`ptr`: Long,`projectId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_close_pairing(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_commit_changes(`ptr`: Long,`chatId`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,`paths`: RustBuffer.ByValue,
@@ -1829,6 +1835,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_paste_login_code(`ptr`: Long,`login`: RustBuffer.ByValue,`code`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_preview_move(`ptr`: Long,`chatId`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_project_cache_size(`ptr`: Long,`projectId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_pull_mirrors(`ptr`: Long,
     ): Long
@@ -2459,6 +2467,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_activity() and 0xFFFF) != 10686) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_project_caches() and 0xFFFF) != 23767) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_close_pairing() and 0xFFFF) != 52300) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2610,6 +2621,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_preview_move() and 0xFFFF) != 16091) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_project_cache_size() and 0xFFFF) != 56207) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_pull_mirrors() and 0xFFFF) != 51557) {
@@ -4105,6 +4119,11 @@ public interface AitvarasCoreInterface {
     suspend fun `clearActivity`(`days`: kotlin.UInt, `listener`: ActivityClearListener): kotlin.ULong?
     
     /**
+     * Deletes them. Refused while an agent works in the project.
+     */
+    suspend fun `clearProjectCaches`(`projectId`: kotlin.String)
+    
+    /**
      * The link this device shows stops working.
      */
     fun `closePairing`()
@@ -4352,6 +4371,12 @@ public interface AitvarasCoreInterface {
      * What moving a chat of this device to `device` would do.
      */
     suspend fun `previewMove`(`chatId`: kotlin.String, `device`: kotlin.String, `folder`: kotlin.String?): MovePreview
+    
+    /**
+     * How much room the packages take that agents' builds downloaded in
+     * this project, on this device, in bytes.
+     */
+    suspend fun `projectCacheSize`(`projectId`: kotlin.String): kotlin.ULong
     
     /**
      * Pulls mirrors from paired devices now.
@@ -5538,6 +5563,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterOptionalULong.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Deletes them. Refused while an agent works in the project.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `clearProjectCaches`(`projectId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_clear_project_caches(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`projectId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -6807,6 +6858,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeMovePreview.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * How much room the packages take that agents' builds downloaded in
+     * this project, on this device, in bytes.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `projectCacheSize`(`projectId`: kotlin.String) : kotlin.ULong {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_project_cache_size(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`projectId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_u64(future) },
+        // lift function
+        { FfiConverterULong.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )

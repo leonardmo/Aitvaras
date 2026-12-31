@@ -365,6 +365,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "aitvaras-typical-work"
+version = "0.1.0"
+dependencies = [
+ "aitvaras-agents",
+ "aitvaras-chat",
+ "aitvaras-model",
+ "aitvaras-sandbox",
+ "aitvaras-store",
+ "aitvaras-tools",
+ "aitvaras-viewmodels",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "aitvaras-viewmodels"
 version = "0.1.0"
 dependencies = [

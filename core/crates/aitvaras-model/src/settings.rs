@@ -51,6 +51,12 @@ pub enum ValueType {
     Text {
         max: usize,
     },
+    /// One line for the shell, at most `max` characters, as the user reads
+    /// it: no control characters and none that hide or reorder text. Empty
+    /// for none.
+    Command {
+        max: usize,
+    },
     /// Two colors as `RRGGBB`.
     ColorPair,
     /// This device's own addresses, as IP strings; empty for all of them.
@@ -210,6 +216,7 @@ pub mod id {
     pub const PROJECT_MODEL: &str = "project.chats.model";
     pub const PROJECT_EFFORT: &str = "project.chats.effort";
     pub const PROJECT_MODE: &str = "project.chats.mode";
+    pub const PROJECT_SETUP: &str = "project.setup.command";
     pub const ACTIVITY_CLEAR: &str = "device.activity.clear";
     pub const NAME: &str = "device.name";
     pub const UPDATES_CHECK: &str = "device.updates.check";
@@ -266,6 +273,10 @@ const NEW_CHATS: Place = Place {
 const PROJECT_NEW_CHATS: Place = Place {
     page: Page::Project,
     group: "New chats",
+};
+const PROJECT_BUILDS: Place = Place {
+    page: Page::Project,
+    group: "Builds",
 };
 const NAMED: Place = Place {
     page: Page::Device,
@@ -412,6 +423,21 @@ pub const REGISTRY: &[SettingDef] = &[
     project(MODEL, id::PROJECT_MODEL, id::CHATS_MODEL),
     project(EFFORT, id::PROJECT_EFFORT, id::CHATS_EFFORT),
     project(MODE, id::PROJECT_MODE, id::CHATS_MODE),
+    SettingDef {
+        id: id::PROJECT_SETUP,
+        name: "Setup command",
+        hint: "Runs once in each new worktree, inside the sandbox, before the agent starts.",
+        search: &["install", "dependencies", "build", "worktree", "prepare"],
+        value: ValueType::Command { max: 1000 },
+        default: DefaultValue::Text(""),
+        place: PROJECT_BUILDS,
+        kind: SettingKind::Project,
+        class: SettingClass::Sensitive,
+        warning: Some(
+            "It runs by itself in every new worktree of this project, inside the sandbox.",
+        ),
+        ..BASE
+    },
     SettingDef {
         id: id::NAME,
         name: "Name",
@@ -602,6 +628,13 @@ impl SettingDef {
                 text.chars().count() <= max
                     && !text.chars().any(char::is_control)
                     && !text.starts_with('-')
+            }
+            (ValueType::Command { max }, Value::String(text)) => {
+                text.chars().count() <= max
+                    && !text.chars().any(|c| {
+                        // No emoji needs its U+FE0F in a command.
+                        c.is_control() || crate::hides(c) || c == '\u{fe0f}'
+                    })
             }
             (ValueType::ColorPair, Value::Array(colors)) => {
                 colors.len() == 2

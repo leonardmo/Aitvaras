@@ -287,7 +287,7 @@ fn images_alone_become_blocks_and_remote_ones_are_not_fetched() {
         "![chart](out/chart.png)\n\n![logo](https://example.org/a.png)\n\ntext ![inline](https://example.org/b.png) here",
     );
     assert!(
-        matches!(&blocks[0].kind, MdBlockKind::Image { alt, source: ImageSource::Unavailable { reference }, .. }
+        matches!(&blocks[0].kind, MdBlockKind::Image { alt, source: ImageSource::Unavailable { reference, .. }, .. }
         if alt == "chart" && reference == "out/chart.png")
     );
     assert!(
@@ -429,10 +429,16 @@ fn local_images_resolve_only_inside_the_chat_folder() {
         "{:?}",
         sources[0]
     );
-    for (index, source) in sources.iter().enumerate().skip(1) {
+    for (index, why) in [
+        (1, "is outside this chat's folder, so it isn't shown"),
+        (2, "isn't a picture that can be shown"),
+        (3, "isn't in this chat's folder"),
+        (4, "is outside this chat's folder, so it isn't shown"),
+    ] {
         assert!(
-            matches!(source, ImageSource::Unavailable { .. }),
-            "{index}: {source:?}"
+            matches!(sources[index], ImageSource::Unavailable { note, .. } if note == why),
+            "{index}: {:?}",
+            sources[index]
         );
     }
     // Without a folder nothing is read.
@@ -469,9 +475,9 @@ fn a_picture_with_too_many_pixels_is_not_shown() {
         matches!(
             &blocks[0].kind,
             MdBlockKind::Image {
-                source: ImageSource::Unavailable { .. },
+                source: ImageSource::Unavailable { note, .. },
                 ..
-            }
+            } if note == "is too large to show"
         ),
         "{:?}",
         blocks[0]
@@ -520,7 +526,7 @@ fn an_image_inside_an_image_keeps_all_its_text() {
         panic!("{blocks:#?}")
     };
     assert_eq!(alt, "a b d");
-    assert!(matches!(source, ImageSource::Unavailable { reference } if reference == "e.png"));
+    assert!(matches!(source, ImageSource::Unavailable { reference, .. } if reference == "e.png"));
 }
 
 proptest! {

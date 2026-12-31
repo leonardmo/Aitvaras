@@ -99,7 +99,8 @@ fn search_matches_word_starts_in_any_order() {
 fn project_settings_replace_an_all_devices_one_of_the_same_type() {
     for def in REGISTRY
         .iter()
-        .filter(|def| def.kind == SettingKind::Project)
+        // The setup command has nothing to replace: it is each project's own.
+        .filter(|def| def.kind == SettingKind::Project && def.id != id::PROJECT_SETUP)
     {
         let replaced = find(def.replaces.expect("a project setting replaces one")).unwrap();
         assert_eq!(replaced.kind, SettingKind::AllDevices, "{}", def.id);

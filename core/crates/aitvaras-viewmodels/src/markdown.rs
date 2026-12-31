@@ -74,7 +74,7 @@ impl Markdown {
 
     /// Parsed without a folder: no span names a file.
     pub fn parse(text: &str) -> Self {
-        Self::parse_in(text, None)
+        Self::parse_at(text, &Places::default())
     }
 
     /// The text as it is, when it can't be parsed.
@@ -98,9 +98,14 @@ impl Markdown {
     /// Parsed, with pictures and files resolved against the chat's
     /// `folder` ([`resolve_images`]).
     pub fn parse_in(text: &str, folder: Option<&Path>) -> Self {
+        Self::parse_at(text, &Places::new(folder.map(Path::to_owned)))
+    }
+
+    /// Parsed, with pictures and files looked for in `places`.
+    pub(crate) fn parse_at(text: &str, places: &Places) -> Self {
         let blocks = aitvaras_contain::caught_now(|| {
             let mut blocks = parse_with(text, &Definitions::new()).0;
-            resolve_images(&mut blocks, folder);
+            places.resolve(&mut blocks);
             blocks
         });
         match blocks {
@@ -210,8 +215,13 @@ pub enum ImageSource {
     },
     /// On the web: never fetched by itself, shown as a link.
     Remote { url: String },
-    /// Missing, outside the chat's folder, or not a picture.
-    Unavailable { reference: String },
+    /// Not shown. `note` says why and reads on from the reference: "a.png
+    /// isn't in this chat's folder".
+    Unavailable {
+        reference: String,
+        #[serde(default)]
+        note: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -743,7 +753,10 @@ impl Builder {
                 let source = if is_remote(&url) {
                     ImageSource::Remote { url }
                 } else {
-                    ImageSource::Unavailable { reference: url }
+                    ImageSource::Unavailable {
+                        reference: url,
+                        note: MISSING.into(),
+                    }
                 };
                 self.push(MdBlockKind::Image { alt, source, link });
             }
@@ -871,47 +884,148 @@ const MAX_IMAGE_FILE: u64 = 64 * 1024 * 1024;
 /// A small file can claim far more and decode to gigabytes.
 pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
 
-/// Turns references to local pictures into files with their size, when
-/// they are inside `folder` (the chat's folder). Anything else stays
-/// unavailable: an answer can't make the app read a file outside the chat.
-///
-/// Spans get the same treatment: a link's local target, or a code span
-/// whose text is a path, becomes the file it names inside `folder`, and
-/// anything else names no file.
-pub fn resolve_images(blocks: &mut [MdBlock], folder: Option<&Path>) {
-    let folder = folder.and_then(|folder| folder.canonicalize().ok());
-    for block in blocks {
-        match &mut block.kind {
-            MdBlockKind::Image { source, .. } => {
-                if let ImageSource::Unavailable { reference } = source
-                    && let Some(resolved) = folder
-                        .as_deref()
-                        .and_then(|folder| resolve_image(reference, folder))
-                {
-                    *source = resolved;
-                }
-            }
-            MdBlockKind::Paragraph { spans } | MdBlockKind::Heading { spans, .. } => {
-                resolve_spans(spans, folder.as_deref());
-            }
-            MdBlockKind::Table { header, rows, .. } => {
-                for cell in header.iter_mut().chain(rows.iter_mut().flatten()) {
-                    resolve_spans(cell, folder.as_deref());
-                }
-            }
-            _ => {}
+const MISSING: &str = "isn't in this chat's folder";
+const OUTSIDE: &str = "is outside this chat's folder, so it isn't shown";
+const NO_PICTURE: &str = "isn't a picture that can be shown";
+const TOO_LARGE: &str = "is too large to show";
+const NO_FOLDER: &str = "can't be shown, since this chat's folder isn't there";
+const ELSEWHERE: &str = "is on the device that runs this chat";
+
+/// Where an answer's pictures and files are looked for: in the chat's folder,
+/// then in those the agent worked in. Whatever a reference says, only what is
+/// really inside the chat's folder (after symlinks) is ever named.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Places {
+    folder: Option<PathBuf>,
+    /// `folder` without symlinks, if it is there.
+    root: Option<PathBuf>,
+    /// Relative ones count from `root`.
+    worked: Vec<String>,
+    /// The app that shows this is on another device than the files.
+    elsewhere: bool,
+}
+
+impl Places {
+    pub(crate) fn new(folder: Option<PathBuf>) -> Self {
+        Places {
+            root: folder
+                .as_deref()
+                .and_then(|folder| folder.canonicalize().ok()),
+            folder,
+            ..Places::default()
         }
+    }
+
+    /// For an app on another device, which can open none of the files.
+    pub(crate) fn elsewhere(self) -> Self {
+        Places {
+            elsewhere: true,
+            ..self
+        }
+    }
+
+    /// Also looks in these folders, in this order.
+    pub(crate) fn and_worked_in(&self, worked: Vec<String>) -> Self {
+        Places {
+            worked,
+            ..self.clone()
+        }
+    }
+
+    /// Whether a file that is missing now may still be found.
+    pub(crate) fn can_change(&self) -> bool {
+        self.folder.is_some()
+    }
+
+    /// Turns references to local pictures into files with their size.
+    /// Anything else stays unavailable and says why: an answer can't make the
+    /// app read a file outside the chat.
+    ///
+    /// Spans get the same treatment: a link's local target, or a code span
+    /// whose text is a path, becomes the file it names, and anything else
+    /// names no file.
+    pub(crate) fn resolve(&self, blocks: &mut [MdBlock]) {
+        for block in blocks {
+            match &mut block.kind {
+                MdBlockKind::Image { source, .. } => {
+                    if let ImageSource::Unavailable { reference, note } = source {
+                        match self.picture(reference) {
+                            Ok(_) if self.elsewhere => *note = ELSEWHERE.into(),
+                            Ok(found) => *source = found,
+                            Err(why) => *note = why.into(),
+                        }
+                    }
+                }
+                MdBlockKind::Paragraph { spans } | MdBlockKind::Heading { spans, .. } => {
+                    resolve_spans(spans, self);
+                }
+                MdBlockKind::Table { header, rows, .. } => {
+                    for cell in header.iter_mut().chain(rows.iter_mut().flatten()) {
+                        resolve_spans(cell, self);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The chat's folder, then where the agent worked.
+    fn bases<'a>(&'a self, root: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
+        std::iter::once(root.to_owned()).chain(self.worked.iter().map(|at| root.join(at)))
+    }
+
+    fn picture(&self, reference: &str) -> Result<ImageSource, &'static str> {
+        let Some(root) = self.root.as_deref() else {
+            return Err(match (&self.folder, self.elsewhere) {
+                (Some(_), _) => NO_FOLDER,
+                (None, true) => ELSEWHERE,
+                (None, false) => MISSING,
+            });
+        };
+        let reference = reference.strip_prefix("file://").unwrap_or(reference);
+        let decoded = percent_decode(reference);
+        // As written first: a file's name may hold a `%`.
+        let spellings =
+            std::iter::once(reference).chain((decoded != reference).then_some(decoded.as_str()));
+        let mut why = MISSING;
+        for base in self.bases(root) {
+            for path in spellings.clone() {
+                match picture_at(&base.join(path), root) {
+                    Ok(found) => return Ok(found),
+                    // The first that says more than "missing".
+                    Err(other) if why == MISSING => why = other,
+                    Err(_) => {}
+                }
+            }
+        }
+        Err(why)
+    }
+
+    fn file(&self, reference: &str) -> Option<String> {
+        let root = self.root.as_deref().filter(|_| !self.elsewhere)?;
+        self.bases(root)
+            .find_map(|base| resolve_from(reference, &base, root))
     }
 }
 
-fn resolve_spans(spans: &mut [MdSpan], folder: Option<&Path>) {
+/// Whether a picture that isn't shown may turn up in the chat's folder.
+pub(crate) fn may_turn_up(source: &ImageSource) -> bool {
+    matches!(source, ImageSource::Unavailable { note, .. } if note != ELSEWHERE)
+}
+
+/// [`Places::resolve`] in one folder.
+pub fn resolve_images(blocks: &mut [MdBlock], folder: Option<&Path>) {
+    Places::new(folder.map(Path::to_owned)).resolve(blocks);
+}
+
+fn resolve_spans(spans: &mut [MdSpan], places: &Places) {
     for span in spans {
         let named = match (span.file.take(), span.kind) {
             (Some(target), _) => Some(target),
             (None, SpanKind::Code) if looks_like_path(&span.text) => Some(span.text.clone()),
             _ => None,
         };
-        span.file = named.and_then(|named| folder.and_then(|folder| resolve_file(&named, folder)));
+        span.file = named.and_then(|named| places.file(&named));
     }
 }
 
@@ -931,14 +1045,20 @@ fn looks_like_path(text: &str) -> bool {
 /// that isn't a file as written may end in `:line` or `:line:column`, as
 /// agents cite code.
 pub(crate) fn resolve_file(reference: &str, folder: &Path) -> Option<String> {
+    resolve_from(reference, folder, folder)
+}
+
+/// [`resolve_file`] for a reference that counts from `base`. The file must be
+/// inside `root` all the same.
+fn resolve_from(reference: &str, base: &Path, root: &Path) -> Option<String> {
     let reference = reference.trim();
     let reference = reference.strip_prefix("file://").unwrap_or(reference);
     let find = |path: &str| -> Option<String> {
         if path.is_empty() {
             return None;
         }
-        let file = folder.join(path).canonicalize().ok()?;
-        (file.starts_with(folder) && file.is_file()).then(|| file.to_string_lossy().into_owned())
+        let file = base.join(path).canonicalize().ok()?;
+        (file.starts_with(root) && file.is_file()).then(|| file.to_string_lossy().into_owned())
     };
     let cited = |path: &str| -> Option<String> {
         if let Some(file) = find(path) {
@@ -964,36 +1084,32 @@ pub(crate) fn resolve_file(reference: &str, folder: &Path) -> Option<String> {
         .or_else(|| (target != decoded).then(|| cited(&target)).flatten())
 }
 
-fn resolve_image(reference: &str, folder: &Path) -> Option<ImageSource> {
-    let reference = reference.strip_prefix("file://").unwrap_or(reference);
-    let decoded = percent_decode(reference);
-    let candidate = PathBuf::from(&decoded);
-    let path = if candidate.is_absolute() {
-        candidate
-    } else {
-        folder.join(candidate)
+/// The picture at `path`, if it is inside `root`, or why it isn't shown.
+fn picture_at(path: &Path, root: &Path) -> Result<ImageSource, &'static str> {
+    let path = path.canonicalize().map_err(|_| MISSING)?;
+    if !path.starts_with(root) {
+        return Err(OUTSIDE);
+    }
+    let metadata = std::fs::metadata(&path).map_err(|_| MISSING)?;
+    if !metadata.is_file() {
+        return Err(NO_PICTURE);
+    }
+    if metadata.len() > MAX_IMAGE_FILE {
+        return Err(TOO_LARGE);
+    }
+    let size = imagesize::size(&path).map_err(|_| NO_PICTURE)?;
+    let (Ok(width), Ok(height)) = (u32::try_from(size.width), u32::try_from(size.height)) else {
+        return Err(TOO_LARGE);
     };
-    let path = path.canonicalize().ok()?;
-    let folder = folder.canonicalize().ok()?;
-    if !path.starts_with(&folder) {
-        return None;
+    match u64::from(width) * u64::from(height) {
+        0 => Err(NO_PICTURE),
+        pixels if pixels > MAX_IMAGE_PIXELS => Err(TOO_LARGE),
+        _ => Ok(ImageSource::File {
+            path: path.to_string_lossy().into_owned(),
+            width,
+            height,
+        }),
     }
-    let metadata = std::fs::metadata(&path).ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_IMAGE_FILE {
-        return None;
-    }
-    let size = imagesize::size(&path).ok()?;
-    let pixels = u64::try_from(size.width)
-        .ok()?
-        .checked_mul(u64::try_from(size.height).ok()?)?;
-    if pixels == 0 || pixels > MAX_IMAGE_PIXELS {
-        return None;
-    }
-    Some(ImageSource::File {
-        path: path.to_string_lossy().into_owned(),
-        width: u32::try_from(size.width).ok()?,
-        height: u32::try_from(size.height).ok()?,
-    })
 }
 
 /// `%20` and friends in a Markdown link target, as UTF-8.
@@ -1016,4 +1132,41 @@ fn percent_decode(text: &str) -> String {
         index += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod places_tests {
+    use super::*;
+
+    /// Where the agent worked adds places to look in, and no way out of the
+    /// chat's folder: not for a picture, a link or a code span.
+    #[test]
+    fn a_folder_worked_in_never_leads_outside() {
+        let root = tempfile::tempdir().unwrap();
+        for dir in ["chat/site", "chat-old", "other"] {
+            std::fs::create_dir_all(root.path().join(dir)).unwrap();
+        }
+        for file in ["secret.txt", "other/secret.txt", "chat-old/secret.txt"] {
+            std::fs::write(root.path().join(file), "x").unwrap();
+        }
+        std::fs::write(root.path().join("chat/site/in.txt"), "x").unwrap();
+        let folder = root.path().join("chat");
+        let absolute = root.path().join("other").to_string_lossy().into_owned();
+        let named = |worked: &str, text: &str| {
+            let places = Places::new(Some(folder.clone())).and_worked_in(vec![worked.into()]);
+            let blocks = Markdown::parse_at(text, &places).blocks;
+            let MdBlockKind::Paragraph { spans } = &blocks[0].kind else {
+                panic!("a paragraph");
+            };
+            spans[0].file.clone()
+        };
+        assert!(named("site", "`in.txt`").is_some());
+        for worked in ["..", "../chat-old", "../other", absolute.as_str(), "/"] {
+            for text in ["`secret.txt`", "[s](secret.txt)", "[s](%2e/secret.txt)"] {
+                assert_eq!(named(worked, text), None, "{worked} {text}");
+            }
+        }
+        assert_eq!(named("site", "[s](%2e%2e/%2e%2e/secret.txt)"), None);
+    }
 }

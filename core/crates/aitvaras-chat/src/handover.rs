@@ -14,6 +14,7 @@ use aitvaras_agents::transcript::{Marker, Row, ToolState};
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::{edited_paths, is_command, summarize};
+use crate::plain::SETUP_TOOL;
 
 /// The handover's cap in tokens, whatever the window.
 pub const MAX_TOKENS: u64 = 50_000;
@@ -347,7 +348,11 @@ pub fn transcript_markdown(
                     _ => "",
                 };
                 let _ = writeln!(text, "### {}{outcome}\n", summarize(name, input));
-                if !output.trim().is_empty() {
+                // No agent ran the setup command: what it printed is the
+                // user's to pass on.
+                if name == SETUP_TOOL {
+                    let _ = writeln!(text, "The user sees its output, you don't.\n");
+                } else if !output.trim().is_empty() {
                     let fence = fence_for(output);
                     let _ = writeln!(text, "{fence}\n{}\n{fence}\n", output.trim_end());
                 }
@@ -561,6 +566,19 @@ mod tests {
             },
             tool("Bash", json!({"command": "ls"}), ToolState::Succeeded),
         ];
+        // The project's setup command isn't an agent's: what it printed goes
+        // to no provider.
+        let setup = [tool(
+            SETUP_TOOL,
+            json!({"command": "npm ci"}),
+            ToolState::Failed,
+        )];
+        let shown = transcript_markdown("T", &setup, |_| String::new());
+        assert!(shown.contains("npm ci (failed)"), "{shown}");
+        assert!(!shown.contains("lots of output"), "{shown}");
+        let missed = full("h", &Missed::read(&setup));
+        assert!(missed.contains("npm ci") && !missed.contains("lots of output"));
+
         let text = transcript_markdown("T", &rows, |a| format!("/x/{}", a.name));
         assert!(text.contains("Attached: /x/a.png"));
         assert!(text.contains("lots of output"));
