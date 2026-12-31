@@ -21813,6 +21813,28 @@ sealed class ImageSource {
     }
     
     /**
+     * The same on the device that runs the chat. `open_picture` brings it
+     * here, which the app does by itself when it is `small` and the
+     * connection isn't metered.
+     */
+    data class Elsewhere(
+        val `reference`: kotlin.String, 
+        val `width`: kotlin.UInt, 
+        val `height`: kotlin.UInt, 
+        val `bytes`: kotlin.ULong, 
+        /**
+         * Another one after the file changed.
+         */
+        val `version`: kotlin.String, 
+        val `small`: kotlin.Boolean) : ImageSource()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * On the web: never fetched by itself, shown as a link.
      */
     data class Remote(
@@ -21859,10 +21881,18 @@ public object FfiConverterTypeImageSource : FfiConverterRustBuffer<ImageSource>{
                 FfiConverterUInt.read(buf),
                 FfiConverterUInt.read(buf),
                 )
-            2 -> ImageSource.Remote(
+            2 -> ImageSource.Elsewhere(
+                FfiConverterString.read(buf),
+                FfiConverterUInt.read(buf),
+                FfiConverterUInt.read(buf),
+                FfiConverterULong.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
+            3 -> ImageSource.Remote(
                 FfiConverterString.read(buf),
                 )
-            3 -> ImageSource.Unavailable(
+            4 -> ImageSource.Unavailable(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
@@ -21878,6 +21908,18 @@ public object FfiConverterTypeImageSource : FfiConverterRustBuffer<ImageSource>{
                 + FfiConverterString.allocationSize(value.`path`)
                 + FfiConverterUInt.allocationSize(value.`width`)
                 + FfiConverterUInt.allocationSize(value.`height`)
+            )
+        }
+        is ImageSource.Elsewhere -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`reference`)
+                + FfiConverterUInt.allocationSize(value.`width`)
+                + FfiConverterUInt.allocationSize(value.`height`)
+                + FfiConverterULong.allocationSize(value.`bytes`)
+                + FfiConverterString.allocationSize(value.`version`)
+                + FfiConverterBoolean.allocationSize(value.`small`)
             )
         }
         is ImageSource.Remote -> {
@@ -21906,13 +21948,23 @@ public object FfiConverterTypeImageSource : FfiConverterRustBuffer<ImageSource>{
                 FfiConverterUInt.write(value.`height`, buf)
                 Unit
             }
-            is ImageSource.Remote -> {
+            is ImageSource.Elsewhere -> {
                 buf.putInt(2)
+                FfiConverterString.write(value.`reference`, buf)
+                FfiConverterUInt.write(value.`width`, buf)
+                FfiConverterUInt.write(value.`height`, buf)
+                FfiConverterULong.write(value.`bytes`, buf)
+                FfiConverterString.write(value.`version`, buf)
+                FfiConverterBoolean.write(value.`small`, buf)
+                Unit
+            }
+            is ImageSource.Remote -> {
+                buf.putInt(3)
                 FfiConverterString.write(value.`url`, buf)
                 Unit
             }
             is ImageSource.Unavailable -> {
-                buf.putInt(3)
+                buf.putInt(4)
                 FfiConverterString.write(value.`reference`, buf)
                 FfiConverterString.write(value.`note`, buf)
                 Unit

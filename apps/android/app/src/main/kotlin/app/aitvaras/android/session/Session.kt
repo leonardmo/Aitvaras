@@ -698,6 +698,9 @@ class PairedDevice(
 
     /** What the user runs there from its chats (D43). */
     val commands = Commands(core, main, row.name) { report(it) }
+
+    /** The pictures of its chats that are on this phone. */
+    val pictures = Pictures(main)
     val chats = KeyedList<ChatSummary>()
     val approvals = KeyedList<ApprovalCardView>()
     val settings = KeyedList<SettingRow>()

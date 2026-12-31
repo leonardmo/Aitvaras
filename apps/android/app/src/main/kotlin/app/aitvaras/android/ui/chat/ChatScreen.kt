@@ -1,20 +1,5 @@
 package app.aitvaras.android.ui.chat
 
-import uniffi.aitvaras_viewmodels.DeviceLink
-import app.aitvaras.android.ui.runningFlow
-import androidx.compose.foundation.layout.height
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import kotlinx.coroutines.delay
-import app.aitvaras.android.session.PairedDevice
-import androidx.compose.foundation.layout.offset
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import app.aitvaras.android.session.Placed
-import app.aitvaras.android.session.cardCount
-import app.aitvaras.android.ui.LineButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -26,7 +11,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -52,14 +40,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
@@ -67,17 +60,23 @@ import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.OpenChat
+import app.aitvaras.android.session.PairedDevice
+import app.aitvaras.android.session.PictureKey
+import app.aitvaras.android.session.PictureOffer
 import app.aitvaras.android.session.Place
+import app.aitvaras.android.session.Placed
 import app.aitvaras.android.session.RunOffer
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SuggestedCommand
-import app.aitvaras.android.session.explain
 import app.aitvaras.android.session.Transcript
+import app.aitvaras.android.session.cardCount
+import app.aitvaras.android.session.explain
 import app.aitvaras.android.ui.ChatGlyph
 import app.aitvaras.android.ui.Chip
 import app.aitvaras.android.ui.Dock
 import app.aitvaras.android.ui.DockRoom
 import app.aitvaras.android.ui.GlassAction
+import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.LocalDock
 import app.aitvaras.android.ui.Surfaces
 import app.aitvaras.android.ui.Symbol
@@ -91,15 +90,20 @@ import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.fadedEnd
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.memory.MemorySheet
+import app.aitvaras.android.ui.projects.FileWords
+import app.aitvaras.android.ui.runningFlow
 import app.aitvaras.android.ui.surface
 import app.aitvaras.android.ui.systemTop
 import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
+import kotlinx.coroutines.delay
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.ExplainTarget
+import uniffi.aitvaras_viewmodels.ImageSource
 import uniffi.aitvaras_viewmodels.MemoryRow
 import uniffi.aitvaras_viewmodels.MemoryUndoView
 import uniffi.aitvaras_viewmodels.QuestionAnswer
@@ -466,6 +470,15 @@ internal class Actions(private val session: Session, private val chat: String, p
     override fun explainRow(seq: ULong) = session.explain(device, chat, ExplainTarget.Row(chat, seq))
 
     override fun offer(seq: ULong, command: String) = device?.let { RunOffer(it.commands, SuggestedCommand(chat, seq, command)) }
+
+    override fun picture(seq: ULong, source: ImageSource.Elsewhere) = device?.let { on ->
+        val name = source.reference.substringAfterLast('/')
+        PictureOffer(
+            on.pictures, PictureKey(chat, seq, source), { on.core.openPicture(chat, seq, source.reference, source.version) },
+        ) { path ->
+            session.act { if (!session.files.open(path, name, FileWords.type(name))) session.lastError = "No app on this phone opens $name." }
+        }
+    }
 
     override fun openFile(seq: ULong, file: AttachmentView) = ask {
         val path = it.openAttachment(chat, seq, file.id)

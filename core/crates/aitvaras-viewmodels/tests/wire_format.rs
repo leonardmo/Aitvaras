@@ -402,6 +402,13 @@ fn remote_messages_as_json() {
             action: Action::LiftRestriction { chat: "c".into() },
         },
         AppMessage::Action {
+            action: Action::OpenPicture {
+                chat: "c".into(),
+                seq: 3,
+                reference: "out/a.png".into(),
+            },
+        },
+        AppMessage::Action {
             action: Action::StartChatInMode {
                 project: "p".into(),
                 agent: ChatAgent::Codex,

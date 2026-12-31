@@ -2,6 +2,7 @@
 //! files on another device"): read-only, inside the project's folder, and
 //! only for a device that may use this one.
 
+use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -22,7 +23,7 @@ use crate::remote::attachments::{
     Audited, Scratch, TRANSFER_TIMEOUT, audited, download_file, file_chunk, file_error, file_info,
     hash_hex, on_disk,
 };
-use crate::remote::wire::{Action, Reply};
+use crate::remote::wire::{Action, PartInfo, Reply};
 
 /// The policy's name for giving a file to another device to view.
 pub const SHARE_FILE_TOOL: &str = "project.file.share";
@@ -66,6 +67,20 @@ pub(crate) struct FileLease {
     path: PathBuf,
     bytes: u64,
     expires: Instant,
+}
+
+/// What `to` may read with `lease`, which then holds for a while longer.
+fn read_on(
+    leases: &mut HashMap<Uuid, FileLease>,
+    lease: Uuid,
+    to: DeviceId,
+    now: Instant,
+) -> Option<(PathBuf, u64)> {
+    let lease = leases
+        .get_mut(&lease)
+        .filter(|lease| lease.to == to && lease.expires > now)?;
+    lease.expires = now + TRANSFER_TIMEOUT;
+    Some((lease.path.clone(), lease.bytes))
 }
 
 fn no_file() -> CoreError {
@@ -194,16 +209,31 @@ impl Core {
             }
         })
         .await?;
+        self.lease_file(what, file, MAX_FILE, to).await
+    }
+
+    /// Logs that `to` gets `file` and answers with the lease for its pieces.
+    pub(crate) async fn lease_file(
+        &self,
+        what: Audited<'_>,
+        file: PathBuf,
+        max: u64,
+        to: DeviceId,
+    ) -> Result<Reply, CoreError> {
         let leases = self.file_leases.clone();
         audited(self, what, async move {
-            let info = file_info(&file, MAX_FILE).await?;
+            let info = file_info(&file, max).await?;
             let now = Instant::now();
             let mut leases = lock(&leases);
             leases.retain(|_, lease| lease.expires > now);
-            if leases.len() >= MAX_LEASES {
-                return Err(CoreError::Invalid {
-                    message: "Too many files are being opened. Try again in a moment.".into(),
-                });
+            // The one nobody read from for longest makes room.
+            if leases.len() >= MAX_LEASES
+                && let Some(oldest) = leases
+                    .iter()
+                    .min_by_key(|(_, lease)| lease.expires)
+                    .map(|(&id, _)| id)
+            {
+                leases.remove(&oldest);
             }
             let lease = Uuid::new_v4();
             leases.insert(
@@ -228,17 +258,7 @@ impl Core {
         offset: u64,
         to: DeviceId,
     ) -> Result<Reply, CoreError> {
-        let found = {
-            let mut leases = lock(&self.file_leases);
-            let now = Instant::now();
-            leases
-                .get_mut(&lease)
-                .filter(|lease| lease.to == to && lease.expires > now)
-                .map(|lease| {
-                    lease.expires = now + TRANSFER_TIMEOUT;
-                    (lease.path.clone(), lease.bytes)
-                })
-        };
+        let found = read_on(&mut lock(&self.file_leases), lease, to, Instant::now());
         let (path, bytes) = found.ok_or_else(no_file)?;
         // Still the file itself, not a link put in its place since.
         let same = path.clone();
@@ -309,41 +329,67 @@ impl RemoteDevice {
             reference: format!("file from device {}", short(&from)),
         };
         let remote = self.clone();
-        let scratch = cache.join("project-files").join(Uuid::new_v4().to_string());
         audited(&core, what, async move {
-            // Goes with what is in it unless the whole file arrived.
-            let scratch = Scratch(scratch);
-            let arriving = scratch.0.join(&name);
-            let pull = |offset| {
-                let remote = remote.clone();
-                async move { remote.act(Action::ProjectFileChunk { lease, offset }).await }
-            };
-            tokio::time::timeout(
-                TRANSFER_TIMEOUT * 6,
-                download_file(&arriving, &info, MAX_FILE, pull),
-            )
+            let within = TRANSFER_TIMEOUT * 6;
+            let got = remote.fetch(lease, &info, MAX_FILE, within, &folder, &name, |_| true);
+            got.await
+        })
+        .await
+    }
+
+    /// Brings a leased file into `folder`, read-only, once all of it arrived
+    /// and it is what it should be (`fits`). Returns where it is.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn fetch(
+        &self,
+        lease: Uuid,
+        info: &PartInfo,
+        max: u64,
+        within: Duration,
+        folder: &Path,
+        name: &str,
+        fits: fn(&Path) -> bool,
+    ) -> Result<String, CoreError> {
+        // Goes with what is in it unless the whole file arrived.
+        let scratch = Scratch(folder.with_file_name(Uuid::new_v4().to_string()));
+        let arriving = scratch.0.join(name);
+        let pull = |offset| {
+            let remote = self.clone();
+            async move { remote.act(Action::ProjectFileChunk { lease, offset }).await }
+        };
+        tokio::time::timeout(within, download_file(&arriving, info, max, pull))
             .await
             .map_err(|_| CoreError::Invalid {
                 message: "The file didn't arrive in time.".into(),
             })??;
-            let read_only = std::fs::Permissions::from_mode(0o400);
-            tokio::fs::set_permissions(&arriving, read_only)
-                .await
-                .map_err(file_error)?;
-            let _ = tokio::fs::remove_dir_all(&folder).await;
-            tokio::fs::create_dir_all(&folder)
-                .await
-                .map_err(file_error)?;
-            tokio::fs::rename(&arriving, &file)
-                .await
-                .map_err(file_error)?;
-            Ok(file.to_string_lossy().into_owned())
+        let checked = arriving.clone();
+        on_disk(move || {
+            if fits(&checked) {
+                Ok(())
+            } else {
+                Err(CoreError::Invalid {
+                    message: "What arrived isn't the kind of file it should be.".into(),
+                })
+            }
         })
-        .await
+        .await?;
+        let read_only = std::fs::Permissions::from_mode(0o400);
+        tokio::fs::set_permissions(&arriving, read_only)
+            .await
+            .map_err(file_error)?;
+        tokio::fs::create_dir_all(folder)
+            .await
+            .map_err(file_error)?;
+        // In one step: another call may have brought the same file.
+        let file = folder.join(name);
+        tokio::fs::rename(&arriving, &file)
+            .await
+            .map_err(file_error)?;
+        Ok(file.to_string_lossy().into_owned())
     }
 }
 
-fn short(id: &DeviceId) -> String {
+pub(crate) fn short(id: &DeviceId) -> String {
     id.to_hex().chars().take(12).collect()
 }
 
@@ -357,6 +403,31 @@ pub(crate) fn at_seconds(mtime: i64) -> SystemTime {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lease_is_one_devices_and_ends_when_nobody_reads() {
+        let id = |byte| DeviceId::from_hex(&hash_hex(&[byte; 32])).unwrap();
+        let (lease, start) = (Uuid::new_v4(), Instant::now());
+        let mut leases = HashMap::from([(
+            lease,
+            FileLease {
+                to: id(1),
+                path: "a.png".into(),
+                bytes: 3,
+                expires: start + TRANSFER_TIMEOUT,
+            },
+        )]);
+        let second = Duration::from_secs(1);
+        let last = start + TRANSFER_TIMEOUT - second;
+        assert!(read_on(&mut leases, lease, id(2), start).is_none());
+        assert!(read_on(&mut leases, Uuid::new_v4(), id(1), start).is_none());
+        assert!(read_on(&mut leases, lease, id(1), last).is_some());
+        // Longer by what was read, and then over.
+        let later = last + TRANSFER_TIMEOUT;
+        assert!(read_on(&mut leases, lease, id(1), later - second).is_some());
+        let expired = later - second + TRANSFER_TIMEOUT;
+        assert!(read_on(&mut leases, lease, id(1), expired).is_none());
+    }
 
     #[test]
     fn a_path_from_another_device_stays_in_the_folder() {

@@ -16,6 +16,9 @@ Notable changes per release. The format follows
   the connection is lost, the command goes on and Stop still reaches it. Servers
   that are already installed need the new service file for `sudo` in such a command
   (`deploy/README.md`).
+- **Pictures from other devices:** a chat that runs on another device now shows the
+  pictures in its answers, on the Mac and on the phone. Those up to 2 MB load by
+  themselves; larger ones, and all of them on a metered connection, after a tap.
 - **Agent versions:** a device's page shows which Claude Code and Codex its chats
   run and whether a newer one is there. Update gets Aitvaras's own copy from the
   maker, checks it and tests it before new chats use it; running chats stay on

@@ -425,10 +425,10 @@ async fn wait_on(rx: &mut mpsc::UnboundedReceiver<()>, mut done: impl FnMut() ->
     }
 }
 
-/// The server finds the picture, but the Mac can't open the server's files:
-/// it says where the picture is, and names no path of another device (#490).
+/// The server finds the picture, and the Mac can ask for it. It learns no path
+/// of another device (#490, #698).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_picture_of_a_chat_elsewhere_says_where_it_is() {
+async fn a_picture_of_a_chat_elsewhere_can_be_asked_for() {
     use aitvaras_viewmodels::TranscriptItem;
     use aitvaras_viewmodels::markdown::{ImageSource, MdBlockKind};
     let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
@@ -474,13 +474,14 @@ async fn a_picture_of_a_chat_elsewhere_says_where_it_is() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        notes,
-        [
-            "is on the device that runs this chat",
-            "isn't in this chat's folder"
-        ]
+    assert_eq!(notes, ["isn't in this chat's folder"]);
+    let sent = serde_json::to_string(&answer).unwrap();
+    assert!(
+        sent.contains(r#""type":"elsewhere","reference":"a.png","width":3"#),
+        "{sent}"
     );
+    let there = folder.path().file_name().unwrap().to_string_lossy();
+    assert!(!sent.contains(&*there), "{sent}");
     assert!(matches!(
         &answer.blocks[2].kind,
         MdBlockKind::Paragraph { spans } if spans[0].file.is_none()

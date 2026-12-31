@@ -5,193 +5,48 @@
 
 mod approving;
 mod common;
+mod elsewhere;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aitvaras_agents::transcript::Row;
-use aitvaras_mesh::{DeviceId, DeviceIdentity, MemoryMesh, MemoryNetwork, MemorySecretStore, Mesh};
-use aitvaras_model::{ActivityEntry, ChatId, ProjectId};
-use aitvaras_peer::protocol::{Envelope, Request, Response};
-use aitvaras_peer::{PeerHost, StatusReport};
-use aitvaras_store::{activity, chats};
-use aitvaras_testkit::{RecordingNotifier, SequentialIds};
+use aitvaras_model::ActivityEntry;
+use aitvaras_store::activity;
 use aitvaras_viewmodels::{
-    AgentSource, CommandRow, CommandStart, CommandState, CommandStop, CommandsListener, Core,
-    CoreConfig, CoreError, DeviceRole, MeshSetup, RemoteDevice, RunCommand, Subscription,
-    TerminalInput, TerminalKey, TerminalLine, TerminalListener, TerminalPatch, WindowRequest,
+    CommandRow, CommandStart, CommandState, CommandStop, CommandsListener, CoreError, DeviceRole,
+    RunCommand, Subscription, TerminalInput, TerminalKey, TerminalLine, TerminalListener,
+    TerminalPatch, WindowRequest,
 };
 use common::Deliveries;
 use common::chat::TranscriptMirror;
+use elsewhere::{Devices, Peer, devices, peer, raw, send_again, suggests};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-#[derive(Debug)]
-struct Info;
+/// The two devices, and what the user's Mac clicks there.
+struct Setup(Devices);
 
-impl PeerHost for Info {
-    fn app_version(&self) -> String {
-        "1.0.0".into()
-    }
-    fn status(&self) -> StatusReport {
-        StatusReport::default()
+impl std::ops::Deref for Setup {
+    type Target = Devices;
+    fn deref(&self) -> &Devices {
+        &self.0
     }
 }
 
-/// What reaches a device, and whether its answers are lost.
-#[derive(Default)]
-struct Wire {
-    seen: Mutex<Vec<Vec<u8>>>,
-    /// Requests for a command go in, their answers don't come out.
-    deaf: AtomicBool,
-    /// Like `deaf`, but the asking side waits for as long as this is on.
-    held: AtomicBool,
+/// The agent of the server's chat suggests `commands`, one per row.
+async fn setup(commands: &[&str]) -> Setup {
+    let answers: Vec<_> = commands.iter().map(|command| suggests(command)).collect();
+    Setup(devices(&answers).await)
 }
 
-impl Wire {
-    /// The requests that contain `part`, as they came.
-    fn with(&self, part: &str) -> Vec<Vec<u8>> {
-        let seen = self.seen.lock().unwrap();
-        let has = |body: &&Vec<u8>| String::from_utf8_lossy(body).contains(part);
-        seen.iter().filter(has).cloned().collect()
-    }
-}
-
-struct Peer {
-    core: Arc<Core>,
-    mesh: MemoryMesh,
-    id: DeviceId,
-    dir: tempfile::TempDir,
-    wire: Arc<Wire>,
-}
-
-async fn peer(net: &MemoryNetwork, n: u64, role: DeviceRole) -> Peer {
-    let dir = tempfile::tempdir().unwrap();
-    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
-    config.frame = Duration::from_millis(1);
-    config.ids = Some(SequentialIds::with_prefix(n));
-    config.agents = AgentSource::Disabled;
-    // Never the shell files of whoever runs the tests.
-    config.home = Some(dir.path().to_path_buf());
-    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
-    let key = DeviceIdentity::load_or_create(&MemorySecretStore::default()).unwrap();
-    let id = key.id();
-    let (mesh, mut all) = net.join_identity(key);
-    let wire = Arc::new(Wire::default());
-    let (forward, inbox) = tokio::sync::mpsc::channel(32);
-    let seen = wire.clone();
-    tokio::spawn(async move {
-        while let Some(incoming) = all.recv().await {
-            seen.seen.lock().unwrap().push(incoming.body.clone());
-            let command = String::from_utf8_lossy(&incoming.body).contains(r#""type":"command""#);
-            if command && seen.deaf.load(Ordering::SeqCst) {
-                // Held until the asking side gives up.
-                drop(incoming);
-                continue;
-            }
-            if command && seen.held.load(Ordering::SeqCst) {
-                let seen = seen.clone();
-                tokio::spawn(async move {
-                    while seen.held.load(Ordering::SeqCst) {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                    drop(incoming);
-                });
-                continue;
-            }
-            if forward.send(incoming).await.is_err() {
-                return;
-            }
-        }
-    });
-    core.attach_mesh(MeshSetup {
-        network: Arc::new(mesh.clone()),
-        inbox,
-        peers_file: dir.path().join("peers.json"),
-        info: Arc::new(Info),
-        role,
-        serve_screens: true,
-    })
-    .unwrap();
-    Peer {
-        core,
-        mesh,
-        id,
-        dir,
-        wire,
-    }
-}
-
-/// A server with a chat whose agent answered with `blocks`, one answer
-/// each from row 1, and a Mac that may use it.
-struct Setup {
-    server: Peer,
-    mac: Peer,
-    chat: String,
-    net: MemoryNetwork,
-}
-
-fn answer(command: &str) -> String {
-    serde_json::to_string(&Row::Assistant {
-        item: "a".into(),
-        text: format!("Run this:\n\n```bash\n{command}\n```\n"),
-        commentary: false,
-    })
-    .unwrap()
-}
-
-async fn add_chat(peer: &Peer, blocks: &[&str]) -> String {
-    let chat = ChatId(Uuid::new_v4());
-    let rows: Vec<(u64, String)> = blocks
-        .iter()
-        .zip(1..)
-        .map(|(block, seq)| (seq, answer(block)))
-        .collect();
-    peer.core
-        .store()
-        .write(move |ctx| {
-            let new = chats::NewChat::by_user(chat, ProjectId::GENERAL, "claude", "Site");
-            chats::create(ctx, &new)?;
-            chats::write_rows(ctx, chat, &rows)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    chat.to_string()
-}
-
-async fn setup(blocks: &[&str]) -> Setup {
-    let net = MemoryNetwork::new();
-    let server = peer(&net, 1, DeviceRole::Server).await;
-    let mac = peer(&net, 2, DeviceRole::Screen).await;
-    let link = server.mesh.open_pairing().encode();
-    mac.core.pair(&link).await.unwrap();
-    approving::may_use_each_other(&[&server.core, &mac.core]).await;
-    let folder = server.dir.path().join("site");
-    std::fs::create_dir(&folder).unwrap();
-    let folder = folder.to_string_lossy().into_owned();
-    server
-        .core
-        .set_project_folder(&ProjectId::GENERAL.to_string(), Some(folder))
-        .await
-        .unwrap();
-    let chat = add_chat(&server, blocks).await;
-    Setup {
-        server,
-        mac,
-        chat,
-        net,
-    }
+async fn add_chat(peer: &Peer, commands: &[&str]) -> String {
+    let answers: Vec<_> = commands.iter().map(|command| suggests(command)).collect();
+    elsewhere::add_chat(peer, &answers).await
 }
 
 impl Setup {
-    /// The server as the Mac's app has it.
-    fn remote(&self) -> RemoteDevice {
-        self.mac.core.on(&self.server.id.to_hex()).unwrap()
-    }
-
     fn click(&self, seq: u64, command: &str) -> RunCommand {
         RunCommand {
             chat: self.chat.clone(),
@@ -224,14 +79,6 @@ impl Setup {
     /// The commands as the server's own list has them.
     fn on_server(&self) -> Lists {
         Lists::of(|listener| self.server.core.subscribe_commands(listener))
-    }
-
-    async fn allow(&self, peer: &Peer, allowed: bool) {
-        self.server
-            .core
-            .set_device_access(&peer.id.to_hex(), allowed, None)
-            .await
-            .unwrap();
     }
 }
 
@@ -371,20 +218,6 @@ fn text(text: &str) -> TerminalInput {
 const ENTER: TerminalInput = TerminalInput::Key {
     key: TerminalKey::Enter,
 };
-
-/// Sends an app message as `from`'s own key would, past its core.
-async fn raw(from: &Peer, to: &Peer, body: Value) -> Option<Value> {
-    send_again(from, to, Envelope::new(Request::App { body }).encode()).await
-}
-
-async fn send_again(from: &Peer, to: &Peer, request: Vec<u8>) -> Option<Value> {
-    let answer = from.mesh.request(to.id, request, Duration::from_secs(20));
-    let answer: Envelope<Response> = serde_json::from_slice(&answer.await.ok()?).unwrap();
-    match answer.body {
-        Response::App { body } => Some(body),
-        other => Some(json!({ "type": format!("{other:?}") })),
-    }
-}
 
 fn command(action: Value) -> Value {
     json!({"type": "action", "action": {"type": "command", "action": action}})
@@ -726,14 +559,41 @@ async fn a_click_is_answered_once_its_command_was_shown() {
     let first = first["start"]["run"].as_str().unwrap().to_owned();
     let ended = CommandState::Ended { code: Some(0) };
     lists.until(&first, ended).await;
+    assert_eq!(s.run(1, "echo x >> ran").await, first);
     assert_eq!(s.lines(), 1, "seen in the list, not on the screen");
+}
+
+/// Runs what the click asked for although its answer never came back.
+async fn lost_click(s: &Setup, seq: u64, command: &str) -> String {
+    s.server.wire.deaf.store(true, Ordering::SeqCst);
+    let lost = s.remote().run_command(s.click(seq, command)).await;
+    assert!(matches!(lost, Err(CoreError::Unreachable { .. })));
+    s.server.wire.deaf.store(false, Ordering::SeqCst);
+    let click = s.server.wire.with(r#""type":"run""#).pop().unwrap();
+    let start = send_again(&s.mac, &s.server, click).await.unwrap();
+    start["start"]["run"].as_str().unwrap().to_owned()
+}
+
+/// Once the user was shown the command, pressing again is a new click, but
+/// only for that command.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shown_command_forgets_only_its_own_click() {
+    let s = setup(&["echo x >> ran", "echo y >> ran"]).await;
+    let remote = s.remote();
+    let lists = Lists::of(|listener| remote.subscribe_commands(listener));
+    let shown = lost_click(&s, 1, "echo x >> ran").await;
+    let other = lost_click(&s, 2, "echo y >> ran").await;
+    let ended = CommandState::Ended { code: Some(0) };
+    lists.until(&shown, ended).await;
+    lists.until(&other, ended).await;
     let _shown = remote
-        .subscribe_command_output(&first, Panel::new())
+        .subscribe_command_output(&shown, Panel::new())
         .unwrap();
-    let second = s.run(1, "echo x >> ran").await;
-    assert_ne!(second, first);
-    lists.until(&second, ended).await;
-    assert_eq!(s.lines(), 2);
+    assert_eq!(s.run(2, "echo y >> ran").await, other);
+    let again = s.run(1, "echo x >> ran").await;
+    assert_ne!(again, shown);
+    lists.until(&again, ended).await;
+    assert_eq!(s.lines(), 3);
 }
 
 /// Another of the user's devices sees the command and can stop it.

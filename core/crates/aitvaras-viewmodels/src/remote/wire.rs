@@ -789,6 +789,15 @@ pub enum Action {
         project: String,
         path: String,
     },
+    /// Lets the asking device read a picture that the row `seq` shows;
+    /// answered with its lease, like a project's file.
+    OpenPicture {
+        chat: String,
+        seq: u64,
+        /// As the answer names it. No path is taken from here: the row has
+        /// to name it too.
+        reference: String,
+    },
     ProjectFileChunk {
         lease: uuid::Uuid,
         offset: u64,

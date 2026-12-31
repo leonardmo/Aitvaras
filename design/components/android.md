@@ -409,6 +409,10 @@ own: beside the chat there is no room.
   passed, and the context. On a local model it has the context and how fast the
   last answer was.
 
+- **A picture in an answer** opens on a tap in the app the user has for pictures,
+  as a copy. The phone runs no chats, so every picture comes from another device
+  (`transcript-and-cards.md`, "Code and pictures").
+
 ## Projects
 
 - The project page is a screen with the Mac's groups, one row per setting. A

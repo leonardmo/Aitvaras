@@ -1594,6 +1594,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_open_attachment(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_open_picture(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_open_project_file(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_outdated_agent(
@@ -2262,6 +2264,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_move_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`options`: RustBufferMoveOptions.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_open_attachment(`ptr`: Long,`chatId`: RustBuffer.ByValue,`seq`: Long,`attachmentId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_open_picture(`ptr`: Long,`chatId`: RustBuffer.ByValue,`seq`: Long,`reference`: RustBuffer.ByValue,`version`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_open_project_file(`ptr`: Long,`projectId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,
     ): Long
@@ -3233,6 +3237,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_open_attachment() and 0xFFFF) != 15474) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_open_picture() and 0xFFFF) != 21482) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_open_project_file() and 0xFFFF) != 41752) {
@@ -12407,6 +12414,12 @@ public interface RemoteCoreInterface {
     suspend fun `openAttachment`(`chatId`: kotlin.String, `seq`: kotlin.ULong, `attachmentId`: kotlin.String): kotlin.String
     
     /**
+     * Brings a picture of a chat there to this device (`ImageSource`'s
+     * `Elsewhere`). Returns where it is here.
+     */
+    suspend fun `openPicture`(`chatId`: kotlin.String, `seq`: kotlin.ULong, `reference`: kotlin.String, `version`: kotlin.String): kotlin.String
+    
+    /**
      * Gets a read-only copy of one of the project's files there, to show
      * it. Returns where the copy is on this device.
      */
@@ -13586,6 +13599,35 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         FfiConverterString.lower(`chatId`),
         FfiConverterULong.lower(`seq`),
         FfiConverterString.lower(`attachmentId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Brings a picture of a chat there to this device (`ImageSource`'s
+     * `Elsewhere`). Returns where it is here.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `openPicture`(`chatId`: kotlin.String, `seq`: kotlin.ULong, `reference`: kotlin.String, `version`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_open_picture(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`chatId`),
+        FfiConverterULong.lower(`seq`),
+        FfiConverterString.lower(`reference`),
+        FfiConverterString.lower(`version`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },

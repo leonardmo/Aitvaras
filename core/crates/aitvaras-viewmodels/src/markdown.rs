@@ -213,6 +213,18 @@ pub enum ImageSource {
         width: u32,
         height: u32,
     },
+    /// The same on the device that runs the chat. `open_picture` brings it
+    /// here, which the app does by itself when it is `small` and the
+    /// connection isn't metered.
+    Elsewhere {
+        reference: String,
+        width: u32,
+        height: u32,
+        bytes: u64,
+        /// Another one after the file changed.
+        version: String,
+        small: bool,
+    },
     /// On the web: never fetched by itself, shown as a link.
     Remote { url: String },
     /// Not shown. `note` says why and reads on from the reference: "a.png
@@ -878,7 +890,10 @@ fn column_alignment(alignment: Alignment) -> ColumnAlignment {
 
 /// Largest picture file read for its size; bigger files show as
 /// unavailable instead of being read.
-const MAX_IMAGE_FILE: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_FILE: u64 = 64 * 1024 * 1024;
+
+/// Up to here a picture on another device comes without being asked for.
+const SMALL_IMAGE_FILE: u64 = 2 * 1024 * 1024;
 
 /// Most pixels a picture may have to be shown (a 6K screen is 20 million).
 /// A small file can claim far more and decode to gigabytes.
@@ -901,8 +916,19 @@ pub(crate) struct Places {
     root: Option<PathBuf>,
     /// Relative ones count from `root`.
     worked: Vec<String>,
-    /// The app that shows this is on another device than the files.
-    elsewhere: bool,
+    shown: Shown,
+}
+
+/// Where the app is that shows this.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Shown {
+    /// On the device with the files.
+    #[default]
+    Here,
+    /// On another one, which can ask for the pictures.
+    OverMesh,
+    /// Where the files can't be had at all.
+    Nowhere,
 }
 
 impl Places {
@@ -916,11 +942,27 @@ impl Places {
         }
     }
 
-    /// For an app on another device, which can open none of the files.
+    /// For an app that can open none of the files, such as a copy's.
     pub(crate) fn elsewhere(self) -> Self {
         Places {
-            elsewhere: true,
+            shown: Shown::Nowhere,
             ..self
+        }
+    }
+
+    /// For an app on another device, which can ask for the pictures.
+    pub(crate) fn over_mesh(self) -> Self {
+        Places {
+            shown: Shown::OverMesh,
+            ..self
+        }
+    }
+
+    /// The file of a picture that shows.
+    pub(crate) fn picture_file(&self, reference: &str) -> Option<PathBuf> {
+        match self.picture(reference) {
+            Ok(ImageSource::File { path, .. }) => Some(path.into()),
+            _ => None,
         }
     }
 
@@ -950,8 +992,15 @@ impl Places {
                 MdBlockKind::Image { source, .. } => {
                     if let ImageSource::Unavailable { reference, note } = source {
                         match self.picture(reference) {
-                            Ok(_) if self.elsewhere => *note = ELSEWHERE.into(),
-                            Ok(found) => *source = found,
+                            Ok(found) => match self.shown {
+                                Shown::Here => *source = found,
+                                Shown::OverMesh => {
+                                    if let Some(there) = on_request(reference, &found) {
+                                        *source = there;
+                                    }
+                                }
+                                Shown::Nowhere => *note = ELSEWHERE.into(),
+                            },
                             Err(why) => *note = why.into(),
                         }
                     }
@@ -976,10 +1025,10 @@ impl Places {
 
     fn picture(&self, reference: &str) -> Result<ImageSource, &'static str> {
         let Some(root) = self.root.as_deref() else {
-            return Err(match (&self.folder, self.elsewhere) {
+            return Err(match (&self.folder, self.shown) {
                 (Some(_), _) => NO_FOLDER,
-                (None, true) => ELSEWHERE,
-                (None, false) => MISSING,
+                (None, Shown::Here) => MISSING,
+                (None, _) => ELSEWHERE,
             });
         };
         let reference = reference.strip_prefix("file://").unwrap_or(reference);
@@ -1002,10 +1051,43 @@ impl Places {
     }
 
     fn file(&self, reference: &str) -> Option<String> {
-        let root = self.root.as_deref().filter(|_| !self.elsewhere)?;
+        let root = self.root.as_deref().filter(|_| self.shown == Shown::Here)?;
         self.bases(root)
             .find_map(|base| resolve_from(reference, &base, root))
     }
+}
+
+/// A picture found here, for an app on another device: without its path.
+fn on_request(reference: &str, found: &ImageSource) -> Option<ImageSource> {
+    let ImageSource::File {
+        path,
+        width,
+        height,
+    } = found
+    else {
+        return None;
+    };
+    let metadata = std::fs::metadata(path).ok()?;
+    let changed = metadata
+        .modified()
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |at| at.as_millis());
+    Some(ImageSource::Elsewhere {
+        reference: reference.to_owned(),
+        width: *width,
+        height: *height,
+        bytes: metadata.len(),
+        version: format!("{}-{changed}", metadata.len()),
+        small: metadata.len() <= SMALL_IMAGE_FILE,
+    })
+}
+
+/// Whether the file at `path` is a picture an app may decode. It came from
+/// another device, which may have measured something else.
+pub(crate) fn is_picture(path: &Path) -> bool {
+    let root = path.parent().and_then(|folder| folder.canonicalize().ok());
+    root.is_some_and(|root| picture_at(path, &root).is_ok())
 }
 
 /// Whether a picture that isn't shown may turn up in the chat's folder.

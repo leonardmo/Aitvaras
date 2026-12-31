@@ -313,6 +313,9 @@ struct TranscriptActions {
     var explain: @MainActor (Explainable) -> AskExplanation? = { _ in nil }
     /// The Run button of a command in an answer; `nil` where nothing can run.
     var offer: ((_ seq: UInt64, _ command: String) -> RunOffer?)?
+    /// Brings a picture of a row from the device that runs the chat; `nil`
+    /// where nothing can.
+    var picture: ((_ seq: UInt64, _ picture: RemotePicture) -> PictureOffer?)?
 }
 
 @MainActor
@@ -355,7 +358,8 @@ enum TranscriptLayouts {
                 parts: parts)
         case .assistant(let answer, let commentary):
             return RowLayout(parts: MarkdownLayouts.parts(
-                answer, color: commentary ? text.secondary : text.primary, offer: { actions.offer?(seq, $0) }))
+                answer, color: commentary ? text.secondary : text.primary, offer: { actions.offer?(seq, $0) },
+                picture: { actions.picture?(seq, $0) }))
         case .tool(
             let name, let summary, let state, let reason, let output, let outputCut, let warnings, let flagged,
             let memory, let files, let label, let proposal
@@ -423,7 +427,7 @@ enum TranscriptLayouts {
             return card(CardContent(
                 symbol: "list.bullet", title: "Plan",
                 subtitle: actionable ? nil : answered ? "Answered" : "No longer waiting",
-                tone: actionable ? .needsYou : .quiet, body: .plan(plan),
+                tone: actionable ? .needsYou : .quiet, body: .plan(plan, picture: { actions.picture?(seq, $0) }),
                 buttons: actionable ? [
                     RowButton(title: "Keep planning", kind: .normal) { actions.answerPlan(request, false) },
                     RowButton(title: "Approve plan", kind: .primary) { actions.answerPlan(request, true) },
