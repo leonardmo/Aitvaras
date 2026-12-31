@@ -11,7 +11,8 @@ import SwiftUI
 struct MarkdownPart {
     enum Content {
         case text(NSAttributedString)
-        case code(code: String, language: String?, cut: Bool)
+        /// `run`: the user can run it from here.
+        case code(code: String, language: String?, cut: Bool, run: RunOffer? = nil)
         /// Display math; its LaTeX source in mono when it can't be drawn.
         case math(tex: String, rendered: MathImage?)
         case table(TableModel)
@@ -53,7 +54,7 @@ struct MarkdownPart {
         switch content {
         case .text(let text):
             return TextMeasure.height(of: text, width: width)
-        case .code(let code, _, let cut):
+        case .code(let code, _, let cut, _):
             let inner = width - 2 * Self.codePadding
             return Self.codeHeader + TextMeasure.height(of: Self.codeText(code), width: inner)
                 + (cut ? TextMeasure.height(of: Self.cutNote, width: inner) : 0)
@@ -99,11 +100,14 @@ struct MarkdownPart {
 /// Markdown blocks to transcript parts.
 @MainActor
 enum MarkdownLayouts {
-    static func parts(_ markdown: Markdown, color: SwiftUI.Color) -> [RowLayout.Part] {
+    /// `offer` makes the Run button of a command the core offers.
+    static func parts(
+        _ markdown: Markdown, color: SwiftUI.Color, offer: ((String) -> RunOffer?)? = nil
+    ) -> [RowLayout.Part] {
         var parts: [RowLayout.Part] = []
         var previous: MdBlock?
         for block in markdown.blocks {
-            var part = part(block, color: color)
+            var part = part(block, color: color, offer: offer)
             if let previous {
                 part.spaceBefore = spacing(after: previous, before: block)
             }
@@ -129,14 +133,16 @@ enum MarkdownLayouts {
         return max(0, em * CGFloat(AitvarasTokens.ChatRatio.paragraphSpacing) - RowLayout.partGap)
     }
 
-    static func part(_ block: MdBlock, color: SwiftUI.Color) -> MarkdownPart {
+    static func part(
+        _ block: MdBlock, color: SwiftUI.Color, offer: ((String) -> RunOffer?)? = nil
+    ) -> MarkdownPart {
         let content: MarkdownPart.Content = switch block.kind {
         case .paragraph(let spans):
             .text(Inline.attributed(spans, font: RowStyle.bodyFont, color: color))
         case .heading(let level, let spans):
             .text(Inline.attributed(spans, font: headingFont(level), color: color))
-        case .code(let language, let code, let cut):
-            .code(code: code, language: language, cut: cut)
+        case .code(let language, let code, let cut, let runs):
+            .code(code: code, language: language, cut: cut, run: runs ? offer?(code) : nil)
         case .math(let tex):
             .math(tex: tex, rendered: MathImage.render(tex, size: RowStyle.bodyFont.pointSize * 1.1, display: true, color: color))
         case .table(let alignments, let header, let rows):

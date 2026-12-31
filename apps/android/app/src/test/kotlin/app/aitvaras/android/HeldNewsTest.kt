@@ -8,7 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A notification waits while the user is active on another device (D39), and is never lost over it. */
+/** A notification waits while the user is active on another device (D40), and is never lost over it. */
 class HeldNewsTest {
     private val time = mutableMapOf<String, CompletableDeferred<Boolean>>()
     private val posted = mutableListOf<String>()

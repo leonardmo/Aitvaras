@@ -1,4 +1,4 @@
-//! Which device notifies (D39): the one in use shows what came up, the
+//! Which device notifies (D40): the one in use shows what came up, the
 //! others wait a moment. A server runs the chat; a Mac and a phone use it.
 #![allow(clippy::unwrap_used)]
 

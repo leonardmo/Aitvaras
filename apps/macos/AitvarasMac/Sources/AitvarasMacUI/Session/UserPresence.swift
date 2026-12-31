@@ -1,7 +1,7 @@
 import AitvarasCore
 import AppKit
 
-/// Tells the core whether the user is active in this window (D39), so their
+/// Tells the core whether the user is active in this window (D40), so their
 /// other devices wait with their notifications. Only the fact goes there, no
 /// key and no place.
 @MainActor

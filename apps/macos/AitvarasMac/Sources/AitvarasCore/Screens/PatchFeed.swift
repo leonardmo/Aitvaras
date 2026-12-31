@@ -83,3 +83,12 @@ extension PatchFeed: MemoryListener where Patch == MemoryPatch {
 extension PatchFeed: SubchatsListener where Patch == SubchatsPatch {
     public func onPatches(patches: [SubchatsPatch]) { forward(patches) }
 }
+
+extension PatchFeed: TerminalListener where Patch == TerminalPatch {
+    public func onPatches(patches: [TerminalPatch]) { forward(patches) }
+}
+
+/// The whole list each time: there are at most a few dozen.
+extension PatchFeed: CommandsListener where Patch == CommandRow {
+    public func onCommands(commands: [CommandRow]) { forward(commands) }
+}

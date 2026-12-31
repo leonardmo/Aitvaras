@@ -1632,7 +1632,33 @@ the project's remote (D31, "Git that needs more than the sandbox").
 - Changing it is security-relevant (AGENTS.md).
   → [features/agents.md](features/agents.md), "GitHub and the remote"
 
-### D39: The device in use tells the user, the others wait ✅
+### D39: The user runs suggested commands from the chat ✅
+Some commands only the user can run: they need admin rights, a password or the
+user's own login. A command an agent suggests in its answer therefore has a Run
+button, which runs it in a terminal panel beside the chat.
+- **It runs as the user,** with their normal rights and outside the sandbox
+  (D31), in the chat's folder. The click is the user's yes, for this one
+  command, once. On the Mac it doesn't get the privacy permissions given to
+  Aitvaras.
+- **Only the user's click starts it.** No tool, message, card, mode or grant
+  does, Full access included. The app sends the command it shows; the core runs
+  it only if a stored answer of that chat has exactly that command.
+- **The whole command shows first.** A long one, and one with a warning (D30),
+  opens in the panel and needs a second click. One with hidden characters has no
+  button.
+- **The output is the user's.** It is kept in memory only, and no agent sees it
+  until the user presses Send to chat, which sends it as information, never as
+  instructions (D19). What the user types is never stored or logged.
+- **The output is text to the app.** The core reads the terminal's control
+  codes. Titles, clipboard writes and links in them do nothing.
+- **Logged (D14):** which command the user started, in which chat, on which
+  device. Never its output.
+- **Nothing runs on unnoticed.** A command that still runs shows in the chat list,
+  has a Stop button, and ends when Aitvaras quits.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/chat.md](features/chat.md), "Running a suggested command"
+
+### D40: The device in use tells the user, the others wait ✅
 Someone who works on one device isn't disturbed by the others (#700).
 - **In use** means that Aitvaras is in front on that device and got input within
   the last minute: a key, a click, a touch, scrolling or the pointer moving over

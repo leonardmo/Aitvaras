@@ -391,21 +391,7 @@ struct RequestBody: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(AitvarasTokens.Color.Surface.cardWell)
             }
-            if !content.warnings.isEmpty {
-                HStack(spacing: AitvarasTokens.Space.sm) {
-                    Image(systemName: "exclamationmark.shield").accessibilityHidden(true)
-                    Text(content.warnings.joined(separator: ", "))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
-                .foregroundStyle(AitvarasTokens.Color.Risk.text)
-                .padding(.horizontal, AitvarasTokens.Space.md)
-                .padding(.vertical, AitvarasTokens.Space.sm)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AitvarasTokens.Color.Risk.fill)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Careful: \(content.warnings.joined(separator: ", "))")
-            }
+            if !content.warnings.isEmpty { WarningStrip(warnings: content.warnings) }
             if let entry = content.alwaysCommand {
                 HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
                     Image(systemName: "checklist").accessibilityHidden(true)

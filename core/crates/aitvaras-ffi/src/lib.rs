@@ -345,6 +345,68 @@ impl AitvarasCore {
         Ok(ScreenSubscription::start(&self.runtime, || subscription))
     }
 
+    /// Starts a command an agent suggested, after the user's click (D39).
+    /// Only for chats on this device.
+    pub async fn run_command(
+        &self,
+        click: aitvaras_viewmodels::RunCommand,
+    ) -> Result<aitvaras_viewmodels::CommandStart, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.run_command(click).await }).await
+    }
+
+    /// The commands the user runs on this device.
+    pub fn subscribe_commands(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::CommandsListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_commands(listener))
+    }
+
+    /// One command's output.
+    pub fn subscribe_command_output(
+        &self,
+        run_id: String,
+        listener: Arc<dyn aitvaras_viewmodels::TerminalListener>,
+    ) -> Result<Arc<ScreenSubscription>, CoreError> {
+        let _guard = self.runtime.enter();
+        let subscription = called(|| self.core.subscribe_command_output(&run_id, listener))?;
+        Ok(ScreenSubscription::start(&self.runtime, || subscription))
+    }
+
+    /// Types into a running command, in the order of the calls. It goes
+    /// nowhere else.
+    pub fn type_into_command(
+        &self,
+        run_id: String,
+        input: aitvaras_viewmodels::TerminalInput,
+    ) -> Result<(), CoreError> {
+        called(|| self.core.type_into_command(&run_id, input))
+    }
+
+    /// The terminal's new size in characters.
+    pub fn resize_command(&self, run_id: String, columns: u16, rows: u16) -> Result<(), CoreError> {
+        called(|| self.core.resize_command(&run_id, columns, rows))
+    }
+
+    pub async fn stop_command(&self, run_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.stop_command(&run_id).await })
+            .await
+    }
+
+    /// Forgets a command that ended: its panel closed.
+    pub fn forget_command(&self, run_id: String) -> Result<(), CoreError> {
+        called(|| self.core.forget_command(&run_id))
+    }
+
+    /// Sends a command's output to its chat. Only the user's click does.
+    pub async fn send_command_output(&self, run_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.send_command_output(&run_id).await })
+            .await
+    }
+
     /// This device's chats with a card for the user, for [`CardDesk`].
     pub fn subscribe_waiting(
         &self,
@@ -353,7 +415,7 @@ impl AitvarasCore {
         ScreenSubscription::start(&self.runtime, || self.core.subscribe_waiting(listener))
     }
 
-    /// The user did something in the app while it was in front (D39). Cheap;
+    /// The user did something in the app while it was in front (D40). Cheap;
     /// a call every few seconds is enough.
     pub fn user_is_here(&self) {
         let _ = caught_now(|| self.core.user_is_here());
@@ -365,7 +427,7 @@ impl AitvarasCore {
     }
 
     /// Returns once this device should notify about a chat on the device
-    /// `owner` (D39): at once, or when the user leaves the device where they
+    /// `owner` (D40): at once, or when the user leaves the device where they
     /// are active, or after two minutes. Cancel it once the matter is
     /// settled. False when the core closed.
     pub async fn time_to_notify(&self, owner: Option<String>) -> bool {

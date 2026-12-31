@@ -67,7 +67,7 @@ pub enum AppMessage {
         project: aitvaras_model::ProjectId,
     },
     /// The sender is about to notify about a chat of this device: is the
-    /// user active on another one that shows it (D39)?
+    /// user active on another one that shows it (D40)?
     SomeoneThere,
     /// A device whose chats this one shows: is the user active here?
     UserThere,

@@ -1,5 +1,5 @@
 //! The user's notification settings on this device, and which device is in
-//! use (D39), applied to everything the core posts, before the app sees it.
+//! use (D40), applied to everything the core posts, before the app sees it.
 
 use std::sync::{Arc, OnceLock, Weak};
 

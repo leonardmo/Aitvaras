@@ -193,10 +193,10 @@ final class StreamingAnswer {
         switch (part.content, blocks[index].kind) {
         case (.text(let text), _):
             part.content = .text(Self.revealed(text, progress: progress))
-        case (.code, .code(let language, let code, let cut)):
+        case (.code, .code(let language, let code, let cut, _)):
             let shown = Self.lines(code, upTo: Int(progress))
             var block = blocks[index]
-            block.kind = .code(language: language, code: shown, cut: cut && shown.count == code.count)
+            block.kind = .code(language: language, code: shown, cut: cut && shown.count == code.count, runs: false)
             part.content = MarkdownLayouts.part(block, color: color).content
             part.opacity = min(1, progress / fade)
         case (.table, .table(let alignments, let header, let rows)):
@@ -297,7 +297,7 @@ final class StreamingAnswer {
     static func units(of block: MdBlock, part: MarkdownPart) -> Int {
         switch (part.content, block.kind) {
         case (.text(let text), _): max(1, text.length)
-        case (.code, .code(_, let code, _)): max(1, code.utf16.count)
+        case (.code, .code(_, let code, _, _)): max(1, code.utf16.count)
         case (.table, .table(_, let header, let rows)): rows.reduce(rowUnits(header)) { $0 + rowUnits($1) }
         case (.rule, _): 4
         default: 12

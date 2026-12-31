@@ -462,7 +462,7 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
 - It goes away once the chat no longer waits or the device was answered, and
   none comes for the chat that is open on the screen.
 - While the user is active in Aitvaras on another device, a notification waits up
-  to two minutes (D39). The phone stays awake for that time, because a sleeping
+  to two minutes (D40). The phone stays awake for that time, because a sleeping
   phone's timers stand still.
 - **Stay connected in the background** (This phone, Notifications; on by
   default) keeps the app running once a device is paired, also after a

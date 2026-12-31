@@ -44,6 +44,8 @@ public final class AppSession {
     public private(set) var openChat: OpenChat? {
         didSet { tellNotifier() }
     }
+    /// The commands the user runs from chats on this Mac (D39).
+    let commands: Commands
     /// The open chat's subchats; `nil` in a copy and in a subchat.
     private(set) var subchats: Subchats?
     /// Cards of other chats over the open one.
@@ -152,6 +154,8 @@ public final class AppSession {
         self.core = core
         find = ChatFinder(core: core)
         search = ChatFinder(core: core)
+        var report: @MainActor (Error) -> Void = { _ in }
+        commands = Commands(core: core) { report($0) }
         self.notifier = notifier
         self.userCheck = userCheck
         presence = UserPresence(core: core)
@@ -167,6 +171,7 @@ public final class AppSession {
             updates.apply(checkAutomatically: check, keepVersion: keep, automatic: automatic)
         }
 
+        report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
@@ -215,6 +220,9 @@ public final class AppSession {
             find.refresh()
             search.refresh()
             followSelection()
+        }))
+        subscriptions.append(core.subscribeCommands(listener: PatchFeed<CommandRow> { [weak self] in
+            self?.commands.show($0)
         }))
         subscriptions.append(core.subscribeAgents(listener: AgentsFeed { [weak self] in self?.agents = $0 }))
         subscriptions.append(core.subscribeUsage(listener: PatchFeed<UsagePatch> { [weak self] patches in
@@ -608,7 +616,7 @@ public final class AppSession {
         do {
             guard let target = target(place) else { throw CoreError.NotFound(message: "That device isn't paired anymore.") }
             openChat = try OpenChat(
-                id: id, place: place, target: target, actions: transcriptActions(target), panels: panelMemory(selection))
+                id: id, place: place, target: target, actions: transcriptActions(target, chat: id), panels: panelMemory(selection))
             subchats = Subchats(parent: id)
             followSubchats()
         } catch {
@@ -1354,7 +1362,11 @@ public final class AppSession {
             allowProposalAgain: { [weak self] id, revision in
                 self?.run(target) { try await $0.allowProposalAgain(id: id, revision: revision) }
             },
-            openChat: { [weak self] in self?.openChat(id: $0) })
+            openChat: { [weak self] in self?.openChat(id: $0) },
+            offer: target.isMac ? { [weak self] seq, command in
+                guard let self, let chat else { return nil }
+                return RunOffer(commands: commands, command: SuggestedCommand(chat: chat, seq: seq, command: command))
+            } : nil)
     }
 
     // MARK: Other devices (#146)

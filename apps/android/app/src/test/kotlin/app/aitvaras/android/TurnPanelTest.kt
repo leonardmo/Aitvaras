@@ -217,7 +217,7 @@ class TurnPanelTest {
     @Test
     fun codeOfAnAnswerCanBeCopied() {
         val code = "let a = 1\nlet b = 2"
-        val answer = Markdown("", listOf(MdBlock(0u, 0u, null, MdBlockKind.Code("rust", code, false))))
+        val answer = Markdown("", listOf(MdBlock(0u, 0u, null, MdBlockKind.Code("rust", code, false, false))))
         compose.setContent { AitvarasTheme(dark = false) { TranscriptRowView(TranscriptRow(1uL, TranscriptItem.Assistant(answer, false)), { CardInputs() }, FollowTest.None) } }
         compose.onNodeWithText("rust").assertExists()
         compose.onNodeWithText("Copy").performClick()
