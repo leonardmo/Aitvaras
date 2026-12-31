@@ -209,6 +209,9 @@ class ChatListTest {
         says("This phone needs an update to sync with mac.")
         compose.runOnIdle { phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "mac", true, DeviceLink.ONLINE, null, false, null, false))))) }
         says("mac doesn't allow this phone.")
+        // The copy knows its name before the device has told it.
+        compose.runOnIdle { phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "Unnamed device", true, DeviceLink.CONNECTING, null, false, null, true))))) }
+        says("Connecting to mac…")
     }
 
     @Test

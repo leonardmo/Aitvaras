@@ -734,13 +734,15 @@ class PairedDevice(
     val reach get() = Reach.of(row.link, row.mayUse ?: details?.mayUse)
 
     /** Why this phone sees nothing new of it, while it doesn't. */
-    val awayWords: String
-        get() = when {
-            row.link == DeviceLink.CONNECTING -> "Connecting to ${row.name}…"
-            row.link == DeviceLink.UPDATE_NEEDED -> if (row.newer) "This phone needs an update to sync with ${row.name}" else "${row.name} needs an update"
-            row.link == DeviceLink.ONLINE -> "${row.name} doesn't allow this phone"
-            else -> "${row.name} is offline"
-        }
+    val awayWords: String get() = awayWords(row.name)
+
+    /** A copy knows its device's [name] also before the device has told it. */
+    fun awayWords(name: String) = when {
+        row.link == DeviceLink.CONNECTING -> "Connecting to $name…"
+        row.link == DeviceLink.UPDATE_NEEDED -> if (row.newer) "This phone needs an update to sync with $name" else "$name needs an update"
+        row.link == DeviceLink.ONLINE -> "$name doesn't allow this phone"
+        else -> "$name is offline"
+    }
 
     /** Its chats and cards here are what it shows now, not what it sent last. */
     val isCurrent get() = reach == Reach.CURRENT

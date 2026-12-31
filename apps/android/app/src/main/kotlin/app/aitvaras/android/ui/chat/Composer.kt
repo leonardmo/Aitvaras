@@ -355,8 +355,8 @@ private fun InsteadLine(session: Session, chat: OpenChat, why: DockFace.Instead.
             // Its list says a moment after the connection whether it still has the chat.
             owner.isCurrent -> if (owner.chats.hasLoaded) "$name runs this chat." else "Getting the chat from $name…"
             owner.row.link == DeviceLink.OFFLINE -> if (owner.row.syncsThrough == null) "$name is offline." else "$name is offline, or this phone can't reach it."
-            owner.row.link == DeviceLink.CONNECTING -> owner.awayWords
-            else -> "${owner.awayWords}."
+            owner.row.link == DeviceLink.CONNECTING -> owner.awayWords(name)
+            else -> "${owner.awayWords(name)}."
         },
         Modifier.weight(1f), color = T.Color.Text.primary(),
         style = TypeRole.Body.style(),
