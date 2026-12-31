@@ -50,6 +50,71 @@ final class SessionTests: XCTestCase {
         }
     }
 
+    /// The dialog's answer deletes the chat; no card waits, and the user stays
+    /// where they are or gets a new chat in the same project.
+    func testDeletingAChatKeepsTheUserWhereTheyAre() async throws {
+        let project = try await session.core.createProject(name: "Garden")
+        try await until("the project") { session.projects.rows.contains { $0.id == project.id } }
+        for text in ["First", "Second"] {
+            _ = await session.startChat(in: project.id, agent: .codex, text: text)
+        }
+        try await until("both chats") { session.chats(in: project.id).count == 2 }
+        // Without its CLI the turn ends by itself, or it is stopped first.
+        let rows = session.chats(in: project.id)
+        let (other, open) = (rows[0], rows[1])
+        session.select(open.selection)
+
+        session.chatDeletion = other
+        XCTAssertNotNil(session.deletion(of: other)?.possible)
+        await session.delete(other, stop: true)
+        XCTAssertNil(session.lastError)
+        XCTAssertNil(session.chatDeletion)
+        XCTAssertEqual(session.selection, open.selection)
+
+        await session.delete(open, stop: true)
+        XCTAssertEqual(session.selection, .newChat(project: project.id))
+        try await until("the chats are gone") { session.chats(in: project.id).isEmpty }
+        XCTAssertNil(session.deletion(of: open))
+        XCTAssertTrue(session.approvals.rows.isEmpty)
+    }
+
+    /// What was last used on another device counts there, also with an account
+    /// this Mac doesn't have.
+    func testAChoiceForAnotherDeviceIsTheNextChatsToo() async throws {
+        let project = try await session.core.createProject(name: "Garden")
+        try await session.core.addAgent(agent: .claudeCode, name: "")
+        try await until("the agent") { session.accounts(on: .mac)?.count == 1 }
+        let picked = ModelChoice(agent: .claudeCode, model: "opus", effort: "high", account: "claude@work")
+        await session.remember(picked, in: project.id, on: .device("server"))
+        await session.loadNewChatDefault(for: project.id)
+        XCTAssertEqual(session.newChatDefault(for: project.id, on: .device("server"))?.account, "claude@work")
+        // Here another account of the same agent stands in, and shows.
+        XCTAssertEqual(session.newChatDefault(for: project.id)?.agent, .claudeCode)
+        XCTAssertNotEqual(session.newChatDefault(for: project.id)?.account, "claude@work")
+    }
+
+    /// A chat kept on a version doesn't make that version the project's.
+    func testOnlyTheEffortOfAChatElsewhereIsRemembered() async throws {
+        let project = try await session.core.createProject(name: "Garden")
+        try await session.core.addAgent(agent: .claudeCode, name: "")
+        try await until("the agent") { session.accounts(on: .mac)?.count == 1 }
+        let server = Place.device("server")
+        await session.remember(ModelChoice(agent: .claudeCode, model: "opus", effort: "high"), in: project.id, on: server)
+        var row = GallerySample.chat("c", "Kept", "chat", .seen).chat
+        row.agent = .claudeCode
+        row.model = "opus-old"
+        let picked = ModelChoice(agent: .claudeCode, model: "opus-old", effort: "low")
+        await session.remember(picked, in: project.id, on: server, instead: row)
+        await session.loadNewChatDefault(for: project.id)
+        let next = session.newChatDefault(for: project.id)
+        XCTAssertEqual([next?.model, next?.effort], ["opus", "low"])
+        // Another model is a choice of its own.
+        row.model = "sonnet"
+        await session.remember(picked, in: project.id, on: server, instead: row)
+        await session.loadNewChatDefault(for: project.id)
+        XCTAssertEqual(session.newChatDefault(for: project.id)?.model, "opus-old")
+    }
+
     func testProjectDeletionConfirmationCountsOnlyMemoriesGoingToTrash() async throws {
         let project = try await session.core.createProject(name: "Garden")
         let scope = MemoryScopeInput.project(projectId: project.id)

@@ -543,6 +543,40 @@ async fn a_new_chat_starts_on_an_agent_that_is_set_up() {
     assert!(defaults.account.unwrap().starts_with("codex@"));
 }
 
+/// An account that only another device has: chats here go on with this
+/// device's one, and the other device's next chat still finds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_of_another_device_stays_the_last_choice() {
+    let d = device(&["claude", "codex"]).await;
+    let general = ProjectId::GENERAL.to_string();
+    for agent in [ChatAgent::Codex, ChatAgent::ClaudeCode] {
+        d.core.add_agent(agent, "", None).await.unwrap();
+    }
+    d.core
+        .remember_chat_choice(&general, "chats.agent", "claude@far1")
+        .await
+        .unwrap();
+    let defaults = d.core.new_chat_defaults(&general).await.unwrap();
+    assert_eq!(
+        (defaults.agent.as_str(), defaults.account),
+        ("claude", None)
+    );
+    let used = defaults.elsewhere.unwrap();
+    assert_eq!(
+        (used.agent.as_str(), used.account.as_deref()),
+        ("claude", Some("claude@far1"))
+    );
+    d.core
+        .remember_chat_choice(&general, "chats.agent", "codex")
+        .await
+        .unwrap();
+    let defaults = d.core.new_chat_defaults(&general).await.unwrap();
+    assert_eq!(
+        (defaults.agent.as_str(), defaults.elsewhere),
+        ("codex", None)
+    );
+}
+
 /// Lists models named after the account, or fails.
 #[derive(Debug, Default)]
 struct Lists {

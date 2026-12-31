@@ -115,14 +115,50 @@ final class SubchatTests: XCTestCase {
             choice("b", .claudeCode, "big", "high"), choice("c", .codex, "c", "high"),
         ])
         XCTAssertEqual(picks.devices(), [0, 3, 6])
-        XCTAssertEqual(picks.models(on: "a"), [0, 2])
-        XCTAssertEqual(picks.efforts(like: picks.choices[0]), [0, 1])
+        func picked(_ agent: ChatAgent, _ model: String, _ effort: String) -> ModelChoice {
+            ModelChoice(agent: agent, model: model, effort: effort)
+        }
+        XCTAssertEqual(picks.index(of: picked(.claudeCode, "big", "high"), on: "a"), 1)
+        XCTAssertEqual(picks.index(of: picked(.claudeCode, "big", "max"), on: "a"), 0, "an effort that isn't offered")
+        XCTAssertNil(picks.index(of: picked(.claudeCode, "small", "low"), on: "a"), "only the other device has it")
         XCTAssertEqual(picks.move(1, to: "b"), 5)
         XCTAssertEqual(picks.move(0, to: "b"), 5, "the model with another effort")
         XCTAssertEqual(picks.move(2, to: "c"), 6)
         XCTAssertEqual(picks.move(0, to: "c"), 6, "whatever that device has")
         XCTAssertEqual(picks.move(0, to: "gone"), 0)
         XCTAssertEqual(picks.move(99, to: "b"), 0)
+    }
+
+    /// The card's picker is the composer's, and offers only what can run.
+    func testTheCardsPickerOffersOnlyWhatCanRun() throws {
+        func choice(_ agent: ChatAgent, _ model: String, _ effort: String) -> WorkerChoice {
+            WorkerChoice(device: "a", name: "a", agent: agent, model: model, effort: effort, worktrees: false, online: true)
+        }
+        func model(_ id: String, _ name: String) -> ChatModel {
+            ChatModel(
+                id: id, name: name, description: "", efforts: ["low", "high", "max"], defaultEffort: "high", isDefault: false,
+                more: false)
+        }
+        let known = StartOffer(
+            accounts: ["claude", "claude@work"].map {
+                AgentAccount(
+                    id: $0, agent: .claudeCode, title: $0, name: "", state: .signedIn, problem: nil, version: nil,
+                    models: [model("opus-5-6", "Opus 5.6"), model("opus-5", "Opus 5")], modelsProblem: nil)
+            },
+            models: [.codex: [model("c", "Codex model")]], local: LocalModels(servers: []))
+        let offer = known.limited(to: [
+            choice(.claudeCode, "opus-5-6", "low"), choice(.claudeCode, "opus-5-6", "high"), choice(.claudeCode, "new", "low"),
+        ])
+        XCTAssertEqual(offer.agents, [.claudeCode], "no agent and no local model that can't run")
+        XCTAssertNil(offer.local)
+        XCTAssertEqual(offer.accounts.map(\.id), ["claude"], "the account it runs on")
+        let models = try XCTUnwrap(offer.accounts.first?.models)
+        XCTAssertEqual(models.map(\.name), ["Opus 5.6", "new"], "one this Mac doesn't know goes by its id")
+        XCTAssertEqual(models.map(\.efforts), [["low", "high"], ["low"]])
+        // A sensitive chat: only its local models.
+        let local = known.limited(to: [choice(.pi, "home/qwen", "")])
+        XCTAssertEqual(local.agents, [])
+        XCTAssertNotNil(local.local)
     }
 
     /// While a chat moves, both devices list it.

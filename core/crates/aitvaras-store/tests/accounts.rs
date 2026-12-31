@@ -210,6 +210,56 @@ async fn a_project_remembers_an_account_until_it_is_removed() {
     assert_eq!(agent(), "claude");
 }
 
+/// The user's chat on an added account makes the project's next one start with
+/// it, its model and effort, also after a restart; one Aitvaras starts, or on
+/// an agent this version doesn't know, doesn't.
+#[tokio::test]
+async fn a_chat_on_an_added_account_is_the_projects_last_choice() {
+    use aitvaras_model::{ChatId, ProjectId};
+    use aitvaras_store::{chats, settings};
+    let dir = tempfile::tempdir().unwrap();
+    let start = |agent: &'static str, by_user: bool, n: u128| {
+        let id = ChatId(uuid::Uuid::from_u128(n));
+        let mut chat = chats::NewChat::by_user(id, ProjectId::GENERAL, agent, "Plans");
+        chat.user_started = by_user;
+        chat.model = format!("model-{n}");
+        chat.effort = "high".into();
+        chat
+    };
+    let next = |peer: &common::Peer| {
+        let next = peer
+            .store
+            .read(|conn| settings::new_chat_defaults(conn, ProjectId::GENERAL))
+            .unwrap();
+        (next.agent, next.model, next.effort)
+    };
+    let used = ("claude@b2".into(), "model-2".into(), "high".into());
+    {
+        let peer = common::open(dir.path(), 1);
+        let chats = [
+            start("claude", true, 1),
+            start("claude@b2", true, 2),
+            start("codex", false, 3),
+            start("other@b2", true, 4),
+        ];
+        peer.store
+            .write(move |ctx| {
+                ctx.ensure_general()?;
+                accounts::add(ctx, "claude", "", "a1")?;
+                accounts::add(ctx, "claude", "Work", "b2")?;
+                for chat in &chats {
+                    chats::create(ctx, chat)?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(next(&peer), used);
+    }
+    let peer = common::open(dir.path(), 2);
+    assert_eq!(next(&peer), used, "after a restart");
+}
+
 /// A removed account's models go with it, and a read that was still under
 /// way doesn't bring them back.
 #[tokio::test]

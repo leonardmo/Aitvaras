@@ -527,6 +527,10 @@ pub enum ScreenSpec {
         /// the button. An older one would run them on itself.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         commands: bool,
+        /// Whether the app knows messages the user didn't type
+        /// (`TranscriptItem::Handed`); an older one gets them as text.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        handed: bool,
         chat: String,
         window: WindowRequest,
     },
@@ -545,6 +549,15 @@ pub enum ScreenSpec {
     CommandOutput {
         run: String,
     },
+}
+
+/// The user's answer in the dialog that asks before a chat is deleted (D46).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Confirmed {
+    /// The dialog said that the chat works and stops it first.
+    #[serde(default)]
+    pub stop: bool,
 }
 
 /// What a user can do on another device's screens.
@@ -884,8 +897,12 @@ pub enum Action {
         to: String,
         options: crate::moves::MoveOptions,
     },
+    /// `confirmed`: the user answered the dialog that asked (D46). Without
+    /// it, an app from before that dialog, this device asks with a card.
     DeleteChat {
         chat: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirmed: Option<Confirmed>,
     },
     /// The user lifts a chat's restriction to local models.
     LiftRestriction {

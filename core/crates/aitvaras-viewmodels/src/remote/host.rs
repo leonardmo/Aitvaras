@@ -108,6 +108,8 @@ impl std::fmt::Debug for ScreenHost {
 /// Forwards a screen's batches to the forwarding task.
 struct Forward {
     conversations: bool,
+    /// As [`ScreenSpec::Transcript::handed`].
+    handed: bool,
     /// The requests the device could answer (D35), as last sent on. `None`
     /// before the first page.
     asks: Mutex<Option<Vec<(String, u64)>>>,
@@ -264,7 +266,7 @@ impl crate::settings::SettingsListener for Forward {
 impl TranscriptListener for Forward {
     fn on_patches(&self, mut patches: Vec<TranscriptPatch>) {
         use crate::transcript::{MarkerTone, TranscriptItem};
-        if !self.conversations {
+        if !(self.conversations && self.handed) {
             for patch in &mut patches {
                 let rows = match patch {
                     TranscriptPatch::Reset { rows, .. }
@@ -274,11 +276,29 @@ impl TranscriptListener for Forward {
                     _ => continue,
                 };
                 for row in rows {
-                    if let TranscriptItem::Conversation { summary, .. } = &row.item {
-                        row.item = TranscriptItem::Marker {
-                            text: summary.clone(),
-                            tone: MarkerTone::Info,
-                        };
+                    match &row.item {
+                        TranscriptItem::Conversation { summary, .. } if !self.conversations => {
+                            row.item = TranscriptItem::Marker {
+                                text: summary.clone(),
+                                tone: MarkerTone::Info,
+                            };
+                        }
+                        // As it was before there was a row for it.
+                        TranscriptItem::Handed {
+                            text, instructions, ..
+                        } if !self.handed => {
+                            row.item = TranscriptItem::User {
+                                text: if text.is_empty() {
+                                    instructions.clone()
+                                } else {
+                                    format!("[Aitvaras] {instructions}\n\n{text}")
+                                },
+                                accepted: true,
+                                attachments: Vec::new(),
+                                into_turn: false,
+                            };
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -546,6 +566,7 @@ impl ScreenHost {
         let (tx, rx) = mpsc::channel(QUEUE);
         let overflow = Arc::new(AtomicBool::new(false));
         let forward = Arc::new(Forward {
+            handed: matches!(&screen, ScreenSpec::Transcript { handed: true, .. }),
             conversations: matches!(
                 &screen,
                 ScreenSpec::Transcript {
@@ -1101,7 +1122,15 @@ impl ScreenHost {
                 core.lift_restriction_for(&chat, Some(&from)).await?;
                 Reply::Done
             }
-            Action::DeleteChat { chat } => Reply::Created {
+            Action::DeleteChat {
+                chat,
+                confirmed: Some(answer),
+            } => {
+                core.delete_chat_confirmed_for(&chat, answer.stop, from)
+                    .await?;
+                Reply::Done
+            }
+            Action::DeleteChat { chat, .. } => Reply::Created {
                 id: core.delete_chat_for(&chat, from).await?,
             },
             Action::MoveChat { chat, to, options } => Reply::Moved {
@@ -1485,6 +1514,7 @@ mod conversation_tests {
         let (tx, mut rx) = mpsc::channel(1);
         let forward = Forward {
             conversations: false,
+            handed: false,
             tx,
             overflow: Arc::new(AtomicBool::new(false)),
             asks: Mutex::default(),
@@ -1503,9 +1533,44 @@ mod conversation_tests {
                 subchat: None,
             },
         };
-        TranscriptListener::on_patches(&forward, vec![TranscriptPatch::Append { rows: vec![row] }]);
+        let task = TranscriptRow {
+            seq: 2,
+            item: TranscriptItem::Handed {
+                summary: "Task from".into(),
+                from: Some("Release".into()),
+                chat: Some("c".into()),
+                line: "Check it".into(),
+                text: "Check it".into(),
+                instructions: "You are a subchat.".into(),
+                edited: false,
+            },
+            ..row.clone()
+        };
+        let go_on = TranscriptRow {
+            seq: 3,
+            item: TranscriptItem::Handed {
+                summary: "Continued".into(),
+                from: None,
+                chat: None,
+                line: String::new(),
+                text: String::new(),
+                instructions: aitvaras_model::handed::CONTINUE.into(),
+                edited: false,
+            },
+            ..row.clone()
+        };
+        let rows = vec![row, task, go_on];
+        TranscriptListener::on_patches(&forward, vec![TranscriptPatch::Append { rows }]);
         let batch = rx.try_recv().expect("batch");
         assert_eq!(batch.patches[0]["rows"][0]["item"]["type"], "marker");
+        let shown = |at: usize| batch.patches[0]["rows"][at]["item"].clone();
+        assert_eq!(shown(1)["type"], "user");
+        assert_eq!(
+            shown(1)["text"],
+            "[Aitvaras] You are a subchat.\n\nCheck it"
+        );
+        assert_eq!(shown(2)["type"], "user");
+        assert_eq!(shown(2)["text"], aitvaras_model::handed::CONTINUE);
     }
 
     /// A resting device is woken by a request it can answer and by its end,
@@ -1515,6 +1580,7 @@ mod conversation_tests {
         let (tx, mut rx) = mpsc::channel(8);
         let forward = Forward {
             conversations: true,
+            handed: true,
             tx,
             overflow: Arc::default(),
             asks: Mutex::default(),

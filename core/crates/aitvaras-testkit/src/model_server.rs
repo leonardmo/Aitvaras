@@ -175,6 +175,26 @@ impl FakeModelServer {
         self.plain(&["ignored"]);
     }
 
+    /// What Ollama says about one model: its context under its architecture's
+    /// name, as for the models whose size its list leaves out.
+    pub fn shows(&self, model: &str, max_context: u64) {
+        let info = json!({
+            "general.architecture": "fake3", "fake3.context_length": max_context,
+            "fake3.vision.context_length": 77
+        });
+        self.shows_answer(model, 200, json!({ "model_info": info }).to_string());
+    }
+
+    /// Any other answer about one model.
+    pub fn shows_answer(&self, model: &str, status: u16, body: impl Into<String>) {
+        self.answer(&show(model), status, body);
+    }
+
+    /// The question about one model is never answered.
+    pub fn shows_never(&self, model: &str) {
+        self.answer(&show(model), NEVER, "");
+    }
+
     /// Answers with nothing but an OpenAI-compatible list.
     pub fn plain(&self, models: &[&str]) {
         let data: Vec<Value> = models
@@ -189,6 +209,22 @@ impl Drop for FakeModelServer {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+/// Where the answer about one model of Ollama's is kept.
+fn show(model: &str) -> String {
+    format!("/api/show {model}")
+}
+
+/// Not a status: the client waits until it gives up.
+const NEVER: u16 = 0;
+
+/// One in the format whose context size Ollama's list leaves out.
+pub fn ollama_model_without_size(name: &str, digest: &str) -> Value {
+    let mut model = ollama_model(name, 0);
+    model["digest"] = json!(digest);
+    model["details"] = json!({"parent_model": "", "format": "safetensors"});
+    model
 }
 
 /// One model in Ollama's list, able to chat and to call tools.
@@ -298,12 +334,22 @@ async fn answer(
             lock(&routes).insert("/api/ps".to_owned(), (200, running));
         }
     }
+    let route = if (method, path) == ("POST", "/api/show") {
+        let asked: Value = serde_json::from_slice(&body).unwrap_or_default();
+        show(asked["model"].as_str().unwrap_or_default())
+    } else {
+        path.to_owned()
+    };
     let (status, body) = routes
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .get(path)
+        .get(&route)
         .cloned()
         .unwrap_or((404, "404 page not found".into()));
+    if status == NEVER {
+        let _ = stream.read(&mut [0u8; 1]).await;
+        return Ok(());
+    }
     // A redirect leads where its body says.
     let location = if (300..400).contains(&status) {
         format!("Location: {body}\r\n")

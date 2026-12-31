@@ -462,10 +462,12 @@ struct ModelColumns: View {
     private func localRow(_ model: ServerModel) -> some View {
         let kept = restricted && !model.local
         let ending = kept ? RestrictedChat.label : LocalModels.ending(model)
+        let under = kept ? nil : LocalModels.note(model)
         return PickerRow(
             title: model.id,
             detail: [model.id, kept ? RestrictedChat.reason : ending, model.local ? nil : "Counts as cloud"]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". "),
+            note: under, noteWidth: nil, titleLines: 3,
             selected: isChosen && choice.model == model.choice,
             trailing: ending.isEmpty ? nil : AnyView(note(ending).monospacedDigit().fixedSize())
         ) {

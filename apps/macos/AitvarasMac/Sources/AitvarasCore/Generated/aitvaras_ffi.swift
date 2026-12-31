@@ -1033,9 +1033,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func defaultProjectFolder(name: String) async throws  -> String
     
     /**
-     * Asks to delete a chat of this device; returns the approval card.
+     * Deletes a chat of this device. Only for the user's answer in the
+     * dialog that asks (D46); `stop`: it said that the chat works and is
+     * stopped first.
      */
-    func deleteChat(chatId: String) async throws  -> String
+    func deleteChat(chatId: String, stop: Bool) async throws 
     
     func deleteMcpServer(serverId: String) async throws 
     
@@ -2531,20 +2533,22 @@ open func defaultProjectFolder(name: String)async throws  -> String  {
 }
     
     /**
-     * Asks to delete a chat of this device; returns the approval card.
+     * Deletes a chat of this device. Only for the user's answer in the
+     * dialog that asks (D46); `stop`: it said that the chat works and is
+     * stopped first.
      */
-open func deleteChat(chatId: String)async throws  -> String  {
+open func deleteChat(chatId: String, stop: Bool)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_chat(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterBool.lower(stop)
                 )
             },
-            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterString.lift,
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -6603,10 +6607,9 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func declineProposalServer(proposal: String, server: String) async throws 
     
     /**
-     * Asks that device to delete one of its chats; returns the approval
-     * card that waits there.
+     * Deletes one of that device's chats, as on this one.
      */
-    func deleteChat(chatId: String) async throws  -> String
+    func deleteChat(chatId: String, stop: Bool) async throws 
     
     func deny(cardId: String, reason: String?) async throws 
     
@@ -7272,21 +7275,20 @@ open func declineProposalServer(proposal: String, server: String)async throws   
 }
     
     /**
-     * Asks that device to delete one of its chats; returns the approval
-     * card that waits there.
+     * Deletes one of that device's chats, as on this one.
      */
-open func deleteChat(chatId: String)async throws  -> String  {
+open func deleteChat(chatId: String, stop: Bool)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_delete_chat(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterBool.lower(stop)
                 )
             },
-            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterString.lift,
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -9824,7 +9826,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_default_project_folder() != 50837) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat() != 20221) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat() != 41141) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_mcp_server() != 65341) {
@@ -10352,7 +10354,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_decline_proposal_server() != 40512) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat() != 37377) {
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat() != 56409) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_deny() != 131) {

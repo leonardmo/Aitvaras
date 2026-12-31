@@ -139,7 +139,7 @@ fun ChatsScreen(session: Session) {
             }
             itemsIndexed(rows, key = { _, it -> "chat ${it.row.device} ${it.row.chat.id}" }) { index, (row, fold, below) ->
                 ChatRow(
-                    row, Modifier.animateItem().boxSlice(last = index == rows.lastIndex && !more && !archive), start = if (below) SUBCHAT_INDENT else CHAT_INDENT, menu = if (row.copy) null else ({ menu = row }),
+                    row, Modifier.animateItem().boxSlice(last = index == rows.lastIndex && !more && !archive), start = if (below) SUBCHAT_INDENT else CHAT_INDENT, menu = if (!row.copy || session.devices.any { it.id == row.device }) ({ menu = row }) else null,
                     draft = row.chat.id in session.drafts.chats, runs = session.commandsOf(row.device)?.running(row.chat.id) != null, fold = fold, toggleFold = { folded.toggle(row.chat.id) },
                 ) { session.open(row) }
             }
@@ -152,7 +152,7 @@ fun ChatsScreen(session: Session) {
             }
             itemsIndexed(archived, key = { _, it -> "chat ${it.device} ${it.chat.id}" }) { index, row ->
                 ChatRow(
-                    row, Modifier.animateItem().boxSlice(last = index == archived.lastIndex), start = CHAT_INDENT, menu = if (row.copy) null else ({ menu = row }),
+                    row, Modifier.animateItem().boxSlice(last = index == archived.lastIndex), start = CHAT_INDENT, menu = if (!row.copy || session.devices.any { it.id == row.device }) ({ menu = row }) else null,
                     draft = row.chat.id in session.drafts.chats, runs = session.commandsOf(row.device)?.running(row.chat.id) != null,
                 ) { session.open(row) }
             }
@@ -175,7 +175,7 @@ fun ChatsScreen(session: Session) {
     }
     session.projects.rows.firstOrNull { it.id == projectMenu }?.let { ProjectMenu(session, it) { projectMenu = null } }
     // As the chat is now: a turn may start while its menu is open.
-    menu?.let(session.allChats::now)?.let { row -> session.devices.firstOrNull { it.id == row.device }?.let { ChatMenu(session, it, row.chat) { menu = null } } }
+    menu?.let(session.allChats::now)?.let { row -> session.devices.firstOrNull { it.id == row.device }?.let { ChatMenu(session, it, row.chat, row.copy) { menu = null } } }
 }
 
 /** Where a project's name starts, and below it its chats' glyphs, which stand in a wider frame than its icon. */

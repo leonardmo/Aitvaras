@@ -415,10 +415,11 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
     which opens that device's switch). The project's "Copies of Chats" menu sets the
     setting; under "Only on" it suggests naming a device that's always on,
     such as the server.
-  - **Delete** is for the owner, on an idle chat, after an approval card
-    (`chat.delete`, `confirmable`); another device can ask for it where it
-    steers the owner's chats remotely (the server's), and the card still
-    shows on the owner. It deletes the chat and its transcript
+  - **Delete** is done by the owner (`chat.delete`, `confirmable`), once the
+    user answered the dialog on whichever device they are (D46). A device that
+    may use the owner sends that answer along; the owner checks it like any
+    request and logs it. An app from before the dialog sends none, and the owner
+    asks with a card, as it does for an agent. It deletes the chat and its transcript
     and leaves a tombstone, signed like a mirror head, that travels like
     one, so the mirrors disappear everywhere, the server's included, and an
     older head can't bring one back.

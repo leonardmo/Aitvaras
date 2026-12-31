@@ -538,11 +538,9 @@ final class ServerPairingTests: XCTestCase {
             open.transcript.window.rows.contains { "\($0)".contains("Plant tomatoes") }
         }
 
-        // The first Mac deletes one chat (after its card): the copy goes.
+        // The first Mac deletes one chat (after its dialog): the copy goes.
         let placed = try XCTUnwrap(first.chats(in: garden).first { $0.chat.id == beans.id })
-        await first.delete(placed)
-        try await until("the delete card") { !first.approvals.rows.isEmpty }
-        first.approve(try XCTUnwrap(first.allApprovals.first), forProject: false)
+        await first.delete(placed, stop: true)
         try await until("the copy deleted", timeout: .seconds(90)) { second.mirror(beans.id) == nil }
         XCTAssertNil(first.lastError)
 

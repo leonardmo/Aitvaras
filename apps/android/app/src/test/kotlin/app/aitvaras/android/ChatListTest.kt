@@ -38,6 +38,7 @@ import app.aitvaras.android.ui.DockState
 import app.aitvaras.android.ui.LocalDock
 import app.aitvaras.android.ui.chat.InsteadOfComposer
 import app.aitvaras.android.ui.chat.LoadingChat
+import app.aitvaras.android.ui.chats.ChatDeletion
 import app.aitvaras.android.ui.chats.ChatMenu
 import app.aitvaras.android.ui.chats.ChatOnDevice
 import app.aitvaras.android.ui.chats.ChatRow
@@ -149,14 +150,47 @@ class ChatListTest {
     fun theMenuGreysWhatTheChatCantDoNow() {
         val session = session(chat("a", ChatState.RUNNING).copy(restricted = true))
         compose.setContent { AitvarasTheme(dark = false) { ChatMenu(session, session.devices.first(), session.devices.first().chat("a")!!) {} } }
-        for (off in listOf("Allow cloud models…", "Archive", "Delete…")) compose.onNodeWithText(off).assertIsNotEnabled()
-        compose.onAllNodes(hasText("Once this turn has ended")).assertCountEquals(3)
-        for (on in listOf("Rename", "Choose glyph", "Move to…", "New subchat")) compose.onNodeWithText(on).assertIsEnabled()
+        for (off in listOf("Allow cloud models…", "Archive")) compose.onNodeWithText(off).assertIsNotEnabled()
+        compose.onAllNodes(hasText("Once this turn has ended")).assertCountEquals(2)
+        for (on in listOf("Rename", "Choose glyph", "Move to…", "New subchat", "Delete…")) compose.onNodeWithText(on).assertIsEnabled()
         // Its device goes away while the menu is open.
         compose.runOnIdle { devices("mac" to DeviceLink.OFFLINE, "server" to DeviceLink.ONLINE) }
-        for (off in listOf("Rename", "Choose glyph", "Move to…", "New subchat", "Archive", "Delete…")) compose.onNodeWithText(off).assertIsNotEnabled()
+        for (off in listOf("Rename", "Choose glyph", "Move to…", "New subchat", "Archive")) compose.onNodeWithText(off).assertIsNotEnabled()
         compose.onNodeWithText("mac is offline").assertExists()
         compose.onNodeWithText("Once this turn has ended").assertDoesNotExist()
+    }
+
+    /** One question, where the user is, and it follows what the chat does (launch-and-notices.md). */
+    @Test
+    fun deletingAsksInADialogAndOpensANewChatInTheProject() {
+        val session = session(chat("a", ChatState.RUNNING))
+        val mac = session.devices.first()
+        session.open(mac, "a")
+        compose.setContent { AitvarasTheme(dark = false) { ChatMenu(session, mac, mac.chat("a")!!) {} } }
+        compose.onNodeWithText("Delete…").performClick()
+        compose.onNodeWithText("Delete “Chat a”?").assertExists()
+        compose.onNodeWithText("Its messages and attached files are deleted on mac, and every copy with them.", substring = true).assertExists()
+        compose.runOnIdle { devices("mac" to DeviceLink.OFFLINE, "server" to DeviceLink.ONLINE) }
+        compose.onNodeWithText("mac is offline, so the chat can't be deleted now.", substring = true).assertExists()
+        compose.onNodeWithText("Delete").assertIsNotEnabled()
+        compose.runOnIdle { devices("mac" to DeviceLink.ONLINE, "server" to DeviceLink.ONLINE) }
+        compose.onNodeWithText("Stop and Delete").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("a" to true), phone.remotes["mac"]!!.deleted)
+            assertNull(session.chat)
+            assertEquals("p", session.newChat!!.project.id)
+        }
+    }
+
+    @Test
+    fun whatTheDeleteDialogSays() {
+        fun deletion(state: ChatState = ChatState.SEEN, away: String? = null, subchats: Boolean = false) = ChatDeletion("Plans", state, "Home server", away, subchats)
+        assertEquals(listOf("Delete", null, true, false), deletion().run { listOf(action, note, possible, stops) })
+        assertTrue(deletion(subchats = true).lost.endsWith("every copy with them. Its subchats stay."))
+        for (state in listOf(ChatState.RUNNING, ChatState.NEEDS_YOU))
+            assertEquals(listOf("Stop and Delete", "It is still working and is stopped first.", true, true), deletion(state).run { listOf(action, note, possible, stops) })
+        assertEquals(listOf("Delete", false), deletion(ChatState.RUNNING, away = "Home server is offline").run { listOf(action, possible) })
+        assertEquals(false, deletion(ChatState.MOVING).possible)
     }
 
     @Test

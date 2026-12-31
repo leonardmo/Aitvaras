@@ -543,10 +543,10 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
-    func deleteChat(chat: String) async throws -> String {
+    func deleteChat(chat: String, stop: Bool) async throws {
         switch self {
-        case .mac(let c): try await c.deleteChat(chatId: chat)
-        case .device(let r): try await r.deleteChat(chatId: chat)
+        case .mac(let c): try await c.deleteChat(chatId: chat, stop: stop)
+        case .device(let r): try await r.deleteChat(chatId: chat, stop: stop)
         }
     }
 

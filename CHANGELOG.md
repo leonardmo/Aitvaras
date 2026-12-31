@@ -9,17 +9,41 @@ Notable changes per release. The format follows
 
 ### Added
 
-- **Run suggested commands:** a command an agent suggests has a Run button, on the
-  Mac and on the phone. It runs on the device that has the chat, also on a server,
-  with your rights there and only after your click. A terminal shows the output and
-  takes what you type; the agent sees none of it until you press Send to Chat. If
-  the connection is lost, the command goes on and Stop still reaches it. Servers
-  that are already installed need the new service file for `sudo` in such a command
-  (`deploy/README.md`).
+- **Run suggested commands on another device:** the Run button now also works in a
+  chat on another Mac or on a server, from the Mac and from the phone. The command
+  runs on the device that has the chat, with your rights there and only after your
+  click, and the phone has the terminal too. If the connection is lost, the command
+  goes on and Stop still reaches it. Servers that are already installed need the new
+  service file for `sudo` in such a command (`deploy/README.md`).
+
+## [0.3.1] - 2026-12-31
+
+### Added
+
+- **Dictation:** speak instead of typing in every message box, on the Mac and the
+  phone. The sound never leaves the device. The speech model is a download of
+  669 MB, once per device and only after your yes.
+- **Run a suggested command:** on the Mac, a command an agent suggests has a Run
+  button. It runs in a terminal beside the chat with your own rights, and only your
+  click starts it. The agent sees the output only when you press Send to Chat. For
+  chats that run on that Mac.
+- **Cards say what a command does** in one plain sentence, written by a small model
+  of the chat's own agent. It can be wrong and decides nothing. You can choose the
+  model or turn it off in Settings, Chats; for local models it is off until you turn
+  it on. Explain does the same for commands that already ran.
+- **GitHub without cards:** agents read issues, pull requests and checks of the
+  project's own repository and fetch from it. They can comment, review and push the
+  chat's own branch with your GitHub login: in Ask you decide, in Auto the reviewer
+  does. In Full access an agent can do this without asking you.
+- **What a project's builds need:** a setup command that runs in each new worktree,
+  and agents can propose a host the project's builds always need. The Mac's project
+  page shows the size of the build caches and clears them.
+- **Local servers for agents (Mac):** a command can get the local ports it needs, such
+  as a dev server and the tests against it. Stop above the message box ends it.
 - **Agent versions:** a device's page shows which Claude Code and Codex its chats
   run and whether a newer one is there. Update gets Aitvaras's own copy from the
-  maker, checks it and tests it before new chats use it; running chats stay on
-  theirs. You can go back to the version before, install a missing one from Add
+  maker, checks it and tests it before chats use it. A running turn finishes on the
+  old one, and its chat switches with the next message. You can go back to the version before, install a missing one from Add
   Agent, and do all of it for a paired device after approving its card.
 - **Steps from Claude Code and Pi:** on a longer task the activity panel now shows
   the agent's steps and how far it is, as it did only for Codex.
@@ -30,18 +54,43 @@ Notable changes per release. The format follows
   says so. It opens the whole card on top, with the chat and device it is from, one
   after the other. Nothing takes the keyboard, and a card that just appeared can't be
   answered by accident.
+- **Notifications the system blocks:** Settings says when macOS or Android keeps them
+  back, with a button to the right page.
+- **Android app** (not part of the release's downloads yet): swipe right to leave a
+  chat, search in Settings, signing in an agent in its account's row, adding a server
+  and connecting it from one card, clearing old activity, a backdrop of your own
+  colors, and the same marks in the chat list as on the Mac.
 
 ### Changed
 
 - **Quieter notifications:** while you are active in Aitvaras on one device, your
   other devices wait up to two minutes before they notify you about a chat, and stay
   quiet if you react.
-
-### Changed
-
+- **How many answers wait for you:** the number on the Mac's Dock icon now also counts
+  questions, plans and proposals, and the phone says it in one silent notification.
 - **A message sent while the agent works** waits above the composer and goes out
   when the turn is done. Two buttons on it send it in between, or interrupt the
   agent. Before, it went into the running turn at once.
+- Chats and devices that can't be reached say why.
+- A click on a chat's title renames it, and Settings has a cogwheel.
+- The Android app needs Android 13 or newer.
+
+### Fixed
+
+- **Mac:** pictures in an agent's answer show again when a chat on that Mac works in a
+  worktree or a subfolder.
+- **Mac:** a chat with a waiting card opens at its end.
+
+### Security
+
+- **Mac:** a command in the sandbox can no longer read the arguments and environment
+  of your other programs.
+- **Mac:** when a command an agent runs with extra hosts or outside the sandbox, after
+  a yes for that one command, ends, the programs it left in the background end too.
+  An app or service it had macOS start stays.
+- **Mac:** MCP servers, git and its hooks no longer act under the macOS permissions you
+  gave Aitvaras, such as the microphone or your Documents folder. macOS may
+  ask again in the program's own name.
 
 ## [0.3.0] - 2026-12-28
 

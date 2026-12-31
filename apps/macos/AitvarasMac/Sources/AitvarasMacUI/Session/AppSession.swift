@@ -67,6 +67,8 @@ public final class AppSession {
     /// The device Add Agent… is open for.
     var addingAgent: AddAgentRequest?
     var projectDeletion: ProjectDeletionCard?
+    /// The chat whose dialog asks whether to delete it.
+    var chatDeletion: PlacedChat?
     var requestingProjectDeletion = false
     var answeringProjectDeletion = false
     var closingProjectDeletion = false
@@ -150,6 +152,8 @@ public final class AppSession {
 
     /// What new chats start with, by project (`loadNewChatDefault`).
     private var newChatDefaults: [String: ModelChoice] = [:]
+    /// The account last used in a project that only another device has.
+    private var usedElsewhere: [String: ModelChoice] = [:]
 
     /// Model context sizes learned from turns, for the model picker.
     let contextSizes = ContextSizes()
@@ -517,18 +521,6 @@ public final class AppSession {
         }
     }
 
-    /// Asks the device that runs `chat` to delete it, with its mirrors
-    /// everywhere. An approval card waits there; Activity shows it.
-    func delete(_ chat: PlacedChat) async {
-        guard chat.mirror == nil, let target = target(chat.place) else { return }
-        do {
-            _ = try await target.deleteChat(chat: chat.chat.id)
-            select(.activity)
-        } catch {
-            lastError = Self.describe(error)
-        }
-    }
-
     /// Sets which devices keep copies of the project's chats (replicated).
     func setMirrors(_ mirrors: ProjectMirrors, for project: String) {
         perform { try await $0.setProjectMirrors(projectId: project, mirrors: mirrors) }
@@ -725,6 +717,11 @@ public final class AppSession {
                 project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
                 model: model, effort: effort, account: account, parent: parent)
             draft?.sent(text, attachments: attachments)
+            if parent == nil, let picked = draft?.pick.choice, picked.agent == agent {
+                await remember(
+                    ModelChoice(agent: agent, model: model ?? "", effort: effort ?? "", account: account),
+                    in: project, on: place)
+            }
             // It started with the usual limit, which stays if this fails.
             if openFullAccess {
                 do { try await target.setFullAccess(chat: id, open: true) } catch { lastError = Self.describe(error) }
@@ -851,6 +848,10 @@ public final class AppSession {
         guard let id = project ?? generalProjectId,
               let defaults = try? await core.newChatDefaults(projectId: id)
         else { return nil }
+        let used = defaults.elsewhere.map {
+            ModelChoice(agent: ChatAgent(kind: $0.agent), model: "", effort: "", account: $0.account)
+        }
+        if usedElsewhere[id] != used { usedElsewhere[id] = used }
         return ModelChoice(
             agent: ChatAgent(kind: defaults.agent), model: defaults.model, effort: defaults.effort,
             account: defaults.account)
@@ -914,15 +915,42 @@ public final class AppSession {
         (project ?? generalProjectId).flatMap { newChatDefaults[$0] }
     }
 
-    /// Changes the open chat's model and effort; they apply from its next
-    /// turn.
+    /// The same for a chat on `place`: another device may have the account
+    /// last used, where this Mac goes on with one of its own.
+    func newChatDefault(for project: String?, on place: Place) -> ModelChoice? {
+        let used = place == .mac ? nil : (project ?? generalProjectId).flatMap { usedElsewhere[$0] }
+        return used ?? newChatDefault(for: project)
+    }
+
+    /// The user picked this for a chat on another device, which remembers it
+    /// for its own; the project's next new chat here starts with it too.
+    /// `row`: the chat as it was. With the same model only its effort was
+    /// chosen, not the version it may have been kept on (#637).
+    func remember(_ choice: ModelChoice, in project: String, on place: Place, instead row: ChatSummary? = nil) async {
+        guard place != .mac else { return }
+        if let row, row.agent == choice.agent, row.model == choice.model,
+           choice.backend == row.account ?? choice.agent.backend {
+            try? await core.rememberChatChoice(projectId: project, settingId: "chats.effort", value: choice.effort)
+            return
+        }
+        // Only for later: the chat has it already.
+        try? await core.rememberChatChoice(projectId: project, settingId: "chats.agent", value: choice.backend)
+        try? await core.rememberChatChoice(projectId: project, settingId: "chats.model", value: choice.model)
+        try? await core.rememberChatChoice(projectId: project, settingId: "chats.effort", value: choice.effort)
+    }
+
     /// The agent, model and effort from the chat's next turn; another
     /// agent there catches up on what it missed (#282).
     func setModel(_ choice: ModelChoice, for chat: OpenChat) async {
+        let row = summary(of: chat.id, on: chat.place)
         do {
             try await chat.target.setAgent(
                 chat: chat.id, agent: choice.agent, model: choice.model, effort: choice.effort,
                 account: choice.account)
+            // What a subchat runs on is for its own task.
+            if let row, row.parent == nil {
+                await remember(choice, in: row.projectId, on: chat.place, instead: row)
+            }
         } catch {
             lastError = Self.describe(error)
         }
