@@ -19175,7 +19175,8 @@ data class WorkerChoice (
     var `accountName`: kotlin.String? = null 
     , 
     /**
-     * Says that it isn't the parent's account, in a sentence for the card.
+     * The account in a sentence for the card, and that it isn't the
+     * parent's where it isn't. `None` where there is only one, without a name.
      */
     var `accountNote`: kotlin.String? = null 
     

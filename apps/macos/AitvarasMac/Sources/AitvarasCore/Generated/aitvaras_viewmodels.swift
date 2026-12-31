@@ -17916,7 +17916,8 @@ public struct WorkerChoice: Equatable, Hashable {
      */
     public var accountName: String?
     /**
-     * Says that it isn't the parent's account, in a sentence for the card.
+     * The account in a sentence for the card, and that it isn't the
+     * parent's where it isn't. `None` where there is only one, without a name.
      */
     public var accountNote: String?
 
@@ -17942,7 +17943,8 @@ public struct WorkerChoice: Equatable, Hashable {
          * without a name.
          */accountName: String? = nil, 
         /**
-         * Says that it isn't the parent's account, in a sentence for the card.
+         * The account in a sentence for the card, and that it isn't the
+         * parent's where it isn't. `None` where there is only one, without a name.
          */accountNote: String? = nil) {
         self.device = device
         self.name = name
