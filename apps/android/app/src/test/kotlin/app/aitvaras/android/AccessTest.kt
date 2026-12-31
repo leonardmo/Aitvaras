@@ -32,7 +32,7 @@ class AccessTest {
     private val shown = shadowOf(app.getSystemService(NotificationManager::class.java))
     private val phone = SilentCore()
     private val notifier = PhoneNotifier(app)
-    private val session = Session(phone, notifier, SharedFiles(app), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null })
+    private val session = Session(phone, notifier, SharedFiles(app), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null }, cardDesk = { NoCards })
 
     init {
         runBlocking { session.connect(NoKeys, java.io.File("peers"), "Phone", "0") }

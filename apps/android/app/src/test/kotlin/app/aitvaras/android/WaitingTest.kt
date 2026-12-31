@@ -168,7 +168,8 @@ class WaitingTest {
         assertEquals(emptyList<Int>(), number())
     }
 
-    private fun settle() {
+    /** What waits, and then the number of it: one change after the other. */
+    private fun settle() = repeat(2) {
         Snapshot.sendApplyNotifications()
         shadowOf(Looper.getMainLooper()).idle()
     }

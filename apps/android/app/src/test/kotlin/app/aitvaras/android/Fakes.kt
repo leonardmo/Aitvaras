@@ -35,6 +35,9 @@ import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.UpdateTo
 import uniffi.aitvaras_viewmodels.WindowRequest
+import uniffi.aitvaras_ffi.CardDeskInterface
+import uniffi.aitvaras_viewmodels.WaitingPlace
+import uniffi.aitvaras_viewmodels.WaitingView
 
 /** Ends quietly: without a core, the real one throws into whichever test runs next. */
 internal class SilentSubscription : ScreenSubscription(NoHandle) {
@@ -177,4 +180,15 @@ internal class SilentCore : AitvarasCore(NoHandle) {
 internal object NoKeys : DeviceKeyStore {
     override fun load(name: String): ByteArray? = null
     override fun store(name: String, value: ByteArray) = Unit
+}
+
+/** The core's desk with nothing on it. The real one needs the core's library. */
+internal object NoCards : CardDeskInterface {
+    private val nothing = WaitingView(null, 0u, null)
+    override fun update(places: List<WaitingPlace>, openChat: String?, devices: UInt) = nothing
+    override fun view() = nothing
+    override fun open() = nothing
+    override fun putAway() = nothing
+    override fun next() = nothing
+    override fun answer(turn: ULong) = false
 }
