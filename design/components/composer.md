@@ -374,7 +374,9 @@ speech engine has none.
   Try Again until the model is there; a damaged one is deleted first. Trying again never sends: the text goes into the message.
 - **No microphone:** "Aitvaras isn't allowed to use the microphone." with **Open
   Settings**; "No microphone found."; "The microphone delivers no sound." when
-  nothing came for two seconds, also after a second start.
+  nothing came for two seconds, also after a second start. On the phone also
+  "Another app is using the microphone.": Android gives it to one at a time, the
+  Mac to all.
 - **One recording at a time.** Leaving the chat, or the app on the phone, while
   it records is like pressing the mic: nobody is recorded where they don't see
   it. After 30 minutes a recording ends the same way.

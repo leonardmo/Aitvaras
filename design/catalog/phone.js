@@ -55,14 +55,15 @@ const gauges = (five = 64, week = 13, ctx = 35) => `<button class="usage-mini" d
 const modeChip = (mode) => `<button class="chip ph-mode ${mode === 'full' ? 'risk' : ''}" data-ph="sheet:settings" title="${modes[mode][1]}" aria-label="${modes[mode][1]}">${ic(modes[mode][0], 17, mode === 'full' ? '' : 'dim')}${mode === 'full' ? '<span class="num">42m</span>' : ''}</button>`;
 const tabs = [['chats', 'chat', 'Chats'], ['memory', 'memory', 'Memory'], ['activity', 'activity', 'Activity'], ['settings', 'settings', 'Settings']];
 
-const dock = ({ mode = 'auto', text = '', placeholder = 'Message', waiting = 2, model = 'Opus, Medium', files = '', search = '' } = {}) => `<div class="ph-dock">
+const dock = ({ mode = 'auto', text = '', placeholder = 'Message', waiting = 2, model = 'Opus', files = '', search = '', voice = '', line = '' } = {}) => `<div class="ph-dock">
     <div class="ph-glass glass">
       <div class="ph-bar"><i class="ph-pick"></i>${tabs.map(([id, name, label]) => `<button class="ph-tab" data-ph="tab:${id}" data-tab="${id}" title="${label}" aria-label="${label}">${ic(name, 24)}${id === 'activity' && waiting ? `<span class="wait-count">${waiting}</span>` : ''}</button>`).join('')}</div>
       <div class="ph-comp">
-        ${files ? `<div class="ph-files">${files}</div>` : ''}
-        <div class="ph-editor" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="${placeholder}" data-placeholder="${placeholder}">${text}</div>
+        ${files ? `<div class="ph-files">${files}</div>` : ''}${line ? `<div class="ph-line">${line}</div>` : ''}
+        <div class="ph-editor" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="${placeholder}" data-placeholder="${voice ? '' : placeholder}">${text}</div>${voice ? `
+        <div class="ph-voice"><button title="Discard recording" aria-label="Discard recording">${ic('x')}</button>${voice === 'recording' ? `${d.soundWave(62)}<span class="num">0:12</span>` : '<span class="ph-ph">Transcribing…</span>'}</div>` : ''}
         <div class="ph-tools"><button class="ph-attach" data-ph="sheet:attach" title="Attach" aria-label="Attach">${ic('paperclip')}</button>
-          <button class="chip ph-model" data-ph="sheet:settings"><span class="agent-mark">${ic('cloud', 12)}</span>${mode === 'full' ? model.split(',')[0] : model}</button><span class="grow"></span>${gauges()}${modeChip(mode)}</div>
+          <button class="chip ph-model" data-ph="sheet:settings"><span class="agent-mark">${ic('cloud', 12)}</span>${mode === 'full' ? model.split(',')[0] : model}</button><span class="grow"></span>${gauges()}${modeChip(mode)}<button class="ph-mic ${voice === 'recording' ? 'on' : ''}" title="${voice === 'recording' ? 'Stop and insert text' : 'Dictate'}" aria-label="${voice === 'recording' ? 'Stop and insert text' : 'Dictate'}" ${voice === 'transcribing' ? 'disabled' : ''}>${ic('mic')}</button></div>
       </div>
       <div class="ph-find"><button class="ph-attach" data-ph="home" title="Close" aria-label="Close">${ic('x')}</button><span class="ph-query">${search || '<span class="ph-ph">Search chats</span>'}</span></div>
     </div>
@@ -295,6 +296,9 @@ export function addPhone(helpers) {
     () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'One line' }),
     () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'Typing', keys: true, dockOpts: { text: 'Move the sowing to Thursday, and' } }),
     () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'With files', attrs: 'data-compose data-files', dockOpts: { text: 'Does this plan fit?', files: fileChip('Garden.jpg', 'JPEG, 1.4 MB', 'image') + fileChip('beds.pdf', 'PDF, 2.1 MB', 'doc') } }),
+    () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'Dictating', note: 'The mic again puts the text into the message, Send sends it, ✕ discards', attrs: 'data-compose data-text', dockOpts: { voice: 'recording' } }),
+    () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'Becoming text', attrs: 'data-compose', dockOpts: { voice: 'transcribing' } }),
+    () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'A call took the microphone', note: 'Nothing said is lost', attrs: 'data-compose data-line', dockOpts: { line: 'The recording was interrupted (0:42). <button>Try Again</button> <button>Delete</button>' } }),
     () => chat({ ...samples.notes, state: null }, `${user('Draft the release notes for 0.2.')}${finished('Read 11 files', '0:41')}<p>The notes are in <code>CHANGELOG.md</code>.</p>`, { caption: 'A copy', note: 'Its device is away; one line takes the composer’s place', replace: `<div class="ph-replace glass">${ic('copy', 18)}<span>A copy. Mac is offline.</span></div>` })));
 
   section('phone-sheets', 'Sheets', 'One level: everything about a chat’s settings is on one sheet, nothing opens another. A swipe down or a tap outside closes it.', () => set(

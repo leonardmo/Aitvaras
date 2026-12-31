@@ -195,7 +195,8 @@ marked `→ #n` moved into a new issue for the rewrite.
 
 ## Voice and meetings ([features/voice-and-meetings.md](features/voice-and-meetings.md))
 
-- [ ] **Voice in chat** (#25): dictation in every composer (built, D40), and voice mode
+- [ ] **Voice in chat** (#25): dictation in every composer (built on the Mac and
+  Android, D40), and voice mode
   with the chat's selected model, with replies shaped for talking. VAD,
   sentence-wise TTS and barge-in carried over.
 - [ ] **Recordings belong to any chat** (#75): any chat or a new one as the
