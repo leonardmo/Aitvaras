@@ -41,12 +41,7 @@ extension ServerAskView {
         _ inputs: CardInputs, deny: @escaping @MainActor () -> Void, approve: @escaping @MainActor () -> Void,
         allow: @escaping AllowServers
     ) -> [RowButton]? {
-        if let confirm {
-            // A changed identity leads to no.
-            let no = RowButton(title: confirm.no, kind: confirm.warns ? .primary : .normal, action: deny)
-            let yes = RowButton(title: confirm.yes, kind: confirm.warns ? .normal : .primary, action: approve)
-            return confirm.warns ? [yes, no] : [no, yes]
-        }
+        if let confirm { return confirm.buttons(deny: deny, approve: approve) }
         guard let first = asks.first else { return nil }
         let no = RowButton(title: "Don't allow", kind: .normal, action: deny)
         guard asks.count == 1 else {
@@ -65,6 +60,16 @@ extension ServerAskView {
             allow([], [first.server], inputs.servers.always)
         }
         return first.change ? [no, look, change] : [no, change, look]
+    }
+}
+
+extension ServerConfirmView {
+    /// Whose server it is. A changed identity leads to no.
+    @MainActor
+    func buttons(deny: @escaping @MainActor () -> Void, approve: @escaping @MainActor () -> Void) -> [RowButton] {
+        let refuse = RowButton(title: no, kind: warns ? .primary : .normal, action: deny)
+        let confirm = RowButton(title: yes, kind: warns ? .normal : .primary, action: approve)
+        return warns ? [confirm, refuse] : [refuse, confirm]
     }
 }
 

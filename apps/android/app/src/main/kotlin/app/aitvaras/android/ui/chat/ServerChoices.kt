@@ -1,14 +1,10 @@
 package app.aitvaras.android.ui.chat
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,15 +14,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
-import app.aitvaras.android.R
 import app.aitvaras.android.session.ServerAnswer
 import app.aitvaras.android.session.ServerAnswers
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.Option
 import app.aitvaras.android.ui.OptionList
 import app.aitvaras.android.ui.Sheet
-import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.ServerAskView
@@ -68,10 +61,7 @@ internal fun ServerChoices(server: ServerAskView, answers: ServerAnswers) {
         Modifier.fillMaxWidth().toggleable(answers.always, role = Role.Checkbox) { answers.always = it }.heightIn(min = T.Control.touch),
         horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
     ) {
-        val line = if (answers.always) T.Color.Line.focus() else T.Color.Text.secondary()
-        Box(Modifier.size(T.Icon.frameSm).border(1.5.dp, line, RoundedCornerShape(T.Space.xs)), contentAlignment = Alignment.Center) {
-            if (answers.always) Symbol(R.drawable.sym_check, tint = line, size = 13.dp)
-        }
+        ChoiceMark(answers.always, box = true)
         Text(ALWAYS, color = T.Color.Text.primary(), style = TypeRole.Body.style())
     }
     val ask = server.asks.firstOrNull { it.server == choosing } ?: return
