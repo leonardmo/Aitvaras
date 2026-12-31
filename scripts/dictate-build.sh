@@ -62,7 +62,10 @@ if ! fetched; then
     part=
     waited=0
     while ! fetched; do
-        if mkdir "$source.lock" 2>/dev/null; then
+        # The shell makes the file only if there is none. Not mkdir: the one in
+        # Ubuntu 26.04 (Rust coreutils) also succeeds when another run makes
+        # the folder in the same moment.
+        if (set -C; : > "$source.lock") 2>/dev/null; then
             trap 'rm -rf "$part" "$source.lock"' EXIT
             if ! fetched; then
                 part=$(mktemp -d "$cache/part.XXXXXX")
@@ -128,7 +131,7 @@ mkdir -p "$build"
 log="$build/build.log"
 { cmake -S "$engine" -B "$build" "${options[@]}" \
     && cmake --build "$build" --target aitvaras-dictate --parallel "${CARGO_BUILD_JOBS:-4}"; } > "$log" 2>&1 \
-    || { grep -E 'error|Error' "$log" | head -20 >&2; die "the build failed: $log"; }
+    || { grep -E 'error|Error' "$log" | head -20 >&2 || tail -20 "$log" >&2; die "the build failed: $log"; }
 
 mkdir -p "$(dirname "$out")"
 if ! cmp -s "$build/aitvaras-dictate" "$out"; then

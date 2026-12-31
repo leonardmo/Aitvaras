@@ -26,7 +26,7 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$work/github/.insteadOf" 
 cat > "$work/bin/cmake" <<'CMAKE'
 #!/usr/bin/env bash
 set -eu
-[ ! -e "$BROKEN" ] || { echo "error: broken"; exit 1; }
+[ ! -e "$BROKEN" ] || { cat "$BROKEN"; exit 1; }
 if [ "$1" = --build ]; then
     if [ -n "${SLOW:-}" ]; then
         touch "$SLOW.started"
@@ -111,6 +111,20 @@ done
 [ "$(ls "$work/cache")" = "$good" ] || bad "something was left in the cache"
 ok "runs at once share one source"
 
+# Ubuntu 26.04's mkdir can succeed on a folder another run has just made.
+rm -rf "$work/cache"
+mkdir -p "$work/cache/$good.lock"
+real=$(command -v mkdir)
+printf '#!/usr/bin/env bash\n"%s" "$@" 2>/dev/null || [ -d "${!#}" ]\n' "$real" > "$work/bin/mkdir"
+chmod +x "$work/bin/mkdir"
+build & second=$!
+sleep 1
+[ ! -e "$work/cache/$good" ] && [ -d "$work/cache/$good.lock" ] || bad "two runs held the lock"
+rmdir "$work/cache/$good.lock"
+wait $second && [ "$(cat "$out")" = good ] || bad "a run that waited for the lock"
+rm "$work/bin/mkdir"
+ok "only one run holds the lock"
+
 # While the first run builds, another holds the lock.
 rm -rf "$work/cache"
 SLOW="$work/slow" build & first=$!
@@ -150,4 +164,8 @@ rm -rf "$work/cache"
 build || bad "the source before a broken build"
 touch "$BROKEN"
 build && bad "a broken build passed"
-ok "a broken build stops"
+grep -q "the build failed" "$work/log" || bad "a broken build without a word"
+echo "error: broken" > "$BROKEN"
+build && bad "a broken build passed"
+grep -q "error: broken" "$work/log" || bad "the compiler's error isn't shown"
+ok "a broken build stops and says why"
