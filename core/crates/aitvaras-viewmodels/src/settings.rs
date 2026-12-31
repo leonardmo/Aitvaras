@@ -354,6 +354,22 @@ pub struct NewChatDefaultsView {
     /// Empty: the agent's own default.
     pub effort: String,
     pub mode: crate::chats::ChatMode,
+    /// What the project's last chat used, when this device doesn't have that
+    /// account and starts on another: a chat on the device that has it still
+    /// starts with it.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub elsewhere: Option<UsedElsewhere>,
+}
+
+/// An agent and its account on another device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct UsedElsewhere {
+    pub agent: String,
+    /// As [`NewChatDefaultsView::account`].
+    pub account: Option<String>,
 }
 
 /// `settings.set`: sets one setting on this device, or with `null` resets

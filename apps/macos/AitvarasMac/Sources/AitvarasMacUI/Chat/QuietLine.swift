@@ -25,6 +25,8 @@ struct QuietLine {
     var button: RowButton?
     /// Another after it, such as Open beside Show.
     var second: RowButton?
+    /// Opens the chat a `ChatNameLink` in the text names.
+    var openChat: ((String) -> Void)?
 
     struct Ticking: Equatable {
         var words: String
@@ -131,7 +133,9 @@ final class QuietLineView: NSView {
         if line.wraps {
             label = TranscriptRowView.label(line.text)
         } else {
-            label = FileLinkField(labelWithAttributedString: line.text)
+            let field = FileLinkField(labelWithAttributedString: line.text)
+            field.openChat = line.openChat
+            label = field
             label.lineBreakMode = .byTruncatingTail
             label.isSelectable = true
             label.allowsEditingTextAttributes = true

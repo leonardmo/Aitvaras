@@ -22,7 +22,7 @@ use aitvaras_agents::transcript::{Marker, Row, ToolState};
 use aitvaras_agents::{FailureKind, Question, RequestKind, TurnOutcome, WakeReason};
 use aitvaras_chat::{ChatService, Live, parse_agent, plain};
 use aitvaras_contain::caught_now;
-use aitvaras_model::ChatId;
+use aitvaras_model::{ChatId, handed};
 use aitvaras_store::chats::{self, ChatStatus, StoredRow};
 use aitvaras_store::mirrors;
 use aitvaras_store::{Change, Store, StoreError, approvals};
@@ -49,6 +49,9 @@ pub const MAX_TOOL_OUTPUT: usize = aitvaras_store::find::MAX_TOOL_OUTPUT;
 
 /// Longest approval detail (the tool's input).
 const MAX_DETAIL: usize = 4 * 1024;
+
+/// Longest first line of a task on its row.
+const MAX_LINE: usize = 200;
 
 /// The same while the card waits: the user decides about all of it, also
 /// about a call too long for the Auto reviewer (D33).
@@ -248,6 +251,23 @@ pub enum TranscriptItem {
         #[cfg_attr(feature = "ffi", uniffi(default))]
         into_turn: bool,
     },
+    /// A message the user didn't type (`aitvaras_model::handed`): never
+    /// shown as theirs.
+    Handed {
+        /// "Task from", before the name of the chat, or a sentence alone.
+        summary: String,
+        /// The chat it is from, by name and, where it can be opened, by ID.
+        from: Option<String>,
+        chat: Option<String>,
+        /// The first line of `text`.
+        line: String,
+        /// What the other chat's agent wrote; empty for a note of Aitvaras.
+        text: String,
+        /// What Aitvaras itself told the agent.
+        instructions: String,
+        /// The user changed the text before the start.
+        edited: bool,
+    },
     /// The agent's answer, or a progress note between tool calls
     /// (`commentary`, shown quieter), as Markdown blocks.
     Assistant { answer: Markdown, commentary: bool },
@@ -299,7 +319,7 @@ pub enum TranscriptItem {
         summary: String,
         detail: String,
         cancellable: bool,
-        /// The subchat a report or question is from, for Open (#595).
+        /// The chat it is from, or went to, for Open (#595).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ffi", uniffi(default))]
         subchat: Option<String>,
@@ -853,7 +873,46 @@ impl Context<'_> {
         )
     }
 
+    /// A chat's title, also from its copy; `None`: this device doesn't know
+    /// the chat.
+    fn title(&self, chat: ChatId) -> Result<Option<String>, StoreError> {
+        let title = match chats::get(self.conn, chat)? {
+            Some(chat) => Some(chat.title),
+            None => mirrors::get(self.conn, chat)?.map(|copy| copy.head.title),
+        };
+        Ok(title.filter(|title| !title.is_empty()))
+    }
+
+    fn handed(&self, message: handed::Handed<'_>) -> Result<TranscriptItem, StoreError> {
+        let (summary, from, chat, edited) = match message.kind {
+            handed::Kind::Continue => ("Continued", None, None, false),
+            handed::Kind::Task { parent, edited } => match self.title(parent)? {
+                Some(title) => ("Task from", Some(title), Some(parent.to_string()), edited),
+                None => ("Task from another chat", None, None, edited),
+            },
+        };
+        let line = message
+            .text
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty());
+        Ok(TranscriptItem::Handed {
+            summary: summary.to_owned(),
+            from,
+            chat,
+            line: head(line.unwrap_or_default(), MAX_LINE),
+            text: message.text.to_owned(),
+            instructions: message.instructions.to_owned(),
+            edited,
+        })
+    }
+
     fn item(&self, seq: u64, row: &Row) -> Result<TranscriptItem, StoreError> {
+        if let Row::User { text, .. } = row
+            && let Some(message) = handed::read(text)
+        {
+            return self.handed(message);
+        }
         // Matched by row, not by request ID: a later CLI process can use an
         // ID again, and then only the newest row is the open request.
         let open = self.live.open_request(seq);
@@ -958,16 +1017,7 @@ impl Context<'_> {
                 } else {
                     ("from", m.source)
                 };
-                let title = chats::get(self.conn, other)?
-                    .map(|c| c.title)
-                    .or_else(|| {
-                        mirrors::get(self.conn, other)
-                            .ok()
-                            .flatten()
-                            .map(|m| m.head.title)
-                    })
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| other.to_string());
+                let title = self.title(other)?.unwrap_or_else(|| other.to_string());
                 if let Some(topic) = m.draft.topic {
                     use aitvaras_model::conversation::{Outcome, Topic};
                     let what = match topic {
@@ -1016,7 +1066,7 @@ impl Context<'_> {
                         && !m.dispatched
                         && m.status == Status::Queued
                         && !self.mirror,
-                    subchat: None,
+                    subchat: Some(other.to_string()),
                 }
             }
             Row::Command {

@@ -37,7 +37,7 @@ use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_mesh::{DeviceId, Mesh};
 use aitvaras_model::{
     ChatId, InvocationId, Mode, ProjectId, Provenance, Risk, StorageMode, Tool, ToolDefinition,
-    ToolError, ToolOutput, Trigger,
+    ToolError, ToolOutput, Trigger, handed,
 };
 use aitvaras_peer::PeerClient;
 use aitvaras_policy::{CallResult, ToolCall};
@@ -2297,7 +2297,7 @@ impl Mover {
         let mut used = 0usize;
         for row in rows.iter().rev() {
             let line = match serde_json::from_str::<Row>(&row.json).ok()? {
-                Row::User { text, .. } => format!("User: {}", one_line(&text)),
+                Row::User { text, .. } => format!("{}: {}", handed::author(&text), one_line(&text)),
                 Row::Assistant {
                     text,
                     commentary: false,

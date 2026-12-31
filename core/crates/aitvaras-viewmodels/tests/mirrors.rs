@@ -1303,6 +1303,100 @@ async fn a_delete_from_another_device_asks_on_the_owner() {
     assert!(mac.store().read(|c| chats::get(c, mine)).unwrap().is_some());
 }
 
+/// The user answered the dialog (D46): the chat goes at once, from another
+/// device too, and nobody is asked again. The owner's activity says who.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_dialogs_answer_deletes_without_a_card() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let remote = mac.core.on(&server.id()).unwrap();
+    let exists = |peer: &Peer, chat| {
+        let found = peer.store().read(|c| chats::get(c, chat)).unwrap();
+        found.is_some()
+    };
+    let mine = mac.chat(&project, "Here", vec![user("Hi")]).await;
+    mac.core
+        .delete_chat_confirmed(&mine.to_string(), false)
+        .await
+        .unwrap();
+    assert!(!exists(&mac, mine) && mac.deleted(mine));
+
+    let theirs = server.chat(&project, "There", vec![user("Hi")]).await;
+    remote
+        .delete_chat_confirmed(&theirs.to_string(), false)
+        .await
+        .unwrap();
+    assert!(!exists(&server, theirs) && server.deleted(theirs));
+    for (peer, elsewhere) in [(&mac, false), (&server, true)] {
+        let entries = peer
+            .store()
+            .read(|c| aitvaras_store::activity::range(c, 1, 50))
+            .unwrap();
+        let entry = entries.iter().find(|e| e.tool == "chat.delete").unwrap();
+        assert!(matches!(
+            entry.outcome,
+            aitvaras_model::Outcome::Succeeded {
+                decided_by: aitvaras_model::DecidedBy::User { .. }
+            }
+        ));
+        let from_device = entry.provenance.input.as_deref();
+        assert_eq!(from_device.is_some(), elsewhere, "{from_device:?}");
+        let cards = peer.store().read(aitvaras_store::approvals::pending);
+        assert!(cards.unwrap().is_empty());
+    }
+
+    // Twice, and one that was never there: said, nothing happens.
+    for gone in [theirs, mine] {
+        let again = remote.delete_chat_confirmed(&gone.to_string(), false).await;
+        assert!(again.is_err());
+    }
+}
+
+/// "Stop and Delete" stops the turn first. Without it a chat that works, also
+/// one that only just started, stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_and_delete_ends_the_turn_first() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let remote = mac.core.on(&server.id()).unwrap();
+    for status in [ChatStatus::Running, ChatStatus::NeedsYou] {
+        let chat = server.chat(&project, "Busy", vec![user("Hi")]).await;
+        server
+            .store()
+            .write(move |ctx| chats::set_status(ctx, chat, status, None))
+            .await
+            .unwrap();
+        let error = remote.delete_chat_confirmed(&chat.to_string(), false).await;
+        assert!(error.unwrap_err().to_string().contains("Stop"));
+        assert!(!server.deleted(chat));
+        remote
+            .delete_chat_confirmed(&chat.to_string(), true)
+            .await
+            .unwrap();
+        assert!(server.deleted(chat));
+    }
+}
+
+/// Attack: a device that lost its access answers no dialog there (D35).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_without_access_deletes_nothing() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let chat = server.chat(&project, "Kept", vec![user("Hi")]).await;
+    let remote = mac.core.on(&server.id()).unwrap();
+    server
+        .core
+        .set_device_access(&mac.id(), false, None)
+        .await
+        .unwrap();
+    for stop in [false, true] {
+        assert!(
+            remote
+                .delete_chat_confirmed(&chat.to_string(), stop)
+                .await
+                .is_err()
+        );
+    }
+    assert!(!server.deleted(chat));
+}
+
 /// A message near the 256 KiB limit, full of characters JSON escapes,
 /// still mirrors: shortened, keeping its beginning.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -3474,6 +3568,34 @@ async fn history_uses_online_owner_with_mirroring_off_and_honors_archives() {
     let offline = history_call(&server, &read, p, caller, query).await;
     assert_eq!(offline["incomplete"], true);
     assert!(offline["page"].is_null());
+}
+
+/// What a parent does when a subchat's report was cut.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_subchats_history_is_read_from_the_device_that_has_it() {
+    use serde_json::json;
+    let (server, mac, _phone, _net, project) = three().await;
+    let p = project.parse().unwrap();
+    let caller = server.chat(&project, "Caller", vec![]).await;
+    server
+        .store()
+        .write(move |ctx| chats::set_status(ctx, caller, ChatStatus::Running, None))
+        .await
+        .unwrap();
+    let task = aitvaras_model::handed::task(caller, false, "Check the tables");
+    let target = mac.chat(&project, "Tables", vec![user(&task)]).await;
+    eventually(|| server.mirror(target).is_some()).await;
+    let [_, read] = history_tools(&server, p, caller);
+    server
+        .core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    mac.sync(&server).await;
+    eventually(|| server.mirror(target).is_none()).await;
+    let answer = history_call(&server, &read, p, caller, json!({"chat":target})).await;
+    assert_eq!(answer["page"]["entries"][0]["text"], "Check the tables");
+    assert_eq!(answer["page"]["entries"][0]["kind"], "task", "{answer}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

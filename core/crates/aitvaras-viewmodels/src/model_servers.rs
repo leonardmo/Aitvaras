@@ -92,6 +92,10 @@ pub struct ServerModel {
     /// Why no chat can run on it, in a few words; `None` when one can.
     #[serde(default)]
     pub unusable: Option<String>,
+    /// Below its name: why no chat can run on it, or that its size isn't
+    /// known, and what to do. An older device sends none.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// How the model of a chat on Pi stands with its server.
@@ -203,6 +207,7 @@ fn model(server: Uuid, model: &Model, kind: ServerKind, trust: Option<Trust>) ->
     ServerModel {
         choice: aitvaras_chat::model_choice(server, &model.id),
         unusable: aitvaras_chat::unusable(server, model).map(str::to_owned),
+        note: aitvaras_chat::model_note(server, model),
         id: model.id.clone(),
         context_tokens: model.context_tokens,
         max_context_tokens: model.max_context_tokens,

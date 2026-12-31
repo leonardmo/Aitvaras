@@ -16,6 +16,7 @@ class ChoicesTest {
             Choices.values(ChatAgent.CODEX, "", "high", ChatMode.FULL_ACCESS),
         )
         assertEquals(listOf("chats.agent" to "pi", "chats.model" to "server/small:4b"), Choices.values(ChatAgent.PI, "server/small:4b", null, null))
+        assertEquals(listOf("chats.agent" to "claude@b2"), Choices.values(ChatAgent.CLAUDE_CODE, null, null, null, "claude@b2"))
     }
 
     @Test

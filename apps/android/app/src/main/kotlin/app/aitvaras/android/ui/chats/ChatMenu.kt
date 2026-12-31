@@ -22,8 +22,11 @@ import app.aitvaras.android.R
 import app.aitvaras.android.device.ask
 import app.aitvaras.android.session.MoveRequest
 import app.aitvaras.android.session.PairedDevice
-import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.ui.AitvarasButton
+import app.aitvaras.android.ui.Ask
+import app.aitvaras.android.ui.AskText
+import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.ChatGlyph
 import app.aitvaras.android.ui.MenuRow
 import app.aitvaras.android.ui.Sheet
@@ -38,14 +41,15 @@ import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.ChatSummary
 
-private enum class Asking { Menu, Name, Glyph, Move, CloudModels }
+private enum class Asking { Menu, Name, Glyph, Move, CloudModels, Delete }
 
 /** A chat's menu as a sheet, from its row or its name; what it does happens on the chat's own device. */
 @Composable
-fun ChatMenu(session: Session, device: PairedDevice, chat: ChatSummary, close: () -> Unit) {
+fun ChatMenu(session: Session, device: PairedDevice, chat: ChatSummary, copy: Boolean = false, close: () -> Unit) {
     var asking by remember { mutableStateOf(Asking.Menu) }
     if (asking == Asking.Name) return RenameChat(session, device, chat, close)
     if (asking == Asking.CloudModels) return RestrictedQuestion(chat, close) { session.act { device.core.liftRestriction(chat.id) } }
+    if (asking == Asking.Delete) return DeleteChat(session, device, chat, copy, close)
     Sheet(chat.title, close, title = null) {
         Row(
             Modifier.fillMaxWidth().padding(start = T.Space.md, end = T.Space.md, top = T.Space.xs, bottom = T.Space.md),
@@ -58,7 +62,10 @@ fun ChatMenu(session: Session, device: PairedDevice, chat: ChatSummary, close: (
             }
         }
         when (asking) {
-            Asking.Menu, Asking.Name, Asking.CloudModels -> Menu(session, device, chat, close) { asking = it }
+            Asking.Menu, Asking.Name, Asking.CloudModels, Asking.Delete ->
+                // A copy is read-only; its page has the rest.
+                if (copy) MenuRow("Delete…", R.drawable.sym_delete, danger = true) { asking = Asking.Delete }
+                else Menu(session, device, chat, close) { asking = it }
             Asking.Glyph -> GlyphGrid(AitvarasGlyph.entries.firstOrNull { it.id == chat.glyph }, AitvarasGlyph.entries.filter { it != AitvarasGlyph.Folder }) { glyph ->
                 close()
                 session.act { device.core.setChatGlyph(chat.id, glyph.id) }
@@ -89,11 +96,11 @@ fun ChatSummary.waitsWith(change: ChatChange): String? = when (state) {
     ChatState.MOVING -> "Once it has moved"
     ChatState.NEEDS_YOU -> when (change) {
         ChatChange.Move -> "Once its card is answered"
-        ChatChange.CloudModels, ChatChange.Archive, ChatChange.Delete -> TURN_ENDED
+        ChatChange.CloudModels, ChatChange.Archive -> TURN_ENDED
         else -> null
     }
     // A move waits for the turn by itself.
-    ChatState.RUNNING -> TURN_ENDED.takeIf { change == ChatChange.CloudModels || change == ChatChange.Archive || change == ChatChange.Delete }
+    ChatState.RUNNING -> TURN_ENDED.takeIf { change == ChatChange.CloudModels || change == ChatChange.Archive }
     else -> null
 }
 
@@ -125,14 +132,47 @@ private fun Menu(session: Session, device: PairedDevice, chat: ChatSummary, clos
         close()
         session.act { device.core.setChatArchived(chat.id, !chat.archived) }
     }
-    // The chat's device asks before it deletes; its card waits on Activity.
-    Entry("Delete…", R.drawable.sym_delete, ChatChange.Delete, danger = true) {
-        close()
-        session.act {
-            device.core.deleteChat(chat.id)
-            session.show(Place.Activity)
-        }
+    // Also while its device is away: the dialog says so.
+    val waits = chat.waitsWith(ChatChange.Delete)
+    MenuRow("Delete…", R.drawable.sym_delete, danger = true, enabled = waits == null, hint = waits) { ask(Asking.Delete) }
+}
+
+/** What the dialog says before a chat is deleted, as the chat and its device are now (launch-and-notices.md, "Before something can't be undone"). [away]: why its device can't be reached. */
+class ChatDeletion(name: String, state: ChatState, device: String, away: String?, subchats: Boolean) {
+    val title = "Delete “$name”?"
+    val lost = "Its messages and attached files are deleted on $device, and every copy with them." + if (subchats) " Its subchats stay." else ""
+
+    /** Whether the user answers that a working chat is stopped first. */
+    val stops = state == ChatState.RUNNING || state == ChatState.NEEDS_YOU
+    val action = if (stops && away == null) "Stop and Delete" else "Delete"
+    val possible = away == null && state != ChatState.MOVING
+
+    /** Why it can't be deleted now, or what else happens. */
+    val note = when {
+        away != null -> "$away, so the chat can't be deleted now."
+        state == ChatState.MOVING -> "It is moving to another device. You can delete it once it has moved."
+        stops -> "It is still working and is stopped first."
+        else -> null
     }
+}
+
+@Composable
+private fun DeleteChat(session: Session, device: PairedDevice, chat: ChatSummary, copy: Boolean, close: () -> Unit) {
+    val away = when {
+        !device.isCurrent -> device.awayWords
+        copy -> "${device.row.name} is offline"
+        else -> null
+    }
+    val deletion = ChatDeletion(chat.title, chat.state, device.row.name, away, session.allChats.any { it.chat.parent == chat.id })
+    Ask(
+        deletion.title, close,
+        confirm = {
+            AitvarasButton(deletion.action, kind = ButtonKind.DestructiveConfirm, enabled = deletion.possible) {
+                close()
+                session.delete(device, chat, deletion.stops)
+            }
+        },
+    ) { AskText(listOfNotNull(deletion.lost, deletion.note).joinToString("\n\n")) }
 }
 
 /** "Website, Home server". */

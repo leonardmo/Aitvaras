@@ -356,6 +356,10 @@ enum TranscriptLayouts {
             return RowLayout(
                 style: .bubble,
                 parts: parts)
+        case .handed(let summary, let from, let chat, let line, let task, let instructions, let edited):
+            let words = HandedWords(
+                summary: summary, from: from, chat: chat, line: line, text: task, instructions: instructions, edited: edited)
+            return handed(words, actions: actions, expanded: expanded, toggle: toggle)
         case .assistant(let answer, let commentary):
             return RowLayout(parts: MarkdownLayouts.parts(
                 answer, color: commentary ? text.secondary : text.primary, offer: { actions.offer?(seq, $0) },
@@ -680,6 +684,34 @@ enum TranscriptLayouts {
         case "todowrite": "checklist"
         default: "wrench.adjustable"
         }
+    }
+
+    /// What the user didn't type (transcript-and-cards.md, "Quiet rows").
+    private static func handed(
+        _ words: HandedWords, actions: TranscriptActions, expanded: Bool, toggle: @escaping @MainActor () -> Void
+    ) -> RowLayout {
+        let secondary = AitvarasTokens.Color.Text.secondary
+        let row = NSMutableAttributedString(attributedString: RowStyle.caption(words.row, color: secondary))
+        // The caption's own line break would cut the line without "…".
+        let oneLine = NSMutableParagraphStyle()
+        oneLine.lineBreakMode = .byTruncatingTail
+        row.addAttribute(.paragraphStyle, value: oneLine, range: NSRange(location: 0, length: row.length))
+        if let link = words.opens.flatMap(ChatNameLink.url), let name = words.name, actions.openChat != nil {
+            row.addAttributes(
+                [.link: link, .foregroundColor: NSColor(AitvarasTokens.Color.Text.link)], range: name)
+        }
+        var layout = line(QuietLine(
+            mark: .symbol(words.text.isEmpty ? "text.alignleft" : "arrow.turn.down.right", secondary), text: row,
+            trailing: words.note.map { RowStyle.caption($0, color: AitvarasTokens.Color.Text.tertiary) },
+            button: RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle),
+            openChat: actions.openChat))
+        if expanded {
+            for (title, text) in words.open {
+                if !title.isEmpty { layout.parts.append(.text(RowStyle.caption(title, color: secondary))) }
+                layout.parts.append(.text(RowStyle.body(text, color: title.isEmpty ? AitvarasTokens.Color.Text.primary : secondary)))
+            }
+        }
+        return layout
     }
 
     private static func line(_ line: QuietLine) -> RowLayout {

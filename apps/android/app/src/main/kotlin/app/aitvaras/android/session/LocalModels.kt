@@ -75,9 +75,9 @@ object LocalModels {
         else -> null
     }
 
-    /** What a tile says under the name: why it can't run a chat, or how it stands. */
+    /** What a tile says under the name: why it can't run a chat or has to be tried, and what to do, or how it stands. An older device says only why. */
     fun hint(model: ServerModel): String {
-        val stands = model.unusable ?: if (model.running == false) "Not running" else model.contextTokens?.let { "${tokens(it)} context" }
+        val stands = model.note ?: model.unusable ?: if (model.running == false) "Not running" else model.contextTokens?.let { "${tokens(it)} context" }
         return listOfNotNull(stands, if (model.local) null else "Counts as cloud").joinToString(". ")
     }
 

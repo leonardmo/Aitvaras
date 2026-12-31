@@ -349,6 +349,7 @@ fn remote_messages_as_json() {
             screen: ScreenSpec::Transcript {
                 conversations: false,
                 commands: false,
+                handed: false,
                 chat: "c".into(),
                 window: WindowRequest::Tail { rows: 50 },
             },
@@ -396,7 +397,16 @@ fn remote_messages_as_json() {
             device: "ab".repeat(32),
         },
         AppMessage::Action {
-            action: Action::DeleteChat { chat: "c".into() },
+            action: Action::DeleteChat {
+                chat: "c".into(),
+                confirmed: None,
+            },
+        },
+        AppMessage::Action {
+            action: Action::DeleteChat {
+                chat: "c".into(),
+                confirmed: Some(aitvaras_viewmodels::remote::wire::Confirmed { stop: true }),
+            },
         },
         AppMessage::Action {
             action: Action::LiftRestriction { chat: "c".into() },
@@ -886,6 +896,18 @@ fn usage_from_before_the_window_length_still_reads() {
     assert_eq!(weekly.title, "Week");
 }
 
+/// An app from before the dialog says only which chat: it gets the card.
+#[test]
+fn an_older_app_that_deletes_a_chat_confirmed_nothing() {
+    use aitvaras_viewmodels::remote::wire::Action;
+    let old = serde_json::json!({ "type": "deleteChat", "chat": "c" });
+    let action: Action = serde_json::from_value(old).unwrap();
+    let Action::DeleteChat { confirmed, .. } = action else {
+        panic!("{action:?}")
+    };
+    assert_eq!(confirmed, None);
+}
+
 #[test]
 fn older_project_rows_leave_mode_unspecified() {
     let old = serde_json::json!({
@@ -954,6 +976,7 @@ fn a_model_server_as_json() {
             coding: ModelFit::Yes,
             choice: "s/x:4b".into(),
             unusable: None,
+            note: None,
         }],
     };
     insta::assert_json_snapshot!("model_server", row);

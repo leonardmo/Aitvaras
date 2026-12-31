@@ -561,7 +561,7 @@ fn valid(request: &Request, answer: &Answer, caller: ChatId) -> bool {
                 && p.entries.len() <= 20
                 && p.entries
                     .iter()
-                    .all(|e| matches!(e.kind.as_str(), "user" | "assistant" | "tool"))
+                    .all(|e| matches!(e.kind.as_str(), "user" | "task" | "assistant" | "tool"))
                 && p.entries.iter().map(|e| e.text.len()).sum::<usize>() <= 24 * 1024
         }
         _ => false,
