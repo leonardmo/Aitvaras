@@ -99,6 +99,16 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "deleteChat",
+      "chat": "c",
+      "confirmed": {
+        "stop": true
+      }
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "liftRestriction",
       "chat": "c"
     }

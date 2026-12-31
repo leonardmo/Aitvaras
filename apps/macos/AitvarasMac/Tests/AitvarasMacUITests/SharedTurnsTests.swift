@@ -24,6 +24,25 @@ final class SharedTurnsTests: XCTestCase {
         let strip: [Strip]
         let starts: [Start]
         let waiting: [Waiting]
+        let handed: [Handed]
+    }
+
+    private struct Handed: Decodable {
+        struct Item: Decodable {
+            let summary: String
+            let from: String?
+            let chat: String?
+            let line: String
+            let text: String
+            let instructions: String
+            let edited: Bool
+        }
+        let name: String
+        let item: Item
+        let row: String
+        let note: String?
+        let open: [[String]]
+        let opens: String?
     }
 
     private struct Waiting: Decodable {
@@ -228,6 +247,10 @@ final class SharedTurnsTests: XCTestCase {
         }
         switch kind {
         case "user": return .user(text: "Go", accepted: true, attachments: [])
+        case "handed":
+            return .handed(
+                summary: "Task from", from: "Release", chat: "a", line: "Go", text: "Go", instructions: "You are a subchat.",
+                edited: false)
         case "answer": return .assistant(answer: parseMarkdown(text: "Done"), commentary: false)
         case "tool":
             return .tool(
@@ -239,6 +262,37 @@ final class SharedTurnsTests: XCTestCase {
         case "reconnected": return .marker(text: "Connection was lost, continued automatically", tone: .info)
         case "question": return .questions(request: "q", questions: [], answered: false, actionable: true)
         default: throw XCTSkip("unknown item \(kind)")
+        }
+    }
+
+    /// Never a bubble, and the name leads to the chat.
+    func testWhatTheUserDidntTypeSaysTheSame() throws {
+        let cases = try cases().handed
+        XCTAssertFalse(cases.isEmpty)
+        for given in cases {
+            let item = given.item
+            var opened: [String] = []
+            var actions = TranscriptActions()
+            actions.openChat = { opened.append($0) }
+            let row = TranscriptItem.handed(
+                summary: item.summary, from: item.from, chat: item.chat, line: item.line, text: item.text,
+                instructions: item.instructions, edited: item.edited)
+            let closed = TranscriptLayouts.layout(row, actions: actions)
+            guard closed.parts.count == 1, case .line(let line) = closed.parts[0], case .plain = closed.style else {
+                return XCTFail(given.name)
+            }
+            XCTAssertEqual(line.text.string, given.row, given.name)
+            XCTAssertEqual(line.trailing?.string, given.note, given.name)
+            line.text.enumerateAttribute(.link, in: NSRange(location: 0, length: line.text.length)) { link, range, _ in
+                guard let link else { return }
+                XCTAssertEqual((line.text.string as NSString).substring(with: range), item.from, given.name)
+                let field = QuietLineView(line).subviews.compactMap { $0 as? FileLinkField }.first
+                field?.open(link)
+            }
+            XCTAssertEqual(opened, given.opens.map { [$0] } ?? [], given.name)
+            let open = TranscriptLayouts.layout(row, actions: actions, expanded: true)
+            let texts = open.parts.compactMap { if case .text(let text) = $0 { text.string } else { nil } }
+            XCTAssertEqual(texts, given.open.flatMap { $0.filter { !$0.isEmpty } }, given.name)
         }
     }
 

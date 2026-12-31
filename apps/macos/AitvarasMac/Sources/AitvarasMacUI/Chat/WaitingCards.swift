@@ -100,7 +100,7 @@ struct ChatCards: View {
                 WorkerStartCard(
                     card: card, count: { drafts.firstIndex(of: card.id).flatMap { waiting.count(of: .below($0)) } },
                     subchat: session.find(chat: card.id)?.chat.title,
-                    modelName: { session.modelName(of: $0) }, open: { session.openChat(id: card.id) }
+                    offer: { session.startOffer(on: $0) }, open: { session.openChat(id: card.id) }
                 ) { try await chat.target.decideStart(of: card, $0) }
                 .id(card.id)
             }

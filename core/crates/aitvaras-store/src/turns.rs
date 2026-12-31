@@ -6,7 +6,7 @@
 //! All of it is the chat's own state: owned by the device that owns the
 //! chat, carried by a Move, and never replicated as ops.
 
-use aitvaras_model::{ChatId, attachment::AttachmentRef};
+use aitvaras_model::{ChatId, attachment::AttachmentRef, handed};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
@@ -244,9 +244,19 @@ pub fn release_all_held(ctx: &mut WriteCtx<'_>) -> Result<Vec<ChatId>, StoreErro
     Ok(chats)
 }
 
-/// Saves an edited message and lets it go.
+/// Saves an edited message and lets it go. The task of a subchat stays one,
+/// changed by the user: most of it is still the other agent's text (D19).
 pub fn edit(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid, text: &str) -> Result<(), StoreError> {
     may_be_edited(ctx.conn(), chat, id)?;
+    let before = queue(ctx.conn(), chat)?.into_iter().find(|q| q.id == id);
+    let task = before.and_then(|q| match handed::read(&q.text)?.kind {
+        handed::Kind::Task { parent, .. } => {
+            let brief = handed::read(text).map_or(text, |new| new.text);
+            Some(handed::task(parent, true, brief))
+        }
+        handed::Kind::Continue => None,
+    });
+    let text = task.as_deref().unwrap_or(text);
     let changed = ctx.conn().execute(
         "UPDATE chat_queue SET text = ?3, held = 0 WHERE id = ?1 AND chat = ?2",
         params![id.as_bytes().as_slice(), chat.as_bytes().as_slice(), text],

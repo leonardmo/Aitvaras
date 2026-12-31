@@ -1235,10 +1235,12 @@ impl AitvarasCore {
         }))
     }
 
-    /// Asks to delete a chat of this device; returns the approval card.
-    pub async fn delete_chat(&self, chat_id: String) -> Result<String, CoreError> {
+    /// Deletes a chat of this device. Only for the user's answer in the
+    /// dialog that asks (D46); `stop`: it said that the chat works and is
+    /// stopped first.
+    pub async fn delete_chat(&self, chat_id: String, stop: bool) -> Result<(), CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.delete_chat(&chat_id).await })
+        self.run(async move { core.delete_chat_confirmed(&chat_id, stop).await })
             .await
     }
 
@@ -2662,11 +2664,11 @@ impl RemoteCore {
             .await
     }
 
-    /// Asks that device to delete one of its chats; returns the approval
-    /// card that waits there.
-    pub async fn delete_chat(&self, chat_id: String) -> Result<String, CoreError> {
+    /// Deletes one of that device's chats, as on this one.
+    pub async fn delete_chat(&self, chat_id: String, stop: bool) -> Result<(), CoreError> {
         let r = self.remote.clone();
-        self.run(async move { r.delete_chat(&chat_id).await }).await
+        self.run(async move { r.delete_chat_confirmed(&chat_id, stop).await })
+            .await
     }
 
     /// Moves one of that device's chats to `device`.

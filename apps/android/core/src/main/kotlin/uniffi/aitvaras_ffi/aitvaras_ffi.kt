@@ -1832,7 +1832,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_default_project_folder(`ptr`: Long,`name`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`stop`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_mcp_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
     ): Long
@@ -2226,7 +2226,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_decline_proposal_server(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_aitvaras_ffi_fn_method_remotecore_delete_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_delete_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`stop`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_deny(`ptr`: Long,`cardId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
     ): Long
@@ -2643,7 +2643,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_default_project_folder() and 0xFFFF) != 50837) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat() and 0xFFFF) != 20221) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat() and 0xFFFF) != 41141) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_mcp_server() and 0xFFFF) != 65341) {
@@ -3177,7 +3177,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_decline_proposal_server() and 0xFFFF) != 40512) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat() and 0xFFFF) != 37377) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat() and 0xFFFF) != 56409) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_deny() and 0xFFFF) != 131) {
@@ -4418,9 +4418,11 @@ public interface AitvarasCoreInterface {
     suspend fun `defaultProjectFolder`(`name`: kotlin.String): kotlin.String
     
     /**
-     * Asks to delete a chat of this device; returns the approval card.
+     * Deletes a chat of this device. Only for the user's answer in the
+     * dialog that asks (D46); `stop`: it said that the chat works and is
+     * stopped first.
      */
-    suspend fun `deleteChat`(`chatId`: kotlin.String): kotlin.String
+    suspend fun `deleteChat`(`chatId`: kotlin.String, `stop`: kotlin.Boolean)
     
     suspend fun `deleteMcpServer`(`serverId`: kotlin.String)
     
@@ -6279,24 +6281,28 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
-     * Asks to delete a chat of this device; returns the approval card.
+     * Deletes a chat of this device. Only for the user's answer in the
+     * dialog that asks (D46); `stop`: it said that the chat works and is
+     * stopped first.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `deleteChat`(`chatId`: kotlin.String) : kotlin.String {
+    override suspend fun `deleteChat`(`chatId`: kotlin.String, `stop`: kotlin.Boolean) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_chat(
                 uniffiHandle,
                 
         FfiConverterString.lower(`chatId`),
+        FfiConverterBoolean.lower(`stop`),
             )
         },
-        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
         // lift function
-        { FfiConverterString.lift(it) },
+        { },
+        
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -12384,10 +12390,9 @@ public interface RemoteCoreInterface {
     suspend fun `declineProposalServer`(`proposal`: kotlin.String, `server`: kotlin.String)
     
     /**
-     * Asks that device to delete one of its chats; returns the approval
-     * card that waits there.
+     * Deletes one of that device's chats, as on this one.
      */
-    suspend fun `deleteChat`(`chatId`: kotlin.String): kotlin.String
+    suspend fun `deleteChat`(`chatId`: kotlin.String, `stop`: kotlin.Boolean)
     
     suspend fun `deny`(`cardId`: kotlin.String, `reason`: kotlin.String?)
     
@@ -13249,25 +13254,26 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
 
     
     /**
-     * Asks that device to delete one of its chats; returns the approval
-     * card that waits there.
+     * Deletes one of that device's chats, as on this one.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `deleteChat`(`chatId`: kotlin.String) : kotlin.String {
+    override suspend fun `deleteChat`(`chatId`: kotlin.String, `stop`: kotlin.Boolean) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_delete_chat(
                 uniffiHandle,
                 
         FfiConverterString.lower(`chatId`),
+        FfiConverterBoolean.lower(`stop`),
             )
         },
-        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
         // lift function
-        { FfiConverterString.lift(it) },
+        { },
+        
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )

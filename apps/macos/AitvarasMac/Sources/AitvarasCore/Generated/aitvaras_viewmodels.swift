@@ -12645,6 +12645,12 @@ public struct NewChatDefaultsView: Equatable, Hashable {
      */
     public var effort: String
     public var mode: ChatMode
+    /**
+     * What the project's last chat used, when this device doesn't have that
+     * account and starts on another: a chat on the device that has it still
+     * starts with it.
+     */
+    public var elsewhere: UsedElsewhere?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -12657,12 +12663,18 @@ public struct NewChatDefaultsView: Equatable, Hashable {
          */model: String, 
         /**
          * Empty: the agent's own default.
-         */effort: String, mode: ChatMode) {
+         */effort: String, mode: ChatMode, 
+        /**
+         * What the project's last chat used, when this device doesn't have that
+         * account and starts on another: a chat on the device that has it still
+         * starts with it.
+         */elsewhere: UsedElsewhere? = nil) {
         self.agent = agent
         self.account = account
         self.model = model
         self.effort = effort
         self.mode = mode
+        self.elsewhere = elsewhere
     }
 
     
@@ -12685,7 +12697,8 @@ public struct FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer {
                 account: FfiConverterOptionString.read(from: &buf), 
                 model: FfiConverterString.read(from: &buf), 
                 effort: FfiConverterString.read(from: &buf), 
-                mode: FfiConverterTypeChatMode.read(from: &buf)
+                mode: FfiConverterTypeChatMode.read(from: &buf), 
+                elsewhere: FfiConverterOptionTypeUsedElsewhere.read(from: &buf)
         )
     }
 
@@ -12695,6 +12708,7 @@ public struct FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer {
         FfiConverterString.write(value.model, into: &buf)
         FfiConverterString.write(value.effort, into: &buf)
         FfiConverterTypeChatMode.write(value.mode, into: &buf)
+        FfiConverterOptionTypeUsedElsewhere.write(value.elsewhere, into: &buf)
     }
 }
 
@@ -15325,6 +15339,11 @@ public struct ServerModel: Equatable, Hashable {
      * Why no chat can run on it, in a few words; `None` when one can.
      */
     public var unusable: String?
+    /**
+     * Below its name: why no chat can run on it, or that its size isn't
+     * known, and what to do. An older device sends none.
+     */
+    public var note: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -15348,7 +15367,11 @@ public struct ServerModel: Equatable, Hashable {
          */choice: String, 
         /**
          * Why no chat can run on it, in a few words; `None` when one can.
-         */unusable: String?) {
+         */unusable: String?, 
+        /**
+         * Below its name: why no chat can run on it, or that its size isn't
+         * known, and what to do. An older device sends none.
+         */note: String?) {
         self.id = id
         self.contextTokens = contextTokens
         self.maxContextTokens = maxContextTokens
@@ -15359,6 +15382,7 @@ public struct ServerModel: Equatable, Hashable {
         self.coding = coding
         self.choice = choice
         self.unusable = unusable
+        self.note = note
     }
 
     
@@ -15386,7 +15410,8 @@ public struct FfiConverterTypeServerModel: FfiConverterRustBuffer {
                 local: FfiConverterBool.read(from: &buf), 
                 coding: FfiConverterTypeModelFit.read(from: &buf), 
                 choice: FfiConverterString.read(from: &buf), 
-                unusable: FfiConverterOptionString.read(from: &buf)
+                unusable: FfiConverterOptionString.read(from: &buf), 
+                note: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -15401,6 +15426,7 @@ public struct FfiConverterTypeServerModel: FfiConverterRustBuffer {
         FfiConverterTypeModelFit.write(value.coding, into: &buf)
         FfiConverterString.write(value.choice, into: &buf)
         FfiConverterOptionString.write(value.unusable, into: &buf)
+        FfiConverterOptionString.write(value.note, into: &buf)
     }
 }
 
@@ -17445,6 +17471,69 @@ public func FfiConverterTypeUsageLimitView_lift(_ buf: RustBuffer) throws -> Usa
 
 
 /**
+ * An agent and its account on another device.
+ */
+public struct UsedElsewhere: Equatable, Hashable {
+    public var agent: String
+    /**
+     * As [`NewChatDefaultsView::account`].
+     */
+    public var account: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(agent: String, 
+        /**
+         * As [`NewChatDefaultsView::account`].
+         */account: String?) {
+        self.agent = agent
+        self.account = account
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension UsedElsewhere: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUsedElsewhere: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UsedElsewhere {
+        return
+            try UsedElsewhere(
+                agent: FfiConverterString.read(from: &buf), 
+                account: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: UsedElsewhere, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.agent, into: &buf)
+        FfiConverterOptionString.write(value.account, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUsedElsewhere_lift(_ buf: RustBuffer) throws -> UsedElsewhere {
+    return try FfiConverterTypeUsedElsewhere.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeUsedElsewhere_lower(_ value: UsedElsewhere) -> RustBuffer {
+    return FfiConverterTypeUsedElsewhere.lower(value)
+}
+
+
+/**
  * A device that waits for the user's OK.
  */
 public struct WaitingDevice: Equatable, Hashable {
@@ -18061,10 +18150,17 @@ public struct WorkerCard: Equatable, Hashable {
     public var edit: WorkerEdit
     public var state: WorkerState
     public var allowAuto: Bool
+    /**
+     * The user changed the agent's task before the start.
+     */
+    public var edited: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, creator: String, project: String, reason: String, choices: [WorkerChoice], edit: WorkerEdit, state: WorkerState, allowAuto: Bool) {
+    public init(id: String, creator: String, project: String, reason: String, choices: [WorkerChoice], edit: WorkerEdit, state: WorkerState, allowAuto: Bool, 
+        /**
+         * The user changed the agent's task before the start.
+         */edited: Bool = false) {
         self.id = id
         self.creator = creator
         self.project = project
@@ -18073,6 +18169,7 @@ public struct WorkerCard: Equatable, Hashable {
         self.edit = edit
         self.state = state
         self.allowAuto = allowAuto
+        self.edited = edited
     }
 
     
@@ -18098,7 +18195,8 @@ public struct FfiConverterTypeWorkerCard: FfiConverterRustBuffer {
                 choices: FfiConverterSequenceTypeWorkerChoice.read(from: &buf), 
                 edit: FfiConverterTypeWorkerEdit.read(from: &buf), 
                 state: FfiConverterTypeWorkerState.read(from: &buf), 
-                allowAuto: FfiConverterBool.read(from: &buf)
+                allowAuto: FfiConverterBool.read(from: &buf), 
+                edited: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -18111,6 +18209,7 @@ public struct FfiConverterTypeWorkerCard: FfiConverterRustBuffer {
         FfiConverterTypeWorkerEdit.write(value.edit, into: &buf)
         FfiConverterTypeWorkerState.write(value.state, into: &buf)
         FfiConverterBool.write(value.allowAuto, into: &buf)
+        FfiConverterBool.write(value.edited, into: &buf)
     }
 }
 
@@ -18143,6 +18242,11 @@ public struct WorkerChoice: Equatable, Hashable {
      * text (#580).
      */
     public var local: Bool
+    /**
+     * The name under which its CLI offers the newest model of a kind, such
+     * as `opus`, when this is that model (#637).
+     */
+    public var kind: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -18150,7 +18254,11 @@ public struct WorkerChoice: Equatable, Hashable {
         /**
          * The model counts as local: the only kind for a chat with sensitive
          * text (#580).
-         */local: Bool = false) {
+         */local: Bool = false, 
+        /**
+         * The name under which its CLI offers the newest model of a kind, such
+         * as `opus`, when this is that model (#637).
+         */kind: String? = nil) {
         self.device = device
         self.name = name
         self.agent = agent
@@ -18159,6 +18267,7 @@ public struct WorkerChoice: Equatable, Hashable {
         self.worktrees = worktrees
         self.online = online
         self.local = local
+        self.kind = kind
     }
 
     
@@ -18184,7 +18293,8 @@ public struct FfiConverterTypeWorkerChoice: FfiConverterRustBuffer {
                 effort: FfiConverterString.read(from: &buf), 
                 worktrees: FfiConverterBool.read(from: &buf), 
                 online: FfiConverterBool.read(from: &buf), 
-                local: FfiConverterBool.read(from: &buf)
+                local: FfiConverterBool.read(from: &buf), 
+                kind: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -18197,6 +18307,7 @@ public struct FfiConverterTypeWorkerChoice: FfiConverterRustBuffer {
         FfiConverterBool.write(value.worktrees, into: &buf)
         FfiConverterBool.write(value.online, into: &buf)
         FfiConverterBool.write(value.local, into: &buf)
+        FfiConverterOptionString.write(value.kind, into: &buf)
     }
 }
 
@@ -26582,6 +26693,30 @@ public enum TranscriptItem: Equatable, Hashable {
          */intoTurn: Bool = false
     )
     /**
+     * A message the user didn't type (`aitvaras_model::handed`): never
+     * shown as theirs.
+     */
+    case handed(
+        /**
+         * "Task from", before the name of the chat, or a sentence alone.
+         */summary: String, 
+        /**
+         * The chat it is from, by name and, where it can be opened, by ID.
+         */from: String?, chat: String?, 
+        /**
+         * The first line of `text`.
+         */line: String, 
+        /**
+         * What the other chat's agent wrote; empty for a note of Aitvaras.
+         */text: String, 
+        /**
+         * What Aitvaras itself told the agent.
+         */instructions: String, 
+        /**
+         * The user changed the text before the start.
+         */edited: Bool
+    )
+    /**
      * The agent's answer, or a progress note between tool calls
      * (`commentary`, shown quieter), as Markdown blocks.
      */
@@ -26629,7 +26764,7 @@ public enum TranscriptItem: Equatable, Hashable {
     )
     case conversation(id: String, summary: String, detail: String, cancellable: Bool, 
         /**
-         * The subchat a report or question is from, for Open (#595).
+         * The chat it is from, or went to, for Open (#595).
          */subchat: String? = nil
     )
     /**
@@ -26715,31 +26850,34 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 1: return .user(text: try FfiConverterString.read(from: &buf), accepted: try FfiConverterBool.read(from: &buf), attachments: try FfiConverterSequenceTypeAttachmentView.read(from: &buf), intoTurn: try FfiConverterBool.read(from: &buf)
         )
         
-        case 2: return .assistant(answer: try FfiConverterTypeMarkdown.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
+        case 2: return .handed(summary: try FfiConverterString.read(from: &buf), from: try FfiConverterOptionString.read(from: &buf), chat: try FfiConverterOptionString.read(from: &buf), line: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf), instructions: try FfiConverterString.read(from: &buf), edited: try FfiConverterBool.read(from: &buf)
         )
         
-        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf), files: try FfiConverterSequenceString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf), proposal: try FfiConverterOptionTypeProposalLineView.read(from: &buf)
+        case 3: return .assistant(answer: try FfiConverterTypeMarkdown.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
         )
         
-        case 4: return .conversation(id: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), cancellable: try FfiConverterBool.read(from: &buf), subchat: try FfiConverterOptionString.read(from: &buf)
+        case 4: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf), files: try FfiConverterSequenceString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf), proposal: try FfiConverterOptionTypeProposalLineView.read(from: &buf)
         )
         
-        case 5: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
+        case 5: return .conversation(id: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), cancellable: try FfiConverterBool.read(from: &buf), subchat: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), alwaysCommand: try FfiConverterOptionString.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
+        case 6: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
         )
         
-        case 7: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
+        case 7: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), alwaysCommand: try FfiConverterOptionString.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 8: return .questions(request: try FfiConverterString.read(from: &buf), questions: try FfiConverterSequenceTypeQuestionView.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
+        case 8: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
         )
         
-        case 9: return .marker(text: try FfiConverterString.read(from: &buf), tone: try FfiConverterTypeMarkerTone.read(from: &buf)
+        case 9: return .questions(request: try FfiConverterString.read(from: &buf), questions: try FfiConverterSequenceTypeQuestionView.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
         )
         
-        case 10: return .caughtUp(text: try FfiConverterString.read(from: &buf), handover: try FfiConverterString.read(from: &buf), file: try FfiConverterString.read(from: &buf)
+        case 10: return .marker(text: try FfiConverterString.read(from: &buf), tone: try FfiConverterTypeMarkerTone.read(from: &buf)
+        )
+        
+        case 11: return .caughtUp(text: try FfiConverterString.read(from: &buf), handover: try FfiConverterString.read(from: &buf), file: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -26758,14 +26896,25 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(intoTurn, into: &buf)
             
         
-        case let .assistant(answer,commentary):
+        case let .handed(summary,from,chat,line,text,instructions,edited):
             writeInt(&buf, Int32(2))
+            FfiConverterString.write(summary, into: &buf)
+            FfiConverterOptionString.write(from, into: &buf)
+            FfiConverterOptionString.write(chat, into: &buf)
+            FfiConverterString.write(line, into: &buf)
+            FfiConverterString.write(text, into: &buf)
+            FfiConverterString.write(instructions, into: &buf)
+            FfiConverterBool.write(edited, into: &buf)
+            
+        
+        case let .assistant(answer,commentary):
+            writeInt(&buf, Int32(3))
             FfiConverterTypeMarkdown.write(answer, into: &buf)
             FfiConverterBool.write(commentary, into: &buf)
             
         
         case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged,memory,files,label,proposal):
-            writeInt(&buf, Int32(3))
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(name, into: &buf)
             FfiConverterString.write(summary, into: &buf)
             FfiConverterTypeToolRowState.write(state, into: &buf)
@@ -26781,7 +26930,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             
         
         case let .conversation(id,summary,detail,cancellable,subchat):
-            writeInt(&buf, Int32(4))
+            writeInt(&buf, Int32(5))
             FfiConverterString.write(id, into: &buf)
             FfiConverterString.write(summary, into: &buf)
             FfiConverterString.write(detail, into: &buf)
@@ -26790,13 +26939,13 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             
         
         case let .command(command,output):
-            writeInt(&buf, Int32(5))
+            writeInt(&buf, Int32(6))
             FfiConverterString.write(command, into: &buf)
             FfiConverterString.write(output, into: &buf)
             
         
         case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,alwaysCommand,answered,actionable,reviewing,blocked,unreviewed,label):
-            writeInt(&buf, Int32(6))
+            writeInt(&buf, Int32(7))
             FfiConverterString.write(request, into: &buf)
             FfiConverterOptionString.write(cardId, into: &buf)
             FfiConverterString.write(tool, into: &buf)
@@ -26814,7 +26963,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             
         
         case let .plan(request,plan,answered,actionable):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(8))
             FfiConverterString.write(request, into: &buf)
             FfiConverterTypeMarkdown.write(plan, into: &buf)
             FfiConverterBool.write(answered, into: &buf)
@@ -26822,7 +26971,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             
         
         case let .questions(request,questions,answered,actionable):
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(9))
             FfiConverterString.write(request, into: &buf)
             FfiConverterSequenceTypeQuestionView.write(questions, into: &buf)
             FfiConverterBool.write(answered, into: &buf)
@@ -26830,13 +26979,13 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             
         
         case let .marker(text,tone):
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(10))
             FfiConverterString.write(text, into: &buf)
             FfiConverterTypeMarkerTone.write(tone, into: &buf)
             
         
         case let .caughtUp(text,handover,file):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(11))
             FfiConverterString.write(text, into: &buf)
             FfiConverterString.write(handover, into: &buf)
             FfiConverterString.write(file, into: &buf)
@@ -28821,6 +28970,30 @@ fileprivate struct FfiConverterOptionTypeUsageLimitOptions: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeUsageLimitOptions.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeUsedElsewhere: FfiConverterRustBuffer {
+    typealias SwiftType = UsedElsewhere?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeUsedElsewhere.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeUsedElsewhere.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

@@ -229,7 +229,35 @@ impl fmt::Debug for Engine {
     }
 }
 
+/// The caller's yes for exactly one call.
+struct Yes {
+    by: DecidedBy,
+    /// The user was asked the tool's own question and answered it.
+    asked: bool,
+}
+
+impl From<DecidedBy> for Yes {
+    fn from(by: DecidedBy) -> Self {
+        Yes { by, asked: false }
+    }
+}
+
+fn only_the_user() -> CallResult {
+    CallResult::Denied {
+        reason: Some("Only the user can do this.".into()),
+    }
+}
+
 impl Engine {
+    fn tool(&self, name: &str) -> Result<Arc<dyn Tool>, PolicyError> {
+        self.tools
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(name)
+            .cloned()
+            .ok_or_else(|| PolicyError::UnknownTool(name.to_owned()))
+    }
+
     /// Posts a notification from outside the policy, such as the Auto
     /// reviewer's warning about a call that ran in Full access (D33).
     pub fn notify(&self, notification: aitvaras_model::Notification) {
@@ -430,13 +458,7 @@ impl Engine {
         id: InvocationId,
         call: ToolCall,
     ) -> Result<CallResult, PolicyError> {
-        let tool = self
-            .tools
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&call.tool)
-            .cloned()
-            .ok_or_else(|| PolicyError::UnknownTool(call.tool.clone()))?;
+        let tool = self.tool(&call.tool)?;
         self.invoke_tool(id, tool, call).await
     }
 
@@ -483,8 +505,15 @@ impl Engine {
                 reason: Some("Outside the grant's scope.".into()),
             });
         }
-        self.invoke_with_grant(id, tool, call, Some(DecidedBy::Policy), None, None)
-            .await
+        self.invoke_with_grant(
+            id,
+            tool,
+            call,
+            Some(Yes::from(DecidedBy::Policy)),
+            None,
+            None,
+        )
+        .await
     }
 
     /// Installs this device's update without a card, on the user's
@@ -514,8 +543,15 @@ impl Engine {
                 reason: Some("This device doesn't update on its own.".into()),
             });
         }
-        self.invoke_with_grant(id, tool, call, Some(DecidedBy::Policy), None, None)
-            .await
+        self.invoke_with_grant(
+            id,
+            tool,
+            call,
+            Some(Yes::from(DecidedBy::Policy)),
+            None,
+            None,
+        )
+        .await
     }
 
     /// Runs a call the user made with a click of their own that showed them
@@ -529,13 +565,38 @@ impl Engine {
         tool: Arc<dyn Tool>,
         call: ToolCall,
     ) -> Result<CallResult, PolicyError> {
+        if tool.definition().always_asks {
+            return Ok(only_the_user());
+        }
+        self.invoke_answered(id, tool, call, false).await
+    }
+
+    /// Runs a call whose own question the user just answered in a dialog,
+    /// such as "Delete “Plans”?" (D46). That dialog stands for the card, also
+    /// for a tool that always asks: one question, one answer, for this call
+    /// only. The entry says that the user decided it. Never for an agent's
+    /// call: that gets its card.
+    pub async fn invoke_confirmed(
+        &self,
+        id: InvocationId,
+        call: ToolCall,
+    ) -> Result<CallResult, PolicyError> {
+        let tool = self.tool(&call.tool)?;
+        self.invoke_answered(id, tool, call, true).await
+    }
+
+    async fn invoke_answered(
+        &self,
+        id: InvocationId,
+        tool: Arc<dyn Tool>,
+        call: ToolCall,
+        asked: bool,
+    ) -> Result<CallResult, PolicyError> {
         let by_user = call.provenance.trigger == aitvaras_model::Trigger::User
             && call.provenance.agent.is_none()
             && !call.chat_mode;
-        if !by_user || tool.definition().always_asks {
-            return Ok(CallResult::Denied {
-                reason: Some("Only the user can do this.".into()),
-            });
+        if !by_user {
+            return Ok(only_the_user());
         }
         // The same click again, such as one sent twice. The caller lets one
         // through at a time.
@@ -551,10 +612,10 @@ impl Engine {
             mode: Mode::Ask,
             ..call
         };
-        let user = DecidedBy::User {
+        let by = DecidedBy::User {
             scope: ApprovalScope::Once,
         };
-        self.invoke_with_grant(id, tool, call, Some(user), None, None)
+        self.invoke_with_grant(id, tool, call, Some(Yes { by, asked }), None, None)
             .await
     }
 
@@ -579,7 +640,7 @@ impl Engine {
         id: InvocationId,
         tool: Arc<dyn Tool>,
         call: ToolCall,
-        scope: Option<DecidedBy>,
+        scope: Option<Yes>,
         on_approval: Option<Box<dyn FnOnce(CardId, String) + Send>>,
         reviewer: Option<Arc<dyn CallReview>>,
     ) -> Result<CallResult, PolicyError> {
@@ -593,13 +654,14 @@ impl Engine {
         id: InvocationId,
         tool: Arc<dyn Tool>,
         call: ToolCall,
-        scope: Option<DecidedBy>,
+        scope: Option<Yes>,
         on_approval: Option<Box<dyn FnOnce(CardId, String) + Send>>,
         reviewer: Option<Arc<dyn CallReview>>,
     ) -> Result<CallResult, PolicyError> {
         let definition = tool.definition().clone();
         // The caller has a yes for exactly this call: who gave it.
         let scoped_grant = scope.is_some();
+        let asked = scope.as_ref().is_some_and(|yes| yes.asked);
         let mut provenance = call.provenance;
         provenance.device = Some(self.store.device_hex());
         let (pair, summary) = match tool.conversation_pair(&call.input).await {
@@ -676,7 +738,8 @@ impl Engine {
             asks_in_full_access
         } else {
             // What the caller itself has a scope for runs in every mode.
-            definition.always_asks || (((stricter && is_effect) || left_outside) && !scoped_grant)
+            (definition.always_asks && !asked)
+                || (((stricter && is_effect) || left_outside) && !scoped_grant)
         };
 
         let hash = definition.hash();
@@ -799,7 +862,7 @@ impl Engine {
                     return Ok(self.finish_stopped(guard).await);
                 }
                 match scope {
-                    Some(scope) if by == DecidedBy::Grant => scope,
+                    Some(yes) if by == DecidedBy::Grant => yes.by,
                     _ => by,
                 }
             }

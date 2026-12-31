@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::place::{self, Network, Place, Unreachable};
 use crate::probe::{self, Found, ProbeError, ServerKind};
 use crate::queue::Queue;
+use crate::sizes::{Ask, Sizes};
 use crate::trust::{Trust, confirmation};
 
 /// A list this fresh isn't read again.
@@ -88,6 +89,7 @@ pub struct ModelServers {
     round: Mutex<Option<(Instant, Instant)>>,
     /// One line per model, wherever its server is listed.
     queues: std::sync::Mutex<HashMap<(SocketAddr, String), Queue>>,
+    sizes: Sizes,
 }
 
 impl ModelServers {
@@ -98,6 +100,7 @@ impl ModelServers {
             states: watch::Sender::new(HashMap::new()),
             round: Mutex::new(None),
             queues: std::sync::Mutex::default(),
+            sizes: Sizes::default(),
         })
     }
 
@@ -108,6 +111,11 @@ impl ModelServers {
 
     pub(crate) fn network(&self) -> &dyn Network {
         self.network.as_ref()
+    }
+
+    /// The sizes the servers' lists leave out.
+    pub(crate) fn sizes(&self) -> &Sizes {
+        &self.sizes
     }
 
     /// The line for one model of the server at `at`.
@@ -185,7 +193,7 @@ impl ModelServers {
             return false;
         };
         reached.place == Place::Loopback
-            && probe::probe(address, &reached)
+            && probe::probe(address, &reached, Ask::Nobody)
                 .await
                 .is_ok_and(|found| found.kind == ServerKind::Ollama)
     }
@@ -200,7 +208,7 @@ impl ModelServers {
             },
             Ok(reached) => ServerState {
                 address,
-                found: probe::probe(&server.address, &reached)
+                found: probe::probe(&server.address, &reached, Ask::Every(&self.sizes))
                     .await
                     .map_err(|error: ProbeError| error.to_string()),
                 place: Some(reached.place),
@@ -223,7 +231,9 @@ impl ModelServers {
         if reached.place == Place::Public {
             return Err(Refused::Public);
         }
-        let kind = probe::probe(&server.address, &reached).await?.kind;
+        let kind = probe::probe(&server.address, &reached, Ask::Nobody)
+            .await?
+            .kind;
         let word = confirmation(&reached.place, kind).ok_or(Refused::Unknown)?;
         if word != shown {
             return Err(Refused::Changed);

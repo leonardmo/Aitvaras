@@ -45,6 +45,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.HandedWords
 import app.aitvaras.android.session.Explain
 import app.aitvaras.android.session.Explained
 import app.aitvaras.android.session.Explaining
@@ -115,6 +116,7 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
     val seq = row.seq
     when (val item = row.item) {
         is TranscriptItem.User -> UserBubble(seq, item, actions)
+        is TranscriptItem.Handed -> Handed(HandedWords(item), found, actions)
         is TranscriptItem.Assistant -> SelectionContainer {
             MarkdownView(item.answer.blocks, if (item.commentary) T.Color.Text.secondary() else T.Color.Text.primary())
         }
@@ -148,6 +150,22 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
         }
         is TranscriptItem.CaughtUp -> Opens(R.drawable.sym_swap_horiz, item.text, found) {
             SelectionContainer { Text(item.handover, color = T.Color.Text.secondary(), style = monoText()) }
+        }
+    }
+}
+
+/** What the user didn't type: another chat's agent or Aitvaras wrote it, so it has no bubble. */
+@Composable
+private fun Handed(words: HandedWords, found: Boolean, actions: RowActions) {
+    val symbol = if (words.opens == null && words.open.size == 1) R.drawable.sym_info else R.drawable.sym_chat_bubble
+    Opens(symbol, words.row, found, also = { words.opens?.let { id -> LineButton("Open") { actions.openChat(id) } } }, note = words.note) {
+        SelectionContainer {
+            Column(verticalArrangement = Arrangement.spacedBy(T.Space.s)) {
+                for ((title, text) in words.open) {
+                    if (title.isNotEmpty()) Text(title, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+                    Text(text, color = if (title.isEmpty()) T.Color.Text.primary() else T.Color.Text.secondary(), style = chatText())
+                }
+            }
         }
     }
 }
@@ -288,13 +306,14 @@ internal val INDENT = 15.dp + T.Space.sm
 
 /** A quiet line whose content shows on Show. */
 @Composable
-private fun Opens(@DrawableRes symbol: Int, text: String, found: Boolean, also: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
+private fun Opens(@DrawableRes symbol: Int, text: String, found: Boolean, also: @Composable () -> Unit = {}, note: String? = null, content: @Composable () -> Unit) {
     var open by rememberOpen(found)
     Column {
         QuietLine(symbol, text) {
             LineButton(if (open) "Hide" else "Show") { open = !open }
             also()
         }
+        if (note != null) Text(note, Modifier.padding(start = INDENT), color = T.Color.Text.tertiary(), style = TypeRole.Caption.style())
         if (open) Column(Modifier.padding(start = INDENT)) { content() }
     }
 }

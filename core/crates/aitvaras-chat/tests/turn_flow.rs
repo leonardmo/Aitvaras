@@ -307,6 +307,38 @@ async fn a_deleted_message_never_goes_out() {
     assert_eq!(agent.sent(), ["first", "b"]);
 }
 
+/// "Stop and Delete" on a chat that works, with a message in its queue.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_working_chat_is_stopped_and_deleted() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "first").await;
+    queue(&s, chat, "b").await;
+    s.service.stop_and_delete(chat).await.unwrap();
+    assert!(agent.interrupted.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(agent.sent(), ["first"], "the queue didn't go on");
+    let gone = s.service.send(chat, "later").await;
+    assert!(matches!(gone, Err(ChatError::NotFound(_))), "{gone:?}");
+}
+
+/// The agent doesn't end its turn: the chat stays and the user reads why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_doesnt_stop_isnt_deleted() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "first").await;
+    agent
+        .late_interrupt
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let within = Duration::from_millis(300);
+    let kept = s.service.stop_and_delete_within(chat, within).await;
+    assert!(
+        matches!(&kept, Err(ChatError::Invalid(why)) if why == "The chat didn't stop."),
+        "{kept:?}"
+    );
+    assert_eq!(s.rows(chat).len(), 1, "its messages are all there");
+}
+
 /// Review of #216: a turn the agent starts itself in a paused chat leaves
 /// the queue paused; the user's next message resumes it.
 #[tokio::test(flavor = "multi_thread")]

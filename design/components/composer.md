@@ -233,10 +233,19 @@ chip says what they are); arrow keys and Return work in them.
   - A row ends in the context the model runs with now ("32k"). A model that
     isn't loaded says "Not running" there; it can be picked and is loaded with
     the next message. Never its maximum.
+  - A model's name is always readable in full: a long one goes on in the next
+    lines.
   - A model that counts as cloud (`local-models.md`, "Model access") has a small
     cloud glyph after its name, and the tooltip says "Counts as cloud".
-  - One that can't run a chat is greyed and says why at its end: "Context too
-    small", "No tools", "Context unknown", "Name not supported".
+  - Under its name a model says what is wrong and what to do; then nothing
+    stands at its end. One whose size nobody could read can be picked: "Couldn't
+    read its size. Load and check". The next message loads it, and the chat says
+    so if it turns out too small. One that can't run a chat is greyed: "Has 8k
+    of context, a chat needs 32k. Pick another model", "Runs with 4k of context,
+    a chat needs 32k. Give it more in its server", "Can't use tools, which a
+    chat needs. Pick another model". A model that runs elsewhere isn't loaded to
+    find out, and one that was loaded and still didn't say isn't loaded again
+    for an hour: without a size they are greyed too.
   - A server without an answer keeps its heading, with one quiet line below:
     "Checking…", "Can't be reached", or "No models". The reason is the tooltip.
   - No server at all: "No local models found" and **Add Server…**, which opens

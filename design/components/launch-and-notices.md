@@ -122,5 +122,23 @@ On the Mac this works for the app in its bundle. What Android allows is in
 ## Before something can't be undone
 
 A dialog with the question as its title, one sentence on what is lost, Cancel,
-and a button naming the action (`accent.destructiveFill`). Deleting a chat is an
-approval card instead, since it runs on the chat's own device.
+and a button naming the action (`accent.destructiveFill`). It asks where the user
+is, and once: no approval card asks the same again (D46).
+
+**Deleting a chat** asks the same way, on every device:
+
+- **Title:** "Delete “Name”?"
+- **What is lost, and where:** "Its messages and attached files are deleted on Home
+  server, and every copy with them." It names the device that runs the chat, "this
+  Mac" on that Mac. A chat with subchats adds "Its subchats stay."
+- **A chat that works or waits for an answer:** "It is still working and is stopped
+  first.", and the button says **Stop and Delete** instead of **Delete**.
+- **Its device can't be reached:** the dialog says so at once, "Home server is
+  offline, so the chat can't be deleted now.", and Delete is greyed. The menu's entry
+  stays available for that, also on a copy.
+- **While it moves,** the menu's entry is greyed, and an open dialog says "It is
+  moving to another device. You can delete it once it has moved."
+
+Afterwards the user is where they were. Only when the deleted chat was the open one,
+a new chat in the same project takes its place. When it fails, the error bar says why
+and the chat stays.

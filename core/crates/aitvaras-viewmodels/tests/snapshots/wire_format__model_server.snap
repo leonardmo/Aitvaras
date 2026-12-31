@@ -22,7 +22,8 @@ expression: row
       "local": true,
       "coding": "yes",
       "choice": "s/x:4b",
-      "unusable": null
+      "unusable": null,
+      "note": null
     }
   ]
 }

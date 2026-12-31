@@ -1,6 +1,6 @@
 use super::*;
 use aitvaras_store::chats;
-use aitvaras_viewmodels::{ChatMode, WorkerCard, WorkerState, WorkerTool};
+use aitvaras_viewmodels::{ChatMode, TranscriptItem, WorkerCard, WorkerState, WorkerTool};
 
 pub(super) async fn models(peer: &Peer, agent: &'static str, model: &'static str) {
     peer.core.store().write(move|ctx|{
@@ -113,6 +113,33 @@ async fn worker_offline_cancel_and_reconnect_then_exchange_messages() {
             && sent.contains(&a.to_string())
     );
     assert!(!sent.contains("Hello") && !sent.contains("Do the task"));
+    // Not a word of it is the user's, although they changed it (D19).
+    let (words, _) = server
+        .core
+        .store()
+        .read(|c| chats::user_messages(c, b, 9))
+        .unwrap();
+    assert_eq!(words.len(), 1);
+    assert!(!words[0].contains("Check the tables"), "{words:?}");
+    // Nor a bubble, here and on the parent's device.
+    let (here, over_mesh) = (TranscriptMirror::new(), TranscriptMirror::new());
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let _here = server
+        .core
+        .subscribe_transcript(&next.id, TAIL, here.clone());
+    let _there = remote.subscribe_transcript(&next.id, TAIL, over_mesh.clone());
+    for mirror in [here, over_mesh] {
+        eventually("the task's row", || {
+            matches!(
+                mirror.window().rows.first().map(|row| row.item.clone()),
+                Some(TranscriptItem::Handed { edited: true, text, instructions, chat, .. })
+                    if text == "/compact Check the tables"
+                        && instructions.contains("subchat")
+                        && (chat.is_none() || chat == Some(a.to_string()))
+            )
+        })
+        .await;
+    }
     let row = server
         .core
         .store()

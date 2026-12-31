@@ -3623,6 +3623,7 @@ async move {
                 .await
                 .map_err(|error| CoreError::from(Caught::from(error)))??;
         let mut backend = defaults.agent;
+        let used = backend.clone();
         let mut moved = false;
         // Local models need no account.
         let pi = ChatAgent::Pi.kind();
@@ -3661,10 +3662,20 @@ async move {
                 None => {}
             }
         }
-        let agent = aitvaras_chat::Backend::parse(&backend).map_or_else(
-            || backend.clone(),
-            |b| aitvaras_chat::agent_name(b.kind).into(),
-        );
+        let agent_of = |backend: &str| {
+            aitvaras_chat::Backend::parse(backend).map_or_else(
+                || backend.to_owned(),
+                |b| aitvaras_chat::agent_name(b.kind).into(),
+            )
+        };
+        let agent = agent_of(&backend);
+        let elsewhere = moved.then(|| {
+            let agent = agent_of(&used);
+            crate::settings::UsedElsewhere {
+                account: (used != agent).then_some(used),
+                agent,
+            }
+        });
         // The agent may be another one than the stored choice now.
         let (store, starts) = (self.store.clone(), backend.clone());
         let mode = tokio::task::spawn_blocking(move || {
@@ -3680,6 +3691,7 @@ async move {
             model,
             effort: defaults.effort,
             mode: mode.into(),
+            elsewhere,
         })
     }
 
@@ -3917,6 +3929,26 @@ async move {
             Some((chat, None)),
         )
         .await
+    }
+
+    /// Deletes one of this device's chats and its mirrors on every device
+    /// (D11), after the user answered the dialog that asked (D46). `stop`: the
+    /// dialog said that it works and stops it first.
+    pub async fn delete_chat_confirmed(
+        self: &Arc<Self>,
+        chat: &str,
+        stop: bool,
+    ) -> Result<(), CoreError> {
+        crate::mirrors::delete_confirmed(self, chat_id(chat)?, stop, None).await
+    }
+
+    pub(crate) async fn delete_chat_confirmed_for(
+        self: &Arc<Self>,
+        chat: &str,
+        stop: bool,
+        requested_by: DeviceId,
+    ) -> Result<(), CoreError> {
+        crate::mirrors::delete_confirmed(self, chat_id(chat)?, stop, Some(requested_by)).await
     }
 
     /// Asks to delete one of this device's chats (D11). Deleting can't be
@@ -5749,6 +5781,7 @@ impl RemoteDevice {
         let (sender, request) = watch::channel(window);
         let spec = ScreenSpec::Transcript {
             conversations: true,
+            handed: true,
             chat: chat.to_owned(),
             window,
         };
@@ -6510,10 +6543,26 @@ impl RemoteDevice {
         match self
             .act(Action::DeleteChat {
                 chat: chat.to_owned(),
+                confirmed: None,
             })
             .await?
         {
             Reply::Created { id } => Ok(id),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Deletes one of that device's chats; the user answered the dialog that
+    /// asked ([`Core::delete_chat_confirmed`]). A device that only knows
+    /// cards gets the same answer on the one it made.
+    pub async fn delete_chat_confirmed(&self, chat: &str, stop: bool) -> Result<(), CoreError> {
+        let action = Action::DeleteChat {
+            chat: chat.to_owned(),
+            confirmed: Some(crate::remote::wire::Confirmed { stop }),
+        };
+        match self.act(action).await? {
+            Reply::Done => Ok(()),
+            Reply::Created { id } => self.approve(&id, false).await,
             _ => Err(unexpected()),
         }
     }
