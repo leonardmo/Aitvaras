@@ -637,11 +637,15 @@ async fn turn(core: &Arc<Core>, chat: ChatId, user: User, cards: &mut Vec<Approv
                 let engine = core.engine();
                 match user {
                     User::AllowsAll if !live() || expected(&card) => {
-                        // "Look and change", where a server's card offers it.
-                        let both = server_card(&card.tool, &card.detail)
-                            .is_some_and(|server| server.chooses);
-                        let scope = if both {
-                            ApprovalScope::Wide
+                        // "Look and change" for every server a card asks for.
+                        let asks = server_card(&card.tool, &card.detail)
+                            .map_or(0, |server| server.asks.len());
+                        let scope = if asks > 0 {
+                            ApprovalScope::Servers {
+                                look: 0,
+                                change: (1 << asks) - 1,
+                                always: false,
+                            }
                         } else {
                             ApprovalScope::Once
                         };
