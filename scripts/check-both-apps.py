@@ -17,7 +17,7 @@ every app"). Used by the "Both apps" workflow.
     Fix on Mac only: <why the other app doesn't have the problem>
     Spec unchanged: <the reason>
     Core first: <what the apps get next>   a spec or core change before both
-                    apps; refused once the PR touches an app's UI
+                    apps; refused once the PR touches an app's code
     Maintainer allows a gap on Android: <what they said>   also: on Mac
 
 2. A change to the product's code says for every platform what was built and
@@ -43,13 +43,16 @@ import subprocess
 import sys
 
 # One entry per app. A new platform is a new entry: its name in the lines
-# above, its UI code (without samples, state and symbol files), and the design files about this app alone.
+# above, its folder, its UI code (without samples, state and symbol files), and
+# the design files about this app alone.
 APPS = {
     "Mac": {
+        "code": "apps/macos/",
         "ui": r"^apps/macos/AitvarasMac/Sources/AitvarasMacUI/(?!Gallery/|Session/)",
         "own": None,
     },
     "Android": {
+        "code": "apps/android/",
         "ui": r"^apps/android/app/src/main/(kotlin/.*/ui/|res/(?!drawable/sym_))",
         "own": r"^design/(components/android\.md|catalog/phone\.\w+)$",
     },
@@ -68,12 +71,14 @@ BASELINE = "design/core-state-baseline.json"
 LATER = re.compile(
     r"\b(todo|tbd|follow-?ups?|postponed|tracked in|for later|coming soon"
     r"|(comes?|follows?|built|done|added) (it )?(later|soon|next)|later(?=[.,;)]|$)"
-    r"|(the|a|an|its|another|separate|later|next) (next |separate |later |own |follow-?up )?(pr|pull request)\b(?! #?\d)"
+    r"|(another|separate|later|next|its own) (pr|pull request)|will be (built|done|added|tested)"
     r"|waits? for (the issue|an issue|#\d+|\S*/issues/)"
     r"|not (yet )?(built|done|supported|implemented)( yet)?(?=[.,;)]|$)|not (built|done|there|supported|implemented) yet|still missing)", re.I)
 ISSUE = re.compile(r"#\d+|\S*/(issues|pull)/\d+\S*")
 # A platform's line says one of these: what was done there, or why nothing was.
-DONE = re.compile(r"\b(test|built|build|tried|ran\b|runs?\b|check|cover|same|unchanged|nothing|affect|appl(y|ies)\b|only\b|no change|by hand)", re.I)
+# "Not tested" alone isn't one; beside something that was done it is honest.
+DONE = re.compile(r"\b(test|built\b|builds?\b|tried|ran\b|runs?\b|check|verified|covered|same|unchanged|affect|appl(y|ies)\b|only\b|no change|by hand)", re.I)
+UNDONE = re.compile(r"\b(not|nothing|never|\w+n't)( yet| been| was| is)* (test|built|build|tried|ran\b|run\b|check|verified|covered)\w*", re.I)
 
 
 def lines(body):
@@ -81,16 +86,20 @@ def lines(body):
     return re.sub(r"<!--.*?(-->|\Z)", "", body.replace("\r", ""), flags=re.S).split("\n")
 
 
-def says(body, label, good=lambda reason: True):
+def done(reason):
+    return DONE.search(UNDONE.sub("", ISSUE.sub("", reason)))
+
+
+def says(body, label, good=lambda reason: True, promise=False):
     """The reason on the line "<label>: <reason>", or None. No reason are an
-    empty line, the template's placeholder, one word, a promise for later,
-    and what `good` refuses."""
+    empty line, the template's placeholder, one word, a promise for later
+    (unless the line is about one), and what `good` refuses."""
     for line in lines(body):
         match = re.match(rf"[\s*_-]*{re.escape(label)}\s*:[*_]*\s*(.*)$", line, re.I)
         if not match:
             continue
         reason = match[1].strip()
-        if len(reason.split()) >= 2 and not reason.startswith("<") and not LATER.search(reason) and good(reason):
+        if len(reason.split()) >= 2 and not reason.startswith("<") and (promise or not LATER.search(reason)) and good(reason):
             return reason
     return None
 
@@ -115,7 +124,9 @@ def problems(files, body, read=lambda path: "", merged=lambda number: []):
 
     if says(body, "No visible change"):
         return []
-    core_first = not any(touches(app["ui"]) for app in APPS.values()) and says(body, "Core first")
+    # What reaches an app is any of its code: a change may sit in its session.
+    reached = [name for name, app in APPS.items() if any(re.search(PRODUCT, file) and file.startswith(app["code"]) for file in files)]
+    core_first = not reached and says(body, "Core first", promise=True)
     changed = [name for name, app in APPS.items() if touches(app["ui"])]
     own = [name for name, app in APPS.items() if touches(app["own"])]
     alone = [app["own"] for app in APPS.values() if app["own"]]
@@ -125,16 +136,16 @@ def problems(files, body, read=lambda path: "", merged=lambda number: []):
     found = []
     source = "the shared design" if shared else " and ".join(changed) or "its spec"
     for name in APPS:
-        if name in changed or not (shared or changed or name in own):
+        if name in reached or not (shared or changed or name in own):
             continue
         fix = len(changed) == 1 and says(body, f"Fix on {changed[0]} only")
-        if not (says(body, f"Not on {name}", in_spec) or already(name) or fix or core_first or says(body, f"Maintainer allows a gap on {name}")):
+        if not (says(body, f"Not on {name}", in_spec) or already(name) or fix or core_first or says(body, f"Maintainer allows a gap on {name}", promise=True)):
             found.append(f'This changes {source}, but not the {name} app. Build it there in this PR; an issue for later is not enough. Only if it differs on purpose: "Not on {name}: on purpose, design/components/<file>.md, "<heading>"" with a heading that exists. If {name} has it already: "Already on {name}: #<merged PR>".')
     if any(not specified and name not in own for name in changed) and not says(body, "Spec unchanged"):
         found.append('This changes UI code, but no spec in design/. Update design/components/, or add a line "Spec unchanged: <reason>".')
     if touches(PRODUCT):
         for name in PLATFORMS:
-            if not (core_first and name in APPS or says(body, name, DONE.search)):
+            if not (core_first and name in APPS or says(body, name, done)):
                 given = says(body, name) or next((line.strip() for line in lines(body) if re.match(rf"[\s*_-]*{name}\s*:", line, re.I)), "")
                 found.append(f'No word on {name}{f" that says what was done (found: {given!r})" if given else ""}. Add a line "{name}: <what was built and tested there, or why it isn\'t affected>"; an issue or "later" is no answer.')
     return found

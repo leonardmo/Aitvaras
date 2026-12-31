@@ -126,7 +126,7 @@ reaches every app:
    Not on Android: on purpose, design/components/android.md, "Chat"
    Already on Mac: #123            (merged; this PR is the missing half)
    Fix on Mac only: <why the other app doesn't have the problem>
-   Core first: <what the apps get next>  (spec or core, no app's UI)
+   Core first: <what the apps get next>  (spec or core, no app's code)
    Maintainer allows a gap on Android: <what they said>
    Spec unchanged: <reason>        (such as a fix back to what the spec says)
    No visible change: <what>       (a refactor; covers all of the above)
@@ -253,7 +253,7 @@ recorded in its description.
    drop the commit its review is recorded for. Never force-push `main`; force-push your own branch
    only with `--force-with-lease`.
 5. **Ship.** `make check` (plus the app's tests and build, "Commands"), then
-   `gh pr create --fill`. Run `review-pr` on it ("Review grades" below), fix
+   `gh pr create` with the filled-in template. Run `review-pr` on it ("Review grades" below), fix
    what it finds, record it in the description, then
    `gh pr merge --auto --squash`. The PR merges itself when CI passes. Fix red
    CI yourself; don't disable checks.

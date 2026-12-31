@@ -104,6 +104,12 @@ expect([NO_ANDROID], [MAC, SPEC], "Core first: Android shows the new state", "co
 expect([], [MAC, SPEC], "Maintainer allows a gap on Android: said in chat that the phone can wait")
 expect([NO_ANDROID], [MAC, SPEC], "Maintainer allows a gap on Mac: said in chat", "the maintainer's word on the other app")
 
+SESSION = "apps/android/app/src/main/kotlin/app/aitvaras/android/session/NewChat.kt"
+expect([], [MAC, SPEC, SESSION], about="Android's part outside its ui folder")
+expect([NO_ANDROID], [MAC, SPEC, "apps/android/app/src/test/kotlin/app/aitvaras/android/ChatTest.kt"], about="a test alone doesn't build it there")
+expect([], [SPEC], "Core first: both apps show it in the next PR", "core first in the words people use")
+expect([], [MAC, SPEC], "Maintainer allows a gap on Android: said in chat that it can come later", "a gap for later, allowed")
+
 # Every platform has its line when the product's code changes.
 CORE = "core/crates/aitvaras-chat/src/service.rs"
 WORDS = ["No word on Mac", "No word on Android", "No word on Server"]
@@ -114,12 +120,14 @@ expect(WORDS[2:], [CORE], "Mac: tested by hand\nAndroid: unit tests pass", "the 
 for no in ("later", "in a follow-up", "not built yet", "the next PR", "done", "<what was built>", "TODO test it"):
     expect(WORDS[1:2], [CORE], f"Mac: tested by hand\nAndroid: {no}\nServer: the same code", f'"{no}" is no answer', "")
 expect([], [CORE], "Mac: tested by hand\nAndroid: tests pass, not tried on a real phone\nServer: the same code", "saying what wasn't tried is fine", "")
-for no in ("tracked in #712", "see #712", "will come soon", "postponed to M2", "n/a n/a", "https://github.com/example/example/issues/12 has it"):
+for no in ("tracked in #712", "see #712", "will come soon", "postponed to M2", "n/a n/a", "nothing built there yet", "not tested", "will be built in M2", "#712 covers this", "wasn't tested", "https://github.com/example/example/issues/12 has it"):
     expect(WORDS[1:2], [CORE], f"Mac: tested by hand\nAndroid: {no}\nServer: the same code", f'"{no}" is no answer', "")
 for fine in ("tested, shows the notice when the CLI is missing", "tested; the Later button works", "not affected: this screen is not there on the phone",
-             "built and tested; not included in the widget on purpose", "tested: a message waits for the end of the turn", "tests of #721 still pass"):
+             "built and tested; not included in the widget on purpose", "tested: a message waits for the end of the turn", "tests of #721 still pass", "verified on the emulator", "tested opening a pull request",
+             "unit tests pass, not tested on a real phone", "not affected, nothing to build"):
     expect([], [CORE], f"Mac: tested by hand\nAndroid: {fine}\nServer: the same code", f'"{fine}"', "")
 expect(["No word on Server"], [CORE], "Core first: the apps show it in one PR", "core first still names the server", "")
+expect(WORDS, [CORE, "apps/macos/AitvarasMac/Sources/AitvarasMacUI/Session/MacNotifier.swift"], "Core first: the apps come next", "core first with an app's code in it", "")
 expect([], [CORE, SPEC], "Core first: the apps show it in one PR\nServer: tested with a chat there", "core and spec first", "")
 for code in ("core/bins/aitvarasd/src/daemon.rs", "core/crates/aitvaras-store/migrations/0053_x.sql", "apps/macos/App/main.swift", "deploy/install.sh"):
     expect(WORDS, [code], platforms="")
