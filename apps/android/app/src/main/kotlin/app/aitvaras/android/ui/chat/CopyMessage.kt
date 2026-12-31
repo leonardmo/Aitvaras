@@ -16,6 +16,7 @@ import uniffi.aitvaras_viewmodels.ImageSource
 import uniffi.aitvaras_viewmodels.MdBlock
 import uniffi.aitvaras_viewmodels.MdBlockKind
 import uniffi.aitvaras_viewmodels.MdSpan
+import uniffi.aitvaras_viewmodels.SpanKind
 
 /** Text that can be selected. The menu of a long press also has "Copy message" for all of it (android.md, "Chat"). */
 @Composable
@@ -61,10 +62,10 @@ private fun MdBlockKind.plainText(): String = when (this) {
     is MdBlockKind.Paragraph -> spans.words()
     is MdBlockKind.Heading -> spans.words()
     is MdBlockKind.Code -> code.removeSuffix("\n")
-    is MdBlockKind.Math -> tex
+    is MdBlockKind.Math -> "$$" + tex + "$$"
     is MdBlockKind.Table -> (listOf(header) + rows).joinToString("\n") { row -> row.joinToString("\t") { it.words() } }
     is MdBlockKind.Image -> alt.ifEmpty { (source as? ImageSource.Remote)?.url.orEmpty() }
     is MdBlockKind.Rule -> ""
 }
 
-private fun List<MdSpan>.words() = joinToString("") { it.text }
+private fun List<MdSpan>.words() = joinToString("") { if (it.kind == SpanKind.MATH) "$" + it.text + "$" else it.text }

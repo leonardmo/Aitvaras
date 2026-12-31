@@ -257,7 +257,7 @@ chip says what they are); arrow keys and Return work in them.
     chat became restricted isn't used; the chat says so.
 - **A retired model** (no longer in its CLI's list) shows "‹id› is retired" with
   the warning glyph, and a removed account "Pick an agent". Send waits for another
-  choice, and the text stays. Without a list, or while the device can't be
+  choice in a chat that exists, and the text stays. Without a list, or while the device can't be
   reached, nobody knows, so nothing is held.
 - **Mode:** Ask, Auto, Full access in the risk color. Choosing Full access
   opens its two lengths under it in the same panel, "For an hour" (the time

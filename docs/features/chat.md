@@ -138,7 +138,7 @@ issues from that app that are still wanted.
   paragraph, ⇧-click extends, and dragging past an edge scrolls. The
   selection stays with its text when rows change, scroll away or arrive.
   Copying gives plain text: paragraphs a blank line apart, table cells
-  separated by tabs, list markers kept and formulas as LaTeX; buttons and
+  separated by tabs, list markers kept and formulas as LaTeX in `$`; buttons and
   labels are left out.
 - **Calls read as plain words**, never as JSON: "Searched the web: tomatoes",
   or a tool's inputs as "name: value". The full input is in the call's

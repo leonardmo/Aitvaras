@@ -25,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -276,38 +278,64 @@ internal fun missingPicture(alt: String, source: ImageSource.Unavailable) =
 
 private fun linkStyle(color: Color) = TextLinkStyles(SpanStyle(color = color, textDecoration = TextDecoration.Underline))
 
-/** Text with its formulas drawn in the line. */
+/** Text with its formulas drawn in the line. One wider than the line is drawn smaller, or shows its source, which wraps. */
 @Composable
 private fun Spans(spans: List<MdSpan>, color: Color, style: TextStyle, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Unspecified, oneLine: Boolean = false) {
     val density = LocalDensity.current
     val size = with(density) { style.fontSize.toPx() }
-    val formulas = remember(spans, size) { spans.map { if (it.kind == SpanKind.MATH) Formula.of(it.text, size, display = false) else null } }
+    val full = remember(spans, size) { spans.map { if (it.kind == SpanKind.MATH) Formula.of(it.text, size, display = false) else null } }
+    // Asked from the layout, not from a BoxWithConstraints: the row around it asks for heights beforehand.
+    var line by remember { mutableIntStateOf(Int.MAX_VALUE) }
+    val formulas = remember(full, line) { full.mapIndexed { index, formula -> formula?.fitting(line) { Formula.of(spans[index].text, size * it, display = false) } } }
     val content = formulas.withIndex().mapNotNull { (index, formula) -> formula?.let { "$index" to inline(it, style.fontSize, color, density) } }.toMap()
+    val high = with(density) { formulas.any { it != null && it.ascent + it.descent > style.lineHeight.toPx() } }
     Text(
-        styled(spans) { formulas[it] != null }, modifier, color = color, textAlign = align, style = style, inlineContent = content,
+        styled(spans) { formulas[it] != null },
+        if (oneLine || full.all { it == null }) modifier else modifier.layout { text, constraints ->
+            line = constraints.maxWidth
+            val placed = text.measure(constraints)
+            layout(placed.width, placed.height) { placed.place(0, 0) }
+        },
+        // A fixed line height would draw a matrix over the lines above and below it.
+        color = color, textAlign = align, style = if (high) style.copy(lineHeight = TextUnit.Unspecified) else style, inlineContent = content,
         maxLines = if (oneLine) 1 else Int.MAX_VALUE, softWrap = !oneLine,
     )
 }
 
-/** A low one stands on the line's baseline, a high one, such as a fraction, in the middle of the line, which makes room for it. */
+/** How much smaller than the text a formula may get to fit in the line. */
+private const val SMALLEST = 0.8f
+
+private inline fun Formula.fitting(line: Int, scaled: (Float) -> Formula?): Formula? = when {
+    width <= line -> this
+    width * SMALLEST > line -> null
+    // Strokes and hinting don't scale to the pixel.
+    else -> scaled((line - 1) / width)?.takeIf { it.width <= line }
+}
+
+/** A low one stands on the line's baseline, a high one, such as a fraction, in the middle of the line. */
 private fun inline(formula: Formula, font: TextUnit, color: Color, density: Density): InlineTextContent = with(density) {
     val low = formula.descent < font.toPx() * 0.4f
-    val height = if (low) formula.ascent else formula.ascent + formula.descent
+    val height = (if (low) formula.ascent else formula.ascent + formula.descent).coerceAtLeast(1f)
     InlineTextContent(Placeholder(formula.width.toSp(), height.toSp(), if (low) PlaceholderVerticalAlign.AboveBaseline else PlaceholderVerticalAlign.TextCenter)) {
         Canvas(Modifier.fillMaxSize()) { drawIntoCanvas { formula.draw(it.nativeCanvas, 0f, formula.ascent, color.toArgb()) } }
     }
 }
 
-/** A formula of its own. A wide one scrolls sideways, as a table does; one that can't be drawn shows its source. */
+/**
+ * A formula of its own. A wide one scrolls sideways, as a table does; one that can't be drawn shows its source.
+ * It is a text with one drawing in it, so a selection takes its LaTeX.
+ */
 @Composable
 private fun MathBlock(tex: String, color: Color) {
     val density = LocalDensity.current
-    val size = with(density) { chatText().fontSize.toPx() }
+    val style = chatText()
+    val size = with(density) { style.fontSize.toPx() }
     val formula = remember(tex, size) { Formula.of(tex, size, display = true) } ?: return CodeBlock(tex)
-    if (formula.width > WIDEST || formula.ascent + formula.descent > WIDEST) return CodeBlock(tex)
-    Box(Modifier.fillMaxWidth().scrollsSideways().semantics { contentDescription = tex }) {
-        val (width, height) = with(density) { formula.width.toDp() to (formula.ascent + formula.descent).toDp() }
-        Canvas(Modifier.padding(vertical = T.Space.xs).size(width, height)) { drawIntoCanvas { formula.draw(it.nativeCanvas, 0f, formula.ascent, color.toArgb()) } }
+    Box(Modifier.fillMaxWidth().scrollsSideways()) {
+        Text(
+            buildAnnotatedString { appendInlineContent("formula", "$$" + tex + "$$") }, Modifier.padding(vertical = T.Space.xs),
+            style = style.copy(lineHeight = TextUnit.Unspecified), softWrap = false, inlineContent = mapOf("formula" to inline(formula, style.fontSize, color, density)),
+        )
     }
 }
 
@@ -319,7 +347,7 @@ private fun styled(spans: List<MdSpan>, drawn: (Int) -> Boolean): AnnotatedStrin
         for ((index, span) in spans.withIndex()) {
             if (drawn(index)) {
                 // Selected and copied as its LaTeX.
-                appendInlineContent("$index", span.text)
+                appendInlineContent("$index", "$" + span.text + "$")
                 continue
             }
             val style = SpanStyle(

@@ -301,7 +301,7 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
     // Marks the change until the running turn is over; the next one has it.
     fun change(what: suspend () -> Unit) = session.act {
         what()
-        if (chat.working) chat.modelWaits = true
+        chat.modelChanged()
     }
     return RunSettings(
         device, (listOf(device) + session.moveTargets(device)).takeIf { it.size > 1 }.orEmpty(), row.agent, row.model, row.effort, row.mode,
@@ -440,7 +440,7 @@ fun ModelChip(settings: RunSettings, open: () -> Unit) {
     val agent = settings.accounts.account?.title ?: settings.agent?.title
     val spoken = listOfNotNull(
         agent, words.model.takeIf { it != agent }, words.effort, if (settings.pending && !words.gone) "from the next message" else null,
-        if (words.gone) "Send waits until you pick another" else null,
+        if (words.gone && !settings.leavesToDevice) "Send waits until you pick another" else null,
     ).joinToString(", ")
     Box(
         Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch)

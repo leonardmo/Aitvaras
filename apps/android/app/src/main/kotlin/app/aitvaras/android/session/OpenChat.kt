@@ -89,6 +89,24 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
     var modelWaits by mutableStateOf(false)
 
     /** What it ran on is gone from its device: it goes on once another is picked. */
+    private var worked = false
+
+    /** What the chat runs on was changed; a turn that runs still ends on the old one. */
+    fun modelChanged() {
+        if (working) modelWaits = true
+        session.contextSizes.changed(id, working)
+    }
+
+    /** A turn began or ended, or the CLI told how large the context is, which it does as a turn ends. */
+    fun turnMoved() {
+        if (!working) {
+            modelWaits = false
+            if (worked) session.contextSizes.turnEnded(id)
+        }
+        worked = working
+        session.contextSizes.note(id, transcript.live?.context?.windowTokens, summary?.agent, summary?.model.orEmpty())
+    }
+
     val lacksModel get() = ChatModels.holdsSend(device, summary)
 
     /** Compact Now. While a turn runs it waits its turn, and the details say so. */

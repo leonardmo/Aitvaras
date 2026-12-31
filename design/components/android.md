@@ -260,7 +260,10 @@ The one entry for everything the user wants done.
   selects text inside one message, not across rows as on the Mac, so the menu of
   the selection has **Copy message** too, for all of it. TalkBack has it as an
   action of the message.
-- **Wide content** (tables, code, formulas) scrolls sideways inside its own block, never
+- **A formula in the line** that is a little wider than the line is drawn up to
+  a fifth smaller. A wider one shows its LaTeX, which wraps: a line of text
+  can't scroll, and nothing may be cut off.
+- **Wide content** (tables, code, formulas of their own) scrolls sideways inside its own block, never
   the page, and a swipe there never leaves the chat ("Gestures").
 - **A command the user ran** shows the last 12 lines of a long output, as on the
   Mac, where selecting the row opens it. Here **Show all** below it does, and so

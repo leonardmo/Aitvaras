@@ -3,6 +3,7 @@ package app.aitvaras.android
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
@@ -11,15 +12,27 @@ import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProv
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.UsageReading
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.AitvarasTheme
@@ -40,6 +53,7 @@ import app.aitvaras.tokens.AitvarasTokens as T
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,7 +101,7 @@ class ChatGapsTest {
 
     @Test
     fun anAnswerCopiesAsPlainText() {
-        assertEquals("Energy is E = mc^2\n\n1. First\n  ☑ Done\n\nA\tB\n1\t2\n\n\\frac{a}{b}\n\nval x = 1", answer.plainText())
+        assertEquals("Energy is \$E = mc^2\$\n\n1. First\n  ☑ Done\n\nA\tB\n1\t2\n\n\$\$\\frac{a}{b}\$\$\n\nval x = 1", answer.plainText())
         assertEquals("", emptyList<MdBlock>().plainText())
     }
 
@@ -112,14 +126,85 @@ class ChatGapsTest {
         assertEquals(true, closed)
     }
 
-    /** Selecting text around a drawn formula takes its LaTeX, and one that can't be drawn shows it. */
+    /** What stands drawn in the text with [words]: a selection takes the LaTeX instead. */
+    private fun drawn(words: String): List<Rect> {
+        val texts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(words, substring = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(texts) }
+        return texts.single().placeholderRects.filterNotNull()
+    }
+
+    private fun math(text: String) = span(text, SpanKind.MATH)
+
+    private fun show(blocks: List<MdBlock>, scale: Float = 1f, width: Dp = 372.dp) = compose.setContent {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+            AitvarasTheme(dark = false) { Box(Modifier.width(width).testTag("answer")) { MarkdownView(blocks, T.Color.Text.primary()) } }
+        }
+    }
+
     @Test
     fun aFormulaIsDrawnOrShowsItsSource() {
+        show(listOf(block(MdBlockKind.Math("\\frac{a}{b}")), block(MdBlockKind.Math("\\unknown{x}")), block(MdBlockKind.Paragraph(listOf(span("so "), math("x^2"), span(" and "), math("\\unknown{y}"))))))
+        assertEquals(1, drawn("\$\$\\frac{a}{b}\$\$").size)
+        assertEquals(0, drawn("\\unknown{x}").size)
+        assertEquals(1, drawn("so \$x^2\$ and \\unknown{y}").size)
+    }
+
+    /** An answer is kept, so one that can't be laid out would close the app each time its chat opens. */
+    @Test
+    fun noFormulaClosesTheApp() {
+        val wide = "\u2014".repeat(4_000)
+        val large = "\\begin{matrix}" + "\u2014".repeat(550) + "\\\\a".repeat(385) + "\\end{matrix}"
+        val texts = listOf("\\_\\_\\_", "\\_", "\\text{___}", "'", "\\,", ".", wide, large)
+        show(texts.flatMap { tex ->
+            listOf(
+                block(MdBlockKind.Paragraph(listOf(span("a "), math(tex)))), block(MdBlockKind.Math(tex)), block(MdBlockKind.Heading(1u, listOf(math(tex)))),
+                block(MdBlockKind.Table(listOf(ColumnAlignment.LEFT), listOf(listOf(math(tex))), listOf(listOf(listOf(math(tex)))))),
+            )
+        }, scale = 2f)
+        compose.onNodeWithTag("answer").assertExists()
+    }
+
+    private val loss = "L = -\\sum_{i=1}^{n} y_i \\log(p_i)"
+
+    /** Nothing is cut off, at any text size: a little too wide is drawn smaller, wider than that shows the source, which wraps. */
+    @Test
+    fun aWideFormulaStaysInsideTheLine() {
+        var scale by mutableFloatStateOf(1f)
+        var width by mutableStateOf(372.dp)
         compose.setContent {
-            AitvarasTheme(dark = false) { MarkdownView(listOf(block(MdBlockKind.Math("\\frac{a}{b}")), block(MdBlockKind.Math("\\unknown{x}"))), T.Color.Text.primary()) }
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                AitvarasTheme(dark = false) { Box(Modifier.width(width)) { MarkdownView(listOf(block(MdBlockKind.Paragraph(listOf(span("The loss is "), math(loss))))), T.Color.Text.primary()) } }
+            }
         }
-        compose.onNodeWithText("\\frac{a}{b}").assertDoesNotExist()
-        compose.onNodeWithText("\\unknown{x}").assertExists()
+        val full = drawn("The loss").single().width
+        val density = app.resources.displayMetrics.density
+        for (share in listOf(0.95f, 0.85f)) {
+            compose.runOnIdle { width = (full * share / density).dp }
+            compose.waitForIdle()
+            val now = drawn("The loss").single()
+            assertTrue("$share", now.width <= full * share && now.right <= full * share + 1)
+        }
+        compose.runOnIdle { width = (full * 0.7f / density).dp }
+        compose.waitForIdle()
+        assertEquals(0, drawn("The loss").size)
+        compose.runOnIdle { width = 372.dp; scale = 2f }
+        compose.waitForIdle()
+        for (rect in drawn("The loss")) assertTrue(rect.right <= 372 * density + 1)
+    }
+
+    /** A matrix in a sentence covers no words above or below it. */
+    @Test
+    fun aHighFormulaMakesRoomInItsLine() {
+        val words = "Some words that fill the lines above and below. "
+        show(listOf(block(MdBlockKind.Paragraph(listOf(span(words.repeat(3)), math("\\begin{pmatrix} 1 \\\\ 2 \\\\ 3 \\end{pmatrix}"), span(" " + words.repeat(3)))))))
+        val texts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Some words", substring = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(texts) }
+        val text = texts.single()
+        val rect = text.placeholderRects.single()!!
+        val line = text.getLineForVerticalPosition(rect.center.y)
+        assertTrue("${rect.top} ${text.getLineTop(line)}", rect.top >= text.getLineTop(line) - 1)
+        assertTrue("${rect.bottom} ${text.getLineBottom(line)}", rect.bottom <= text.getLineBottom(line) + 1)
     }
 
     @Test

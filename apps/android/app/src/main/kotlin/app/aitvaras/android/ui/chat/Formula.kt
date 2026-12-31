@@ -11,8 +11,10 @@ import android.graphics.Typeface
  */
 internal class Formula private constructor(private val box: Box) {
     val width get() = box.width
-    val ascent get() = box.ascent
-    val descent get() = box.descent
+
+    /** Never negative: an underscore lies wholly below the baseline, a quote mark wholly above it. */
+    val ascent get() = box.ascent.coerceAtLeast(0f)
+    val descent get() = box.descent.coerceAtLeast(0f)
 
     /** With its left end at [x] and its baseline at [y]. */
     fun draw(canvas: Canvas, x: Float, y: Float, color: Int) = box.draw(canvas, x, y, color)
@@ -20,12 +22,16 @@ internal class Formula private constructor(private val box: Box) {
     companion object {
         private const val LONGEST = 4_000
 
+        /** In pixels. Compose keeps both sizes of a layout in one number, and crashes when they don't fit in it. */
+        private const val WIDEST = 30_000f
+        private const val HIGHEST = 8_000f
+
         /** [size]: of the text around it, in pixels. [display]: a formula of its own, with its limits above and below. */
         fun of(tex: String, size: Float, display: Boolean): Formula? {
             if (tex.length > LONGEST) return null
             return try {
                 val box = Parser(tex).all(Style(size, display))
-                if (box.width > 0 && box.ascent + box.descent > 0) Formula(box) else null
+                Formula(box).takeIf { it.width > 0 && it.width <= WIDEST && it.ascent + it.descent > 0 && it.ascent + it.descent <= HIGHEST }
             } catch (_: Undrawable) {
                 null
             }

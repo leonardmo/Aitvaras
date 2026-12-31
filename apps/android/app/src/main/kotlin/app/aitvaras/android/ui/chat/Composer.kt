@@ -116,10 +116,7 @@ fun Composer(session: Session, chat: OpenChat) {
     val settings = runSettings(session, chat)
     val summary = chat.summary
     var choosing by remember { mutableStateOf(false) }
-    LaunchedEffect(chat.working) { if (!chat.working) chat.modelWaits = false }
-    val window = live?.context?.windowTokens
-    // Not when the model changes: the size is still the old one's.
-    LaunchedEffect(window) { if (!chat.modelWaits) session.contextSizes.note(window, summary?.agent, summary?.model.orEmpty()) }
+    LaunchedEffect(chat, chat.working, live?.context?.windowTokens) { chat.turnMoved() }
     Column(Modifier.fillMaxWidth()) {
         if (session.showsLocalModelWarning && summary?.agent == ChatAgent.PI) LocalModelNotice(session::readLocalModelWarning)
         summary?.newerModel?.let { newer ->

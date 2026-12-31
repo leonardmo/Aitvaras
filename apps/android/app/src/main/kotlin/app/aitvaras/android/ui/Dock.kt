@@ -145,7 +145,7 @@ class DockSend(
     val ready: Boolean, val runs: Boolean, val send: () -> Unit, val stop: () -> Unit = {},
 )
 
-private fun sendOf(face: DockFace, session: Session): DockSend? = when (face) {
+internal fun sendOf(face: DockFace, session: Session): DockSend? = when (face) {
     is DockFace.Write -> {
         val chat = face.chat
         val files = chat.attachments

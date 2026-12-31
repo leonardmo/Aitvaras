@@ -27,11 +27,11 @@ object ChatModels {
         agent != null && agent != ChatAgent.PI && accounts.isNotEmpty() && accounts.none { it.id == (account ?: agent.id) }
 
     /** Not while the device is away: no other can be picked then, and the message says so. */
-    fun holdsSend(device: PairedDevice?, chat: ChatSummary?): Boolean {
+    fun holdsSend(device: PairedDevice?, chat: ChatSummary?, local: (String) -> LocalModelState? = { LocalModels.of(device, ChatAgent.PI, it)?.state }): Boolean {
         val details = device?.takeIf { it.takesChats }?.details ?: return false
         if (chat == null) return false
         // Its server may only be away, which isn't gone.
-        if (chat.agent == ChatAgent.PI) return LocalModels.of(device, chat.agent, chat.model)?.state == LocalModelState.GONE
+        if (chat.agent == ChatAgent.PI) return local(chat.model) == LocalModelState.GONE
         return accountGone(chat.agent, chat.account, details.accounts) || isRetired(chat.model, device.models(chat.agent, chat.account))
     }
 
@@ -50,10 +50,23 @@ object ChatModels {
 class ContextSizes(private val kept: SharedPreferences? = null) {
     private val tokens = mutableStateMapOf<String, Long>().apply { kept?.all?.forEach { (name, size) -> if (size is Long) put(name, size) } }
 
+    /** Chats whose size is still their former model's, and how many turns have to end until it is the new one's. */
+    private val waits = mutableMapOf<String, Int>()
+
+    fun changed(chat: String, working: Boolean) {
+        waits[chat] = if (working) 2 else 1
+    }
+
+    /** The CLI reports the size as a turn ends. */
+    fun turnEnded(chat: String) {
+        waits[chat]?.let { if (it > 1) waits[chat] = it - 1 else waits.remove(chat) }
+    }
+
     fun of(agent: ChatAgent?, model: String): Long? = agent?.let { tokens[name(it, model)] }
 
     /** Nothing for the CLI's unnamed default: which model that is can change. */
-    fun note(window: ULong?, agent: ChatAgent?, model: String) {
+    fun note(chat: String, window: ULong?, agent: ChatAgent?, model: String) {
+        if (chat in waits) return
         val size = window?.toLong() ?: return
         if (size <= 0 || agent == null || agent == ChatAgent.PI || model.isEmpty() || of(agent, model) == size) return
         tokens[name(agent, model)] = size
