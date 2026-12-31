@@ -39,6 +39,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -153,7 +154,10 @@ private fun Panel(commands: Commands, chat: String, panel: CommandPanel, close: 
         )
         is CommandPanel.Failed -> TerminalFrame(TerminalHead.failed(panel.reason), panel.command.command, commands.device, close = close, again = { commands.runAgain(chat) })
         // The row may come a moment after the start.
-        is CommandPanel.Run -> commands.row(panel.id)?.let { RunningPage(commands, it, close) } ?: Box(Modifier.fillMaxSize().background(T.Color.Surface.content()))
+        is CommandPanel.Run -> commands.row(panel.id)?.let {
+            // Each command has its own page: no key and no paste of one goes to another.
+            key(it.id) { RunningPage(commands, it, close) }
+        } ?: Box(Modifier.fillMaxSize().background(T.Color.Surface.content()))
     }
 }
 

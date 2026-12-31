@@ -428,6 +428,7 @@ class DictationScreenTest {
             assertTrue(keyView().hasFocus())
             compose.runOnUiThread { change() }
             repeat(3) { press(KeyEvent.KEYCODE_ENTER) }
+            assertFalse("the page has the focus", keyView().hasFocus())
             assertEquals(emptyList<Any>(), mac.clicks)
             assertEquals(emptyList<Any>(), mac.stopped)
         }
