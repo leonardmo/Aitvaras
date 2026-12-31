@@ -12,8 +12,7 @@ top. The first one is a working model of the app.
 ## Different from the Mac on purpose
 
 The full list of what looks different for the same part, each with its token
-and its reason. A difference that isn't here is a mistake or isn't built yet,
-and then it has an issue.
+and its reason. A difference that isn't here is a mistake.
 
 | Part | Mac | Phone | Why |
 |---|---|---|---|

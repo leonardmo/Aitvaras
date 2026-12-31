@@ -122,9 +122,9 @@ test('a gap without an entry fails and names the field and what to do', () => {
   assert.match(problems[0], /Android never reads Stop\.reason.*the reason it doesn.t apply there/);
 });
 
-test('an entry needs an issue or a reason', () => {
+test('an entry needs a reason; the old ones have an issue', () => {
   assert.deepEqual(check({ android: { 'Turn.stuck': '#12', Stop: 'The phone never stops a turn' } }).problems, []);
-  assert.match(check({ android: { 'Turn.stuck': 'later', Stop: '#12' } }).problems[0], /"Turn\.stuck" under "android" needs an issue/);
+  assert.match(check({ android: { 'Turn.stuck': 'later', Stop: '#12' } }).problems[0], /"Turn\.stuck" under "android" needs a reason/);
 });
 
 test('a whole record covers its fields only while the app reads none of them', () => {

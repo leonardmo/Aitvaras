@@ -97,6 +97,13 @@ expect([NO_ANDROID, NO_SPEC], [MAC], f"<!--\nNo visible change: a refactor\n{ON_
 expect([NO_ANDROID, NO_SPEC], [MAC], "Text\n<!-- hint -->\n<!-- No visible change: a refactor -->", "a hint after another")
 expect([], [MAC], "<!-- hint -->\nNo visible change: a refactor\n<!-- hint -->", "between two hints")
 
+expect([NO_ANDROID], [MAC, SPEC], "Fix on Mac only: Android waits for #712", "a fix that waits for an issue")
+expect([], [MAC, SPEC], "Fix on Mac only: Android has no dictation (#702)", "a fix of what one app has")
+expect([], [SPEC], "Core first: both apps show the new state in one PR", "a spec alone")
+expect([NO_ANDROID], [MAC, SPEC], "Core first: Android shows the new state", "core first with an app in it")
+expect([], [MAC, SPEC], "Maintainer allows a gap on Android: said in chat that the phone can wait")
+expect([NO_ANDROID], [MAC, SPEC], "Maintainer allows a gap on Mac: said in chat", "the maintainer's word on the other app")
+
 # Every platform has its line when the product's code changes.
 CORE = "core/crates/aitvaras-chat/src/service.rs"
 WORDS = ["No word on Mac", "No word on Android", "No word on Server"]
@@ -107,6 +114,16 @@ expect(WORDS[2:], [CORE], "Mac: tested by hand\nAndroid: unit tests pass", "the 
 for no in ("later", "in a follow-up", "not built yet", "the next PR", "done", "<what was built>", "TODO test it"):
     expect(WORDS[1:2], [CORE], f"Mac: tested by hand\nAndroid: {no}\nServer: the same code", f'"{no}" is no answer', "")
 expect([], [CORE], "Mac: tested by hand\nAndroid: tests pass, not tried on a real phone\nServer: the same code", "saying what wasn't tried is fine", "")
+for no in ("tracked in #712", "see #712", "will come soon", "postponed to M2", "n/a n/a", "https://github.com/example/example/issues/12 has it"):
+    expect(WORDS[1:2], [CORE], f"Mac: tested by hand\nAndroid: {no}\nServer: the same code", f'"{no}" is no answer', "")
+for fine in ("tested, shows the notice when the CLI is missing", "tested; the Later button works", "not affected: this screen is not there on the phone",
+             "built and tested; not included in the widget on purpose", "tested: a message waits for the end of the turn", "tests of #721 still pass"):
+    expect([], [CORE], f"Mac: tested by hand\nAndroid: {fine}\nServer: the same code", f'"{fine}"', "")
+expect(["No word on Server"], [CORE], "Core first: the apps show it in one PR", "core first still names the server", "")
+expect([], [CORE, SPEC], "Core first: the apps show it in one PR\nServer: tested with a chat there", "core and spec first", "")
+for code in ("core/bins/aitvarasd/src/daemon.rs", "core/crates/aitvaras-store/migrations/0053_x.sql", "apps/macos/App/main.swift", "deploy/install.sh"):
+    expect(WORDS, [code], platforms="")
+expect([], ["deploy/README.md"], platforms="")
 expect([], [CORE], "No visible change: splits a file in two", platforms="", about="a refactor of the core")
 for quiet in ("core/crates/aitvaras-chat/tests/chat.rs", "core/Cargo.lock", "scripts/check-rules.sh",
               "apps/macos/AitvarasMac/Sources/AitvarasCore/Generated/aitvaras_ffi.swift",
@@ -118,6 +135,9 @@ for wanted, before, after, about in (
         (0, {"android": {"A.b": "#1"}}, {"android": {"A.b": "#1"}}, "a known gap"),
         (1, {"android": {"A.b": "#1"}}, {"android": {"A.b": "#1", "A.c": "#2"}}, "a new gap with an issue"),
         (1, {}, {"mac": {"A.b": "waits for #2"}}, "a new app's gap"),
+        (1, {}, {"android": {"A.b": "Not built yet, comes in a later pull request"}}, "a new gap with a promise"),
+        (1, {}, {"android": {"A.b": "https://github.com/example/example/issues/12"}}, "a new gap with an issue's address"),
+        (0, {}, {"android": {"A.b": "The phone has no window to show it, decided in #12"}}, "a reason that cites an issue"),
         (0, {}, {"android": {"A.b": "The phone has no window"}}, "a new gap with a reason")):
     ok = len(check.postponed(before, after)) == wanted
     failed = failed or not ok

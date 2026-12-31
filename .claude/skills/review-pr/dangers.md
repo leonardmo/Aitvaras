@@ -63,6 +63,13 @@ that the lines are there ("Every platform"); whether they are true is yours.
 - "On purpose": does the section really speak about this feature, and is it a
   property of the platform? "Not built yet" in other words is no reason. A
   reason that this PR adds is listed in the report, for the maintainer.
+- A gap from before this rule (known in `design/core-state-baseline.json` or an
+  issue) doesn't block a fix or a small improvement of what one app already
+  has. A new part of the feature that widens the gap does.
+- "Core first": the PR adds nothing the user sees in one app only, and says what
+  both apps get next. Then the missing apps are no finding.
+- "Maintainer allows a gap": quote the line in the report, so the maintainer
+  sees it and can object.
 - "No visible change" and "Fix on … only": does the diff bear them out?
 - `Mac:`, `Android:` and `Server:` name what was tested. Compare them with the
   tests in the diff.

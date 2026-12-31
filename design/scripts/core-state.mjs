@@ -6,9 +6,11 @@
 //
 // The fields are those of the view models' records, read from the generated
 // bindings, without the records an app only sends. A gap is a field that some
-// app reads and another doesn't. Known gaps are in design/core-state-baseline.json, each with the issue that
-// closes it or the reason it stays; a gap without an entry fails, and so
-// does an entry whose gap is gone.
+// app reads and another doesn't. Known gaps are in design/core-state-baseline.json, each with the reason it
+// stays, or, for the old ones, the issue that closes it. A new entry with an
+// issue instead of a reason fails in scripts/check-both-apps.py, which knows
+// the base branch. A gap without an entry fails here, and so does an entry
+// whose gap is gone.
 //
 // This reads source text, not types. It is made to be quiet rather than
 // complete, so it does NOT see:
@@ -172,7 +174,7 @@ export function compare(found, read, fields, baseline) {
         settled.push([app, key]);
         problems.push(`${paths.baseline}: "${key}" is no longer a gap of ${apps[app].name}. Remove it: node scripts/core-state.mjs --update (in design/).`);
       } else if (typeof why !== 'string' || !(/#\d+/.test(why) || why.trim().split(/\s+/).length >= 4)) {
-        problems.push(`${paths.baseline}: "${key}" under "${app}" needs an issue ("#123") or a reason in a few words.`);
+        problems.push(`${paths.baseline}: "${key}" under "${app}" needs a reason in a few words.`);
       }
     }
   }

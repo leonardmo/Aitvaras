@@ -16,6 +16,9 @@ every app"). Used by the "Both apps" workflow.
     Already on Mac: #704    a merged PR that changed that app's UI
     Fix on Mac only: <why the other app doesn't have the problem>
     Spec unchanged: <the reason>
+    Core first: <what the apps get next>   a spec or core change before both
+                    apps; refused once the PR touches an app's UI
+    Maintainer allows a gap on Android: <what they said>   also: on Mac
 
 2. A change to the product's code says for every platform what was built and
    tested there, or why it doesn't apply:
@@ -58,11 +61,19 @@ SHARED = r"^design/(components/|catalog/(?!references/|LUCIDE-LICENSE))"
 # an app here.
 SPEC = SHARED[:-1] + r"|tokens/|motion/)"
 # The product's code, without tests, samples and generated bindings.
-PRODUCT = r"^(core/crates/[^/]+/src/|apps/macos/AitvarasMac/Sources/(?!.*(/Generated/|FFI/|/Gallery/))|apps/android/app/src/main/)"
+PRODUCT = r"^(core/(crates|bins)/[^/]+/(src|migrations)/|deploy/(?!.*\.md$)|apps/macos/App/|apps/macos/AitvarasMac/Sources/(?!.*(/Generated/|FFI/|/Gallery/))|apps/android/app/src/main/)"
 PLATFORMS = [*APPS, "Server"]
 BASELINE = "design/core-state-baseline.json"
-LATER = (r"\b(todo|tbd|later|follow-?ups?|(next|separate|another|own) (pr|pull request)"
-         r"|not (yet )?(built|done|there|supported|implemented|included)|still missing|is missing)\b")
+# A promise instead of the work, as phrases: "the Later button works" is none.
+LATER = re.compile(
+    r"\b(todo|tbd|follow-?ups?|postponed|tracked in|for later|coming soon"
+    r"|(comes?|follows?|built|done|added) (it )?(later|soon|next)|later(?=[.,;)]|$)"
+    r"|(the|a|an|its|another|separate|later|next) (next |separate |later |own |follow-?up )?(pr|pull request)\b(?! #?\d)"
+    r"|waits? for (the issue|an issue|#\d+|\S*/issues/)"
+    r"|not (yet )?(built|done|supported|implemented)( yet)?(?=[.,;)]|$)|not (built|done|there|supported|implemented) yet|still missing)", re.I)
+ISSUE = re.compile(r"#\d+|\S*/(issues|pull)/\d+\S*")
+# A platform's line says one of these: what was done there, or why nothing was.
+DONE = re.compile(r"\b(test|built|build|tried|ran\b|runs?\b|check|cover|same|unchanged|nothing|affect|appl(y|ies)\b|only\b|no change|by hand)", re.I)
 
 
 def lines(body):
@@ -79,7 +90,7 @@ def says(body, label, good=lambda reason: True):
         if not match:
             continue
         reason = match[1].strip()
-        if len(reason.split()) >= 2 and not reason.startswith("<") and not re.search(LATER, reason, re.I) and good(reason):
+        if len(reason.split()) >= 2 and not reason.startswith("<") and not LATER.search(reason) and good(reason):
             return reason
     return None
 
@@ -104,6 +115,7 @@ def problems(files, body, read=lambda path: "", merged=lambda number: []):
 
     if says(body, "No visible change"):
         return []
+    core_first = not any(touches(app["ui"]) for app in APPS.values()) and says(body, "Core first")
     changed = [name for name, app in APPS.items() if touches(app["ui"])]
     own = [name for name, app in APPS.items() if touches(app["own"])]
     alone = [app["own"] for app in APPS.values() if app["own"]]
@@ -116,22 +128,24 @@ def problems(files, body, read=lambda path: "", merged=lambda number: []):
         if name in changed or not (shared or changed or name in own):
             continue
         fix = len(changed) == 1 and says(body, f"Fix on {changed[0]} only")
-        if not (says(body, f"Not on {name}", in_spec) or already(name) or fix):
+        if not (says(body, f"Not on {name}", in_spec) or already(name) or fix or core_first or says(body, f"Maintainer allows a gap on {name}")):
             found.append(f'This changes {source}, but not the {name} app. Build it there in this PR; an issue for later is not enough. Only if it differs on purpose: "Not on {name}: on purpose, design/components/<file>.md, "<heading>"" with a heading that exists. If {name} has it already: "Already on {name}: #<merged PR>".')
     if any(not specified and name not in own for name in changed) and not says(body, "Spec unchanged"):
         found.append('This changes UI code, but no spec in design/. Update design/components/, or add a line "Spec unchanged: <reason>".')
     if touches(PRODUCT):
         for name in PLATFORMS:
-            if not says(body, name):
-                found.append(f'No word on {name}. Add a line "{name}: <what was built and tested there, or why it doesn\'t apply>"; "later" is no answer.')
+            if not (core_first and name in APPS or says(body, name, DONE.search)):
+                given = says(body, name) or next((line.strip() for line in lines(body) if re.match(rf"[\s*_-]*{name}\s*:", line, re.I)), "")
+                found.append(f'No word on {name}{f" that says what was done (found: {given!r})" if given else ""}. Add a line "{name}: <what was built and tested there, or why it isn\'t affected>"; an issue or "later" is no answer.')
     return found
 
 
 def postponed(before, after):
-    """New gaps between the apps that only point to an issue."""
+    """New gaps between the apps that point to an issue or a later PR instead
+    of giving a reason."""
     return [f'{BASELINE}: "{key}" is a new gap on {app} that waits for {why}. Show it there in this PR.'
             for app, entries in after.items() for key, why in entries.items()
-            if key not in before.get(app, {}) and re.search(r"#\d+", str(why))]
+            if key not in before.get(app, {}) and (LATER.search(str(why)) or len(ISSUE.sub("", str(why)).split()) < 4)]
 
 
 def main():

@@ -115,8 +115,8 @@ reaches every app:
 2. **Every feature is built for every platform: Mac, Android and the Linux
    server, in the same PR.** An issue for the missing one is not enough, and
    nobody parks it for later, also not the agent that plans the work. Only the
-   maintainer can allow a gap. Work too large for one PR starts with the core
-   alone, and the apps then come together.
+   maintainer can allow a gap. Work too large for one PR starts with the spec
+   and the core, and both apps then come together in the next one.
 3. The description says for every platform what was built and tested there, or
    why it doesn't apply. When an app or the spec is left out, it says why, each
    on a line of its own (CI: "Every platform", `scripts/check-both-apps.py`):
@@ -126,12 +126,16 @@ reaches every app:
    Not on Android: on purpose, design/components/android.md, "Chat"
    Already on Mac: #123            (merged; this PR is the missing half)
    Fix on Mac only: <why the other app doesn't have the problem>
+   Core first: <what the apps get next>  (spec or core, no app's UI)
+   Maintainer allows a gap on Android: <what they said>
    Spec unchanged: <reason>        (such as a fix back to what the spec says)
    No visible change: <what>       (a refactor; covers all of the above)
    ```
 
    "On purpose" names the heading in the spec that says so and why; if the
-   spec doesn't, add it there first and point the maintainer to it.
+   spec doesn't, add it there first and point the maintainer to it. Never
+   write that the maintainer allows a gap unless they said so about this
+   feature.
 
 The transcript is the strictest case: the same chat shows the same rows, panels
 and words on every device. Its cases are in `design/turns.json`, which every
