@@ -150,7 +150,8 @@ can't read it either, or finds one of the above in it.
 A file counts as well when the command names it in parts: after a `cd`, with the folder in an option (`tar -C`),
 in a variable, as what `find`, `ls` or another program lists for it, or as a copy into a folder.
 A command with too much of that is one the rules can't read. Names that only the server knows,
-such as those in a file the command reads, no fixed rule can see: there the reviewer decides.
+such as those in a file the command reads, no fixed rule can see: there the reviewer decides. A shell has more ways to hide
+a name than a fixed list can know, which is why the reviewer reads every change in Auto as well.
 
 The card says which of these it is, in plain words ("Restarts or shuts down the machine"), with the
 command below. Allow once runs that one command. Like D30's rules the list is a

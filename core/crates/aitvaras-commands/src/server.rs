@@ -954,6 +954,11 @@ fn reveals(given: &str, folder: Option<&str>) -> bool {
         None => given,
     };
     let path = resolved(given, folder).replace("{}", "*").to_lowercase();
+    // What `${F%.pub}` or a list in braces gives can be anything.
+    let path = without_names(&path);
+    if path.contains('{') {
+        return true;
+    }
     // A whole disk or the memory has every file in it.
     if is_disk(&path, None)
         || behind_link(given).is_some_and(|path| is_disk(&path, None))
@@ -977,13 +982,11 @@ fn reveals(given: &str, folder: Option<&str>) -> bool {
         {
             return true;
         }
-        // `${F}` is no pattern. `${F%.pub}` can be anything.
-        let pattern = without_names(part);
-        if pattern.contains(['*', '?', '[', '{']) {
+        if part.contains(['*', '?', '[']) {
             // Any file of a folder that has some, or a name that fits one.
             let all = part.chars().all(|c| c == '*');
             let may = SECRET_NAMES.iter().any(|name| fits(part, name));
-            if pattern.contains(['[', '{']) || (may && (!all || holds_secrets(&above))) {
+            if part.contains('[') || (may && (!all || holds_secrets(&above))) {
                 return true;
             }
         } else if is_secret_part(part) {
@@ -999,27 +1002,43 @@ fn reveals(given: &str, folder: Option<&str>) -> bool {
     false
 }
 
-/// `part` without the braces of `${name}` and `${name[0]}`.
-fn without_names(part: &str) -> String {
-    let mut out = String::with_capacity(part.len());
-    let mut rest = part;
+/// `text` without the braces of `${name}` and `${name[0]}`, which are only
+/// another way to write `$name`. Those of every other expansion stay.
+pub(crate) fn without_names(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
     while let Some(at) = rest.find("${") {
         out.push_str(&rest[..at]);
         rest = &rest[at + 2..];
-        let end = rest.find('}').unwrap_or(rest.len());
-        let name = rest[..end].split('[').next().unwrap_or_default();
-        if name
-            .chars()
-            .all(|c| c.is_alphanumeric() || "_@*".contains(c))
-        {
+        let plain = |c: char| c.is_alphanumeric() || c == '_';
+        let end = rest.find('}');
+        let name = end.map(|end| &rest[..end]).filter(|name| {
+            let (name, index) = name.split_once('[').unwrap_or((name, "0]"));
+            let index = index.strip_suffix(']');
+            !name.is_empty()
+                && (matches!(name, "@" | "*") || name.chars().all(plain))
+                && index.is_some_and(|i| matches!(i, "@" | "*") || i.chars().all(plain))
+        });
+        if let (Some(name), Some(end)) = (name, end) {
             out.push('$');
-            out.push_str(name.trim_matches('*'));
-            rest = rest.get(end + 1..).unwrap_or_default();
+            out.push_str(name.split('[').next().unwrap_or_default());
+            rest = &rest[end + 1..];
         } else {
             out.push_str("${");
         }
     }
     out + rest
+}
+
+/// How a path begins that goes on with an expansion nothing here writes out,
+/// and so can be any file from there.
+fn open_end(path: &str) -> Option<String> {
+    if !path.contains('{') || !crate::apart::braces(path).is_empty() {
+        return None;
+    }
+    let path = without_names(&path.replace("{}", "*"));
+    let at = path.find("${").or(path.find('{'))?;
+    (path.starts_with('/') && !path[..at].contains(['*', '$'])).then(|| path[..at].to_owned())
 }
 
 /// Whether everything in a folder may be a key.
@@ -1775,6 +1794,7 @@ pub(crate) fn is_security_file(path: &str, folder: Option<&str>) -> bool {
     SECURITY_FILES.iter().any(|file| path.contains(file))
         || may_be(&path, SECURITY_FILES)
         || keys.is_some_and(|(_, name)| fits(name, "authorized_keys"))
+        || open_end(&path).is_some_and(|start| start.ends_with("/.ssh/"))
 }
 
 const SECURITY_SERVICES: &[&str] = &[
@@ -2376,6 +2396,10 @@ pub(crate) fn holds(folder: &str, files: &[&str]) -> bool {
 
 /// Whether a pattern can stand for one of `files`, or a folder above it.
 pub(crate) fn may_be(pattern: &str, files: &[&str]) -> bool {
+    if let Some(start) = open_end(pattern) {
+        return files.iter().any(|file| file.starts_with(&start));
+    }
+    let pattern = &pattern.replace("{}", "*");
     pattern.starts_with('/')
         && pattern.contains(['*', '?', '['])
         && files.iter().any(|file| {
@@ -2433,7 +2457,12 @@ fn is_scratch(path: &str) -> bool {
 }
 
 fn is_disk(path: &str, folder: Option<&str>) -> bool {
-    let disk = |path: &str| DISKS.iter().any(|disk| path.starts_with(disk));
+    let disk = |path: &str| {
+        DISKS.iter().any(|disk| path.starts_with(disk))
+            || open_end(path).is_some_and(|start| {
+                start.len() > 4 && DISKS.iter().any(|disk| disk.starts_with(&start))
+            })
+    };
     disk(&resolved(path, folder)) || behind_link(path).is_some_and(|path| disk(&path))
 }
 

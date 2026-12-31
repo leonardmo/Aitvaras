@@ -18,7 +18,7 @@ use crate::words::Word;
 /// be read.
 const MAX_ARGS: usize = 20_000;
 const MAX_TRIED: usize = 60_000;
-const MAX_VARIABLES: usize = 64;
+const MAX_VARIABLES: usize = 128;
 /// Values tried for one argument with variables.
 const MAX_VALUES: usize = 128;
 
@@ -89,6 +89,8 @@ impl Apart {
             };
             let args = if self.functions.contains(name) {
                 &texts[..]
+            } else if name == "set" && texts.first().is_some_and(|arg| arg == "--") {
+                &texts[1..]
             } else if crate::scan::is_shell(name)
                 && let Some(code) = texts.iter().position(|arg| {
                     arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c')
@@ -99,9 +101,19 @@ impl Apart {
             } else {
                 continue;
             };
-            for (at, arg) in args.iter().enumerate().take(MAX_VARIABLES) {
-                given.push(((at + 1).to_string(), arg.clone()));
-                given.push(("@".to_owned(), arg.clone()));
+            for (at, arg) in args.iter().enumerate().take(MAX_VARIABLES / 4) {
+                // Any may come first, after a `shift`.
+                let names = [
+                    (at + 1).to_string(),
+                    "1".to_owned(),
+                    "@".to_owned(),
+                    "*".to_owned(),
+                ];
+                for name in names {
+                    if !given.contains(&(name.clone(), arg.clone())) {
+                        given.push((name, arg.clone()));
+                    }
+                }
             }
         }
         for (name, value) in given {
@@ -110,7 +122,8 @@ impl Apart {
     }
 
     pub(crate) fn variable(&mut self, name: &str, value: &str) {
-        // `F=(a b)`.
+        // `F[0]=a` and `F=(a b)`.
+        let name = name.split('[').next().unwrap_or(name);
         let list = value.strip_prefix('(').and_then(|v| v.strip_suffix(')'));
         let values: Vec<&str> = match list {
             Some(list) => (list.split_whitespace())
@@ -167,7 +180,22 @@ impl Apart {
                 }
             }
             "read" | "mapfile" | "readarray" => self.reads = true,
+            "printf" if texts.first() == Some(&"-v") => {
+                for value in texts.iter().skip(2) {
+                    self.variable(texts[1], value);
+                }
+            }
             _ => {}
+        }
+        // `${F:=/etc/x}`
+        for text in texts {
+            for part in text.split("${").skip(1) {
+                if let Some((name, value)) = part.split_once('=')
+                    && let Some((value, _)) = value.split_once('}')
+                {
+                    self.variable(name.trim_end_matches(':'), value);
+                }
+            }
         }
         if let Some(lists) = Lists::of(name, texts) {
             if self.lists.len() < MAX_FOLDERS {
@@ -279,50 +307,90 @@ impl Apart {
     }
 }
 
-/// The words the shell makes of the innermost first `{a,b}`.
-fn braces(text: &str) -> Vec<String> {
-    let mut open = None;
-    for (at, c) in text.char_indices() {
+/// Where the brace that opens at `from` closes, and the commas of its own.
+fn closes(text: &str, from: usize) -> Option<(usize, Vec<usize>)> {
+    let mut depth = 0;
+    let mut commas = Vec::new();
+    for (at, c) in text[from..].char_indices() {
         match c {
-            '{' if !text[..at].ends_with('$') => open = Some(at),
-            '{' => open = None,
-            '}' => {
-                if let Some(from) = open.take()
-                    && text[from..at].contains(',')
-                {
-                    return (text[from + 1..at].split(','))
-                        .map(|one| format!("{}{one}{}", &text[..from], &text[at + 1..]))
-                        .collect();
-                }
-            }
+            '{' => depth += 1,
+            '}' if depth == 1 => return Some((from + at, commas)),
+            '}' => depth -= 1,
+            ',' if depth == 1 => commas.push(from + at),
             _ => {}
+        }
+    }
+    None
+}
+
+/// The words the shell makes of the first `{a,b}` or `{1..3}`.
+pub(crate) fn braces(text: &str) -> Vec<String> {
+    let mut from = 0;
+    while let Some(at) = text[from..].find('{').map(|at| at + from) {
+        let Some((end, commas)) = closes(text, at) else {
+            return Vec::new();
+        };
+        from = at + 1;
+        if text[..at].ends_with('$') {
+            from = end;
+            continue;
+        }
+        let with = |one: &str| format!("{}{one}{}", &text[..at], &text[end + 1..]);
+        if !commas.is_empty() {
+            let mut start = at + 1;
+            let mut words = Vec::new();
+            for comma in commas.into_iter().chain([end]) {
+                words.push(with(&text[start..comma]));
+                start = comma + 1;
+            }
+            return words;
+        }
+        if text[at..end].contains("..") {
+            return vec![with("*")];
         }
     }
     Vec::new()
 }
 
+/// What `${F…}` makes of the value of `F`: `[0]`, `%.bak`, `/a/b`. Any file of
+/// its folder, where that takes more than comparing letters.
+fn changed(value: &str, how: &str) -> Option<String> {
+    let cut = |c: char| how.trim_start_matches(c);
+    if how.starts_with('[') {
+        return how.ends_with(']').then(|| value.to_owned());
+    }
+    if how.contains(['*', '?', '[', '$']) || how.starts_with([':', '^', ',', '@']) {
+        let (folder, _) = value.rsplit_once('/')?;
+        return Some(format!("{folder}/*"));
+    }
+    Some(match how.chars().next()? {
+        '%' => value.strip_suffix(cut('%')).unwrap_or(value).to_owned(),
+        '#' => value.strip_prefix(cut('#')).unwrap_or(value).to_owned(),
+        '/' => {
+            let (from, to) = cut('/').split_once('/').unwrap_or((cut('/'), ""));
+            value.replace(from.trim_start_matches(['#', '%']), to)
+        }
+        _ => return None,
+    })
+}
+
 /// `text` with `$name` and `${name}` replaced.
 fn put_in(text: &str, name: &str, value: &str) -> String {
     let mut text = text.replace(&format!("${{{name}}}"), value);
-    // One of a list (`${F[0]}`), or a part of it (`${F%.bak}`).
+    // One of a list (`${F[0]}`), or without its end (`${F%.bak}`). What the
+    // others make of it stays unknown.
     let start = format!("${{{name}");
     let mut from = 0;
     while let Some(at) = text[from..].find(&start).map(|at| at + from) {
-        let rest = &text[at + start.len()..];
-        let Some(end) = rest
-            .find('}')
-            .filter(|_| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
-        else {
-            from = at + start.len();
+        from = at + start.len();
+        let Some((end, _)) = closes(&text, at + 1) else {
+            break;
+        };
+        let rest = &text[at + start.len()..end];
+        let Some(value) = changed(value, rest) else {
             continue;
         };
-        let suffix = rest[..end].trim_start_matches('%');
-        let value = if rest.starts_with('%') {
-            value.strip_suffix(suffix).unwrap_or(value)
-        } else {
-            value
-        };
-        text.replace_range(at..at + start.len() + end + 1, value);
+        text.replace_range(at..=end, &value);
         from = at + value.len();
     }
     let sign = format!("${name}");
@@ -634,7 +702,8 @@ impl Scan<'_> {
             // By their own name, wherever they are.
             files.extend((lists.names.iter()).filter_map(|pattern| {
                 let known = is_secret_part(&pattern.trim_end_matches('*').to_lowercase())
-                    || is_secret_part(&pattern.to_lowercase());
+                    || is_secret_part(&pattern.to_lowercase())
+                    || pattern.starts_with('.') && pattern != ".*" && fits(pattern, ".ssh");
                 known.then(|| pattern.clone())
             }));
             let keys = (lists.names.iter()).any(|pattern| fits(pattern, "authorized_keys"));
@@ -663,6 +732,15 @@ impl Scan<'_> {
                         let last = !matches!(name, "cp" | "mv" | "scp" | "rsync" | "install");
                         with.insert(if last { with.len() } else { 0 }, &file);
                         self.files(name, &with, None);
+                        // And in its place: `/etc/{}`, `{}/deploy`.
+                        if texts.iter().any(|text| text.contains("{}")) {
+                            *tried += texts.len();
+                            let put: Vec<String> = (texts.iter())
+                                .map(|text| text.replace("{}", &file))
+                                .collect();
+                            let put: Vec<&str> = put.iter().map(String::as_str).collect();
+                            self.files(name, &put, None);
+                        }
                     }
                     None if writes => self.writes(&file, None),
                     None => self.reads(&file, None),

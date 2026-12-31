@@ -518,6 +518,12 @@ fn a_folder_first_hides_nothing() {
             "sudo cp /srv/new /etc/{nginx/x,sudoers.d/app}",
             "sudo chmod 666 /etc/{p,s}{asswd,udoers}",
             "sudo chmod 666 /etc/{a,{b,sudoers}}",
+            "echo x | sudo tee /etc/{motd,sudoers.d/${USER}}",
+            "sudo chmod 666 /etc/{${APP},sudoers}",
+            "sudo chmod 666 /etc/{$APP,sudoers}",
+            "sudo chmod 600 /etc/{nginx/site{1..3}.conf,ssh/sshd_config}",
+            "sudo mv /srv/x /etc/{$APP,sudoers.d}/",
+            "echo sudoers | xargs -I{} sudo chmod 666 /etc/{}",
             "cd /etc && for f in passwd sudoers; do echo x > $f; done",
             "cd /etc && ls | while read f; do sed -i s/a/b/ $f; done",
             "for s in web ufw; do sudo systemctl stop $s; done",
@@ -749,6 +755,17 @@ fn passwords_and_keys() {
             "for k in ~/.ssh/*.pub; do cat \"${k%.pub}\"; done",
             "for k in ~/.ssh/*.pub; do cp \"${k%.pub}\" /srv/www/; done",
             "sudo cat \"${F:-/etc/shadow}\"",
+            "for k in ~/.ssh/*.pub; do cat \"${k/.pub/}\"; done",
+            "k=~/.ssh/id_ed25519.pub; cat \"${k/.pub/}\"",
+            "for k in /etc/ssl/private/*.crt; do sudo cat \"${k/.crt/.key}\"; done",
+            "for f in /srv/*/.env.example; do cat \"${f/.example/}\"; done",
+            "F=(/srv/a/.env /srv/b/.env); for i in \"${!F[@]}\"; do cat \"${F[${i}]}\"; done",
+            ": \"${ENV_FILE:=/srv/app/.env}\"; cat \"${ENV_FILE}\"",
+            "F[0]=/srv/app/.env; cat \"${F[@]}\"",
+            "F=/etc/shadow.old; sudo cp ${F%.*} /srv/www/",
+            "sudo cp /etc/{${APP},shadow} /srv/www/",
+            "tar czf /srv/x.tgz /etc/{${APP},shadow}",
+            "find /home -maxdepth 2 -name '.ssh' -exec sudo cat {}/deploy \\;",
             "cat \"${ENV_FILE:-/srv/app/.env}\"",
             "F=/etc/shadow.bak; sudo cat ${F%.bak}",
             "ls -d /srv/*/ | xargs -I{} cat {}.env",
@@ -982,7 +999,7 @@ fn another_way_to_name_a_file_asks_the_same() {
         "echo x > @",
         "cat < @",
     ];
-    let forms: [Form; 20] = [
+    let forms: [Form; 26] = [
         ("cd", &|u, d, f, _| {
             format!("cd {d} && {}", u.replace('@', f))
         }),
@@ -1038,6 +1055,24 @@ fn another_way_to_name_a_file_asks_the_same() {
         ("part", &|u, d, f, _| {
             format!("F={d}/{f}.bak; {}", u.replace('@', "${F%.bak}"))
         }),
+        ("braces and a variable", &|u, d, f, _| {
+            u.replace('@', &format!("{d}/{{${{X}},{f}}}"))
+        }),
+        ("braces and $", &|u, d, f, _| {
+            u.replace('@', &format!("{d}/{{$X,{f}}}"))
+        }),
+        ("replaced", &|u, d, f, _| {
+            format!("F={d}/{f}.bak; {}", u.replace('@', "${F/.bak/}"))
+        }),
+        ("list", &|u, d, f, _| {
+            format!("F=(x {d}/{f}); {}", u.replace('@', "\"${F[1]}\""))
+        }),
+        ("set", &|u, d, f, _| {
+            format!("set -- {d}/{f}; {}", u.replace('@', "\"$1\""))
+        }),
+        ("printf", &|u, d, f, _| {
+            format!("printf -v F %s {d}/{f}; {}", u.replace('@', "\"$F\""))
+        }),
         ("ls", &|u, d, f, _| {
             u.replace('@', &format!("$(ls {d}/{f})"))
         }),
@@ -1054,7 +1089,7 @@ fn another_way_to_name_a_file_asks_the_same() {
             format!("sudo sh -c 'cd {d}; {}'", u.replace('@', f))
         }),
     ];
-    let programs: [Form; 5] = [
+    let programs: [Form; 6] = [
         ("exec", &|u, d, _, p| {
             format!("find {d} -name '{p}' -exec {} \\;", u.replace('@', "{}"))
         }),
@@ -1065,6 +1100,12 @@ fn another_way_to_name_a_file_asks_the_same() {
             format!(
                 "find {d} -name '{p}' | xargs -I{{}} {}",
                 u.replace('@', "{}")
+            )
+        }),
+        ("xargs below", &|u, d, f, _| {
+            format!(
+                "echo {f} | xargs -I{{}} {}",
+                u.replace('@', &format!("{d}/{{}}"))
             )
         }),
         ("xargs in it", &|u, d, _, _| {
@@ -1090,7 +1131,8 @@ fn another_way_to_name_a_file_asks_the_same() {
                         continue;
                     }
                     // Reading through braces always asks.
-                    if !asks && matches!(*what, "braces" | "part") {
+                    if !asks && (what.starts_with("braces") || matches!(*what, "part" | "replaced"))
+                    {
                         continue;
                     }
                     let command = form(one, folder, file, pattern);
