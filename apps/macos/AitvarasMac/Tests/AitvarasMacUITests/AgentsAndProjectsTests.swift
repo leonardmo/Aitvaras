@@ -273,7 +273,12 @@ final class AgentsAndProjectsTests: XCTestCase {
         XCTAssertEqual(draft.firstDevice(among: ["server", "box"], reachable: ["server", "box"]), "server")
         XCTAssertEqual(draft.firstDevice(among: ["server", "box"], reachable: ["box"]), "box")
         XCTAssertEqual(draft.firstDevice(among: ["server", "box"], reachable: []), "server")
-        draft.keepOnly(paired: ["server"])
+        draft.mirrors = .selected(devices: ["this-mac", "box"])
+        draft.keepOnly(paired: ["server"], thisMac: "this-mac")
+        XCTAssertEqual(draft.mirrors, .selected(devices: ["this-mac"]), "this Mac is no paired device, but stays")
+        draft.mirrors = .selected(devices: ["box"])
+        draft.keepOnly(paired: ["server"], thisMac: "this-mac")
+        XCTAssertEqual(draft.mirrors, .off, "not on all devices")
         XCTAssertEqual(Array(draft.deviceFolders.keys), ["server"])
         XCTAssertEqual(draft.files, .linkedFolder, "nothing can be only on a device that is gone")
     }

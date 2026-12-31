@@ -51,7 +51,7 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
         val first = session.devices.firstOrNull { it.takesChats }?.id
         val new = kept ?: ProjectDraft(first).also { kept = it }
         // Unpaired since, or paired only now.
-        new.keepOnly(session.devices.map { it.id }.toSet())
+        new.keepOnly(session.devices.map { it.id }.toSet(), session.core.deviceId())
         if (new.folders.isEmpty() && first != null) new.setFolder(first, null, false)
         draft = new
     }

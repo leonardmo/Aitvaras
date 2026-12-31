@@ -22,6 +22,19 @@ final class MirrorRowsTests: XCTestCase {
         XCTAssertEqual(rows.map(\.selection), [.chat("a", on: .device("laptop"))])
     }
 
+    /// The Move sheet offers "Move When This Turn Ends".
+    func testAChatMovesDuringATurnButNotWhileItsCardWaits() {
+        func canMove(_ state: ChatState) -> Bool {
+            var moving = chat("a")
+            moving.state = state
+            return moving.canMove
+        }
+        XCTAssertTrue(canMove(.seen))
+        XCTAssertTrue(canMove(.running))
+        XCTAssertFalse(canMove(.needsYou))
+        XCTAssertFalse(canMove(.moving))
+    }
+
     // MARK: A device that took its permission back (#464)
 
     private func card(_ id: String) -> ApprovalCardView {

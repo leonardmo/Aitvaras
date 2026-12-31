@@ -47,11 +47,10 @@ class ProjectDraft(device: String?) {
     fun first(all: List<String>, reachable: List<String>) = reachable.firstOrNull { it in folders } ?: all.firstOrNull { it in folders }
 
     /** One that is no longer paired gets no folder and no copies. */
-    fun keepOnly(paired: Set<String>) {
+    fun keepOnly(paired: Set<String>, thisPhone: String?) {
         for (gone in folders.keys - paired) leaveOut(gone)
-        (runsOn as? NewChatsRunOn.Device)?.let { if (it.device !in paired) runsOn = NewChatsRunOn.ThisDevice }
         (mirrors as? ProjectMirrors.Selected)?.let { chosen ->
-            val left = chosen.devices.filter { it in paired }
+            val left = chosen.devices.filter { it in paired || it == thisPhone }
             // Not on all devices: the user chose fewer.
             if (left != chosen.devices) mirrors = if (left.isEmpty()) ProjectMirrors.Off else ProjectMirrors.Selected(left)
         }

@@ -189,6 +189,8 @@ struct ChatPane: View {
             } removeWorktree: {
                 session.removeWorktree(of: chat.id)
             }
+        } else if summary?.state == .moving {
+            MovingBar(session: session)
         } else if let place = missingAgent {
             StartBar(text: "Add an agent to start chatting.", symbol: "sparkles", button: "Add Agent…") {
                 session.showAddAgent(on: place)
@@ -458,6 +460,27 @@ struct StartBar: View {
     }
 }
 
+/// In place of the composer while the chat goes to another device
+/// (moving-and-folders.md): it takes no messages then.
+struct MovingBar: View {
+    let session: AppSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            KeptMessages(session: session)
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                Text("Moving to another device…")
+                    .font(.system(size: AitvarasTokens.Text.body))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                Spacer()
+            }
+        }
+        .composerBar()
+    }
+}
+
 /// In place of the composer for an archived chat.
 private struct ArchivedBar: View {
     let session: AppSession
@@ -552,6 +575,11 @@ private struct TranscriptArea: View {
 
     private var follow: TranscriptFollowState { chat.transcript.state }
 
+    /// The device the rows come from; `nil` for this Mac's chats and copies.
+    private var device: PairedDevice? { chat.isMirror ? nil : chat.place.deviceId.flatMap(session.device) }
+
+    private var loadingText: String { device.map { $0.row.loading($0.reach) } ?? "Opening the chat…" }
+
     /// Cards that aren't rows of the transcript. A copy of another device's
     /// chat has none.
     private var cards: ChatCards? {
@@ -588,6 +616,10 @@ private struct TranscriptArea: View {
         ZStack(alignment: .bottom) {
             TranscriptListView(controller: chat.transcript, bottomInset: bottomInset, cards: cards)
                 .padding(.top, AitvarasTokens.Space.sm)
+            if !follow.hasLoaded {
+                LoadingChat(text: loadingText, comes: device.map { $0.isCurrent || $0.row.link == .connecting } ?? true)
+                    .padding(.bottom, bottomInset)
+            }
             if !follow.isFollowing {
                 JumpToLatest(newer: follow.newer) { chat.transcript.jumpToLatest() }
                     .padding(AitvarasTokens.Space.lg)
@@ -606,6 +638,39 @@ private struct TranscriptArea: View {
             guard ask.there, let agent = ask.agent, agent != .pi else { return outdated = nil }
             let card = (try? await chat.target.outdated(agent)) ?? nil
             if !Task.isCancelled { outdated = card }
+        }
+    }
+}
+
+/// Where the first rows come (transcript-and-cards.md, "While a chat loads").
+/// A chat that is there at once shows nothing of it.
+struct LoadingChat: View {
+    let text: String
+    /// The rows are on their way, so the bar runs.
+    let comes: Bool
+    var after: Duration = .milliseconds(500)
+    @State private var slow = false
+
+    var body: some View {
+        VStack(spacing: AitvarasTokens.Space.md) {
+            if slow {
+                Text(text)
+                    .font(.aitvaras(.body))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .multilineTextAlignment(.center)
+                if comes {
+                    FlowingGradient(moves: Motion.allowsMovement)
+                        .frame(width: LaunchWindowContent.width / 2, height: AitvarasTokens.Space.xs)
+                        .clipShape(.capsule)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(AitvarasTokens.Space.lg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            try? await Task.sleep(for: after)
+            if !Task.isCancelled { slow = true }
         }
     }
 }
@@ -1073,7 +1138,7 @@ struct Composer: View {
             .background(alignment: .top) { textMeasure }
             .overlay(alignment: .topLeading) {
                 if draft.text.isEmpty {
-                    Text(isMoving ? "Moving to another device…" : isWorking ? "Message for after this turn" : "Message")
+                    Text(isWorking ? "Message for after this turn" : "Message")
                         .font(.system(size: Appearance.shared.chatSize))
                         .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
                         .padding(.leading, 5)

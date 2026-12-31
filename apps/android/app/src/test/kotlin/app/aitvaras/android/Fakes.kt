@@ -127,6 +127,8 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     var defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.ASK)
     val remembered = mutableListOf<Pair<String, String>>()
 
+    override fun deviceId(): String? = "this-phone"
+
     var projectProblem: Exception? = null
     var projectWait: CompletableDeferred<Unit>? = null
     var created = 0

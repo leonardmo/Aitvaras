@@ -120,6 +120,22 @@ extension DeviceRow {
         }
     }
 
+    /// Which side has to update, while the two versions can't sync.
+    var updateNotice: String {
+        newer ? "This Mac needs an update to sync with \(name)" : "\(name) needs an update"
+    }
+
+    /// What a chat there that hasn't loaded yet waits for.
+    func loading(_ reach: DeviceReach) -> String {
+        switch (reach, link) {
+        case (.current, _): "Getting the chat from \(name)…"
+        case (.notAllowed, _): "\(name) doesn't allow this Mac."
+        case (.offline, .connecting): "Connecting to \(name)…"
+        case (.offline, .updateNeeded): updateNotice + "."
+        case (.offline, _): "\(name) can't be reached now. The chat comes when it's back."
+        }
+    }
+
     /// Why its settings can't be changed here now.
     var outOfReach: String {
         syncsThrough.map {

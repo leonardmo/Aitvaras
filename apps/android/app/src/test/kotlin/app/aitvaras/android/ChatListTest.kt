@@ -242,7 +242,7 @@ class ChatListTest {
         val draft = actions.draft!!
         draft.name = "Greenhouse"
         draft.setFolder("server", "/srv/greenhouse", true)
-        draft.mirrors = ProjectMirrors.Selected(listOf("server"))
+        draft.mirrors = ProjectMirrors.Selected(listOf("this-phone", "server"))
         draft.runsOn = NewChatsRunOn.Device("server")
         actions.closeNew()
         assertNull(actions.draft)
@@ -251,8 +251,11 @@ class ChatListTest {
         actions.startNew()
         assertSame(draft, actions.draft)
         assertEquals("Greenhouse" to setOf("mac"), draft.name to draft.folders.keys)
-        assertEquals("not on all devices", ProjectMirrors.Off, draft.mirrors)
+        assertEquals("this phone is no paired device, but stays", ProjectMirrors.Selected(listOf("this-phone")), draft.mirrors)
         assertEquals(NewChatsRunOn.ThisDevice, draft.runsOn)
+        draft.mirrors = ProjectMirrors.Selected(listOf("server"))
+        actions.startNew()
+        assertEquals("not on all devices", ProjectMirrors.Off, draft.mirrors)
         // With no folder left it starts on the first device again.
         draft.leaveOut("mac")
         actions.closeNew()

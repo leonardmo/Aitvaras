@@ -75,9 +75,14 @@ final class ProjectDraft {
         reachable.first { deviceFolders[$0] != nil } ?? devices.first { deviceFolders[$0] != nil }
     }
 
-    /// A device that is no longer paired gets no folder.
-    func keepOnly(paired: [String]) {
+    /// A device that is no longer paired gets no folder and no copies.
+    func keepOnly(paired: [String], thisMac: String?) {
         for id in deviceFolders.keys where !paired.contains(id) { leaveOut(id) }
+        if case .selected(let ids) = mirrors {
+            let left = ids.filter { paired.contains($0) || $0 == thisMac }
+            // Not on all devices: the user chose fewer.
+            if left != ids { mirrors = left.isEmpty ? .off : .selected(devices: left) }
+        }
     }
 
     var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
