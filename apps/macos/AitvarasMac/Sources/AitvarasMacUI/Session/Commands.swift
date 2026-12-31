@@ -123,7 +123,8 @@ final class Commands {
     func press(_ suggested: SuggestedCommand) {
         if button(for: suggested) == .show, let row = latest(suggested) {
             open(row)
-        } else {
+        } else if settled(suggested.chat) {
+            // A quick command can be over before a double click is.
             start(suggested, confirmed: false)
         }
     }
@@ -187,8 +188,10 @@ final class Commands {
         }
     }
 
-    func stop(_ run: String) {
-        attempt { try await $0.stopCommand(runId: run) }
+    /// Not by the end of a double click on Run, which was in the same place.
+    func stop(_ row: CommandRow) {
+        guard settled(row.chat) else { return }
+        attempt { try await $0.stopCommand(runId: row.id) }
     }
 
     /// The output stays here until this press. One meant for Stop, which was

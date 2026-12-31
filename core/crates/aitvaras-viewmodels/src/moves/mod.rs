@@ -557,6 +557,10 @@ impl Mover {
             ChatStatus::Moving => return Some("The chat is already moving.".into()),
             _ => {}
         }
+        // What it writes from now on wouldn't come along.
+        if let Err(error) = self.core().and_then(|core| core.no_command_runs(record.id)) {
+            return Some(error.to_string());
+        }
         // A message held for its handover card: the card stays open when its
         // summary failed or was stopped, on a chat that no longer works.
         // It wouldn't arrive with the message, so it is answered first.
@@ -914,6 +918,11 @@ impl Mover {
             .await?;
         let id = Uuid::new_v4();
         let frozen = core.chats().freeze(chat, id, &to.to_hex()).await?;
+        // One that started after the first look.
+        if let Err(error) = core.no_command_runs(chat) {
+            let _ = core.chats().unfreeze(id).await;
+            return Err(error);
+        }
         match self
             .hand_over(
                 &core,

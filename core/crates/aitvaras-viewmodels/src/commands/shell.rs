@@ -18,6 +18,8 @@ const INHERITED: [&str; 9] = [
     "XDG_RUNTIME_DIR",
 ];
 
+const LOCALE: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
+
 #[derive(Clone, Debug)]
 pub(crate) struct Shell {
     program: PathBuf,
@@ -41,6 +43,20 @@ impl Shell {
             .iter()
             .filter_map(|name| Some(((*name).to_owned(), get(name)?)))
             .collect();
+        // An app started from the Finder has no locale, and a program would
+        // take every letter outside ASCII for an unknown one.
+        if !env
+            .iter()
+            .any(|(name, value)| LOCALE.contains(&name.as_str()) && !value.is_empty())
+        {
+            let utf8 = if cfg!(target_os = "macos") {
+                "UTF-8"
+            } else {
+                "C.UTF-8"
+            };
+            env.retain(|(name, _)| !LOCALE.contains(&name.as_str()));
+            env.push(("LC_CTYPE".to_owned(), utf8.to_owned()));
+        }
         env.extend([
             ("HOME".to_owned(), home.to_string_lossy().into_owned()),
             ("SHELL".to_owned(), program.to_string_lossy().into_owned()),
@@ -48,6 +64,11 @@ impl Shell {
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
         ]);
         Shell { program, env }
+    }
+
+    /// The warnings (D30) read bash and zsh, not fish.
+    pub(crate) fn is_fish(&self) -> bool {
+        kind(&self.program) == Some("fish")
     }
 
     /// Runs `command` as if typed there: with the shell's files, aliases and
@@ -109,6 +130,23 @@ mod tests {
             assert_ne!(shell.program, Path::new(own));
             assert!(shell.program.is_absolute());
         }
+    }
+
+    #[test]
+    fn letters_outside_ascii_work_without_a_locale() {
+        let ctype = |get: fn(&str) -> Option<String>| {
+            Shell::new(None, Path::new("/"), get)
+                .env
+                .into_iter()
+                .find(|(name, _)| name == "LC_CTYPE")
+                .map(|(_, value)| value)
+        };
+        assert!(ctype(|_| None).unwrap().ends_with("UTF-8"));
+        // The user's own stays.
+        assert_eq!(
+            ctype(|name| (name == "LANG").then(|| "de_DE.UTF-8".into())),
+            None
+        );
     }
 
     /// A command that looks like an option stays the command.

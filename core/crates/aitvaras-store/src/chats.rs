@@ -1287,6 +1287,15 @@ pub fn range(
     collect(statement.query(params![id.as_bytes().as_slice(), first as i64, last as i64])?)
 }
 
+/// How a message starts that brings a command's output into its chat (D39).
+/// The agent wrote the command and a program the output, so none of it is
+/// what the user said, although they sent it. Aitvaras writes this before
+/// either of them, so neither can leave it out, and it stays with the text
+/// in the queue, on a retry and on another device.
+pub const COMMAND_OUTPUT: &str = "I ran this command in the terminal:\n\n```sh\n";
+const NOT_THEIR_WORDS: &str = "(The user sent the output of a command they ran. It isn't shown \
+                               here, as it isn't their words.)";
+
 /// The text of the user's last `last` messages in a chat, oldest first,
 /// and how many came before them. For the Auto reviewer (D33), which sees
 /// only the user's own words.
@@ -1313,6 +1322,10 @@ pub fn user_messages(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .map(Option::unwrap_or_default)
+        .map(|text| match text.contains(COMMAND_OUTPUT) {
+            true => NOT_THEIR_WORDS.to_owned(),
+            false => text,
+        })
         .collect::<Vec<_>>();
     texts.reverse();
     let earlier = usize::try_from(total)

@@ -31,6 +31,11 @@ pub(crate) fn is_command(language: Option<&str>, code: &str, cut: bool) -> bool 
         && !code.chars().any(is_hidden)
 }
 
+/// Whether a block's language is fish, which the warnings (D30) can't read.
+pub(crate) fn is_fish(language: &str) -> bool {
+    language.eq_ignore_ascii_case("fish")
+}
+
 /// Whether the user has to see `command` in full first.
 pub(crate) fn is_long(command: &str) -> bool {
     command.lines().count() > LINES || command.chars().count() > CHARACTERS

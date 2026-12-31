@@ -893,7 +893,8 @@ it is the same, character for character. The same ID never runs twice, and while
 a command runs, another click on it opens its panel instead of starting it again.
 A command with a warning (D30), or longer than three lines or 200 characters,
 isn't started by the first click: the panel shows it in full with its warnings,
-and Run there starts it.
+and Run there starts it. So does every command for fish, which the warnings
+can't read.
 
 **How it runs.** In a terminal of its own, with the user's login shell and its
 files, so aliases and `PATH` are the ones they know. It starts in the chat's
@@ -914,10 +915,15 @@ admin rights can't always be ended by the user: then the panel says that it stil
 runs. If the core can't read a command's output, it ends that command and the
 panel says so. At most eight run at once on a device.
 
+**A chat with a running command stays as it is.** It can't be archived or moved,
+and its worktree can't be removed, until the command ends. An archived or moving
+chat starts none.
+
 **Send to chat** sends the command, how it ended and its last output, up to
 16 KB, as a message of the user. The output is marked as information (D19),
 without control codes, and an `@` in it brings no file. In a restricted chat it stays with
-local models like everything else there.
+local models like everything else there. The Auto reviewer (D33) doesn't get
+it as the user's words: it only learns that output was sent.
 
 **Built for** chats on the Mac in the Mac app. Android, and chats on another
 device, follow in #692.

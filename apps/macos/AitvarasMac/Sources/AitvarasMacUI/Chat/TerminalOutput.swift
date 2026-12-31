@@ -62,6 +62,9 @@ final class TerminalOutput {
         case .reset(let first, let lines, let cursor, let takesPaste):
             self.first = first
             replace(from: 0, with: lines)
+            // Much output at once arrives like this, too.
+            changes += 1
+            if sent { sent = false }
             self.cursor = cursor
             if self.takesPaste != takesPaste { self.takesPaste = takesPaste }
         case .lines(let from, let lines):

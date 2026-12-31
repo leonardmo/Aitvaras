@@ -12,6 +12,7 @@ private final class Runner: CommandRunner, @unchecked Sendable {
     var forgotten: [String] = []
     var typed: [TerminalInput] = []
     var sent: [String] = []
+    var stopped: [String] = []
     var sizes: [[UInt16]] = []
     var answer: (RunCommand) throws -> CommandStart = { _ in .runs(run: "r1") }
 
@@ -19,7 +20,7 @@ private final class Runner: CommandRunner, @unchecked Sendable {
         clicks.append(click)
         return try answer(click)
     }
-    func stopCommand(runId: String) async throws {}
+    @MainActor func stopCommand(runId: String) async throws { stopped.append(runId) }
     func forgetCommand(runId: String) throws { forgotten.append(runId) }
     @MainActor func sendCommandOutput(runId: String) async throws { sent.append(runId) }
     func resizeCommand(runId: String, columns: UInt16, rows: UInt16) throws { sizes.append([columns, rows]) }
@@ -68,6 +69,42 @@ final class CommandTests: XCTestCase {
         commands.press(suggested)
         await settle()
         XCTAssertEqual(runner.clicks.count, 1)
+    }
+
+    /// `echo x >> notes` is over before the second press.
+    func testADoubleClickRunsAQuickCommandOnce() async {
+        for rowArrived in [true, false] {
+            runner.clicks = []
+            commands.press(suggested)
+            await settle()
+            if rowArrived {
+                commands.show([row()])
+                commands.show([row("r1", .ended(code: 0), running: false)])
+            }
+            time += .milliseconds(200)
+            commands.press(suggested)
+            await settle()
+            XCTAssertEqual(runner.clicks.count, 1)
+            time += .seconds(1)
+            commands.press(suggested)
+            await settle()
+            XCTAssertEqual(runner.clicks.count, 2, "a new press runs it again")
+            commands.show([])
+            time += .seconds(1)
+        }
+    }
+
+    func testTheEndOfADoubleClickOnRunStopsNothing() async {
+        commands.press(suggested)
+        await settle()
+        commands.show([row()])
+        commands.stop(row())
+        await settle()
+        XCTAssertEqual(runner.stopped, [])
+        time += .milliseconds(500)
+        commands.stop(row())
+        await settle()
+        XCTAssertEqual(runner.stopped, ["r1"])
     }
 
     func testARiskyCommandNeedsASecondClickThatIsNotTheEndOfADoubleClick() async {
@@ -325,6 +362,9 @@ final class TerminalTests: XCTestCase {
         output.sending()()
         XCTAssertTrue(output.sent)
         output.apply([.lines(from: 2, lines: [line("three")])])
+        XCTAssertFalse(output.sent)
+        output.sending()()
+        output.apply([reset(["much more"])])
         XCTAssertFalse(output.sent)
     }
 

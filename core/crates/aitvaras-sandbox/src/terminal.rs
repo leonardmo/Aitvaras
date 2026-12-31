@@ -634,7 +634,9 @@ mod tests {
             0
         );
         let script = format!(
-            "if : <&{0}; then echo open; else echo closed; fi 2>/dev/null; env",
+            // Its own output is open: this way of looking finds open files.
+            "[ -e /dev/fd/1 ] || echo blind; \
+             if [ -e /dev/fd/{0} ]; then echo open; else echo closed; fi; env",
             open.as_raw_fd()
         );
         let (_terminal, mut events) = Terminal::start(&sh(&script), SIZE).unwrap();

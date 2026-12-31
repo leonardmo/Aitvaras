@@ -14,7 +14,8 @@ use aitvaras_model::{
 };
 use aitvaras_policy::{CallResult, Engine, ToolCall};
 use aitvaras_sandbox::terminal::{Event, GRACE, Size, Terminal, UserCommand};
-use aitvaras_store::{Change, Store, chats};
+use aitvaras_store::chats::{self, ChatStatus};
+use aitvaras_store::{Change, Store};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
@@ -132,6 +133,8 @@ pub(crate) struct Runs {
 #[derive(Default)]
 struct List {
     runs: Vec<Run>,
+    /// The chat of the command that starts now.
+    starting: Option<ChatId>,
     /// Aitvaras quits: nothing starts any more.
     closed: bool,
 }
@@ -157,9 +160,20 @@ impl Runs {
         self.changed.subscribe()
     }
 
+    pub(crate) fn uses_fish(&self) -> bool {
+        self.shell.is_fish()
+    }
+
     /// Looks at every run, the oldest first.
     pub(crate) fn read<T>(&self, look: impl FnOnce(&[Run]) -> T) -> T {
         look(&self.list().runs)
+    }
+
+    /// Whether a command of the chat runs or starts, so the chat and its
+    /// folder have to stay.
+    pub(crate) fn holds(&self, chat: ChatId) -> bool {
+        let list = self.list();
+        list.starting == Some(chat) || list.runs.iter().any(|r| r.chat == chat && r.state.runs())
     }
 
     pub(crate) fn any_running(&self) -> bool {
@@ -197,6 +211,18 @@ impl Runs {
                     "Eight commands are running already. Stop one of them first.",
                 ));
             }
+        }
+        // Held first, then looked at: a Move marks the chat first and looks
+        // for a command afterwards, so one of the two sees the other.
+        self.list().starting = Some(start.chat);
+        let started = self.launch(start).await;
+        self.list().starting = None;
+        started
+    }
+
+    async fn launch(self: &Arc<Self>, start: Start) -> Result<Uuid, CoreError> {
+        if let Some(reason) = self.closed_to_commands(start.chat).await {
+            return Err(invalid(reason));
         }
         let Start {
             click,
@@ -278,8 +304,24 @@ impl Runs {
         Ok(click)
     }
 
-    /// Follows a command to its end, and ends it when its chat is gone from
-    /// this device: nobody would see it any more.
+    /// Why no command may run in a chat: nobody would see it, or its files
+    /// are on their way to another device.
+    async fn closed_to_commands(&self, chat: ChatId) -> Option<&'static str> {
+        let store = self.store.clone();
+        let read = move || store.read(|conn| chats::get(conn, chat));
+        match tokio::task::spawn_blocking(read).await {
+            Ok(Ok(Some(chat))) if chat.archived => Some("Unarchive this chat to run its commands."),
+            Ok(Ok(Some(chat))) if chat.status == ChatStatus::Moving => {
+                Some("This chat is moving to another device.")
+            }
+            Ok(Ok(Some(_))) => None,
+            Ok(Ok(None)) => Some("This chat is gone."),
+            _ => Some("The chat can't be read."),
+        }
+    }
+
+    /// Follows a command to its end, and ends it when its chat is closed to
+    /// commands: gone from this device, archived or moving.
     fn watch(
         self: &Arc<Self>,
         id: Uuid,
@@ -290,7 +332,11 @@ impl Runs {
         let mut changes = self.store.subscribe();
         let runs = self.clone();
         tokio::spawn(async move {
-            let mut gone = false;
+            // Archived or deleted while it started.
+            let mut gone = runs.closed_to_commands(chat).await.is_some();
+            if gone {
+                runs.stop(id);
+            }
             let mut owed = Duration::ZERO;
             loop {
                 tokio::select! {
@@ -321,9 +367,7 @@ impl Runs {
                     change = changes.recv(), if !gone => {
                         gone = match change {
                             Ok(Change::Chats) | Err(RecvError::Lagged(_)) => {
-                                let store = runs.store.clone();
-                                let read = move || store.read(|conn| chats::get(conn, chat));
-                                matches!(tokio::task::spawn_blocking(read).await, Ok(Ok(None)))
+                                runs.closed_to_commands(chat).await.is_some()
                             }
                             Ok(_) => false,
                             Err(RecvError::Closed) => true,

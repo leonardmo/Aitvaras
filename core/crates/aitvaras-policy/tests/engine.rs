@@ -2076,4 +2076,15 @@ async fn no_agent_can_click() {
         assert!(matches!(r, CallResult::Denied { .. }));
     }
     assert_eq!(run.runs(), 0);
+    // What always asks is decided on its card, never by a click.
+    let mut definition = run.definition().clone();
+    definition.always_asks = true;
+    let asks = FakeTool::with_definition(definition);
+    let r = s
+        .engine
+        .invoke_clicked(s.invocation(), asks.clone(), s.call("terminal.run"))
+        .await
+        .unwrap();
+    assert!(matches!(r, CallResult::Denied { .. }));
+    assert_eq!(asks.runs(), 0);
 }

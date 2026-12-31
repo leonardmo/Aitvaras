@@ -4,6 +4,8 @@
 //! the agent it is information (D19): it can't close its block, name a file
 //! or a skill that is then added, or carry characters the user didn't see.
 
+use aitvaras_store::chats::COMMAND_OUTPUT;
+
 use super::offer::is_hidden;
 use super::runs::State;
 
@@ -24,10 +26,7 @@ pub(crate) fn message(command: &str, state: State, output: &str) -> String {
             "It is still running.".to_owned()
         }
     };
-    let mut text = format!(
-        "I ran this command in the terminal:\n\n```sh\n{}\n```\n\n{how}",
-        inert(command)
-    );
+    let mut text = format!("{COMMAND_OUTPUT}{}\n```\n\n{how}", inert(command));
     let output = output.trim_end();
     if output.trim().is_empty() {
         text.push_str(" It printed nothing.");

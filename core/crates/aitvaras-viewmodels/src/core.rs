@@ -4145,11 +4145,9 @@ async move {
         chat: &str,
         confirmed: bool,
     ) -> Result<WorktreeRemovalResult, CoreError> {
-        Ok(self
-            .chats
-            .remove_worktree(chat_id(chat)?, confirmed)
-            .await?
-            .into())
+        let chat = chat_id(chat)?;
+        self.no_command_runs(chat)?;
+        Ok(self.chats.remove_worktree(chat, confirmed).await?.into())
     }
 
     /// Aitvaras worktrees of the project's repository that no chat owns,
@@ -4186,7 +4184,11 @@ async move {
     }
 
     pub async fn set_chat_archived(&self, chat: &str, archived: bool) -> Result<(), CoreError> {
-        Ok(self.chats.set_archived(chat_id(chat)?, archived).await?)
+        let chat = chat_id(chat)?;
+        if archived {
+            self.no_command_runs(chat)?;
+        }
+        Ok(self.chats.set_archived(chat, archived).await?)
     }
 
     /// Sends a message. A running turn takes it without stopping, if its

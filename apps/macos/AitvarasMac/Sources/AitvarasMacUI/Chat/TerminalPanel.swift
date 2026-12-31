@@ -104,7 +104,7 @@ private struct RunPanel: View {
             head: TerminalHead(row.state), command: row.command, folder: row.folder,
             time: .init(started: row.startedMs, ended: row.endedMs), others: commands.rows(of: row.chat),
             shown: row.id, sent: output?.sent == true, close: close,
-            stop: { commands.stop(row.id) },
+            stop: { commands.stop(row) },
             again: { commands.runAgain(in: row.chat) },
             send: { if let output { commands.send(row, sent: output.sending()) } },
             pick: { commands.open($0) }
