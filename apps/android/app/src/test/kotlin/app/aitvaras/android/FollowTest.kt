@@ -3,20 +3,25 @@ package app.aitvaras.android
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.PanelMemory
 import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.ui.AitvarasTheme
+import app.aitvaras.android.ui.DockRoom
 import app.aitvaras.android.ui.chat.RowActions
 import app.aitvaras.android.ui.chat.Rows
 import org.junit.Assert.assertEquals
@@ -150,5 +155,27 @@ class FollowTest {
         compose.waitForIdle()
         assertFalse("pulled back to the end", shown("row 151"))
         assertTrue(shown("Jump to latest"))
+    }
+
+    /** A card's height is known after the chat is laid out, and the dock's changes with the draft. */
+    @Test fun aChatWithAWaitingCardOpensAtItsEnd() {
+        val core = Core(150)
+        core.send()
+        var room by mutableIntStateOf(0)
+        compose.setContent {
+            AitvarasTheme(dark = false) {
+                val taken = { room }
+                Box(Modifier.fillMaxSize()) { Rows(core.transcript, null, { CardInputs() }, None, taken, DockRoom(taken, LocalDensity.current, 0.dp)) }
+            }
+        }
+        compose.waitForIdle()
+        for (high in listOf(200, 700, 640)) {
+            compose.runOnIdle { room = high }
+            compose.waitForIdle()
+            val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot.bottom
+            val last = compose.onNodeWithText("row 150").fetchSemanticsNode().boundsInRoot.bottom
+            assertTrue("the end is right above the card: $last of $screen, $high taken", last <= screen - high && last > screen - high - 160)
+            assertFalse(shown("Jump to latest"))
+        }
     }
 }

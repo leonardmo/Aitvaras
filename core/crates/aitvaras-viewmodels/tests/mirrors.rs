@@ -1202,6 +1202,50 @@ async fn the_mirrors_list_built_from_patches_equals_a_fresh_load() {
     eventually(|| transcript.window().seqs() == [1, 2]).await;
 }
 
+/// A copy's pictures are on its owner, also when the project has a folder
+/// here with a picture of the same name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_picture_of_a_copy_is_on_its_own_device() {
+    use aitvaras_viewmodels::markdown::{ImageSource, MdBlockKind};
+    use aitvaras_viewmodels::{TranscriptItem, WindowRequest};
+    let (server, mac, _phone, _net, project) = three().await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("a.png"), b"not looked at").unwrap();
+    server
+        .core
+        .set_project_folder(&project, Some(folder.path().to_string_lossy().into()))
+        .await
+        .unwrap();
+    let rows = vec![user("a"), agent("![a](a.png)\n\n![b](gone.png)")];
+    let chat = mac.chat(&project, "One", rows).await;
+    server.core.pull_mirrors().await.unwrap();
+    let copy = common::chat::TranscriptMirror::new();
+    let _copy = server
+        .core
+        .subscribe_mirror_transcript(
+            &chat.to_string(),
+            WindowRequest::Tail { rows: 50 },
+            copy.clone(),
+        )
+        .unwrap();
+    eventually(|| copy.window().seqs() == [1, 2]).await;
+    let TranscriptItem::Assistant { answer, .. } = copy.window().rows[1].item.clone() else {
+        panic!("an answer");
+    };
+    let notes: Vec<String> = answer
+        .blocks
+        .into_iter()
+        .filter_map(|block| match block.kind {
+            MdBlockKind::Image {
+                source: ImageSource::Unavailable { note, .. },
+                ..
+            } => Some(note),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notes, ["is on the device that runs this chat"; 2]);
+}
+
 /// Another device asks the owner to delete: the owner's card decides, and
 /// a denied card deletes nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

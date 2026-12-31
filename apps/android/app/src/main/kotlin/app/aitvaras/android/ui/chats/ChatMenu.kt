@@ -43,9 +43,7 @@ private enum class Asking { Menu, Name, Glyph, Move, CloudModels }
 @Composable
 fun ChatMenu(session: Session, device: PairedDevice, chat: ChatSummary, close: () -> Unit) {
     var asking by remember { mutableStateOf(Asking.Menu) }
-    if (asking == Asking.Name) return TextDialog("Rename chat", chat.title, 200, action = "Rename", needsText = true, close = close) {
-        session.act { device.core.renameChat(chat.id, it) }
-    }
+    if (asking == Asking.Name) return RenameChat(session, device, chat, close)
     if (asking == Asking.CloudModels) return RestrictedQuestion(chat, close) { session.act { device.core.liftRestriction(chat.id) } }
     Sheet(chat.title, close, title = null) {
         Row(
@@ -71,6 +69,16 @@ fun ChatMenu(session: Session, device: PairedDevice, chat: ChatSummary, close: (
         }
     }
 }
+
+/** The longest title the core takes. */
+private const val TITLE_LIMIT = 120
+
+/** Asks for the chat's name, from its menu or its title. The same name changes nothing. */
+@Composable
+fun RenameChat(session: Session, device: PairedDevice, chat: ChatSummary, close: () -> Unit) =
+    TextDialog("Rename chat", chat.title, TITLE_LIMIT, action = "Rename", needsText = true, close = close) {
+        session.act { device.core.renameChat(chat.id, it) }
+    }
 
 @Composable
 private fun Menu(session: Session, device: PairedDevice, chat: ChatSummary, close: () -> Unit, ask: (Asking) -> Unit) {
