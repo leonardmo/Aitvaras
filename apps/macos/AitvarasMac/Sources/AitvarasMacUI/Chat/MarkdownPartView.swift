@@ -356,7 +356,6 @@ final class ImageBlockView: NSView {
             return
         }
         wantsLayer = true
-        note.alignment = .center
         note.lineBreakMode = .byTruncatingTail
         note.maximumNumberOfLines = 3
         note.cell?.wraps = true
@@ -416,18 +415,17 @@ final class ImageBlockView: NSView {
         let quiet = AitvarasTokens.Color.Text.tertiary
         let text = NSMutableAttributedString()
         switch waiting {
-        case .loading: text.append(RowStyle.caption("Loading picture…", color: quiet))
+        case .loading: text.append(RowStyle.caption("Loading picture…", color: quiet, centered: true))
         case .asks:
-            text.append(RowStyle.caption("Show Picture", color: AitvarasTokens.Color.Text.link))
+            text.append(RowStyle.caption("Show Picture", color: AitvarasTokens.Color.Text.link, centered: true))
             let size = file.offer.map { Int64(clamping: $0.picture.bytes).formatted(.byteCount(style: .file)) }
-            text.append(RowStyle.caption(" (\(size ?? ""))", color: quiet))
+            text.append(RowStyle.caption(" (\(size ?? ""))", color: quiet, centered: true))
         case .failed(let why):
-            text.append(RowStyle.caption(why + " ", color: quiet))
-            text.append(RowStyle.caption("Try Again", color: AitvarasTokens.Color.Text.link))
+            text.append(RowStyle.caption(why + " ", color: quiet, centered: true))
+            text.append(RowStyle.caption("Try Again", color: AitvarasTokens.Color.Text.link, centered: true))
         case nil: break
         }
         note.attributedStringValue = text
-        note.alignment = .center
         let failed = if case .failed = waiting { true } else { false }
         symbol.image = NSImage(
             systemSymbolName: failed ? "arrow.clockwise.circle" : "photo", accessibilityDescription: nil)

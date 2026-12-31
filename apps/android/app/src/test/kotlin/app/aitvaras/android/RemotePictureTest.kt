@@ -10,9 +10,12 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.PictureKey
 import app.aitvaras.android.session.PictureOffer
@@ -22,6 +25,7 @@ import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.chat.MAX_DECODED
 import app.aitvaras.android.ui.chat.MarkdownView
 import app.aitvaras.android.ui.chat.decode
+import app.aitvaras.tokens.AitvarasTokens as T
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +46,8 @@ import uniffi.aitvaras_viewmodels.CoreException
 import uniffi.aitvaras_viewmodels.ImageSource
 import uniffi.aitvaras_viewmodels.MdBlock
 import uniffi.aitvaras_viewmodels.MdBlockKind
+import uniffi.aitvaras_viewmodels.MdSpan
+import uniffi.aitvaras_viewmodels.SpanKind
 
 /** Pictures of a chat on another device (transcript-and-cards.md, "Code and pictures"). */
 @RunWith(RobolectricTestRunner::class)
@@ -84,7 +90,8 @@ class RemotePictureTest {
     private fun show(source: ImageSource.Elsewhere, offered: Boolean = true) = compose.setContent {
         AitvarasTheme {
             Box(Modifier.width(200.dp)) {
-                MarkdownView(listOf(MdBlock(0u, 0u, null, MdBlockKind.Image("The chart", source, null))), Color.Black, picture = { if (offered) offer(it) else null })
+                val below = MdBlock(0u, 0u, null, MdBlockKind.Paragraph(listOf(MdSpan("Below", SpanKind.TEXT, false, false, false, null, null))))
+                MarkdownView(listOf(MdBlock(0u, 0u, null, MdBlockKind.Image("The chart", source, null)), below), Color.Black, picture = { if (offered) offer(it) else null })
             }
         }
     }
@@ -97,13 +104,19 @@ class RemotePictureTest {
 
     private fun says(words: String) = compose.onNodeWithContentDescription(words)
 
+    /** What comes after the picture never moves and is never under it. */
+    private fun belowIsAt(height: Dp) =
+        assertEquals((height + T.Chat.sizeTouch * T.ChatRatio.paragraphSpacing).value, compose.onNodeWithText("Below").getUnclippedBoundsInRoot().top.value, 1f)
+
     @Test
     fun aSmallOneLoadsItselfInItsRoomAndOpensOnATap() {
         show(source())
         says("The chart. Loading picture…").assertHasNoClickAction().assertWidthIsEqualTo(200.dp).assertHeightIsEqualTo(100.dp)
+        belowIsAt(100.dp)
         val path = picture()
         answer.complete(path)
         compose.waitUntil(5_000) { pictures[PictureKey("c", 1uL, source())] == PictureState.Here(path) }
+        belowIsAt(100.dp)
         says("The chart").assertWidthIsEqualTo(200.dp).assertHeightIsEqualTo(100.dp).performClick()
         compose.runOnIdle {
             assertEquals(1, asked)
@@ -154,6 +167,7 @@ class RemotePictureTest {
     fun whileTheAnswerStreamsOnlyItsRoomIsThere() {
         show(source(), offered = false)
         says("The chart").assertHasNoClickAction().assertHeightIsEqualTo(100.dp)
+        belowIsAt(100.dp)
         compose.runOnIdle { assertEquals(0, asked) }
     }
 
@@ -169,6 +183,7 @@ class RemotePictureTest {
         metered(true)
         show(source(width = 500, height = 4800))
         says("The chart. Show Picture (3.2 MB)").assertWidthIsEqualTo(50.dp).assertHeightIsEqualTo(480.dp)
+        belowIsAt(480.dp)
     }
 
     @Test

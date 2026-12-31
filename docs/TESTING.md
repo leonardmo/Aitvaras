@@ -264,6 +264,12 @@ cargo-deny`) to run exactly what CI runs.
   listens is in `aitvaras-viewmodels/tests/listening.rs`. The Mac's half is
   `JoiningTests`: three sessions over loopback with a fake Touch ID, where
   a check that is closed or fails must change nothing.
+- **Pictures of a chat on another device** (#698):
+  `aitvaras-viewmodels/tests/pictures_elsewhere.rs` attacks the path between two
+  cores: an unpaired, a not allowed and a withdrawn device, a replay, another
+  device's lease, a picture the row doesn't show or that is outside the folder,
+  and a file replaced after it was asked for. An expired lease is a unit test in
+  `files.rs`.
 - **Suggested commands on another device** (D43, #692):
   `aitvaras-viewmodels/tests/commands_elsewhere.rs` runs real shells over an
   in-memory mesh. The attacks: an unpaired, a revoked and a not allowed device,

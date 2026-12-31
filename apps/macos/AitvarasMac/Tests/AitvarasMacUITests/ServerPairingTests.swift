@@ -239,10 +239,9 @@ final class ServerPairingTests: XCTestCase {
         try await until("the server gone") { again.devices.isEmpty }
     }
 
-    /// A command an agent suggests in a chat on the server runs there from
-    /// this Mac (D43): the click, the keys, the output, Stop, and what the
-    /// panel says when the server goes away and comes back.
-    func testSuggestedCommandsRunOnTheServer() async throws {
+    /// The Mac and a server it may use, which has a project "Garden" with a
+    /// folder.
+    private func gardenOnTheServer() async throws -> (AppSession, PairedDevice, garden: String) {
         let session = try await open()
         self.session = session
         await connect(session, MemoryKeyStore())
@@ -250,9 +249,8 @@ final class ServerPairingTests: XCTestCase {
         XCTAssertEqual(paired, .paired, session.lastError ?? "")
         try await until("the switch") { session.devices.first?.details?.access.isEmpty == false }
         let server = try XCTUnwrap(session.devices.first)
-        let place = Place.device(server.id)
         let row = try XCTUnwrap(server.details?.access.first { $0.device == session.deviceId })
-        await session.setAccess(row, allowed: true, on: place)
+        await session.setAccess(row, allowed: true, on: .device(server.id))
         try await until("the server allowed") { server.takesChats }
         session.createProject(named: "Garden")
         try await until("the project") { session.projects.rows.count == 2 }
@@ -260,6 +258,59 @@ final class ServerPairingTests: XCTestCase {
         try await until("the project on the server") { server.projects.rows.contains { $0.id == garden } }
         session.createDefaultFolder(for: garden, on: server)
         try await until("the folder") { server.folder(for: garden) != nil }
+        return (session, server, garden)
+    }
+
+    /// A picture an agent names in a chat on the server shows here, as the
+    /// row on the screen draws it, and one that isn't there says so.
+    func testPicturesOfTheServersChatsShow() async throws {
+        let (session, server, garden) = try await gardenOnTheServer()
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 300, pixelsHigh: 200, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let bytes = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let folder = URL(fileURLWithPath: try XCTUnwrap(server.folder(for: garden)))
+        try bytes.write(to: folder.appendingPathComponent("chart.png"))
+        let place = Place.device(server.id)
+        let started = await session.startChat(
+            in: garden, on: place, agent: .claudeCode, text: "![chart](chart.png)\n\n![other](other.png)")
+        XCTAssertTrue(started, session.lastError ?? "")
+        guard case .chat(let chat, on: place) = session.selection else { return XCTFail("\(session.selection)") }
+        let open = try XCTUnwrap(session.openChat)
+        // The agent echoes all it was sent; the two pictures are its end.
+        func parts() -> [MarkdownPart] {
+            for row in open.transcript.window.rows {
+                guard case .assistant = row.item else { continue }
+                let layout = TranscriptLayouts.layout(
+                    row.item, actions: session.transcriptActions(open.target, chat: chat), seq: row.seq)
+                return layout.parts.compactMap { if case .markdown(let part) = $0 { part } else { nil } }.suffix(2)
+            }
+            return []
+        }
+        try await until("the answer") { parts().count == 2 }
+        guard case .image(let alt, let file) = parts()[0].content else { return XCTFail("\(parts()[0].content)") }
+        XCTAssertNil(file.path, "nothing says where it is over there")
+        XCTAssertEqual(file.pixels, CGSize(width: 300, height: 200))
+        guard case .text(let note) = parts()[1].content else { return XCTFail("\(parts()[1].content)") }
+        XCTAssertTrue(note.string.contains("other.png isn't in this chat's folder"), note.string)
+
+        let view = ImageBlockView(alt: alt, file: file)
+        // The machine that runs this may be on a metered connection.
+        if view.waiting == .asks { view.load() }
+        try await until("the picture") { view.imageView.image != nil }
+        let copy = try XCTUnwrap(file.offer.flatMap { $0.shelf.path($0) })
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: copy)), bytes)
+        file.offer?.show(copy)
+        XCTAssertEqual(session.attachmentPreview?.path, copy)
+        XCTAssertNil(session.lastError)
+    }
+
+    /// A command an agent suggests in a chat on the server runs there from
+    /// this Mac (D43): the click, the keys, the output, Stop, and what the
+    /// panel says when the server goes away and comes back.
+    func testSuggestedCommandsRunOnTheServer() async throws {
+        let (session, server, garden) = try await gardenOnTheServer()
+        let place = Place.device(server.id)
 
         let asks = "printf 'Name? '; read name; echo \"Hello $name from $(basename \"$PWD\")\""
         let long = "sleep 300"

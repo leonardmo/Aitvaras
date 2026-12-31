@@ -97,9 +97,11 @@ internal fun RemotePicture(alt: String, source: ImageSource.Elsewhere, link: Str
     val room = Modifier.layout { measurable, constraints ->
         val scale = minOf(1f, MAX_HEIGHT / source.height.toFloat())
         val wide = minOf((source.width.toFloat() * scale).dp.toPx(), constraints.maxWidth.toFloat())
-        val high = wide * source.height.toFloat() / source.width.toFloat()
-        val placed = measurable.measure(Constraints.fixed(wide.roundToInt().coerceAtLeast(1), high.roundToInt().coerceAtLeast(1)))
-        layout(placed.width, placed.height) { placed.place(0, 0) }
+        val width = wide.roundToInt().coerceAtLeast(1)
+        val height = (wide * source.height.toFloat() / source.width.toFloat()).roundToInt().coerceAtLeast(1)
+        val placed = measurable.measure(Constraints.fixed(width, height))
+        // Not `placed`'s size: asked how high it wants to be, that is the content's.
+        layout(width, height) { placed.place(0, 0) }
     }
     val shape = RoundedCornerShape(T.Radius.sm)
     Box(
@@ -137,8 +139,8 @@ private fun WordsOrSymbol(before: String, action: String, after: String, state: 
         if (!constraints.hasBoundedWidth || !constraints.hasBoundedHeight) return@Layout layout(0, 0) {}
         val edge = T.Space.s.roundToPx()
         val room = constraints.maxWidth - 2 * edge
-        val fits = room >= 120.dp.roundToPx() && text.maxIntrinsicHeight(room) <= constraints.maxHeight
-        val side = minOf(20.dp.roundToPx(), constraints.maxWidth, constraints.maxHeight)
+        val fits = room >= (T.Control.touch * 2.5f).roundToPx() && text.maxIntrinsicHeight(room) <= constraints.maxHeight
+        val side = minOf(T.Icon.frameMd.roundToPx(), constraints.maxWidth, constraints.maxHeight)
         val shown = if (fits) text.measure(Constraints(maxWidth = room, maxHeight = constraints.maxHeight)) else symbol.measure(Constraints.fixed(side, side))
         layout(constraints.maxWidth, constraints.maxHeight) {
             if (fits || state != PictureState.Loading) shown.place((constraints.maxWidth - shown.width) / 2, (constraints.maxHeight - shown.height) / 2)
