@@ -181,7 +181,7 @@ struct RequestContent: Equatable {
     }
 
     /// Tools whose `command` is a shell line.
-    static let shells: Set = ["bash", "shell", "commandexecution"]
+    static let shells: Set = ["bash", "monitor", "shell", "commandexecution"]
     /// The tool that leaves the sandbox: by its name, as the agents call
     /// it, and by its title, which is all the Activity pane knows.
     static let outside: Set = [

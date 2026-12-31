@@ -198,7 +198,8 @@ private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInpu
     }
     val request = RequestContent.of(item.tool, item.summary, item.detail, item.warnings, item.blocked, title = item.label).copy(unreviewed = item.unreviewed)
         .allowing(item.alwaysCommand)
-    RequestCard(request, null, item.canAllowForProject, inputs(item.request), explain = actions.explainCard(card), deny = { actions.deny(card) }, approve = { actions.approve(card, it) })
+    // By the card: an agent's own number for a request comes again in its next process.
+    RequestCard(request, null, item.canAllowForProject, inputs(card), explain = actions.explainCard(card), deny = { actions.deny(card) }, approve = { actions.approve(card, it) })
 }
 
 /** A tool the agent wants to use, in the chat and on the Activity screen. */
@@ -209,7 +210,7 @@ fun RequestCard(
 ) {
     val asks = explain.takeIf { request.command != null }
     // The card is there already: it never waits for this. A failed one is tried again on Explain only.
-    LaunchedEffect(asks != null) { if (inputs.explaining.state == Explained.None) asks?.invoke(inputs.explaining) }
+    LaunchedEffect(inputs, asks != null) { if (inputs.explaining.state == Explained.None) asks?.invoke(inputs.explaining) }
     val words = request.head(if (asks == null) null else inputs.explaining.state, inputs.showsAll)
     AskCard(
     request.symbol, request.title, listOfNotNull(request.reason, place).joinToString(". "),

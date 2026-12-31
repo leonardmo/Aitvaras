@@ -98,7 +98,7 @@ data class RequestContent(
         private const val OUTSIDE_TITLE = "Run a command outside the sandbox"
 
         /** Tools whose `command` is a shell line. */
-        internal val shells = setOf("bash", "shell", "commandexecution")
+        internal val shells = setOf("bash", "monitor", "shell", "commandexecution")
 
         /**
          * The tool that leaves the sandbox: by its name, as the agents call

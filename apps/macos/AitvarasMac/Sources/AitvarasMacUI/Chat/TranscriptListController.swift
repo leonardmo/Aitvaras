@@ -236,7 +236,13 @@ public final class TranscriptListController: NSObject {
         for seq in change.updated {
             heights[seq] = nil
         }
-        for seq in redraw { inputs[seq] = nil }
+        for seq in redraw {
+            let old = rowsBefore.first { $0.seq == seq }?.item
+            let new = window.index(of: seq).map { window.rows[$0].item }
+            let same = if let old, let new { Self.sameCommand(old, new) } else { false }
+            // A running command's next output changes nothing about what it does.
+            inputs[seq] = same ? inputs[seq].map { CardInputs(keeping: $0.explaining) } : nil
+        }
         // Where the panel and the details are now. A row that only gets or
         // loses the panel keeps what the user typed into it.
         var moved: (redraw: Set<UInt64>, resize: Set<UInt64>) = ([], [])
@@ -617,7 +623,18 @@ public final class TranscriptListController: NSObject {
         return RowLayout(parts: [])
     }
 
-    private func inputs(for seq: UInt64) -> CardInputs {
+    private static func sameCommand(_ old: TranscriptItem, _ new: TranscriptItem) -> Bool {
+        switch (old, new) {
+        case (.tool(let name, let summary, _, _, _, _, _, _, _, _, _, _),
+              .tool(let newName, let newSummary, _, _, _, _, _, _, _, _, _, _)):
+            name == newName && summary == newSummary
+        case (.approval(_, let card?, _, _, _, _, _, _, _, _, _, _, _, _), .approval(_, let newCard, _, _, _, _, _, _, _, _, _, _, _, _)):
+            card == newCard
+        default: false
+        }
+    }
+
+    func inputs(for seq: UInt64) -> CardInputs {
         if let existing = inputs[seq] { return existing }
         let created = CardInputs()
         inputs[seq] = created

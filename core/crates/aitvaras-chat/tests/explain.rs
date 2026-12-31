@@ -384,6 +384,23 @@ async fn after_a_cd_the_folder_is_unknown() {
     assert!(prompt(after).await.contains("Folder: unknown\n"));
     let again = ran("t4", "cd core").await;
     assert!(prompt(again).await.contains("Folder: unknown\n"));
+
+    // A card that waits, too.
+    let card = asks(
+        &s,
+        &agent,
+        "r1",
+        "Bash",
+        json!({ "command": "rm -rf dist" }),
+    )
+    .await;
+    s.service
+        .explain(Explains::Card(card), false)
+        .await
+        .unwrap()
+        .unwrap();
+    let asked = fake.helper_prompts.lock().unwrap().last().unwrap().clone();
+    assert!(asked.contains("rm -rf dist") && asked.contains("Folder: unknown\n"));
 }
 
 /// A restricted chat's command goes to no cloud model (D20), also where its

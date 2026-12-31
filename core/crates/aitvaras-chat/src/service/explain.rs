@@ -103,11 +103,11 @@ fn command_in(tool: &str, input: &Value) -> Option<(String, Folder)> {
     // Only Codex's own tool says where it runs. A `cwd` anywhere else is the
     // agent's invention: the command runs in another folder, and the
     // explanation must not name the invented one.
-    let folder = match tool.rsplit('.').next() {
-        Some("shell") => input["cwd"]
+    let folder = match tool {
+        "shell" | "codex.shell" => input["cwd"]
             .as_str()
             .map_or(Folder::Chats, |cwd| Folder::Named(cwd.to_owned())),
-        Some("Bash" | "Monitor") => Folder::Kept,
+        "Bash" | "Monitor" | "claude.Bash" | "claude.Monitor" => Folder::Kept,
         _ => Folder::Chats,
     };
     let command = command.trim();
@@ -494,6 +494,8 @@ mod tests {
             ("sandbox.run_outside", Folder::Chats),
             ("mcp__aitvaras__run_outside_sandbox", Folder::Chats),
             ("mcp__aitvaras__run_with_hosts", Folder::Chats),
+            // A host can end like a tool.
+            ("network.host.x.shell", Folder::Chats),
         ] {
             assert_eq!(
                 command_in(tool, &input),

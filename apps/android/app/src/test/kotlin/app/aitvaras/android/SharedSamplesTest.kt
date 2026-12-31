@@ -295,7 +295,7 @@ class SharedSamplesTest {
 
     // The cards, drawn from the transcript rows they come in.
 
-    private object NoActions : RowActions {
+    internal object NoActions : RowActions {
         override val panels = PanelMemory()
         override fun approve(card: String, forProject: Boolean) = Unit
         override fun deny(card: String) = Unit

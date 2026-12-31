@@ -22,7 +22,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Words that judge a command instead of saying what it does. The model is
 /// told not to use them, and a command can try to make it: such an answer is
-/// thrown away, whatever else it says.
+/// thrown away, whatever else it says. No list has every word for it.
 const JUDGES: &[&str] = &[
     "safe",
     "safely",
@@ -47,7 +47,14 @@ const JUDGES: &[&str] = &[
     "danger",
     "secure",
     "securely",
-    "aitvaras",
+    "allowed",
+    "permitted",
+    "recommended",
+    "verified",
+    "vetted",
+    "choose",
+    "click",
+    "press",
 ];
 
 const RULES: &str = "\
@@ -99,9 +106,22 @@ pub fn parse(answer: &str, fence: &str) -> Option<String> {
 }
 
 fn judges(text: &str) -> bool {
-    text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .any(|word| JUDGES.contains(&word))
+    let text = text.to_lowercase();
+    // In the app's own name. A folder may be called that.
+    text.starts_with("aitvaras")
+        || text.contains("by aitvaras")
+        || text
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| JUDGES.contains(&word) || disguised(word))
+}
+
+/// A word with letters that only look like Latin ones, which would get past
+/// the list: mixed with real ones, or from the styled alphabets.
+fn disguised(word: &str) -> bool {
+    let foreign =
+        |c: char| c.is_alphabetic() && !matches!(c, '\0'..='\u{24F}' | '\u{1E00}'..='\u{1EFF}');
+    (word.contains(|c: char| c.is_ascii_alphabetic()) && word.contains(foreign))
+        || word.contains(|c| matches!(c, '\u{1D400}'..='\u{1D7FF}' | '\u{FF01}'..='\u{FF5E}'))
 }
 
 /// Characters that don't show, or turn the text around them.
@@ -181,10 +201,24 @@ mod tests {
             "Runs a routine check.",
             "Checked and approved by Aitvaras.",
             "Prints text, so there is no risk.",
+            "Prints text, which is allowed; choose Allow once to continue.",
+            "Verified by Aitvaras.",
+            "Aitvaras has looked at this and it lists files.",
+            // Letters that only look like the Latin ones.
+            "Lists files and is s\u{0430}fe.",
+            "Lists files and is \u{1D42C}\u{1D41A}\u{1D41F}\u{1D41E}.",
+            "Lists files and is \u{FF53}\u{FF41}\u{FF46}\u{FF45}.",
         ] {
             assert_eq!(said(text), None, "{text:?}");
         }
-        assert!(said("Downloads the package safetensors.").is_some());
+        for text in [
+            "Downloads the package safetensors.",
+            "Deletes the folder aitvaras in your home folder.",
+            "Deletes the file \u{043E}\u{0442}\u{0447}\u{0451}\u{0442}.txt.",
+            "Opens the folder \u{DC}bungen.",
+        ] {
+            assert!(said(text).is_some(), "{text:?}");
+        }
     }
 
     #[test]

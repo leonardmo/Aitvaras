@@ -356,7 +356,7 @@ A small model says in one sentence what a command does (D30). How it looks is in
   like the Auto reviewer: no tools, no project settings, an empty folder, 45 seconds
   at most, two at once. If it asks for a tool, it ends without an explanation.
 - **What counts as an answer:** exactly one line with the run's own mark, at most
-  280 characters, without hidden characters and without a verdict such as "safe".
+  280 characters, without hidden characters and without the usual words of a verdict such as "safe".
   Anything else is no explanation.
 - **What is kept:** the last 64 in memory, so two screens share a run. Nothing is
   stored, synced or given to an agent, the reviewer or the policy.

@@ -20,6 +20,9 @@ final class CardInputs {
 
     init(explaining: Explaining.State = .none) { self.explaining = Explaining(explaining) }
 
+    /// Starts over, except for what explains the command.
+    init(keeping explaining: Explaining) { self.explaining = explaining }
+
     /// One answer per card. It can be given again when nothing came of it
     /// (the other device was unreachable).
     func send(_ action: () -> Void) {
@@ -119,8 +122,9 @@ struct AskCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(CardSource.label(waits: waits, from: source, content.title))
         // What explains it can come after the card, such as with a paired
-        // device's chats, or when the user turns explanations on.
-        .onChange(of: content.explain != nil, initial: true) { explain() }
+        // device's chats, or when the user turns explanations on. And the
+        // view can go on with another card's inputs.
+        .onChange(of: content.explain.map { _ in ObjectIdentifier(inputs.explaining) }, initial: true) { explain() }
     }
 
     /// The card is there already: it never waits for this. A failed one is
