@@ -325,9 +325,17 @@ jobs:
             echo "::error::The Kotlin bindings are out of date: run make bindings-android and commit apps/android/core."
             exit 1
           fi
-      - name: Tests and build
+      - name: Tests
         if: env.ANDROID == 'true'
-        run: make test-android app-android -o bindings-android
+        run: make test-android
+      # With the speech engine, which must build from its pinned source, and in the
+      # package compressed: then the installer unpacks it, and Android can start it.
+      - name: App build
+        if: env.ANDROID == 'true'
+        run: |
+          make dictate-android
+          make app-android -o bindings-android
+          scripts/android-dictate-check.sh apps/android/app/build/outputs/apk/debug/app-debug.apk
 
   # The Mac app (apps/macos): binding drift, its package tests against
   # the real core, and the app build. Success without work when neither the

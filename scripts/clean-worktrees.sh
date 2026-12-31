@@ -31,7 +31,7 @@ set -uo pipefail
 # Build output, relative to a worktree root. All of it is gitignored.
 BUILD_DIRS=(core/target .build .build-xcode .build-e2e .swiftpm
     apps/macos/.build-xcode apps/macos/.build-release apps/macos/.build-rust apps/macos/AitvarasMac/.build
-    apps/android/build apps/android/.gradle apps/android/.kotlin
+    apps/android/.build-rust apps/android/build apps/android/.gradle apps/android/.kotlin
     apps/android/app/build apps/android/core/build apps/android/core/src/main/jniLibs design/node_modules)
 
 cmd=report; dry=; quiet=; idle_hours=24; merged_hours=2; target=
