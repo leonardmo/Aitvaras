@@ -24,7 +24,8 @@ Notable changes per release. The format follows
   it on. Explain does the same for commands that already ran.
 - **GitHub without cards:** agents read issues, pull requests and checks of the
   project's own repository and fetch from it. They can comment, review and push the
-  chat's own branch: in Auto the reviewer decides, in Ask you do.
+  chat's own branch with your GitHub login: in Ask you decide, in Auto the reviewer
+  does, and in Full access nothing asks.
 - **What a project's builds need:** a setup command that runs in each new worktree,
   and agents can propose a host the project's builds always need. The Mac's project
   page shows the size of the build caches and clears them.
@@ -75,10 +76,10 @@ Notable changes per release. The format follows
 
 - **Mac:** a command in the sandbox can no longer read the arguments and environment
   of your other programs.
-- **Mac:** a command an agent runs with extra hosts or outside the sandbox takes along
-  what it left in the background when it ends.
-- **Mac:** MCP servers, git and its hooks no longer act under Aitvaras's own
-  permissions, such as the microphone.
+- **Mac:** a single command you let run with extra hosts or outside the sandbox takes
+  along what it left in the background when it ends, except an app it opened.
+- **Mac:** MCP servers, git and its hooks no longer act under the permissions you gave
+  Aitvaras, such as access to a folder. macOS may ask again in the program's own name.
 
 ## [0.3.0] - 2026-12-28
 
