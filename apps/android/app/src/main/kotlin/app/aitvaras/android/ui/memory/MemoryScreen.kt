@@ -179,7 +179,7 @@ private fun ChangeLine(change: MemoryChangeRow, undo: (() -> Unit)?) =
 
 /** The fact; where it is used and what holds it back are tags below it. */
 @Composable
-private fun MemoryLine(memory: MemoryRow, section: MemorySection, open: () -> Unit, restore: () -> Unit, erase: () -> Unit) {
+internal fun MemoryLine(memory: MemoryRow, section: MemorySection, open: () -> Unit, restore: () -> Unit, erase: () -> Unit) {
     val state = memory.state
     val context = LocalContext.current
     val known = section == MemorySection.ALWAYS_KNOWN
@@ -201,7 +201,7 @@ private fun MemoryLine(memory: MemoryRow, section: MemorySection, open: () -> Un
                 if (!known) Text(
                     if (state is MemoryStateView.Trashed) {
                         "Erased on " + DateUtils.formatDateTime(context, state.eraseAtMs.toLong(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
-                    } else age(memory.changedMs),
+                    } else "${MemoryWords.source(memory.source)}, ${age(memory.changedMs)}",
                     color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
                 )
             }

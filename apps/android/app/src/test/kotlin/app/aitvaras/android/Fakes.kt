@@ -4,10 +4,10 @@ import app.aitvaras.android.device.Microphone
 import app.aitvaras.android.device.MicrophoneException
 import app.aitvaras.android.device.MicrophoneProblem
 import java.util.Collections
-import uniffi.aitvaras_viewmodels.TranscriptListener
-import uniffi.aitvaras_viewmodels.SubchatsListener
 import kotlinx.coroutines.CompletableDeferred
+import uniffi.aitvaras_ffi.ActivityClearListener
 import uniffi.aitvaras_ffi.AitvarasCore
+import uniffi.aitvaras_ffi.CardDeskInterface
 import uniffi.aitvaras_ffi.MemoryScreenSubscription
 import uniffi.aitvaras_ffi.NoHandle
 import uniffi.aitvaras_ffi.RemoteCore
@@ -29,6 +29,8 @@ import uniffi.aitvaras_viewmodels.DictationListener
 import uniffi.aitvaras_viewmodels.DraftPick
 import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.GroupListener
+import uniffi.aitvaras_viewmodels.LoginRequest
+import uniffi.aitvaras_viewmodels.McpServerInput
 import uniffi.aitvaras_viewmodels.McpServersListener
 import uniffi.aitvaras_viewmodels.MemoryFilter
 import uniffi.aitvaras_viewmodels.MemoryListener
@@ -41,11 +43,14 @@ import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.SendTiming
 import uniffi.aitvaras_viewmodels.SettingsListener
+import uniffi.aitvaras_viewmodels.SettingsSearchHit
+import uniffi.aitvaras_viewmodels.SignInCli
+import uniffi.aitvaras_viewmodels.SubchatsListener
+import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.UpdateTo
-import uniffi.aitvaras_viewmodels.WindowRequest
-import uniffi.aitvaras_ffi.CardDeskInterface
 import uniffi.aitvaras_viewmodels.WaitingPlace
 import uniffi.aitvaras_viewmodels.WaitingView
+import uniffi.aitvaras_viewmodels.WindowRequest
 
 /** Ends quietly: without a core, the real one throws into whichever test runs next. */
 internal class SilentSubscription : ScreenSubscription(NoHandle) {
@@ -123,6 +128,30 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     var looks = 0
     override suspend fun updateAgent(agent: ChatAgent, to: UpdateTo) = "card".also { updates += agent to to }
     override suspend fun agentCopies(look: Boolean): List<AgentCopy> = emptyList<AgentCopy>().also { if (look) looks++ }
+    /** Sign-ins asked for, codes brought back and sign-ins cancelled, unless [loginProblem] says why not. */
+    val logins = mutableListOf<Pair<SignInCli, String?>>()
+    val codes = mutableListOf<String>()
+    val cancelled = mutableListOf<String>()
+    val agents = mutableListOf<String>()
+    var loginProblem: Exception? = null
+    var loginWait: CompletableDeferred<Unit>? = null
+    override suspend fun startLogin(cli: SignInCli, account: String?): LoginRequest {
+        logins += cli to account
+        loginWait?.await()
+        loginProblem?.let { throw it }
+        return LoginRequest("new", "card")
+    }
+    override suspend fun pasteLoginCode(login: String, code: String) {
+        loginProblem?.let { throw it }
+        codes += code
+    }
+    override suspend fun cancelLogin(login: String) {
+        loginProblem?.let { throw it }
+        cancelled += login
+    }
+    override suspend fun addAgent(agent: ChatAgent, name: String) {
+        agents += name
+    }
     override fun subscribeChats(listener: ChatsListener) = SilentSubscription().also { chats = listener }
     override fun subscribeDevice(listener: DeviceListener) = SilentSubscription().also { details = listener }
     override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription().also { projects = listener }
@@ -143,6 +172,46 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     val remembered = mutableListOf<Pair<String, String>>()
 
     override fun deviceId(): String? = "this-phone"
+
+    /** Settings found, whatever is typed; and what was set. */
+    var found = emptyList<SettingsSearchHit>()
+    override fun searchSettings(query: String) = if (query == "nothing") emptyList() else found
+    val changed = mutableListOf<Pair<String, String?>>()
+    override suspend fun setSetting(settingId: String, projectId: String?, valueJson: String?) {
+        changed += settingId to valueJson
+    }
+
+    /** MCP servers added here, and each switched on or off in a project. */
+    val servers = mutableListOf<McpServerInput>()
+    val switched = mutableListOf<Triple<String, String, Boolean>>()
+    var serverProblem: Exception? = null
+    override suspend fun addMcpServer(input: McpServerInput): String {
+        serverProblem?.let { throw it }
+        servers += input
+        return input.name
+    }
+    override suspend fun setMcpServerOn(serverId: String, projectId: String, on: Boolean) {
+        switched += Triple(serverId, projectId, on)
+    }
+
+    /** The clearing asked for: its days, whom to ask, and what comes of it. */
+    var clearingDays: UInt? = null
+    lateinit var clearer: ActivityClearListener
+    var cleared = CompletableDeferred<ULong?>()
+    override suspend fun clearActivity(days: UInt, listener: ActivityClearListener): ULong? {
+        clearingDays = days
+        clearer = listener
+        return cleared.await()
+    }
+
+    /** Each card answered here, and how. */
+    val answers = mutableListOf<Pair<String, Boolean>>()
+    override suspend fun approve(cardId: String, forProject: Boolean) {
+        answers += cardId to true
+    }
+    override suspend fun deny(cardId: String, reason: String?) {
+        answers += cardId to false
+    }
 
     var projectProblem: Exception? = null
     var projectWait: CompletableDeferred<Unit>? = null
@@ -230,7 +299,8 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     override fun subscribeDevices(listener: DevicesListener) = SilentSubscription().also { devices = listener }
     override fun subscribeDictation(listener: DictationListener) = SilentSubscription().also { dictation = listener }
     override fun subscribeGroup(listener: GroupListener) = SilentSubscription()
-    override fun subscribeMcpServers(listener: McpServersListener) = SilentSubscription()
+    lateinit var mcpServers: McpServersListener
+    override fun subscribeMcpServers(listener: McpServersListener) = SilentSubscription().also { mcpServers = listener }
     override fun subscribeMemories(filter: MemoryFilter, listener: MemoryListener) = MemoryScreenSubscription(NoHandle)
     var mirrors: MirrorsListener? = null
     override fun subscribeMirrors(listener: MirrorsListener) = SilentSubscription().also { mirrors = listener }

@@ -85,6 +85,15 @@ final class MirrorRowsTests: XCTestCase {
         XCTAssertEqual(
             RowMarks(device: "Laptop", reach: .offline, link: .updateNeeded, newer: true).help(title: "a"),
             "On Laptop, but this Mac needs an update")
+        // As the sidebar makes them, from the device's row.
+        let old = DeviceRow(
+            id: "laptop", name: "Laptop", hasScreen: true, link: .updateNeeded, appVersion: nil, newer: true, syncsThrough: nil)
+        XCTAssertEqual(
+            RowMarks(device: "Laptop", reach: .offline, row: old, draft: false).help(title: "a"),
+            "On Laptop, but this Mac needs an update")
+        XCTAssertEqual(
+            RowMarks(device: "Laptop", copy: true, reach: .offline, row: nil, draft: true).help(title: "a"),
+            "Copy from Laptop, offline")
         XCTAssertFalse(RowMarks(device: "Laptop", reach: .current).away)
         XCTAssertEqual(RowMarks(draft: true).help(title: "a"), "a")
 

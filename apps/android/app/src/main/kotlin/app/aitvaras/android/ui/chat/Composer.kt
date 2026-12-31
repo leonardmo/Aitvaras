@@ -1,7 +1,5 @@
 package app.aitvaras.android.ui.chat
 
-import app.aitvaras.android.ui.DockFace
-import uniffi.aitvaras_viewmodels.DeviceLink
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +68,7 @@ import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.Dock
+import app.aitvaras.android.ui.DockFace
 import app.aitvaras.android.ui.IconAction
 import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.Motion
@@ -89,6 +88,7 @@ import java.util.Date
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.HandoverCardView
 import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.ServerView
@@ -357,6 +357,12 @@ private fun InsteadLine(session: Session, chat: OpenChat, why: DockFace.Instead.
         Text("Moving to another device…", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
         return@Row
     }
+    if (why == DockFace.Instead.Why.NoAgent) {
+        Symbol(R.drawable.sym_auto_awesome, tint = T.Color.Text.secondary(), size = T.Icon.frameMd)
+        Text("Add an agent to start chatting.", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
+        if (device != null) AitvarasButton("Add Agent…", kind = ButtonKind.Primary, small = true) { session.addAgent(device) }
+        return@Row
+    }
     if (device != null) {
         Symbol(R.drawable.sym_archive, tint = T.Color.Text.secondary(), size = 18.dp)
         Text("This chat is archived.", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
@@ -373,8 +379,8 @@ private fun InsteadLine(session: Session, chat: OpenChat, why: DockFace.Instead.
             // Its list says a moment after the connection whether it still has the chat.
             owner.isCurrent -> if (owner.chats.hasLoaded) "$name runs this chat." else "Getting the chat from $name…"
             owner.row.link == DeviceLink.OFFLINE -> if (owner.row.syncsThrough == null) "$name is offline." else "$name is offline, or this phone can't reach it."
-            owner.row.link == DeviceLink.CONNECTING -> owner.awayWords
-            else -> "${owner.awayWords}."
+            owner.row.link == DeviceLink.CONNECTING -> owner.awayWords(name)
+            else -> "${owner.awayWords(name)}."
         },
         Modifier.weight(1f), color = T.Color.Text.primary(),
         style = TypeRole.Body.style(),
