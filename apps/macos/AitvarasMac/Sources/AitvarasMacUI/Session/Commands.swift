@@ -20,7 +20,7 @@ struct SuggestedCommand: Hashable {
 /// The part of the core that runs commands; tests bring their own.
 protocol CommandRunner: Sendable {
     func runCommand(click: RunCommand) async throws -> CommandStart
-    func stopCommand(runId: String) async throws
+    func stopCommand(runId: String) async throws -> CommandStop
     func forgetCommand(runId: String) throws
     func sendCommandOutput(runId: String) async throws
     func resizeCommand(runId: String, columns: UInt16, rows: UInt16) throws
@@ -29,9 +29,10 @@ protocol CommandRunner: Sendable {
 }
 
 extension AitvarasCore: CommandRunner {}
+extension RemoteCore: CommandRunner {}
 
-/// The commands the user runs from chats on this Mac, and the panel each
-/// chat shows (terminal-panel.md). Only a press of the user calls `press`,
+/// The commands the user runs on one device, this Mac or a paired one
+/// (D43), and the panel each of its chats shows (terminal-panel.md). Only a press of the user calls `press`,
 /// `confirm` and `runAgain`; nothing that arrives does.
 @MainActor
 @Observable
@@ -57,14 +58,35 @@ final class Commands {
     @ObservationIgnored private var changed: [String: ContinuousClock.Instant] = [:]
     /// Commands that ended and whose panel showed it.
     private var seen: Set<String> = []
+    /// Stops that wait until the device can be reached again.
+    private var waits: Set<String> = []
+    /// The paired device they run on; none on this Mac.
+    private(set) var device: String?
+    /// Off while that device can't be reached: what runs there goes on.
+    private(set) var reachable = true
     @ObservationIgnored private let core: any CommandRunner
     @ObservationIgnored private let report: @MainActor (Error) -> Void
     /// Tests move it.
     @ObservationIgnored var now: @MainActor () -> ContinuousClock.Instant = { .now }
 
-    init(core: any CommandRunner, report: @escaping @MainActor (Error) -> Void) {
+    init(core: any CommandRunner, device: String? = nil, report: @escaping @MainActor (Error) -> Void) {
         self.core = core
+        self.device = device
         self.report = report
+    }
+
+    /// The paired device's name and connection now.
+    func follow(device: String, reach: DeviceReach) {
+        if self.device != device { self.device = device }
+        let reachable = reach != .offline
+        if self.reachable != reachable { self.reachable = reachable }
+        // It ended what this Mac started there, and says nothing more.
+        guard reach == .notAllowed, !rows.isEmpty else { return }
+        let running = rows.filter(\.running)
+        show([])
+        for row in running where panels[row.chat] != nil {
+            panels[row.chat] = .failed(SuggestedCommand(row), reason: "\(device) doesn't let this Mac use it any more.")
+        }
     }
 
     // MARK: What there is
@@ -75,15 +97,22 @@ final class Commands {
         let known = Set(rows.map(\.id))
         for (chat, panel) in panels {
             guard case .run(let id) = panel else { continue }
-            if !known.contains(id), before[id] != nil {
-                // Its chat is gone, or it made room for newer ones.
-                panels[chat] = nil
+            if !known.contains(id), let gone = before[id] {
+                // Its chat is gone, it made room for newer ones, or it was
+                // closed on another device. One that still ran went with
+                // the other device's Aitvaras.
+                let quit = gone.running ? device : nil
+                panels[chat] = quit.map {
+                    .failed(SuggestedCommand(gone), reason: "Aitvaras on \($0) quit, which ended the command.")
+                }
+                changed[chat] = now()
             } else if let row = row(id), !row.running {
                 if before[id]?.running == true { changed[chat] = now() }
                 seen.insert(id)
             }
         }
         seen.formIntersection(known)
+        waits = waits.filter { row($0)?.running == true }
     }
 
     func row(_ id: String) -> CommandRow? { rows.first { $0.id == id } }
@@ -101,11 +130,26 @@ final class Commands {
         return count == 0 ? nil : count == 1 ? "Quit and stop 1 command?" : "Quit and stop \(count) commands?"
     }
 
-    enum Button: String {
-        case run = "Run on this Mac"
+    enum Button {
+        case run
         /// It runs, or ended without the user having seen that.
-        case show = "Show"
-        case again = "Run Again"
+        case show
+        case again
+    }
+
+    func title(for suggested: SuggestedCommand) -> String {
+        switch button(for: suggested) {
+        case .run: "Run on \(device ?? "this Mac")"
+        case .show: "Show"
+        case .again: "Run Again"
+        }
+    }
+
+    /// What the panel's head and foot say about a command.
+    func head(_ row: CommandRow) -> TerminalHead {
+        guard let device, row.running else { return TerminalHead(row.state) }
+        if waits.contains(row.id) { return .waits(for: device) }
+        return reachable ? TerminalHead(row.state) : .away(device)
     }
 
     func button(for suggested: SuggestedCommand) -> Button {
@@ -191,7 +235,13 @@ final class Commands {
     /// Not by the end of a double click on Run, which was in the same place.
     func stop(_ row: CommandRow) {
         guard settled(row.chat) else { return }
-        attempt { try await $0.stopCommand(runId: row.id) }
+        Task {
+            do {
+                if try await core.stopCommand(runId: row.id) == .waits { waits.insert(row.id) }
+            } catch {
+                report(error)
+            }
+        }
     }
 
     /// The output stays here until this press. One meant for Stop, which was
@@ -237,7 +287,8 @@ final class Commands {
     }
 
     func type(_ input: TerminalInput, into run: String) {
-        guard row(run)?.running != false else { return }
+        // Nothing typed is kept for later: it could arrive at another prompt.
+        guard reachable, row(run)?.running != false else { return }
         do { try core.typeIntoCommand(runId: run, input: input) } catch { report(error) }
     }
 

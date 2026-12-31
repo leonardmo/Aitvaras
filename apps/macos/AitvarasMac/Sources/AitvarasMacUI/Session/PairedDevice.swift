@@ -61,15 +61,22 @@ public final class PairedDevice {
     /// Per agent, why it can't offer a model another device has (#637).
     public private(set) var modelNotes: [ChatAgent: [String]] = [:]
 
+    /// What the user runs there from its chats (D43).
+    let commands: Commands
     @ObservationIgnored let remote: RemoteCore
     /// Runs after its chats, approval cards or page changed.
     @ObservationIgnored var onChange: () -> Void = {}
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
 
-    init(row: DeviceRow, remote: RemoteCore) {
+    init(row: DeviceRow, remote: RemoteCore, report: @escaping @MainActor (Error) -> Void) {
         id = row.id
         self.row = row
         self.remote = remote
+        commands = Commands(core: remote, device: row.name, report: report)
+        commands.follow(device: row.name, reach: reach)
+        subscriptions.append(remote.subscribeCommands(listener: PatchFeed<CommandRow> { [weak self] in
+            self?.commands.show($0)
+        }))
         subscriptions.append(remote.subscribeProjects(listener: PatchFeed<ProjectsPatch> { [weak self] in
             self?.projects.apply($0)
         }))
@@ -90,6 +97,7 @@ public final class PairedDevice {
                 self.details = details
                 self.relays.keep(only: details.logins)
             }
+            self.commands.follow(device: self.name, reach: self.reach)
             self.onChange()
         }))
         refreshModels()
@@ -129,6 +137,7 @@ public final class PairedDevice {
 
     func update(_ row: DeviceRow) {
         if row != self.row { self.row = row }
+        commands.follow(device: row.name, reach: reach)
         refreshModels()
     }
 

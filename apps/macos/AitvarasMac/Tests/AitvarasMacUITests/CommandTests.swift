@@ -20,7 +20,11 @@ private final class Runner: CommandRunner, @unchecked Sendable {
         clicks.append(click)
         return try answer(click)
     }
-    @MainActor func stopCommand(runId: String) async throws { stopped.append(runId) }
+    var stop = CommandStop.asked
+    @MainActor func stopCommand(runId: String) async throws -> CommandStop {
+        stopped.append(runId)
+        return stop
+    }
     func forgetCommand(runId: String) throws { forgotten.append(runId) }
     @MainActor func sendCommandOutput(runId: String) async throws { sent.append(runId) }
     func resizeCommand(runId: String, columns: UInt16, rows: UInt16) throws { sizes.append([columns, rows]) }
@@ -217,6 +221,55 @@ final class CommandTests: XCTestCase {
         commands.show([row("r1", .ended(code: 0), running: false)])
         commands.type(.text(text: "secret"), into: "r1")
         XCTAssertTrue(runner.typed.isEmpty)
+    }
+
+    // MARK: Another device (D43)
+
+    private func onServer() -> AitvarasMacUI.Commands {
+        let commands = AitvarasMacUI.Commands(core: runner, device: "Home server") { _ in XCTFail("nothing to report") }
+        commands.now = { [unowned self] in time }
+        return commands
+    }
+
+    func testTheButtonNamesTheDevice() {
+        XCTAssertEqual(commands.title(for: suggested), "Run on this Mac")
+        XCTAssertEqual(onServer().title(for: suggested), "Run on Home server")
+    }
+
+    func testWithoutAConnectionNothingIsTypedAndStopWaits() async {
+        let server = onServer()
+        server.press(suggested)
+        await settle()
+        server.show([row()])
+        server.follow(device: "Home server", reach: .offline)
+        XCTAssertEqual(server.head(row()), .away("Home server"))
+        server.type(.text(text: "secret"), into: "r1")
+        XCTAssertTrue(runner.typed.isEmpty)
+        time += .seconds(1)
+        runner.stop = .waits
+        server.stop(row())
+        await settle()
+        XCTAssertEqual(server.head(row()).title, "Stops as soon as Home server answers")
+        XCTAssertEqual(server.head(row()).foot, .stop(enabled: false))
+        server.follow(device: "Home server", reach: .current)
+        let stopped = row("r1", .stoppedByUser, running: false)
+        server.show([stopped])
+        XCTAssertEqual(server.head(stopped).title, "Stopped by you")
+    }
+
+    func testARunningCommandThatIsGoneSaysWhy() async {
+        for (reach, reason) in [
+            (DeviceReach.current, "Aitvaras on Home server quit, which ended the command."),
+            (.notAllowed, "Home server doesn't let this Mac use it any more."),
+        ] {
+            let server = onServer()
+            server.press(suggested)
+            await settle()
+            server.show([row()])
+            if reach == .current { server.show([]) } else { server.follow(device: "Home server", reach: reach) }
+            XCTAssertEqual(server.panels["c"], .failed(suggested, reason: reason))
+            XCTAssertTrue(server.rows.isEmpty)
+        }
     }
 
     func testEveryStateSaysWhatItIs() {

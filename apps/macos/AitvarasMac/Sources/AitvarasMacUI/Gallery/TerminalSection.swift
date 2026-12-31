@@ -18,6 +18,13 @@ struct TerminalSection: View {
                 line("Ok to proceed? (y) "),
             ], caret: 19)
         }
+        sample("On another device") {
+            CommandPanel(
+                head: TerminalHead(.running), command: "sudo apt upgrade", device: "Home server", folder: "website",
+                time: .init(started: 0, ended: 8_000), close: {}
+            ) { EmptyView() }
+                .frame(height: 170)
+        }
         sample("Ended with an error, in the terminal's colors") {
             panel(.ended(code: 1), "npm test", ended: 21_000, [
                 line("✓ renders the start page", TerminalColor.named(index: 2)),
@@ -32,6 +39,12 @@ struct TerminalSection: View {
                         EmptyView()
                     }
                     .frame(height: 220)
+                }
+                ForEach([TerminalHead.away("Home server"), .waits(for: "Home server")], id: \.title) { head in
+                    CommandPanel(head: head, command: "npm start", device: "Home server", folder: "website", close: {}) {
+                        EmptyView()
+                    }
+                    .frame(height: 170)
                 }
                 CommandPanel(
                     head: .failed("This chat's folder is gone, so the command didn't run."), command: "npm start",
