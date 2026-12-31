@@ -121,6 +121,12 @@ struct RowMarks: Equatable {
         notAllowed = reach == .notAllowed
     }
 
+    /// A chat of the device with `row`; without one it is gone, so offline.
+    init(device: String, copy: Bool = false, reach: DeviceReach, row: DeviceRow?, draft: Bool, command: String? = nil) {
+        self.init(
+            device: device, copy: copy, reach: reach, link: row?.link ?? .offline, newer: row?.newer == true, draft: draft, command: command)
+    }
+
     /// The row isn't what its device shows now.
     var away: Bool { offline || notAllowed }
 

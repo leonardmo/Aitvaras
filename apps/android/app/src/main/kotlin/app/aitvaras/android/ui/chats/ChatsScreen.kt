@@ -1,17 +1,8 @@
 package app.aitvaras.android.ui.chats
 
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import uniffi.aitvaras_viewmodels.ChatMode
-import java.util.Date
-import android.text.format.DateFormat
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.sizeIn
-import uniffi.aitvaras_viewmodels.ProjectStatus
-import app.aitvaras.android.session.ChatSet
-import androidx.compose.ui.platform.LocalContext
 import android.content.Context
 import android.provider.Settings
+import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
@@ -28,11 +19,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,8 +42,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -63,6 +59,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.aitvaras.android.R
 import app.aitvaras.android.device.allowLocalNetworkOrOpenSettings
 import app.aitvaras.android.device.localNetworkAllowed
+import app.aitvaras.android.session.ChatSet
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
@@ -78,6 +75,7 @@ import app.aitvaras.android.ui.PlacePage
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.angled
 import app.aitvaras.android.ui.chat.RestrictedChat
 import app.aitvaras.android.ui.chat.steady
 import app.aitvaras.android.ui.chat.title
@@ -87,11 +85,13 @@ import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.needsYouRow
 import app.aitvaras.android.ui.shortAge
 import app.aitvaras.tokens.AitvarasGlyph
-import app.aitvaras.android.ui.angled
 import app.aitvaras.tokens.AitvarasTokens as T
+import java.util.Date
+import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.DeviceLink
+import uniffi.aitvaras_viewmodels.ProjectStatus
 
 /** The Mac's sidebar as the first screen (android.md, "Chats"). */
 @Composable
@@ -118,7 +118,7 @@ fun ChatsScreen(session: Session) {
     PlacePage("Chats", { IconAction(R.drawable.sym_search, "Search chats", onClick = session::startSearch) }, list) {
         items(notices, key = { "notice ${it.key}" }) { NoticeRow(it) }
         if (nothing) item(key = "empty") {
-            EmptyState("No chats yet", "Press the dragon to start one, or start it on your Mac. It shows up on both.", Modifier.animateItem())
+            EmptyState("No chats yet", "Press the dragon to start one, or start it on your Mac. It shows up on both.", Modifier.animateItem(), gray = false)
         } else for (folder in folders) {
             val open = folder.id !in closed
             val (all, recent) = folder.all to folder.recent

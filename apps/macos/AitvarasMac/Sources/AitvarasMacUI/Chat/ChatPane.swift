@@ -760,7 +760,9 @@ struct Composer: View {
 
     /// A subchat runs where its parent does, so it waits for that device.
     private var subchatProblem: String? {
-        session.isAway(runOn) ? "\(session.name(of: runOn)) can't be reached now. The message waits." : nil
+        guard session.isAway(runOn) else { return nil }
+        let blocked = runOn.deviceId.flatMap(session.device)?.isBlocked == true && runOn.deviceId.flatMap(session.device)?.isOnline == true
+        return "\(session.name(of: runOn)) \(blocked ? "doesn't let this Mac run chats yet" : "can't be reached now"). The message waits."
     }
 
     /// A turn is in progress: Stop is offered, and what is sent waits for its

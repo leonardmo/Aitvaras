@@ -425,10 +425,13 @@ own: beside the chat there is no room.
   choice in the same sheet, with **Back**. The first device that can be reached
   gets its default folder unless the user changes it; **Leave Out** takes a
   device off again. What was typed and chosen stays when the sheet closes, until the
-  project is created or the app ends. Instructions, the agent and MCP servers are on the page
+  project is created or the app ends. Each MCP server is a switch, on where it is on in
+  all projects. Instructions and the agent are on the page
   afterwards: a phone starts a project with as little typing as possible.
 - A device without a folder for the project says so in a new chat, with
-  **Choose Folder…**.
+  **Choose Folder…**. One without an agent offers **Add Agent…** first, which opens
+  its page with the sheet; what was written stays. A chat whose device has lost its
+  last agent shows the same line in place of the composer.
 - **Worktree folder** is set on the device it belongs to, not on the phone.
 - **Builds** has only Setup command, for a Git project. Build caches belong to
   a device that runs agents, so their size and Clear are on the Mac.
@@ -438,7 +441,13 @@ own: beside the chat there is no room.
 - Glass groups of rows, then the page: **Devices** first (each other device with
   its state, this phone, Add device), then **All devices** (Chats, Permissions,
   MCP servers), then the backdrop, which only applies here. **This phone** has
-  notifications, appearance and the version.
+  notifications, appearance, clearing old activity and the version.
+- **Search** opens from the title and takes the place of the groups. A hit names
+  where the setting is on the phone; it opens there, in view and on
+  `surface.selection`, until its page closes. What the phone leaves out isn't found.
+- **Backdrop:** the presets, then Custom. While that is chosen, From and To are
+  rows below it, and each opens a sheet with three sliders (color, strength,
+  brightness): Android has no color picker of its own.
 - A device's page has its connection, agents with their sign-in, "May use this
   device" and its own settings. What only a Mac or a server does (updates of
   the phone app, shortcuts, network addresses) is left out. While it can't be
@@ -447,8 +456,9 @@ own: beside the chat there is no room.
 - **Permissions** shows allowed commands as on the Mac, each with Remove. Adding
   one is left to the Mac: an entry belongs to a folder there.
 - **Signing in an agent:** the page opens in the phone's browser. The phone
-  passes the browser's answer to the device; when it can't, the card offers the
-  code instead.
+  passes the browser's answer to the device; when it can't, the account's row
+  offers the code instead. Everything about it is in that row, as on the Mac, with
+  the buttons below each other and as wide as the row.
 - **Access:** pairing alone only syncs and gives copies. "This phone" on a
   device's page is the switch to use it (D35); the chat, the new chat and the
   copy lead there with **Allow…**. Asking, the card and its words are

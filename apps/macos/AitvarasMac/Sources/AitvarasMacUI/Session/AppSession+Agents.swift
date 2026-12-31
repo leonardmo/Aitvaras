@@ -77,6 +77,8 @@ extension AppSession {
     }
 
     func needsAgent(on place: Place) -> Bool {
+        // A device that doesn't let this Mac in says it has none.
+        if let id = place.deviceId, device(id)?.takesChats != true { return false }
         guard accounts(on: place)?.isEmpty == true else { return false }
         return !(runsLocalModels(on: place) && LocalModels.mayRun(on: modelServers(on: place)))
     }
