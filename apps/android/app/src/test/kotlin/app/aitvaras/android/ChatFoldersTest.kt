@@ -1,25 +1,30 @@
 package app.aitvaras.android
 
-import app.aitvaras.android.ui.DotState
+import app.aitvaras.android.ui.chats.ChatChange
 import app.aitvaras.android.ui.chats.ChatOnDevice
 import app.aitvaras.android.ui.chats.DeviceChats
 import app.aitvaras.android.ui.chats.Reach
 import app.aitvaras.android.ui.chats.byUse
 import app.aitvaras.android.ui.chats.chatFolders
+import app.aitvaras.android.ui.chats.fullAccess
 import app.aitvaras.android.ui.chats.line
 import app.aitvaras.android.ui.chats.mergedChats
 import app.aitvaras.android.ui.chats.now
+import app.aitvaras.android.ui.chats.waitsWith
 import app.aitvaras.tokens.AitvarasGlyph
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatSignal
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.MirroredChat
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStatus
+import uniffi.aitvaras_viewmodels.ProjectStatusKind
 import uniffi.aitvaras_viewmodels.StuckKind
 
 class ChatFoldersTest {
@@ -125,27 +130,54 @@ class ChatFoldersTest {
         assertEquals(listOf("1"), folders.single().chats.map { it.chat.id })
     }
 
+    /** The core's answer is checked in the core; here, what it is asked about. */
     @Test
-    fun aHeadingCountsWhatRunsAndWaitsAndSaysWhatEnded() {
+    fun aHeadingCountsAndAsksTheCoreAboutWhatIsSoNow() {
         fun folder(vararg chats: ChatSummary, reach: Reach = Reach.CURRENT) = folders(listOf(project("a")), DeviceChats("mac", "Mac", chats.toList(), reach)).single()
-        fun ended(vararg states: ChatState) = folder(*states.mapIndexed { i, state -> chat("$i", "a", i.toULong(), state) }.toTypedArray()).ended
-        // The count says it for a waiting or running one.
-        assertNull(ended(ChatState.RUNNING, ChatState.NEEDS_YOU, ChatState.FAILED))
-        assertEquals(DotState.Failed, ended(ChatState.FINISHED, ChatState.RUNNING, ChatState.FAILED))
-        assertNull(ended(ChatState.FINISHED, ChatState.RUNNING))
-        assertEquals(DotState.Finished, ended(ChatState.FINISHED, ChatState.SEEN))
-        assertNull(ended(ChatState.SEEN, ChatState.STOPPED))
-
         val stuck = chat("2", "a", 2u, ChatState.RUNNING).copy(stuck = StuckKind.NETWORK)
         val proposal = chat("3", "a", 3u).copy(proposalWaits = true)
-        val busy = folder(chat("1", "a", 1u, ChatState.RUNNING), stuck, proposal)
+        val failed = chat("4", "a", 4u, ChatState.FAILED).copy(archived = true)
+        val busy = folder(chat("1", "a", 1u, ChatState.RUNNING), stuck, proposal, failed)
         assertEquals(2 to 1, busy.running to busy.waiting)
         assertEquals(listOf("Needs you on Mac", "Not responding on Mac", "Running on Mac"), busy.chats.map { it.line })
-        // What a device sent last, or a copy, may have passed since.
-        val away = folder(chat("1", "a", 1u, ChatState.RUNNING), proposal, reach = Reach.OFFLINE)
-        assertEquals(0 to 0, away.running to away.waiting)
+        val says = ProjectStatus(ProjectStatusKind.NEEDS_YOU, "1 chat needs you")
+        var asked = emptyList<ChatSignal>()
+        assertEquals(says, busy.status { asked = it; says })
+        assertEquals(listOf(ChatSignal(ChatState.SEEN, true, false), ChatSignal(ChatState.RUNNING, false, true), ChatSignal(ChatState.RUNNING, false, false)), asked)
+        // What a device sent last, or a copy, may have passed since: the core isn't even asked.
         val copied = chatFolders(listOf(project("a")), mergedChats(emptyList(), listOf(MirroredChat(stuck, "mac", "Mac", null)))).single()
-        assertEquals(0 to 0, copied.running to copied.waiting)
+        for (past in listOf(folder(chat("1", "a", 1u, ChatState.RUNNING), proposal, reach = Reach.OFFLINE), folder(proposal, reach = Reach.NOT_ALLOWED), copied, folder(failed), folder())) {
+            assertEquals(0 to 0, past.running to past.waiting)
+            assertNull(past.status { says })
+        }
+    }
+
+    @Test
+    fun archivedChatsStandApart() {
+        val chats = listOf(chat("1", "a", 1u), chat("2", "a", 2u).copy(archived = true), chat("3", "gone", 3u).copy(archived = true))
+        val (known, unfiled) = folders(listOf(project("a")), DeviceChats("mac", "Mac", chats))
+        assertEquals(listOf("1") to listOf("2"), known.all.map { it.row.chat.id } to known.archived.map { it.chat.id })
+        assertEquals("Chats without a project", unfiled.name)
+        assertEquals(emptyList<String>() to listOf("3"), unfiled.chats.map { it.chat.id } to unfiled.archived.map { it.chat.id })
+    }
+
+    /** The menu greys what the chat's device would refuse (moves.rs, service.rs). */
+    @Test
+    fun theMenuFollowsTheChatsState() {
+        fun open(state: ChatState) = ChatChange.entries.filter { chat("1", "a", 1u, state).waitsWith(it) == null }.toSet()
+        val all = ChatChange.entries.toSet()
+        for (state in listOf(ChatState.SEEN, ChatState.FINISHED, ChatState.FAILED, ChatState.STOPPED)) assertEquals("$state", all, open(state))
+        assertEquals("a move waits for the turn", all - ChatChange.Archive - ChatChange.Delete, open(ChatState.RUNNING))
+        assertEquals("a card must be answered first", all - ChatChange.Archive - ChatChange.Delete - ChatChange.Move, open(ChatState.NEEDS_YOU))
+        assertEquals(emptySet<ChatChange>(), open(ChatState.MOVING))
+    }
+
+    @Test
+    fun fullAccessSaysUntilWhen() {
+        val chat = chat("1", "a", 1u).copy(mode = ChatMode.FULL_ACCESS)
+        assertEquals("Full access until at 5", chat.copy(fullAccessEndsMs = 5uL).fullAccess { "at $it" })
+        assertEquals("Full access, no time limit", chat.copy(fullAccessOpen = true, fullAccessEndsMs = 5uL).fullAccess { "at $it" })
+        assertEquals("Full access, no time limit", chat.fullAccess { "at $it" })
     }
 
     @Test

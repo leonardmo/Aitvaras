@@ -1,5 +1,6 @@
 package app.aitvaras.android.ui.chat
 
+import uniffi.aitvaras_viewmodels.DeviceLink
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -305,18 +306,18 @@ internal fun NoteLines(live: TranscriptLive, turn: (TurnAction) -> Unit, queue: 
 @Composable
 fun InsteadOfComposer(session: Session, chat: OpenChat) = Column(Modifier.fillMaxWidth()) {
     val device = chat.device
-    if (device != null) KeptMessages(chat.transcript.live?.queue.orEmpty()) { session.act { device.core.turnAction(chat.id, it) } }
+    if (device != null) KeptMessages(chat.transcript.live?.queue.orEmpty(), chat.summary?.archived == true) { session.act { device.core.turnAction(chat.id, it) } }
     InsteadLine(session, chat)
 }
 
-/** The messages this phone keeps for an archived chat, which has no composer: their text is nowhere else, and they can be deleted. */
+/** The messages this phone keeps for an archived or moving chat, which has no composer: their text is nowhere else, and they can be deleted. */
 @Composable
-internal fun KeptMessages(queue: List<QueuedMessage>, turn: (TurnAction) -> Unit) {
+internal fun KeptMessages(queue: List<QueuedMessage>, archived: Boolean = true, turn: (TurnAction) -> Unit) {
     val kept = queue.filter { it.waitingOn != null }
     if (kept.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         // These can't be edited, so nothing is kept or saved.
-        Queue(kept, false, turn, {}, { _, _ -> }, {}, archived = true) { _, _, _ -> }
+        Queue(kept, false, turn, {}, { _, _ -> }, {}, archived) { _, _, _ -> }
     }
 }
 
@@ -326,6 +327,11 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
     horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
 ) {
     val device = chat.device
+    if (device != null && chat.summary?.archived != true) {
+        Symbol(R.drawable.sym_swap_horiz, tint = T.Color.Text.secondary(), size = T.Icon.frameMd)
+        Text("Moving to another device…", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
+        return@Row
+    }
     if (device != null) {
         Symbol(R.drawable.sym_archive, tint = T.Color.Text.secondary(), size = 18.dp)
         Text("This chat is archived.", Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
@@ -337,7 +343,8 @@ private fun InsteadLine(session: Session, chat: OpenChat) = Row(
     val name = copy.ownerName.ifEmpty { owner?.row?.name ?: "Another device" }
     Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 18.dp)
     Text(
-        when (owner?.reach) {
+        if (owner?.row?.link == DeviceLink.UPDATE_NEEDED) "A copy. ${if (owner.row.newer) "This phone" else name} needs an update."
+        else when (owner?.reach) {
             // Its list says a moment after the connection whether it still has the chat.
             Reach.CURRENT -> if (owner.chats.hasLoaded) "A copy. $name runs this chat." else "A copy. Getting the chat from $name…"
             Reach.NOT_ALLOWED -> "A copy. $name doesn't allow this phone."

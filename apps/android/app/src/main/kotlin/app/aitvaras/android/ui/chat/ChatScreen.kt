@@ -1,5 +1,11 @@
 package app.aitvaras.android.ui.chat
 
+import app.aitvaras.android.ui.runningFlow
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import kotlinx.coroutines.delay
 import app.aitvaras.android.session.PairedDevice
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.CompositionLocalProvider
@@ -118,6 +124,7 @@ fun ChatScreen(session: Session, chat: OpenChat) {
             DockRoom(room, density, with(density) { header.toDp() } + 10.dp - GAP / 2, 20.dp, 42.dp - GAP / 2),
             cardsBelow = chat.device?.let { countedBelow(it, chat.id, chat.transcript, chat.subchats.rows).size } ?: 0,
         )
+        if (!chat.transcript.hasLoaded) key(chat) { LoadingChat(chat.device?.row?.name, chat.device?.isCurrent != false, Modifier.align(Alignment.Center)) }
         chat.device?.let { device ->
             Box(
                 Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -dock.room - T.Space.sm.roundToPx()) }.onSizeChanged { cards = it.height }
@@ -130,6 +137,29 @@ fun ChatScreen(session: Session, chat: OpenChat) {
     }
     actions.editing?.let { MemorySheet(session, it) { actions.editing = null } }
 }
+
+/** The first rows come from the chat's device, which takes seconds over a slow connection. Most are there at once, so it says so only after a moment. */
+@Composable
+internal fun LoadingChat(device: String?, reached: Boolean, modifier: Modifier = Modifier) {
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(SLOW_MS)
+        slow = true
+    }
+    if (!slow) return
+    Column(
+        modifier.fillMaxWidth(0.7f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(T.Space.md),
+    ) {
+        Text(
+            if (device == null) "Opening the chat…" else if (reached) "Getting the chat from $device…" else "$device can't be reached now. The chat comes when it's back.",
+            color = T.Color.Text.secondary(), style = TypeRole.Body.style(), textAlign = TextAlign.Center,
+        )
+        if (reached) Box(Modifier.fillMaxWidth(0.6f).height(T.Space.xs).clip(CircleShape).background(T.Color.Fill.pressed()).runningFlow())
+    }
+}
+
+private const val SLOW_MS = 500L
 
 /**
  * At most half the screen, and never more than what the header, the composer

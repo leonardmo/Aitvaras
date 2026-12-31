@@ -1,5 +1,6 @@
 package app.aitvaras.android.session
 
+import uniffi.aitvaras_ffi.projectStatus
 import android.os.SystemClock
 import uniffi.aitvaras_viewmodels.WorkerChoice
 import uniffi.aitvaras_ffi.foldedStatus
@@ -101,6 +102,8 @@ class Session(
     cardDesk: () -> CardDeskInterface = ::CardDesk,
     /** What a folded parent shows instead of its own status. The core decides, so every app shows the same. */
     val foldedStatus: (ChatSignal, List<SubchatSignal>) -> ProjectStatus? = ::foldedStatus,
+    /** What a folded project shows at its icon, as above. */
+    val projectStatus: (List<ChatSignal>) -> ProjectStatus? = ::projectStatus,
 ) {
     /** Cards of other chats over the open one. */
     val waiting = Waiting(main, cardDesk)

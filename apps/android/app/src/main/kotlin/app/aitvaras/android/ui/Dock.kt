@@ -1,5 +1,6 @@
 package app.aitvaras.android.ui
 
+import uniffi.aitvaras_viewmodels.ChatState
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.annotation.DrawableRes
@@ -90,7 +91,7 @@ sealed interface DockFace {
     data object None : DockFace
     data class Write(val chat: OpenChat) : DockFace
 
-    /** In place of the composer: a copy, or an archived chat. */
+    /** In place of the composer: a copy, or an archived or moving chat. */
     data class Instead(val chat: OpenChat) : DockFace
     data class Start(val chat: NewChat) : DockFace
 
@@ -104,7 +105,7 @@ sealed interface DockFace {
             val search = session.search
             return when {
                 chat != null && chat.finds -> Find(chat.finder, chat)
-                chat != null -> if (chat.device == null || chat.summary?.archived == true) Instead(chat) else Write(chat)
+                chat != null -> if (chat.device == null || chat.summary?.archived == true || chat.summary?.state == ChatState.MOVING) Instead(chat) else Write(chat)
                 start != null -> Start(start)
                 session.projectActions.page != null || session.settingsPage != null -> None
                 search != null -> Find(search, null)

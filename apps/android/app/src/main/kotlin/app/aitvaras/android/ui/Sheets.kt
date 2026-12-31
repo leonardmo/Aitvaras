@@ -113,16 +113,19 @@ internal fun SheetCard(content: @Composable () -> Unit) = Box(Modifier.fillMaxWi
 @Composable
 fun SheetGroupTitle(text: String, first: Boolean = false) = GroupTitle(text, Modifier.padding(top = if (first) T.Space.xs else 18.dp))
 
-/** An entry of a menu. */
+/** An entry of a menu. One that isn't [enabled] is greyed, with [hint] saying when it will be: a phone has no tooltip. */
 @Composable
-fun MenuRow(text: String, @DrawableRes symbol: Int, danger: Boolean = false, onClick: () -> Unit) {
-    val ink = if (danger) T.Color.Accent.destructive() else T.Color.Text.primary()
+fun MenuRow(text: String, @DrawableRes symbol: Int, danger: Boolean = false, enabled: Boolean = true, hint: String? = null, onClick: () -> Unit) {
+    val ink = if (!enabled) T.Color.Text.tertiary() else if (danger) T.Color.Accent.destructive() else T.Color.Text.primary()
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg)).clickable(role = Role.Button, onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg)).clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(T.Space.lg), verticalAlignment = Alignment.CenterVertically,
     ) {
         Symbol(symbol, tint = ink)
-        Text(text, color = ink, style = TypeRole.Row.style())
+        Column {
+            Text(text, color = ink, style = TypeRole.Row.style())
+            if (hint != null) Text(hint, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+        }
     }
 }
 

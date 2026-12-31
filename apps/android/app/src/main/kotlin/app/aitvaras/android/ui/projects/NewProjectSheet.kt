@@ -38,7 +38,7 @@ private sealed interface Step {
 /** A name, folders, and how the files get around (android.md, "Projects"); the rest is on the project's page later. */
 @Composable
 fun NewProjectSheet(session: Session, draft: ProjectDraft) {
-    val close = { session.projectActions.draft = null }
+    val close = session.projectActions::closeNew
     var step by remember { mutableStateOf<Step?>(null) }
     val back = { step = null }
     val devices = session.devices.filter { it.takesChats }

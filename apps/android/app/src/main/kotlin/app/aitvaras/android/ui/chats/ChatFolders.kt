@@ -91,16 +91,18 @@ val ProjectStatusKind.dot
         ProjectStatusKind.FINISHED -> DotState.Finished
     }
 
-data class ChatFolder(val id: String, val name: String, val chats: List<ChatOnDevice>, val glyph: AitvarasGlyph = AitvarasGlyph.Folder) {
+data class ChatFolder(
+    val id: String, val name: String, val chats: List<ChatOnDevice>, val glyph: AitvarasGlyph = AitvarasGlyph.Folder, val archived: List<ChatOnDevice> = emptyList(),
+) {
     /** The chats that run or wait, beside the project's name. What a copy says may have passed since. */
     val running get() = count(DotState.Running) + count(DotState.Stuck)
     val waiting get() = count(DotState.NeedsYou)
 
     private fun count(dot: DotState) = chats.count { it.isLive && it.chat.dot == dot }
 
-    /** What a closed box shows besides the count: a chat that failed or finished, unless a louder one is in the count. */
-    val ended: DotState?
-        get() = LOUDNESS.firstOrNull { dot -> count(dot) > 0 }?.takeIf { it == DotState.Failed || it == DotState.Finished }
+    /** What a closed box shows at its icon. Only what is so now counts. */
+    fun status(project: (List<ChatSignal>) -> ProjectStatus?): ProjectStatus? =
+        chats.filter { it.isLive }.map { it.chat.signal }.let { if (it.isEmpty()) null else project(it) }
 
     /** Every chat with its subchats below it. */
     val all: List<ChatNode> get() = ChatNode.tree(chats)
@@ -110,7 +112,6 @@ data class ChatFolder(val id: String, val name: String, val chats: List<ChatOnDe
 
     private companion object {
         const val RECENT = 5
-        val LOUDNESS = listOf(DotState.NeedsYou, DotState.Failed, DotState.Stuck, DotState.Running, DotState.Finished)
     }
 }
 
@@ -139,11 +140,15 @@ fun List<ChatOnDevice>.now(held: ChatOnDevice): ChatOnDevice = firstOrNull { it.
 /** The project's icon; a folder from a device that knows no icons yet. */
 val ProjectRow.icon: AitvarasGlyph get() = AitvarasGlyph.entries.firstOrNull { it.id == glyph } ?: AitvarasGlyph.Folder
 
-/** Every chat in its project. One whose project isn't known here is still shown, under no project. */
+/** Every chat in its project, the archived ones apart. One whose project isn't known here is still shown, under no project. */
 fun chatFolders(projects: List<ProjectRow>, chats: List<ChatOnDevice>): List<ChatFolder> {
     val inProject = chats.groupBy { it.chat.projectId }
     val known = projects.map { it.id }.toSet()
     val unfiled = chats.filter { it.chat.projectId !in known }
-    return projects.map { ChatFolder(it.id, it.name, inProject[it.id].orEmpty(), it.icon) } +
-        if (unfiled.isEmpty()) emptyList() else listOf(ChatFolder("", "Without a project", unfiled))
+    fun folder(id: String, name: String, chats: List<ChatOnDevice>, glyph: AitvarasGlyph = AitvarasGlyph.Folder): ChatFolder {
+        val (archived, active) = chats.partition { it.chat.archived }
+        return ChatFolder(id, name, active, glyph, archived)
+    }
+    return projects.map { folder(it.id, it.name, inProject[it.id].orEmpty(), it.icon) } +
+        if (unfiled.isEmpty()) emptyList() else listOf(folder("", "Chats without a project", unfiled))
 }

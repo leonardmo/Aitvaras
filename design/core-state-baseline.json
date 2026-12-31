@@ -21,8 +21,6 @@
     "ChangesView.inWorktree": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChangesView.pushRefusal": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChangesView.upstream": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChatMatches.count": "#534",
-    "ChatSummary.keepAwake": "#534",
     "ChatWorktree": "No branch chip on the phone yet (android.md, \"Chat\")",
     "CommandRow": "#692",
     "ContextGauge.addedBytes": "#534",
