@@ -195,6 +195,8 @@ final class SubchatTests: XCTestCase {
         XCTAssertEqual(index("claude@new", "big"), 4)
         XCTAssertNil(index("claude@work", "small"), "only the main account has it")
 
+        XCTAssertEqual(offer.models(of: choices[3]).map(\.id), ["big", "small"], "a decided card names its account's model")
+
         // An older device names no account: it takes its first one.
         let old = [choice(nil, nil, "big")]
         XCTAssertEqual(known.limited(to: old).accounts.map(\.id), ["claude"])

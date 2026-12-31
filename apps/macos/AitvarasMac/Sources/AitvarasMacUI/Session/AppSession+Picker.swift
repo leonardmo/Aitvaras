@@ -58,6 +58,12 @@ struct StartOffer {
         choice.account ?? accounts.first { $0.agent == choice.agent }?.id ?? choice.agent.backend
     }
 
+    /// The models of that account, by their names.
+    func models(of choice: WorkerChoice) -> [ChatModel] {
+        let id = account(of: choice)
+        return accounts.first { $0.id == id }?.models ?? models[choice.agent] ?? []
+    }
+
     /// Only the agents, accounts, models and efforts of `choices`, which are
     /// one device's. A model it didn't tell this Mac about goes by its id, an
     /// account by the name on its choice.

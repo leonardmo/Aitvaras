@@ -135,7 +135,7 @@ struct WorkerStartCard: View {
         let there = offer(choice.device)
         let name = choice.agent == .pi
             ? localModel(choice: choice.model, servers: there.local?.servers).name
-            : picked(choice, in: there).shown(in: there.models[choice.agent] ?? []).name
+            : picked(choice, in: there).shown(in: there.models(of: choice)).name
         let named = [name, choice.accountName].compactMap { $0 }.joined(separator: " · ")
         return [named, choice.effort.capitalized].filter { !$0.isEmpty }.joined(separator: ", ")
     }
