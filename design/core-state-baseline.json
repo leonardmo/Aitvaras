@@ -36,6 +36,7 @@
     "McpSignIn.url": "#534",
     "MdSpan.file": "A link to a file on the device that runs the chat, which the phone can't open",
     "NetworkView": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
+    "NewChatDefaultsView.elsewhere": "Set only on a device with agents of its own; the phone has none, so its default is the account as it was used (settings-and-proposals.md)",
     "ProposalChangeView.connect": "#534",
     "ProposalConnectView.address": "#534",
     "ProposalConnectView.headers": "#534",
