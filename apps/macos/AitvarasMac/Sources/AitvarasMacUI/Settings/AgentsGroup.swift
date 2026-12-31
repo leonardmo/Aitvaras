@@ -114,6 +114,7 @@ struct AgentsGroup: View {
         } approval: {
             if let device, let card {
                 ApprovalCardBox(card: PlacedCard(place: place, card: card, deviceName: device.name), session: session)
+                    .id(card.id)
             } else {
                 Text("Waiting for approval on \(session.name(of: place)).")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)

@@ -39,14 +39,14 @@ mod title;
 
 /// The Auto reviewer (D33), for launchers' [`Launcher::reviewer`].
 pub use aitvaras_review as reviewer;
-pub use bridge::{Backend, agent_name, agent_title, backend_title, summarize};
+pub use bridge::{Backend, agent_name, agent_title, backend_title, runs_command, summarize};
 pub use gateway::{ChatGateway, ChatLaunch, Helper};
 pub use launcher::{CliLauncher, LaunchError, LaunchMode, Launched, Launcher, LocalModels, Offer};
 pub use local_models::{ServerModels, chosen as chosen_model, model_choice, unusable};
 pub use network::{Network, Route, SystemNetwork};
 pub use service::{
     BRANCH_PREFIX, BackendSession, COMMIT_TOOL, CONTINUE_TEXT, Changes, ChatError, ChatService,
-    CodeHere, DISCARD_TOOL, Disagreement, Draft, FLAGGED, HandoverAnswer, HandoverCard,
+    CodeHere, DISCARD_TOOL, Disagreement, Draft, Explains, FLAGGED, HandoverAnswer, HandoverCard,
     HandoverState, Live, MAX_MESSAGE_BYTES, ModelState, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL,
     QueueHold, Returned, Reviewing, RunningChat, SENSITIVE_TOOL, SendTiming, SensitiveQuestion,
     Sent, Sibling, StartOptions, Stuck, StuckKind, ToolReview, TurnContext, Under, WorktreeRemoval,

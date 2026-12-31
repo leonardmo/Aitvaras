@@ -62,6 +62,7 @@ import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.explain
 import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.ui.ChatGlyph
 import app.aitvaras.android.ui.Chip
@@ -89,6 +90,7 @@ import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.ExplainTarget
 import uniffi.aitvaras_viewmodels.MemoryRow
 import uniffi.aitvaras_viewmodels.MemoryUndoView
 import uniffi.aitvaras_viewmodels.QuestionAnswer
@@ -414,6 +416,9 @@ internal class Actions(private val session: Session, private val chat: String, p
         get() = if (device == null) null else ({ ask { it.turnAction(chat, TurnAction.StopAndContinue) } })
 
     override val filesStayOn get() = if (device == null) session.copy(chat)?.ownerName?.ifEmpty { null } ?: "another device" else null
+
+    override fun explainCard(card: String) = session.explain(device, chat, ExplainTarget.Card(card))
+    override fun explainRow(seq: ULong) = session.explain(device, chat, ExplainTarget.Row(chat, seq))
 
     override fun openFile(seq: ULong, file: AttachmentView) = ask {
         val path = it.openAttachment(chat, seq, file.id)

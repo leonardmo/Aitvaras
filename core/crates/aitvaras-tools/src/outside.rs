@@ -217,7 +217,7 @@ impl Tool for RunOutside {
 }
 
 /// The command as the one-line description shows it.
-pub(crate) fn shown(command: &str) -> String {
+pub fn shown(command: &str) -> String {
     let shown: String = command.chars().take(DESCRIBE_COMMAND).collect();
     let more = if shown.len() < command.len() {
         "…"

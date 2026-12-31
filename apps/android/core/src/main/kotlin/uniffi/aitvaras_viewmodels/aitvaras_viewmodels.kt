@@ -10376,6 +10376,12 @@ data class ActivityRow (
     var `projectName`: kotlin.String?
     , 
     var `createdMs`: kotlin.ULong
+    , 
+    /**
+     * An agent's command, which can be explained
+     * ([`crate::ExplainTarget::Activity`]).
+     */
+    var `command`: kotlin.Boolean = false 
     
 ){
     
@@ -10402,6 +10408,7 @@ public object FfiConverterTypeActivityRow: FfiConverterRustBuffer<ActivityRow> {
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -10415,7 +10422,8 @@ public object FfiConverterTypeActivityRow: FfiConverterRustBuffer<ActivityRow> {
             FfiConverterTypeActivityOutcome.allocationSize(value.`outcome`) +
             FfiConverterString.allocationSize(value.`outcomeText`) +
             FfiConverterOptionalString.allocationSize(value.`projectName`) +
-            FfiConverterULong.allocationSize(value.`createdMs`)
+            FfiConverterULong.allocationSize(value.`createdMs`) +
+            FfiConverterBoolean.allocationSize(value.`command`)
     )
 
     override fun write(value: ActivityRow, buf: ByteBuffer) {
@@ -10429,6 +10437,7 @@ public object FfiConverterTypeActivityRow: FfiConverterRustBuffer<ActivityRow> {
             FfiConverterString.write(value.`outcomeText`, buf)
             FfiConverterOptionalString.write(value.`projectName`, buf)
             FfiConverterULong.write(value.`createdMs`, buf)
+            FfiConverterBoolean.write(value.`command`, buf)
     }
 }
 
@@ -11094,6 +11103,12 @@ data class ApprovalCardView (
     var `hosts`: List<kotlin.String> = listOf() 
     , 
     /**
+     * It asks for one shell command, whatever its title says, so the card
+     * shows and explains it as one (D30). From the policy's name, too.
+     */
+    var `command`: kotlin.Boolean = false 
+    , 
+    /**
      * For a post on GitHub or a push: shown in place of `detail`, with
      * `title` saying what happens ("Comment on pull request 12").
      */
@@ -11136,6 +11151,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypePublishView.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -11156,6 +11172,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterOptionalString.allocationSize(value.`blocked`) +
             FfiConverterOptionalString.allocationSize(value.`unreviewed`) +
             FfiConverterSequenceString.allocationSize(value.`hosts`) +
+            FfiConverterBoolean.allocationSize(value.`command`) +
             FfiConverterOptionalTypePublishView.allocationSize(value.`publish`) +
             FfiConverterULong.allocationSize(value.`createdMs`) +
             FfiConverterOptionalString.allocationSize(value.`chat`)
@@ -11175,6 +11192,7 @@ public object FfiConverterTypeApprovalCardView: FfiConverterRustBuffer<ApprovalC
             FfiConverterOptionalString.write(value.`blocked`, buf)
             FfiConverterOptionalString.write(value.`unreviewed`, buf)
             FfiConverterSequenceString.write(value.`hosts`, buf)
+            FfiConverterBoolean.write(value.`command`, buf)
             FfiConverterOptionalTypePublishView.write(value.`publish`, buf)
             FfiConverterULong.write(value.`createdMs`, buf)
             FfiConverterOptionalString.write(value.`chat`, buf)
@@ -21081,6 +21099,131 @@ public object FfiConverterTypeDraftPlace : FfiConverterRustBuffer<DraftPlace>{
             is DraftPlace.NewSubchat -> {
                 buf.putInt(3)
                 FfiConverterString.write(value.`parent`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * The command to explain in one sentence (D30). Its device looks the text up
+ * itself, so no screen can send one.
+ */
+sealed class ExplainTarget {
+    
+    /**
+     * A card that waits, by its `card_id`: the only one an app explains by
+     * itself. An answered card isn't explained any more.
+     */
+    data class Card(
+        val `card`: kotlin.String) : ExplainTarget()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * A transcript row, when the user presses Explain.
+     */
+    data class Row(
+        val `chat`: kotlin.String, 
+        val `seq`: kotlin.ULong) : ExplainTarget()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * An entry of the activity log, the same.
+     */
+    data class Activity(
+        val `seq`: kotlin.ULong) : ExplainTarget()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeExplainTarget : FfiConverterRustBuffer<ExplainTarget>{
+    override fun read(buf: ByteBuffer): ExplainTarget {
+        return when(buf.getInt()) {
+            1 -> ExplainTarget.Card(
+                FfiConverterString.read(buf),
+                )
+            2 -> ExplainTarget.Row(
+                FfiConverterString.read(buf),
+                FfiConverterULong.read(buf),
+                )
+            3 -> ExplainTarget.Activity(
+                FfiConverterULong.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: ExplainTarget): ULong = when(value) {
+        is ExplainTarget.Card -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`card`)
+            )
+        }
+        is ExplainTarget.Row -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`chat`)
+                + FfiConverterULong.allocationSize(value.`seq`)
+            )
+        }
+        is ExplainTarget.Activity -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`seq`)
+            )
+        }
+    }
+
+    override fun write(value: ExplainTarget, buf: ByteBuffer) {
+        when(value) {
+            is ExplainTarget.Card -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`card`, buf)
+                Unit
+            }
+            is ExplainTarget.Row -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.`chat`, buf)
+                FfiConverterULong.write(value.`seq`, buf)
+                Unit
+            }
+            is ExplainTarget.Activity -> {
+                buf.putInt(3)
+                FfiConverterULong.write(value.`seq`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

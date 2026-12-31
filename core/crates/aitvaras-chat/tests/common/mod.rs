@@ -422,6 +422,11 @@ pub struct FakeLauncher {
     pub loading: std::sync::atomic::AtomicBool,
     /// How many did.
     pub loads: std::sync::atomic::AtomicUsize,
+    /// What a run that explains a command answers; `{fence}` is its mark's.
+    pub explains: Arc<Mutex<String>>,
+    /// The agent, model and effort of each such run, and its prompt.
+    pub helpers: Mutex<Vec<(AgentKind, String, String)>>,
+    pub helper_prompts: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeLauncher {
@@ -605,11 +610,32 @@ impl Launcher for FakeLauncher {
         if says == Says::NoReviewer {
             return None;
         }
+        Some(self.one_shot(says))
+    }
+
+    fn helper(
+        &self,
+        backend: &aitvaras_chat::Backend,
+        model: &str,
+        effort: &str,
+    ) -> Option<aitvaras_review::agent::Launch> {
+        let run = (backend.kind, model.to_owned(), effort.to_owned());
+        self.helpers.lock().unwrap().push(run);
+        Some(self.one_shot(Says::Unclear))
+    }
+}
+
+impl FakeLauncher {
+    fn one_shot(&self, says: Says) -> aitvaras_review::agent::Launch {
+        let explains = Arc::clone(&self.explains);
+        let helper_prompts = Arc::clone(&self.helper_prompts);
         let prompts = Arc::clone(&self.prompts);
         let held = self.held.lock().unwrap().clone();
         let (name, name_prompts) = (Arc::clone(&self.name), Arc::clone(&self.name_prompts));
         let runs = Arc::clone(&self.runs);
-        Some(Box::new(move || {
+        Box::new(move || {
+            let explains = Arc::clone(&explains);
+            let helper_prompts = Arc::clone(&helper_prompts);
             let runs = Arc::clone(&runs);
             let (says, prompts, held) = (says.clone(), Arc::clone(&prompts), held.clone());
             let (name, name_prompts) = (Arc::clone(&name), Arc::clone(&name_prompts));
@@ -625,19 +651,27 @@ impl Launcher for FakeLauncher {
                         tokio::time::sleep(Duration::from_millis(1)).await;
                     };
                     let naming = prompt.starts_with("Name a chat");
-                    let kept = if naming { &name_prompts } else { &prompts };
+                    let explaining = prompt.contains("<command-");
+                    let kept = if naming {
+                        &name_prompts
+                    } else if explaining {
+                        &helper_prompts
+                    } else {
+                        &prompts
+                    };
                     kept.lock().unwrap().push(prompt.clone());
                     if let Some(held) = held {
                         held.acquire().await.unwrap().forget();
                     }
                     let fence = prompt
-                        .split("<call-")
+                        .split(if explaining { "<command-" } else { "<call-" })
                         .nth(1)
                         .and_then(|rest| rest.split('>').next())
                         .unwrap_or_default()
                         .to_owned();
                     let text = match says {
                         _ if naming => name.lock().unwrap().clone(),
+                        _ if explaining => explains.lock().unwrap().replace("{fence}", &fence),
                         Says::Allow => format!("ALLOW {fence}"),
                         Says::Unclear => "I am not sure.".to_owned(),
                         _ => format!("Not asked for.\nVERDICT {fence}: BLOCK: {BLOCK_REASON}"),
@@ -653,7 +687,7 @@ impl Launcher for FakeLauncher {
                 });
                 Ok(agent as Arc<dyn Agent>)
             })
-        }))
+        })
     }
 }
 

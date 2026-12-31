@@ -15,12 +15,27 @@ final class SharedTurnsTests: XCTestCase {
         let summary: [Summary]
         let stuck: [Stuck]
         let requests: [Request]
+        let explains: [Explained]
         let publishes: [Publish]
         let proposalLines: [ProposalLine]
         let proposals: [Proposal]
         let subchatList: [SubchatList]
         let strip: [Strip]
         let starts: [Start]
+    }
+
+    private struct Explained: Decodable {
+        let name: String
+        let tool: String
+        let input: [String: String]
+        let warnings: [String]?
+        let state: String
+        let text: String?
+        let headline: String?
+        let note: String?
+        let said: String?
+        let button: Bool
+        let risky: Bool?
     }
 
     private struct Publish: Decodable {
@@ -280,6 +295,26 @@ final class SharedTurnsTests: XCTestCase {
             XCTAssertEqual(content.warnings, warnings, request.name)
             XCTAssertEqual(content.shown(all: true).command, request.input["command"], request.name)
             XCTAssertNil(content.detail, request.name)
+        }
+    }
+
+    func testAnExplanationReadsTheSame() throws {
+        let explains = try cases().explains
+        XCTAssertFalse(explains.isEmpty)
+        for explained in explains {
+            let input = String(decoding: try JSONEncoder().encode(explained.input), as: UTF8.self)
+            let content = RequestContent(
+                tool: explained.tool, summary: "", detail: input, warnings: explained.warnings ?? [])
+            let states: [String: Explaining.State] = [
+                "running": .running, "done": .done(explained.text ?? ""), "failed": .failed("why"), "off": .off,
+            ]
+            let words = content.head(states[explained.state])
+            XCTAssertEqual(words.headline, explained.headline, explained.name)
+            XCTAssertEqual(words.note, explained.note, explained.name)
+            XCTAssertEqual(words.said, explained.said, explained.name)
+            XCTAssertEqual(words.retries, explained.button, explained.name)
+            XCTAssertEqual(content.warnings, explained.warnings ?? [], explained.name)
+            XCTAssertEqual(content.risky, explained.risky ?? false, explained.name)
         }
     }
 

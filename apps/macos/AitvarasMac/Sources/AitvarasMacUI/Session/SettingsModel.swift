@@ -49,6 +49,8 @@ public final class SettingsModel {
     /// on its own), sent
     /// to the updater whenever the core's values arrive.
     @ObservationIgnored var applyUpdates: @MainActor (Bool, Bool, Bool) -> Void = { _, _, _ in }
+    /// The models this Mac has for an agent's explanations, by its name.
+    @ObservationIgnored var explainModels: @MainActor (String) -> [(id: String, name: String)] = { _ in [] }
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let appearance: Appearance
@@ -360,6 +362,8 @@ enum SettingIds {
     static let projectModel = "project.chats.model"
     static let projectEffort = "project.chats.effort"
     static let projectMode = "project.chats.mode"
+    /// Followed by the agent's name.
+    static let explain = "chats.explain."
     static let projectSetup = "project.setup.command"
     static let activityClear = "device.activity.clear"
     static let updatesCheck = "device.updates.check"

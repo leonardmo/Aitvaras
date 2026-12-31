@@ -678,7 +678,7 @@ that of the project used last.
   - They only inform. In Auto they go to the reviewer (D33); alone they ask
     only for D30's fixed list, or when the reviewer is turned off. On Pi a
     command with a warning can only be allowed once. The
-    one-sentence explanation isn't built yet (#126).
+    one-sentence explanation of a command is in agents.md, "Explaining commands".
 - **Memory and knowledge cards:** "Recalled 3 memories", "Saved: …",
   "Changed: …", "Moved to trash: …", "Searched knowledge (5 passages)". They
   expand to show details. Every memory operation has one, and changes offer
