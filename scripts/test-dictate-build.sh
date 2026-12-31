@@ -28,6 +28,10 @@ cat > "$work/bin/cmake" <<'CMAKE'
 set -eu
 [ ! -e "$BROKEN" ] || { echo "error: broken"; exit 1; }
 if [ "$1" = --build ]; then
+    if [ -n "${SLOW:-}" ]; then
+        touch "$SLOW.started"
+        for _ in $(seq 200); do [ ! -e "$SLOW" ] || break; sleep 0.05; done
+    fi
     cp "$2/source" "$2/aitvaras-dictate"
 else
     # As the real one: a build folder belongs to one source folder.
@@ -100,6 +104,30 @@ for round in 1 2 3 4 5 6 7 8 9 10; do
 done
 [ "$(ls "$work/cache")" = "$good" ] || bad "something was left in the cache"
 ok "runs at once share one source"
+
+# While the first run builds, another holds the lock.
+rm -rf "$work/cache"
+SLOW="$work/slow" build & first=$!
+for _ in $(seq 200); do [ ! -e "$work/slow.started" ] || break; sleep 0.05; done
+[ -e "$work/slow.started" ] || bad "the first run didn't get to its build"
+mkdir "$work/cache/$good.lock"
+touch "$work/slow"
+wait $first && [ -d "$work/cache/$good.lock" ] || bad "a run took another one's lock away"
+rmdir "$work/cache/$good.lock"
+ok "a run leaves another one's lock alone"
+
+# Git fails for a moment when asked what is there.
+real=$(command -v git)
+cat > "$work/bin/git" <<GIT
+#!/usr/bin/env bash
+case " \$* " in *" rev-parse "*) exit 128 ;; esac
+exec "$real" "\$@"
+GIT
+chmod +x "$work/bin/git"
+touch "$work/cache/$good/.git/kept"
+build && [ -e "$work/cache/$good/.git/kept" ] || bad "a good source was replaced or not found"
+rm "$work/bin/git"
+ok "a good source stays when git can't say what it is"
 
 touch "$BROKEN"
 build && bad "a broken build passed"
